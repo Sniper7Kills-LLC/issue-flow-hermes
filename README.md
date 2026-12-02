@@ -238,8 +238,28 @@ the text to give the PM, in the project's Discord channel or in a PM session
 |---|---|
 | No specification and no `.issue-flow.json`, empty repository | `project-planner`: the PM interviews you and writes the specification |
 | No specification, repository has code | `project-inherit`: the PM reads the code and writes the specification from it |
-| A specification, no `.issue-flow.json` | `issue-flow-pm`: the first run asks its configuration questions |
+| A specification that is not approved | Review it: see [Review a specification](#review-a-specification) |
+| An approved specification, no `.issue-flow.json` | `issue-flow-pm`: the first run asks its configuration questions |
 | Configured | Nothing. The row shows the card counts |
+
+#### Review a specification
+
+![The spec review view](docs/images/projects-spec-review.png)
+
+The planning skills end with your review of the specification they wrote under
+`docs/specs/`. When you plan through Discord you cannot open those files, so a project
+that has a specification gets a **Spec** control on its row.
+
+- The view shows the rendered specification, read-only: the index, each feature, extra
+  pages and mockups. Links between the pages work inside the view.
+- Under it you write comments: choose a section of the page you are reading, type, save.
+  Comments are written to `docs/specs/review-comments.md` in the project, which is the file
+  the planner reads on its next round. You can remove a comment of yours while it is open.
+- The view ends with the text to give the PM: that you left comments and it should revise,
+  or that the specification is approved.
+
+The view never renders, commits or pushes anything. When the rendered pages are older than
+the markdown it says so; the PM renders again on its next round.
 
 #### Settings
 
