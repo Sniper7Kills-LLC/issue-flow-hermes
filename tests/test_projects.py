@@ -1703,7 +1703,7 @@ class ProjectState(Base):
     def test_state_of_each_kind_of_clone(self):
         bare = self.add("bare", "acme")["project"]
         self.assertEqual(self.ok("show", "--slug", "bare")["project"]["state"],
-                         {"exists": True, "configured": False, "spec": False, "openCards": 0})
+                         {"exists": True, "configured": False, "spec": False, "specStatus": None, "openCards": 0})
         repo = Path(bare["path"])
         (repo / ".issue-flow.json").write_text("{}")
         (repo / "docs" / "specs").mkdir(parents=True)
@@ -1714,14 +1714,17 @@ class ProjectState(Base):
         self.fake_state(cards={"if-bare": [{"status": "ready"}, {"status": "done"}, {"status": "blocked"},
                                            {"status": "archived"}]})
         state = self.ok("show", "--slug", "bare")["project"]["state"]
-        self.assertEqual(state, {"exists": True, "configured": True, "spec": True, "openCards": 2})
+        self.assertEqual(state, {"exists": True, "configured": True, "spec": True, "specStatus": None, "openCards": 2})
+        (repo / "docs" / "specs" / "spec.md").write_text("---\ntitle: T\nstatus: draft\n---\n# T\n")
+        self.assertEqual(self.ok("show", "--slug", "bare")["project"]["state"]["specStatus"], "draft")
+        (repo / "docs" / "specs" / "spec.md").unlink()
         self.assertEqual(self.ok("list", "--cards")["projects"][0]["state"], state)
 
     def test_list_without_cards_has_open_cards_null_and_a_missing_clone_is_all_false(self):
         entry = self.add("w", "acme")["project"]
         shutil.rmtree(entry["path"])
         self.assertEqual(self.ok("list")["projects"][0]["state"],
-                         {"exists": False, "configured": False, "spec": False, "openCards": None})
+                         {"exists": False, "configured": False, "spec": False, "specStatus": None, "openCards": None})
 
     def test_an_unreadable_board_has_open_cards_null(self):
         self.add("w", "acme")

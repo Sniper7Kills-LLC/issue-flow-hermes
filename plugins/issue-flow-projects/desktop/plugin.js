@@ -57,8 +57,8 @@ const S = {
   plain: { padding: '3px 10px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px', background: 'transparent', color: 'inherit', font: 'inherit' },
   danger: { padding: '3px 10px', border: '1px solid var(--ui-accent)', borderRadius: '6px', background: 'transparent', color: 'var(--ui-accent)', font: 'inherit' },
   cols: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '12px' },
-  pages: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px', flex: '0 0 200px', maxWidth: '240px' },
-  framebox: { flex: '1 1 480px', minWidth: 0, height: '70vh', minHeight: '360px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px', overflow: 'hidden' },
+  pages: { display: 'flex', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: '6px', flex: '1 1 100%' },
+  framebox: { flex: '0 0 auto', width: '100%', minWidth: 0, height: '75vh', minHeight: '480px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px', overflow: 'hidden' },
   frame: { width: '100%', height: '100%', border: 0 },
   comment: { display: 'flex', flexDirection: 'column', gap: '2px', padding: '6px 8px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '4px' },
   text: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
@@ -151,12 +151,13 @@ function pmPrompt(project) {
   return 'Load the issue-flow-pm skill and run it on this repository. Board: ' + project.board + '.'
 }
 
-// 'missing' | 'plan' | 'pm' | 'configured' | 'unknown', from the `state` of the backend.
+// 'missing' | 'plan' | 'review' | 'pm' | 'configured' | 'unknown', from the `state` of the backend.
 function nextStepKind(project) {
   const s = project && project.state
   if (!s) return 'unknown'
   if (!s.exists) return 'missing'
   if (!s.configured && !s.spec) return 'plan'
+  if (!s.configured && s.specStatus && s.specStatus !== 'approved') return 'review'
   if (!s.configured) return 'pm'
   return 'configured'
 }
@@ -178,7 +179,7 @@ function Choice({ id, label, value, onChange, options, problem, hint, disabled }
     h('label', { htmlFor: id }, label),
     h(
       'select',
-      { id, style: S.input, value, disabled: !!disabled, onChange: e => onChange(e.target.value) },
+      { id, style: { ...S.input, maxWidth: '100%' }, value, disabled: !!disabled, onChange: e => onChange(e.target.value) },
       ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))
     ),
     problem ? span(S.problem, problem) : hint ? span(S.quiet, hint) : null
@@ -274,6 +275,7 @@ function NextStep({ project, pmProfile, channelNames, api, fresh }) {
   if (kind === 'unknown') body = span(S.quiet, 'The state of the clone is not available from this backend version.')
   else if (kind === 'missing') body = span(null, 'The folder ' + project.path + ' is not a git repository any more. Clone it again, or remove the project.')
   else if (kind === 'configured') return null // nothing to do: nothing is shown
+  else if (kind === 'review') body = div(S.box, span(null, 'The spec is not approved yet (status: ' + project.state.specStatus + '). Read it under Spec, leave your comments there, then give the PM the text that the Spec view shows: to revise, or that the spec is approved.'))
   else {
     body = div(
       S.box,
@@ -769,7 +771,7 @@ function SpecView({ project, api, pmProfile, onClose }) {
           div(
             S.pages,
             ...kinds.flatMap(kind => [
-              span({ ...S.quiet, marginTop: '4px' }, KIND_TITLES[kind]),
+              span({ ...S.quiet, marginLeft: '6px' }, KIND_TITLES[kind]),
               ...pages.filter(p => p.kind === kind).map(p =>
                 h('button', {
                   key: p.path, type: 'button', title: p.rendered ? p.path : p.path + ' (not rendered yet)',
@@ -780,7 +782,7 @@ function SpecView({ project, api, pmProfile, onClose }) {
             ])
           ),
           div(
-            { flex: '1 1 480px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '6px' },
+            { flex: '1 1 100%', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '6px' },
             doc.state === 'loading' ? span(S.quiet, 'Loading the page…') : null,
             h(ErrorBox, { text: doc.error }),
             doc.note ? span(S.quiet, doc.note) : null,

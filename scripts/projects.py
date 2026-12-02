@@ -2154,7 +2154,15 @@ def project_state(entry, cards=None):
     specs = path / "docs" / "specs" if path else None
     spec = bool(specs) and specs.is_dir() and any(
         f.is_file() and not f.name.startswith(".") for f in specs.rglob("*"))
+    status = None
+    if spec:
+        try:
+            status = _text_of(spec_front_matter((specs / "spec.md").read_text(encoding="utf-8", errors="replace"))[0]
+                              .get("status"), None)
+        except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
+            status = None
     return {"exists": exists, "configured": bool(path) and (path / ".issue-flow.json").is_file(), "spec": spec,
+            "specStatus": status,
             "openCards": None if cards is None else sum(n for status, n in cards.items() if status not in CLOSED_STATUSES)}
 
 

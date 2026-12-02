@@ -530,7 +530,9 @@ the output. A `github owners` command prints `{"login", "orgs": [...], "default"
 default `<slug>`) and binds it; exclusive with `--discord-channel`.
 
 `show` and `list` add to each project `"state": {"exists": bool, "configured": bool
-(.issue-flow.json is in the clone), "spec": bool (docs/specs/ holds a file), "openCards": n|null}`.
+(.issue-flow.json is in the clone), "spec": bool (docs/specs/ holds a file), "specStatus":
+the `status` of the front matter of docs/specs/spec.md or null, "openCards": n|null}`. A spec
+whose status is not `approved` makes the row's next step "review the spec", not the PM loop.
 
 ### 11.5 Backend routes (added; existing ones unchanged)
 
