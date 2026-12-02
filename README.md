@@ -168,12 +168,25 @@ You answer its questions in the chat, or in a comment on the issue. The PM reads
 issues and comments at the start of a session, after each worker result and before every
 merge. Nothing wakes it between sessions yet.
 
-### Projects in the web dashboard
+### The Projects page
 
-`./install.sh --dashboard-plugin` adds a "Projects" tab to the Hermes web dashboard
-(`hermes dashboard`). Enable it once with `hermes plugins enable issue-flow-projects`.
+`./install.sh --dashboard-plugin` installs a "Projects" page for both Hermes UIs. Enable its
+backend once:
 
-The tab lists the registered projects by client, with each project's repository, board,
+```bash
+hermes plugins enable issue-flow-projects
+```
+
+Then switch the page on in the UI you use:
+
+- **Desktop app, or the Webapp a gateway serves:** open **Capabilities → Plugins** and press
+  **Rescan**. Find the row named **Projects** and switch on its **Desktop** column. Hermes
+  ships the page of a plugin package switched off, so this step is needed once. "Projects"
+  then appears in the sidebar.
+- **Web dashboard (`hermes dashboard`):** restart the dashboard, or open
+  `/api/dashboard/plugins/rescan` on it while signed in, and reload. "Projects" is a tab.
+
+The page lists the registered projects by client, with each project's repository, board,
 cards by status and usage. "Add project" registers a repository: it can clone it, creates
 the Kanban board, and writes the board name into the repository's local configuration. With
 a Discord channel id it also binds that channel to the project, so the PM in that channel
@@ -184,7 +197,7 @@ python3 ~/.hermes/issue-flow/projects.py add --client acme --slug widgets --path
 python3 ~/.hermes/issue-flow/projects.py list --cards
 ```
 
-The tab shows state. It does not start or stop a PM.
+The page shows state. It does not start or stop a PM.
 
 ### The scripts
 
