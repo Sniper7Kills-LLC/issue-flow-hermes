@@ -3,7 +3,8 @@
 #   HERMES_HOME=<value> <args...>
 # Supports only what install.sh calls:
 #   profile create NAME [options]   makes $HERMES_HOME/profiles/NAME (fails when FAKE_CREATE_FAIL is set)
-#   config set KEY VALUE            appends "KEY: VALUE" to $HERMES_HOME/config.yaml
+#   config set KEY VALUE            appends "KEY: VALUE" to $HERMES_HOME/config.yaml (for KEY
+#                                   hooks.pre_tool_call, a hooks: block; FAKE_CONFIG_FAIL set: exit 1)
 #   tools list [--platform P]       prints the toolset state in the real `hermes tools list` format,
 #                                   read from $HERMES_HOME/fake-tools (lines "name enabled|disabled");
 #                                   a fresh profile has the defaults below (not written by `list`)
@@ -18,7 +19,12 @@ case "${1:-} ${2:-}" in
     mkdir -p "${HERMES_HOME:?}/profiles/$3/skills"
     ;;
   "config set")
-    printf 'hooks:\n  pre_tool_call: %s\n' "$4" >> "${HERMES_HOME:?}/config.yaml"
+    [ -z "${FAKE_CONFIG_FAIL:-}" ] || { echo "fake hermes: config set failed" >&2; exit 1; }
+    if [ "$3" = hooks.pre_tool_call ]; then
+      printf 'hooks:\n  pre_tool_call: %s\n' "$4" >> "${HERMES_HOME:?}/config.yaml"
+    else
+      printf '%s: %s\n' "$3" "$4" >> "${HERMES_HOME:?}/config.yaml"
+    fi
     ;;
   "tools list"|"tools disable"|"tools enable")
     [ "$2" = list ] || [ -z "${FAKE_TOOLS_FAIL:-}" ] || { echo "fake hermes: tools failed" >&2; exit 1; }

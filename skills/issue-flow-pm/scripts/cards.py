@@ -4,11 +4,12 @@
     python3 cards.py [--project DIR] [--board SLUG] <command> ...
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
-answer, block-reason, finish, verify, verify-verdict.
-See docs/phase2-contract.md sections 5 and 8.1. Success: exit 0 and one JSON object on one line.
+answer, block-reason, finish, verify, verify-verdict, review-card.
+See docs/phase2-contract.md sections 5, 8.1 and 9.1. Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
-3 the issue was already escalated.
+3 the issue was already escalated, 4 another browser card (`if-explorer` or `if-verifier`)
+is ready or running on the board.
 
 The board is `--board`, else $ISSUE_FLOW_BOARD, else `board` in
 `.issue-flow.hermes.local.json`. $ISSUE_FLOW_HERMES_BIN names the hermes executable.
@@ -17,6 +18,7 @@ The board is `--board`, else $ISSUE_FLOW_BOARD, else `board` in
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +29,9 @@ import forge  # noqa: E402
 HERE = Path(__file__).resolve().parent
 BODY_LIMIT = 8192
 COMMENT_LIMIT = 2048
+RUN_ID_RE = re.compile(r"\d{4}-\d{2}-\d{2}-[a-z0-9-]+")
+SLUG_RE = re.compile(r"[a-z0-9-]+")
+BROWSER_ASSIGNEES = ("if-explorer", "if-verifier")
 TIER_KEYS = {"light": "modelLight", "standard": "modelStandard", "strong": "modelStrong"}
 
 
@@ -144,6 +149,40 @@ class Ctx:
                               capture_output=True, text=True,
                               stdin=subprocess.DEVNULL)
 
+    def ensure_worktree(self, task, branch, base, remote):
+        """Create `.worktrees/<task>` on `branch` from `base`; reuse it when it already is a
+        worktree on that branch. Returns (path, base sha)."""
+        tree = self.project / ".worktrees" / task
+        if tree.exists():
+            current = subprocess.run(["git", "-C", str(tree), "branch", "--show-current"],
+                                     capture_output=True, text=True,
+                                     stdin=subprocess.DEVNULL)
+            if current.returncode != 0 or current.stdout.strip() != branch:
+                fail("worktree", f"{tree} exists and is not a worktree on {branch}")
+            return (str(tree.resolve()),
+                    self.git("worktree", "rev-parse", "--verify", f"{base}^{{commit}}").strip())
+        info = self.worktree_script("create", "--task", task, "--branch", branch,
+                                    "--base", base, "--remote", remote)
+        return info["path"], info["base_sha"]
+
+    def check_no_browser_card(self, own_title, own_assignee):
+        """Exit 4 when a card of `if-explorer` or `if-verifier` is ready or running here.
+        The card this call would create is not counted: a rerun finds it by its title and
+        assignee, and the idempotency key then returns it."""
+        try:
+            cards = json.loads(self.kanban("browser check", "list", "--json"))
+            if not isinstance(cards, list):
+                raise ValueError
+        except ValueError:
+            fail("browser check", "`list --json` printed no JSON list")
+        for card in cards:
+            if (card.get("assignee") in BROWSER_ASSIGNEES
+                    and card.get("status") in ("ready", "running")
+                    and not (card.get("assignee") == own_assignee
+                             and card.get("title") == own_title)):
+                raise CardsError(f"browser check: card {card.get('id')} of {card.get('assignee')} "
+                                 f"is {card.get('status')}; wait for it to finish", 4)
+
     def create_card(self, title, assignee, workspace, brief_file, skill, key, model,
                     branch=None, max_runtime=None):
         argv = ["create", title, "--assignee", assignee]
@@ -183,19 +222,7 @@ def cmd_launch(ctx, args):
         key, title = f"if-issue:{n}", f"#{n} {args.slug}"
         note = "worker launched: "
     model = ctx.model_for(args.tier, args.model)
-    tree = ctx.project / ".worktrees" / task
-    if tree.exists():
-        current = subprocess.run(["git", "-C", str(tree), "branch", "--show-current"],
-                                 capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL)
-        if current.returncode != 0 or current.stdout.strip() != branch:
-            fail("worktree", f"{tree} exists and is not a worktree on {branch}")
-        path = str(tree.resolve())
-        base_sha = ctx.git("worktree", "rev-parse", "--verify", f"{args.base}^{{commit}}").strip()
-    else:
-        info = ctx.worktree_script("create", "--task", task, "--branch", branch,
-                                   "--base", args.base, "--remote", args.remote)
-        path, base_sha = info["path"], info["base_sha"]
+    path, base_sha = ctx.ensure_worktree(task, branch, args.base, args.remote)
     card = ctx.create_card(args.title or title, "if-worker", f"worktree:{path}",
                            args.brief_file, "issue-flow-worker", key, model,
                            branch=branch, max_runtime=args.max_runtime)
@@ -395,7 +422,9 @@ def cmd_verify(ctx, args):
     if args.url not in brief:
         fail("brief", f"the brief does not contain the URL {args.url}")
     model = ctx.model_for(args.tier, args.model)
-    card = ctx.create_card(f"verify #{args.issue} @{args.sha[:7]}", "if-verifier", None,
+    title = f"verify #{args.issue} @{args.sha[:7]}"
+    ctx.check_no_browser_card(title, "if-verifier")
+    card = ctx.create_card(title, "if-verifier", None,
                            args.brief_file, "issue-flow-verifier",
                            f"if-verify:{args.issue}:{args.sha}", model)
     return {"card": card, "issue": args.issue, "sha": args.sha, "url": args.url, "model": model}
@@ -412,6 +441,52 @@ def cmd_verify_verdict(ctx, args):
             "summary": last.get("summary") or data.get("latest_summary")}
 
 
+def cmd_review_card(ctx, args):
+    role, run_id, flow = args.role, args.run, args.flow
+    if not RUN_ID_RE.fullmatch(run_id):
+        fail("run", f"RUN_ID must look like YYYY-MM-DD-<slug> (slug [a-z0-9-]+): {run_id!r}")
+    if flow is not None and not SLUG_RE.fullmatch(flow):
+        fail("flow", f"SLUG must match [a-z0-9-]+: {flow!r}")
+    if role == "explorer" and not flow:
+        fail("flow", "an explorer card needs --flow")
+    if role == "scribe" and not args.base:
+        fail("base", "a scribe card needs --base")
+    if args.round < 1:
+        fail("round", "--round must be 1 or more")
+    if args.tier == "light":
+        fail("tier", "tier light is not allowed for a review card")
+    check_brief(args.brief_file)
+    model = ctx.model_for(args.tier, args.model)
+    if role == "auditor":
+        key, title = f"if-review:{run_id}:auditor", f"review {run_id} audit"
+    elif role == "explorer":
+        key, title = f"if-review:{run_id}:explorer:{flow}", f"review {run_id} explore {flow}"
+    else:
+        key, title = (f"if-review:{run_id}:scribe:{args.round}",
+                      f"review {run_id} scribe r{args.round}")
+    title = args.title or title
+    if role == "explorer":
+        ctx.check_no_browser_card(title, "if-explorer")
+    branch = path = base = base_sha = None
+    if role == "scribe":
+        branch, base = f"review/{run_id}", args.base
+        path, base_sha = ctx.ensure_worktree(f"scribe_{run_id}", branch, base, args.remote)
+        workspace = f"worktree:{path}"
+    else:
+        workspace = f"dir:{ctx.project}"
+    card = ctx.create_card(title, f"if-{role}", workspace, args.brief_file,
+                           f"issue-flow-{role}", key, model, branch=branch,
+                           max_runtime=args.max_runtime)
+    # The idempotency key returns an earlier card of this run. A finished one cannot run again.
+    status = ctx.show(card)["task"]["status"]
+    if status in ("done", "archived"):
+        fail("create card", f"card {card} of review {run_id} ({role}) is {status}; archive it "
+                            "(`hermes kanban archive`) before a new launch")
+    return {"card": card, "role": role, "run": run_id, "flow": flow if role == "explorer" else None,
+            "worktree": path, "branch": branch, "base": base, "baseSha": base_sha,
+            "model": model}
+
+
 def cmd_finish(ctx, args):
     data = ctx.show(args.card)
     task = data["task"]
@@ -423,7 +498,8 @@ def cmd_finish(ctx, args):
                                                    / f"worker_{args.issue}")
     tree_gone = not Path(tree_path).exists()
     branch_deleted = remote_deleted = False
-    # Only a member branch is deleted. Any other branch name on the card is left alone.
+    # Only a member branch is deleted. Any other branch name on the card is left alone;
+    # a `review/` branch is the PM's to push and open a PR from.
     if tree_gone and branch.startswith(("issue/", "fix/")):
         ctx.git_ok("worktree", "prune")  # a registered but missing tree still holds the branch
         if ctx.git_ok("show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
@@ -470,6 +546,9 @@ def build_parser():
     add("verify", issue=req_int, sha=req, url=req, brief_file=req,
         tier={"choices": tiers}, model={})
     add("verify-verdict", card=req)
+    add("review-card", role={"required": True, "choices": ("auditor", "explorer", "scribe")},
+        run=req, brief_file=req, flow={}, base={}, round={"type": int, "default": 1},
+        tier={"choices": tiers}, model={}, title={}, max_runtime={}, remote={"default": "origin"})
     add("finish", issue=req_int, card=req, summary={}, status={},
         keep_remote_branch={"action": "store_true"}, remote={"default": "origin"})
     return parser
@@ -478,7 +557,8 @@ def build_parser():
 COMMANDS = {"launch": cmd_launch, "check": cmd_check, "check-verdict": cmd_check_verdict,
             "rework": cmd_rework, "checkpoint": cmd_checkpoint, "escalate": cmd_escalate,
             "step-up": cmd_step_up, "answer": cmd_answer, "block-reason": cmd_block_reason,
-            "verify": cmd_verify, "verify-verdict": cmd_verify_verdict, "finish": cmd_finish}
+            "verify": cmd_verify, "verify-verdict": cmd_verify_verdict, "finish": cmd_finish,
+            "review-card": cmd_review_card}
 
 
 def main(argv=None):

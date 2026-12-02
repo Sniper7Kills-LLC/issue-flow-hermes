@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# install.sh — install the issue-flow Hermes port into the four role profiles.
+# install.sh — install the issue-flow Hermes port into the seven role profiles.
 #
-#   if-pm       skill issue-flow-pm        + SOUL.md
+#   if-pm       seven skills: issue-flow-pm, spec-to-issues, spec-update, project-planner,
+#               project-inherit, project-review, repo-mirror  + SOUL.md
 #   if-worker   skill issue-flow-worker    + SOUL.md
 #   if-checker  skill issue-flow-checker   + SOUL.md + the read-only guard (hooks/readonly-guard.py)
 #   if-verifier skill issue-flow-verifier  + SOUL.md + the read-only guard
+#   if-auditor  skill issue-flow-auditor   + SOUL.md + the read-only guard
+#   if-explorer skill issue-flow-explorer  + SOUL.md + the read-only guard
+#   if-scribe   skill issue-flow-scribe    + SOUL.md
 #
 # Target: $HERMES_HOME when set, else ~/.hermes. Profiles live in <target>/profiles/<name>/.
 # Skills go to <profile>/skills/<skill>/ (Hermes finds a skill by directory name or frontmatter
@@ -14,11 +18,15 @@
 #   --create-profiles  create a missing profile with `hermes profile create` (else stop)
 #   --force-soul       overwrite a non-empty SOUL.md that differs from the repository's
 #   --dry-run          print every action, change nothing
-#   --uninstall        remove the four skills and the guards; keep SOUL.md and the profiles
-#                      (toolsets are not touched)
+#   --uninstall        remove every installed skill and the guards; keep SOUL.md and the profiles
+#                      (toolsets and models are not touched)
 #   -h, --help
 #
 # Environment: HERMES_HOME, ISSUE_FLOW_HERMES_BIN (default: hermes).
+#   ISSUE_FLOW_MODEL_STANDARD  model for the card roles of a profile this run creates
+#                      (`hermes config set model <value>`). Unset: one ACTION line per created
+#                      card-role profile, nothing changed. A profile that already exists is
+#                      never given a model.
 # Needs: bash, coreutils, python3; the hermes CLI only for --create-profiles, for registering
 # the guard and for the per-role toolsets (`hermes tools list|disable|enable`, platform cli).
 set -euo pipefail
@@ -29,8 +37,10 @@ HERMES_BIN="${ISSUE_FLOW_HERMES_BIN:-hermes}"
 SHARED_REFS=(forge.md ste.md external-apis.md finding-policy.md)
 GUARD_NAME=readonly-guard.py
 GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage'
-ROLES=(if-pm if-worker if-checker if-verifier)
-GUARDED_ROLES=(if-checker if-verifier)   # read-only roles: they get the guard
+ROLES=(if-pm if-worker if-checker if-verifier if-auditor if-explorer if-scribe)
+GUARDED_ROLES=(if-checker if-verifier if-auditor if-explorer)   # read-only roles: they get the guard
+CARD_ROLES=(if-worker if-checker if-verifier if-auditor if-explorer if-scribe)   # get the default model on creation
+MODEL_STANDARD="${ISSUE_FLOW_MODEL_STANDARD:-}"
 
 # Toolsets per role. Platform `cli` is what Kanban card runs use (plus `kanban`, added at launch).
 # Hermes toolset names; see `hermes tools list`. A role's other toolsets are left as they are.
@@ -41,12 +51,16 @@ declare -A TOOLS_OFF=(
   [if-worker]="${RO_OFF[*]}"
   [if-checker]="${RO_OFF[*]} delegation code_execution browser"
   [if-verifier]="${RO_OFF[*]} delegation code_execution"
+  [if-auditor]="${RO_OFF[*]} delegation code_execution browser web"   # as if-checker, web off
+  [if-explorer]="${RO_OFF[*]} delegation code_execution"              # as if-verifier
+  [if-scribe]="${RO_OFF[*]} delegation browser web code_execution"    # as if-worker, four more off
 )
-declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifier]="browser")
+declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifier]="browser"
+                     [if-auditor]="" [if-explorer]="browser" [if-scribe]="")
 
 CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
@@ -61,14 +75,18 @@ for arg in "$@"; do
   esac
 done
 
-skill_for() {
+skills_for() { # profile -> its skill names, space separated
   case "$1" in
-    if-pm) echo issue-flow-pm ;;
+    if-pm) echo issue-flow-pm spec-to-issues spec-update project-planner project-inherit project-review repo-mirror ;;
     if-worker) echo issue-flow-worker ;;
     if-checker) echo issue-flow-checker ;;
     if-verifier) echo issue-flow-verifier ;;
+    if-auditor) echo issue-flow-auditor ;;
+    if-explorer) echo issue-flow-explorer ;;
+    if-scribe) echo issue-flow-scribe ;;
   esac
 }
+card_role() { local r; for r in "${CARD_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
 guarded() { local r; for r in "${GUARDED_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
 description_for() {
   case "$1" in
@@ -76,16 +94,21 @@ description_for() {
     if-worker) echo "issue-flow worker: implements one issue per card." ;;
     if-checker) echo "issue-flow checker: independently verifies acceptance criteria; read-only." ;;
     if-verifier) echo "issue-flow verifier: checks a deployed change against its URL; read-only." ;;
+    if-auditor) echo "issue-flow auditor: audits a project against its spec and standards; read-only." ;;
+    if-explorer) echo "issue-flow explorer: explores a running application and reports what it finds; read-only." ;;
+    if-scribe) echo "issue-flow scribe: writes user documentation from a running application." ;;
   esac
 }
 profile_dir() { echo "$HERMES_ROOT/profiles/$1"; }
 
 # ---- source files must exist -------------------------------------------------------------
 check_sources() {
-  local r f
+  local r f s
   for r in "${ROLES[@]}"; do
     [ -f "$REPO/profiles/$r/SOUL.md" ] || die "missing $REPO/profiles/$r/SOUL.md"
-    [ -f "$REPO/skills/$(skill_for "$r")/SKILL.md" ] || die "missing $REPO/skills/$(skill_for "$r")/SKILL.md"
+    for s in $(skills_for "$r"); do
+      [ -f "$REPO/skills/$s/SKILL.md" ] || die "missing $REPO/skills/$s/SKILL.md"
+    done
   done
   for f in "${SHARED_REFS[@]}"; do
     [ -f "$REPO/references/$f" ] || die "missing $REPO/references/$f"
@@ -133,6 +156,22 @@ build_skill() { # $1 skill name -> $STAGE/$1
     fi
     cp "$REPO/references/$f" "$dest/references/$f"
   done
+  # Links to the shared references are written for the repository layout
+  # (<repo>/references/). In an installed skill those files are in its own references/.
+  python3 - "$dest" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for path in root.rglob("*.md"):
+    text = path.read_text(encoding="utf-8")
+    if path.parent == root:
+        new = text.replace("../../references/", "references/")
+    elif path.parent.name == "references":
+        new = text.replace("../../../references/", "")
+    else:
+        continue
+    if new != text:
+        path.write_text(new, encoding="utf-8")
+PY
   if [ "$skill" = issue-flow-worker ]; then
     mkdir -p "$dest/scripts"
     cp "$REPO/skills/issue-flow-pm/scripts/gitea-ci-watch.sh" "$dest/scripts/gitea-ci-watch.sh"
@@ -141,26 +180,32 @@ build_skill() { # $1 skill name -> $STAGE/$1
 }
 
 # ---- per-profile steps; each sets a status word used by the summary ---------------------
-declare -A S_SKILL S_SOUL S_GUARD S_TOOLS
+declare -A S_SKILL S_SKILLS S_SOUL S_GUARD S_TOOLS S_MODEL
 
-install_skill() { # profile
-  local p="$1" skill pd target
-  skill="$(skill_for "$p")"; pd="$(profile_dir "$p")"; target="$pd/skills/$skill"
-  build_skill "$skill"
-  if same_tree "$STAGE/$skill" "$target"; then
-    say "$p: skill $skill unchanged"
-    S_SKILL[$p]=unchanged
-    return
-  fi
-  local state=installed
-  [ -e "$target" ] && state=replaced
-  say "$p: $state skill $skill -> $target"
-  if [ "$DRY" = 0 ]; then
-    mkdir -p "$pd/skills"
-    rm -rf "$target"
-    cp -R "$STAGE/$skill" "$target"
-  fi
-  S_SKILL[$p]=$state
+install_skill() { # profile: every skill of the profile, one status word for the summary
+  local p="$1" skill pd target state word seen="" names=()
+  pd="$(profile_dir "$p")"
+  for skill in $(skills_for "$p"); do
+    target="$pd/skills/$skill"
+    names+=("$skill")
+    build_skill "$skill"
+    if same_tree "$STAGE/$skill" "$target"; then
+      say "$p: skill $skill unchanged"
+      word=unchanged
+    else
+      word=installed
+      [ -e "$target" ] && word=replaced
+      say "$p: $word skill $skill -> $target"
+      if [ "$DRY" = 0 ]; then
+        mkdir -p "$pd/skills"
+        rm -rf "$target"
+        cp -R "$STAGE/$skill" "$target"
+      fi
+    fi
+    case "+$seen+" in *"+$word+"*) ;; *) seen="${seen:+$seen+}$word" ;; esac
+  done
+  S_SKILL[$p]="$seen"
+  S_SKILLS[$p]="$(IFS=,; echo "${names[*]}")"
 }
 
 install_soul() { # profile
@@ -307,6 +352,27 @@ install_tools() { # profile
   fi
 }
 
+# Default model for a profile this run created (a new profile inherits the active profile's model,
+# the top tier). Never called for a profile that already existed.
+install_model() { # profile
+  local p="$1" pd
+  pd="$(profile_dir "$p")"
+  card_role "$p" || { S_MODEL[$p]=-; return; }
+  if [ -z "$MODEL_STANDARD" ]; then
+    echo "$p: ACTION NEEDED: new profile inherits the active profile's model. Set a card-role model: $HERMES_BIN -p $p config set model <model>   (or set ISSUE_FLOW_MODEL_STANDARD and re-create)"
+    S_MODEL[$p]=action-needed
+  elif [ "$DRY" = 1 ]; then
+    say "$p: set model: HERMES_HOME=$pd $HERMES_BIN config set model $MODEL_STANDARD"
+    S_MODEL[$p]=would-set
+  elif HERMES_HOME="$pd" "$HERMES_BIN" config set model "$MODEL_STANDARD" >/dev/null; then
+    say "$p: model set to $MODEL_STANDARD"
+    S_MODEL[$p]=set
+  else
+    echo "$p: ACTION NEEDED: 'hermes config set model' failed. Run: $HERMES_BIN -p $p config set model $MODEL_STANDARD"
+    S_MODEL[$p]=FAILED
+  fi
+}
+
 ensure_profile() { # profile
   local p="$1" pd
   pd="$(profile_dir "$p")"
@@ -322,19 +388,24 @@ ensure_profile() { # profile
 }
 
 uninstall_profile() { # profile
-  local p="$1" pd skill target
-  pd="$(profile_dir "$p")"; skill="$(skill_for "$p")"; target="$pd/skills/$skill"
+  local p="$1" pd skill target names=() removed=0 present=0
+  pd="$(profile_dir "$p")"
+  names=($(skills_for "$p"))
   if [ ! -d "$pd" ]; then
     say "$p: profile not present, nothing to remove"
     echo "SUMMARY $p: profile=absent skill=- guard=- tools=left-alone"
     return
   fi
+  for skill in "${names[@]}"; do
+    target="$pd/skills/$skill"
+    if [ -e "$target" ]; then
+      say "$p: remove skill $target"
+      [ "$DRY" = 1 ] || rm -rf "$target"
+      removed=$((removed+1))
+    fi
+  done
   local sk=absent gd=-
-  if [ -e "$target" ]; then
-    say "$p: remove skill $target"
-    [ "$DRY" = 1 ] || rm -rf "$target"
-    sk=removed
-  fi
+  [ "$removed" -gt 0 ] && sk=removed
   if guarded "$p"; then
     gd=absent
     if [ -e "$pd/hooks/$GUARD_NAME" ]; then
@@ -348,7 +419,7 @@ uninstall_profile() { # profile
       gd="$gd,config-entry-remains"
     fi
   fi
-  echo "SUMMARY $p: profile=present skill=$sk guard=$gd soul=left-alone tools=left-alone"
+  echo "SUMMARY $p: profile=present skill=$sk skills=$(IFS=,; echo "${names[*]}") removed=$removed/${#names[@]} guard=$gd soul=left-alone tools=left-alone"
 }
 
 declare -A CREATED_NOW
@@ -372,28 +443,29 @@ fi
 
 for p in "${ROLES[@]}"; do
   CREATED_NOW[$p]=0
-  S_SKILL[$p]="" S_SOUL[$p]="" S_GUARD[$p]="-" S_TOOLS[$p]="-"
+  S_SKILL[$p]="" S_SOUL[$p]="" S_GUARD[$p]="-" S_TOOLS[$p]="-" S_MODEL[$p]="-"
   ensure_profile "$p"
   install_skill "$p"
   install_soul "$p" "${CREATED_NOW[$p]}"
   if guarded "$p"; then install_guard "$p"; fi
   install_tools "$p"
+  if [ "${CREATED_NOW[$p]}" = 1 ]; then install_model "$p"; fi
 done
 
 for p in "${ROLES[@]}"; do
-  echo "SUMMARY $p: skill=${S_SKILL[$p]} soul=${S_SOUL[$p]} guard=${S_GUARD[$p]} tools=${S_TOOLS[$p]}$([ "${CREATED_NOW[$p]}" = 1 ] && echo ' profile=created')"
+  echo "SUMMARY $p: skill=${S_SKILL[$p]} skills=${S_SKILLS[$p]} soul=${S_SOUL[$p]} guard=${S_GUARD[$p]} tools=${S_TOOLS[$p]} model=${S_MODEL[$p]}$([ "${CREATED_NOW[$p]}" = 1 ] && echo ' profile=created')"
 done
 
 cat <<EOF
 
 After install, by hand:
-  1. A shell hook runs only after consent. Approve it once for if-checker and if-verifier, or
-     the guard is silently skipped: set auto-accept for each profile
-         HERMES_HOME=$(profile_dir if-checker) $HERMES_BIN config set hooks_auto_accept true
-         HERMES_HOME=$(profile_dir if-verifier) $HERMES_BIN config set hooks_auto_accept true
+  1. A shell hook runs only after consent. Approve it once for each guarded profile
+     (if-checker, if-verifier, if-auditor, if-explorer), or the guard is silently skipped:
+     set auto-accept for each profile
+$(for r in "${GUARDED_ROLES[@]}"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN config set hooks_auto_accept true"; done)
      then verify with
-         HERMES_HOME=$(profile_dir if-checker) $HERMES_BIN hooks doctor
-         HERMES_HOME=$(profile_dir if-verifier) $HERMES_BIN hooks doctor
-  2. Set each profile's model and credentials (blank profiles copy the active profile's keys).
+$(for r in "${GUARDED_ROLES[@]}"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN hooks doctor"; done)
+  2. Set each profile's model and credentials (blank profiles copy the active profile's keys; a
+     profile created by this run got ISSUE_FLOW_MODEL_STANDARD, or an ACTION line above).
   3. Load the skills in running sessions with /reload-skills, or start new sessions.
 EOF

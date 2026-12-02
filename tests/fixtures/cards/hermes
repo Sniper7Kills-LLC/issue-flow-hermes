@@ -32,6 +32,7 @@ if cmd == "create":
     cid = f"t_{len(state['cards']) + 1:08d}"
     ws = opt("--workspace")
     state["cards"][cid] = {"task": {"id": cid, "status": "ready", "assignee": opt("--assignee"),
+                                    "title": rest[0],
                                     "branch_name": opt("--branch"),
                                     "workspace_path": ws.split(":", 1)[1] if ws else None,
                                     "model_override": opt("--model")},
@@ -39,6 +40,11 @@ if cmd == "create":
     state["keys"][key] = cid
     save()
     print(json.dumps({"id": cid}))
+    sys.exit(0)
+if cmd == "list":  # a JSON list of the task dicts, optionally one status
+    want = opt("--status")
+    print(json.dumps([c["task"] for c in state["cards"].values()
+                      if want is None or c["task"]["status"] == want]))
     sys.exit(0)
 card = state["cards"][rest[0]]
 if cmd == "show":

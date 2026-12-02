@@ -46,12 +46,16 @@ profile. Write the brief to a file first, with the fields that the role's runboo
 Keep it under 8192 characters, because Hermes truncates a longer card body. Then launch
 the card:
 
-`PROPOSED: cards.py review-card --role <auditor|explorer|scribe> ...`
+`python3 ${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/cards.py review-card --role <auditor|explorer|scribe> --run <RUN_ID> --brief-file <file> --tier standard [--flow <flow-slug>] [--base <ref>] [--round <k>]`
 
 The command takes `--run <RUN_ID>`, `--brief-file <file>`, `--tier standard`, `--flow
-<flow-slug>` for an explorer, `--base <ref>` for a scribe, and `--round <k>` for a scribe
-re-run. It is not in `cards.py` yet. Until it is, stop and tell the user. Do not compose
-the `hermes kanban create` call by hand. The scripts of the `issue-flow-pm` skill are in
+<flow-slug>` (required for an explorer), `--base <ref>` (required for a scribe), and
+`--round <k>` for a scribe re-run (default 1). It prints one JSON line with `card`, `role`,
+`run`, `flow`, `worktree`, `branch`, `base`, `baseSha` and `model`. Exit codes: 0 done; 1
+error (nothing is written); 4 another browser card (`if-explorer` or `if-verifier`) is
+ready or running on this board: an explorer waits and tries again later. A rerun of the
+same call returns the same card. Do not compose the `hermes kanban create` call by hand.
+The scripts of the `issue-flow-pm` skill are in
 `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/`.
 
 A card that `cards.py` creates does not wake this session. Keep the board watch of the

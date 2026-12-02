@@ -982,5 +982,309 @@ class VerifyVerdictTest(CardExtras, CardsTest):
         self.assertEqual(self.hermes_writes(), [])
 
 
+class FinishReviewTest(CardExtras, CardsTest):
+    def test_never_deletes_a_review_branch(self):
+        branch = "review/2026-12-01-demo"
+        card = self.add_card(branch_name=branch, workspace_path=str(self.work / "gone"))
+        git(self.project, "branch", branch, "origin/main")
+        git(self.project, "push", "-q", "origin", branch)
+        out = self.ok("finish", "--issue", "19", "--card", card)
+        self.assertEqual(out, {"card": card, "issue": 19, "worktreeRemoved": True,
+                               "branchDeleted": False, "remoteBranchDeleted": False,
+                               "status": None})
+        self.assertNotEqual(git(self.project, "branch", "--list", branch), "")
+        self.assertNotEqual(git(self.project, "ls-remote", "--heads", "origin", branch), "")
+        self.assertNotIn("push", [c[0] for c in self.hermes_calls()])
+
+
+class VerifyBrowserTest(CardExtras, CardsTest):
+    URL = VerifyTest.URL
+    SHA = VerifyTest.SHA
+
+    def setUp(self):
+        super().setUp()
+        self.brief.write_text(f"verify the deploy at {self.URL}\n")
+
+    def verify(self, *extra):
+        return self.cli("verify", "--issue", "19", "--sha", self.SHA, "--url", self.URL,
+                        "--brief-file", str(self.brief), *extra)
+
+    def test_exits_4_when_a_browser_card_is_ready_or_running(self):
+        for n, (assignee, status) in enumerate([("if-explorer", "ready"), ("if-explorer", "running"),
+                                                ("if-verifier", "ready"),
+                                                ("if-verifier", "running")]):
+            with self.subTest(assignee=assignee, status=status):
+                self.set_hermes(cards={}, keys={})
+                if self.hermes_log.exists():
+                    self.hermes_log.unlink()
+                self.add_card("t_other", status=status, assignee=assignee, title="something else")
+                result = self.verify()
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertTrue(result.stderr.startswith("cards.py: "), result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(self.hermes_writes(), [])
+                self.assertEqual(list(self.hermes()["cards"]), ["t_other"])
+
+    def test_passes_when_those_cards_are_done_blocked_or_other_roles(self):
+        self.add_card("t_a", status="done", assignee="if-explorer")
+        self.add_card("t_b", status="done", assignee="if-verifier")
+        self.add_card("t_c", status="blocked", assignee="if-verifier")
+        self.add_card("t_d", status="running", assignee="if-worker")
+        self.add_card("t_e", status="ready", assignee="if-auditor")
+        self.assertEqual(self.verify().returncode, 0)
+
+    def test_a_rerun_returns_its_own_card_even_while_it_is_ready_or_running(self):
+        first = json.loads(self.verify().stdout)
+        for status in ("ready", "running"):
+            with self.subTest(status=status):
+                state = self.hermes()
+                state["cards"][first["card"]]["task"]["status"] = status
+                self.set_hermes(**state)
+                self.assertEqual(json.loads(self.ok_text(self.verify())), first)
+                self.assertEqual(len(self.hermes()["cards"]), 1)
+
+    def test_own_card_does_not_hide_another_browser_card(self):
+        self.verify()
+        self.add_card("t_other", status="running", assignee="if-explorer", title="explore")
+        self.assertEqual(self.verify().returncode, 4)
+
+    def ok_text(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+
+class ReviewCardTest(CardExtras, CardsTest):
+    RUN = "2026-12-01-demo"
+
+    def review(self, role, *extra):
+        argv = ["review-card", "--role", role, "--run", self.RUN, "--brief-file", str(self.brief)]
+        return self.cli(*argv, *extra)
+
+    def tree(self):
+        return self.project / ".worktrees" / f"scribe_{self.RUN}"
+
+    def create_argv(self, title, assignee, workspace, skill, key, branch=None, model="m-std"):
+        argv = ["create", title, "--assignee", assignee, "--workspace", workspace]
+        if branch:
+            argv += ["--branch", branch]
+        return argv + ["--body-file", str(self.brief), "--skill", skill, "--idempotency-key", key,
+                       "--model", model, "--json"]
+
+    def test_auditor_happy_path(self):
+        out = self.ok("review-card", "--role", "auditor", "--run", self.RUN, "--brief-file",
+                      str(self.brief), "--tier", "standard")
+        self.assertEqual(out, {"card": "t_00000001", "role": "auditor", "run": self.RUN,
+                               "flow": None, "worktree": None, "branch": None, "base": None,
+                               "baseSha": None, "model": "m-std"})
+        self.assertEqual(self.hermes_writes(), [self.create_argv(
+            f"review {self.RUN} audit", "if-auditor", f"dir:{self.project}",
+            "issue-flow-auditor", f"if-review:{self.RUN}:auditor")])
+        self.assertEqual(self.gh_calls(), [])
+        self.assertFalse((self.project / ".worktrees").exists())
+
+    def test_explorer_happy_path(self):
+        out = self.ok("review-card", "--role", "explorer", "--run", self.RUN, "--brief-file",
+                      str(self.brief), "--flow", "checkout", "--tier", "standard")
+        self.assertEqual(out, {"card": "t_00000001", "role": "explorer", "run": self.RUN,
+                               "flow": "checkout", "worktree": None, "branch": None, "base": None,
+                               "baseSha": None, "model": "m-std"})
+        self.assertEqual(self.hermes_writes(), [self.create_argv(
+            f"review {self.RUN} explore checkout", "if-explorer", f"dir:{self.project}",
+            "issue-flow-explorer", f"if-review:{self.RUN}:explorer:checkout")])
+        self.assertEqual(self.gh_calls(), [])
+        self.assertFalse((self.project / ".worktrees").exists())
+
+    def test_scribe_happy_path_and_options(self):
+        out = self.ok("review-card", "--role", "scribe", "--run", self.RUN, "--brief-file",
+                      str(self.brief), "--base", "origin/main", "--tier", "standard",
+                      "--max-runtime", "2h")
+        branch = f"review/{self.RUN}"
+        self.assertEqual(out, {"card": "t_00000001", "role": "scribe", "run": self.RUN,
+                               "flow": None, "worktree": str(self.tree()), "branch": branch,
+                               "base": "origin/main",
+                               "baseSha": git(self.project, "rev-parse", "origin/main"),
+                               "model": "m-std"})
+        self.assertEqual(git(self.tree(), "branch", "--show-current"), branch)
+        expected = self.create_argv(f"review {self.RUN} scribe r1", "if-scribe",
+                                    f"worktree:{self.tree()}", "issue-flow-scribe",
+                                    f"if-review:{self.RUN}:scribe:1", branch=branch)
+        expected[-1:-1] = ["--max-runtime", "2h"]
+        self.assertEqual(self.hermes_writes(), [expected])
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_title_override_and_model_flag(self):
+        out = self.ok("review-card", "--role", "auditor", "--run", self.RUN, "--brief-file",
+                      str(self.brief), "--title", "T", "--model", "custom")
+        self.assertEqual(out["model"], "custom")
+        argv = self.hermes_calls()[0]
+        self.assertEqual(argv[1], "T")
+        self.assertEqual(argv[argv.index("--model") + 1], "custom")
+
+    def test_no_tier_adds_no_model_flag(self):
+        self.ok("review-card", "--role", "auditor", "--run", self.RUN, "--brief-file",
+                str(self.brief))
+        self.assertNotIn("--model", self.hermes_calls()[0])
+
+    def test_strong_tier_without_a_key_is_an_error(self):
+        self.write_settings(modelStandard="m-std")
+        self.assertEqual(self.review("auditor", "--tier", "strong").returncode, 1)
+        self.assertEqual(self.hermes_calls(), [])
+
+    def test_validation_failures_exit_1_and_write_nothing(self):
+        cases = {
+            "run without a date": ("auditor", ["--run", "demo"]),
+            "run with a bad date": ("auditor", ["--run", "2026-12-1-demo"]),
+            "run with no slug": ("auditor", ["--run", "2026-12-01"]),
+            "run with upper case": ("auditor", ["--run", "2026-12-01-Demo"]),
+            "run with a slash": ("auditor", ["--run", "2026-12-01-a/b"]),
+            "run with a trailing newline": ("auditor", ["--run", "2026-12-01-demo\n"]),
+            "bad flow slug": ("explorer", ["--flow", "Check Out"]),
+            "empty flow slug": ("explorer", ["--flow", ""]),
+            "explorer without flow": ("explorer", []),
+            "scribe without base": ("scribe", []),
+            "tier light": ("auditor", ["--tier", "light"]),
+            "tier light for a scribe": ("scribe", ["--base", "origin/main", "--tier", "light"]),
+            "round 0": ("scribe", ["--base", "origin/main", "--round", "0"]),
+        }
+        for name, (role, extra) in cases.items():
+            with self.subTest(name):
+                argv = ["review-card", "--role", role, "--run", self.RUN, "--brief-file",
+                        str(self.brief)]
+                if "--run" in extra:  # the case brings its own run id
+                    i = argv.index("--run")
+                    del argv[i:i + 2]
+                result = self.cli(*argv, *extra)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(result.stderr.startswith("cards.py: "), result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(self.hermes_calls(), [])
+                self.assertEqual(self.gh_calls(), [])
+                self.assertFalse((self.project / ".worktrees").exists())
+
+    def test_long_brief_exits_1_and_writes_nothing(self):
+        self.brief.write_text("x" * 8193)
+        for role, extra in (("auditor", []), ("explorer", ["--flow", "a"]),
+                            ("scribe", ["--base", "origin/main"])):
+            with self.subTest(role=role):
+                result = self.review(role, *extra)
+                self.assertEqual(result.returncode, 1)
+                self.assertTrue(result.stderr.startswith("cards.py: brief"), result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(self.hermes_calls(), [])
+                self.assertFalse((self.project / ".worktrees").exists())
+        self.brief.write_text("x" * 8192)
+        self.assertEqual(self.review("auditor").returncode, 0)
+
+    def test_explorer_exits_4_while_a_browser_card_is_in_flight(self):
+        for assignee in ("if-verifier", "if-explorer"):
+            for status in ("ready", "running"):
+                with self.subTest(assignee=assignee, status=status):
+                    self.set_hermes(cards={}, keys={})
+                    if self.hermes_log.exists():
+                        self.hermes_log.unlink()
+                    self.add_card("t_other", status=status, assignee=assignee,
+                                  title="another run")
+                    result = self.review("explorer", "--flow", "checkout")
+                    self.assertEqual(result.returncode, 4, result.stderr)
+                    self.assertTrue(result.stderr.startswith("cards.py: "), result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(self.hermes_writes(), [])
+                    self.assertEqual(list(self.hermes()["cards"]), ["t_other"])
+
+    def test_explorer_passes_when_those_cards_are_done(self):
+        self.add_card("t_a", status="done", assignee="if-explorer")
+        self.add_card("t_b", status="done", assignee="if-verifier")
+        self.add_card("t_c", status="ready", assignee="if-worker")
+        self.assertEqual(self.review("explorer", "--flow", "checkout").returncode, 0)
+
+    def test_explorer_rerun_returns_its_own_card_while_it_runs(self):
+        first = self.ok("review-card", "--role", "explorer", "--run", self.RUN,
+                        "--brief-file", str(self.brief), "--flow", "checkout")
+        state = self.hermes()
+        state["cards"][first["card"]]["task"]["status"] = "running"
+        self.set_hermes(**state)
+        again = self.ok("review-card", "--role", "explorer", "--run", self.RUN,
+                        "--brief-file", str(self.brief), "--flow", "checkout")
+        self.assertEqual(again, first)
+        self.assertEqual(len(self.hermes()["cards"]), 1)
+        # A second flow is another card, and the first one is in flight.
+        self.assertEqual(self.review("explorer", "--flow", "login").returncode, 4)
+
+    def test_auditor_and_scribe_ignore_the_browser_check(self):
+        self.add_card("t_busy", status="running", assignee="if-explorer", title="x")
+        self.add_card("t_busy2", status="ready", assignee="if-verifier", title="y")
+        self.assertEqual(self.review("auditor").returncode, 0)
+        self.assertEqual(self.review("scribe", "--base", "origin/main").returncode, 0)
+        self.assertNotIn("list", [c[0] for c in self.hermes_calls()])
+
+    def test_scribe_reuses_its_worktree_and_makes_no_second_card(self):
+        first = self.ok("review-card", "--role", "scribe", "--run", self.RUN, "--brief-file",
+                        str(self.brief), "--base", "origin/main")
+        (self.tree() / "kept.txt").write_text("work in progress")
+        again = self.ok("review-card", "--role", "scribe", "--run", self.RUN, "--brief-file",
+                        str(self.brief), "--base", "origin/main")
+        self.assertEqual(first, again)
+        self.assertTrue((self.tree() / "kept.txt").exists())
+        self.assertEqual(len(self.hermes()["cards"]), 1)
+        self.assertEqual(len([c for c in self.hermes_writes() if c[0] == "create"]), 2)
+        self.assertEqual(git(self.project, "worktree", "list").count("scribe_"), 1)
+
+    def test_scribe_worktree_on_another_branch_is_an_error(self):
+        subprocess.run([sys.executable, str(SCRIPT.parent / "worktree.py"), "create", "--project",
+                        str(self.project), "--task", f"scribe_{self.RUN}", "--branch",
+                        "review/other", "--base", "origin/main"], check=True, capture_output=True)
+        result = self.review("scribe", "--base", "origin/main")
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith("cards.py: worktree"), result.stderr)
+        self.assertEqual(self.hermes_calls(), [])
+
+    def test_a_returned_done_or_archived_card_is_an_error(self):
+        roles = (("auditor", []), ("explorer", ["--flow", "checkout"]),
+                 ("scribe", ["--base", "origin/main"]))
+        for role, extra in roles:
+            for status in ("done", "archived"):
+                with self.subTest(role=role, status=status):
+                    self.set_hermes(cards={}, keys={})
+                    first = self.ok("review-card", "--role", role, "--run", self.RUN,
+                                    "--brief-file", str(self.brief), *extra)
+                    state = self.hermes()
+                    state["cards"][first["card"]]["task"]["status"] = status
+                    self.set_hermes(**state)
+                    result = self.review(role, *extra)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("archive it", result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(len(self.hermes()["cards"]), 1)
+                    if role == "scribe":
+                        git(self.project, "worktree", "remove", "-f", "-f", str(self.tree()))
+                        git(self.project, "branch", "-D", f"review/{self.RUN}")
+
+    def test_idempotency_keys_and_titles_per_role_and_round(self):
+        self.ok("review-card", "--role", "auditor", "--run", self.RUN, "--brief-file",
+                str(self.brief))
+        self.ok("review-card", "--role", "explorer", "--run", self.RUN, "--brief-file",
+                str(self.brief), "--flow", "a-b")
+        self.ok("review-card", "--role", "scribe", "--run", self.RUN, "--brief-file",
+                str(self.brief), "--base", "origin/main")
+        self.ok("review-card", "--role", "scribe", "--run", self.RUN, "--brief-file",
+                str(self.brief), "--base", "origin/main", "--round", "2")
+        creates = [c for c in self.hermes_writes() if c[0] == "create"]
+        got = [(c[1], c[c.index("--idempotency-key") + 1]) for c in creates]
+        run = self.RUN
+        self.assertEqual(got, [
+            (f"review {run} audit", f"if-review:{run}:auditor"),
+            (f"review {run} explore a-b", f"if-review:{run}:explorer:a-b"),
+            (f"review {run} scribe r1", f"if-review:{run}:scribe:1"),
+            (f"review {run} scribe r2", f"if-review:{run}:scribe:2")])
+        self.assertEqual(len(self.hermes()["cards"]), 4)
+        self.assertEqual(len(self.hermes()["keys"]), 4)
+
+    def test_other_run_makes_another_card(self):
+        self.assertEqual(self.review("auditor").returncode, 0)
+        self.ok("review-card", "--role", "auditor", "--run", "2026-12-02-next", "--brief-file",
+                str(self.brief))
+        self.assertEqual(len(self.hermes()["cards"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
