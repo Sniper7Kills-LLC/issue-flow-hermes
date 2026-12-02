@@ -12,7 +12,7 @@ For the next working session. Read `design.md` first.
 - Phase 2, steps 1 and 2 and part of step 4 (see "Next"): `upstream.lock` and
   `scripts/upstream_sync.py`; `forge.py`, `cards.py`, `worktree.py` under
   `skills/issue-flow-pm/scripts/`; the worker and checker runbooks. Their interface is
-  `phase2-contract.md`. Tests: `python3 -m unittest discover -s tests` (117 tests).
+  `phase2-contract.md`. Tests: `python3 -m unittest discover -s tests` (142 tests).
   Not run against the real `gh`, `tea` or `hermes` yet; the Gitea command forms are from
   `references/forge.md` only.
 
@@ -36,16 +36,38 @@ For the next working session. Read `design.md` first.
 
 1. Done. `upstream.lock` and a sync check, after the Codex port's `upstream_sync.py`.
 2. Done. `forge.py` and `cards.py` (`launch`, `check`, `check-verdict`, `rework`,
-   `checkpoint`, `escalate`, `finish`), with unit tests.
-3. Profile `if-pm`; `SOUL.md` for the three roles. Open: the agent's write tool refuses
-   `SOUL.md` files until the operator allows it.
-4. Skills: `issue-flow-pm` (port of the upstream PM skill; not started),
-   `issue-flow-worker` and `issue-flow-checker` (written, not yet run on a card). Still
-   needed for them: `install.sh` (copies `references/` and `gitea-ci-watch.sh` into the
-   worker skill) and `hooks/readonly-guard.py` (design 4.4).
-5. Open spike question: the PM chat wake on card events (spike question 3).
+   `checkpoint`, `escalate`, `finish`) and `preflight.py`, with unit tests.
+3. `SOUL.md` for the three roles: written in `profiles/`. Not yet copied into the live
+   profiles, and the profile `if-pm` is not created. Do both with `install.sh`.
+4. Skills: `issue-flow-pm`, `issue-flow-worker` and `issue-flow-checker` are written. None
+   has run yet. The PM skill finds 158 of the 191 upstream rules by text, and 187 with the
+   aliases in `pm-port-aliases.json`; 4 rules are removed (no Hermes equivalent). The
+   build scripts of the PM port are in `~/src/issue-flow-hermes-notes/pm-port-build/`.
+   Still needed: `install.sh` (installs the three skills and the `SOUL.md` files, and
+   copies `references/` and `gitea-ci-watch.sh` into the worker skill) and
+   `hooks/readonly-guard.py` (design 4.4).
+5. Open spike question: the PM chat wake on card events (spike question 3). The PM skill
+   works either way; the passage is marked `SPIKE-Q3`.
 6. Exit test: a three-member batch on the spike repository, with one forced rework and one
    forced escalation.
+
+Gaps found by the PM port, not yet decided:
+
+- `cards.py` has no command for: the `light` to `standard` step, a fix worker on the
+  integration branch (no `issue/` branch, no status change), a card comment or unblock
+  after an answer. The PM skill uses raw `hermes kanban` calls for these.
+- A second check at the same SHA and a relaunch after `archive` depend on Hermes making a
+  new card for a reused idempotency key after archive. Not verified.
+- Not verified against the real CLI: where the block reason is in `show --json`, the
+  field names of `list --json`, and whether `list --json` output is stable between
+  polls (the fallback watch compares it).
+- A `crossCheck` URL added after launch goes in a card comment; the worker runbook reads
+  it only from the brief.
+- The worker runbook says a worker runs on `standard`; design section 12 also allows
+  `light` and `strong` at plan time. Design 4.2 and 12 disagree on the tier of the PM's
+  children (the skill uses `light`).
+- The hard rule "a deploy is done only when browser-verified" is kept, but the verifier
+  is phase 3; Stage D uses an HTTP check until then.
 
 Use the cheapest model that fits each task. Scripts and runbooks: standard tier. The PM
 skill port: strong tier.

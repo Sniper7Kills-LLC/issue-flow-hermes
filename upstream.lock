@@ -74,9 +74,9 @@ upstream_path = "issue-flow/hooks/hooks.json"
 
 [[file]]
 path = "skills/issue-flow-pm/scripts/preflight.py"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "a4274436cbe1ba41b50f25d52c5c41d9e6a317e707d6eef5ae88c92e7e9af7a1"
-notes = "Ported by the PM skill step."
+notes = "Hook wrapper removed, --project, port version from .issue-flow.hermes.json. Digest logic stays."
 upstream_path = "issue-flow/hooks/preflight.py"
 
 [[file]]
@@ -158,37 +158,37 @@ upstream_path = "issue-flow/scripts/verify_claim.py"
 
 [[file]]
 path = "skills/issue-flow-pm/SKILL.md"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "85a1e36eb0dad721a84156d839128f7b5783cbe378c31c0255efec5d4b5a25c5"
-notes = "Ported by the PM skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/SKILL.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/batching.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "6c0188a55feb1b53bcde5f3aff1c9bdfacfb824799a961e02cdcab8273fd84ea"
-notes = "Ported by the PM skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/batching.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/collaboration.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "298c3458649dbf188da0d6839035de09844df0c5ef8f9c0e699e0ff251bbceb4"
-notes = "Ported by the PM skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/collaboration.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/deploy.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "de765b063ec88e254a5969728630e60bb56922af93efa6a04a03c532016c40e9"
-notes = "Ported by the PM skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/deploy.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/issue-worker.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "1124a6ad26a4a93cc86762c822079cc3dcd2c68ac482a105816ec517b6e6f8d2"
-notes = "Ported by the PM skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/issue-worker.md"
 
 [[file]]
@@ -200,30 +200,30 @@ upstream_path = "issue-flow/skills/issue-flow/references/labels.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/parallelism.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "521d8c02e06697417da75e507dc63fa017fbb9bdbc1279ecda369251b355ffbc"
-notes = "Ported by the PM skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/parallelism.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/session-config.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "c5dbe73558242061fe43b44297592db47d82fe24af57b3e9bd23b7df683270b7"
-notes = "Ported by the PM skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/session-config.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/spec-maintenance.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "0a173fa6897f0ddf277cc2bb6e06b287b2d3896ea09dfbaa0933ea052e5301ba"
-notes = "Ported by the PM skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/spec-maintenance.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/worktrees.md"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "95c95ad5f319c601e3f7c8603dd9b50066108390614f349ce993126adf2800d9"
-notes = "Ported by the PM skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/worktrees.md"
 
 [[file]]
@@ -481,6 +481,24 @@ notes = "Port-only file."
 
 [[file]]
 path = "profiles/if-worker/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "docs/pm-port-aliases.json"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/preflight/gh"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_preflight.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

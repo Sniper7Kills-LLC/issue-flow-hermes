@@ -72,7 +72,7 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
 | `U/agents/issue-worker.md` | `skills/issue-flow-worker/SKILL.md` | deferred |
 | `U/agents/criteria-checker.md` | `skills/issue-flow-checker/SKILL.md` | deferred |
-| `U/hooks/preflight.py` | `skills/issue-flow-pm/scripts/preflight.py` | deferred |
+| `U/hooks/preflight.py` | `skills/issue-flow-pm/scripts/preflight.py` | deferred (now patched; prints the digest as plain text, an exception to section 1) |
 | `U/agents/deploy-verifier.md`, `code-auditor.md`, `review-scribe.md`, `ux-explorer.md` | `skills/issue-flow-<verifier, auditor, scribe, explorer>/SKILL.md` | deferred |
 | `U/scripts/usage.py` | `skills/issue-flow-pm/scripts/usage.py` | deferred |
 | `U/skills/<project-inherit, project-planner, project-review, repo-mirror, spec-to-issues, spec-update>/**` | `skills/<same name>/<same relative path>` | deferred |
@@ -176,7 +176,9 @@ missing steps. On failure the stderr line names the step that failed.
 Exit codes of `cards.py`: 0 done, 1 error, 2 the card is not in a state the command
 accepts, 3 the issue was already escalated.
 
-`escalate` is the only code path that changes a card's model after creation.
+`escalate` is the only `cards.py` path that changes a card's model after creation. Open gap: the
+move of a failed `light` worker to `standard` (design section 12) has no command yet; the PM
+skill does it with `hermes kanban set-model` and then `rework` or `unblock`.
 
 ## 6. `skills/issue-flow-pm/scripts/worktree.py`
 
