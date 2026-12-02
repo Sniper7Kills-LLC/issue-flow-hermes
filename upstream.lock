@@ -1,0 +1,468 @@
+repository = "https://github.com/Sniper7Kills-LLC/claude-plugins"
+tag = "issue-flow--v0.21.0"
+commit = "39f2261b11cc1a5c6cf75ee1310bc2419767644f"
+
+[[file]]
+path = "issue-flow/.claude-plugin/plugin.json"
+mode = "dropped"
+upstream_sha256 = "232befb0e4c3521ccc091867d8f8baf41281467020c5dd48f6ed5c00317976de"
+notes = "Claude Code plugin manifest."
+upstream_path = "issue-flow/.claude-plugin/plugin.json"
+
+[[file]]
+path = "issue-flow/README.md"
+mode = "dropped"
+upstream_sha256 = "eb672e5a074eabfdd3c58238b4070705823e1d8a13064934b9f21bac006e55c4"
+notes = "Upstream plugin README; the port has its own."
+upstream_path = "issue-flow/README.md"
+
+[[file]]
+path = "skills/issue-flow-auditor/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "6e2dc453867c70efcc94995a429d718c358c1deba65230a503a1e7cabd669826"
+notes = "Ported by its agent skill step."
+upstream_path = "issue-flow/agents/code-auditor.md"
+
+[[file]]
+path = "skills/issue-flow-checker/SKILL.md"
+mode = "rewritten"
+upstream_sha256 = "bbe26aa9e93fb6ecb7e3be856d09095ca63aecd73406f8f914822c0c28b02de8"
+notes = "Runbook for a Kanban card run; verdict by Kanban tool call."
+upstream_path = "issue-flow/agents/criteria-checker.md"
+
+[[file]]
+path = "skills/issue-flow-verifier/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "b7f5f2554e314e1aa0469dccd6f68a7189d84564331b99fb977771bf17b0a3d0"
+notes = "Ported by its agent skill step."
+upstream_path = "issue-flow/agents/deploy-verifier.md"
+
+[[file]]
+path = "skills/issue-flow-worker/SKILL.md"
+mode = "rewritten"
+upstream_sha256 = "c46000354800304f1b6c1d50944345a6d440a294ee768f1d0f03c01a0746e5d0"
+notes = "Runbook for a Kanban card run; verdict by Kanban tool call."
+upstream_path = "issue-flow/agents/issue-worker.md"
+
+[[file]]
+path = "skills/issue-flow-scribe/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "3a372336d9e61b9602c725e51d31246a179fde49f93a30e5f6f5af5638b7f55b"
+notes = "Ported by its agent skill step."
+upstream_path = "issue-flow/agents/review-scribe.md"
+
+[[file]]
+path = "skills/issue-flow-explorer/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "ff8061fccbd2f2929b6838b99b0b51620326f354f615fc0be4dec2f9f89156da"
+notes = "Ported by its agent skill step."
+upstream_path = "issue-flow/agents/ux-explorer.md"
+
+[[file]]
+path = "issue-flow/hooks/guard-spawn.py"
+mode = "dropped"
+upstream_sha256 = "24a9b73d993343d5d917947540ac87c848cf97f602f9e65cb7b7125095c60888"
+notes = "Claude Code spawn guard; Hermes has no spawn hook."
+upstream_path = "issue-flow/hooks/guard-spawn.py"
+
+[[file]]
+path = "issue-flow/hooks/hooks.json"
+mode = "dropped"
+upstream_sha256 = "a0d321b823f0c39774e2d97629868aa1255e4d96a5ba707c82b7448f574fd1a5"
+notes = "Claude Code hook registration; not used in Hermes."
+upstream_path = "issue-flow/hooks/hooks.json"
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/preflight.py"
+mode = "deferred"
+upstream_sha256 = "a4274436cbe1ba41b50f25d52c5c41d9e6a317e707d6eef5ae88c92e7e9af7a1"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/hooks/preflight.py"
+
+[[file]]
+path = "references/external-apis.md"
+mode = "verbatim"
+upstream_sha256 = "9af5a4f0b41953672df26201544e96497731819f2b3568bfcb31a6e9ab02e9e8"
+notes = ""
+upstream_path = "issue-flow/references/external-apis.md"
+
+[[file]]
+path = "references/finding-policy.md"
+mode = "verbatim"
+upstream_sha256 = "454a7f6cf8360e7d8051bfb9b12c6e3ea5cfcd6b518d23f5a3b2ae26be8d6fe8"
+notes = ""
+upstream_path = "issue-flow/references/finding-policy.md"
+
+[[file]]
+path = "references/forge.md"
+mode = "verbatim"
+upstream_sha256 = "9eb251d90ce79eb5edf9fcb457b264fa9c250a303997def9311129eae9211e7c"
+notes = ""
+upstream_path = "issue-flow/references/forge.md"
+
+[[file]]
+path = "references/ste.md"
+mode = "verbatim"
+upstream_sha256 = "77628f46bd90f3e0376268b8ecec3253fdf33650662a0b027366f08c33c06754"
+notes = ""
+upstream_path = "issue-flow/references/ste.md"
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/gitea-ci-watch.sh"
+mode = "verbatim"
+upstream_sha256 = "cde6952af3430a7dbb91c39ecc35194329f7cad2f026ca47a96baefdede6ecbc"
+notes = ""
+upstream_path = "issue-flow/scripts/gitea-ci-watch.sh"
+
+[[file]]
+path = "issue-flow/scripts/peers.py"
+mode = "dropped"
+upstream_sha256 = "218f9fab3c1d4307492bc1088f9b3b1eff8f07aeadcb7dffe3905b7dbcbfc268"
+notes = "Claude Code peer lookup; not used in Hermes."
+upstream_path = "issue-flow/scripts/peers.py"
+
+[[file]]
+path = "issue-flow/scripts/pricing.json"
+mode = "dropped"
+upstream_sha256 = "e29dc7ccda8f684db3a64928ca42f0a8a93f9343eb02697eb572f51e2e0b9eb4"
+notes = "Claude Code price table; not used in Hermes."
+upstream_path = "issue-flow/scripts/pricing.json"
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/state_cas.py"
+mode = "verbatim"
+upstream_sha256 = "00b9347c1176636844cfe3eccd1c1348dc1b7cce41d819e51682f7741445dc4a"
+notes = ""
+upstream_path = "issue-flow/scripts/state_cas.py"
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/usage.py"
+mode = "deferred"
+upstream_sha256 = "7b85a815c2902aaa8eb29511d1e950d0b52d854dab9679cd400ebf656806e21e"
+notes = "Phase 4."
+upstream_path = "issue-flow/scripts/usage.py"
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/verify_ci_ran.py"
+mode = "verbatim"
+upstream_sha256 = "aa09bf566281ce025c5fd8e4613f7917159be3885240591ff917d30a8b6adaae"
+notes = ""
+upstream_path = "issue-flow/scripts/verify_ci_ran.py"
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/verify_claim.py"
+mode = "verbatim"
+upstream_sha256 = "16c5f44611018a68984aab4eb733fcb2f4560fe6daa0eb5370561edff8832e65"
+notes = ""
+upstream_path = "issue-flow/scripts/verify_claim.py"
+
+[[file]]
+path = "skills/issue-flow-pm/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "85a1e36eb0dad721a84156d839128f7b5783cbe378c31c0255efec5d4b5a25c5"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/skills/issue-flow/SKILL.md"
+
+[[file]]
+path = "skills/issue-flow-pm/references/batching.md"
+mode = "deferred"
+upstream_sha256 = "6c0188a55feb1b53bcde5f3aff1c9bdfacfb824799a961e02cdcab8273fd84ea"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/skills/issue-flow/references/batching.md"
+
+[[file]]
+path = "skills/issue-flow-pm/references/collaboration.md"
+mode = "deferred"
+upstream_sha256 = "298c3458649dbf188da0d6839035de09844df0c5ef8f9c0e699e0ff251bbceb4"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/skills/issue-flow/references/collaboration.md"
+
+[[file]]
+path = "skills/issue-flow-pm/references/deploy.md"
+mode = "deferred"
+upstream_sha256 = "de765b063ec88e254a5969728630e60bb56922af93efa6a04a03c532016c40e9"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/skills/issue-flow/references/deploy.md"
+
+[[file]]
+path = "skills/issue-flow-pm/references/issue-worker.md"
+mode = "deferred"
+upstream_sha256 = "1124a6ad26a4a93cc86762c822079cc3dcd2c68ac482a105816ec517b6e6f8d2"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/skills/issue-flow/references/issue-worker.md"
+
+[[file]]
+path = "skills/issue-flow-pm/references/labels.md"
+mode = "verbatim"
+upstream_sha256 = "7597881cb704d29625787325f6c88e3729a9470379f7a417c309c5ae2dcb9750"
+notes = ""
+upstream_path = "issue-flow/skills/issue-flow/references/labels.md"
+
+[[file]]
+path = "skills/issue-flow-pm/references/parallelism.md"
+mode = "deferred"
+upstream_sha256 = "521d8c02e06697417da75e507dc63fa017fbb9bdbc1279ecda369251b355ffbc"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/skills/issue-flow/references/parallelism.md"
+
+[[file]]
+path = "skills/issue-flow-pm/references/session-config.md"
+mode = "deferred"
+upstream_sha256 = "c5dbe73558242061fe43b44297592db47d82fe24af57b3e9bd23b7df683270b7"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/skills/issue-flow/references/session-config.md"
+
+[[file]]
+path = "skills/issue-flow-pm/references/spec-maintenance.md"
+mode = "deferred"
+upstream_sha256 = "0a173fa6897f0ddf277cc2bb6e06b287b2d3896ea09dfbaa0933ea052e5301ba"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/skills/issue-flow/references/spec-maintenance.md"
+
+[[file]]
+path = "skills/issue-flow-pm/references/worktrees.md"
+mode = "deferred"
+upstream_sha256 = "95c95ad5f319c601e3f7c8603dd9b50066108390614f349ce993126adf2800d9"
+notes = "Ported by the PM skill step."
+upstream_path = "issue-flow/skills/issue-flow/references/worktrees.md"
+
+[[file]]
+path = "skills/project-inherit/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "1f00f2c75f45dcb43f39be22c89be97be5722db0b54ecb5d49f7504c7e0256bd"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/project-inherit/SKILL.md"
+
+[[file]]
+path = "skills/project-planner/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "826d24b0dcee8e87bef27cd2e7d6c9787416f286fd9876647b0e67d5d56c7ceb"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/project-planner/SKILL.md"
+
+[[file]]
+path = "skills/project-planner/references/scaffold.md"
+mode = "deferred"
+upstream_sha256 = "c27d15efb3e641e38b4fe1a3ff14e1722804cc33cd377d62f597c86b7465da38"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/project-planner/references/scaffold.md"
+
+[[file]]
+path = "skills/project-planner/references/spec-format.md"
+mode = "deferred"
+upstream_sha256 = "423e84cafeca1d1004cc8cacdf9e6f83a61887ad2a00c4fa6b715c3d58ed6c28"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/project-planner/references/spec-format.md"
+
+[[file]]
+path = "skills/project-planner/scripts/render-spec.py"
+mode = "deferred"
+upstream_sha256 = "d6fe9b720c86c7d2b49a63d82475a7f7e945c59e94b8d8fa2564699fb72f1856"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/project-planner/scripts/render-spec.py"
+
+[[file]]
+path = "skills/project-review/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "a77e614259c45f1f92e313296d15999f7fba3b614cfe0771e06500dfe151c99f"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/project-review/SKILL.md"
+
+[[file]]
+path = "skills/repo-mirror/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "116c57ac9f5ca1508e839d771af02b433159b4d1246f6abcbb7aa531629d6f13"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/repo-mirror/SKILL.md"
+
+[[file]]
+path = "skills/repo-mirror/scripts/mirror_filter.py"
+mode = "deferred"
+upstream_sha256 = "24940cdc7f711c8907b2ebdb5a6b87011fc8b20daf99896541f7e1c292e8c66b"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/repo-mirror/scripts/mirror_filter.py"
+
+[[file]]
+path = "skills/repo-mirror/templates/mirror.yml"
+mode = "deferred"
+upstream_sha256 = "fb6e50375d850e95f71c4d70186197f2275b6590d9aeb0835ff81a62afa90b02"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/repo-mirror/templates/mirror.yml"
+
+[[file]]
+path = "skills/spec-to-issues/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "777429a3f1c4e7f1b4abf456bbada3582a72e72db8139b8755deb3ea736864ed"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/spec-to-issues/SKILL.md"
+
+[[file]]
+path = "skills/spec-update/SKILL.md"
+mode = "deferred"
+upstream_sha256 = "2e1259e8059fe0c7de32ca9c75be97a48e62e45f263af55fed5cacaca0ac986c"
+notes = "Phase 4."
+upstream_path = "issue-flow/skills/spec-update/SKILL.md"
+
+[[file]]
+path = "evals/rule-inventory.json"
+mode = "deferred"
+upstream_sha256 = "4afa5a7094d1b140da66289447ea325e1f930e4e4044e019d3f141ec7476c3d5"
+notes = "Phase 4."
+upstream_path = "evals/rule-inventory.json"
+
+[[file]]
+path = "scripts/rule-coverage.py"
+mode = "deferred"
+upstream_sha256 = "0aa507865a57dfc479a96519daed62c8e4cd00fdbca8e64bf436bb638da5a101"
+notes = "Phase 4."
+upstream_path = "scripts/rule-coverage.py"
+
+[[file]]
+path = ".gitignore"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "LICENSE"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "README.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "docs/HANDOFF.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "docs/design.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "docs/hermes-capabilities.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "docs/phase2-contract.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "docs/spike-2026-12-01.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "scripts/upstream_sync.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/cards.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/forge.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/worktree.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/cards/hermes"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/forge/fakeforge.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/forge/gh"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/forge/tea"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/upstream_sync/tree/new.txt"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/upstream_sync/tree/patched.txt"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/upstream_sync/tree/rewritten.txt"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/upstream_sync/tree/sub/verbatim.txt"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/upstream_sync/tree/upstream.lock"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_cards.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_forge.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_upstream_sync.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_worktree.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
