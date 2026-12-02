@@ -420,3 +420,143 @@ so the package also ships a desktop half.
   the way the Hermes source does it for a unified package (found by reading the source;
   cite file:line), and `--uninstall --dashboard-plugin` removes what it added. Any step
   the operator must do in the app (enable switch, Rescan) is printed as an ACTION line.
+
+## 11. Projects plugin, second version (settings, clients, Discord, new repositories)
+
+Found on the operator's host on 2026-12-02, and the reason for the changes to 10.3:
+
+- One gateway runs, on the default profile, with `gateway.multiplex_profiles: true` and an
+  empty `gateway.profile_routes`. The one Discord bot is the default profile's shared bot.
+  A prompt written to the `if-pm` profile's `discord.channel_prompts` (10.3) therefore has no
+  effect, and a project channel is answered by the default profile.
+- The operator uses the desktop Webapp. The page of 10.5 is the maintained UI. The dashboard
+  tab of 10.4 keeps its present functions and gets none of the new ones; every route it
+  calls keeps its present request and response shape.
+
+Rules of sections 1 and 10.2 still apply. `projects.py` stays the only writer; the plugin
+backend calls it as a subprocess and adds no logic of its own beyond input validation.
+Anything below that the real tools contradict is reported, not worked around.
+
+### 11.1 Settings
+
+File `$HERMES_HOME/issue-flow/settings.json`, atomic writes, unknown keys kept. Missing
+file or key means the default.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `dataDir` | `~/src` | Root for clones. A project's default path is `<dataDir>/<client>/<slug>`. `~` is expanded when used, and stored as typed. |
+| `pmProfile` | `if-pm` | Profile that a project channel is routed to and whose installed `usage.py` is used. |
+| `boardPrefix` | `if-` | Default board is `<boardPrefix><slug>`. |
+| `github.owner` | `null` | Default owner for a new repository. `null`: the first organisation of `gh api user/orgs`, else the login of `gh api user`. |
+| `github.visibility` | `private` | `private`, `internal` or `public`. |
+| `discord.guildId` | `null` | Server the bot works in. `null`: the only server the bot is in; more than one is an error that names them. |
+| `discord.freeResponse` | `true` | A bound project channel answers without an @mention. |
+
+Commands: `settings get` prints `{"settings": {...effective values...}, "file": {...stored values...}}`;
+`settings set --key K --value V` (repeatable pairs; `--value null` resets a key) validates and
+prints the same. An unknown key is an error.
+
+### 11.2 Clients
+
+The registry file gains `"clients": [{"slug", "name", "githubOwner", "discordCategory", "dataDir"}]`
+(`name` free text up to 80 characters; the last three may be `null` and then fall back to
+the settings). `version` stays 1: a registry without `clients` is read as having one client
+entry for each distinct `client` of its projects, with `name` equal to the slug, and is
+written back in the new shape on the next write.
+
+Commands: `client list` (each with its project count), `client add --slug S [--name N]
+[--github-owner O] [--discord-category ID] [--data-dir DIR]`, `client set --slug S ...`
+(same options, `none` clears one), `client remove --slug S` (refused while a project names
+it). `add` of a project with an unknown client creates the client entry (name = slug).
+
+### 11.3 Discord
+
+Token: read from the environment variable `DISCORD_BOT_TOKEN` of the process only. It is
+never read from a file by this tool, never printed, never logged, never written, and never
+part of an error message. With no token, every Discord command fails with one line that
+says the gateway process must have it. HTTP through `urllib` to `https://discord.com/api/v10`
+with `Authorization: Bot <token>`; base URL overridable with `ISSUE_FLOW_DISCORD_API` for
+tests (tests run a local `http.server` fake; no test reaches the network).
+
+- `discord channels`: `{"guild": {"id","name"}, "categories": [{"id","name"}], "channels":
+  [{"id","name","category": id|null, "boundTo": slug|null}]}`. Text channels only (type 0),
+  ordered as Discord orders them.
+- `discord create-channel --name N [--category ID | --client C] [--topic T]`: with `--client`,
+  use that client's `discordCategory`; when the client has none, create a category named as
+  the client's `name` (type 4), and store its id on the client. Then create the text channel
+  (type 0, `parent_id`). A name is lower-cased and reduced to `[a-z0-9-]`. An existing
+  channel of the same name under the same category is reused, not duplicated. HTTP 403
+  becomes: `the bot lacks the Manage Channels permission in this server`. Prints
+  `{"channel": {"id","name","category"}, "created": {"category": bool, "channel": bool}}`.
+
+Binding a channel to a project replaces 10.3. All three writes go to the config of the
+profile whose gateway owns the shared bot (the default profile: `$HERMES_HOME/config.yaml`),
+unless reading the Hermes source shows a key is read from the served profile's file
+instead; cite file:line for each of the three:
+
+1. A `gateway.profile_routes` entry `{name: issue-flow-<slug>, platform: discord, guild_id,
+   chat_id: <channel>, profile: <pmProfile>}`. One entry for each project; an entry of that
+   name is replaced; other entries are never touched or reordered.
+2. `discord.channel_prompts.<channel>`: the text of 10.3.
+3. When `discord.freeResponse` is true: the channel id in `discord.free_response_channels`
+   (kept in the form the file already uses: comma string or YAML list).
+
+Unbinding (`set --discord-channel none`, `remove`) removes exactly those three. The Discord
+channel itself is never deleted. How each key is written (the `hermes config` CLI where it
+can express the value, else the fail-closed text edit of 10.3 extended to these keys) is
+decided on a temporary Hermes home with the real CLI, and every write is read back through
+`hermes config get` and rolled back when the read-back differs. The command output says
+whether the gateway must be restarted for a new route (from the source, cited).
+
+### 11.4 New repositories
+
+`add` gains a third source: `--create-repo [OWNER/]NAME [--visibility V] [--description D]`
+(exclusive with `--path` and `--clone`). Steps: refuse when `gh repo view OWNER/NAME`
+succeeds (the message says to use `--clone`); `gh repo create OWNER/NAME --<visibility>
+--add-readme [--description D]`; then continue as `--clone` does with the new repository's
+URL. GitHub only; `gh` must be logged in. A failure after the repository was created says
+so and names it; a second run with `--clone` finishes the job. `created.repo` is added to
+the output. A `github owners` command prints `{"login", "orgs": [...], "default": owner}`.
+
+`add --dest`, when absent, is now `<client dataDir or settings dataDir>/<client>/<slug>`.
+`add --discord-create [--discord-name N]` creates the channel (11.3, `--client` form, name
+default `<slug>`) and binds it; exclusive with `--discord-channel`.
+
+`show` and `list` add to each project `"state": {"exists": bool, "configured": bool
+(.issue-flow.json is in the clone), "spec": bool (docs/specs/ holds a file), "openCards": n|null}`.
+
+### 11.5 Backend routes (added; existing ones unchanged)
+
+`GET /settings`, `PUT /settings` (body: key/value object), `GET /clients`' present shape stays
+and `GET /clients/full`, `POST /clients`, `PATCH /clients/{slug}`, `DELETE /clients/{slug}`,
+`GET /discord/channels`, `POST /discord/channels`, `GET /github/owners`, and `POST /projects`
+accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreate`,
+`discordName`). Each maps to one `projects.py` call.
+
+### 11.6 The page (desktop half)
+
+- **Settings**: a settings page registered the way the SDK reference gives for plugin
+  settings pages, showing the keys of 11.1 from `GET /settings` and saving through
+  `PUT /settings`. Server-side, so every browser and the scripts see the same values.
+- **Clients**: a section to add, rename and remove clients and set their GitHub owner,
+  Discord category and data directory.
+- **Add project**, in this order: client (a choice of the known clients, plus "new client");
+  project name (slug, validated as typed); source, one of "new GitHub repository" (owner
+  choice from `GET /github/owners`, name default = slug, visibility), "clone a URL",
+  "existing folder"; the folder, filled in from the data directory, client and slug, and
+  editable; Discord, one of "none", "existing channel" (a choice from `GET /discord/channels`,
+  channels bound to another project shown as taken), "new channel" (name default = slug,
+  under the client's category). A failing Discord or GitHub lookup shows its error beside
+  that part and leaves the rest of the form usable.
+- **After a project is added**, and on each project row: a "Next step" text that depends on
+  `state`: no `.issue-flow.json` and no spec: planning. It shows the prompt to give the PM
+  ("Load the skill project-planner and plan this project. Repository: <path>. Board:
+  <board>." for an empty repository, "project-inherit" wording for one with code) with a
+  copy control, and says where to give it (the project's Discord channel when bound, else
+  a PM chat: `cd <path> && hermes -p <pmProfile>`). With a spec and no configuration: the
+  `issue-flow-pm` prompt of the README. Configured: nothing but the counts. If the SDK
+  reference documents a way to open a chat with a prepared draft, offer it as a second
+  control; if not, do not invent one.
+- Cleanup: one request in flight for each action with the control disabled meanwhile; every
+  error as text beside what caused it; no control without an effect; card counts show
+  "loading" until their request ends; empty states say what to do next.
