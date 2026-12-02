@@ -403,7 +403,7 @@ is an accelerator, never a dependency.
      never landed. Check for the hotfix issue: open and unworked → schedule it; never
      opened → open it now; merged and deployed green → clear the label and comment.
    - Issues `status:in-progress` with no open card, no worktree and no PR → resume or reset to `status:ready`.
-   - Then start the fallback board watch (Stage C, *Reading a worker notification*) before you launch any card.
+   - Then start the board watch (Stage C, *Reading a worker notification*) before you launch any card.
 
 ---
 
@@ -723,15 +723,15 @@ Hermes blocked the card after repeated failed runs) and `completed` (a checker c
 worker card completes only through `cards.py finish`). `gave_up`, `crashed` and
 `timed_out` also end a run.
 
-**How an event reaches you.** SPIKE-Q3: it is not yet verified that this chat session is
-woken by the events of cards that `cards.py` creates through the `hermes kanban create`
-CLI. A session that creates a card with the `kanban_create` tool is subscribed to it and
-woken; a card created through the CLI may not be. So work either way:
+**How an event reaches you.** No message wakes this chat session for a card that
+`cards.py` creates: a card made through the `hermes kanban create` CLI does not subscribe
+the session (verified in the exit test of 2026-12-01). The board watch is the only channel.
 
-- When a message about a card of this board arrives and wakes you, act on it as below.
-- From Phase 0 on, also keep one fallback watch running: a background shell,
+- If a message about a card of this board does arrive, act on it as below.
+- From Phase 0 on, keep one board watch running: a background shell,
   `terminal(background=true, notify=true)`, that exits when the board's `review`,
-  `blocked` or `done` cards change. Its exit notice gives you a turn.
+  `blocked` or `done` cards change. Its exit notice gives you a turn. Without the watch
+  you learn of no verdict.
 
   ```bash
   B=<board slug>; s() { for st in review blocked done; do hermes kanban --board "$B" list --json --status "$st"; done; }
@@ -746,7 +746,7 @@ woken; a card created through the CLI may not be. So work either way:
 Read each event in this order:
 
 1. **For an issue you have already gated or freed** → ignore it, whatever it carries. The
-   same result can reach you twice (a wake message and the fallback watch). A second
+   same result can reach you twice (two exits of the board watch, or a message and the watch). A second
    report is not new work.
 2. **A card that is `running` or `ready`** → not an outcome, whatever the message says.
    Take no action and keep the slot; the verdict follows. (A worker waits for its own CI
@@ -790,7 +790,7 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
 - **`checkpoint`** → the worker hit its turn budget with work pushed and nothing wrong. **Run the same card again**, never a new card: `python3 ${HERMES_SKILL_DIR}/scripts/cards.py checkpoint --issue <n> --card <id> --remaining "<one-line remaining>"`. The next run is a fresh worker process with an empty context — the context the checkpoint exists to discard is gone — in the same worktree and on the same branch, and it reads the full `remaining` text from the metadata of the prior attempt. **When the issue was escalated**, the card keeps its `strong` model and its `escalation:` card comment, and you post no second `escalated:` comment: it is the same attempt ("Escalation to the strong tier" below). **Do not touch the status label** — leave it exactly as the checkpointed worker left it: `status:in-review` if it had already opened the PR (runbook step 2), `status:in-progress` if it checkpointed during implementation before that. Either is correct, the replacement adopts the open PR rather than re-opening one, and flipping the label buys nothing but thrash. **`cards.py checkpoint` posts one terse comment** — `checkpoint <k>: <one-line remaining>, replacement spawned` — which is what invariant 6 requires of any state change, what the chain cap below counts, and what Phase 0 reconstructs an interrupted run from. It also adds a card comment that tells the next run to continue from the pushed branch, and queues the card again. No gate, no digest line, and **do not free the slot** — the issue is still in flight and its replacement occupies the same one. This is routine flow control, not an exception — a long issue is *expected* to take two or three workers. **Keep the worktree**: it belongs to the card, and the next run continues in it. The commits are safe on the remote; that is what makes the handoff free. **Cap the chain: after 3 consecutive checkpoints on one issue**, stop queuing the card again — a worker that checkpoints without visible progress recycles forever and pays a fresh context ramp each time. `forge.issue.status.set <n> status:needs-feedback` (or `status:blocked` if the last `remaining` names a hard blocker) — it removes whichever single `status:` label the checkpointed worker left, `status:in-review` or `status:in-progress` — comment with the chain of `remaining` notes, free the slot, and park it per the feedback policy. The card stays in `review`, and its parked issue no longer counts as a slot (Stage B step 2); send the answer to it later with `cards.py rework`. Count the chain from those checkpoint comments, and reset it whenever a checkpoint's PR shows new commits.
 - **`ready-to-merge`** → sub-merge below (never on the worker's word alone):
   1. Verify: all PR threads resolved, PR targets the **integration branch**, worker reported the **local checks green** (`localChecks` in its verdict), and the session's `practices` were met (tests-first evidence, E2E where required, coverage threshold, commit style, docs — see [session-config.md](references/session-config.md)). When the PR adds or changes tests, `localChecks` must also carry the **pre-patch check** — the new tests were run against the pre-patch code and failed (the `issue-flow-worker` runbook, Verify): a test that already passed before the change is evidence of nothing, and its green is permanent. Missing or unstated goes back to the worker like any other unevidenced practice. A practice missed without a stated reason goes back to the worker; it is not waived at the gate. No provider CI to wait for.
-  1b. **Acceptance criteria gate.** The worker returns `criteria: [{text, met, evidence}]` — one entry per acceptance criterion in the issue body. Check the list is **complete** (every criterion in the issue appears) and that each `met: true` carries real evidence (a test name, a command output, a file:line). Any criterion `met: false`, missing, or evidenced only by "implemented" goes **back to the worker** with the specific criterion quoted; a criterion the worker argues is wrong or unbuildable is a product question → `forge.issue.status.set <n> status:needs-feedback` (removes `status:in-review`), not a waiver. Acceptance criteria are the definition of done that `spec-to-issues` wrote down — this is where they are enforced, not months later in `project-review`.
+  1b. **Acceptance criteria gate.** The worker returns `criteria: [{text, met, evidence}]` — one entry per acceptance criterion in the issue body. Check the list is **complete** (every criterion in the issue appears) and that each `met: true` carries real evidence (a test name, a command output, a file:line). Any criterion `met: false`, missing, or evidenced only by "implemented" goes **back to the worker** with the specific criterion quoted; a criterion the worker argues is wrong or unbuildable is a product question → `forge.issue.status.set <n> status:needs-feedback` (removes `status:in-review`), not a waiver. Acceptance criteria are the definition of done that `spec-to-issues` wrote down — this is where they are enforced, not months later in `project-review`. **Send a member back from this step once.** That send-back is the member's one rework round. When the next verdict arrives, run the independent check of step 1c on its head whatever the verdict claims, and act on the check's result: a criterion still `unmet` or `unclear` is the re-check failure of *Escalation* below, not a second send-back.
   1c. **Independent criteria check.** The worker's `criteria` list is its own claim, and step 1b checks only that each claim has evidence. In the batch #115 eval, a standard-tier worker on `worker-hard-error-lines` changed 2 of the 3 files its fix needed, and 3 of 4 hidden tests failed. Its verdict still said "4 criteria met", and step 1b passed it. So when steps 1 and 1b pass, run the criteria checker before any merge: write its brief to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py check --issue <n> --head-sha <PR head SHA> --brief-file <file> --tier standard` (or `--tier strong`; never lower). It makes a worktree detached at that SHA (`.worktrees/check_<n>`) and a card for the `if-checker` profile in it. Its runbook is the `issue-flow-checker` skill (installed in the `if-checker` profile). The brief holds `issue`, `head` (`<remote>/issue/<n>-<slug>`), `headSha` (the PR head SHA), `base` (the integration branch), `remote`, `testCommand`, and `criteria`: the acceptance criteria quoted from the issue body, numbered. **Never put the worker's verdict, its `criteria` or its `localChecks` in the brief.** The check is independent only while the checker cannot read the worker's claims. Do not wait in a turn for it: the checker card's `completed` event is your next turn (*Reading a worker notification*). Then run `cards.py check-verdict --issue <n> --card <checker card>` (exit 2: the card is not `done` yet), which prints the verdict and removes the check worktree, and act on its `criteria`:
      - **Every criterion `met`** → go on to step 2. Merge only the commit the checker checked: if the PR head is no longer its `headSha`, run the check again.
      - **Any criterion `unmet` or `unclear`** → send the member back to the worker for **one rework round** (see "Anything that goes back to the worker" below). Quote each such criterion with the checker's `status` and `evidence`. Do not change the label. When the worker returns `ready-to-merge` again, run the whole gate again, with a new check on the new head.
@@ -1133,7 +1133,7 @@ a pass, and fall back to the close rate (closed/total) as the burst-run health s
 empty, or the user says stop), the convergence check trips, no workable issues remain, everything left is
 `status:blocked`/`status:needs-feedback`/`status:awaiting-review`, or the token budget
 (if set) is spent. Reaching a limit **never abandons work in flight** — let running
-workers finish and gate their results, then stop. On stop: stop the fallback board watch (Stage C), then `git worktree list --porcelain`
+workers finish and gate their results, then stop. On stop: stop the board watch (Stage C), then `git worktree list --porcelain`
 → a tree under `.worktrees/` whose card is still open belongs to that card: leave it; a
 tree whose card is `done` or `archived`, on a merged or abandoned `issue/*` branch →
 remove it (`worktree.py remove`, with `--merged` when its PR merged) → `git worktree
