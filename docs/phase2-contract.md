@@ -197,3 +197,68 @@ Copied from the Codex port (`scripts/worktree.py`), unchanged. Task names are
 - A worker never calls `kanban_complete`. A checker never calls `kanban_request_review`.
 - A verdict JSON over 4096 characters is truncated by Hermes. The runbooks tell the agent
   to keep it under that and to put long evidence in the PR or an issue comment.
+
+## 8. Additions after the exit test
+
+Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
+
+- `hermes kanban --board B list --json` prints a JSON list. Each element has `id`,
+  `title`, `assignee`, `status`, `workspace_kind`, `workspace_path`, `branch_name`,
+  `model_override`, `skills`, `created_at`, `started_at`, `completed_at` and more. Two
+  calls with no change between them print the same bytes.
+- A blocked card: the block reason is `runs[-1].summary` of `show --json`, and also the
+  `reason` of the last `blocked` event (`events[].payload.reason`). Hermes also adds the
+  card comment `BLOCKED: <reason>`.
+- After `hermes kanban --board B archive <id>`, `create` with the same
+  `--idempotency-key` makes a new card. So "archive, then launch or check again" works.
+- A card made through the CLI does not wake the PM chat session.
+
+### 8.1 New `cards.py` commands
+
+| Command | Steps, in order | stdout JSON |
+|---|---|---|
+| `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that failed. 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. 3. The card's `model_override` must equal `modelLight`, else exit 2. 4. Issue comment `worker moved to the standard tier: <TEXT>`, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit). 7. `reopen-review` or `unblock`, reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
+| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Card status must be `blocked`, else exit 2. 2. Refuse text over 2048 characters. 3. Card comment: the text. 4. `unblock ID --reason answered`. 5. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
+| `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
+| `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
+| `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
+| `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. | `{"card", "verdict", "summary"}` |
+
+`finish` deletes a branch that starts with `issue/` or `fix/`.
+
+### 8.2 The read-only guard
+
+- It blocks every `hermes` command except `hermes --version`, `hermes kanban ... show`,
+  `hermes kanban ... list`, `hermes kanban ... runs` and `--help` forms. A read-only role
+  writes to the board only through its Kanban tools.
+- With no git worktree at the working directory (a scratch workspace), every write
+  outside the scratch roots is blocked.
+- `install.sh` installs it for `if-checker` and `if-verifier`.
+
+### 8.3 The verifier
+
+- Profile `if-verifier`, skill `issue-flow-verifier`, a port of upstream
+  `agents/deploy-verifier.md`. It returns the upstream verifier verdict JSON unchanged with
+  `kanban_complete(summary, metadata)`.
+- It never writes to the repository or the forge.
+
+### 8.4 `skills/issue-flow-pm/scripts/usage.py`
+
+A rewrite of upstream `scripts/usage.py` for Hermes data. Read only.
+
+- Input: `--board <slug>` (resolved as in section 3), optional `--issue N` (repeatable),
+  `--since <ISO date>`, `--hermes-home <dir>` (default `$HERMES_HOME` or `~/.hermes`),
+  `--format json|text` (default `json`).
+- Source: the board's cards and runs, and for each run the `owner_admitted` event, which
+  names the profile's `state.db` and the session id. The session row gives the model,
+  the request count, the token counts and the estimated cost.
+- Output (`json`): `{"board", "cards": [{"card", "title", "issue", "role", "runs":
+  [{"run", "model", "requests", "inputTokens", "outputTokens", "cacheReadTokens",
+  "cacheWriteTokens", "costUsd", "session", "missing": bool}]}], "byRole": {...},
+  "byModel": {...}, "total": {...}}`. `role` comes from the assignee
+  (`if-worker` → `worker` and so on). `issue` comes from the idempotency key or the title.
+  A run with no session row is listed with `"missing": true` and counts as zero.
+- `text`: the same numbers as a short table, like the upstream report where it applies.
+- It uses Hermes's own cost estimate. `pricing.json` is not ported.
+- The exact table and column names of the board database and of `state.db` come from the
+  real files on this machine (read-only) and from `docs/hermes-capabilities.md`.
