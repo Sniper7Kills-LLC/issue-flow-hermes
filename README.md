@@ -13,5 +13,6 @@ Claude Code PM, a Codex PM and a Hermes PM can work the same repository.
 
 - [Design](docs/design.md)
 - [Hermes capabilities the design depends on](docs/hermes-capabilities.md)
+- [Platform spike results](docs/spike-2026-12-01.md)
 
 License: MIT. See [LICENSE](LICENSE).

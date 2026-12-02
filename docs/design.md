@@ -79,7 +79,7 @@ One card per issue, for the whole life of the issue. Checkpoints, rework and esc
 | Verdict `checkpoint` | Final message; PM spawns a replacement | Same call with `outcome: checkpoint`; PM posts the checkpoint comment and runs `reopen-review`; the same card runs again |
 | Verdict `needs-feedback` | Final message | Worker calls `kanban_block(kind="needs_input")` with the verdict in the reason and a comment; PM wakes, sets `status:needs-feedback`, posts the question |
 | Verdict `blocked` | Final message | `kanban_block(kind="capability")`; PM wakes and classifies it as before |
-| Independent criteria check | `Agent`, `issue-flow:criteria-checker` | A separate card assigned to `if-checker`, in its own worktree detached at `headSha`. Its body holds only the criteria brief. It completes with the checker verdict JSON |
+| Independent criteria check | `Agent`, `issue-flow:criteria-checker` | A separate card assigned to `if-checker`, with a `dir:` workspace that points at a worktree detached at `headSha`. Its body holds only the criteria brief. It completes with the checker verdict JSON |
 | Rework round | `SendMessage` to the same worker | PM comments on the card, then `reopen-review`; a fresh worker run reads the comment |
 | Escalation to Opus | New `Agent` with `model: "opus"` | `cards.py escalate`: checks the issue has no `escalated:` or `escalated to Opus:` comment, posts `escalated: <reason>`, runs `hermes kanban set-model <card> <escalation model>`, re-queues the same card |
 | Sub-merge | PM, `gh` | Unchanged. After the merge the PM completes the card; Hermes removes the worktree when it is clean and fully pushed |
@@ -208,10 +208,10 @@ The port will carry a copy of the inventory with one added field per rule: `kept
 
 ## 7. Repository layout
 
-In `claude-plugins`, on a branch, beside the original:
+In this repository:
 
 ```
-hermes/issue-flow/
+./
   install.sh                 creates the profiles, installs skills, sets config
   profiles/<role>/           SOUL.md and config fragment for each role
   skills/issue-flow-pm/      SKILL.md, references/, scripts/ (forge.py, cards.py, reused scripts)
@@ -236,24 +236,20 @@ Hermes profile distributions package one profile each and there is no multi-prof
 6. **Interop test.** A Claude Code PM and a Hermes PM on one repository at the same time.
 7. **Later.** GitHub webhooks to wake the PM (GitHub must be able to reach this machine on the webhook port), and a cron sweep for unattended runs.
 
-## 9. Not verified yet (the spike list)
+## 9. Spike results
 
-1. With `review_dispatch: false`, a card in `review` stays there, and `reopen-review` starts a fresh worker run in the same worktree and branch.
-2. The "active PR" guard: Hermes may refuse to re-run a card whose recent comments contain a PR URL. If so, card comments must use `#<n>` and not URLs.
-3. A Desktop chat on `if-pm` is woken by `review_requested`, `blocked` and `completed` for cards it created through the CLI (the documented auto-subscription is for the `kanban_create` tool; `cards.py` may have to subscribe explicitly).
-4. `set-model` on a card that already ran takes effect on the next run.
-5. A second worktree for the checker, detached at the PR head, while the worker's worktree holds the branch.
-6. How a headless worker handles a shell command that needs approval, and which profile setting avoids a stall.
-7. A card created with `--workspace worktree:<existing path>` runs in a worktree that `worktree.py` made beforehand.
+The spike ran on 2026-12-01. Results are in [`spike-2026-12-01.md`](spike-2026-12-01.md). Six of the seven questions are answered and none blocks the design. Still open:
 
-Also open: whether two sessions on different profiles get separate browsers. Until tested, the "one browser-driving agent at a time" rule stays.
+1. Whether a PM chat session is woken by `review_requested`, `blocked` and `completed` for cards created through the CLI. `cards.py` may have to subscribe explicitly.
+2. How a headless worker handles a destructive command that needs approval.
+3. Whether two sessions on different profiles get separate browsers. Until tested, the "one browser-driving agent at a time" rule stays.
 
-## 10. Decisions needed
+## 10. Decisions
 
-1. Standard-tier and escalation-tier model names.
-2. Location: `hermes/` in `claude-plugins` (assumed above) or a separate repository.
-3. Escalation comment: make upstream and the Codex port count both `escalated:` and `escalated to Opus:` (recommended), or leave them as they are.
-4. Profile name prefix `if-` (assumed above).
+- Location: this repository, separate from `claude-plugins` (decided 2026-12-01).
+- Models: section 12.
+- Escalation comment: section 5.1. No upstream change is requested.
+- Profile name prefix `if-` for the issue-flow roles.
 
 ## 11. Team roster beyond issue-flow
 
