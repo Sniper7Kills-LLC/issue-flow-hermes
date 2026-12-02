@@ -132,7 +132,7 @@
  },
  "rule-E-20e70da0": {
   "class": "reworded",
-  "alias": "**Push notification** for milestones only (batch merged, deploy verified/failed, input needed, loop stopped): send a one-liner with `hermes send \"<text>\"` from a `terminal` call."
+  "alias": "**Push notification** for milestones only (batch merged, deploy verified/failed, input needed, loop stopped): send a one-liner with `hermes send --to <target> \"<text>\"` from a `terminal` call."
  },
  "rule-global-c92f38b5": {
   "class": "reworded",

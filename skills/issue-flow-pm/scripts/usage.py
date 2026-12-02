@@ -102,7 +102,8 @@ def read_board_cli(hermes_bin, board):
     def call(*args):
         try:
             done = subprocess.run([hermes_bin, "kanban", "--board", board, *args],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
         except OSError as error:
             raise UsageError(f"cannot run {hermes_bin}: {error}")
         if done.returncode != 0:

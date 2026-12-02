@@ -42,7 +42,8 @@ def fail(step, detail, code=1):
 
 def run(step, argv, cwd=None):
     try:
-        result = subprocess.run(argv, cwd=str(cwd) if cwd else None, capture_output=True, text=True)
+        result = subprocess.run(argv, cwd=str(cwd) if cwd else None, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
     except OSError as error:
         fail(step, f"cannot run {argv[0]}: {error}")
     if result.returncode != 0:
@@ -140,7 +141,8 @@ class Ctx:
 
     def git_ok(self, *args):
         return subprocess.run(["git", "-C", str(self.project), *args],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
 
     def create_card(self, title, assignee, workspace, brief_file, skill, key, model,
                     branch=None, max_runtime=None):
@@ -184,7 +186,8 @@ def cmd_launch(ctx, args):
     tree = ctx.project / ".worktrees" / task
     if tree.exists():
         current = subprocess.run(["git", "-C", str(tree), "branch", "--show-current"],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
         if current.returncode != 0 or current.stdout.strip() != branch:
             fail("worktree", f"{tree} exists and is not a worktree on {branch}")
         path = str(tree.resolve())

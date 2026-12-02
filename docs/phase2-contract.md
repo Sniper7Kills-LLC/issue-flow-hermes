@@ -89,7 +89,9 @@ same commit. Every file under `U/` at the locked commit has exactly one entry.
 - `.issue-flow.hermes.json` (committed, flat keys): `pluginVersion`, `modelLight`,
   `modelStandard`, `modelStrong`. A missing file or key means "no model override" for
   `light` and `standard`, and an error for `strong`.
-- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug.
+- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug; and
+  `notifyTarget`, optional, the `hermes send --to` target for milestone notices (read by
+  the PM, not by a script).
 - Board resolution in `cards.py`: `--board`, then the environment variable
   `ISSUE_FLOW_BOARD`, then the local file. None of them: exit 1.
 - `.issue-flow.json` `forge.type` (`github` or `gitea`) is read by `forge.py` (section 4).

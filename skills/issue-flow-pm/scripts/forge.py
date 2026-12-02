@@ -33,7 +33,8 @@ class ForgeError(Exception):
 
 def run(argv, cwd):
     try:
-        result = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True)
+        result = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
     except OSError as error:
         raise ForgeError(f"cannot run {argv[0]}: {error}")
     if result.returncode != 0:

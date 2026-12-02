@@ -33,16 +33,17 @@ wrong by hand. Run them as `python3 ${HERMES_SKILL_DIR}/scripts/<name>`:
   label remains. Post an issue comment with `forge.py comment <n> --body-file <file>`; add
   `--once` to a trace comment that a rerun must not post twice. Link a native sub-issue
   with `forge.py sublink <epic> <child>` (GitHub only).
-- `cards.py`: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `escalate`,
-  `finish`. Each command makes the Kanban change and its forge trace (label and comment)
+- `cards.py`: `launch` (and `launch --fix`), `check`, `check-verdict`, `rework`,
+  `checkpoint`, `escalate`, `step-up`, `answer`, `block-reason`, `verify`,
+  `verify-verdict`, `finish`. Each command makes the Kanban change and its forge trace (label and comment)
   together. It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
   `board` in `.issue-flow.hermes.local.json`.
 - `preflight.py`, `worktree.py`, `state_cas.py`, `verify_claim.py`, `verify_ci_ran.py`
   and `gitea-ci-watch.sh`, named where they are used.
 
 Use these scripts for every operation they cover. Never compose the same `gh`, `tea` or
-`hermes kanban` calls by hand. On success a script prints one JSON line (`preflight.py`
-prints its digest text instead). On failure it exits nonzero and prints one line on stderr
+`hermes kanban` calls by hand. On success `forge.py`, `cards.py` and `usage.py` print one JSON line (`preflight.py`
+prints its digest text instead, and `worktree.py remove` prints nothing). On failure it exits nonzero and prints one line on stderr
 that names the failed step. Read that line before you run the command again; every
 `cards.py` command is safe to run again after a failure part-way.
 
@@ -216,7 +217,10 @@ is an accelerator, never a dependency.
      ask the operator for the board of this repository and record the slug in that file. Do
      not create, bind or configure a board yourself: the operator sets up one board per
      repository, with its default workdir on this clone. The loop also needs the host
-     setting `kanban.review_dispatch: false`, set outside the loop; a worker card that leaves
+     setting `kanban.review_dispatch: false`, set outside the loop. It is read from the
+     profile whose gateway runs the dispatcher, the default profile: check it with
+     `hermes -p default config get kanban.review_dispatch`. The value on `if-pm` or on a
+     card profile does not count; a worker card that leaves
      `review` without a command of yours is the symptom that it is missing. Stop and tell
      the operator.
 2. **Detect the remote name.** `git remote` — use the actual name (usually `origin`, never hardcode) for all fetch/branch/push. Call it `<remote>`.
@@ -749,7 +753,10 @@ the session (verified in the exit test of 2026-12-01). The board watch is the on
   When it exits, read the board once (`hermes kanban --board <slug> list --json`), act on
   each card whose state you have not handled yet, and launch the watch again. Your own
   `cards.py` commands also change the board, so an exit can bring nothing new. Never poll
-  the board a turn at a time.
+  the board a turn at a time. To wait, end your turn: the watch's exit notice starts your
+  next one. In a run with no operator at the keyboard, where an ended turn may not
+  resume, block on the watch process instead (a `process_manage` wait, repeated until it
+  exits). When no card is open and none will be launched, stop the watch.
 
 Read each event in this order:
 
@@ -881,7 +888,7 @@ ship the sub-merged members now if they stand alone (comment the decision on the
 tracking issue; move the parked members to a future batch), or hold the batch if the
 parked work is entangled. That call is the PM's.
 
-1. Open **one PR: integration branch → dev.** Title `Epic #<n>: <title>` / `Batch #<n>: <summary>`; body lists every member with `Closes #<m>` lines. Push an empty commit **without** the skip token to make CI run (`git commit --allow-empty -m "ci: run full suite for batch #<n>"` — one `-m`, subject only, **no body**).
+1. Open **one PR: integration branch → dev.** Title `Epic #<n>: <title>` / `Batch #<n>: <summary>`; body lists every member with `Closes #<m>` lines. Push an empty commit **without** the skip token to make CI run (`git commit --allow-empty -m "ci: run full suite for batch #<n>"` — one `-m`, subject only, **no body**). When the repository has no CI workflow at all, push no trigger commit: nothing would start. Say so on the PR, and the local suite run of step 3 is then the gate.
 
    **Verify the trigger commit before you push it.** Both providers scan the *whole* commit message — subject **and body** — for the skip token, so a body that merely *explains* the token still suppresses the run. Measured in a live run: a trigger commit whose body contained a sentence describing that batch members carry the token registered no CI at all; the explanation performed the suppression. The check is one line, and it runs in the integration-branch worktree before the push:
 
@@ -1085,8 +1092,8 @@ activity:
    Add one line to the digest: `harness: hermes <version>`, with the version from
    `hermes --version`. A PM of another harness that reads the digest skips the line.
 3. **Push notification** for milestones only (batch merged, deploy verified/failed,
-   input needed, loop stopped): send a one-liner with `hermes send "<text>"` from a
-   `terminal` call. If it fails (no gateway platform is set up), skip silently — the other
+   input needed, loop stopped): send a one-liner with `hermes send --to <target> "<text>"` from a
+   `terminal` call. The target is `notifyTarget` in `.issue-flow.hermes.local.json` (for example `discord` for the home channel, or a channel of this project). No `notifyTarget`, or the command fails: skip silently — the other
    two channels carry it.
 
 Between milestones, stay quiet. Never let reporting block scheduling.
