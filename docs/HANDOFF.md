@@ -109,6 +109,21 @@ Open:
   private repository name; the operator decides what is published).
 - Phase 5 (evals runner) and phase 6 (interop test with a Claude Code PM) are not started.
 
+## Test repositories (2026-12-02)
+
+- The spike repository `issue-flow-hermes-spike` is retired: its clone and its registry entry
+  are removed and its board `if-spike` is archived. Its issues, pull requests, board cards and
+  a git bundle are kept outside this repository in
+  `~/src/issue-flow-hermes-notes/spike-archive-2026-12-02/` on the build machine. The spike
+  and exit-test documents describe runs on it; their issue and PR numbers refer to that archive.
+- The test project is now `acme / widgets` (repository `acme-widgets-demo`, board `if-widgets`,
+  Discord channel `#widgets`), created through the Projects page. It is empty: no spec, no
+  `.issue-flow.json`. Use it for the paths not shown live yet.
+- Projects plugin, second version (contract section 11), is installed. Run for real: settings,
+  client list, channel list, add with a new GitHub repository and a new Discord channel and
+  category, the three config writes. Not run: a message in a bound channel after the restart,
+  unbind, remove, clone-a-URL, the "open a new chat" control.
+
 ## Operator decisions for later phases (2026-12-01)
 
 - Discord: one bot for everything. One private server; a category for each client; a
