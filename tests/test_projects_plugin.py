@@ -23,9 +23,9 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD
+    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
-    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD
+    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
@@ -341,6 +341,106 @@ class SecondVersionRoutes(PluginBase):
         self.assertEqual(f("projects.py: something else"), 500)
 
 
+class SpecRoutes(PluginBase, SpecBase):
+    """Contract 11.7: the four spec routes, each one call of `projects.py spec ...`."""
+
+    def no_process(self):
+        return mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started"))
+
+    def test_show_and_page_return_what_the_script_prints(self):
+        shown = self.api.get_spec("widgets")
+        self.assertEqual(shown, self.show())
+        self.assertEqual([p["id"] for p in shown["pages"]], ["index", "feature-intake", "feature-reports", "page-plan", None])
+        page = self.api.get_spec_page("widgets", "html/feature-intake.html")
+        self.assertEqual(page, self.page("html/feature-intake.html"))
+        self.assertEqual(sorted(page), ["html", "path", "warnings"])
+        self.assertGreater(len(page["html"]), 5000)
+        self.assertIn("ifp-spec-nav", page["html"])
+
+    def test_page_errors_carry_the_script_line_and_a_status(self):
+        for path, status, text in (("../x.html", 400, "parent segment"), ("/etc/hosts.html", 400, "absolute"),
+                                   ("spec.md", 400, "only .html files"), ("html/none.html", 404, "no such file"),
+                                   ("html", 400, "only .html files")):
+            err = self.error(self.api.get_spec_page, "widgets", path)
+            self.assertEqual(err.status, status, (path, err.detail))
+            self.assertIn(text, err.detail)
+            self.assertEqual(len(err.detail.splitlines()), 1)
+        (self.specs / "link.html").symlink_to(self.specs / "spec.html")
+        self.assertIn("symbolic link", self.error(self.api.get_spec_page, "widgets", "link.html").detail)
+        self.assertEqual(self.error(self.api.get_spec, "ghost").status, 404)
+        with self.no_process():
+            for path in ("", None, 5, "a" * 401, "a\nb.html", "a\x00.html"):
+                self.assertEqual(self.error(self.api.get_spec_page, "widgets", path).status, 400, repr(path))
+            self.assertEqual(self.error(self.api.get_spec_page, "A b", "spec.html").status, 400)
+            self.assertEqual(self.error(self.api.get_spec, "../x").status, 400)
+
+    def test_comment_add_and_remove(self):
+        out = self.api.add_spec_comment("widgets", {"page": "feature-intake", "section": "intake-purpose",
+                                                    "text": "--rm: a text that starts with dashes\nand has two lines.",
+                                                    "author": "Ana"})
+        c = out["comment"]
+        self.assertEqual((c["page"], c["section"], c["status"], c["author"], out["open"]),
+                         ("feature-intake", "intake-purpose", "open", "Ana", 1))
+        self.assertEqual(c["body"], "--rm: a text that starts with dashes\nand has two lines.")
+        self.assertEqual(self.api.get_spec("widgets")["comments"], [c])
+        self.assertEqual(self.api.delete_spec_comment("widgets", c["id"]), {"removed": c["id"], "open": 0})
+        self.assertEqual(self.api.get_spec("widgets")["comments"], [])
+        whole = self.api.add_spec_comment("widgets", {"page": "index", "section": "", "text": "Whole page."})
+        self.assertEqual(whole["comment"]["section"], "")
+
+    def test_comment_statuses(self):
+        mine = self.api.add_spec_comment("widgets", {"page": "index", "text": "Mine."})["comment"]
+        self.review().write_bytes(self.review().read_bytes() + b"\n## [index] overview\nstatus: open\ndate: 2026-01-01\nTheirs.\n")
+        theirs = [c for c in self.api.get_spec("widgets")["comments"] if c["body"] == "Theirs."][0]
+        err = self.error(self.api.delete_spec_comment, "widgets", theirs["id"])
+        self.assertEqual(err.status, 409)
+        self.assertIn("was not added through this tool", err.detail)
+        self.assertEqual(self.error(self.api.delete_spec_comment, "widgets", "c-0000000000").status, 404)
+        err = self.error(self.api.add_spec_comment, "widgets", {"page": "feature-nope", "text": "x"})
+        self.assertEqual((err.status, "is not valid" in err.detail), (400, True))
+        err = self.error(self.api.add_spec_comment, "widgets", {"page": "index", "section": "nope", "text": "x"})
+        self.assertEqual(err.status, 400)
+        err = self.error(self.api.add_spec_comment, "widgets", {"page": "index", "text": "a\n## b"})
+        self.assertEqual(err.status, 400)
+        self.review().write_bytes(b"\xff\xfe not text")
+        err = self.error(self.api.add_spec_comment, "widgets", {"page": "index", "text": "x"})
+        self.assertEqual(err.status, 409)
+        self.assertIn("not rewritten", err.detail)
+        self.assertEqual(self.review().read_bytes(), b"\xff\xfe not text")
+        (self.specs / "spec.md").unlink()
+        err = self.error(self.api.add_spec_comment, "widgets", {"page": "index", "text": "x"})
+        self.assertEqual((err.status, "has no docs/specs/spec.md" in err.detail), (404, True))
+        self.assertTrue(mine["removable"])
+
+    def test_comment_input_is_validated_before_any_process_starts(self):
+        with self.no_process():
+            for body in ({"text": "x"}, {"page": "index"}, {"page": "index", "text": ""}, {"page": "index", "text": "   "},
+                         {"page": "../x", "text": "x"}, {"page": "a b", "text": "x"}, {"page": 5, "text": "x"},
+                         {"page": "index", "text": 5}, {"page": "index", "text": "x" * 8001}, {"page": "index", "text": "bell\x07"},
+                         {"page": "index", "text": "x", "section": "a b"}, {"page": "index", "text": "x", "section": 5},
+                         {"page": "index", "text": "x", "section": "x" * 201},
+                         {"page": "index", "text": "x", "author": "a" * 81}, {"page": "index", "text": "x", "author": 5},
+                         {"page": "index", "text": "x", "unknown": 1}, "not an object", None, []):
+                self.assertEqual(self.error(self.api.add_spec_comment, "widgets", body).status, 400, body)
+            for comment_id in ("", "c-12", "../x", "c-0123456789; ls", "C-0123456789", None, 5):
+                self.assertEqual(self.error(self.api.delete_spec_comment, "widgets", comment_id).status, 400, comment_id)
+            self.assertEqual(self.error(self.api.add_spec_comment, "Bad", {"page": "index", "text": "x"}).status, 400)
+
+    def test_the_text_reaches_the_script_as_one_argument(self):
+        seen = []
+        real = subprocess.run
+
+        def spy(argv, *a, **kw):
+            seen.append(argv)
+            return real(argv, *a, **kw)
+        with mock.patch.object(self.api.subprocess, "run", side_effect=spy):
+            self.api.add_spec_comment("widgets", {"page": "index", "text": "$(id); `x` | y & z '\"quoted\"'"})
+        argv = seen[0]
+        self.assertIn("--text=$(id); `x` | y & z '\"quoted\"'", argv)
+        self.assertEqual(sum(1 for a in argv if a.startswith("--text=")), 1)
+        self.assertEqual(self.api.get_spec("widgets")["comments"][0]["body"], "$(id); `x` | y & z '\"quoted\"'")
+
+
 class Errors(PluginBase):
     def test_script_failures_become_http_errors_with_the_stderr_line(self):
         err = self.error(self.api.get_project, "ghost")
@@ -524,8 +624,10 @@ class RouterLayer(PluginBase):
         added = {("GET", "/settings"), ("PUT", "/settings"), ("GET", "/clients/full"), ("POST", "/clients"),
                  ("PATCH", "/clients/{slug}"), ("DELETE", "/clients/{slug}"), ("GET", "/discord/channels"),
                  ("POST", "/discord/channels"), ("GET", "/github/owners")}
+        spec = {("GET", "/projects/{slug}/spec"), ("GET", "/projects/{slug}/spec/page"),
+                ("POST", "/projects/{slug}/spec/comments"), ("DELETE", "/projects/{slug}/spec/comments/{comment_id}")}
         self.assertTrue(first_version <= found, "the routes of the first version are all still there")
-        self.assertEqual(found, first_version | added)
+        self.assertEqual(found, first_version | added | spec)
 
     def test_full_round_trip_over_http(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
@@ -569,6 +671,41 @@ class RouterLayer(PluginBase):
         import inspect
         for route in self.api.router.routes:
             self.assertFalse(inspect.iscoroutinefunction(route.endpoint), route.path)
+
+
+@unittest.skipUnless(router_available(), "fastapi or httpx is not importable in this interpreter: "
+                     "the FastAPI router layer is not exercised (the route functions are, above)")
+class SpecRouterLayer(PluginBase, SpecBase):
+    def setUp(self):
+        super().setUp()
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        app.include_router(self.api.router, prefix="/api/plugins/issue-flow-projects")
+        self.client = TestClient(app)
+        self.base = "/api/plugins/issue-flow-projects"
+
+    def test_spec_routes_over_http(self):
+        shown = self.client.get(f"{self.base}/projects/widgets/spec")
+        self.assertEqual((shown.status_code, shown.json()["exists"], len(shown.json()["pages"])), (200, True, 5))
+        r = self.client.get(f"{self.base}/projects/widgets/spec/page", params={"path": "html/feature-reports.html"})
+        self.assertEqual((r.status_code, r.json()["path"]), (200, "html/feature-reports.html"))
+        self.assertEqual(self.client.get(f"{self.base}/projects/widgets/spec/page").status_code, 422, "path is required")
+        r = self.client.get(f"{self.base}/projects/widgets/spec/page", params={"path": "../x.html"})
+        self.assertEqual((r.status_code, "parent segment" in r.json()["detail"]), (400, True))
+        r = self.client.get(f"{self.base}/projects/widgets/spec/page?path=html%2Fnone.html")
+        self.assertEqual(r.status_code, 404)
+        r = self.client.post(f"{self.base}/projects/widgets/spec/comments",
+                             json={"page": "feature-reports", "section": "reports-purpose", "text": "Over HTTP."})
+        self.assertEqual(r.status_code, 200, r.text)
+        added = r.json()["comment"]
+        self.assertEqual(self.client.get(f"{self.base}/projects/widgets/spec").json()["open"], 1)
+        r = self.client.post(f"{self.base}/projects/widgets/spec/comments", json={"page": "x y", "text": "x"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.delete(f"{self.base}/projects/widgets/spec/comments/{added['id']}")
+        self.assertEqual((r.status_code, r.json()), (200, {"removed": added["id"], "open": 0}))
+        self.assertEqual(self.client.delete(f"{self.base}/projects/widgets/spec/comments/{added['id']}").status_code, 404)
+        self.assertEqual(self.client.get(f"{self.base}/projects/ghost/spec").status_code, 404)
 
 
 class Manifest(unittest.TestCase):
@@ -795,7 +932,7 @@ class DesktopHalf(unittest.TestCase):
     # What the reference lists at "SDK exports at a glance" (Host, Area constants, UI kit): the names this
     # plugin may import from '@hermes/plugin-sdk'. ToggleRow and ListRow are named in the text of "Plugin
     # settings pages" but are not exports and have no documented props, so they must not be used.
-    SDK_DOCUMENTED = {"host", "ROUTES_AREA", "SIDEBAR_NAV_AREA", "SETTINGS_PLUGINS_AREA", "Button"}
+    SDK_DOCUMENTED = {"host", "ROUTES_AREA", "SIDEBAR_NAV_AREA", "SETTINGS_PLUGINS_AREA", "Button", "SandboxedFrame"}
     HOST_DOCUMENTED = {"host.newChat", "host.composer", "composer.setDraft"}   # "Composer draft API", host.newChat(profile?)
 
     def setUp(self):
@@ -861,7 +998,9 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
                                 ("DELETE", "/clients/{}"), ("GET", "/settings"), ("PUT", "/settings"),
                                 ("GET", "/discord/channels"), ("POST", "/discord/channels"),
-                                ("GET", "/github/owners")})
+                                ("GET", "/github/owners"), ("GET", "/projects/{}/spec"),
+                                ("GET", "/projects/{}/spec/page"), ("POST", "/projects/{}/spec/comments"),
+                                ("DELETE", "/projects/{}/spec/comments/{}")})
         self.assertEqual(len(re.findall(r"ctx\.rest\(", self.js)), 1, "one door to the backend")
         self.assertNotRegex(self.js, r"""['"`]/api/plugins""", "ctx.rest paths are relative to the plugin's namespace")
         self.assertNotIn("..", "".join(t for _, t in calls))
@@ -899,8 +1038,31 @@ class DesktopHalf(unittest.TestCase):
         self.check_channel_names()
         self.check_buttons()
         self.check_add_layout()
+        self.check_spec_control_and_view()
+        self.check_spec_navigation()
+        self.check_spec_comments()
+        self.check_spec_notices_and_hand_off()
+        self.check_frame_stub()
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
+
+    def test_the_frame_gets_only_the_props_and_urls_the_reference_gives(self):
+        # "Embedding external content": src, title, sandbox, className, style, onLoad, onError, ref; a data: URL;
+        # no extra sandbox token that the allowlist would drop (allow-same-origin and the like are never asked for)
+        calls = re.findall(r"h\(SandboxedFrame, \{([^}]*)\}", self.js)
+        self.assertEqual(len(calls), 1, "one frame in the page")
+        keys = {k.strip().split(":")[0].strip() for k in re.split(r",\s*(?=\w+:)", calls[0])}
+        self.assertLessEqual(keys, {"src", "title", "sandbox", "className", "style", "onLoad", "onError", "ref"})
+        self.assertTrue({"src", "title", "ref"} <= keys)
+        self.assertNotIn("sandbox", keys, "the default posture (allow-scripts) is what a spec page needs")
+        self.assertNotRegex(self.js, r"allow-(same-origin|top-navigation|popups|modals)")
+        self.assertIn("'data:text/html;charset=utf-8;base64,'", self.js)
+        self.assertNotRegex(self.js, r"srcdoc|<webview|\.contentWindow\.postMessage")
+        # messages are filtered by source and type, and the listener is the scoped one
+        self.assertRegex(self.js, r"event\.source !== guest")
+        self.assertRegex(self.js, r"data\.type !== SPEC_NAV")
+        self.assertNotRegex(self.js, r"window\.addEventListener|\baddEventListener\(window")
+        self.assertRegex(self.js, r"ctx\.addEventListener\(target, type, listener\)")
 
     def check_contract(self):
         out = self.out
@@ -1192,6 +1354,146 @@ class DesktopHalf(unittest.TestCase):
         self.assertNotIn("#widgets", f)
         self.assertNotIn("DISCORD_BOT_TOKEN", f, "a failed lookup is not an error of the page")
         self.assertIn("no cards", f)
+
+    def check_spec_control_and_view(self):
+        c = self.sc["specControl"]
+        self.assertEqual((c["withSpec"], c["configuredWithSpec"], c["withoutSpec"], c["noState"]), (1, 1, 0, 0),
+                         "the Spec control is on a project row with state.spec only")
+        self.assertEqual((c["count"], c["kind"]), (2, "button"), "a secondary action: a plain button")
+        v = self.sc["specView"]
+        self.assertEqual(v["showCall"], [["GET", "/projects/gadgets/spec", None, 130000]])
+        self.assertTrue(v["loadingText"])
+        self.assertTrue(v["controlDisabled"], "the control has no effect while the view is open")
+        self.assertEqual(v["listenersAfterOpen"], [["message", True]], "one scoped listener, on the app window")
+        self.assertEqual(v["pageCall"], [["GET", "/projects/gadgets/spec/page?path=spec.html", None, 130000]],
+                         "the first page is the index")
+        self.assertTrue(v["loadingPage"])
+        self.assertTrue(v["listDisabledWhileLoading"], "one page request in flight")
+        self.assertEqual(v["noFrameYet"], 0)
+        self.assertEqual(v["frame"], {"src": "<p>index \u00e9 \u65e5\u672c page</p>", "title": "Spec page: Gadgets", "sandbox": "allow-scripts"},
+                         "the frame holds the document as a data: URL of the same text (UTF-8)")
+        self.assertEqual((v["frameProps"], v["problems"], v["warnings"]), (["ref", "src", "style", "title"], [], []))
+        self.assertEqual(v["groups"], sorted(v["groups"]))
+        self.assertNotIn(-1, v["groups"], "index, features, pages and mockups are listed in this order")
+        self.assertIn("assets/x.js: left out (boom)", v["text"], "the warnings of the page are shown")
+        self.assertEqual(v["kinds"], {"reload": "button", "close": "button", "list": "button", "copy": "button"})
+        self.assertEqual([o[0] for o in v["optionsIndex"]], ["", "page-title", "overview"], "the headings of that page")
+        self.assertEqual(v["optionsIndex"][0][1], "The whole page")
+        self.assertTrue(v["commentsHere"], "the comments of the shown page, with their status")
+
+    def check_spec_navigation(self):
+        v = self.sc["specView"]
+        self.assertEqual(v["navCall"], [["GET", "/projects/gadgets/spec/page?path=html%2Ffeature-a.html", None, 130000]])
+        self.assertTrue(v["secondClickDisabled"])
+        self.assertIn("<p>index", v["stillOld"], "the old page stays until the new one is there")
+        self.assertEqual(v["alpha"]["frame"]["src"], "<p>alpha</p>")
+        self.assertEqual(v["alpha"]["frame"]["title"], "Spec page: Alpha")
+        self.assertEqual(v["alpha"]["options"], ["", "page-title", "a-purpose", "a-flows"])
+        self.assertIn("Comments on Alpha", v["alpha"]["text"])
+        self.assertIn("Done one", v["alpha"]["text"])
+        self.assertNotIn("Old open comment", v["alpha"]["text"].split("Comments on Alpha")[1].split("Section")[0])
+        self.assertTrue(v["guestStays"], "the window of the frame is read from ref.current when a message arrives")
+        self.assertEqual(v["msgCall"], [["GET", "/projects/gadgets/spec/page?path=html%2Fpage-plan.html", None, 130000]],
+                         "a message of the frame navigates")
+        self.assertEqual(v["msgWhileLoading"], 1, "a second message while a page loads asks for nothing")
+        self.assertEqual(v["plan"], "<p>plan</p>")
+        self.assertEqual(set(v["rejected"].values()), {0}, v["rejected"])
+        self.assertEqual(set(v["rejected"]), {"otherSource", "noSource", "appWindow", "loadedMessage", "otherType",
+                                              "pathNotText", "noPath", "text", "nothing", "noData", "noEvent"})
+        self.assertFalse(v["noteBefore"])
+        self.assertEqual((v["unknownCalls"], v["mdCalls"]), (0, 0), "a path that is not in the list is never requested")
+        self.assertTrue(v["unknownNote"])
+        self.assertEqual(v["stillPlan"], "<p>plan</p>")
+        self.assertEqual(v["mockup"]["frame"], "<p>mockup</p>")
+        self.assertFalse(v["mockup"]["form"], "no comment form on a mockup")
+        self.assertIn("A mockup has no comments of its own", v["mockup"]["text"])
+        f = v["pageFail"]
+        self.assertIn("no such file in docs/specs: html/feature-a.html", f["text"])
+        self.assertEqual(f["frame"], "<p>mockup</p>", "a failed request leaves the frame as it was")
+        self.assertTrue(f["chosen"])
+        self.assertTrue(f["enabled"])
+        self.assertEqual(v["reloadFirst"], [["GET", "/projects/gadgets/spec", None, 130000]])
+        self.assertTrue(v["reloadDisabled"])
+        self.assertEqual(v["reloadThen"], [["GET", "/projects/gadgets/spec/page?path=mockups%2Fm.html", None, 130000]],
+                         "Reload asks again for the page that is shown")
+        self.assertFalse(v["stillOpen"])
+        self.assertEqual(v["listenersAfterClose"], 0, "the listener goes with the view")
+        self.assertEqual(v["afterClose"], 0)
+        self.assertEqual(v["reopen"], [["GET", "/projects/gadgets/spec", None, 130000]])
+
+    def check_spec_comments(self):
+        c = self.sc["specComments"]
+        self.assertTrue(c["addDisabledAtFirst"], "no control without an effect")
+        self.assertEqual(c["kind"], "Button", "the one primary action of the panel")
+        for key in ("problem", "problem2", "tooLong", "control"):
+            self.assertTrue(c[key], key)
+        self.assertTrue(c["problemDisabled"] and c["tooLongDisabled"] and c["blankDisabled"])
+        self.assertEqual(c["post"], [["POST", "/projects/gadgets/spec/comments",
+                                      {"page": "feature-a", "text": "Explain the flows.\nTwo lines.", "section": "a-flows"}, 130000]])
+        self.assertEqual(c["busy"], {"add": True, "text": True, "section": True, "saving": True}, "one request in flight")
+        self.assertIn("review-comments.md is not UTF-8 text; it is not rewritten", c["error"], "an error is text")
+        self.assertEqual(c["textKept"], "  Explain the flows.\nTwo lines.  ", "a failed save keeps what was typed")
+        self.assertTrue(c["enabledAgain"])
+        self.assertEqual(c["again"], c["post"])
+        self.assertIn("Explain the flows.", c["after"])
+        self.assertIn("Ana", c["after"])
+        self.assertIn("I left 2 review comments on the spec. Revise.", c["after"])
+        self.assertEqual((c["textCleared"], c["sectionKept"], c["errorGone"]), ("", "a-flows", True))
+        self.assertEqual(c["removeButtons"], 1, "only a comment this tool added can be removed")
+        self.assertEqual(c["del"], [["DELETE", "/projects/gadgets/spec/comments/c-cccccccccc", None, 130000]])
+        self.assertEqual(c["delBusy"], {"remove": True, "add": True})
+        self.assertTrue(c["delError"] and c["stillThere"])
+        self.assertTrue(c["removed"])
+        self.assertTrue(c["handOffAfter"])
+        self.assertEqual(c["wholePage"], [["POST", "/projects/gadgets/spec/comments", {"page": "feature-a", "text": "Whole page."}, 130000]])
+
+    def check_spec_notices_and_hand_off(self):
+        n = self.sc["specNotices"]
+        self.assertIn("newer than the rendered site", n["stale"])
+        self.assertIn("The PM re-renders it on the next round.", n["stale"])
+        m = n["missing"]
+        self.assertIn("The rendered site (spec.html) is missing", m["text"])
+        self.assertIn("The PM renders it on the next round", m["text"])
+        self.assertEqual((m["pageCalls"], m["frame"]), (0, 0), "nothing is requested for a site that is not there")
+        c = n["missingChoose"]
+        self.assertIn("Alpha has not been rendered yet.", c["text"])
+        self.assertEqual((c["pageCalls"], c["form"]), (0, True), "comments still work")
+        self.assertEqual(c["options"], ["", "page-title", "a-purpose", "a-flows"])
+        self.assertIn("This project has no docs/specs/spec.md yet.", n["none"]["text"])
+        self.assertEqual((n["none"]["frame"], n["none"]["calls"]), (0, 1))
+        self.assertIn("The spec is approved.", n["approved"])
+        self.assertNotIn("review comments on the spec", n["approved"])
+        self.assertIn("features/x.md skipped: boom", n["approved"], "the warnings of the package are shown")
+        self.assertIn("I left 3 review comments on the spec. Revise.", n["three"])
+        self.assertEqual(n["approvedClip"], ["The spec is approved."])
+        self.assertTrue(n["copied"])
+        self.assertEqual(n["threeClip"], ["I left 3 review comments on the spec. Revise."])
+        self.assertTrue(n["copyFailed"])
+        self.assertIn("review-comments.md is not UTF-8 text; it is not rewritten", n["commentsError"])
+        self.assertNotIn("The spec is approved.", n["commentsError"], "no hand-off text when the comments cannot be read")
+        self.assertTrue(n["whereChannel"])
+        self.assertTrue(n["whereChat"])
+        f = self.sc["specFailure"]
+        self.assertTrue(f["reloadDisabledWhileLoading"])
+        self.assertIn("no project with slug 'gadgets'", f["error"])
+        self.assertTrue(f["reloadEnabled"])
+        self.assertEqual(f["reload"], [["GET", "/projects/gadgets/spec", None, 130000]])
+        self.assertTrue(f["disabled"])
+        self.assertIn("larger than 8 MiB", f["pageError"])
+        self.assertEqual((f["noFrame"], f["listStillThere"]), (0, True))
+        self.assertEqual(len(f["afterError"]), 2, "the list asks again after an error")
+        big = self.sc["specBig"]
+        self.assertGreater(big["bytes"], 3_900_000)
+        self.assertTrue(big["same"], "a document of several megabytes survives the data: URL byte for byte (node only)")
+
+    def check_frame_stub(self):
+        s = self.sc["frameStub"]
+        self.assertEqual((s["sandbox"], s["default"]), ("allow-forms", "allow-scripts"))
+        self.assertEqual(s["fixed"], ["lazy", "no-referrer"])
+        self.assertTrue(s["ref"])
+        self.assertEqual(s["refused"], [None] * 6)
+        self.assertEqual(len(s["unknown"]), 3)
+        self.assertEqual(s["untitled"], ["title is required"])
 
     def check_buttons(self):
         b = self.sc["buttonKinds"]

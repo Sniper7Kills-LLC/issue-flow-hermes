@@ -18,6 +18,9 @@
     projects.py [--hermes-home DIR] discord channels | create-channel --name N
                     [--category ID | --client C] [--topic T]
     projects.py [--hermes-home DIR] github owners
+    projects.py [--hermes-home DIR] spec show --slug S | page --slug S --path P
+                    | comment --slug S --page P [--section ID] --text T [--author A]
+                    | comment-remove --slug S --id ID
 
 Files under `<hermes home>/issue-flow/` (home: --hermes-home, else $HERMES_HOME, else ~/.hermes):
 `projects.json` (registry and clients) and `settings.json`. Both are local to the machine; writes are
@@ -30,6 +33,12 @@ get` and the file is put back as it was when the read-back differs. `remove` nev
 or the Discord channel. This script never creates labels, never writes `.issue-flow.json` and never
 starts a PM.
 
+`spec` (contract 11.7) reads the package `<clone>/docs/specs` and writes exactly one file there, `review-comments.md`
+(atomically, existing text kept byte for byte, a file it cannot parse never rewritten), plus `<hermes home>/issue-flow/
+spec-comments.json`, the ids of the comments this tool added (only those can be removed through it). Every path is opened
+segment by segment without following links and refused when it leaves docs/specs, is a link, is not a regular file or is
+larger than 8 MiB; it runs no script of the repository and never commits.
+
 The Discord token is the environment variable DISCORD_BOT_TOKEN of this process, else the line
 DISCORD_BOT_TOKEN= of `<hermes home>/.env` (the file the gateway takes it from; a gateway that serves
 several profiles does not pass it to a plugin's process). It is never printed, logged or written. The API base is $ISSUE_FLOW_DISCORD_API (tests).
@@ -40,13 +49,19 @@ $ISSUE_FLOW_GIT_BIN (default `hermes`, `gh`, `git`).
 """
 
 import argparse
+import base64
 import concurrent.futures
 import datetime
+import errno
 import fcntl
+import hashlib
+import html as htmllib
 import json
 import os
+import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -54,8 +69,9 @@ import time
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 BOARD_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")   # Hermes: 1-64 chars, lowercase, - and _
@@ -81,7 +97,9 @@ PROMPT = (
     "With no file under `docs/specs/` and no `.issue-flow.json`, the project is not planned:\n"
     "say so, offer to plan it, and for that load the skill `project-planner` (the repository\n"
     "is empty) or `project-inherit` (the repository has code). Otherwise load the skill\n"
-    "`issue-flow-pm`. A greeting or a question about this channel needs no skill."
+    "`issue-flow-pm`. A greeting or a question about this channel needs no skill.\n"
+    "When a spec under `docs/specs/` is ready for review, say that it can be read and\n"
+    'commented on in the Projects page, under the project\'s "Spec" control.'
 )
 
 
@@ -1342,6 +1360,791 @@ def cmd_client_remove(home, args):
     return {"removed": client["slug"]}
 
 
+# ---- spec review (contract 11.7) ------------------------------------------------------------
+# Reads <clone>/docs/specs (the package of `project-planner`, rendered by render-spec.py) and writes
+# one file there, review-comments.md, in the format render-spec.py's parser reads. Nothing here runs a
+# script of the repository, commits or pushes. Every path is opened one segment at a time with
+# O_NOFOLLOW from the clone, so a link at any level is refused and a swap between check and use cannot
+# lead out of the folder.
+
+SPEC_MAX_FILE = 8 * 1024 * 1024         # one file read or served
+SPEC_MAX_INLINE = 12 * 1024 * 1024      # all assets inlined into one served page
+SPEC_NAV = "ifp-spec-nav"
+SPEC_STALE_SLACK = 2.0                  # render-spec.py stamps spec.md a few milliseconds after the pages
+SPEC_TEXT_MAX = 8000
+SPEC_REVIEW = "review-comments.md"
+SPEC_OWNED_FILE = "spec-comments.json"  # in <home>/issue-flow/: which comments this tool added
+SPEC_PAGE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+SPEC_IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".bmp": "image/bmp",
+               ".avif": "image/avif"}
+SPEC_HIDE_LAYER = ('<style id="ifp-spec-hide-review">#rv-drawer,#rv-toggle,.rv-add,.rv-comment'
+                   "{display:none !important}body.rv-open .layout{padding-right:0 !important}</style>\n")
+
+
+class SpecMissing(ProjectsError):
+    pass
+
+
+def spec_parts(rel):
+    """The segments of a path relative to docs/specs, or ProjectsError for one that is not acceptable."""
+    if not isinstance(rel, str) or not rel or len(rel) > 400 or re.search(r"[\x00-\x1f\x7f\\]", rel):
+        raise ProjectsError(f"spec path {rel!r} is not valid: give a path inside docs/specs with / as separator")
+    if rel.startswith("/"):
+        raise ProjectsError(f"spec path {rel!r} is not valid: it is absolute")
+    parts = rel.split("/")
+    if ".." in parts:
+        raise ProjectsError(f"spec path {rel!r} is not valid: it has a parent segment (..)")
+    parts = [p for p in parts if p not in ("", ".")]
+    if not parts:
+        raise ProjectsError(f"spec path {rel!r} is not valid: it names no file")
+    return parts
+
+
+def _spec_step(fd, name, directory, shown):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_DIRECTORY if directory else os.O_NONBLOCK)
+    try:
+        return os.open(name, flags, dir_fd=fd)
+    except OSError as error:
+        try:
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except OSError:
+            info = None
+        if info is None:
+            raise SpecMissing(f"no such file in docs/specs: {shown}")
+        if stat.S_ISLNK(info.st_mode):
+            raise ProjectsError(f"spec path {shown!r} is not valid: {name!r} is a symbolic link")
+        if directory and not stat.S_ISDIR(info.st_mode):
+            raise ProjectsError(f"spec path {shown!r} is not valid: {name!r} is not a directory")
+        raise ProjectsError(f"spec path {shown!r} is not valid: cannot open {name!r}: {error.strerror}")
+
+
+def spec_open(entry, parts, directory=False):
+    """A file descriptor of docs/specs/<parts> (a directory with `directory`); the caller closes it."""
+    root = entry.get("path")
+    shown = "/".join(parts)
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC) if root else None
+    except OSError:
+        fd = None
+    if fd is None:
+        raise SpecMissing(f"no such file in docs/specs: {shown} (the clone {root} cannot be opened)")
+    names = ["docs", "specs", *parts]
+    try:
+        for index, name in enumerate(names):
+            nxt = _spec_step(fd, name, directory or index < len(names) - 1, shown)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def spec_read(entry, rel, limit=SPEC_MAX_FILE):
+    """(bytes, stat) of one regular file of docs/specs, at most `limit` bytes."""
+    parts = spec_parts(rel)
+    fd = spec_open(entry, parts)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ProjectsError(f"spec path {rel!r} is not valid: it is not a regular file")
+        if info.st_size > limit:
+            raise ProjectsError(f"spec path {rel!r} is not valid: larger than {limit // (1024 * 1024)} MiB")
+        with os.fdopen(os.dup(fd), "rb") as handle:
+            data = handle.read(limit + 1)
+        if len(data) > limit:
+            raise ProjectsError(f"spec path {rel!r} is not valid: larger than {limit // (1024 * 1024)} MiB")
+        return data, info
+    finally:
+        os.close(fd)
+
+
+def spec_mtime(entry, rel):
+    """The modification time of a regular file of docs/specs, or None when it is missing or refused."""
+    try:
+        fd = spec_open(entry, spec_parts(rel))
+    except ProjectsError:
+        return None
+    try:
+        info = os.fstat(fd)
+        return info.st_mtime if stat.S_ISREG(info.st_mode) else None
+    finally:
+        os.close(fd)
+
+
+# -- the package: pages, headings, freshness ---------------------------------------------------
+
+def spec_front_matter(text):
+    """Same parser as split_front_matter in render-spec.py: (dict, body)."""
+    if not text.startswith("---"):
+        return {}, text
+    end = text.find("\n---", 3)
+    if end == -1:
+        return {}, text
+    raw, body = text[3:end], text[end + 4:]
+    meta, current_list = {}, None
+    for line in raw.splitlines():
+        stripped = line.split("#", 1)[0].rstrip()
+        if not stripped.strip():
+            continue
+        item = re.match(r"\s+-\s*(.*)$", stripped)
+        if item and current_list is not None:
+            entry = item.group(1)
+            kv = re.match(r"(\w[\w-]*):\s*(.*)$", entry)
+            meta[current_list].append({kv.group(1): kv.group(2)} if kv else entry)
+            continue
+        cont = re.match(r"\s+(\w[\w-]*):\s*(.*)$", stripped)
+        if cont and current_list is not None and meta[current_list]:
+            last = meta[current_list][-1]
+            if isinstance(last, dict):
+                last[cont.group(1)] = cont.group(2)
+            continue
+        kv = re.match(r"(\w[\w-]*):\s*(.*)$", stripped)
+        if kv:
+            key, value = kv.group(1), kv.group(2)
+            if value in ("", "[]"):
+                meta[key] = []
+                current_list = key if value == "" else None
+            else:
+                meta[key] = value.strip("\"'")
+                current_list = None
+    return meta, body
+
+
+def spec_slugify(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def spec_plain(text):
+    """A heading's text without the inline markup render-spec.py turns into tags."""
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    text = re.sub(r"(?<!\*)\*([^*\s][^*]*)\*(?!\*)", r"\1", text)
+    return re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", r"\1", text).strip()
+
+
+def spec_sections(body, prefix, demote, page_title):
+    """[{id, title}] of the headings the review layer of a rendered page can attach a comment to.
+
+    The ids are the ones render-spec.py gives its headings: `md_to_html` writes `<hN id="PREFIX + slugify(text)">`
+    for every `#`-heading outside a code fence (N = hashes + `demote`, at most 6; PREFIX is empty on the index and
+    `<id>-` on a feature or page), and the layer's own script sets `page-title` on the first h1 of <main>. The
+    layer lists h1 to h4 that have an id; the first of two equal ids is the one `getElementById` finds."""
+    out = [{"id": "page-title", "title": page_title}]
+    seen = {"page-title"}
+    lines = body.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if re.match(r"```(\w*)\s*$", line):
+            i += 1
+            while i < len(lines) and not lines[i].startswith("```"):
+                i += 1
+            i += 1
+            continue
+        heading = re.match(r"(#{1,6})\s+(.*)$", line)
+        if heading:
+            text = heading.group(2).strip()
+            sid = prefix + spec_slugify(text)
+            if min(6, len(heading.group(1)) + demote) <= 4 and sid and sid not in seen:
+                seen.add(sid)
+                out.append({"id": sid, "title": spec_plain(text) or sid})
+        i += 1
+    return out
+
+
+def _text_of(value, default):
+    return value if isinstance(value, str) and value.strip() else default
+
+
+def spec_entries(entry, meta, key, demote, warnings, mtimes):
+    """The features or pages listed in the front matter, as render-spec.py's load_entries reads them."""
+    out = []
+    items = meta.get(key, [])
+    for item in items if isinstance(items, list) else []:
+        rel = item.get("file") if isinstance(item, dict) else None
+        if not rel:
+            continue
+        try:
+            data, info = spec_read(entry, rel)
+        except SpecMissing:
+            warnings.append(f"{key}: {rel} does not exist; skipped")
+            continue
+        except ProjectsError as error:
+            warnings.append(f"{key}: {rel} skipped: {error}")
+            continue
+        mtimes.append(info.st_mtime)
+        emeta, body = spec_front_matter(data.decode("utf-8", "replace"))
+        eid = emeta.get("id") or item.get("id") or re.sub(
+            r"[^a-z0-9-]+", "-", os.path.basename(rel).rsplit(".", 1)[0].lower())
+        if not isinstance(eid, str):
+            warnings.append(f"{key}: {rel} has an id that is not text; skipped")
+            continue
+        out.append((eid, rel, emeta, body))
+    return out
+
+
+def spec_load(entry):
+    """The package of a project, or None without docs/specs/spec.md: front matter, pages with their
+    sections, the markdown files' modification times, warnings."""
+    try:
+        data, info = spec_read(entry, "spec.md")
+    except SpecMissing:
+        return None
+    warnings, mtimes = [], [info.st_mtime]
+    meta, body = spec_front_matter(data.decode("utf-8", "replace"))
+    name = _text_of(meta.get("name"), None)
+    shown = name or "Project spec"
+    pages = [{"path": "spec.html", "id": "index", "title": shown, "kind": "index",
+              "sections": spec_sections(body, "", 0, shown)}]
+    taken = {"index"}
+    # the index, then the features, then the supplement pages (the order of the page list)
+    for kind, key, demote, id_key, label in (("feature", "features", 1, "feature", "Feature: {}"),
+                                              ("page", "pages", 0, "title", "{}")):
+        for eid, rel, emeta, ebody in spec_entries(entry, meta, key, demote, warnings, mtimes):
+            page_id = f"{kind}-{eid}"
+            if page_id in taken:
+                warnings.append(f"{key}: {rel} repeats the id {eid}; skipped")
+                continue
+            taken.add(page_id)
+            title = _text_of(emeta.get(id_key), eid)
+            pages.append({"path": f"html/{page_id}.html", "id": page_id, "kind": kind, "title": title,
+                          "sections": spec_sections(ebody, eid + "-", demote, label.format(title))})
+    for page in pages:
+        page["rendered"] = spec_mtime(entry, page["path"]) is not None
+    for mockup in spec_mockups(entry):
+        pages.append({"path": f"mockups/{mockup}", "id": None, "title": mockup, "kind": "mockup",
+                      "sections": [], "rendered": True})
+    return {"meta": meta, "title": name, "status": _text_of(meta.get("status"), None), "pages": pages,
+            "mtimes": mtimes, "warnings": warnings}
+
+
+def spec_mockups(entry):
+    try:
+        fd = spec_open(entry, ["mockups"], directory=True)
+    except ProjectsError:
+        return []
+    try:
+        with os.scandir(fd) as scan:
+            return sorted(e.name for e in scan if e.name.endswith(".html") and e.is_file(follow_symlinks=False))
+    finally:
+        os.close(fd)
+
+
+def spec_stale(entry, package):
+    """True when the rendered site is older than the markdown. render-spec.py writes spec.md (the
+    `html_generated` stamp) a few milliseconds after the pages, so a markdown file counts as newer only
+    by more than SPEC_STALE_SLACK seconds after the newest rendered page; a listed page that was never
+    rendered counts too."""
+    pages = [p for p in package["pages"] if p["kind"] != "mockup"]
+    if not pages[0]["rendered"]:
+        return False
+    if not all(p["rendered"] for p in pages):
+        return True
+    newest = max(spec_mtime(entry, p["path"]) for p in pages)
+    return any(m > newest + SPEC_STALE_SLACK for m in package["mtimes"])
+
+
+# -- review-comments.md ------------------------------------------------------------------------
+
+def parse_review(text):
+    """The comments of review-comments.md as `load_review_comments` of render-spec.py reads them (same
+    rules, tolerant: a `##` heading of another shape is a comment on the index), each with `start` and
+    `end`, the character span of its block in `text`."""
+    comments, current, position = [], None, 0
+    for raw, line in zip(text.splitlines(True), text.splitlines()):
+        start, position = position, position + len(raw)
+        head = re.match(r"##\s*\[([^\]]+)\]\s*(\S*)\s*$", line)
+        if head or line.startswith("## "):
+            if current:
+                current["end"] = start
+                comments.append(current)
+            current = ({"page": head.group(1).strip(), "section": head.group(2).strip(), "body": []} if head
+                       else {"page": "index", "section": "", "body": [line[3:].strip()]})
+            current.update(status="open", date="", start=start)
+            continue
+        if current is None:
+            continue
+        meta = re.match(r"(status|date):\s*(.*)$", line.strip())
+        if meta and not current["body"]:
+            current[meta.group(1)] = meta.group(2).strip()
+            continue
+        current["body"].append(line)
+    if current:
+        current["end"] = len(text)
+        comments.append(current)
+    for c in comments:
+        c["body"] = "\n".join(c["body"]).strip()
+    return [c for c in comments if c["body"]]
+
+
+def spec_review_text(entry):
+    """(bytes or None, text or None) of review-comments.md; ProjectsError when it cannot be read as text."""
+    try:
+        data, _ = spec_read(entry, SPEC_REVIEW)
+    except SpecMissing:
+        return None, None
+    except ProjectsError as error:
+        raise ProjectsError(f"{SPEC_REVIEW} cannot be read ({error}); it is not rewritten")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ProjectsError(f"{SPEC_REVIEW} is not UTF-8 text; it is not rewritten")
+    if "\x00" in text:
+        raise ProjectsError(f"{SPEC_REVIEW} holds NUL characters and cannot be parsed; it is not rewritten")
+    return data, text
+
+
+def comment_ids(comments):
+    """Each comment gets an id from its page, section, date and text (a repeat gets -2, -3 ...): the status
+    is not part of it, so the PM resolving a comment keeps its id."""
+    seen = {}
+    for c in comments:
+        base = "c-" + hashlib.sha1("\n".join((c["page"], c["section"], c["date"], c["body"])).encode("utf-8")).hexdigest()[:10]
+        seen[base] = seen.get(base, 0) + 1
+        c["id"] = base if seen[base] == 1 else f"{base}-{seen[base]}"
+    return comments
+
+
+def owned_path(home):
+    return home / "issue-flow" / SPEC_OWNED_FILE
+
+
+def load_owned(home, strict):
+    """{slug: {comment id: {"author", "added"}}}: the comments this tool added. An unreadable file is
+    empty for a read and an error for a write."""
+    path = owned_path(home)
+    if not path.exists():
+        return {}
+    try:
+        data = read_json_object(path, "spec comments file")
+        owned = data.get("projects", {})
+        if not isinstance(owned, dict):
+            raise ProjectsError(f"spec comments file {path}: 'projects' must be an object")
+        return owned
+    except ProjectsError:
+        if strict:
+            raise
+        return {}
+
+
+def save_owned(home, owned):
+    write_json_atomic(owned_path(home), {"version": 1, "projects": owned})
+
+
+def comment_view(c, owned):
+    mine = owned.get(c["id"])
+    view = {"id": c["id"], "page": c["page"], "section": c["section"],
+            "status": "resolved" if c["status"] == "resolved" else "open", "date": c["date"], "body": c["body"],
+            "removable": bool(mine) and c["status"] != "resolved"}
+    if mine and mine.get("author"):
+        view["author"] = mine["author"]
+    return view
+
+
+def spec_write(entry, name, data, previous):
+    """Replace docs/specs/<name> atomically (a temporary file beside it, fsync, rename). `previous` is what
+    was read earlier (None: the file was not there); a file that differs now is left alone."""
+    dir_fd = _spec_dir(entry)
+    try:
+        try:
+            current = spec_read(entry, name)[0]
+        except SpecMissing:
+            current = None
+        if current != previous:
+            raise ProjectsError(f"{name} changed while it was being written; nothing was written, try again")
+        mode = 0o644
+        if current is not None:
+            mode = os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode & 0o777
+        tmp = f".{name}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+        out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dir_fd)
+        try:
+            with os.fdopen(out, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp, mode, dir_fd=dir_fd)
+            os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=dir_fd)
+            except OSError:
+                pass
+            raise
+    finally:
+        os.close(dir_fd)
+
+
+def _spec_dir(entry):
+    """A descriptor of docs/specs itself (reached without a link)."""
+    root = entry.get("path")
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except (OSError, TypeError):
+        raise SpecMissing(f"the clone {root} cannot be opened")
+    try:
+        for name in ("docs", "specs"):
+            nxt = _spec_step(fd, name, True, f"docs/{name}" if name == "specs" else name)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+# -- commands ----------------------------------------------------------------------------------
+
+def spec_entry(home, slug):
+    return find(load_registry(home), slug)
+
+
+def spec_state(home, entry):
+    """The whole `spec show` answer."""
+    none = {"exists": False, "status": None, "title": None, "rendered": False, "stale": False,
+            "pages": [], "comments": [], "open": 0, "commentsError": None, "warnings": []}
+    try:
+        package = spec_load(entry)
+    except ProjectsError as error:          # a link or an oversized spec.md: no spec to show, and why
+        return dict(none, warnings=[f"docs/specs/spec.md cannot be used: {error}"])
+    if package is None:
+        return none
+    comments, error = [], None
+    try:
+        _, text = spec_review_text(entry)
+        if text is not None:
+            owned = load_owned(home, strict=False).get(entry["slug"], {})
+            comments = [comment_view(c, owned) for c in comment_ids(parse_review(text))]
+    except ProjectsError as problem:
+        error = str(problem)
+    pages = [{k: v for k, v in p.items()} for p in package["pages"]]
+    return {"exists": True, "status": package["status"], "title": package["title"],
+            "rendered": pages[0]["rendered"], "stale": spec_stale(entry, package), "pages": pages,
+            "comments": comments, "open": sum(c["status"] == "open" for c in comments),
+            "commentsError": error, "warnings": package["warnings"]}
+
+
+def cmd_spec_show(home, args):
+    return spec_state(home, spec_entry(home, args.slug))
+
+
+# The page: one rendered file as a document that stands alone.
+
+def _attributes(raw):
+    """[(name, value, start, end)] of the attributes of a start tag's text; each span includes the
+    whitespace before the attribute."""
+    match = re.match(r"<[A-Za-z][^\s/>]*", raw)
+    found, position = [], match.end() if match else 0
+    pattern = re.compile(r"""\s+([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?""")
+    while True:
+        item = pattern.match(raw, position)
+        if not item:
+            return found
+        value = item.group(2) or ""
+        if value[:1] in ("'", '"'):
+            value = value[1:-1]
+        found.append((item.group(1).lower(), htmllib.unescape(value), item.start(), item.end()))
+        position = item.end()
+
+
+def _attribute(attrs, name):
+    for item in attrs:
+        if item[0] == name:
+            return item
+    return None
+
+
+def _inside(doc_path, reference):
+    """The path in the package a relative reference of the document at `doc_path` points to, or None
+    for an absolute path, a URL with a scheme, a `#fragment`, a path that leaves the package, a directory."""
+    ref = reference.strip()
+    if (not ref or ref.startswith(("#", "/", "\\")) or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", ref)
+            or re.search(r"[\x00-\x1f]", ref)):
+        return None
+    path = re.split(r"[?#]", ref, maxsplit=1)[0]
+    if not path or path.endswith("/"):
+        return None
+    path = unquote(path)
+    if "\\" in path or "\x00" in path:
+        return None
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(doc_path), path))
+    if joined in (".", "..") or joined.startswith("../") or joined.startswith("/"):
+        return None
+    return joined
+
+
+class _SpecScan(HTMLParser):
+    """Finds the elements `spec_document` changes, with their exact character offsets."""
+
+    def __init__(self, text):
+        super().__init__(convert_charrefs=False)
+        self.text = text
+        self.starts = [0] + [m.end() for m in re.finditer("\n", text)]
+        self.tags = []              # (start, end, name, raw) of a, img, link
+        self.scripts = []           # (start, content start, content end, end, raw)
+        self.head_close = self.head_open = self.html_open = self.doctype = None
+        self._script = None
+
+    def here(self):
+        line, column = self.getpos()
+        return self.starts[line - 1] + column
+
+    def handle_decl(self, decl):
+        if decl.lower().startswith("doctype"):
+            self.doctype = self.text.find(">", self.here()) + 1
+
+    def handle_startendtag(self, tag, attrs):
+        if tag != "script":
+            self.handle_starttag(tag, attrs)
+
+    def handle_starttag(self, tag, attrs):
+        start, raw = self.here(), self.get_starttag_text()
+        if tag == "script":
+            self._script = (start, start + len(raw), raw)
+        elif tag in ("a", "img", "link"):
+            self.tags.append((start, start + len(raw), tag, raw))
+        elif tag == "head":
+            self.head_open = start + len(raw)
+        elif tag == "html":
+            self.html_open = start + len(raw)
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._script:
+            start, content, raw = self._script
+            at = self.here()
+            self.scripts.append((start, content, at, self.text.find(">", at) + 1, raw))
+            self._script = None
+        elif tag == "head" and self.head_close is None:
+            self.head_close = self.here()
+
+
+def _script_code(code):
+    """Code safe inside <script>: `</script` and `<!--` cannot end or confuse it."""
+    return re.sub(r"<!--", r"<\\!--", re.sub(r"</(?=script)", r"<\\/", code, flags=re.I))
+
+
+def spec_document(text, doc_path, read_asset):
+    """The page `text` (at `doc_path` in the package) as one document that stands alone.
+
+    Changes, and only these: (1) a relative <script src>, <link rel=stylesheet href> and <img src> that points
+    inside the package is replaced by its content (an image as a data: URL; at most SPEC_MAX_INLINE bytes
+    together, an asset that does not fit, cannot be read or is refused stays as it was and is named in
+    the warnings); (2) an <a href> that points to another file of the package becomes a link that
+    posts {type: "ifp-spec-nav", path} to `parent` and does not navigate; (3) the script of the review layer of
+    render-spec.py is removed and a style rule hides the layer. Returns (document, warnings).
+    `read_asset(path)` returns the bytes of a file of the package or raises ProjectsError."""
+    scan = _SpecScan(text)
+    scan.feed(text)
+    scan.close()
+    edits, warnings, used = [], [], [0]
+
+    def asset(reference, label):
+        path = _inside(doc_path, reference)
+        if path is None:
+            return None, None
+        try:
+            return path, read_asset(path)
+        except ProjectsError as error:
+            warnings.append(f"{label} {reference}: left out ({error})")
+            return path, None
+
+    def fits(size, reference):
+        if used[0] + size > SPEC_MAX_INLINE:
+            warnings.append(f"{reference}: left out, inlining it would pass the {SPEC_MAX_INLINE // (1024 * 1024)} MiB "
+                            "limit for inlined files")
+            return False
+        used[0] += size
+        return True
+
+    layer_removed = False
+    for start, content_start, content_end, end, raw in scan.scripts:
+        attrs = _attributes(raw)
+        src = _attribute(attrs, "src")
+        code = text[content_start:content_end]
+        if src is None:
+            if "spec-review:" in code and "rv-drawer" in code:
+                edits.append((start, end, ""))
+                layer_removed = True
+            continue
+        path, data = asset(src[1], "script")
+        if data is None:
+            continue
+        try:
+            body = _script_code(data.decode("utf-8"))
+        except UnicodeDecodeError:
+            warnings.append(f"script {src[1]}: left out (not UTF-8 text)")
+            continue
+        if fits(len(body), src[1]):
+            edits.append((start, end, raw[:src[2]] + raw[src[3]:] + body + "</script>"))
+    for start, end, tag, raw in scan.tags:
+        attrs = _attributes(raw)
+        if tag == "link":
+            rel, href = _attribute(attrs, "rel"), _attribute(attrs, "href")
+            if not (rel and href and "stylesheet" in rel[1].lower().split()):
+                continue
+            path, data = asset(href[1], "stylesheet")
+            if data is None:
+                continue
+            try:
+                css = data.decode("utf-8")
+            except UnicodeDecodeError:
+                warnings.append(f"stylesheet {href[1]}: left out (not UTF-8 text)")
+                continue
+            if re.search(r"</style", css, re.I):
+                warnings.append(f"stylesheet {href[1]}: left out (it holds </style)")
+                continue
+            media = _attribute(attrs, "media")
+            opening = "<style" + (f' media="{htmllib.escape(media[1], quote=True)}"' if media else "") + ">"
+            if fits(len(css), href[1]):
+                edits.append((start, end, opening + css + "</style>"))
+        elif tag == "img":
+            src = _attribute(attrs, "src")
+            if not src:
+                continue
+            path, data = asset(src[1], "image")
+            if data is None:
+                continue
+            mime = SPEC_IMAGES.get(posixpath.splitext(path)[1].lower())
+            if not mime:
+                warnings.append(f"image {src[1]}: left out (no known image type for its name)")
+                continue
+            if fits(4 * ((len(data) + 2) // 3), src[1]):
+                uri = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+                edits.append((start, end, raw[:src[2]] + f' src="{uri}"' + raw[src[3]:]))
+        else:
+            href = _attribute(attrs, "href")
+            path = _inside(doc_path, href[1]) if href else None
+            if path is None:
+                continue
+            if _attribute(attrs, "onclick"):
+                warnings.append(f"link {href[1]}: not rewritten (it has its own onclick)")
+                continue
+            message = json.dumps({"type": SPEC_NAV, "path": path}, separators=(",", ":"))
+            click = htmllib.escape(f"parent.postMessage({message},'*');return false", quote=True)
+            tail = "/>" if raw.endswith("/>") else ">"
+            changed = raw[:href[2]] + ' href="#"' + raw[href[3]:-len(tail)] + \
+                f' data-ifp-path="{htmllib.escape(path, quote=True)}" onclick="{click}"' + tail
+            edits.append((start, end, changed))
+    if layer_removed or "rv-embedded" in text or "rv-drawer" in text:
+        if not layer_removed:
+            warnings.append("the review layer of the page was not recognised; its script was not removed")
+        place = next((p for p in (scan.head_close, scan.head_open, scan.html_open, scan.doctype) if p is not None), 0)
+        edits.append((place, place, SPEC_HIDE_LAYER))
+    out, position = [], 0
+    for start, end, replacement in sorted(edits, key=lambda e: (e[0], e[1])):
+        out.append(text[position:start])
+        out.append(replacement)
+        position = end
+    out.append(text[position:])
+    return "".join(out), warnings
+
+
+def cmd_spec_page(home, args):
+    entry = spec_entry(home, args.slug)
+    parts = spec_parts(args.path)
+    rel = "/".join(parts)
+    if not rel.endswith(".html"):
+        raise ProjectsError(f"spec path {args.path!r} is not valid: only .html files are served")
+    data, _ = spec_read(entry, rel)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ProjectsError(f"spec path {args.path!r} is not valid: not UTF-8 text")
+    document, warnings = spec_document(text, rel, lambda path: spec_read(entry, path)[0])
+    return {"path": rel, "html": document, "warnings": warnings}
+
+
+# Comments.
+
+def spec_comment_text(text):
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").strip()
+    if not text:
+        raise ProjectsError("comment text is not valid: it is empty")
+    if len(text) > SPEC_TEXT_MAX or ODD_CHARS.search(text):
+        raise ProjectsError(f"comment text is not valid: at most {SPEC_TEXT_MAX} characters, no control characters")
+    for line in text.split("\n"):
+        if re.match(r"##(\s|\[|$)", line) or re.match(r"\s*(status|date):", line):
+            raise ProjectsError("comment text is not valid: no line may start with '##', 'status:' or 'date:' "
+                                f"(the file {SPEC_REVIEW} would read it as another block)")
+    return text
+
+
+def spec_block(page, section, date, text):
+    return f"## [{page}]{(' ' + section) if section else ''}\nstatus: open\ndate: {date}\n{text}\n"
+
+
+def cmd_spec_comment(home, args):
+    entry = spec_entry(home, args.slug)
+    text = spec_comment_text(args.text)
+    author = args.author
+    if author is not None and (not author.strip() or len(author) > 80 or ODD_CHARS.search(author) or "\n" in author):
+        raise ProjectsError("author is not valid: a line of text, at most 80 characters")
+    package = spec_load(entry)
+    if package is None:
+        raise SpecMissing(f"project {entry['slug']!r} has no docs/specs/spec.md")
+    page = next((p for p in package["pages"] if p["id"] == args.page), None)
+    if page is None or not SPEC_PAGE_ID.match(args.page or ""):
+        ids = ", ".join(p["id"] for p in package["pages"] if p["id"] and SPEC_PAGE_ID.match(p["id"]))
+        raise ProjectsError(f"page {args.page!r} is not valid: use one of {ids}")
+    section = args.section or ""
+    if section and section not in {s["id"] for s in page["sections"]}:
+        raise ProjectsError(f"section {section!r} is not valid on page {args.page}: use one of "
+                            f"{', '.join(s['id'] for s in page['sections'])}")
+    date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    with registry_lock(home):
+        old, old_text = spec_review_text(entry)
+        owned = load_owned(home, strict=True)
+        block = spec_block(args.page, section, date, text).encode("utf-8")
+        if old is None or not old.strip():
+            new = (old or b"") + (b"" if old else b"# Review comments\n\n") + block
+        else:
+            new = old + (b"" if old.endswith(b"\n") else b"\n") + (b"" if old.endswith(b"\n\n") else b"\n") + block
+        probe = comment_ids(parse_review(new.decode("utf-8")))
+        added = probe[-1]
+        if (added["page"], added["section"], added["body"], added["status"]) != (args.page, section, text, "open"):
+            raise ProjectsError(f"the comment would not read back from {SPEC_REVIEW}; nothing was written")
+        mine = owned.setdefault(entry["slug"], {})
+        mine[added["id"]] = {"author": author.strip() if author else None, "added": now()}
+        save_owned(home, owned)
+        try:
+            spec_write(entry, SPEC_REVIEW, new, old)
+        except BaseException:
+            mine.pop(added["id"], None)
+            if not mine:
+                owned.pop(entry["slug"], None)
+            save_owned(home, owned)
+            raise
+        comments = [comment_view(c, mine) for c in probe]
+    return {"comment": comments[-1], "open": sum(c["status"] == "open" for c in comments)}
+
+
+def cmd_spec_comment_remove(home, args):
+    entry = spec_entry(home, args.slug)
+    if not re.match(r"^c-[0-9a-f]{10}(-[0-9]+)?$", args.id or ""):
+        raise ProjectsError(f"comment id {args.id!r} is not valid")
+    with registry_lock(home):
+        old, text = spec_review_text(entry)
+        owned = load_owned(home, strict=True)
+        mine = owned.get(entry["slug"], {})
+        comments = comment_ids(parse_review(text)) if text is not None else []
+        target = next((c for c in comments if c["id"] == args.id), None)
+        if target is None:
+            raise SpecMissing(f"no comment with id {args.id} in {SPEC_REVIEW}")
+        if target["status"] == "resolved":
+            raise ProjectsError(f"comment {args.id} cannot be removed: it is resolved, only an open comment can be")
+        if args.id not in mine:
+            raise ProjectsError(f"comment {args.id} cannot be removed here: it was not added through this tool")
+        new = (text[:target["start"]] + text[target["end"]:]).encode("utf-8")
+        spec_write(entry, SPEC_REVIEW, new, old)
+        mine.pop(args.id, None)
+        if not mine:
+            owned.pop(entry["slug"], None)
+        save_owned(home, owned)
+        left = [c for c in comments if c is not target]
+    return {"removed": args.id, "open": sum(c["status"] != "resolved" for c in left)}
+
+
 # ---- commands -------------------------------------------------------------------------------
 
 def project_state(entry, cards=None):
@@ -1635,6 +2438,22 @@ def build_parser():
 
     g = group("github")
     command("owners", g)
+
+    g = group("spec")
+    p = command("show", g)
+    p.add_argument("--slug", required=True)
+    p = command("page", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--path", required=True)
+    p = command("comment", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--page", required=True)
+    p.add_argument("--section")
+    p.add_argument("--text", required=True)
+    p.add_argument("--author")
+    p = command("comment-remove", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--id", required=True)
     return parser
 
 
@@ -1644,7 +2463,9 @@ COMMANDS = {("list", None): cmd_list, ("show", None): cmd_show, ("add", None): c
             ("client", "list"): cmd_client_list, ("client", "add"): cmd_client_add,
             ("client", "set"): cmd_client_set, ("client", "remove"): cmd_client_remove,
             ("discord", "channels"): cmd_discord_channels, ("discord", "create-channel"): cmd_discord_create_channel,
-            ("github", "owners"): cmd_github_owners}
+            ("github", "owners"): cmd_github_owners, ("spec", "show"): cmd_spec_show,
+            ("spec", "page"): cmd_spec_page, ("spec", "comment"): cmd_spec_comment,
+            ("spec", "comment-remove"): cmd_spec_comment_remove}
 
 
 def main(argv=None):

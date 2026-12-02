@@ -4,14 +4,16 @@
 // no DOM) and drives them through the scenarios below. Prints one JSON object on stdout.
 //   node driver.mjs <path of plugin.mjs>
 
-const rt = { cur: null, store: new Map(), effects: [], dirty: false }
+const rt = { cur: null, store: new Map(), effects: [], dirty: false, seen: new Set() }
 globalThis.__rt = rt
 globalThis.__hostTouched = new Set()
 globalThis.__ctxTouched = new Set()
 globalThis.__host = { newChats: [], drafts: [], draftAnswers: [], newChatFails: false }
+globalThis.window = { name: 'the-app-window' }
 
 function slot() {
   const key = rt.cur.path + '#' + rt.cur.i++
+  rt.seen.add(key)
   let s = rt.store.get(key)
   if (!s) { s = {}; rt.store.set(key, s) }
   return s
@@ -60,7 +62,10 @@ let tree = null
 function render() {
   for (let n = 0; n < 50; n++) {
     rt.dirty = false
+    rt.seen = new Set()
     tree = expand(root, '', 0)
+    // a component that is no longer in the tree is unmounted: its effects are cleaned up and its state is gone
+    for (const [key, s] of [...rt.store]) if (!rt.seen.has(key)) { if (s.cleanup) s.cleanup(); rt.store.delete(key) }
     const run = rt.effects.splice(0)
     run.forEach(f => f())
     if (!rt.dirty && !rt.effects.length) return
@@ -108,7 +113,9 @@ function makeCtx(mode = 'pending', opts = {}) {
   const settingsPages = []
   const calls = []
   const clipboard = []
+  const listeners = []
   const real = {
+    addEventListener: (target, type, fn) => { const rec = { target, type, fn, active: true }; listeners.push(rec); return () => { rec.active = false } },
     source: 'plugin:issue-flow-projects',
     register: c => { registered.push(c); return () => {} },
     registerMany: cs => { cs.forEach(c => registered.push(c)); return () => {} },
@@ -126,7 +133,7 @@ function makeCtx(mode = 'pending', opts = {}) {
   const ctx = new Proxy(real, {
     get(t, k) { if (typeof k === 'string') { touched.add(k); globalThis.__ctxTouched.add(k) } return k in t ? t[k] : undefined }
   })
-  return { ctx, touched, registered, settingsPages, calls, clipboard }
+  return { ctx, touched, registered, settingsPages, calls, clipboard, listeners }
 }
 
 const [pluginPath] = process.argv.slice(2)
@@ -639,6 +646,223 @@ async function openForm(h) { await click('Add project', 0) }
   walk(tree, n => { if (n.tag === 'div' && n.kids[1] && n.kids[1].props && n.kids[1].props.id === 'ifp-slug') s.hintUnderField = [n.kids.length, textOf(n.kids[2]).trim()] })
   s.text = pageText()
   out.scenarios.addLayout = s
+}
+
+
+// ---- spec review (contract 11.7) -------------------------------------------------------------
+const PLAN_PAGE = 'html/page-plan.html'
+const sec = (...names) => [{ id: 'page-title', title: 'Title' }, ...names.map(n => ({ id: n, title: n.toUpperCase() }))]
+const pg = (path, id, title, kind, sections, rendered = true) => ({ path, id, title, kind, sections, rendered })
+const SPEC = {
+  exists: true, status: 'draft', title: 'Gadgets', rendered: true, stale: false, commentsError: null, warnings: [],
+  pages: [
+    pg('spec.html', 'index', 'Gadgets', 'index', sec('overview')),
+    pg('html/feature-a.html', 'feature-a', 'Alpha', 'feature', sec('a-purpose', 'a-flows')),
+    pg(PLAN_PAGE, 'page-plan', 'Plan', 'page', sec('order')),
+    pg('mockups/m.html', null, 'm.html', 'mockup', [])
+  ],
+  comments: [
+    { id: 'c-aaaaaaaaaa', page: 'index', section: 'overview', status: 'open', date: '2026-12-02', body: 'Old open comment', removable: false },
+    { id: 'c-bbbbbbbbbb', page: 'feature-a', section: 'a-purpose', status: 'resolved', date: '2026-12-01', body: 'Done one', removable: false }
+  ],
+  open: 1
+}
+const showPath = '/projects/gadgets/spec'
+const pagePath = p => showPath + '/page?path=' + encodeURIComponent(p)
+const decodeUrl = url => { const m = /^data:text\/html;charset=utf-8;base64,(.*)$/.exec(url); return m ? Buffer.from(m[1], 'base64').toString('utf8') : null }
+const frameInfo = () => { const f = findAll('iframe'); return f.length ? { src: decodeUrl(f[0].props.src), title: f[0].props.title, sandbox: f[0].props.sandbox } : null }
+const guestWindow = () => globalThis.__frames && globalThis.__frames.last && globalThis.__frames.last.contentWindow
+async function post(h, event) {
+  h.listeners.filter(l => l.active && l.type === 'message' && l.target === globalThis.window).forEach(l => l.fn(event))
+  render(); await settle()
+}
+async function clickLast(label) { // the spec view comes after the rows: its buttons are the last of their label
+  const all = findButtons(n => textOf(n).trim() === label)
+  await click(label, all.length - 1)
+}
+async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>index page</p>') {
+  const h = await loaded(); const n = h.calls.length
+  await click('Spec', 0)
+  await reply(h, showPath, spec)
+  if (firstPage) await reply(h, pagePath(firstPage), { path: firstPage, html: pageHtml, warnings: [] })
+  return { h, n }
+}
+{
+  // the control: only a project with a spec has it
+  const s = {}
+  const count = async state => { await loaded([w('solo', 'acme', state === undefined ? { state: undefined } : { state })]); return findButtons(x => textOf(x).trim() === 'Spec').length }
+  s.withSpec = await count({ exists: true, configured: false, spec: true, openCards: null })
+  s.configuredWithSpec = await count({ exists: true, configured: true, spec: true, openCards: null })
+  s.withoutSpec = await count({ exists: true, configured: false, spec: false, openCards: null })
+  s.noState = await count(undefined)
+  const h = await loaded(); s.count = findButtons(x => textOf(x).trim() === 'Spec').length
+  s.kind = kindOf('Spec')
+  out.scenarios.specControl = s
+}
+{
+  // open, list, first page, navigation by the list, by a message of the frame
+  const h = await loaded(); const n = h.calls.length; const s = {}
+  globalThis.__frames = { renders: [], warnings: [], problems: [], last: null }
+  await click('Spec', 0)
+  s.showCall = summary(h, n); s.loadingText = pageText().includes('Loading the spec…'); s.controlDisabled = buttonDisabled('Spec', 0)
+  s.listenersAfterOpen = h.listeners.filter(l => l.active).map(l => [l.type, l.target === globalThis.window])
+  await reply(h, showPath, SPEC)
+  s.pageCall = summary(h, n + 1); s.loadingPage = pageText().includes('Loading the page…'); s.listDisabledWhileLoading = buttonDisabled('Alpha'); s.noFrameYet = findAll('iframe').length
+  await reply(h, pagePath('spec.html'), { path: 'spec.html', html: '<p>index \u00e9 \u65e5\u672c page</p>', warnings: ['assets/x.js: left out (boom)'] })
+  s.text = pageText(); s.frame = frameInfo(); s.frames = globalThis.__frames.renders.length
+  s.frameProps = globalThis.__frames.renders[0].props; s.problems = globalThis.__frames.problems.slice(); s.warnings = globalThis.__frames.warnings.slice()
+  s.groups = ['Index', 'Features', 'Pages', 'Mockups'].map(t => s.text.indexOf(t))
+  s.listEnabled = !buttonDisabled('Alpha')
+  s.kinds = { reload: kindOf('Reload'), close: kindOf('Close'), list: kindOf('Alpha'), copy: findButtons(x => textOf(x).trim() === 'Copy the text').slice(-1)[0].tag }
+  s.optionsIndex = options('ifp-spec-section').map(o => [o.value, o.label])
+  s.commentsHere = s.text.includes('Old open comment') && !s.text.includes('Done one')
+  // navigation by the list
+  const m = h.calls.length
+  await click('Alpha'); s.navCall = summary(h, m); s.secondClickDisabled = buttonDisabled('Plan')
+  s.stillOld = frameInfo().src
+  await reply(h, pagePath('html/feature-a.html'), { path: 'html/feature-a.html', html: '<p>alpha</p>', warnings: [] })
+  s.alpha = { frame: frameInfo(), text: pageText(), options: options('ifp-spec-section').map(o => o.value), same: globalThis.__frames.renders.length }
+  const guest = guestWindow(); s.guestStays = globalThis.__frames.last.contentWindow === guest
+  // navigation by a message
+  const k = h.calls.length
+  const nav = path => ({ type: 'ifp-spec-nav', path })
+  await post(h, { source: guest, data: nav(PLAN_PAGE) }); s.msgCall = summary(h, k)
+  await post(h, { source: guest, data: nav('spec.html') }); s.msgWhileLoading = h.calls.length - k    // ignored: a page is loading
+  await reply(h, pagePath(PLAN_PAGE), { path: PLAN_PAGE, html: '<p>plan</p>', warnings: [] })
+  s.plan = frameInfo().src
+  const j = h.calls.length
+  const rejected = {}
+  await post(h, { source: {}, data: nav('spec.html') }); rejected.otherSource = h.calls.length - j
+  await post(h, { source: undefined, data: nav('spec.html') }); rejected.noSource = h.calls.length - j
+  await post(h, { source: globalThis.window, data: nav('spec.html') }); rejected.appWindow = h.calls.length - j
+  await post(h, { source: guest, data: { type: 'hermes-guest-loaded' } }); rejected.loadedMessage = h.calls.length - j
+  await post(h, { source: guest, data: { type: 'other', path: 'spec.html' } }); rejected.otherType = h.calls.length - j
+  await post(h, { source: guest, data: { type: 'ifp-spec-nav', path: 5 } }); rejected.pathNotText = h.calls.length - j
+  await post(h, { source: guest, data: { type: 'ifp-spec-nav' } }); rejected.noPath = h.calls.length - j
+  await post(h, { source: guest, data: 'ifp-spec-nav' }); rejected.text = h.calls.length - j
+  await post(h, { source: guest, data: null }); rejected.nothing = h.calls.length - j
+  await post(h, { source: guest }); rejected.noData = h.calls.length - j
+  await post(h, null); rejected.noEvent = h.calls.length - j
+  s.rejected = rejected; s.noteBefore = pageText().includes('is not a page of this spec')
+  await post(h, { source: guest, data: nav('../secret.html') }); s.unknownCalls = h.calls.length - j; s.unknownNote = pageText().includes('The link points to ../secret.html, which is not a page of this spec.')
+  await post(h, { source: guest, data: nav('features/a.md') }); s.mdCalls = h.calls.length - j
+  s.stillPlan = frameInfo().src
+  // a mockup: no comments of its own
+  await post(h, { source: guest, data: nav('mockups/m.html') }); await reply(h, pagePath('mockups/m.html'), { path: 'mockups/m.html', html: '<p>mockup</p>', warnings: [] })
+  s.mockup = { text: pageText(), form: has('ifp-spec-text'), frame: frameInfo().src }
+  // a failing page request leaves the frame and the chosen page
+  await click('Alpha'); await fail(h, pagePath('html/feature-a.html'), new Error('404: {"detail":"projects.py: no such file in docs/specs: html/feature-a.html"}'))
+  s.pageFail = { text: pageText(), frame: frameInfo().src, chosen: pageText().includes('Comments on m.html'), enabled: !buttonDisabled('Alpha') }
+  // reload keeps the page; the listener goes with the view
+  const r = h.calls.length
+  await click('Reload'); s.reloadFirst = summary(h, r); s.reloadDisabled = buttonDisabled('Loading')
+  await reply(h, showPath, SPEC); s.reloadThen = summary(h, r + 1)
+  await reply(h, pagePath('mockups/m.html'), { path: 'mockups/m.html', html: '<p>mockup again</p>', warnings: [] })
+  await click('Close'); s.stillOpen = pageText().includes('Spec of gadgets'); s.listenersAfterClose = h.listeners.filter(l => l.active).length
+  const c = h.calls.length
+  await post(h, { source: guest, data: nav('spec.html') }); s.afterClose = h.calls.length - c
+  await click('Spec', 0); s.reopen = summary(h, c)
+  out.scenarios.specView = s
+}
+{
+  // the comment form and list, one request in flight, errors as text
+  const { h } = await openSpec(); const s = {}
+  await click('Alpha'); await reply(h, pagePath('html/feature-a.html'), { path: 'html/feature-a.html', html: '<p>alpha</p>', warnings: [] })
+  s.addDisabledAtFirst = buttonDisabled('Add comment'); s.kind = kindOf('Add comment')
+  await type('ifp-spec-text', '## sneaky'); s.problem = pageText().includes('No line of a comment may start with'); s.problemDisabled = buttonDisabled('Add comment')
+  await type('ifp-spec-text', 'status: x'); s.problem2 = pageText().includes('No line of a comment may start with')
+  await type('ifp-spec-text', 'x'.repeat(8001)); s.tooLong = pageText().includes('at most 8000 characters'); s.tooLongDisabled = buttonDisabled('Add comment')
+  await type('ifp-spec-text', 'bell\u0007'); s.control = pageText().includes('no control characters')
+  await type('ifp-spec-text', '   '); s.blankDisabled = buttonDisabled('Add comment')
+  const n = h.calls.length
+  await type('ifp-spec-section', 'a-flows'); await type('ifp-spec-text', '  Explain the flows.\nTwo lines.  ')
+  await click('Add comment'); s.post = summary(h, n); s.busy = { add: buttonDisabled('Add comment'), text: byId('ifp-spec-text').props.disabled, section: byId('ifp-spec-section').props.disabled, saving: pageText().includes('Saving the comment…') }
+  await fail(h, showPath + '/comments', new Error('409: {"detail":"projects.py: review-comments.md is not UTF-8 text; it is not rewritten"}'))
+  s.error = pageText(); s.textKept = val('ifp-spec-text'); s.enabledAgain = !buttonDisabled('Add comment')
+  await click('Add comment'); s.again = summary(h, n + 1)
+  const mine = { id: 'c-cccccccccc', page: 'feature-a', section: 'a-flows', status: 'open', date: '2026-12-02', body: 'Explain the flows.\nTwo lines.', removable: true, author: 'Ana' }
+  await reply(h, showPath + '/comments', { comment: mine, open: 2 })
+  s.after = pageText(); s.textCleared = val('ifp-spec-text'); s.sectionKept = val('ifp-spec-section'); s.errorGone = !pageText().includes('not rewritten')
+  s.removeButtons = findButtons(x => textOf(x).trim() === 'Remove comment').length
+  const m = h.calls.length
+  await click('Remove comment'); s.del = summary(h, m); s.delBusy = { remove: buttonDisabled('Remove comment'), add: buttonDisabled('Add comment') }
+  await fail(h, showPath + '/comments/c-cccccccccc', new Error('409: {"detail":"projects.py: comment c-cccccccccc cannot be removed: it is resolved, only an open comment can be"}'))
+  s.delError = pageText().includes('it is resolved'); s.stillThere = pageText().includes('Explain the flows.')
+  await click('Remove comment'); await reply(h, showPath + '/comments/c-cccccccccc', { removed: 'c-cccccccccc', open: 1 })
+  s.removed = !pageText().includes('Explain the flows.'); s.handOffAfter = pageText().includes('I left 1 review comments on the spec. Revise.')
+  // the whole page, no section: the body has no `section`
+  await type('ifp-spec-section', ''); await type('ifp-spec-text', 'Whole page.')
+  const q = h.calls.length
+  await click('Add comment'); s.wholePage = summary(h, q)
+  out.scenarios.specComments = s
+}
+{
+  // notices, and the text for the PM
+  const s = {}
+  let r = await openSpec({ ...SPEC, stale: true })
+  s.stale = pageText()
+  r = await openSpec({ ...SPEC, rendered: false, pages: SPEC.pages.map(p => ({ ...p, rendered: false })) }, null)
+  s.missing = { text: pageText(), pageCalls: r.h.calls.filter(c => c.path.includes('/spec/page')).length, frame: findAll('iframe').length }
+  await click('Alpha'); s.missingChoose = { text: pageText(), pageCalls: r.h.calls.filter(c => c.path.includes('/spec/page')).length, form: has('ifp-spec-text'), options: options('ifp-spec-section').map(o => o.value) }
+  r = await openSpec({ ...SPEC, exists: false, pages: [], comments: [], open: 0 }, null)
+  s.none = { text: pageText(), frame: findAll('iframe').length, calls: r.h.calls.filter(c => c.path.includes('/spec')).length }
+  r = await openSpec({ ...SPEC, comments: [{ ...SPEC.comments[0], status: 'resolved' }], open: 0, warnings: ['features: features/x.md skipped: boom'] })
+  s.approved = pageText(); s.approvedClip = null
+  await clickLast('Copy the text'); s.approvedClip = r.h.clipboard.slice(); s.copied = pageText().includes('Copied.')
+  r = await openSpec({ ...SPEC, comments: [{ ...SPEC.comments[0] }, { ...SPEC.comments[0], id: 'c-dddddddddd' }, { ...SPEC.comments[1], status: 'open', id: 'c-eeeeeeeeee' }], open: 3 })
+  s.three = pageText(); await clickLast('Copy the text'); s.threeClip = r.h.clipboard.slice()
+  const failing = makeCtx('pending', { clipboardFails: true }); mountRoot(failing)
+  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: SETTINGS, file: {} }], ['/projects?cards=false', { projects: REGISTRY }], ['/projects?cards=true', { projects: REGISTRY }], ['/discord/channels', CHANNELS]]) await reply(failing, path, value)
+  await click('Spec', 0); await reply(failing, showPath, SPEC); await reply(failing, pagePath('spec.html'), { path: 'spec.html', html: '<p>x</p>', warnings: [] })
+  await clickLast('Copy the text'); s.copyFailed = pageText().includes('Could not copy. Select the text and copy it by hand.')
+  r = await openSpec({ ...SPEC, commentsError: 'review-comments.md is not UTF-8 text; it is not rewritten', comments: [], open: 0 })
+  s.commentsError = pageText()
+  // where to give the text
+  const withChannel = [{ ...REGISTRY[1], discordChannel: '123456789012345678' }]
+  const hc = makeCtx(); mountRoot(hc)
+  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=false', { projects: withChannel }], ['/projects?cards=true', { projects: withChannel }], ['/discord/channels', CHANNELS]]) await reply(hc, path, value)
+  await click('Spec', 0); await reply(hc, showPath, SPEC); s.whereChannel = pageText().includes('Give it to the PM in the Discord channel of this project.')
+  const hp = makeCtx(); mountRoot(hp)
+  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=false', { projects: [REGISTRY[1]] }], ['/projects?cards=true', { projects: [REGISTRY[1]] }], ['/discord/channels', CHANNELS]]) await reply(hp, path, value)
+  await click('Spec', 0); await reply(hp, showPath, SPEC); s.whereChat = pageText().includes('Give it to the PM in a chat: cd /src/gadgets && hermes -p boss')
+  out.scenarios.specNotices = s
+}
+{
+  // a failing spec request is text, Reload asks again, one request in flight
+  const h = await loaded(); const s = {}
+  await click('Spec', 0)
+  s.reloadDisabledWhileLoading = buttonDisabled('Loading')
+  await fail(h, showPath, new Error('404: {"detail":"projects.py: no project with slug \'gadgets\'"}'))
+  s.error = pageText(); s.reloadEnabled = !buttonDisabled('Reload')
+  const n = h.calls.length
+  await click('Reload'); s.reload = summary(h, n); s.disabled = buttonDisabled('Loading')
+  await reply(h, showPath, SPEC)
+  await fail(h, pagePath('spec.html'), new Error('500: {"detail":"projects.py: spec path \'spec.html\' is not valid: larger than 8 MiB"}'))
+  s.pageError = pageText(); s.noFrame = findAll('iframe').length; s.listStillThere = hasButton('Alpha')
+  await click('Alpha'); s.afterError = h.calls.filter(c => c.path.includes('/spec/page')).map(c => c.path)
+  out.scenarios.specFailure = s
+}
+{
+  // the document of several megabytes is one text through dataUrl(): same bytes after decoding
+  const big = ('<p>' + '\u00e9x</p>\n'.repeat(1000)).repeat(500) + '</body>'
+  const { h } = await openSpec(SPEC, 'spec.html', big)
+  const f = frameInfo()
+  out.scenarios.specBig = { chars: big.length, bytes: Buffer.byteLength(big), urlChars: findAll('iframe')[0].props.src.length, same: f.src === big }
+}
+{
+  // SandboxedFrame itself, as the reference describes it
+  const sdk = await import('@hermes/plugin-sdk')
+  const ref = { current: null }
+  const run = props => { const before = globalThis.__frames.problems.length; const el = sdk.SandboxedFrame(props); return { el, newProblems: globalThis.__frames.problems.slice(before) } }
+  const s = {}
+  const a = run({ src: 'data:text/html;base64,AA==', title: 't', sandbox: 'allow-same-origin ALLOW-FORMS allow-popups allow-modals nope', ref })
+  s.sandbox = a.el.props.sandbox; s.fixed = [a.el.props.loading, a.el.props.referrerPolicy]; s.ref = !!ref.current && !!ref.current.contentWindow
+  s.default = run({ src: 'https://example.org/x', title: 't', sandbox: 'allow-same-origin' }).el.props.sandbox
+  s.refused = ['file:///etc/passwd', 'javascript:alert(1)', 'blob:x', '/relative', 'ftp://x', ''].map(src => run({ src, title: 't' }).el)
+  s.unknown = run({ src: 'https://example.org/', title: 't', srcdoc: '<b>', allow: 'camera', name: 'x' }).newProblems
+  s.untitled = run({ src: 'https://example.org/' }).newProblems
+  s.warnings = globalThis.__frames.warnings.length
+  out.scenarios.frameStub = s
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

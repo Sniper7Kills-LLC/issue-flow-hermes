@@ -371,6 +371,8 @@ With no file under `docs/specs/` and no `.issue-flow.json`, the project is not p
 say so, offer to plan it, and for that load the skill `project-planner` (the repository
 is empty) or `project-inherit` (the repository has code). Otherwise load the skill
 `issue-flow-pm`. A greeting or a question about this channel needs no skill.
+When a spec under `docs/specs/` is ready for review, say that it can be read and
+commented on in the Projects page, under the project's "Spec" control.
 ```
 
 How the key is written (the `hermes config set` form for a mapping keyed by a numeric

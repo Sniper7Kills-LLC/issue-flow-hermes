@@ -61,7 +61,35 @@ export const StatusDot = 'StatusDot'
 export const LogView = 'LogView'
 export const Codicon = 'Codicon'
 export const DecodeText = 'DecodeText'
-export const SandboxedFrame = 'SandboxedFrame'
+// SandboxedFrame as "Embedding external content" of the reference describes it: props src (an absolute http(s): or
+// data: URL; any other scheme renders nothing and warns), title (required), sandbox (extra tokens, filtered through the
+// allowlist; an emptied set falls back to allow-scripts), className, style, onLoad, onError, ref. Nothing else is a prop
+// and nothing is spread onto the element. It renders an iframe with loading="lazy" and referrerPolicy="no-referrer".
+// ref.current is the iframe; its contentWindow is the window messages come from (event.source). Every render is recorded
+// in globalThis.__frames for the driver.
+const FRAME_PROPS = new Set(['src', 'title', 'sandbox', 'className', 'style', 'onLoad', 'onError', 'ref'])
+const SANDBOX_TOKENS = new Set(['allow-scripts', 'allow-forms', 'allow-downloads', 'allow-pointer-lock', 'allow-orientation-lock', 'allow-presentation'])
+export function SandboxedFrame(props) {
+  const log = (globalThis.__frames = globalThis.__frames || { renders: [], warnings: [], problems: [], last: null })
+  Object.keys(props).filter(k => !FRAME_PROPS.has(k)).forEach(k => log.problems.push('not a prop of SandboxedFrame: ' + k))
+  if (typeof props.title !== 'string' || !props.title) log.problems.push('title is required')
+  let scheme = ''
+  try { scheme = new URL(props.src).protocol } catch (e) { scheme = '' }
+  if (!['data:', 'http:', 'https:'].includes(scheme)) {
+    log.warnings.push('refusing to embed ' + JSON.stringify(props.src))
+    return null
+  }
+  const tokens = String(props.sandbox || '').split(/\s+/).map(t => t.trim().toLowerCase()).filter(t => t && SANDBOX_TOKENS.has(t))
+  const sandbox = tokens.length ? [...new Set(tokens)].join(' ') : 'allow-scripts'
+  const ref = props.ref
+  let frame = ref && typeof ref === 'object' ? ref.current : null
+  if (!frame) frame = { tagName: 'IFRAME', contentWindow: { name: 'guest-window-' + (log.renders.length + 1) } }
+  if (typeof ref === 'function') ref(frame)
+  else if (ref && typeof ref === 'object') ref.current = frame
+  log.last = frame
+  log.renders.push({ src: props.src, title: props.title, sandbox, hadRef: !!ref, props: Object.keys(props).sort() })
+  return { type: 'iframe', props: { className: props.className, loading: 'lazy', referrerPolicy: 'no-referrer', sandbox, src: props.src, style: props.style, title: props.title, onLoad: props.onLoad, onError: props.onError }, key: null }
+}
 export const Tip = 'Tip'
 export const Contribute = 'Contribute'
 export const WorkspacePageHeaderControl = 'WorkspacePageHeaderControl'

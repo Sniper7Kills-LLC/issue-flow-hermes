@@ -8,9 +8,13 @@ One class (RealHermesConfig) runs the real `hermes config set|get|unset` against
 HERMES_HOME and is skipped when `hermes` is not on PATH.
 """
 
+import base64
+import datetime
+import html
 import importlib.util
 import json
 import http.server
+import posixpath
 import threading
 import os
 import re
@@ -18,7 +22,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -548,7 +554,9 @@ class ChannelPrompt(Base):
                 "With no file under `docs/specs/` and no `.issue-flow.json`, the project is not planned:\n"
                 "say so, offer to plan it, and for that load the skill `project-planner` (the repository\n"
                 "is empty) or `project-inherit` (the repository has code). Otherwise load the skill\n"
-                "`issue-flow-pm`. A greeting or a question about this channel needs no skill.")
+                "`issue-flow-pm`. A greeting or a question about this channel needs no skill.\n"
+                "When a spec under `docs/specs/` is ready for review, say that it can be read and\n"
+                'commented on in the Projects page, under the project\'s "Spec" control.')
 
     def test_prompt_is_set_in_the_config_of_the_home_and_notify_target_defaults(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
@@ -703,6 +711,18 @@ class ChannelPrompt(Base):
         out = self.ok("channel-prompt", "--slug", "widgets")
         self.assertIsNone(out["channel"])
         self.assertIn('project "widgets" of client "acme"', out["prompt"])
+
+    def test_the_prompt_tells_the_pm_where_a_spec_is_reviewed(self):
+        # contract 11.7: one sentence, last; the copy in docs/phase2-contract.md section 10.3 is the same text
+        module = load_module()
+        sentence = ("When a spec under `docs/specs/` is ready for review, say that it can be read and\n"
+                    "commented on in the Projects page, under the project's \"Spec\" control.")
+        self.assertTrue(module.PROMPT.endswith("needs no skill.\n" + sentence))
+        self.assertEqual(module.PROMPT.count("Spec"), 1)
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        block = re.search(r"### 10\.3 .*?```\n(.*?)```", contract, re.S).group(1)
+        self.assertEqual(block, re.sub(r"\{(\w+)\}", r"<\1>", module.PROMPT) + "\n",
+                         "section 10.3 of the contract holds the same text, with <...> for the filled parts")
 
     def test_prompt_template_ends_with_a_character_the_cli_accepts(self):
         # the real `hermes config set` refuses a value that ends in ] or } (taken for a list/mapping)
@@ -2131,6 +2151,759 @@ class RealHermesConfig(unittest.TestCase):
         self.config.write_text("profile_routes:\n  - name: a\n    platform: discord\n    chat_id: '1'\n    profile: p\n")
         with self.assertRaises(self.m.ProjectsError):
             self.m.route_change(self.tmp, "issue-flow-widgets", {"name": "issue-flow-widgets"})
+
+
+# ---- spec review (contract 11.7) -------------------------------------------------------------
+
+RENDERER = ROOT / "skills" / "project-planner" / "scripts" / "render-spec.py"
+ACME_SPECS = Path.home() / "src" / "acme" / "widgets" / "docs" / "specs"      # read-only: only ever copied
+
+SPEC_MD = """---
+name: Widget Tracker
+slug: widget-tracker
+status: draft
+created: 2026-08-16
+html_generated: null
+features:
+  - id: intake
+    file: features/01-intake.md
+  - id: reports
+    file: features/02-reports.md
+pages:
+  - id: plan
+    file: pages/plan.md
+---
+
+# Widget Tracker
+
+## Overview
+
+The tracker records every widget. See [intake](features/01-intake.md), [the plan](pages/plan.md)
+and the [mockup](mockups/board.html). Outside: [docs](https://example.org/docs) and [top](#overview).
+
+## Architecture & stack
+
+```mermaid
+flowchart LR
+  ui[Web UI] --> api[API]
+```
+
+```
+# not a heading, inside a fence
+```
+
+## Assumptions
+
+- one shop
+"""
+INTAKE_MD = """---
+id: intake
+feature: Widget intake
+epic: Epic 0
+status: planned
+mockups: [mockups/board.html]
+---
+
+## Purpose
+
+Receive a widget. Back to the [index](../spec.md).
+
+## User flows
+
+### Flow 1: `scan` a **widget**
+
+#### Deep heading (h5 on the page, no review button)
+
+##### Even deeper
+
+## Purpose
+
+A second heading with the same text keeps the id of the first.
+
+## !!!
+
+## Acceptance criteria
+"""
+REPORTS_MD = """---
+id: reports
+feature: Reports
+epic: Epic 1
+status: planned
+---
+
+## Purpose
+
+See [intake](01-intake.md#purpose) and [the plan](../pages/plan.md).
+"""
+PLAN_MD = """---
+id: plan
+title: Implementation plan
+---
+
+## Order of work
+
+1. foundation
+"""
+FAKE_MERMAID = "window.mermaid={initialize:function(){},note:'</script> and <!-- here'};\n"
+
+
+def load_renderer(path):
+    spec = importlib.util.spec_from_file_location("render_spec_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+class SpecBase(Base):
+    """A project whose clone holds a small spec package, rendered by a copy of the real render-spec.py."""
+
+    def setUp(self):
+        super().setUp()
+        quiet = warnings.catch_warnings()           # render-spec.py's parser leaves its file to the garbage collector
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+        warnings.simplefilter("ignore", ResourceWarning)
+        self.repo = self.tmp / "clone"
+        self.specs = self.repo / "docs" / "specs"
+        self.build_package()
+        self.write_registry(self.repo)
+
+    def write_registry(self, path, slug="widgets"):
+        self.registry.parent.mkdir(parents=True, exist_ok=True)
+        self.registry.write_text(json.dumps({"version": 1, "projects": [
+            {"slug": slug, "client": "acme", "path": str(path), "board": "if-" + slug,
+             "forge": {"type": "github", "owner": "acme", "repo": slug}, "discordChannel": None,
+             "notifyTarget": None, "addedAt": "2026-12-02T00:00:00Z"}]}))
+
+    def build_package(self, render=True):
+        files = {"spec.md": SPEC_MD, "features/01-intake.md": INTAKE_MD, "features/02-reports.md": REPORTS_MD,
+                 "pages/plan.md": PLAN_MD}
+        for rel, text in files.items():
+            (self.specs / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.specs / rel).write_text(text, encoding="utf-8")
+        (self.specs / "assets").mkdir(exist_ok=True)
+        (self.specs / "assets" / "mermaid.min.js").write_text(FAKE_MERMAID)
+        (self.specs / "mockups").mkdir(exist_ok=True)
+        (self.specs / "mockups" / "board.html").write_text(
+            '<!doctype html><html><head><title>Board</title><link rel="stylesheet" href="board.css"></head>'
+            '<body><img src="logo.png" alt="logo"><a href="../spec.html#top" target="_blank">index</a>'
+            '<script src="board.js"></script></body></html>')
+        shutil.copy2(RENDERER, self.specs / "render-spec.py")
+        if render:
+            self.render()
+
+    def render(self):
+        r = subprocess.run([sys.executable, "-B", str(self.specs / "render-spec.py")], capture_output=True, text=True,
+                           cwd=str(self.tmp), env=dict(self.env, PYTHONDONTWRITEBYTECODE="1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def show(self):
+        return self.ok("spec", "show", "--slug", "widgets")
+
+    def page(self, path):
+        return self.ok("spec", "page", "--slug", "widgets", "--path", path)
+
+    def comment(self, page, text, section=None, author=None):
+        args = ["spec", "comment", "--slug", "widgets", "--page", page, f"--text={text}"]
+        if section:
+            args += ["--section", section]
+        if author:
+            args += ["--author", author]
+        return self.ok(*args)
+
+    def review(self):
+        return self.specs / "review-comments.md"
+
+    def real_parser(self):
+        """The renderer copy of this package, imported: its own parser functions read this package's file."""
+        module = load_renderer(self.specs / "render-spec.py")
+        self.assertEqual(module.REVIEW_FILE, str(self.review()))
+        return module
+
+
+class SpecDiscovery(SpecBase):
+    def test_show_lists_the_package_in_reading_order(self):
+        out = self.show()
+        self.assertEqual((out["exists"], out["status"], out["title"], out["rendered"], out["stale"]),
+                         (True, "draft", "Widget Tracker", True, False))
+        self.assertEqual([(p["path"], p["id"], p["kind"], p["title"]) for p in out["pages"]], [
+            ("spec.html", "index", "index", "Widget Tracker"),
+            ("html/feature-intake.html", "feature-intake", "feature", "Widget intake"),
+            ("html/feature-reports.html", "feature-reports", "feature", "Reports"),
+            ("html/page-plan.html", "page-plan", "page", "Implementation plan"),
+            ("mockups/board.html", None, "mockup", "board.html")])
+        self.assertTrue(all(p["rendered"] for p in out["pages"]))
+        self.assertEqual((out["comments"], out["open"], out["commentsError"], out["warnings"]), ([], 0, None, []))
+
+    def test_no_spec_md_is_not_an_error(self):
+        (self.specs / "spec.md").unlink()
+        out = self.show()
+        self.assertEqual((out["exists"], out["pages"], out["comments"], out["open"]), (False, [], [], 0))
+        self.write_registry(self.tmp / "nowhere")
+        self.assertFalse(self.show()["exists"])
+
+    def test_an_unknown_project_is_an_error(self):
+        self.fails("spec", "show", "--slug", "nobody", text="no project with slug")
+
+    def test_not_rendered_and_a_page_that_is_missing(self):
+        (self.specs / "html" / "feature-reports.html").unlink()
+        out = self.show()
+        self.assertEqual([p["rendered"] for p in out["pages"]], [True, True, False, True, True])
+        self.assertTrue(out["stale"], "a listed page that was never rendered is older than the markdown")
+        (self.specs / "spec.html").unlink()
+        out = self.show()
+        self.assertEqual((out["rendered"], out["stale"]), (False, False))
+
+    def test_a_listed_file_that_is_missing_or_a_link_is_skipped_with_a_warning(self):
+        (self.specs / "features" / "02-reports.md").unlink()
+        outside = self.tmp / "outside.md"
+        outside.write_text("---\nid: pages-link\n---\n## Secret\n")
+        (self.specs / "pages" / "plan.md").unlink()
+        (self.specs / "pages" / "plan.md").symlink_to(outside)
+        out = self.show()
+        self.assertEqual([p["id"] for p in out["pages"]], ["index", "feature-intake", None])
+        self.assertEqual(len(out["warnings"]), 2)
+        self.assertTrue(any("02-reports.md does not exist" in w for w in out["warnings"]))
+        self.assertTrue(any("symbolic link" in w for w in out["warnings"]))
+        self.assertNotIn("Secret", json.dumps(out))
+
+    def test_stale_compares_markdown_with_the_rendered_pages(self):
+        self.assertFalse(self.show()["stale"], "a fresh render: spec.md is stamped milliseconds after the pages")
+        newest = max(p.stat().st_mtime for p in (self.specs / "html").glob("*.html"))
+        os.utime(self.specs / "features" / "01-intake.md", (newest + 1, newest + 1))
+        self.assertFalse(self.show()["stale"], "within the two seconds of slack")
+        os.utime(self.specs / "features" / "01-intake.md", (newest + 10, newest + 10))
+        self.assertTrue(self.show()["stale"])
+        os.utime(self.specs / "features" / "01-intake.md", None)        # edited just now
+        time.sleep(0.05)
+        self.render()
+        self.assertFalse(self.show()["stale"])
+        os.utime(self.specs / "spec.md", (newest + 1000, newest + 1000))
+        self.assertTrue(self.show()["stale"])
+
+    def test_writing_a_comment_does_not_make_the_site_stale(self):
+        self.comment("index", "A comment.")
+        self.assertFalse(self.show()["stale"])
+
+    def test_sections_are_the_ids_the_rendered_pages_use_for_their_headings(self):
+        for page in self.show()["pages"]:
+            if page["kind"] == "mockup":
+                self.assertEqual(page["sections"], [])
+                continue
+            self.assertEqual([s["id"] for s in page["sections"]], self.rendered_ids(page["path"]), page["path"])
+        by_path = {p["path"]: p["sections"] for p in self.show()["pages"]}
+        self.assertEqual([s["id"] for s in by_path["spec.html"]],
+                         ["page-title", "widget-tracker", "overview", "architecture-stack", "assumptions"])
+        intake = by_path["html/feature-intake.html"]
+        self.assertEqual([s["id"] for s in intake],
+                         ["page-title", "intake-purpose", "intake-user-flows", "intake-flow-1-scan-a-widget", "intake-",
+                          "intake-acceptance-criteria"], "h5 and h6 have no review button, the second Purpose repeats an id")
+        self.assertEqual({s["id"]: s["title"] for s in intake}["intake-flow-1-scan-a-widget"], "Flow 1: scan a widget")
+        self.assertEqual(intake[0]["title"], "Feature: Widget intake")
+        self.assertEqual(by_path["spec.html"][0]["title"], "Widget Tracker")
+        self.assertEqual(by_path["html/page-plan.html"][0]["title"], "Implementation plan")
+
+    def rendered_ids(self, path):
+        """What the review layer sees on the rendered page: the id of every h1 to h4 inside <main> that has one;
+        the first <h1> of <main> gets `page-title` from the layer's script when it has none."""
+        from html.parser import HTMLParser
+
+        found = []
+
+        class Walk(HTMLParser):
+            inside = False
+            first_h1 = True
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == "main":
+                    self.inside = True
+                if self.inside and tag in ("h1", "h2", "h3", "h4"):
+                    ident = attrs.get("id")
+                    if tag == "h1" and self.first_h1:
+                        ident = ident or "page-title"
+                    if tag == "h1":
+                        self.first_h1 = False
+                    if ident is not None and ident not in found:
+                        found.append(ident)
+
+        Walk().feed((self.specs / path).read_text(encoding="utf-8"))
+        return [i for i in found if i]
+
+    @unittest.skipUnless(ACME_SPECS.is_dir(), "the acme package is not on this machine")
+    def test_the_ids_match_the_rendered_pages_of_a_real_package(self):
+        copy = self.tmp / "acme-copy"
+        shutil.copytree(ACME_SPECS, copy / "docs" / "specs")
+        shutil.copy2(RENDERER, copy / "docs" / "specs" / "render-spec.py")
+        r = subprocess.run([sys.executable, "-B", str(copy / "docs" / "specs" / "render-spec.py")],
+                           capture_output=True, text=True, env=dict(self.env, PYTHONDONTWRITEBYTECODE="1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.write_registry(copy)
+        saved = self.specs
+        self.specs = copy / "docs" / "specs"
+        try:
+            pages = [p for p in self.show()["pages"] if p["kind"] != "mockup"]
+            self.assertGreaterEqual(len(pages), 4)
+            checked = 0
+            for page in pages:
+                self.assertEqual([s["id"] for s in page["sections"]], self.rendered_ids(page["path"]), page["path"])
+                checked += len(page["sections"])
+            self.assertGreater(checked, 40)
+        finally:
+            self.specs = saved
+
+
+class SpecPageConfinement(SpecBase):
+    def refused(self, path, text):
+        return self.fails("spec", "page", "--slug", "widgets", "--path", path, text=text)
+
+    def test_a_path_that_leaves_the_folder(self):
+        self.refused("../review.html", "parent segment")
+        self.refused("html/../spec.html", "parent segment")
+        self.refused("/etc/hosts.html", "absolute")
+        (self.tmp / "clone" / "docs" / "other.html").write_text("<p>other</p>")
+        self.refused("../other.html", "parent segment")
+        self.refused("", "is not valid")
+        self.refused("html\\feature-intake.html", "is not valid")
+
+    def test_a_symbolic_link_at_any_level(self):
+        secret = self.tmp / "secret.html"
+        secret.write_text("<p>SECRET</p>")
+        (self.specs / "html" / "linked.html").symlink_to(secret)
+        err = self.refused("html/linked.html", "symbolic link")
+        self.assertNotIn("SECRET", err)
+        outside = self.tmp / "outside-dir"
+        outside.mkdir()
+        (outside / "page.html").write_text("<p>SECRET</p>")
+        (self.specs / "linkdir").symlink_to(outside)
+        self.refused("linkdir/page.html", "symbolic link")
+        (self.specs / "linkdir.html").symlink_to(outside)                # a link to a directory, named like a page
+        self.refused("linkdir.html", "symbolic link")
+        (self.specs / "inside.html").symlink_to(self.specs / "spec.html")       # even a link that stays inside
+        self.refused("inside.html", "symbolic link")
+
+    def test_docs_or_specs_that_is_a_link(self):
+        moved = self.tmp / "moved-specs"
+        self.specs.rename(moved)
+        self.specs.symlink_to(moved)
+        self.refused("spec.html", "symbolic link")
+        self.assertFalse(self.show()["exists"], "a linked docs/specs is treated as no spec")
+
+    def test_a_directory_a_non_html_file_a_missing_file_an_oversized_file(self):
+        (self.specs / "folder.html").mkdir()
+        self.refused("folder.html", "not a regular file")
+        self.refused("html", "only .html files are served")
+        self.refused("spec.md", "only .html files are served")
+        self.refused("assets/mermaid.min.js", "only .html files are served")
+        self.refused("html/nothing.html", "no such file")
+        (self.specs / "big.html").write_bytes(b"<p>" + b"x" * (8 * 1024 * 1024))
+        self.refused("big.html", "larger than 8 MiB")
+        (self.specs / "limit.html").write_bytes(b"x" * (8 * 1024 * 1024))
+        self.assertEqual(len(self.page("limit.html")["html"]), 8 * 1024 * 1024, "exactly 8 MiB is allowed")
+
+    def test_a_fifo_is_not_a_regular_file_and_does_not_hang(self):
+        os.mkfifo(self.specs / "pipe.html")
+        self.refused("pipe.html", "not a regular file")
+
+    def test_the_path_is_normalised_in_the_answer(self):
+        self.assertEqual(self.page("./html//feature-intake.html")["path"], "html/feature-intake.html")
+
+
+class SpecPageDocument(SpecBase):
+    def source(self, rel):
+        return (self.specs / rel).read_text(encoding="utf-8")
+
+    def test_a_rendered_page_changes_in_exactly_the_documented_places(self):
+        module = self.real_parser()
+        rel = "html/feature-reports.html"
+        original = self.source(rel)
+        out = self.page(rel)
+        self.assertEqual(out["warnings"], [])
+        asset = FAKE_MERMAID.replace("</script", "<\\/script").replace("<!--", "<\\!--")
+        expected = original.replace(f"<script>{module.REVIEW_JS}</script>", "")
+        expected = expected.replace('<script src="../assets/mermaid.min.js"></script>', f"<script>{asset}</script>")
+        expected = expected.replace("</head>", '<style id="ifp-spec-hide-review">#rv-drawer,#rv-toggle,.rv-add,.rv-comment'
+                                    "{display:none !important}body.rv-open .layout{padding-right:0 !important}</style>\n</head>")
+        rewritten = []
+
+        def nav(match):
+            attrs = match.group(1)
+            href = re.search(r'href="([^"]*)"', attrs)
+            if not href or re.match(r"(https?:|#|/)", href.group(1)):
+                return match.group(0)
+            path = posixpath.normpath(posixpath.join("html", href.group(1).split("#")[0]))
+            rewritten.append(path)
+            message = json.dumps({"type": "ifp-spec-nav", "path": path}, separators=(",", ":"))
+            click = html.escape(f"parent.postMessage({message},'*');return false", quote=True)
+            return ('<a ' + attrs[:href.start()] + 'href="#"' + attrs[href.end():]
+                    + f' data-ifp-path="{path}" onclick="{click}">')
+
+        expected = re.sub(r"<a ([^>]*)>", nav, expected)
+        self.assertGreaterEqual(len(rewritten), 8, "the sidebar and the body link to other files of the package")
+        self.assertIn("spec.html", rewritten)
+        self.assertIn("html/feature-intake.html", rewritten)
+        self.assertEqual(out["html"], expected)
+        # the parts, one by one
+        self.assertNotIn("rv-drawer'", out["html"].replace("#rv-drawer", ""), "the layer's script is gone")
+        self.assertIn('<script type="application/json" id="rv-embedded">', out["html"], "its data block stays")
+        self.assertIn("mermaid.initialize", out["html"], "the diagram start-up stays")
+        self.assertNotIn('src="../assets/mermaid.min.js"', out["html"])
+
+    def test_links_to_other_files_post_a_message_and_other_urls_stay(self):
+        module = load_module()
+        doc = ('<a href="../spec.html#overview">a</a> <a class="x" href="feature-b.html?q=1">b</a>'
+               '<a href="https://example.org/x">c</a> <a href="#local">d</a> <a href="/abs">e</a> '
+               '<a href="mailto:a@b.c">f</a> <a href="../../outside.html">g</a> <a href="//cdn.example/x">h</a> '
+               '<a href="sub/">i</a> <a href=\'../mockups/board.html\' target=_blank>j</a> '
+               '<a href="x.html" onclick="mine()">k</a> <a href="p%20q.html"/> <a name="n">l</a>')
+        out, warnings = module.spec_document(doc, "html/feature-a.html", lambda p: b"")
+        self.assertIn('href="https://example.org/x"', out)
+        self.assertIn('href="#local"', out)
+        self.assertIn('href="/abs"', out)
+        self.assertIn('href="mailto:a@b.c"', out)
+        self.assertIn('href="../../outside.html"', out)
+        self.assertIn('href="//cdn.example/x"', out)
+        self.assertIn('href="sub/"', out)
+        self.assertIn('<a name="n">', out)
+        self.assertIn('onclick="mine()"', out)
+        self.assertEqual(warnings, ["link x.html: not rewritten (it has its own onclick)"])
+        paths = re.findall(r'data-ifp-path="([^"]*)"', out)
+        self.assertEqual(paths, ["spec.html", "html/feature-b.html", "mockups/board.html", "html/p q.html"])
+        for text in re.findall(r'onclick="([^"]*)"', out):
+            if text == "mine()":
+                continue
+            body = html.unescape(text)
+            self.assertTrue(body.startswith("parent.postMessage({"), body)
+            self.assertTrue(body.endswith(",'*');return false"), body)
+        self.assertNotIn('href="../spec.html', out)
+        self.assertIn("target=_blank", out, "other attributes stay")
+
+    def test_a_mockup_gets_its_script_stylesheet_and_image_inlined(self):
+        (self.specs / "mockups" / "board.css").write_text("body{color:red}")
+        (self.specs / "mockups" / "board.js").write_text("window.x=1;")
+        (self.specs / "mockups" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\nabc")
+        out = self.page("mockups/board.html")
+        self.assertEqual(out["warnings"], [])
+        doc = out["html"]
+        self.assertIn("<style>body{color:red}</style>", doc)
+        self.assertIn("<script>window.x=1;</script>", doc)
+        self.assertIn('<img src="data:image/png;base64,' + base64.b64encode(b"\x89PNG\r\n\x1a\nabc").decode() + '" alt="logo">',
+                      doc)
+        self.assertNotIn("ifp-spec-hide-review", doc, "a page without the review layer is not given the rule")
+        self.assertIn('data-ifp-path="spec.html"', doc)
+        self.assertIn('target="_blank"', doc)
+        message = json.dumps({"type": "ifp-spec-nav", "path": "spec.html"}, separators=(",", ":"))
+        click = html.escape(f"parent.postMessage({message},'*');return false", quote=True)
+        self.assertEqual(doc, (
+            '<!doctype html><html><head><title>Board</title><style>body{color:red}</style></head><body>'
+            '<img src="data:image/png;base64,' + base64.b64encode(b"\x89PNG\r\n\x1a\nabc").decode() + '" alt="logo">'
+            f'<a href="#" target="_blank" data-ifp-path="spec.html" onclick="{click}">index</a>'
+            '<script>window.x=1;</script></body></html>'), "nothing else changed")
+
+    def test_assets_that_are_missing_outside_or_not_text_stay_and_are_named(self):
+        module = load_module()
+
+        def read(path):
+            if path == "assets/gone.js":
+                raise module.SpecMissing("no such file in docs/specs: assets/gone.js")
+            return {"assets/bin.js": b"\xff\xfe", "assets/ok.js": b"ok()"}[path]
+        doc = ('<script src="../assets/gone.js"></script><script src="https://cdn.example/x.js"></script>'
+               '<script src="/root.js"></script><script src="../../escape.js"></script>'
+               '<script src="../assets/bin.js"></script><script async src="../assets/ok.js"></script>'
+               '<img src="../assets/pic.xyz"><img src="data:image/png;base64,AAAA"><img alt="no source">')
+        out, warnings = module.spec_document(doc, "html/p.html", lambda p: read(p) if p != "assets/pic.xyz" else b"x")
+        self.assertIn('<script src="../assets/gone.js"></script>', out)
+        self.assertIn('<script src="https://cdn.example/x.js"></script>', out)
+        self.assertIn('<script src="/root.js"></script>', out)
+        self.assertIn('<script src="../../escape.js"></script>', out)
+        self.assertIn('<script src="../assets/bin.js"></script>', out)
+        self.assertIn("<script async>ok()</script>", out)
+        self.assertIn('<img src="../assets/pic.xyz">', out)
+        self.assertEqual(len(warnings), 3)
+        self.assertTrue(any("gone.js" in w and "left out" in w for w in warnings))
+        self.assertTrue(any("bin.js" in w and "not UTF-8" in w for w in warnings))
+        self.assertTrue(any("pic.xyz" in w for w in warnings))
+
+    def test_the_total_of_inlined_files_is_limited_and_the_rest_is_named(self):
+        module = load_module()
+        big = b"a" * (5 * 1024 * 1024)
+        doc = '<script src="1.js"></script><script src="2.js"></script><script src="3.js"></script>'
+        out, warnings = module.spec_document(doc, "p.html", lambda path: big)
+        self.assertEqual(out.count("<script>"), 2)
+        self.assertIn('<script src="3.js"></script>', out)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("3.js", warnings[0])
+        self.assertIn("12 MiB", warnings[0])
+
+    def test_a_file_that_is_too_large_cannot_be_inlined(self):
+        (self.specs / "mockups" / "board.js").write_bytes(b"x" * (8 * 1024 * 1024 + 1))
+        (self.specs / "mockups" / "board.css").write_text("p{}")
+        (self.specs / "mockups" / "logo.png").write_bytes(b"png")
+        out = self.page("mockups/board.html")
+        self.assertIn('<script src="board.js"></script>', out["html"])
+        self.assertEqual(len(out["warnings"]), 1)
+        self.assertIn("board.js", out["warnings"][0])
+        self.assertIn("larger than 8 MiB", out["warnings"][0])
+
+    def test_an_asset_that_is_a_link_is_not_followed(self):
+        secret = self.tmp / "secret.js"
+        secret.write_text("SECRET")
+        (self.specs / "mockups" / "board.js").symlink_to(secret)
+        out = self.page("mockups/board.html")
+        self.assertNotIn("SECRET", out["html"])
+        self.assertTrue(any("symbolic link" in w for w in out["warnings"]))
+
+    def test_script_text_cannot_end_the_element(self):
+        module = load_module()
+        out, _ = module.spec_document('<script src="a.js"></script>', "p.html",
+                                      lambda path: b"x='</script><script>y</SCRIPT >'; // <!-- <script>")
+        self.assertEqual(out.lower().count("</script"), 1, "only the closing tag of the element")
+        self.assertTrue(out.endswith("</script>"))
+        self.assertNotIn("<!--", out)
+
+    def test_a_document_without_head_still_gets_the_rule_after_the_doctype(self):
+        module = load_module()
+        doc = '<!doctype html>\n<div id="rv-drawer"></div><script>var k=\'spec-review:\';var d="rv-drawer";</script>'
+        out, warnings = module.spec_document(doc, "p.html", lambda path: b"")
+        self.assertTrue(out.startswith('<!doctype html><style id="ifp-spec-hide-review">'))
+        self.assertNotIn("var k", out)
+        self.assertEqual(warnings, [])
+        out, warnings = module.spec_document('<html><head></head><p id="rv-embedded"></p></html>', "p.html", lambda p: b"")
+        self.assertIn("review layer of the page was not recognised", warnings[0])
+
+    def test_a_page_with_unclosed_or_odd_markup_is_not_damaged(self):
+        module = load_module()
+        doc = '<p>1 < 2 &amp; <a href=x.html>t<!-- c --><br/><img src=a.png><script src="s.js">'
+        out, _ = module.spec_document(doc, "p.html", lambda path: b"zz")
+        self.assertTrue(out.startswith("<p>1 < 2 &amp; <a href=\"#\""))
+        self.assertIn("<!-- c --><br/>", out)
+        self.assertIn('<img src="data:image/png;base64,eno=">', out)
+        self.assertTrue(out.endswith('<script src="s.js">'), "an unclosed script is left as it is")
+
+
+class SpecComments(SpecBase):
+    OLD = (b"# Notes\r\n\r\n<!-- keep -->\r\n## [index] overview\r\nstatus: resolved\r\ndate: 2026-01-01\r\n"
+           b"Old \xc3\xa9 text\r\n\r\n## Free form heading\r\nbody without status\r\n\r\n## [odd]\r\ndate: 2026-02-02\r\nx\r\n")
+
+    def today(self):
+        return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+    def owned_file(self):
+        return self.home / "issue-flow" / "spec-comments.json"
+
+    def clone_files(self):
+        return sorted(str(p.relative_to(self.repo)) for p in self.repo.rglob("*") if p.is_file())
+
+    def test_add_list_and_remove_your_own_open_comment(self):
+        before = self.clone_files()
+        out = self.comment("feature-intake", "Define 'widget'.", section="intake-purpose", author="Ana")
+        c = out["comment"]
+        self.assertEqual((c["page"], c["section"], c["status"], c["date"], c["body"], c["removable"], c["author"]),
+                         ("feature-intake", "intake-purpose", "open", self.today(), "Define 'widget'.", True, "Ana"))
+        self.assertRegex(c["id"], r"^c-[0-9a-f]{10}$")
+        self.assertEqual(out["open"], 1)
+        self.assertEqual(self.review().read_text(),
+                         f"# Review comments\n\n## [feature-intake] intake-purpose\nstatus: open\ndate: {self.today()}\n"
+                         "Define 'widget'.\n")
+        self.assertEqual(self.clone_files(), sorted(before + ["docs/specs/review-comments.md"]),
+                         "only review-comments.md is written in the clone")
+        second = self.comment("index", "Whole page remark.\n\nTwo paragraphs.")["comment"]
+        self.assertEqual(second["section"], "")
+        listed = self.show()
+        self.assertEqual([x["id"] for x in listed["comments"]], [c["id"], second["id"]])
+        self.assertEqual(listed["open"], 2)
+        gone = self.ok("spec", "comment-remove", "--slug", "widgets", "--id", c["id"])
+        self.assertEqual(gone, {"removed": c["id"], "open": 1})
+        text = self.review().read_text()
+        self.assertNotIn("Define 'widget'.", text)
+        self.assertIn("Whole page remark.", text)
+        self.assertEqual([x["id"] for x in self.show()["comments"]], [second["id"]])
+        self.assertNotIn(c["id"], self.owned_file().read_text())
+
+    def test_remove_refuses_what_is_not_yours_not_open_or_not_there(self):
+        self.review().write_bytes(self.OLD)
+        listed = self.show()["comments"]
+        self.assertEqual(len(listed), 3, "the malformed blocks are comments too, as the real parser reads them")
+        self.assertFalse(any(c["removable"] for c in listed))
+        self.assertIn("it is resolved", self.fails("spec", "comment-remove", "--slug", "widgets", "--id", listed[0]["id"]))
+        err = self.fails("spec", "comment-remove", "--slug", "widgets", "--id", listed[1]["id"])
+        self.assertIn("was not added through this tool", err)
+        mine = self.comment("index", "Mine.")["comment"]
+        text = self.review().read_text(encoding="utf-8", newline="")
+        self.review().write_bytes(text.replace("status: open", "status: resolved").encode("utf-8"))
+        shown = [c for c in self.show()["comments"] if c["id"] == mine["id"]][0]
+        self.assertEqual((shown["status"], shown["removable"]), ("resolved", False), "the id survives the PM's edit")
+        self.assertIn("it is resolved", self.fails("spec", "comment-remove", "--slug", "widgets", "--id", mine["id"]))
+        self.assertIn("no comment with id", self.fails("spec", "comment-remove", "--slug", "widgets", "--id", "c-0000000000"))
+        self.assertIn("is not valid", self.fails("spec", "comment-remove", "--slug", "widgets", "--id", "../x"))
+        self.assertEqual(self.show()["open"], 2)
+
+    def test_the_same_comment_twice_gets_two_ids(self):
+        a = self.comment("index", "Same.")["comment"]
+        b = self.comment("index", "Same.")["comment"]
+        self.assertEqual(b["id"], a["id"] + "-2")
+        self.ok("spec", "comment-remove", "--slug", "widgets", "--id", b["id"])
+        self.assertEqual([c["id"] for c in self.show()["comments"]], [a["id"]])
+
+    def test_existing_content_is_kept_byte_for_byte(self):
+        module = self.real_parser()
+        for old in (self.OLD, self.OLD.rstrip(b"\r\n"), b"", b"\n", b"no blocks at all\n"):
+            self.review().write_bytes(old)
+            count = len(module.load_review_comments())
+            added = self.comment("index", "New.")["comment"]
+            new = self.review().read_bytes()
+            self.assertTrue(new.startswith(old), (old, new))
+            self.assertEqual(len(module.load_review_comments()), count + 1)
+            self.assertEqual(self.show()["comments"][-1]["id"], added["id"])
+            self.ok("spec", "comment-remove", "--slug", "widgets", "--id", added["id"])
+            self.assertTrue(self.review().read_bytes().startswith(old), "removing leaves what was there before")
+            self.assertEqual(len(module.load_review_comments()), count)
+            self.assertEqual(len(self.show()["comments"]), count)
+            self.review().unlink()
+
+    def test_the_write_is_atomic_and_keeps_the_mode(self):
+        self.review().write_bytes(self.OLD)
+        os.chmod(self.review(), 0o600)
+        inode = self.review().stat().st_ino
+        self.comment("index", "One.")
+        self.assertNotEqual(self.review().stat().st_ino, inode, "a new file is renamed over the old one")
+        self.assertEqual(self.review().stat().st_mode & 0o777, 0o600)
+        self.assertEqual([p.name for p in self.specs.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_a_failure_while_writing_leaves_the_file_and_no_temporary_file(self):
+        module = load_module()
+        entry = json.loads(self.registry.read_text())["projects"][0]
+        self.review().write_bytes(self.OLD)
+        with mock.patch.object(module.os, "rename", side_effect=OSError("disk gone")):
+            with self.assertRaises(OSError):
+                module.spec_write(entry, "review-comments.md", b"new", self.OLD)
+        self.assertEqual(self.review().read_bytes(), self.OLD)
+        self.assertEqual([p.name for p in self.specs.iterdir() if p.name.endswith(".tmp")], [])
+        with self.assertRaises(module.ProjectsError) as caught:
+            module.spec_write(entry, "review-comments.md", b"new", b"something else")
+        self.assertIn("changed while it was being written", str(caught.exception))
+        self.assertEqual(self.review().read_bytes(), self.OLD)
+
+    def test_a_comment_file_that_cannot_be_parsed_is_never_rewritten(self):
+        outside = self.tmp / "outside.md"
+        outside.write_text("## [index] a\nstatus: open\ndate: 2026-01-01\nx\n")
+        cases = {"not utf-8": b"## [index] a\nstatus: open\ndate: d\n\xff\xfe\n", "NUL": b"## [index] a\n\x00\nx\n",
+                 "too large": b"x" * (8 * 1024 * 1024 + 1)}
+        for name, data in cases.items():
+            self.review().write_bytes(data)
+            err = self.fails("spec", "comment", "--slug", "widgets", "--page", "index", "--text", "More.")
+            self.assertIn("not rewritten", err, name)
+            self.assertEqual(self.review().read_bytes(), data, name)
+            shown = self.show()
+            self.assertEqual((shown["comments"], shown["open"]), ([], 0), name)
+            self.assertIn("not rewritten", shown["commentsError"], name)
+            self.assertIn("not rewritten", self.fails("spec", "comment-remove", "--slug", "widgets", "--id", "c-0123456789"), name)
+            self.review().unlink()
+        self.review().symlink_to(outside)
+        before = outside.read_bytes()
+        self.assertIn("not rewritten", self.fails("spec", "comment", "--slug", "widgets", "--page", "index", "--text", "More."))
+        self.assertEqual((outside.read_bytes(), self.review().is_symlink()), (before, True))
+        self.review().unlink()
+        self.review().mkdir()
+        self.assertIn("not rewritten", self.fails("spec", "comment", "--slug", "widgets", "--page", "index", "--text", "More."))
+        self.assertFalse(self.owned_file().exists(), "nothing is recorded for a comment that was not written")
+
+    def test_what_is_not_a_valid_comment(self):
+        def bad(text="x", page="index", section=None, author=None, message="is not valid"):
+            args = ["spec", "comment", "--slug", "widgets", "--page", page, f"--text={text}"]
+            if section:
+                args += ["--section", section]
+            if author:
+                args += ["--author", author]
+            self.assertIn(message, self.fails(*args))
+        bad(page="feature-nope")
+        bad(page="mockups/board.html")
+        bad(page="page-title")
+        bad(section="no-such-section")
+        bad(section="intake-purpose")                       # a section of another page
+        bad(text="  ")
+        bad(text="a\n## b\nc")
+        bad(text="## [index] sneaky")
+        bad(text="line\nstatus: resolved")
+        bad(text="date: 2026-01-01")
+        bad(text="x" * 8001)
+        bad(text="bell\x07")
+        bad(text="\ufeffx")
+        bad(text="x\n   status: y")
+        bad(author="a" * 81)
+        self.assertFalse(self.review().exists())
+        self.assertFalse(self.owned_file().exists())
+        (self.specs / "spec.md").unlink()
+        self.assertIn("has no docs/specs/spec.md", self.fails("spec", "comment", "--slug", "widgets", "--page", "index", "--text", "x"))
+
+    def test_text_that_looks_like_markup_but_is_not_a_block_is_accepted_and_reads_back(self):
+        texts = ["Plain.", "Multi\n\nparagraph with [link](x) and `code`", "# h1 line\n### h3 line\n  ## indented",
+                 "Unicode: \u00e9 \u2014 \u65e5\u672c", "mentions status: inline", "tabs\tbecome spaces"]
+        for i, text in enumerate(texts):
+            self.comment("feature-intake" if i % 2 else "index", text, section="intake-purpose" if i % 2 else "overview")
+        self.review().write_bytes(self.OLD + self.review().read_bytes())      # the old, odd blocks first
+        ours = self.show()["comments"]
+        real = self.real_parser().load_review_comments()
+        self.assertEqual([(c["page"], c["section"], c["status"], c["date"], c["body"]) for c in ours],
+                         [(c["page"], c["section"], c["status"], c["date"], c["body"]) for c in real])
+        self.assertEqual(len(ours), 3 + len(texts))
+        bodies = [c["body"] for c in ours]
+        for expected in ("Unicode: \u00e9 \u2014 \u65e5\u672c", "mentions status: inline", "tabs    become spaces",
+                         "# h1 line\n### h3 line\n  ## indented"):
+            self.assertIn(expected, bodies)
+
+    def test_the_file_this_tool_wrote_round_trips_through_the_real_renderer(self):
+        placed = [("index", "overview", "On the overview."), ("index", "", "On the whole index."),
+                  ("feature-intake", "intake-flow-1-scan-a-widget", "On a deep section."),
+                  ("feature-intake", "page-title", "On the title."),
+                  ("feature-reports", "reports-purpose", "On reports.\n\nSecond paragraph </script> & <b>."),
+                  ("page-plan", "plan-order-of-work", "On the plan.")]
+        for page, section, text in placed:
+            self.comment(page, text, section=section)
+        module = self.real_parser()
+        real = module.load_review_comments()
+        self.assertEqual([(c["page"], c["section"], c["status"], c["body"]) for c in real],
+                         [(p, s, "open", t) for p, s, t in placed])
+        self.render()
+        files = {"index": "spec.html", "feature-intake": "html/feature-intake.html", "feature-reports": "html/feature-reports.html",
+                 "page-plan": "html/page-plan.html"}
+        for page, section, text in placed:
+            doc = (self.specs / files[page]).read_text(encoding="utf-8")
+            embedded = json.loads(re.search(r'<script type="application/json" id="rv-embedded">(.*?)</script>', doc, re.S).group(1))
+            self.assertIn({"page": page, "section": section, "status": "open", "date": self.today(), "body": text}, embedded)
+            self.assertIn(f'data-page="{page}"', doc)
+            if section and section != "page-title":
+                self.assertEqual(len(re.findall(rf'<h[1-4] id="{re.escape(section)}"', doc)), 1,
+                                 f"the comment lands on a heading that exists: {section}")
+            shown = [p for p in self.show()["pages"] if p["id"] == page][0]
+            if section:
+                self.assertIn(section, [s["id"] for s in shown["sections"]])
+        # after a render, `show` reads the same comments and the site is fresh
+        shown = self.show()
+        self.assertEqual((len(shown["comments"]), shown["open"], shown["stale"]), (len(placed), len(placed), False))
+        self.ok("spec", "comment-remove", "--slug", "widgets", "--id", shown["comments"][0]["id"])
+        self.assertEqual(len(self.real_parser().load_review_comments()), len(placed) - 1)
+
+    def test_parallel_comments_all_land(self):
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(lambda i: self.cli("spec", "comment", "--slug", "widgets", "--page", "index",
+                                                       f"--text=Parallel {i}"), range(6)))
+        self.assertEqual([r.returncode for r in results], [0] * 6, [r.stderr for r in results])
+        bodies = sorted(c["body"] for c in self.show()["comments"])
+        self.assertEqual(bodies, [f"Parallel {i}" for i in range(6)])
+        self.assertEqual(len(self.real_parser().load_review_comments()), 6)
+
+    def test_a_linked_specs_folder_or_review_folder_is_refused_for_writing(self):
+        moved = self.tmp / "moved-specs"
+        self.specs.rename(moved)
+        self.specs.symlink_to(moved)
+        self.assertIn("symbolic link", self.fails("spec", "comment", "--slug", "widgets", "--page", "index", "--text", "x"))
+        self.assertFalse((moved / "review-comments.md").exists())
 
 
 if __name__ == "__main__":

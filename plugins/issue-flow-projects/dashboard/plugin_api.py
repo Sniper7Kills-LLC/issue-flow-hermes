@@ -5,6 +5,9 @@ installed `usage.py`) as a subprocess with an argument list, and returns its JSO
 script becomes an HTTP error whose detail is the script's one stderr line. Input is validated
 here with the script's own patterns first; nothing reaches a shell.
 
+The four spec routes (contract 11.7: GET /projects/{slug}/spec, GET .../spec/page?path=, POST .../spec/comments,
+DELETE .../spec/comments/{id}) map to `projects.py spec show|page|comment|comment-remove`.
+
 The route logic is in plain functions (`list_projects`, `add_project`, ...) that raise
 `PluginError`; the FastAPI `router` at the bottom is a thin layer over them. The handlers are
 plain `def`, so Hermes runs them in a worker thread, not on its event loop.
@@ -30,6 +33,10 @@ LIST_TIMEOUT = 180       # `list --cards` starts `hermes` once for each board
 SCRIPT_TIMEOUT = 600     # add may clone a repository
 USAGE_TIMEOUT = 600
 QUICK_TIMEOUT = 120      # settings, clients, one Discord or GitHub lookup
+COMMENT_PAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+COMMENT_SECTION = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
+COMMENT_ID = re.compile(r"^c-[0-9a-f]{10}(-[0-9]+)?$")
+TEXT_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufeff]")     # a comment may hold \n and \t
 VISIBILITIES = ("private", "internal", "public")
 SETTING_KEYS = ("dataDir", "pmProfile", "boardPrefix", "github.owner", "github.visibility", "discord.guildId",
                 "discord.freeResponse")
@@ -78,6 +85,10 @@ def child_env():
 def status_for(message):
     if "no project with slug" in message or "no client with slug" in message:
         return 404
+    if re.search(r"no such file in docs/specs|has no docs/specs/spec\.md|no comment with id", message):
+        return 404
+    if re.search(r"not rewritten|cannot be removed|changed while it was being written", message):
+        return 409
     if "already exists" in message or "already uses" in message or "is still used" in message:
         return 409
     if re.search(r"is not valid|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
@@ -356,6 +367,46 @@ def github_owners():
     return projects_cli(["github", "owners"], QUICK_TIMEOUT)
 
 
+# ---- spec review (contract 11.7): the four routes map to `projects.py spec ...` ------------
+
+def get_spec(slug):
+    return projects_cli(["spec", "show", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
+
+
+def get_spec_page(slug, path):
+    if not isinstance(path, str) or not path or len(path) > 400 or CONTROL.search(path):
+        raise PluginError(400, f"path {path!r} is not valid")
+    return projects_cli(["spec", "page", "--slug", need_name(slug, "slug"), f"--path={path}"], QUICK_TIMEOUT)
+
+
+def add_spec_comment(slug, body):
+    body = need_body(body)
+    unknown = set(body) - {"page", "section", "text", "author"}
+    if unknown:
+        raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
+    slug = need_name(slug, "slug")
+    page = need_name(body.get("page"), "page", COMMENT_PAGE)
+    args = ["spec", "comment", "--slug", slug, "--page", page]
+    section = body.get("section")
+    if section not in (None, ""):
+        args += ["--section", need_name(section, "section", COMMENT_SECTION)]
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip() or len(text) > 8000 or TEXT_CONTROL.search(text):
+        raise PluginError(400, "text is not valid: 1 to 8000 characters, no control characters")
+    args.append(f"--text={text}")
+    author = body.get("author")
+    if author not in (None, ""):
+        if not isinstance(author, str) or len(author) > 80 or CONTROL.search(author):
+            raise PluginError(400, "author is not valid")
+        args.append(f"--author={author}")
+    return projects_cli(args, QUICK_TIMEOUT)
+
+
+def delete_spec_comment(slug, comment_id):
+    return projects_cli(["spec", "comment-remove", "--slug", need_name(slug, "slug"), "--id",
+                         need_name(comment_id, "comment id", COMMENT_ID)], QUICK_TIMEOUT)
+
+
 def list_clients():
     projects = list_projects(cards=False)["projects"]
     return {"clients": sorted({p.get("client") for p in projects if p.get("client")})}
@@ -440,3 +491,19 @@ else:
     @router.get("/projects/{slug}/usage")
     def route_usage(slug: str):
         return _call(project_usage, slug)
+
+    @router.get("/projects/{slug}/spec")
+    def route_spec(slug: str):
+        return _call(get_spec, slug)
+
+    @router.get("/projects/{slug}/spec/page")
+    def route_spec_page(slug: str, path: str):
+        return _call(get_spec_page, slug, path)
+
+    @router.post("/projects/{slug}/spec/comments")
+    def route_spec_comment(slug: str, body: dict):
+        return _call(add_spec_comment, slug, body)
+
+    @router.delete("/projects/{slug}/spec/comments/{comment_id}")
+    def route_spec_comment_delete(slug: str, comment_id: str):
+        return _call(delete_spec_comment, slug, comment_id)

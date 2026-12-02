@@ -2,7 +2,7 @@
 // registry. One ESM file, no build step, no JSX, no external resource. Imports only what a disk
 // plugin may import: @hermes/plugin-sdk, react, react/jsx-runtime.
 //
-// One page "Projects" with a sidebar nav entry, and one settings page (Settings > Plugins). All
+// One page "Projects" with a sidebar nav entry, and one settings page (Settings > Plugins); a project with a spec has a "Spec" control that shows the rendered spec read-only in the kit's SandboxedFrame, with a comment panel (SpecView below). All
 // data goes through ctx.rest (the one function `call` below) to the routes of dashboard/plugin_api.py
 // (mounted at /api/plugins/issue-flow-projects/); nothing else is called. The page shows the registry
 // first (fast) and the card counts afterwards (one `hermes` call per board, seconds to half a
@@ -10,7 +10,7 @@
 //
 // The UI kit gives no props for most of its components in the SDK reference, so the page uses the
 // `Button` of the kit and plain elements (input, select, label, table) for everything else.
-import { Button, host, ROUTES_AREA, SETTINGS_PLUGINS_AREA, SIDEBAR_NAV_AREA } from '@hermes/plugin-sdk'
+import { Button, host, ROUTES_AREA, SandboxedFrame, SETTINGS_PLUGINS_AREA, SIDEBAR_NAV_AREA } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
@@ -24,6 +24,8 @@ const REPO = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/
 const PROFILE = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const PREFIX = /^[a-z0-9][a-z0-9_-]{0,21}$/
 const NEW_CLIENT = '__new__'
+const SPEC_NAV = 'ifp-spec-nav' // the message a link of a served spec page posts to its parent: {type, path}
+const COMMENT_MAX = 8000
 
 // ctx.rest gives up after 30 s unless told otherwise; the backend allows these times.
 const QUICK_MS = 60 * 1000 // registry, settings, clients
@@ -54,6 +56,12 @@ const S = {
   input: { padding: '4px 6px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '4px', background: 'transparent', color: 'inherit', font: 'inherit' },
   plain: { padding: '3px 10px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px', background: 'transparent', color: 'inherit', font: 'inherit' },
   danger: { padding: '3px 10px', border: '1px solid var(--ui-accent)', borderRadius: '6px', background: 'transparent', color: 'var(--ui-accent)', font: 'inherit' },
+  cols: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '12px' },
+  pages: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px', flex: '0 0 200px', maxWidth: '240px' },
+  framebox: { flex: '1 1 480px', minWidth: 0, height: '70vh', minHeight: '360px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px', overflow: 'hidden' },
+  frame: { width: '100%', height: '100%', border: 0 },
+  comment: { display: 'flex', flexDirection: 'column', gap: '2px', padding: '6px 8px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '4px' },
+  text: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
   chip: { display: 'inline-block', marginRight: '4px', padding: '0 6px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '999px', fontSize: '0.75rem' }
 }
 
@@ -531,6 +539,305 @@ function ChannelEditor({ project, api, onDone, onCancel }) {
   )
 }
 
+// ---- spec review (contract 11.7) -------------------------------------------------------------
+
+// The document comes from the backend as text. SandboxedFrame takes a data: URL (base64 keeps every byte,
+// and the Webapp decodes exactly this form before it hands the document to its guest shell).
+function dataUrl(html) {
+  const bytes = new TextEncoder().encode(html)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+  return 'data:text/html;charset=utf-8;base64,' + btoa(binary)
+}
+
+// What the backend would refuse, said before a request is made (the backend checks the same rules).
+function commentProblem(text) {
+  const t = text.trim()
+  if (!t) return ''
+  if (t.length > COMMENT_MAX) return 'A comment has at most ' + COMMENT_MAX + ' characters.'
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufeff]/.test(t)) return 'A comment has no control characters.'
+  if (t.split(/\r?\n/).some(line => /^##(\s|\[|$)/.test(line) || /^\s*(status|date):/.test(line))) {
+    return 'No line of a comment may start with "##", "status:" or "date:": the comment file would read it as another block.'
+  }
+  return ''
+}
+
+function handOff(open) {
+  return open > 0 ? 'I left ' + open + ' review comments on the spec. Revise.' : 'The spec is approved.'
+}
+
+const KIND_TITLES = { index: 'Index', feature: 'Features', page: 'Pages', mockup: 'Mockups' }
+
+// The page list, the rendered page in the frame, the comments of that page, and the text to give the PM.
+// The frame gets the page as a data: URL. A link inside the page posts {type: 'ifp-spec-nav', path} to its parent;
+// only a message whose source is this frame's window, with that type and a path that is in the page list, navigates.
+function SpecView({ project, api, pmProfile, onClose }) {
+  const { call } = api
+  const slug = project.slug
+  const [show, setShow] = useState({ state: 'loading', data: null, error: '' })
+  const [doc, setDoc] = useState({ state: 'idle', path: '', url: '', warnings: [], error: '', note: '' })
+  const [sel, setSel] = useState('') // the page of the list that is chosen: the frame shows it when it is rendered
+  const [form, setForm] = useState({ section: '', text: '' })
+  const [busy, setBusy] = useState('') // '' | 'comment' | 'remove:<id>'
+  const [error, setError] = useState('')
+  const [copyNote, setCopyNote] = useState('')
+  const [copying, setCopying] = useState(false)
+  const frameRef = useRef(null)
+  const alive = useRef(true)
+  const asking = useRef({ show: false, page: false, comment: false }) // one request in flight for each action
+  const live = useRef({})
+
+  const pages = (show.data && show.data.pages) || []
+  const comments = (show.data && show.data.comments) || []
+  const current = pages.find(p => p.path === sel) || null
+
+  function loadPage(path) {
+    if (asking.current.page) return
+    asking.current.page = true
+    setDoc(old => ({ ...old, state: 'loading', error: '', note: '' }))
+    call('GET', '/projects/' + encodeURIComponent(slug) + '/spec/page?path=' + encodeURIComponent(path), undefined, LOOKUP_MS).then(
+      result => {
+        asking.current.page = false
+        if (!alive.current) return
+        try {
+          const url = dataUrl(String(result.html))
+          setSel(path)
+          setDoc({ state: 'ready', path, url, warnings: result.warnings || [], error: '', note: '' })
+        } catch (err) {
+          setDoc(old => ({ ...old, state: 'ready', error: 'The page could not be prepared for the frame: ' + messageOf(err) }))
+        }
+      },
+      err => {
+        asking.current.page = false
+        if (!alive.current) return
+        setDoc(old => ({ ...old, state: 'ready', error: messageOf(err, LOOKUP_MS) }))
+      }
+    )
+  }
+
+  function loadShow() {
+    if (asking.current.show) return
+    asking.current.show = true
+    setShow(old => ({ ...old, state: 'loading', error: '' }))
+    call('GET', '/projects/' + encodeURIComponent(slug) + '/spec', undefined, LOOKUP_MS).then(
+      data => {
+        asking.current.show = false
+        if (!alive.current) return
+        setShow({ state: 'ready', data, error: '' })
+        const list = (data && data.pages) || []
+        const target = list.find(p => p.path === live.current.sel) || list.find(p => p.rendered) || list[0]
+        if (target) choosePage(target)
+      },
+      err => {
+        asking.current.show = false
+        if (!alive.current) return
+        setShow(old => ({ ...old, state: 'failed', error: messageOf(err, LOOKUP_MS) }))
+      }
+    )
+  }
+
+  // A page of the list is chosen: a rendered one is fetched, one that is not rendered is only named (its comments still work).
+  function choosePage(page) {
+    if (page.rendered) {
+      loadPage(page.path)
+      return
+    }
+    setSel(page.path)
+    setDoc(old => ({ ...old, url: '', error: '', note: page.title + ' has not been rendered yet. The PM renders it on the next round.' }))
+  }
+
+  // Navigation, from the page list and from a message of the frame. Unknown paths are said, never requested.
+  function open(path) {
+    const page = pages.find(p => p.path === path)
+    if (page) choosePage(page)
+    else setDoc(old => ({ ...old, note: 'The link points to ' + path + ', which is not a page of this spec.' }))
+  }
+  live.current = { open, sel }
+
+  useEffect(() => {
+    alive.current = true
+    loadShow()
+    // The frame's window is the only sender that counts: ref.current is read when a message arrives, because the
+    // Webapp replaces the frame element when it restarts the guest.
+    const stop = api.listen(api.win, 'message', event => {
+      const frame = frameRef.current
+      const guest = frame && frame.contentWindow
+      if (!guest || !event || event.source !== guest) return
+      const data = event.data
+      if (!data || typeof data !== 'object' || data.type !== SPEC_NAV || typeof data.path !== 'string') return
+      if (asking.current.page) return
+      live.current.open(data.path)
+    })
+    return () => {
+      alive.current = false
+      stop()
+    }
+  }, [])
+
+  const problem = commentProblem(form.text)
+  const sections = current ? current.sections || [] : []
+  const mine = current && current.id ? comments.filter(c => c.page === current.id) : []
+  const others = comments.length - mine.length
+
+  function addComment() {
+    if (asking.current.comment || !current || !current.id || !form.text.trim() || problem) return
+    asking.current.comment = true
+    setBusy('comment')
+    setError('')
+    const body = { page: current.id, text: form.text.trim() }
+    if (form.section) body.section = form.section
+    call('POST', '/projects/' + encodeURIComponent(slug) + '/spec/comments', body, LOOKUP_MS).then(
+      result => {
+        asking.current.comment = false
+        if (!alive.current) return
+        setBusy('')
+        setForm(old => ({ ...old, text: '' }))
+        setShow(old => ({ ...old, data: { ...old.data, comments: [...old.data.comments, result.comment], open: result.open } }))
+      },
+      err => {
+        asking.current.comment = false
+        if (!alive.current) return
+        setBusy('')
+        setError(messageOf(err, LOOKUP_MS))
+      }
+    )
+  }
+
+  function removeComment(id) {
+    if (asking.current.comment) return
+    asking.current.comment = true
+    setBusy('remove:' + id)
+    setError('')
+    call('DELETE', '/projects/' + encodeURIComponent(slug) + '/spec/comments/' + encodeURIComponent(id), undefined, LOOKUP_MS).then(
+      result => {
+        asking.current.comment = false
+        if (!alive.current) return
+        setBusy('')
+        setShow(old => ({ ...old, data: { ...old.data, comments: old.data.comments.filter(c => c.id !== id), open: result.open } }))
+      },
+      err => {
+        asking.current.comment = false
+        if (!alive.current) return
+        setBusy('')
+        setError(messageOf(err, LOOKUP_MS))
+      }
+    )
+  }
+
+  function copy(text) {
+    setCopying(true)
+    api.copy(text).then(ok => {
+      if (!alive.current) return
+      setCopying(false)
+      setCopyNote(ok ? 'Copied.' : 'Could not copy. Select the text and copy it by hand.')
+    })
+  }
+
+  const data = show.data
+  const loadingShow = show.state === 'loading'
+  const working = busy !== ''
+  const where = project.discordChannel
+    ? 'Give it to the PM in the Discord channel of this project.'
+    : 'Give it to the PM in a chat: cd ' + project.path + ' && hermes -p ' + (pmProfile || 'if-pm')
+  const kinds = ['index', 'feature', 'page', 'mockup'].filter(k => pages.some(p => p.kind === k))
+  const sectionOptions = [{ value: '', label: 'The whole page' }, ...sections.map(s => ({ value: s.id, label: s.title }))]
+  const titleOf = c => (c.section ? (sections.find(s => s.id === c.section) || {}).title || c.section : 'The whole page')
+
+  const notices = []
+  if (data && data.exists && !data.rendered) {
+    notices.push('The rendered site (spec.html) is missing, so the pages cannot be shown yet. The PM renders it on the next round. You can still comment on a page of the list.')
+  } else if (data && data.exists && data.stale) {
+    notices.push('The markdown of the spec is newer than the rendered site, so what you read may be out of date. The PM re-renders it on the next round.')
+  }
+  ;((data && data.warnings) || []).forEach(w => notices.push(w))
+
+  return div(
+    S.box,
+    div(
+      S.row,
+      span(S.title, 'Spec of ' + slug + (data && data.status ? ' (' + data.status + ')' : '')),
+      sbtn(loadingShow ? 'Loading' : 'Reload', () => loadShow(), loadingShow || working),
+      sbtn('Close', onClose)
+    ),
+    loadingShow && !data ? span(S.quiet, 'Loading the spec…') : null,
+    h(ErrorBox, { text: show.error }),
+    data && !data.exists ? span(S.quiet, 'This project has no docs/specs/spec.md yet. The PM writes it in the planning step.') : null,
+    ...notices.map((n, i) => h('div', { key: 'n' + i, style: S.quiet }, n)),
+    data && data.exists
+      ? div(
+          S.cols,
+          div(
+            S.pages,
+            ...kinds.flatMap(kind => [
+              span({ ...S.quiet, marginTop: '4px' }, KIND_TITLES[kind]),
+              ...pages.filter(p => p.kind === kind).map(p =>
+                h('button', {
+                  key: p.path, type: 'button', title: p.rendered ? p.path : p.path + ' (not rendered yet)',
+                  style: { ...S.plain, textAlign: 'left', fontWeight: current && current.path === p.path ? 600 : 400, cursor: doc.state === 'loading' ? 'default' : 'pointer', opacity: doc.state === 'loading' ? 0.5 : 1 },
+                  disabled: doc.state === 'loading', onClick: () => open(p.path)
+                }, p.title)
+              )
+            ])
+          ),
+          div(
+            { flex: '1 1 480px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '6px' },
+            doc.state === 'loading' ? span(S.quiet, 'Loading the page…') : null,
+            h(ErrorBox, { text: doc.error }),
+            doc.note ? span(S.quiet, doc.note) : null,
+            ...doc.warnings.map((w, i) => h('div', { key: 'w' + i, style: S.quiet }, w)),
+            doc.url
+              ? div(S.framebox, h(SandboxedFrame, { ref: frameRef, src: doc.url, title: 'Spec page: ' + (current ? current.title : doc.path), style: S.frame }))
+              : span(S.quiet, data.rendered ? (doc.state === 'loading' ? '' : 'Choose a page of the list.') : '')
+          )
+        )
+      : null,
+    data && data.exists
+      ? div(
+          S.box,
+          span(S.title, current ? 'Comments on ' + current.title : 'Comments'),
+          current && !current.id ? span(S.quiet, 'A mockup has no comments of its own. Comment on the feature page that shows it.') : null,
+          current && current.id && !mine.length ? span(S.quiet, 'No comment on this page yet.') : null,
+          ...mine.map(c =>
+            h('div', { key: c.id, style: S.comment },
+              div(S.row, span(S.chip, c.status), span(S.quiet, titleOf(c) + (c.date ? ' · ' + c.date : '') + (c.author ? ' · ' + c.author : '')),
+                c.removable ? sbtn('Remove comment', () => removeComment(c.id), working) : null),
+              div(S.text, c.body))
+          ),
+          others > 0 ? span(S.quiet, others === 1 ? '1 comment on another page.' : others + ' comments on other pages.') : null,
+          current && current.id
+            ? div(
+                S.fields,
+                h(Choice, { id: 'ifp-spec-section', label: 'Section', value: form.section, onChange: v => setForm(old => ({ ...old, section: v })), options: sectionOptions, disabled: working }),
+                div(
+                  { ...S.field, flex: '1 1 320px' },
+                  h('label', { htmlFor: 'ifp-spec-text' }, 'Comment'),
+                  h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: form.text, disabled: working, onChange: e => setForm(old => ({ ...old, text: e.target.value })) }),
+                  problem ? span(S.problem, problem) : span(S.quiet, 'Written to docs/specs/review-comments.md; the PM reads it on the next round.')
+                )
+              )
+            : null,
+          current && current.id ? div(S.row, btn('Add comment', addComment, working || !form.text.trim() || !!problem)) : null,
+          busy === 'comment' ? span(S.quiet, 'Saving the comment…') : null,
+          h(ErrorBox, { text: error })
+        )
+      : null,
+    data && data.exists
+      ? div(
+          S.box,
+          span(S.title, 'Text for the PM'),
+          data.commentsError
+            ? h(ErrorBox, { text: data.commentsError })
+            : div(
+                null,
+                h('div', { style: S.prompt }, handOff(data.open)),
+                span(S.quiet, where),
+                div(S.row, sbtn('Copy the text', () => copy(handOff(data.open)), copying), copyNote ? span(S.quiet, copyNote) : null)
+              )
+        )
+      : null
+  )
+}
+
 function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, onChanged }) {
   const { call } = api
   const p = project
@@ -540,6 +847,7 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [usage, setUsage] = useState(null)
+  const [specOpen, setSpecOpen] = useState(false)
   const [note, setNote] = useState('')
 
   function done(message) {
@@ -585,6 +893,7 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
       S.row,
       sbtn('Edit channel', () => setMode('channel'), working),
       sbtn('Usage', showUsage, working),
+      p.state && p.state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null,
       dbtn('Remove', () => { setArchive(false); setMode('remove') }, working)
     )
   }
@@ -612,6 +921,9 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
     nextStepKind(p) === 'configured'
       ? null
       : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh }))),
+    specOpen
+      ? h('tr', { key: p.slug + ':spec' }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { project: p, api, pmProfile, onClose: () => setSpecOpen(false) })))
+      : null,
     usage
       ? h('tr', { key: p.slug + ':usage' }, h('td', { style: S.td, colSpan: 6 }, h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) })))
       : null
@@ -1037,7 +1349,16 @@ export default {
         return { ok: false, message: 'Could not open a chat: ' + messageOf(error) }
       }
     }
-    const api = { call, copy, openChat, canOpenChat }
+    // The page's one door to a DOM event: scoped to this plugin, so it is removed with it.
+    const win = typeof window !== 'undefined' ? window : null
+    const listen = (target, type, listener) => {
+      try {
+        return target ? ctx.addEventListener(target, type, listener) : () => {}
+      } catch (error) {
+        return () => {}
+      }
+    }
+    const api = { call, copy, openChat, canOpenChat, listen, win }
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: PAGE_PATH }, render: () => h(ProjectsPage, { api }) },
       { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PAGE_PATH, label: 'Projects', codicon: 'project' } }
