@@ -517,7 +517,9 @@ This section runs on every run of the card, continuation runs included. The brie
    only when `batch: standalone`). Set the issue label to `status:in-review` (remove
    `status:in-progress`) with `forge.issue.status.set`. **Exception: a fix worker.** When your
    `branch` starts with `fix/`, the issue in your brief is the batch's tracking issue. Do not
-   change its label, here or at any later step.
+   change its label, here or at any later step. A fix worker's acceptance criteria are the
+   ones its brief lists under `plan:`; the tracking issue's body has none for it. Report each in
+   `criteria` with evidence, as for any issue.
 3. **Self-review** the diff by specialist lens — correctness, security, maintainability
    (rule by rule against the project's `.claude/rules/quality.md` when it exists, else
    the default slop list: try/catch that only rethrows, defensive casts against

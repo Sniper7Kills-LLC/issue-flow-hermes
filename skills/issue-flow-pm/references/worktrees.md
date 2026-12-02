@@ -240,6 +240,11 @@ python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task suite_
 Tell the child the full path of the tree, that it may write only inside it and in a scratch
 directory of its own, and that it must change no tracked file and push nothing.
 
+For a fix PR, give `--detach` the fix PR's head SHA. With no CI, when dev has commits that
+the integration head lacks (SKILL.md Stage C2 step 3), test the merge result: after the
+create, run `git -C <that path> merge --no-edit <remote>/<dev>`, then the child. The scratch
+merge commit is on no remote, so remove that tree with `git worktree remove -f -f <path>`.
+
 ## Related settings
 
 - `.worktreeinclude` at the repo root is read by `worktree.py`, which copies the matching

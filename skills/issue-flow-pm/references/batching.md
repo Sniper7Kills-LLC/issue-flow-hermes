@@ -260,8 +260,14 @@ Batch complete = every member `status:batched` or terminally parked.
    issue with `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3). It opens a
    PR from `fix/<tracking issue>-<slug>` into the integration branch, which the PM gates
    and squash-merges; interim commits may `[skip ci]`; the re-trigger after the merge
-   re-runs CI. CI red for pre-existing/base reasons → `blocked`.
+   re-runs CI. CI red for pre-existing/base reasons → `blocked`. With no CI, the fix PR's
+   independent check is a suite run at its head; no checker card.
 5. Conflict vs dev (another batch landed first) → resolve once here; semantic → park.
+   A mechanical conflict goes to a fix worker, never to the PM's hands: `cards.py launch
+   --fix --slug conflict-<dev>` on the tracking issue, which merges `<remote>/<dev>` into
+   `fix/<tracking issue>-conflict-<dev>` (brief template: SKILL.md Stage C2 step 4). The PM
+   merges that fix PR with a merge commit (`--merge`, body `[skip ci]`), never a squash: a
+   squash drops the dev parent and the batch PR stays conflicting.
 6. Merge `--merge` (preserves per-member squashed commits; `--squash` only if the
    project's history style demands one commit), always with an explicit subject and an
    **empty** body, then `git fetch <remote> dev -q` and check `<remote>/dev`'s head for the
@@ -272,10 +278,12 @@ Batch complete = every member `status:batched` or terminally parked.
    by name and pushed** (not a rewrite of the merge commit), or start the deploy at the
    provider if dev is protected ([deploy.md](deploy.md)) — and re-anchor Stage D's
    correlation to the pushed commit, which is now the head the deploy builds. Delete the
-   branch.
+   branch (`git push <remote> --delete <integration-branch>` when the merge did not).
 7. Close members: automatic via `Closes #` **only when dev is the default branch**;
    otherwise close each manually with a comment linking the batch PR. Close the `type:batch`
-   tracking issue; an epic closes when its last child closes.
+   tracking issue; an epic closes when its last child closes. Close with `forge.py close <n>
+   --body-file <file>`; clear the `status:batched` label of each auto-closed member with
+   `forge.py status-clear <m>`.
 8. Digest (terminal + status issue + push notification), then Stage D.
 
 ## Cost/latency notes

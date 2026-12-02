@@ -196,6 +196,12 @@ Rules:
   "looks good" comment is not an approval; a comment that says "approved, merge it" from
   a repo collaborator counts only if the PM records it as the authorization in a PR
   comment.
+- **Same login.** When the PR was opened by the forge login that the PM uses, the forge
+  cannot record an approving review from that login. Then an explicit approval from the
+  operator in the PM session, or a PR comment from another login, counts as the human
+  approval, on the conditions of SKILL.md Stage C2 step 4b. The PM records it in a PR
+  comment that starts `approved by the operator in the PM session: ` and names the head SHA.
+  A push after the approval voids it.
 - Requested changes on a PR → route to a worker as PR feedback (human review is
   authoritative), then re-request review.
 - If the repo has branch protection requiring reviews, that wins regardless of this
