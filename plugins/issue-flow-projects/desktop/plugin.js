@@ -87,7 +87,7 @@ function messageOf(error, ms) {
     /* not JSON: show it as it is */
   }
   if (/^404\b/.test(cut) && /not found/i.test(text) && !/slug/.test(text)) {
-    text += '\nThe backend of this plugin is not running. Switch on the Agent half of issue-flow-projects (or run `hermes plugins enable issue-flow-projects`), then restart the gateway.'
+    text += '\nThe backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`).'
   }
   return text
 }
