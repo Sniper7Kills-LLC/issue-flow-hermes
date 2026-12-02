@@ -652,3 +652,33 @@ path = "tests/test_projects_plugin.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "plugins/issue-flow-projects/desktop/plugin.js"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/projects/desktop/driver.mjs"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/projects/desktop/jsx-runtime.mjs"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/projects/desktop/react.mjs"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/projects/desktop/sdk.mjs"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

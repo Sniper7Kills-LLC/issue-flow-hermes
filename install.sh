@@ -23,9 +23,15 @@
 #   --dashboard-plugin install only the projects dashboard plugin (no profile is needed or touched):
 #                      plugins/issue-flow-projects/ -> <target>/plugins/issue-flow-projects/ and
 #                      scripts/projects.py -> <target>/issue-flow/projects.py, each replaced whole,
-#                      unchanged when identical. Prints one ACTION line: the plugin must be enabled
+#                      unchanged when identical. Prints ACTION lines: the plugin must be enabled
 #                      (`hermes plugins enable issue-flow-projects`); config is not edited.
 #                      With --uninstall: remove both; projects.json is never touched.
+#                      The package's desktop half (desktop/plugin.js, for the Hermes desktop app and
+#                      the Webapp) travels in that same folder. Nothing is copied to
+#                      <target>/desktop-plugins/ here: Hermes does that itself, with its own
+#                      .hermes-package.json marker, when the app or the gateway next scans (Rescan).
+#                      A second ACTION line says what to switch on in the app; an existing copy is
+#                      only inspected, never written.
 #   -h, --help
 #
 # Environment: HERMES_HOME, ISSUE_FLOW_HERMES_BIN (default: hermes).
@@ -66,7 +72,7 @@ declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifie
 
 CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0 DASHBOARD=0
 
-usage() { sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
@@ -437,10 +443,28 @@ PLUGIN_SRC="$REPO/plugins/$PLUGIN_NAME"
 PLUGIN_DST="$HERMES_ROOT/plugins/$PLUGIN_NAME"
 SCRIPT_SRC="$REPO/scripts/projects.py"
 SCRIPT_DST="$HERMES_ROOT/issue-flow/projects.py"
+DESKTOP_COPY="$HERMES_ROOT/desktop-plugins/$PLUGIN_NAME"   # Hermes' own copy of desktop/plugin.js
+PACKAGE_MARKER=.hermes-package.json
+
+# What stands at the place where Hermes puts the desktop half. Read only: the copy is made by Hermes
+# (hermes_cli/desktop_plugin_halves.py:216-277 for a gateway that serves the Webapp,
+# apps/desktop/electron/desktop-plugins-root.ts reconcilePass for the app), never by this script.
+#   not-copied-yet  nothing there; Hermes copies it on its next scan
+#   copied          a copy with Hermes' marker; Hermes refreshes it when plugin.js changes, drops it
+#                   when the package is gone
+#   hand-installed  a plugin.js without the marker: Hermes never overwrites it (and the id would load twice)
+#   damaged         a folder with neither marker nor plugin.js: Hermes replaces it on the next scan
+desktop_copy_state() {
+  if [ ! -e "$DESKTOP_COPY" ] && [ ! -L "$DESKTOP_COPY" ]; then echo not-copied-yet
+  elif [ -f "$DESKTOP_COPY/$PACKAGE_MARKER" ]; then echo copied
+  elif [ -e "$DESKTOP_COPY/plugin.js" ]; then echo hand-installed
+  else echo damaged
+  fi
+}
 
 check_dashboard_sources() {
   local f
-  for f in plugin.yaml __init__.py dashboard/manifest.json dashboard/dist/index.js dashboard/plugin_api.py; do
+  for f in plugin.yaml __init__.py dashboard/manifest.json dashboard/dist/index.js dashboard/plugin_api.py desktop/plugin.js; do
     [ -f "$PLUGIN_SRC/$f" ] || die "missing $PLUGIN_SRC/$f"
   done
   [ -f "$SCRIPT_SRC" ] || die "missing $SCRIPT_SRC"
@@ -478,9 +502,16 @@ install_dashboard() {
       mv -f "$SCRIPT_DST.new.$$" "$SCRIPT_DST"
     fi
   fi
-  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone"
+  local dstate
+  dstate="$(desktop_copy_state)"
+  say "desktop half: desktop/plugin.js is in $PLUGIN_DST/desktop/ ($dstate at $DESKTOP_COPY); Hermes copies it, this script does not"
+  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate"
   echo "ACTION NEEDED: enable the dashboard plugin (Hermes serves a user plugin only while enabled; config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins enable $PLUGIN_NAME"
-  echo "NOTE: then restart the dashboard (stop it, run: HERMES_HOME=$HERMES_ROOT $HERMES_BIN dashboard) and reload the page; the tab is called Projects."
+  echo "ACTION NEEDED: in the Hermes desktop app or the Webapp open Capabilities > Plugins, press Rescan, then switch on both columns of the $PLUGIN_NAME row (Desktop: a package's desktop half starts off; Agent: serves its backend), restart the gateway, and open Projects in the sidebar."
+  if [ "$dstate" = hand-installed ]; then
+    echo "ACTION NEEDED: $DESKTOP_COPY holds a plugin.js that Hermes did not put there (no $PACKAGE_MARKER). Hermes never overwrites it, so the Projects page of this package will not load. Remove that folder, then press Rescan."
+  fi
+  echo "NOTE: for the web dashboard instead: restart the dashboard (stop it, run: HERMES_HOME=$HERMES_ROOT $HERMES_BIN dashboard) and reload the page; the tab is called Projects."
 }
 
 uninstall_dashboard() {
@@ -495,8 +526,14 @@ uninstall_dashboard() {
     [ "$DRY" = 1 ] || rm -f "$SCRIPT_DST"
     sstate=removed
   fi
-  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone"
+  local dstate
+  dstate="$(desktop_copy_state)"
+  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate"
   echo "ACTION NEEDED: take the plugin out of the enabled list (config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins disable $PLUGIN_NAME"
+  case "$dstate" in
+    copied) echo "NOTE: the desktop copy $DESKTOP_COPY is Hermes' own and is left for Hermes: it drops it at its next scan, now that the package is gone (Capabilities > Plugins > Rescan does it at once)." ;;
+    hand-installed) echo "NOTE: $DESKTOP_COPY has no $PACKAGE_MARKER: it is not this package's copy and is left alone." ;;
+  esac
 }
 
 # ---- main ---------------------------------------------------------------------------------

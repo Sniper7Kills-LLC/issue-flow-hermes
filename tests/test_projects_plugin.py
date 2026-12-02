@@ -1,10 +1,12 @@
-"""Tests for plugins/issue-flow-projects (contract section 10.4): backend functions, the FastAPI
-router, the manifest and the front-end bundle.
+"""Tests for plugins/issue-flow-projects (contract sections 10.4 and 10.5): backend functions, the
+FastAPI router, the manifest, the dashboard bundle and the desktop half (desktop/plugin.js).
 
 The backend tests call the plain route functions of plugin_api.py with the real
 scripts/projects.py and the fake `hermes` and `gh` of tests/fixtures/projects/. The router test
 needs `fastapi` and `httpx` (Hermes provides fastapi at run time) and is skipped without them. The
-bundle test runs `node --check` when `node` is on PATH and skips that check otherwise.
+bundle tests run `node` when it is on PATH and skip with a reason otherwise. The desktop half is
+imported by node against stub SDK modules (tests/fixtures/projects/desktop/) and mounted in a small
+test renderer; no Hermes app, gateway or network is involved.
 """
 
 import importlib.util
@@ -29,6 +31,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
 DASH = PLUGIN / "dashboard"
 API = DASH / "plugin_api.py"
+DESKTOP = PLUGIN / "desktop" / "plugin.js"
+DESKTOP_FIX = ROOT / "tests" / "fixtures" / "projects" / "desktop"
 
 # Documented in website/docs/user-guide/features/extending-the-dashboard.md ("The Plugin SDK").
 SDK_TOP = {"React", "hooks", "components", "api", "fetchJSON", "utils", "useI18n"}
@@ -492,6 +496,267 @@ class Bundle(unittest.TestCase):
         self.assertIn("var(--color-border)", self.css)
         self.assertNotRegex(self.css, r"#[0-9a-fA-F]{3,8}\b")
         self.assertNotRegex(self.css, r"\brgba?\(")
+
+
+# ---- the desktop half (section 10.5) -----------------------------------------------------------
+
+# website/docs/developer-guide/desktop-plugin-sdk.md: "The plugin contract" (PluginContext), plus the
+# members the same page shows elsewhere (ctx.files, ctx.runAction, ctx.listActions, ctx.i18n).
+CTX_MEMBERS = {"source", "register", "registerMany", "registerSettingsPage", "rest", "socket", "onEvent",
+               "onDispose", "setTimeout", "setInterval", "addEventListener", "os", "pet", "preview",
+               "storage", "files", "runAction", "listActions", "i18n"}
+DESKTOP_IMPORTS = {"@hermes/plugin-sdk", "react", "react/jsx-runtime"}     # "Pitfalls": the only three that resolve
+NODE = shutil.which("node")
+
+
+def plugin_routes():
+    """(method, path template, handler parameter names) of every route of plugin_api.py."""
+    text = API.read_text(encoding="utf-8")
+    out = []
+    for m in re.finditer(r'@router\.(get|post|patch|delete)\("([^"]+)"\)\s*\n\s*def \w+\(([^)]*)\)', text):
+        params = {part.split(":")[0].strip() for part in m.group(3).split(",") if part.strip()}
+        out.append((m.group(1).upper(), re.sub(r"\{[^}]*\}", "{}", m.group(2)), params))
+    return out
+
+
+def split_args(text, start):
+    """The comma-separated top-level arguments of the call whose '(' is at text[start - 1]."""
+    args, depth, cur, quote = [], 0, "", None
+    for ch in text[start:]:
+        if quote:
+            cur += ch
+            if ch == quote:
+                quote = None
+        elif ch in "'\"`":
+            quote = ch
+            cur += ch
+        elif ch in "([{":
+            depth += 1
+            cur += ch
+        elif ch in ")]}":
+            if depth == 0:
+                args.append(cur.strip())
+                return args
+            depth -= 1
+            cur += ch
+        elif ch == "," and depth == 0:
+            args.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    raise AssertionError("unbalanced call")
+
+
+def path_template(expression):
+    """'/projects/' + encodeURIComponent(p.slug) + (archive ? '?archive_board=true' : '') -> /projects/{}?archive_board=true"""
+    out, depth, term, terms, quote = "", 0, "", [], None
+    for ch in expression + "+":
+        if quote:
+            term += ch
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            term += ch
+        elif ch in "([":
+            depth += 1
+            term += ch
+        elif ch in ")]":
+            depth -= 1
+            term += ch
+        elif ch == "+" and depth == 0:
+            terms.append(term.strip())
+            term = ""
+        else:
+            term += ch
+    for t in terms:
+        literals = re.findall(r"'([^']*)'", t)
+        if t.startswith("'") and t.endswith("'") and len(literals) == 1:
+            out += literals[0]
+        elif t.startswith("("):                       # a ternary with a literal branch: take the non-empty one
+            out += "".join(literals)
+        else:
+            out += "{}"
+    return out
+
+
+class DesktopHalf(unittest.TestCase):
+    """plugins/issue-flow-projects/desktop/plugin.js (contract section 10.5)."""
+
+    def setUp(self):
+        self.js = DESKTOP.read_text(encoding="utf-8")
+
+    def test_is_where_hermes_looks_and_named_like_its_folder(self):
+        # desktop_plugin_halves.desktop_source: a root plugin.js wins, else desktop/plugin.js.
+        self.assertFalse((PLUGIN / "plugin.js").exists(), "a root plugin.js would win over desktop/plugin.js")
+        self.assertRegex(self.js, r"const ID = 'issue-flow-projects'")
+        self.assertRegex(self.js, r"(?m)^\s+id: ID,")
+        self.assertEqual(json.loads((DASH / "manifest.json").read_text())["name"], "issue-flow-projects")
+        links = [p for p in PLUGIN.rglob("*") if p.is_symlink()]
+        self.assertEqual(links, [], "Hermes refuses a desktop half that contains a link")
+
+    def test_no_external_url_no_other_import_no_build_syntax(self):
+        self.assertNotRegex(self.js, r"https?://")
+        self.assertNotRegex(self.js, r"\bimport\s*\(|\brequire\(|\bfetch\(|\bXMLHttpRequest\b|\bWebSocket\b|<webview")
+        specifiers = set(re.findall(r"(?m)^import\s[^;]*?from\s+'([^']+)'", self.js))
+        self.assertTrue(specifiers)
+        self.assertLessEqual(specifiers, DESKTOP_IMPORTS)
+        self.assertEqual(len(re.findall(r"(?m)^import\b", self.js)), len(specifiers))
+        self.assertRegex(self.js, r"(?m)^export default \{")
+        self.assertNotRegex(self.js, r"(?m)^\s*return\s*<[A-Za-z]", "JSX does not parse in a disk plugin")
+
+    def test_colours_come_from_theme_variables(self):
+        self.assertNotRegex(self.js, r"#[0-9a-fA-F]{3,8}\b")
+        self.assertNotRegex(self.js, r"\brgba?\(|\bhsla?\(")
+        self.assertRegex(self.js, r"var\(--ui-")
+
+    @unittest.skipUnless(NODE, "node is not on PATH: the syntax check of desktop/plugin.js is skipped")
+    def test_node_check_as_a_module(self):
+        r = subprocess.run([NODE, "--check", "--input-type=module", "-"], input=self.js, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_every_rest_path_is_a_route_of_the_backend(self):
+        routes = plugin_routes()
+        self.assertGreaterEqual(len(routes), 7)
+        calls = []
+        for m in re.finditer(r"\bcall\('(GET|POST|PATCH|DELETE)',", self.js):
+            args = split_args(self.js, m.end())
+            calls.append((m.group(1), path_template(args[0])))
+        self.assertGreaterEqual(len(calls), 6)
+        seen = set()
+        for method, template in calls:
+            path, _, query = template.partition("?")
+            matching = [r for r in routes if r[0] == method and r[1] == path]
+            self.assertTrue(matching, f"{method} {template} is not a route of plugin_api.py: {routes}")
+            for name in re.findall(r"([a-z_]+)=", query):
+                self.assertIn(name, matching[0][2], f"{template}: {name} is not a parameter of the route")
+            seen.add((method, path))
+        self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
+                                ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage")})
+        self.assertEqual(len(re.findall(r"ctx\.rest\(", self.js)), 1, "one door to the backend")
+        self.assertNotRegex(self.js, r"""['"`]/api/plugins""", "ctx.rest paths are relative to the plugin's namespace")
+        self.assertNotIn("..", "".join(t for _, t in calls))
+
+    @unittest.skipUnless(NODE, "node is not on PATH: the SDK stub run of desktop/plugin.js is skipped")
+    def test_stub_sdk_run(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ifp-desktop-")).resolve()
+        self.addCleanup(shutil.rmtree, tmp)
+        for name, files in (("@hermes/plugin-sdk", {"index.mjs": "sdk.mjs"}),
+                            ("react", {"index.mjs": "react.mjs", "jsx-runtime.mjs": "jsx-runtime.mjs"})):
+            module = tmp / "node_modules" / name
+            module.mkdir(parents=True)
+            for target, source in files.items():
+                shutil.copy2(DESKTOP_FIX / source, module / target)
+            exports = {".": "./index.mjs"}
+            if name == "react":
+                exports["./jsx-runtime"] = "./jsx-runtime.mjs"
+            (module / "package.json").write_text(json.dumps({"name": name, "type": "module", "exports": exports}))
+        shutil.copy2(DESKTOP, tmp / "plugin.mjs")
+        shutil.copy2(DESKTOP_FIX / "driver.mjs", tmp / "driver.mjs")
+        r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs")], capture_output=True, text=True,
+                           cwd=str(tmp), timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        self.out = json.loads(r.stdout)
+        self.check_contract()
+        self.check_loading()
+        self.check_errors()
+        self.check_actions()
+
+    # -- checks on the node run; each reads self.out ---------------------------------------------
+
+    def check_contract(self):
+        out = self.out
+        self.assertEqual((out["id"], out["name"]), ("issue-flow-projects", "Projects"))
+        self.assertEqual(out["keys"], ["id", "name", "register"])
+        reg = out["scenarios"]["register"]
+        pages = [c for c in reg["registered"] if c["area"] == reg["areas"]["routes"]]
+        navs = [c for c in reg["registered"] if c["area"] == reg["areas"]["nav"]]
+        self.assertEqual(len(reg["registered"]), 2, "exactly one page and one nav entry")
+        self.assertEqual((len(pages), len(navs)), (1, 1))
+        self.assertTrue(pages[0]["hasRender"])
+        self.assertEqual(navs[0]["data"], {"path": pages[0]["data"]["path"], "label": "Projects", "codicon": "project"})
+        self.assertTrue(pages[0]["data"]["path"].startswith("/"))
+        self.assertLessEqual(set(reg["touched"]), CTX_MEMBERS)
+        self.assertEqual(reg["restCalls"], 0, "register() asks the backend nothing")
+
+    def check_loading(self):
+        steps = {s["label"]: s for s in self.out["scenarios"]["loading"]["steps"]}
+        self.assertEqual(steps["mounted"]["calls"][0][:2], ["GET", "/projects?cards=false"])
+        self.assertIn("Loading the registry", steps["mounted"]["text"])
+        for label in ("registry", "registry-later"):       # registry visible, counts still being read
+            text = steps[label]["text"]
+            self.assertEqual([c[1] for c in steps[label]["calls"]], ["/projects?cards=false", "/projects?cards=true"])
+            for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
+                         "if-widgets", "123456789012345678"):
+                self.assertIn(word, text)
+            self.assertLess(text.index("acme (2)"), text.index("zeta (1)"), "grouped by client, sorted")
+            self.assertIn("loading…", text)
+            self.assertNotIn("unavailable", text)
+        self.assertGreater(steps["registry"]["calls"][1][2], 180_000, "longer than the backend's 180 s")
+        done = steps["counts"]["text"]
+        self.assertIn("todo 2", done)
+        self.assertIn("done 1", done)
+        self.assertIn("no cards", done)
+        self.assertIn("unavailable", done)
+        self.assertNotIn("loading", done)
+        fail = {s["label"]: s["text"] for s in self.out["scenarios"]["countsFail"]["steps"]}
+        self.assertNotIn("unavailable", fail["before"])
+        self.assertIn("unavailable", fail["after"])
+        self.assertIn("Card counts could not be read: projects.py did not finish in 180 seconds", fail["after"])
+        self.assertIn("widgets", fail["after"], "the registry stays on screen")
+
+    def check_errors(self):
+        f = self.out["scenarios"]["failures"]
+        self.assertIn("projects.py is not installed at /h/issue-flow/projects.py; run install.sh --dashboard-plugin", f["http"]["text"])
+        self.assertNotIn('{"detail"', f["http"]["text"])
+        self.assertIn("Plugin not found", f["notMounted"]["text"])
+        self.assertIn("plugins enable issue-flow-projects", f["notMounted"]["text"])
+        self.assertIn("Hermes API returned HTML", f["plain"]["text"])
+        self.assertIn("No answer within 60 seconds", f["aborted"]["text"])
+        self.assertIn("just a string", f["string"]["text"])
+        self.assertIn("desktop bridge unavailable", f["syncThrow"]["text"])
+        for name, value in f.items():
+            self.assertNotIn("loading…", value["text"], name)
+
+    def check_actions(self):
+        sc = self.out["scenarios"]
+        remove = sc["remove"]
+        self.assertIn("Confirm remove", remove["confirmShown"])
+        self.assertIn("The clone and the board stay", remove["confirmShown"])
+        self.assertEqual(remove["callsAfterRemoveClick"], 0, "nothing is sent before the confirm")
+        self.assertFalse(remove["afterCancel"])
+        self.assertEqual(remove["callsAfterCancel"], 0)
+        self.assertEqual(remove["deleteCall"], [["DELETE", "/projects/widgets?archive_board=true", None, 620000]])
+        self.assertEqual(remove["reloadCalls"], ["/projects?cards=false"])
+        channel = sc["channel"]
+        self.assertIn("17 to 20 digits", channel["invalid"])
+        self.assertEqual(channel["callsAfterInvalid"], 0)
+        self.assertEqual(channel["patch"], [["PATCH", "/projects/widgets", {"discordChannel": "987654321098765432"}, 620000]])
+        self.assertIn("discord channel '1' is not valid", channel["patchError"])
+        self.assertEqual(sc["unbind"]["unbind"], [["PATCH", "/projects/widgets", {"discordChannel": None}, 620000]])
+        usage = sc["usage"]
+        self.assertTrue(usage["loading"])
+        self.assertEqual(usage["call"], [["GET", "/projects/widgets/usage", None, 620000]])
+        self.assertIn("Usage of widgets (board if-widgets)", usage["report"])
+        self.assertIn("3 runs, 9 requests, 100 input and 50 output tokens, estimated cost $0.50", usage["report"])
+        self.assertIn("if-worker", usage["report"])
+        self.assertFalse(usage["closed"])
+        add = sc["add"]
+        self.assertTrue(add["formShown"])
+        self.assertIn("Client: lowercase letters", add["invalid"])
+        self.assertEqual(add["callsAfterInvalid"], 0)
+        self.assertEqual(add["post"], [["POST", "/projects", {"client": "acme", "slug": "newone", "path": "/src/newone",
+                                                              "discordChannel": "123456789012345678"}, 620000]])
+        self.assertTrue(add["busy"])
+        self.assertEqual(add["reload"], ["/projects?cards=false"])
+        body = add["clonePost"][0][2]
+        self.assertEqual(body["clone"], "git@example.org:acme/cloned.git")
+        self.assertEqual(body["dest"], "/src/acme/cloned")
+        self.assertNotIn("path", body)
+        self.assertIn("slug 'cloned' already exists", add["cloneError"])
+        allowed = {"client", "slug", "path", "clone", "dest", "board", "discordChannel", "notifyTarget"}
+        self.assertLessEqual(set(body), allowed)
+        self.assertIn("No project yet", sc["empty"]["empty"])
 
 
 if __name__ == "__main__":

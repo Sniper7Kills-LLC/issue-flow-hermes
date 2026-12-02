@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+REAL_PLUGIN = ROOT / "plugins" / "issue-flow-projects"
 FAKE = ROOT / "tests" / "fixtures" / "install" / "hermes"
 ROLES = {"if-pm": "issue-flow-pm", "if-worker": "issue-flow-worker", "if-checker": "issue-flow-checker",
          "if-verifier": "issue-flow-verifier", "if-auditor": "issue-flow-auditor",
@@ -156,10 +157,10 @@ class DashboardPlugin(InstallBase):
         self.assertFalse((self.home / "config.yaml").exists(), "config is not edited")
         self.assertEqual(self.all_calls(), [], "no hermes call is made")
 
-    def test_one_action_line_names_the_exact_enable_command(self):
+    def test_the_first_action_line_names_the_exact_enable_command(self):
         r = self.run_install("--dashboard-plugin")
         actions = [l for l in r.stdout.splitlines() if l.startswith("ACTION NEEDED")]
-        self.assertEqual(len(actions), 1, r.stdout)
+        self.assertEqual(len(actions), 2, r.stdout)       # the enable command, then the step in the app
         self.assertTrue(actions[0].endswith(f"HERMES_HOME={self.home} {FAKE} plugins enable issue-flow-projects"),
                         actions[0])
         self.assertIn("restart the dashboard", r.stdout)
@@ -279,6 +280,156 @@ class DashboardPlugin(InstallBase):
     def test_help_mentions_the_option(self):
         r = self.run_install("--help")
         self.assertIn("--dashboard-plugin", r.stdout)
+        self.assertIn("desktop half", r.stdout)
+        self.assertIn(".hermes-package.json", r.stdout)
+
+    # ---- the desktop half (contract section 10.5) -------------------------------------------------
+    # Hermes copies <home>/plugins/<id>/desktop/ to <home>/desktop-plugins/<id>/ itself, with a
+    # .hermes-package.json marker (hermes_cli/desktop_plugin_halves.py materialize_desktop_half, for a
+    # gateway that serves the Webapp; apps/desktop/electron/desktop-plugins-root.ts for the app). The
+    # installer therefore ships the half inside the package folder, writes nothing to desktop-plugins/
+    # and prints what the operator does in the app.
+
+    @property
+    def copy(self):
+        return self.home / "desktop-plugins" / "issue-flow-projects"
+
+    def hermes_copy(self):
+        """A copy as Hermes writes it (marker included), made by hand for the tests that have no Hermes source."""
+        self.copy.mkdir(parents=True)
+        (self.copy / "plugin.js").write_bytes((self.src / "desktop" / "plugin.js").read_bytes())
+        (self.copy / ".hermes-package.json").write_text(json.dumps(
+            {"package": "issue-flow-projects", "source": str(self.plugin / "desktop"), "sourceMtimeMs": 1.0}) + "\n")
+
+    def actions(self, r):
+        return [l for l in r.stdout.splitlines() if l.startswith("ACTION NEEDED")]
+
+    def test_the_desktop_half_travels_in_the_package_folder_and_nothing_else_is_written(self):
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual((self.plugin / "desktop" / "plugin.js").read_bytes(),
+                         (REAL_PLUGIN / "desktop" / "plugin.js").read_bytes())
+        self.assertFalse((self.home / "desktop-plugins").exists(), "Hermes makes that copy, not install.sh")
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["issue-flow", "plugins"])
+        self.assertIn("desktop=not-copied-yet", r.stdout)
+        self.assertIn("Hermes copies it, this script does not", r.stdout)
+
+    def test_the_second_action_line_says_what_to_do_in_the_app(self):
+        r = self.run_install("--dashboard-plugin")
+        text = self.actions(r)[1]
+        for word in ("Capabilities > Plugins", "Rescan", "Desktop", "Agent", "issue-flow-projects", "restart the gateway",
+                     "Projects"):
+            self.assertIn(word, text)
+        self.assertEqual(self.all_calls(), [], "no hermes call, no config edit")
+        self.assertFalse((self.home / "config.yaml").exists())
+
+    def test_a_copy_made_by_hermes_is_left_alone_by_install_and_reinstall(self):
+        self.hermes_copy()
+        before = snapshot(self.home / "desktop-plugins")
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("desktop=copied", r.stdout)
+        self.assertEqual(len(self.actions(r)), 2)
+        (self.src / "desktop" / "plugin.js").write_text((self.src / "desktop" / "plugin.js").read_text() + "\n// edit\n")
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("plugin=replaced", r.stdout)
+        self.assertEqual(snapshot(self.home / "desktop-plugins"), before)
+        r = self.run_install("--dashboard-plugin", "--dry-run")
+        self.assertEqual(snapshot(self.home / "desktop-plugins"), before)
+
+    def test_a_hand_installed_plugin_js_is_reported_and_never_touched(self):
+        self.copy.mkdir(parents=True)
+        (self.copy / "plugin.js").write_text("export default { id: 'issue-flow-projects', register() {} }\n")
+        before = snapshot(self.home / "desktop-plugins")
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("desktop=hand-installed", r.stdout)
+        actions = self.actions(r)
+        self.assertEqual(len(actions), 3, r.stdout)
+        self.assertIn("Hermes never overwrites it", actions[2])
+        self.assertIn(str(self.copy), actions[2])
+        self.assertEqual(snapshot(self.home / "desktop-plugins"), before)
+        r = self.run_install("--dashboard-plugin", "--uninstall")
+        self.assertIn("desktop=hand-installed", r.stdout)
+        self.assertIn("is not this package's copy and is left alone", r.stdout)
+        self.assertEqual(snapshot(self.home / "desktop-plugins"), before)
+
+    def test_a_damaged_folder_is_named_and_left_for_hermes_to_replace(self):
+        self.copy.mkdir(parents=True)
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("desktop=damaged", r.stdout)
+        self.assertTrue(self.copy.is_dir())
+
+    def test_dry_run_reports_the_desktop_half_and_writes_nothing(self):
+        r = self.run_install("--dashboard-plugin", "--dry-run")
+        self.assertEqual(list(self.home.rglob("*")), [])
+        self.assertIn("[dry-run] desktop half: desktop/plugin.js is in", r.stdout)
+        self.assertIn("desktop=not-copied-yet", r.stdout)
+        self.assertEqual(len(self.actions(r)), 2)
+
+    def test_uninstall_covers_the_desktop_half_and_leaves_the_copy_for_hermes_to_prune(self):
+        self.run_install("--dashboard-plugin")
+        self.hermes_copy()
+        before = snapshot(self.home / "desktop-plugins")
+        r = self.run_install("--dashboard-plugin", "--uninstall", "--dry-run")
+        self.assertIn("desktop=copied", r.stdout)
+        self.assertTrue((self.plugin / "desktop" / "plugin.js").is_file())
+        r = self.run_install("--dashboard-plugin", "--uninstall")
+        self.assertFalse(self.plugin.exists(), "the package folder, desktop/ included, is gone")
+        self.assertIn("desktop=copied", r.stdout)
+        self.assertIn("Hermes' own and is left for Hermes: it drops it at its next scan", r.stdout)
+        self.assertEqual(snapshot(self.home / "desktop-plugins"), before)
+        self.assertEqual(len(self.actions(r)), 1)
+        r = self.run_install("--dashboard-plugin", "--uninstall")
+        self.assertIn("plugin=absent script=absent", r.stdout)
+
+    def test_a_missing_desktop_source_stops_the_install(self):
+        (self.src / "desktop" / "plugin.js").unlink()
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("desktop/plugin.js", r.stderr)
+        self.assertFalse(self.plugin.exists())
+
+    def hermes_reconcile(self):
+        """Run Hermes' own copy of a package's desktop half (the code a gateway runs when the Webapp's
+        loader asks for the desktop-plugins root) on the temporary home. Skips without the Hermes source."""
+        source = Path(os.environ.get("ISSUE_FLOW_HERMES_SOURCE") or Path.home() / ".hermes" / "hermes-agent")
+        if not (source / "hermes_cli" / "desktop_plugin_halves.py").is_file():
+            self.skipTest(f"no Hermes source at {source}: set ISSUE_FLOW_HERMES_SOURCE")
+        code = ("import json, sys\nfrom pathlib import Path\n"
+                "from hermes_cli.desktop_plugin_halves import reconcile_desktop_halves_report\n"
+                "home = Path(sys.argv[1])\n"
+                "print(json.dumps(reconcile_desktop_halves_report(home, home / 'desktop-plugins')))\n")
+        env = dict(os.environ, PYTHONPATH=str(source), PYTHONDONTWRITEBYTECODE="1", HERMES_HOME=str(self.home))
+        r = subprocess.run(["python3", "-B", "-c", code, str(self.home)], capture_output=True, text=True, env=env)
+        if r.returncode != 0:
+            self.skipTest("the Hermes source cannot be imported here: " + r.stderr.strip().splitlines()[-1][:200])
+        return json.loads(r.stdout)
+
+    def test_hermes_own_pass_copies_what_the_installer_leaves_and_prunes_it_after_uninstall(self):
+        self.run_install("--dashboard-plugin")
+        report = self.hermes_reconcile()
+        self.assertEqual(report["refused"], [])
+        marker = json.loads((self.copy / ".hermes-package.json").read_text())
+        self.assertEqual(marker["package"], "issue-flow-projects")
+        self.assertEqual(marker["source"], str(self.plugin / "desktop"))
+        self.assertEqual((self.copy / "plugin.js").read_bytes(), (REAL_PLUGIN / "desktop" / "plugin.js").read_bytes())
+        before = snapshot(self.home / "desktop-plugins")
+        self.assertEqual(self.hermes_reconcile()["refused"], [])
+        self.assertEqual(snapshot(self.home / "desktop-plugins"), before, "a second pass finds the copy current")
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("desktop=copied", r.stdout)
+        self.assertIn("plugin=unchanged", r.stdout)
+        self.assertEqual(snapshot(self.home / "desktop-plugins"), before)
+        self.run_install("--dashboard-plugin", "--uninstall")
+        self.hermes_reconcile()
+        self.assertFalse(self.copy.exists(), "Hermes prunes the copy once the package is gone")
+
+    def test_hermes_keeps_a_hand_installed_plugin_js_which_is_why_the_installer_warns(self):
+        self.copy.mkdir(parents=True)
+        (self.copy / "plugin.js").write_text("// mine\n")
+        self.run_install("--dashboard-plugin")
+        self.hermes_reconcile()
+        self.assertEqual((self.copy / "plugin.js").read_text(), "// mine\n")
+        self.assertFalse((self.copy / ".hermes-package.json").exists())
 
     def test_real_repository_plugin_passes_its_own_layout_checks(self):
         self.run_install("--dashboard-plugin")
