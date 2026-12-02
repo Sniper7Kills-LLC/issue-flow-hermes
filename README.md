@@ -170,34 +170,105 @@ merge. Nothing wakes it between sessions yet.
 
 ### The Projects page
 
-`./install.sh --dashboard-plugin` installs a "Projects" page for both Hermes UIs. Enable its
-backend once:
+The Projects page registers repositories as projects, groups them by client, and connects
+each one to a Kanban board and, if you want, a Discord channel.
+
+`./install.sh --dashboard-plugin` installs it. Enable its backend once, then restart the
+gateway:
 
 ```bash
 hermes plugins enable issue-flow-projects
+hermes gateway restart
 ```
 
-Then switch the page on in the UI you use:
+Then switch the page on:
 
 - **Desktop app, or the Webapp a gateway serves:** open **Capabilities → Plugins** and press
   **Rescan**. Find the row named **Projects** and switch on its **Desktop** column. Hermes
-  ships the page of a plugin package switched off, so this step is needed once. "Projects"
-  then appears in the sidebar.
-- **Web dashboard (`hermes dashboard`):** restart the dashboard, or open
-  `/api/dashboard/plugins/rescan` on it while signed in, and reload. "Projects" is a tab.
+  ships the page of a plugin package switched off, so this step is needed once in each
+  browser. "Projects" then appears in the sidebar.
+- **Web dashboard (`hermes dashboard`):** a "Projects" tab with the list, a simple add form
+  and the usage view. It does not have the settings, clients, Discord or new-repository
+  functions below.
 
-The page lists the registered projects by client, with each project's repository, board,
-cards by status and usage. "Add project" registers a repository: it can clone it, creates
-the Kanban board, and writes the board name into the repository's local configuration. With
-a Discord channel id it also binds that channel to the project, so the PM in that channel
-works on that repository only. The same actions are available from the command line:
+After an update of the plugin, press **Rescan** again and restart the gateway.
+
+#### Add a project
+
+![The add-project form](docs/images/projects-add-form.png)
+
+1. **Client.** Choose one, or make a new one. A client groups projects; it can have its own
+   GitHub owner, Discord category and data directory.
+2. **Project name.** The board is named `if-<project>`.
+3. **Where the code comes from.** A new GitHub repository (created with a README, private
+   by default), a URL to clone, or a folder that is already on the machine.
+4. **Folder.** Filled in as `<data directory>/<client>/<project>`. You can change it.
+5. **Discord channel.** None, an existing channel from a list, or a new channel. A new
+   channel is created under the client's category; the category is created when the client
+   has none.
+
+Adding a project never creates labels and never starts a PM. Removing one removes only its
+entry and its Discord binding: the repository, the clone and the Discord channel stay.
+
+#### Discord channels
+
+One Discord bot serves every project. It runs on the default profile's gateway, with
+`gateway.multiplex_profiles: true`. Binding a channel writes three things to the default
+profile's `config.yaml`: a `gateway.profile_routes` entry that sends the channel to the PM
+profile, a channel prompt that names the project's repository and board, and the channel id
+in `discord.free_response_channels` so that the PM answers without an @mention.
+
+- **Restart the gateway after you bind or unbind a channel.** Hermes reads the routes once,
+  when it starts. The page says when a restart is needed.
+- The bot needs **View Channels** to list channels and **Manage Channels** to create one.
+- The bot token is taken from the gateway's environment or from `~/.hermes/.env`. It is
+  never printed or stored anywhere else.
+
+#### What to do after a project is added
+
+![The page after a project is added](docs/images/projects-after-add.png)
+
+Planning happens in a chat with the PM, not in the page. The page shows the next step and
+the text to give the PM, in the project's Discord channel or in a PM session
+(`cd <folder> && hermes -p if-pm`):
+
+| State of the repository | Next step |
+|---|---|
+| No specification and no `.issue-flow.json`, empty repository | `project-planner`: the PM interviews you and writes the specification |
+| No specification, repository has code | `project-inherit`: the PM reads the code and writes the specification from it |
+| A specification, no `.issue-flow.json` | `issue-flow-pm`: the first run asks its configuration questions |
+| Configured | Nothing. The row shows the card counts |
+
+#### Settings
+
+![The settings page](docs/images/projects-settings.png)
+
+**Settings → Plugins → Projects**. The values are stored on the host in
+`~/.hermes/issue-flow/settings.json`, so every browser and the command line use the same ones.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Data directory | `~/src` | Clones go to `<directory>/<client>/<project>` |
+| PM profile | `if-pm` | Project channels are routed to this profile |
+| Board prefix | `if-` | Board name is `<prefix><project>` |
+| GitHub owner | first organisation of the `gh` account, else its login | Owner of new repositories |
+| Visibility | `private` | Visibility of new repositories |
+| Discord server id | the only server the bot is in | Needed when the bot is in several servers |
+| Answer without an @mention | on | For bound project channels |
+
+#### Command line
+
+Everything the page does goes through one script, which you can also run yourself:
 
 ```bash
-python3 ~/.hermes/issue-flow/projects.py add --client acme --slug widgets --path ~/src/acme/widgets
-python3 ~/.hermes/issue-flow/projects.py list --cards
+P=~/.hermes/issue-flow/projects.py
+python3 $P list --cards
+python3 $P add --client acme --slug widgets --create-repo acme-widgets --discord-create
+python3 $P add --client acme --slug site --path ~/src/acme/site --discord-channel <channel id>
+python3 $P set --slug site --discord-channel none
+python3 $P settings get
+python3 $P discord channels
 ```
-
-The page shows state. It does not start or stop a PM.
 
 ### The scripts
 
@@ -247,8 +318,9 @@ $0.03. The PM session is not in these numbers and costs more than its cards.
 - **One machine:** the board, the worktrees and the profiles are local. Two operators
   coordinate through the forge, as with the other harnesses.
 - **Browser:** one browser-driving card at a time (verifier or explorer).
-- **Discord:** the channel binding is written and tested against a temporary Hermes home.
-  No bot was connected, so no project channel has been used yet.
+- **Projects page:** run for real once each: a new GitHub repository, a new Discord channel
+  and category, a bound channel answered by the PM. Not run: unbinding, removing a project,
+  cloning a URL. New repositories are GitHub only.
 - **`repo-mirror`** needs `git-filter-repo`, and its test is skipped when that is missing.
 
 ## Development
