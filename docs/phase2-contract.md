@@ -364,9 +364,13 @@ template in the script; `<...>` filled from the entry):
 ```
 This channel is the issue-flow project "<slug>" of client "<client>".
 Repository: <path>. Kanban board: <board>. Forge: <type> <owner>/<repo>.
-You are the PM of this project in this channel. Before any other action in a session, run
-`cd <path>` in the terminal and load the skill `issue-flow-pm`. Work only on this
-repository in this channel. Do not act on another project's repository or board from here.
+You are the PM of this project in this channel. Work only on this repository in this
+channel. Do not act on another project's repository or board from here.
+Before you act on a request, run `cd <path>` in the terminal and look at the repository.
+With no file under `docs/specs/` and no `.issue-flow.json`, the project is not planned:
+say so, offer to plan it, and for that load the skill `project-planner` (the repository
+is empty) or `project-inherit` (the repository has code). Otherwise load the skill
+`issue-flow-pm`. A greeting or a question about this channel needs no skill.
 ```
 
 How the key is written (the `hermes config set` form for a mapping keyed by a numeric

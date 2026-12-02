@@ -542,9 +542,13 @@ class ChannelPrompt(Base):
     def expected(self, repo, slug="widgets", client="acme", board="if-widgets", forge="github acme/widgets"):
         return (f'This channel is the issue-flow project "{slug}" of client "{client}".\n'
                 f"Repository: {repo}. Kanban board: {board}. Forge: {forge}.\n"
-                "You are the PM of this project in this channel. Before any other action in a session, run\n"
-                f"`cd {repo}` in the terminal and load the skill `issue-flow-pm`. Work only on this\n"
-                "repository in this channel. Do not act on another project's repository or board from here.")
+                "You are the PM of this project in this channel. Work only on this repository in this\n"
+                "channel. Do not act on another project's repository or board from here.\n"
+                f"Before you act on a request, run `cd {repo}` in the terminal and look at the repository.\n"
+                "With no file under `docs/specs/` and no `.issue-flow.json`, the project is not planned:\n"
+                "say so, offer to plan it, and for that load the skill `project-planner` (the repository\n"
+                "is empty) or `project-inherit` (the repository has code). Otherwise load the skill\n"
+                "`issue-flow-pm`. A greeting or a question about this channel needs no skill.")
 
     def test_prompt_is_set_in_the_config_of_the_home_and_notify_target_defaults(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
