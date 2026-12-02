@@ -1,0 +1,291 @@
+# Batching — integration branches, CI-free sub-PRs, one CI run per batch
+
+Why: per-issue PRs into dev meant every merge forced a rebase + full CI run on every
+other open PR, and dependency chains became stacks of PRs each burning CI. The batch
+model spends **one CI run per batch** and resolves conflicts **once, locally**, against
+a stable integration branch.
+
+## Shapes
+
+| Work | Batch | Integration branch | Tracking |
+|---|---|---|---|
+| Epic with sub-issues | the epic's ready sub-issues | `epic/<epicnum>-<slug>` | the epic issue itself (checklist in body) |
+| Loose ready issues | PM-grouped, ≤ `batchSize` (default 4) | `batch/<tracknum>-<slug>` | a `type:batch` tracking issue (member checklist) |
+| `type:hotfix` / urgent `priority:high` singleton | none — standalone | `issue/<n>-<slug>` off dev | the issue itself |
+
+Grouping heuristics for loose batches: same area/subsystem first, shared files second,
+then dependency chains (a chain **always** lands in one batch, sequenced). Don't pad a
+batch just to hit `batchSize`; a singleton batch is fine. Don't mix an experiment-risk
+issue (likely to be reverted) into a batch of safe work.
+
+## Branch lifecycle
+
+Create the integration branch off dev **on the remote** (no local checkout needed):
+
+```bash
+git fetch <remote>
+git push <remote> <remote>/<dev>:refs/heads/epic/<n>-<slug>
+```
+
+Member branches fork the integration branch. Kanban has no base-branch option: a branch
+that it creates itself comes from the main checkout's `HEAD`. So `cards.py launch` creates
+the member branch from the integration branch first, in the card's own worktree, and only
+then creates the card on that branch (SKILL.md Stage B step 5):
+
+```bash
+python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --issue <m> --slug <slug> \
+  --base <remote>/epic/<n>-<slug> --brief-file <brief file> --tier <tier>
+```
+
+Rework, checkpoint and escalation are new runs of the **same card**, on the same branch in
+the same worktree, so nothing is re-pointed between attempts. A new card for an issue whose
+earlier card is gone (SKILL.md Phase 0 step 12) passes `--base <remote>/issue/<m>-<slug>`:
+`worktree.py` reuses a local branch of that name when one exists, and otherwise starts the
+branch from the published one. Pointing an existing member branch at the integration branch
+would discard its commits.
+
+Sequenced members (dependency chains) launch only after their predecessor sub-merges,
+so they fork the **updated** integration branch and never conflict with it.
+
+Teardown: member branches are deleted after their sub-merge by `cards.py finish`, once
+Hermes has removed the card's worktree (the worktree has the branch checked out until then,
+so the merge itself must not delete it — no `--delete-branch`); the integration branch is
+deleted at batch merge. Hermes removes a card's worktree when the card completes and the
+tree is clean and fully pushed, and `cards.py finish` reports a tree that Hermes kept. At
+batch merge the PM sweeps `git worktree list --porcelain` for trees under `.worktrees/`
+whose cards are done, removes them, then runs `git worktree prune`
+([worktrees.md](worktrees.md#teardown-is-still-the-pms-job)).
+
+**"An integration-branch worktree" below always means one of two things**: for the PM's
+own sequential work (local sub-merges, the empty CI commit) a plain
+`git worktree add .worktrees/<integration-branch> <remote>/<integration-branch>` driven
+with `git -C <path>`; for a delegated suite run, a detached worktree of the integration
+branch that a `delegate_task` child runs the suite in
+([worktrees.md](worktrees.md#suite-runs)). A fix worker is a card (SKILL.md Stage C2
+step 3).
+
+## The findings log — what one member learns, the batch keeps
+
+Members of a batch are chosen because they share an area, files, or a dependency chain,
+so they keep meeting the same surprises: a helper whose signature contradicts its
+docstring, a fixture that has to be seeded before the suite passes, an interface one
+member is establishing that another is about to consume. Each worker is isolated, so by
+default that knowledge dies in its worktree and the next member pays for it again — or
+worse, builds against the stale assumption and the two only disagree at the sub-merge
+gate.
+
+The fix is a per-batch log, kept as **comments on the batch's tracking issue** (the epic
+issue, or the `type:batch` issue). Comments, not the issue body: workers append
+concurrently, and the body is a PM-owned block that a worker must not clobber (see
+[collaboration.md](collaboration.md)).
+
+**Workers write.** When a worker learns something a sibling would want, it posts one
+comment on the tracking issue, first line exactly:
+
+```
+finding: <one line — the fact, not the story>
+```
+
+followed by a short paragraph with the evidence (`file:line`, the command, the error).
+What qualifies: a documented or spec'd behavior that turns out to be wrong; a shared
+interface it is creating or changing; a non-obvious setup/test prerequisite; a
+constraint discovered the hard way. What does not: progress updates, anything already
+in the plan, and anything specific to its own issue — those belong on its own issue.
+
+**Workers read.** Every worker reads the tracking issue's `finding:` comments as its
+first research action, before it plans its edits, and again on a rework or replacement
+spawn — a checkpoint replacement inherits none of the original's context, so the log is
+how the batch's knowledge outlives it.
+
+**The PM relays the urgent ones.** A worker reads the log when it starts, so the log only
+ever reaches workers that start *after* a finding lands. For anyone already running, the
+push is the only channel — and the PM decides on the **targeted tracking-issue read that follows every worker completion**
+(SKILL.md, Stage A) whether a live sibling needs it now.
+
+Push it if either is true:
+
+- It **invalidates an assumption a live sibling is working from** — a correctness problem.
+- It **would save a live sibling from rediscovering it** — a cost problem. Setup
+  prerequisites, environment traps, a tool invocation that has to be shaped a particular
+  way. These are the cheapest wins and the easiest to miss, because nothing is *wrong*
+  until the sibling wastes the same hour. Measured in a live run (a five-member epic batch):
+  one worker logged that a fresh worktree has no `node_modules` and no running Postgres;
+  the sibling that was already building rediscovered the identical wall minutes later,
+  because nobody pushed it.
+
+Push it through the forge and the card, never by memory: the finding is already a
+`finding:` comment on the tracking issue, so add a card comment to each affected live card
+(`hermes kanban --board <slug> comment <card> "<the finding, and what to do about it>"`, at
+most 2048 characters). A running worker re-reads the tracking issue's `finding:` comments
+and its card's comments before it opens its PR and again before Verify (its runbook). It
+does not see them at once: Hermes has no channel into a running card. When the finding
+makes the work in flight wrong, stop the run with
+`hermes kanban --board <slug> reclaim <card>`; the next run starts from the pushed branch
+and reads the comment ([worktrees.md](worktrees.md#messaging-a-worker) and the correction
+path in [collaboration.md](collaboration.md#corrections-reach-work-in-flight)). The PM
+decides who is affected; it does not broadcast every finding to every worker.
+
+**Carry forward what constrains someone else.** The log dies with the batch, so a finding
+that limits work **outside** it needs a home where that work will look:
+
+- It changes what the shipped product is → the repo (spec, README, a code comment), as part
+  of the change.
+- It constrains **another epic or a specific open issue** → comment it **on that issue**,
+  headed `Carried forward from <this batch> — <the constraint>`, naming what it rules out
+  and what the options are. Do not decide for that issue; record the constraint and leave
+  the decision to whoever works it.
+
+Recording it only where it was found buries it: nobody planning the other epic reads a
+sibling's closed sub-issue. This is worth stating because workers invent it on their own —
+a later epic in the dogfooded repo carries a `Carried forward from …` note that a worker
+wrote unprompted — and a practice that useful should not depend on being reinvented.
+
+Cost: one extra issue read per worker start, one comment per genuine discovery.
+
+## Keeping sub-issue PRs CI-free
+
+Two mechanisms, layered:
+
+1. **`[skip ci]` in the head commit message.** GitHub Actions natively skips `push` and
+   `pull_request` triggered workflows when the head commit message contains `[skip ci]`
+   (or `[ci skip]`); Gitea Actions does the same from Gitea 1.20. Both match the token
+   **anywhere in the message, body included** — measured on GitHub Actions and on Gitea
+   1.25.3, where a commit whose subject was clean and whose body held the token registered
+   no run. Workers append it to **every pushed head commit**.
+
+   That covers commits a worker writes. It does **not** cover the merge commit, which the
+   forge composes: on Gitea a squash merge's default message is the pull request title
+   alone, so the token does not survive the sub-merge and the integration branch runs CI
+   once per member. Write the merge message explicitly (step 3 of the sub-merge checklist
+   below) rather than trusting either forge's default.
+2. **Draft PRs.** Sub-PRs open as drafts — signals "not for dev" to humans and to any
+   bot keyed on ready state. (Draft alone does **not** stop either provider — `[skip ci]`
+   does the work.)
+
+Phase 0 sanity-checks that the project's CI honors `[skip ci]`. If it can't (other
+provider, or triggers that ignore it), propose **one** workflow edit to the user:
+
+```yaml
+on:
+  push:
+    branches-ignore: ['epic/**', 'batch/**', 'issue/**']
+  pull_request:
+    branches: [dev, main]        # PRs into integration branches don't match
+```
+
+If the user declines any workflow change, fall back to **no sub-PRs at all**: workers
+push their branch and the PM merges it into the integration branch locally
+(`git merge --no-ff issue/<m>-...` in an integration-branch worktree, push); the audit
+trail is then issue comments + the branch history. Everything else in the flow is
+unchanged.
+
+## Sub-merge gate checklist (PM, per member — Stage C1)
+
+1. Worker verdict `ready-to-merge`; `localChecks` green; all PR threads resolved; PR
+   targets the integration branch (never dev).
+2. Behind/conflicting with the integration branch (a sibling landed) → update the
+   branch; mechanical conflicts resolved directly or by a short-lived worker with both
+   issues' context; **semantic** conflicts → `status:needs-feedback` on both issues.
+3. `forge.pr.ready` then `forge.pr.merge.squash` **with the message written out** —
+   `--subject "<title> (#<pr>)" --body "[skip ci]"` (`--title`/`--message` on `tea`,
+   `title`/`message` on the MCP), **without deleting the member branch** (no
+   `--delete-branch` on `gh`, no `forge.branch.delete` on Gitea: the card's worktree still
+   has it checked out, and `cards.py finish` deletes it at step 4). One clean squashed
+   commit per member on the integration branch, and it stays CI-free because *you* put the
+   token there. Neither default is safe: GitHub folds the member's commits into the body
+   (the token arrives by luck, and a repository setting can withdraw it), Gitea folds
+   nothing and starts a run per sub-merge.
+3b. Read the integration branch head afterwards — **fetch first, always.** The merge
+   happened on the server, so without the fetch `<remote>/<integration-branch>` still
+   points at the *previous* head (typically the last member's `[skip ci]` squash), the
+   grep returns non-zero, and the check reports the intended state for a merge it never
+   saw:
+
+   ```bash
+   git fetch <remote> <integration-branch> -q
+   git log -1 --format='%s%n%b' <remote>/<integration-branch> \
+     | grep -ciE '\[(skip[ -]?ci|ci skip|no ci|skip actions|actions skip)\]' || true
+   ```
+
+   `0` means a run just started. **If the batch PR is already open**, the sub-merge
+   replaced the head the batch gate was watching: push a fresh subject-only trigger commit
+   and re-anchor the watch **when this is the last member**, and otherwise leave the branch
+   CI-free and let the gate (step 2 of the batch checklist) re-trigger once on the final
+   head — a trigger per late member burns one full run each, which is the cost the batch
+   model exists to avoid (SKILL.md Stage C1 step 4b).
+4. Member → `cards.py finish --issue <m> --card <id> --status status:batched`. It completes
+   the card, deletes the member branch once Hermes has removed the card's worktree, and
+   then sets `status:batched` with `forge.py status-set`, which **removes `status:in-review`
+   in the same operation** (at most one `status:` label per issue — a bare
+   `forge.issue.label.add` leaves it in two states and breaks status queries) and reads the
+   labels back. Tick the tracking checklist; launch any sequenced successor. Anything sent
+   back to the worker instead goes to the same card with `cards.py rework` — see
+   [issue-worker.md](issue-worker.md#rework-the-same-card-runs-again).
+
+## Batch gate checklist (PM, per batch — Stage C2)
+
+Batch complete = every member `status:batched` or terminally parked.
+
+- **Ship-partial decision** (PM): parked members that stand alone → ship the rest now,
+  move parked members to a future batch, comment the decision on the tracking issue.
+  Entangled → hold the batch and surface per the feedback policy.
+
+1. Open **one PR integration branch → dev**. Title `Epic #<n>: <title>` /
+   `Batch #<n>: <summary>`. Body: member table + one `Closes #<m>` line per member.
+2. Trigger CI: the last commit likely carries `[skip ci]`, so push an empty commit
+   without it — `git commit --allow-empty -m "ci: run full suite for batch #<n>"` (in an
+   integration-branch worktree) and push. **One `-m`, subject only, no body:** both
+   providers match the token anywhere in the message, body included, so a body that
+   *explains* the token suppresses the run just as well as one that uses it. Verify
+   before pushing — `git log -1 --format='%s%n%b' | grep -ciE 'skip|no ci' || true` must
+   print `0` (the alternation covers `[no ci]`, which a bare `skip` match misses; the
+   `|| true` absorbs `grep -c`'s exit 1 on a zero count, which is the *passing* case) —
+   then poll `ci-watch` to a terminal verdict, anchored to the SHA you just pushed.
+   `no-run-registered` means the trigger did not take; it is never a pass. Grep the
+   commit to tell the two causes apart (`… | grep -niE '\[(skip[ -]?ci|ci skip|no ci|skip actions|actions skip)\]' || true`, the `|| true` keeping the no-token
+   branch reachable under `set -e`; fetch the SHA first, or `git log` exits 128 and the
+   empty pipe reads as a clean message): a token in the message → push one clean
+   subject-only trigger and re-watch; a clean message → re-poll the run list for that SHA
+   once after another 60–120 seconds (a slow self-hosted runner registering after the
+   60-second window is the usual cause), then read the PR — on GitHub a `CONFLICTING` PR,
+   a base changed after opening, or a conflict cleared from the base side registers no
+   run (resolve the conflict, or close and reopen; [forge.md](../../../references/forge.md))
+   — and only then call it a runner or workflow problem, which a re-push does not fix. **Repeat this step after every later push to the integration branch** —
+   a late member's sub-merge writes a new head carrying the token (sub-merge step 3) and
+   quietly suppresses the run again.
+3. Optional **batch review**: one subagent reviews the whole integration→dev diff for
+   cross-member integration problems (interface drift between members, duplicate
+   migrations, conflicting config). Cheap — no CI involved.
+4. CI failure → fix worker, a card launched on the tracking issue with
+   `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3); interim commits may
+   `[skip ci]`; final push re-runs CI. CI red for pre-existing/base reasons → `blocked`.
+5. Conflict vs dev (another batch landed first) → resolve once here; semantic → park.
+6. Merge `--merge` (preserves per-member squashed commits; `--squash` only if the
+   project's history style demands one commit), always with an explicit subject and an
+   **empty** body, then `git fetch <remote> dev -q` and check `<remote>/dev`'s head for the
+   token whatever the style (the fetch is not optional — the merge was server-side, so an
+   unfetched tracking ref answers for the commit *before* it). A repository can compose
+   merge-commit messages from the PR description too. A suppressed head means no post-merge
+   run and no deploy: remedy with one clean subject-only empty commit on dev, **checked out
+   by name and pushed** (not a rewrite of the merge commit), or start the deploy at the
+   provider if dev is protected ([deploy.md](deploy.md)) — and re-anchor Stage D's
+   correlation to the pushed commit, which is now the head the deploy builds. Delete the
+   branch.
+7. Close members: automatic via `Closes #` **only when dev is the default branch**;
+   otherwise close each manually with a comment linking the batch PR. Close the `type:batch`
+   tracking issue; an epic closes when its last child closes.
+8. Digest (terminal + status issue + push notification), then Stage D.
+
+## Cost/latency notes
+
+- CI runs per batch: **1** (plus re-runs on genuine failures) vs N per-issue runs + up
+  to N·(N−1)/2 rebase-triggered re-runs in the old model.
+- Conflict work: members conflict against a **frozen-ish** integration branch at
+  sub-merge (small, local, immediate) instead of racing a moving dev.
+- Latency tradeoff: a member's code reaches dev only when its batch lands. Anything
+  urgent goes standalone — that's the hotfix/priority:high exception, not a batch.
+- WIP: a finished batch waiting on human review is inventory, not throughput. When
+  `reviewWipLimit` batches (default 2) sit `status:awaiting-review`, Stage B stops
+  forming new batches and tells the operator reviews are the constraint
+  ([session-config.md](session-config.md)) — more parallel batches in front of a
+  saturated reviewer only age against a moving dev.

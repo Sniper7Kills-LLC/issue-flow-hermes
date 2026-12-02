@@ -1,0 +1,150 @@
+{
+ "rule-global-eae2bff2": {
+  "class": "reworded",
+  "alias": "The other roles have their own **self-contained** runbooks and never load this one: the `issue-flow-worker` skill (the worker, on the `if-worker` profile) and the deploy verifier (Stage D's browser check, not yet available in the Hermes port)."
+ },
+ "rule-global-e69a6c9e": {
+  "class": "reworded",
+  "alias": "The PM creates their cards with `cards.py` and passes only a short per-task brief as the card body; everything else they need lives in their own skill."
+ },
+ "rule-global-79e13e6b": {
+  "class": "replaced",
+  "alias": "**Model tiers.** This file names tiers, never models: `light`, `standard` and `strong`.",
+  "mechanism": "Design section 12: the PM picks a tier per issue at plan time (`cards.py launch --tier`, tier-to-model map in `.issue-flow.hermes.json`); `cards.py escalate` is the only command that changes a card's model; `cards.py check` refuses `light`."
+ },
+ "rule-global-42f22241": {
+  "class": "reworded",
+  "alias": "**Context discipline.** The PM holds pointers + decisions, not payloads. Every token-heavy read (diffs, CI logs, deploy logs, file maps) is delegated to a subagent (a `delegate_task` child) that returns a short summary. This — not any counter — sets how many issues a session can clear. See [references/parallelism.md](references/parallelism.md). **Batch your tool calls.** Every request re-reads your whole context, and yours is the largest in the run, so a wasted round trip costs more here than anywhere else. Issue independent calls together in one message (all of a triage pass's `forge.issue.view`s at once); chain ordered shell commands with `&&` in a single `terminal` call. Never spend a turn on `cd`, `pwd`, or `ls` alone. The `rtk` output filter of the upstream plugin is a Claude Code hook. It is not part of the Hermes port."
+ },
+ "rule-0-21719b10": {
+  "class": "reworded",
+  "alias": "When it is absent — script disabled (`ISSUE_FLOW_PREFLIGHT=off`), no `.issue-flow.json` yet, CLI not authenticated — run every step below yourself; the script is an accelerator, never a dependency."
+ },
+ "rule-0-d8cbdebe": {
+  "class": "reworded",
+  "alias": "**Documentation access — offer the MCP servers that provide it.** Workers must read real API docs rather than assume ([references/external-apis.md](../../references/external-apis.md)), and a connected documentation MCP server is far better at that than `web_extract`."
+ },
+ "rule-0-c2fec869": {
+  "class": "replaced",
+  "alias": "**Find a server only from a concrete source.**",
+  "mechanism": "No plugin marketplace step in Hermes: a server is added per profile with `hermes -p <profile> mcp add`, offered only from a concrete source."
+ },
+ "rule-0-742a120a": {
+  "class": "reworded",
+  "alias": "You may offer that command **only when you have a concrete source**: one the user just gave you, or one named in this repo (its README, `AGENTS.md`, `CLAUDE.md`, or spec)."
+ },
+ "rule-0-ed617a7a": {
+  "class": "replaced",
+  "alias": "**Worker worktrees are created by `cards.py launch`, not by you and not by the worker.**",
+  "mechanism": "`cards.py launch` / `worktree.py create` make `.worktrees/worker_<n>`; Hermes has no session-scoped worktree pin, so the EnterWorktree hazard does not exist."
+ },
+ "rule-0-8828f8f0": {
+  "class": "reworded",
+  "alias": "Plain `git worktree add` stays available to you for integration-branch work (sub-merges, suite runs) — drive it with `git -C <path>`, and put the tree under `.worktrees/` too."
+ },
+ "rule-0-6c45ee6d": {
+  "class": "replaced",
+  "alias": "Hermes has no per-repository allow-list: the approval settings of the `if-worker` profile decide what a worker may run (how a headless worker handles a destructive command is not yet verified).",
+  "mechanism": "Approval settings of the `if-worker` profile (design 4.2; exact setting not verified, design section 9 item 2)."
+ },
+ "rule-0-f9bdc95c": {
+  "class": "replaced",
+  "alias": "A `worker launched: <card id>` comment from an earlier session names a card that may still be live: read its state first, and never launch a second card for an issue whose card is open.",
+  "mechanism": "Kanban cards outlive the PM session; recovery reads `hermes kanban list/show`."
+ },
+ "rule-A-fae2d42e": {
+  "class": "reworded",
+  "alias": "**Ask interactively (batched `clarify` calls, at most five questions per call, one question per item, each with an explicit \"Defer (not now)\" option) only when:** (a) the pipeline is **starving** — fewer workable issues remain than open questions would unlock; or (b) the user has just interacted (they're at the keyboard anyway); or (c) an answer gates an already-built batch (members done, batch PR held on a semantic question)."
+ },
+ "rule-B-ea2e57b2": {
+  "class": "reworded",
+  "alias": "**Locate (read-only, parallel):** fan out `delegate_task` children (one call, one task per area; [parallelism.md](references/parallelism.md)) to map the files/call-sites the issue touches; take back a short summary."
+ },
+ "rule-B-bd84ad74": {
+  "class": "reworded",
+  "alias": "Spawn **one** read-only `delegate_task` child (the `light` tier is enough where your delegation settings offer a choice) and give it just the plan comments — not the code, not the diffs."
+ },
+ "rule-B-a9f24f96": {
+  "class": "removed",
+  "alias": null,
+  "mechanism": "No `Agent` tool and no `name` parameter; the card id printed by `cards.py launch` is the address."
+ },
+ "rule-B-20ee130f": {
+  "class": "removed",
+  "alias": null,
+  "mechanism": "No fork spawn in Hermes; a card runs only the pinned `issue-flow-worker` skill and its brief (design section 6, Stage B step 5)."
+ },
+ "rule-B-086fcef8": {
+  "class": "removed",
+  "alias": null,
+  "mechanism": "Same as rule-B-20ee130f."
+ },
+ "rule-B-5a28edb4": {
+  "class": "reworded",
+  "alias": "**As each member actually launches, `cards.py launch` completes its held claim**: it runs `forge.issue.status.set <n> status:in-progress` (removes `status:ready`) and comments `worker launched: <card id>` on the issue — the card outlives this session, and a later session reads that id to find it (Phase 0 step 12)."
+ },
+ "rule-B-aca08345": {
+  "class": "replaced",
+  "alias": "(If the card does not start because the `issue-flow-worker` skill is missing on the `if-worker` profile, stop and tell the operator. Do not run the worker's job any other way.)",
+  "mechanism": "The card pins `--skill issue-flow-worker`; there is no agent-type fallback."
+ },
+ "rule-B-e1610f6f": {
+  "class": "replaced",
+  "alias": "The worker's runbook resolves its own `references/` and `scripts/` paths through `${HERMES_SKILL_DIR}`, the directory of the `issue-flow-worker` skill on its profile.",
+  "mechanism": "`${HERMES_SKILL_DIR}` in the worker skill; the brief carries no `pluginRoot`."
+ },
+ "rule-C1-6960e021": {
+  "class": "replaced",
+  "alias": "The same card runs again in the same worktree and reads the answer.",
+  "mechanism": "Card comment + `hermes kanban unblock` on the same blocked card; no tree removal on park."
+ },
+ "rule-C1-d9137353": {
+  "class": "replaced",
+  "alias": "**Keep the worktree**: it belongs to the card, and the next run continues in it.",
+  "mechanism": "`cards.py checkpoint` re-queues the same card in the same worktree."
+ },
+ "rule-C1-5afba464": {
+  "class": "reworded",
+  "alias": "When the PR adds or changes tests, `localChecks` must also carry the **pre-patch check** — the new tests were run against the pre-patch code and failed (the `issue-flow-worker` runbook, Verify): a test that already passed before the change is evidence of nothing, and its green is permanent."
+ },
+ "rule-C1-1580c7bf": {
+  "class": "replaced",
+  "alias": "**Then the bookkeeping.** Tick its checkbox on the epic/batch tracking issue (edit only your own marker block — see [collaboration.md](references/collaboration.md)).",
+  "mechanism": "`cards.py finish` (C1 step 5) completes the card, Hermes removes the clean tree, finish deletes the member branch; a kept tree is removed with `worktree.py remove --merged`."
+ },
+ "rule-C1-3011bbe7": {
+  "class": "removed",
+  "alias": null,
+  "mechanism": "No harness branch: Kanban uses the `issue/<n>-<slug>` branch that `cards.py launch` names."
+ },
+ "rule-C1-09235781": {
+  "class": "reworded",
+  "alias": "Launch a new card only when the issue has no open card (Phase 0 step 12), and then pass `--base <remote>/issue/<n>-<slug>`, never the integration branch: pointing a new branch at the integration branch would drop the PR's commits."
+ },
+ "rule-C2-aa9a4e2c": {
+  "class": "replaced",
+  "alias": "On failure either way: launch a fix worker on the tracking issue — `cards.py launch --issue <tracking issue> --slug ci-fix --base <remote>/<integration-branch>`, with a brief whose plan names the failing checks — and read its events per *Reading a worker notification* above.",
+  "mechanism": "A fix worker is a card launched with `cards.py launch` on the tracking issue (gap: cards.py has no integration-branch mode)."
+ },
+ "rule-D-a8806412": {
+  "class": "reworded",
+  "alias": "**`watch-error`** → the status command itself failed (usually a refused command or an auth failure — it must run without an approval prompt)."
+ },
+ "rule-E-20e70da0": {
+  "class": "reworded",
+  "alias": "**Push notification** for milestones only (batch merged, deploy verified/failed, input needed, loop stopped): send a one-liner with `hermes send \"<text>\"` from a `terminal` call."
+ },
+ "rule-global-c92f38b5": {
+  "class": "reworded",
+  "alias": "**You do not write the worker's runbook, and you do not pass it one.** The worker's procedure, boundaries and return schema live in its own self-contained agent definition (the `issue-flow-worker` skill)."
+ },
+ "rule-global-2c0b3c04": {
+  "class": "reworded",
+  "alias": "**Workers cannot prompt and start from tracked files only.** They run headless: the approval settings of the `if-worker` profile must allow every command they need, and the repo's `.worktreeinclude` must list the gitignored files a build needs — `worktree.py` copies those in when `cards.py launch` creates each worktree. A permission refusal or a missing env file is a `blocked` verdict to fix at the source, never something to work around."
+ },
+ "rule-global-2a26da9e": {
+  "class": "replaced",
+  "alias": "**Tiers are named, not models.** This file names `light`, `standard` and `strong`; `.issue-flow.hermes.json` maps them to models. Choose each worker's tier at plan time and state it with a one-line reason in the plan comment. The criteria checker never runs below `standard`. A failed `light` worker goes to `standard` first, and that is not the escalation. The single escalation is the move to `strong` through `cards.py escalate`: one escalation per issue, counted from `escalated:` and `escalated to Opus:` comments, with the findings in an `escalation:` card comment. A `checkpoint` of that run keeps its model. `needs-feedback` is never escalated. A worker and its whole child subtree are confined to that issue's worktree (reads may go wider for research; writes never leave the worktree).",
+  "mechanism": "Design section 12 tiers; `cards.py escalate` (counts both escalation prefixes, exit 3) is the only model change."
+ }
+}
