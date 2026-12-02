@@ -10,6 +10,7 @@ is absent from the repository also gets a placeholder. No test reads skills/issu
 profiles/if-verifier from the real repository.
 """
 
+import json
 import os
 import re
 import shutil
@@ -51,6 +52,9 @@ def build_repo(dest):
     shutil.copytree(ROOT / "skills", dest / "skills", ignore=shutil.ignore_patterns(
         "__pycache__", "*.pyc", "issue-flow-verifier"))
     shutil.copytree(ROOT / "profiles", dest / "profiles", ignore=shutil.ignore_patterns("if-verifier"))
+    shutil.copytree(ROOT / "plugins", dest / "plugins", ignore=ignore)           # --dashboard-plugin
+    (dest / "scripts").mkdir()
+    shutil.copy2(ROOT / "scripts" / "projects.py", dest / "scripts" / "projects.py")
     (dest / "skills" / "issue-flow-verifier").mkdir()
     (dest / "skills" / "issue-flow-verifier" / "SKILL.md").write_text(PLACEHOLDER_SKILL)
     (dest / "profiles" / "if-verifier").mkdir()
@@ -122,6 +126,166 @@ class InstallBase(unittest.TestCase):
 
     def installed(self, role, skill=None):
         return self.profile(role) / "skills" / (skill or ROLES[role])
+
+
+class DashboardPlugin(InstallBase):
+    """install.sh --dashboard-plugin: plugins/issue-flow-projects/ and scripts/projects.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.plugin = self.home / "plugins" / "issue-flow-projects"
+        self.script = self.home / "issue-flow" / "projects.py"
+        self.registry = self.home / "issue-flow" / "projects.json"
+        self.src = self.repo / "plugins" / "issue-flow-projects"
+
+    def tree(self, root):
+        return {str(p.relative_to(root)): p.read_bytes() for p in sorted(Path(root).rglob("*")) if p.is_file()}
+
+    def test_fresh_install_copies_the_plugin_and_the_script_without_any_profile(self):
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.tree(self.plugin), self.tree(self.src))
+        self.assertTrue((self.plugin / "dashboard" / "manifest.json").is_file())
+        self.assertTrue((self.plugin / "dashboard" / "plugin_api.py").is_file())
+        self.assertTrue((self.plugin / "plugin.yaml").is_file())
+        self.assertEqual(self.script.read_bytes(), (self.repo / "scripts" / "projects.py").read_bytes())
+        self.assertTrue(os.access(self.script, os.X_OK))
+        self.assertIn("installed dashboard plugin issue-flow-projects", r.stdout)
+        self.assertIn("SUMMARY dashboard-plugin: plugin=installed script=installed registry=left-alone", r.stdout)
+        self.assertFalse((self.home / "profiles").exists(), "no profile is created or needed")
+        self.assertFalse((self.home / "config.yaml").exists(), "config is not edited")
+        self.assertEqual(self.all_calls(), [], "no hermes call is made")
+
+    def test_one_action_line_names_the_exact_enable_command(self):
+        r = self.run_install("--dashboard-plugin")
+        actions = [l for l in r.stdout.splitlines() if l.startswith("ACTION NEEDED")]
+        self.assertEqual(len(actions), 1, r.stdout)
+        self.assertTrue(actions[0].endswith(f"HERMES_HOME={self.home} {FAKE} plugins enable issue-flow-projects"),
+                        actions[0])
+        self.assertIn("restart the dashboard", r.stdout)
+
+    def test_second_run_changes_nothing(self):
+        self.run_install("--dashboard-plugin")
+        before = snapshot(self.home)
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertIn("dashboard plugin issue-flow-projects unchanged", r.stdout)
+        self.assertIn("projects.py unchanged", r.stdout)
+        self.assertIn("plugin=unchanged script=unchanged", r.stdout)
+
+    def test_plugin_is_replaced_whole_and_stray_files_go(self):
+        self.run_install("--dashboard-plugin")
+        (self.plugin / "dashboard" / "dist" / "index.js").write_text("// edited\n")
+        (self.plugin / "stray.txt").write_text("x")
+        (self.plugin / "dashboard" / "extra").mkdir()
+        (self.plugin / "dashboard" / "extra" / "f").write_text("x")
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("plugin=replaced script=unchanged", r.stdout)
+        self.assertEqual(self.tree(self.plugin), self.tree(self.src))
+
+    def test_script_is_replaced_when_it_differs_or_lost_its_exec_bit(self):
+        self.run_install("--dashboard-plugin")
+        self.script.write_text("old\n")
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("plugin=unchanged script=replaced", r.stdout)
+        self.assertEqual(self.script.read_bytes(), (self.repo / "scripts" / "projects.py").read_bytes())
+        self.script.chmod(0o644)
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("script=replaced", r.stdout)
+        self.assertTrue(os.access(self.script, os.X_OK))
+
+    def test_bytecode_caches_are_not_copied(self):
+        (self.src / "dashboard" / "__pycache__").mkdir()
+        (self.src / "dashboard" / "__pycache__" / "plugin_api.cpython-314.pyc").write_bytes(b"x")
+        self.run_install("--dashboard-plugin")
+        self.assertFalse(list(self.plugin.rglob("__pycache__")))
+        self.assertIn("plugin=unchanged", self.run_install("--dashboard-plugin").stdout)
+
+    def test_dry_run_changes_nothing_and_says_so(self):
+        r = self.run_install("--dashboard-plugin", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(list(self.home.rglob("*")), [])
+        self.assertIn("[dry-run] installed dashboard plugin", r.stdout)
+        self.assertIn("[dry-run] installed projects.py", r.stdout)
+
+    def test_dry_run_with_a_different_install_leaves_it(self):
+        self.run_install("--dashboard-plugin")
+        (self.plugin / "dashboard" / "dist" / "index.js").write_text("// edited\n")
+        self.script.write_text("old\n")
+        before = snapshot(self.home)
+        r = self.run_install("--dashboard-plugin", "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertIn("[dry-run] replaced dashboard plugin", r.stdout)
+        self.assertIn("[dry-run] replaced projects.py", r.stdout)
+
+    def test_uninstall_removes_both_and_never_touches_the_registry(self):
+        self.run_install("--dashboard-plugin")
+        self.registry.write_text('{"version": 1, "projects": []}')
+        os.utime(self.registry, (1, 1))
+        other = self.home / "plugins" / "someone-else"
+        other.mkdir()
+        (other / "plugin.yaml").write_text("name: someone-else\n")
+        r = self.run_install("--dashboard-plugin", "--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.plugin.exists())
+        self.assertFalse(self.script.exists())
+        self.assertEqual(self.registry.read_text(), '{"version": 1, "projects": []}')
+        self.assertEqual(self.registry.stat().st_mtime_ns, 1_000_000_000)
+        self.assertTrue((other / "plugin.yaml").is_file())
+        self.assertIn("plugin=removed script=removed registry=left-alone", r.stdout)
+        actions = [l for l in r.stdout.splitlines() if l.startswith("ACTION NEEDED")]
+        self.assertEqual(len(actions), 1)
+        self.assertTrue(actions[0].endswith("plugins disable issue-flow-projects"))
+        self.assertEqual(self.all_calls(), [])
+
+    def test_uninstall_is_idempotent_and_fine_when_nothing_is_installed(self):
+        r = self.run_install("--dashboard-plugin", "--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("plugin=absent script=absent", r.stdout)
+        self.run_install("--dashboard-plugin")
+        self.run_install("--dashboard-plugin", "--uninstall")
+        r = self.run_install("--dashboard-plugin", "--uninstall")
+        self.assertIn("plugin=absent script=absent", r.stdout)
+
+    def test_dry_run_uninstall_changes_nothing(self):
+        self.run_install("--dashboard-plugin")
+        before = snapshot(self.home)
+        r = self.run_install("--dashboard-plugin", "--uninstall", "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertIn("[dry-run] remove dashboard plugin", r.stdout)
+
+    def test_the_profile_install_does_not_install_the_plugin_and_its_uninstall_leaves_it(self):
+        self.make_profiles()
+        self.run_install()
+        self.assertFalse((self.home / "plugins").exists())
+        self.assertFalse((self.home / "issue-flow").exists())
+        self.run_install("--dashboard-plugin")
+        r = self.run_install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.plugin.is_dir())
+        self.assertTrue(self.script.is_file())
+
+    def test_a_missing_source_stops_with_a_clear_message_and_installs_nothing(self):
+        (self.src / "dashboard" / "plugin_api.py").unlink()
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("missing", r.stderr)
+        self.assertFalse(self.plugin.exists())
+        shutil.rmtree(self.repo / "plugins")
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(r.returncode, 1)
+
+    def test_help_mentions_the_option(self):
+        r = self.run_install("--help")
+        self.assertIn("--dashboard-plugin", r.stdout)
+
+    def test_real_repository_plugin_passes_its_own_layout_checks(self):
+        self.run_install("--dashboard-plugin")
+        manifest = json.loads((self.plugin / "dashboard" / "manifest.json").read_text())
+        self.assertEqual(manifest["name"], "issue-flow-projects")
+        for key in ("entry", "css", "api"):
+            self.assertTrue((self.plugin / "dashboard" / manifest[key]).is_file(), key)
 
 
 class FreshInstall(InstallBase):

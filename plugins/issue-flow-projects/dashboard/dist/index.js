@@ -1,0 +1,302 @@
+// issue-flow-projects: dashboard tab for the issue-flow projects registry.
+// A hand-written IIFE on window.__HERMES_PLUGIN_SDK__; no build step, no dependency, no external
+// resource. The backend is plugin_api.py, mounted at /api/plugins/issue-flow-projects/.
+(function () {
+  "use strict";
+
+  var SDK = window.__HERMES_PLUGIN_SDK__;
+  var React = SDK.React;
+  var useState = SDK.hooks.useState;
+  var useEffect = SDK.hooks.useEffect;
+  var useCallback = SDK.hooks.useCallback;
+  var C = SDK.components;
+  var h = React.createElement;
+  var API = "/api/plugins/issue-flow-projects";
+  var NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
+  var CHANNEL = /^[0-9]{17,20}$/;
+
+  function request(path, method, body) {
+    var init = { method: method || "GET" };
+    if (body !== undefined) {
+      init.headers = { "Content-Type": "application/json" };
+      init.body = JSON.stringify(body);
+    }
+    return SDK.fetchJSON(API + path, init);
+  }
+
+  // fetchJSON throws Error("<status>: <body>"); the backend body is {"detail": "<one line>"}.
+  function messageOf(error) {
+    var text = String((error && error.message) || error);
+    var cut = text.replace(/^\d+:\s*/, "");
+    try {
+      var parsed = JSON.parse(cut);
+      if (parsed && typeof parsed.detail === "string") return parsed.detail;
+    } catch (ignored) { /* not JSON */ }
+    return cut;
+  }
+
+  function text(value) {
+    return value === null || value === undefined || value === "" ? "-" : String(value);
+  }
+
+  function Field(props) {
+    return h("div", { className: "ifp-field" },
+      h(C.Label, { htmlFor: props.id }, props.label),
+      h(C.Input, {
+        id: props.id, value: props.value, placeholder: props.placeholder || "",
+        onChange: function (event) { props.onChange(event.target.value); },
+      }),
+      props.hint ? h("span", { className: "text-xs text-muted-foreground" }, props.hint) : null);
+  }
+
+  function AddForm(props) {
+    var s = useState({ client: "", slug: "", mode: "path", path: "", clone: "", dest: "", channel: "" });
+    var form = s[0], setForm = s[1];
+    var b = useState(false), busy = b[0], setBusy = b[1];
+    var e = useState(""), error = e[0], setError = e[1];
+
+    function set(key) {
+      return function (value) {
+        setForm(function (old) { var next = Object.assign({}, old); next[key] = value; return next; });
+      };
+    }
+
+    function submit() {
+      var problem = !NAME.test(form.client) ? "Client: lowercase letters, digits and -, at most 41 characters."
+        : !NAME.test(form.slug) ? "Slug: lowercase letters, digits and -, at most 41 characters."
+        : form.mode === "path" && !form.path.trim() ? "Give the path of an existing clone."
+        : form.mode === "clone" && !form.clone.trim() ? "Give the clone URL."
+        : form.channel.trim() && !CHANNEL.test(form.channel.trim()) ? "Discord channel id: 17 to 20 digits."
+        : "";
+      if (problem) { setError(problem); return; }
+      var body = { client: form.client, slug: form.slug };
+      if (form.mode === "path") body.path = form.path.trim();
+      else { body.clone = form.clone.trim(); if (form.dest.trim()) body.dest = form.dest.trim(); }
+      if (form.channel.trim()) body.discordChannel = form.channel.trim();
+      setBusy(true);
+      setError("");
+      request("/projects", "POST", body).then(function () {
+        setBusy(false);
+        props.onAdded();
+      }).catch(function (err) {
+        setBusy(false);
+        setError(messageOf(err));
+      });
+    }
+
+    return h(C.Card, null,
+      h(C.CardHeader, null, h(C.CardTitle, null, "Add project")),
+      h(C.CardContent, null,
+        h("div", { className: "ifp-root" },
+          h("div", { className: "ifp-form" },
+            h(Field, { id: "ifp-client", label: "Client", value: form.client, onChange: set("client"),
+                       placeholder: "acme", hint: "The client's category in Discord." }),
+            h(Field, { id: "ifp-slug", label: "Project slug", value: form.slug, onChange: set("slug"),
+                       placeholder: "widgets", hint: "Board name: if-<slug>." }),
+            h(Field, { id: "ifp-channel", label: "Discord channel id (optional)", value: form.channel,
+                       onChange: set("channel"), placeholder: "123456789012345678" })),
+          h("div", { className: "ifp-row" },
+            h(C.Button, { type: "button", disabled: form.mode === "path",
+                          onClick: function () { set("mode")("path"); } }, "Existing clone"),
+            h(C.Button, { type: "button", disabled: form.mode === "clone",
+                          onClick: function () { set("mode")("clone"); } }, "Clone a URL")),
+          form.mode === "path"
+            ? h(Field, { id: "ifp-path", label: "Path of the clone", value: form.path, onChange: set("path"),
+                         placeholder: "/home/me/src/acme/widgets",
+                         hint: "A git repository with a remote named origin." })
+            : h("div", { className: "ifp-form" },
+                h(Field, { id: "ifp-clone", label: "Clone URL", value: form.clone, onChange: set("clone"),
+                           placeholder: "git@github.com:acme/widgets.git" }),
+                h(Field, { id: "ifp-dest", label: "Destination (optional)", value: form.dest,
+                           onChange: set("dest"), hint: "Default: ~/src/<client>/<slug>." })),
+          error ? h("div", { className: "ifp-error", role: "alert" }, error) : null,
+          busy ? h("div", { className: "text-sm text-muted-foreground" },
+                   "Working. Cloning and creating the board can take a minute.") : null,
+          h("div", { className: "ifp-row" },
+            h(C.Button, { type: "button", disabled: busy, onClick: submit }, "Add project"),
+            h(C.Button, { type: "button", disabled: busy, onClick: props.onCancel }, "Cancel")))));
+  }
+
+  function CardCounts(props) {
+    var cards = props.cards;
+    if (cards === null || cards === undefined) {
+      return h("span", { className: "text-muted-foreground" }, "unavailable");
+    }
+    var names = Object.keys(cards).sort();
+    if (!names.length) return h("span", { className: "text-muted-foreground" }, "no cards");
+    return h("div", { className: "ifp-badges" }, names.map(function (name) {
+      return h(C.Badge, { key: name }, name + " " + cards[name]);
+    }));
+  }
+
+  function UsagePanel(props) {
+    var report = props.report;
+    var total = report.total || {};
+    var roles = Object.keys(report.byRole || {}).sort();
+    function money(value) { return "$" + Number(value || 0).toFixed(2); }
+    return h("div", { className: "ifp-panel" },
+      h("div", { className: "ifp-row" },
+        h("strong", null, "Usage of " + props.slug + " (board " + text(report.board) + ")"),
+        h(C.Button, { type: "button", onClick: props.onClose }, "Close")),
+      h("p", { className: "text-sm" },
+        total.runs + " runs, " + total.requests + " requests, " + total.inputTokens + " input and " +
+        total.outputTokens + " output tokens, estimated cost " + money(total.costUsd) +
+        (total.missing ? " (" + total.missing + " runs without data)" : "") + "."),
+      roles.length ? h("table", { className: "ifp-table" },
+        h("thead", null, h("tr", null,
+          ["Role", "Runs", "Requests", "Input", "Output", "Cost"].map(function (name) {
+            return h("th", { key: name }, name);
+          }))),
+        h("tbody", null, roles.map(function (role) {
+          var row = report.byRole[role];
+          return h("tr", { key: role },
+            h("td", null, role), h("td", null, row.runs), h("td", null, row.requests),
+            h("td", null, row.inputTokens), h("td", null, row.outputTokens), h("td", null, money(row.costUsd)));
+        }))) : h("p", { className: "text-sm text-muted-foreground" }, "No runs recorded yet."));
+  }
+
+  function ProjectRow(props) {
+    var p = props.project;
+    var m = useState(""), mode = m[0], setMode = m[1];            // "", "channel", "remove"
+    var c = useState(""), channel = c[0], setChannel = c[1];
+    var a = useState(false), archive = a[0], setArchive = a[1];
+    var bz = useState(false), busy = bz[0], setBusy = bz[1];
+    var er = useState(""), error = er[0], setError = er[1];
+    var u = useState(null), usage = u[0], setUsage = u[1];
+    var forge = p.forge || {};
+
+    function done() { setBusy(false); setMode(""); setError(""); props.onChanged(); }
+    function failed(err) { setBusy(false); setError(messageOf(err)); }
+
+    function saveChannel() {
+      var value = channel.trim();
+      if (value && !CHANNEL.test(value)) { setError("Discord channel id: 17 to 20 digits, or empty to unbind."); return; }
+      setBusy(true);
+      setError("");
+      request("/projects/" + encodeURIComponent(p.slug), "PATCH", { discordChannel: value || null })
+        .then(done).catch(failed);
+    }
+
+    function remove() {
+      setBusy(true);
+      setError("");
+      request("/projects/" + encodeURIComponent(p.slug) + (archive ? "?archive_board=true" : ""), "DELETE")
+        .then(done).catch(failed);
+    }
+
+    function showUsage() {
+      setBusy(true);
+      setError("");
+      request("/projects/" + encodeURIComponent(p.slug) + "/usage")
+        .then(function (report) { setBusy(false); setUsage(report); })
+        .catch(failed);
+    }
+
+    var actions;
+    if (mode === "channel") {
+      actions = h("div", { className: "ifp-row" },
+        h(C.Input, { value: channel, placeholder: "channel id, empty to unbind",
+                     onChange: function (event) { setChannel(event.target.value); } }),
+        h(C.Button, { type: "button", disabled: busy, onClick: saveChannel }, "Save"),
+        h(C.Button, { type: "button", disabled: busy, onClick: function () { setMode(""); setError(""); } }, "Cancel"));
+    } else if (mode === "remove") {
+      actions = h("div", { className: "ifp-root" },
+        h("span", { className: "text-sm" },
+          "Remove " + p.slug + " from the registry and unbind its channel? The clone and the board stay."),
+        h("div", { className: "ifp-row" },
+          h(C.Button, { type: "button", disabled: busy, onClick: function () { setArchive(!archive); } },
+            archive ? "Board will be archived" : "Also archive the board"),
+          h(C.Button, { type: "button", className: "ifp-danger", disabled: busy, onClick: remove }, "Confirm remove"),
+          h(C.Button, { type: "button", disabled: busy, onClick: function () { setMode(""); setError(""); } }, "Cancel")));
+    } else {
+      actions = h("div", { className: "ifp-row" },
+        h(C.Button, { type: "button", disabled: busy,
+                      onClick: function () { setChannel(p.discordChannel || ""); setMode("channel"); } }, "Edit channel"),
+        h(C.Button, { type: "button", disabled: busy, onClick: showUsage }, "Usage"),
+        h(C.Button, { type: "button", disabled: busy, onClick: function () { setArchive(false); setMode("remove"); } }, "Remove"));
+    }
+
+    return h(React.Fragment, null,
+      h("tr", null,
+        h("td", null, h("strong", null, p.slug)),
+        h("td", null,
+          h("div", null, forge.owner ? forge.type + " " + forge.owner + "/" + forge.repo : "-"),
+          h("div", { className: "ifp-mono text-muted-foreground" }, p.path)),
+        h("td", { className: "ifp-mono" }, text(p.board)),
+        h("td", null, h(CardCounts, { cards: p.cards })),
+        h("td", { className: "ifp-mono" }, text(p.discordChannel)),
+        h("td", null, actions,
+          error ? h("div", { className: "ifp-error", role: "alert" }, error) : null)),
+      usage ? h("tr", null, h("td", { colSpan: 6 },
+        h(UsagePanel, { slug: p.slug, report: usage, onClose: function () { setUsage(null); } }))) : null);
+  }
+
+  function ClientTable(props) {
+    return h(C.Card, null,
+      h(C.CardHeader, null, h(C.CardTitle, null, props.client + " (" + props.projects.length + ")")),
+      h(C.CardContent, null,
+        h("table", { className: "ifp-table" },
+          h("thead", null, h("tr", null,
+            ["Project", "Repository", "Board", "Cards by status", "Discord channel", ""].map(function (name, i) {
+              return h("th", { key: i }, name);
+            }))),
+          h("tbody", null, props.projects.map(function (p) {
+            return h(ProjectRow, { key: p.slug, project: p, onChanged: props.onChanged });
+          })))));
+  }
+
+  function ProjectsPage() {
+    var st = useState(null), projects = st[0], setProjects = st[1];
+    var er = useState(""), error = er[0], setError = er[1];
+    var ld = useState(true), loading = ld[0], setLoading = ld[1];
+    var ad = useState(false), adding = ad[0], setAdding = ad[1];
+
+    var load = useCallback(function () {
+      setLoading(true);
+      // First the registry alone (fast), then again with the card counts (one `hermes` call per board).
+      request("/projects?cards=false").then(function (quick) {
+        setProjects(quick.projects);
+        setError("");
+        return request("/projects?cards=true");
+      }).then(function (full) {
+        setProjects(full.projects);
+        setLoading(false);
+      }).catch(function (err) {
+        setError(messageOf(err));
+        setLoading(false);
+      });
+    }, []);
+
+    useEffect(function () { load(); }, [load]);
+
+    var groups = {};
+    (projects || []).forEach(function (p) {
+      (groups[p.client] = groups[p.client] || []).push(p);
+    });
+    var clients = Object.keys(groups).sort();
+
+    return h("div", { className: "ifp-root" },
+      h(C.Card, null,
+        h(C.CardHeader, null, h(C.CardTitle, null, "Projects")),
+        h(C.CardContent, null,
+          h("div", { className: "ifp-row" },
+            h(C.Button, { type: "button", disabled: loading, onClick: load }, loading ? "Loading" : "Refresh"),
+            h(C.Button, { type: "button", onClick: function () { setAdding(!adding); } },
+              adding ? "Hide the form" : "Add project"),
+            h("span", { className: "text-sm text-muted-foreground" },
+              "Registry, boards and Discord channels of issue-flow. Cards by status come from each board."),
+          ),
+          error ? h("div", { className: "ifp-error", role: "alert" }, error) : null)),
+      adding ? h(AddForm, { onAdded: function () { setAdding(false); load(); },
+                            onCancel: function () { setAdding(false); } }) : null,
+      projects !== null && !clients.length
+        ? h(C.Card, null, h(C.CardContent, null,
+            h("p", { className: "text-sm text-muted-foreground" }, "No project yet. Use Add project.")))
+        : null,
+      clients.map(function (client) {
+        return h(ClientTable, { key: client, client: client, projects: groups[client], onChanged: load });
+      }));
+  }
+
+  window.__HERMES_PLUGINS__.register("issue-flow-projects", ProjectsPage);
+})();

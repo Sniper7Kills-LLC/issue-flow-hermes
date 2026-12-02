@@ -20,6 +20,12 @@
 #   --dry-run          print every action, change nothing
 #   --uninstall        remove every installed skill and the guards; keep SOUL.md and the profiles
 #                      (toolsets and models are not touched)
+#   --dashboard-plugin install only the projects dashboard plugin (no profile is needed or touched):
+#                      plugins/issue-flow-projects/ -> <target>/plugins/issue-flow-projects/ and
+#                      scripts/projects.py -> <target>/issue-flow/projects.py, each replaced whole,
+#                      unchanged when identical. Prints one ACTION line: the plugin must be enabled
+#                      (`hermes plugins enable issue-flow-projects`); config is not edited.
+#                      With --uninstall: remove both; projects.json is never touched.
 #   -h, --help
 #
 # Environment: HERMES_HOME, ISSUE_FLOW_HERMES_BIN (default: hermes).
@@ -58,9 +64,9 @@ declare -A TOOLS_OFF=(
 declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifier]="browser"
                      [if-auditor]="" [if-explorer]="browser" [if-scribe]="")
 
-CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0
+CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0 DASHBOARD=0
 
-usage() { sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
@@ -70,6 +76,7 @@ for arg in "$@"; do
     --force-soul) FORCE_SOUL=1 ;;
     --dry-run) DRY=1 ;;
     --uninstall) UNINSTALL=1 ;;
+    --dashboard-plugin) DASHBOARD=1 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $arg (see --help)" ;;
   esac
@@ -424,7 +431,86 @@ uninstall_profile() { # profile
 
 declare -A CREATED_NOW
 
+# ---- dashboard plugin (--dashboard-plugin) --------------------------------------------------
+PLUGIN_NAME=issue-flow-projects
+PLUGIN_SRC="$REPO/plugins/$PLUGIN_NAME"
+PLUGIN_DST="$HERMES_ROOT/plugins/$PLUGIN_NAME"
+SCRIPT_SRC="$REPO/scripts/projects.py"
+SCRIPT_DST="$HERMES_ROOT/issue-flow/projects.py"
+
+check_dashboard_sources() {
+  local f
+  for f in plugin.yaml __init__.py dashboard/manifest.json dashboard/dist/index.js dashboard/plugin_api.py; do
+    [ -f "$PLUGIN_SRC/$f" ] || die "missing $PLUGIN_SRC/$f"
+  done
+  [ -f "$SCRIPT_SRC" ] || die "missing $SCRIPT_SRC"
+}
+
+install_dashboard() {
+  local pstate sstate
+  mkdir -p "$STAGE/plugin"
+  cp -R "$PLUGIN_SRC/." "$STAGE/plugin/"
+  find "$STAGE/plugin" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} + 2>/dev/null || true
+  if same_tree "$STAGE/plugin" "$PLUGIN_DST"; then
+    pstate=unchanged
+    say "dashboard plugin $PLUGIN_NAME unchanged: $PLUGIN_DST"
+  else
+    pstate=installed
+    [ -e "$PLUGIN_DST" ] && pstate=replaced
+    say "$pstate dashboard plugin $PLUGIN_NAME -> $PLUGIN_DST"
+    if [ "$DRY" = 0 ]; then
+      mkdir -p "$HERMES_ROOT/plugins"
+      rm -rf "$PLUGIN_DST"
+      cp -R "$STAGE/plugin" "$PLUGIN_DST"
+    fi
+  fi
+  if [ -f "$SCRIPT_DST" ] && cmp -s "$SCRIPT_SRC" "$SCRIPT_DST" && [ -x "$SCRIPT_DST" ]; then
+    sstate=unchanged
+    say "projects.py unchanged: $SCRIPT_DST"
+  else
+    sstate=installed
+    [ -e "$SCRIPT_DST" ] && sstate=replaced
+    say "$sstate projects.py -> $SCRIPT_DST"
+    if [ "$DRY" = 0 ]; then
+      mkdir -p "$(dirname "$SCRIPT_DST")"
+      cp "$SCRIPT_SRC" "$SCRIPT_DST.new.$$"
+      chmod 755 "$SCRIPT_DST.new.$$"
+      mv -f "$SCRIPT_DST.new.$$" "$SCRIPT_DST"
+    fi
+  fi
+  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone"
+  echo "ACTION NEEDED: enable the dashboard plugin (Hermes serves a user plugin only while enabled; config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins enable $PLUGIN_NAME"
+  echo "NOTE: then restart the dashboard (stop it, run: HERMES_HOME=$HERMES_ROOT $HERMES_BIN dashboard) and reload the page; the tab is called Projects."
+}
+
+uninstall_dashboard() {
+  local pstate=absent sstate=absent
+  if [ -e "$PLUGIN_DST" ]; then
+    say "remove dashboard plugin $PLUGIN_DST"
+    [ "$DRY" = 1 ] || rm -rf "$PLUGIN_DST"
+    pstate=removed
+  fi
+  if [ -e "$SCRIPT_DST" ]; then
+    say "remove $SCRIPT_DST"
+    [ "$DRY" = 1 ] || rm -f "$SCRIPT_DST"
+    sstate=removed
+  fi
+  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone"
+  echo "ACTION NEEDED: take the plugin out of the enabled list (config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins disable $PLUGIN_NAME"
+}
+
 # ---- main ---------------------------------------------------------------------------------
+if [ "$DASHBOARD" = 1 ]; then
+  if [ "$UNINSTALL" = 1 ]; then
+    uninstall_dashboard
+  else
+    check_dashboard_sources
+    STAGE="$(mktemp -d)"
+    install_dashboard
+  fi
+  exit 0
+fi
+
 check_sources
 STAGE="$(mktemp -d)"
 

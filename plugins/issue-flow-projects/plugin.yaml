@@ -1,0 +1,3 @@
+name: issue-flow-projects
+version: "0.1.0"
+description: "issue-flow projects registry on the dashboard: add, bind to a Discord channel, show usage."

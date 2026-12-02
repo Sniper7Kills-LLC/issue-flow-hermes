@@ -1,0 +1,14 @@
+{
+  "name": "issue-flow-projects",
+  "label": "Projects",
+  "description": "issue-flow projects: repositories, Kanban boards and Discord channels, with usage.",
+  "icon": "Package",
+  "version": "0.1.0",
+  "tab": {
+    "path": "/issue-flow-projects",
+    "position": "end"
+  },
+  "entry": "dist/index.js",
+  "css": "dist/style.css",
+  "api": "plugin_api.py"
+}
