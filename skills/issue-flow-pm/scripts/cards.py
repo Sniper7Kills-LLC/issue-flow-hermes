@@ -3,8 +3,9 @@
 
     python3 cards.py [--project DIR] [--board SLUG] <command> ...
 
-Commands: launch, check, check-verdict, rework, checkpoint, escalate, finish.
-See docs/phase2-contract.md section 5. Success: exit 0 and one JSON object on one line.
+Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
+answer, block-reason, finish, verify, verify-verdict.
+See docs/phase2-contract.md sections 5 and 8.1. Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
 3 the issue was already escalated.
@@ -110,6 +111,9 @@ class Ctx:
         # `--` keeps a text that starts with a dash from being read as a flag.
         self.kanban("card comment", "comment", card, *(["--"] if text.startswith("-") else []), text)
 
+    def setting(self, key):
+        return read_json_file(self.project / ".issue-flow.hermes.json").get(key)
+
     def model_for(self, tier, model):
         if model:
             return model
@@ -140,7 +144,9 @@ class Ctx:
 
     def create_card(self, title, assignee, workspace, brief_file, skill, key, model,
                     branch=None, max_runtime=None):
-        argv = ["create", title, "--assignee", assignee, "--workspace", workspace]
+        argv = ["create", title, "--assignee", assignee]
+        if workspace:  # None: Hermes gives the card a scratch directory
+            argv += ["--workspace", workspace]
         if branch:
             argv += ["--branch", branch]
         argv += ["--body-file", brief_file, "--skill", skill, "--idempotency-key", key]
@@ -164,9 +170,18 @@ def check_brief(path):
 
 def cmd_launch(ctx, args):
     check_brief(args.brief_file)
-    n, branch = args.issue, f"issue/{args.issue}-{args.slug}"
+    n = args.issue
+    if args.fix:
+        # A fix worker on the integration branch: `--issue` is the tracking issue.
+        branch, task = f"fix/{n}-{args.slug}", f"fix_{n}_{args.slug}"
+        key, title = f"if-fix:{n}:{args.slug}", f"fix #{n} {args.slug}"
+        note = "fix worker launched: "
+    else:
+        branch, task = f"issue/{n}-{args.slug}", f"worker_{n}"
+        key, title = f"if-issue:{n}", f"#{n} {args.slug}"
+        note = "worker launched: "
     model = ctx.model_for(args.tier, args.model)
-    tree = ctx.project / ".worktrees" / f"worker_{n}"
+    tree = ctx.project / ".worktrees" / task
     if tree.exists():
         current = subprocess.run(["git", "-C", str(tree), "branch", "--show-current"],
                                  capture_output=True, text=True)
@@ -175,19 +190,20 @@ def cmd_launch(ctx, args):
         path = str(tree.resolve())
         base_sha = ctx.git("worktree", "rev-parse", "--verify", f"{args.base}^{{commit}}").strip()
     else:
-        info = ctx.worktree_script("create", "--task", f"worker_{n}", "--branch", branch,
+        info = ctx.worktree_script("create", "--task", task, "--branch", branch,
                                    "--base", args.base, "--remote", args.remote)
         path, base_sha = info["path"], info["base_sha"]
-    card = ctx.create_card(args.title or f"#{n} {args.slug}", "if-worker", f"worktree:{path}",
-                           args.brief_file, "issue-flow-worker", f"if-issue:{n}", model,
+    card = ctx.create_card(args.title or title, "if-worker", f"worktree:{path}",
+                           args.brief_file, "issue-flow-worker", key, model,
                            branch=branch, max_runtime=args.max_runtime)
     # The idempotency key returns an earlier card of this issue. A finished one cannot run again.
     status = ctx.show(card)["task"]["status"]
     if status in ("done", "archived"):
         fail("create card", f"card {card} of issue {n} is {status}; archive it "
                             "(`hermes kanban archive`) before a new launch")
-    forge_call(forge.status_set, ctx.project, n, "status:in-progress")
-    forge_call(forge.comment, ctx.project, n, f"worker launched: {card}", once=True)
+    if not args.fix:
+        forge_call(forge.status_set, ctx.project, n, "status:in-progress")
+    forge_call(forge.comment, ctx.project, n, f"{note}{card}", once=True)
     return {"card": card, "issue": n, "branch": branch, "worktree": path,
             "baseSha": base_sha, "model": model}
 
@@ -290,6 +306,109 @@ def cmd_escalate(ctx, args):
     return {"card": args.card, "issue": args.issue, "model": model, "requeued": True}
 
 
+def cmd_step_up(ctx, args):
+    light, standard = (ctx.setting(k) for k in ("modelLight", "modelStandard"))
+    if not light or not standard:
+        fail("model", "step-up needs modelLight and modelStandard in .issue-flow.hermes.json")
+    data = ctx.show(args.card)
+    status = require_status(data, args.card, ("review", "blocked"))
+    text = f"tier step: {args.reason}"
+    if args.findings_file:
+        text += "\n\n" + read_text("findings", args.findings_file).strip()
+    if len(text) > COMMENT_LIMIT:
+        fail("tier step", f"card comment is {len(text)} characters; the limit is {COMMENT_LIMIT}")
+    note = f"worker moved to the standard tier: {args.reason}"
+    model = data["task"].get("model_override")
+    # Resume rule: a rerun after a failure part-way finds the card already on the standard
+    # model, this call's own issue comment, and a card that is not requeued yet: either no
+    # `tier step: ` card comment, or that comment (this call's) is the card's newest.
+    # Anything else with a model other than modelLight is not a light worker: exit 2.
+    if model != light:
+        sent = forge_call(forge.comments, ctx.project, args.issue,
+                          ("worker moved to the standard tier: ",))
+        cards = data.get("comments") or []
+        stepped = [c for c in cards if (c.get("body") or "").startswith("tier step: ")]
+        newest = (cards[-1].get("body") or "").strip() if cards else None
+        resumed = (model == standard and any(c["body"].strip() == note for c in sent)
+                   and (not stepped or newest == text.strip()))
+        if not resumed:
+            raise CardsError(f"show: card {args.card} runs on {model or 'no model override'}, "
+                             f"not modelLight", 2)
+    forge_call(forge.comment, ctx.project, args.issue, note, once=True)
+    if model != standard:
+        ctx.kanban("set-model", "set-model", args.card, standard)
+    ctx.card_comment(args.card, text, data.get("comments"))
+    verb = "reopen-review" if status == "review" else "unblock"
+    ctx.kanban(verb, verb, args.card, "--reason", "tier step")
+    return {"card": args.card, "issue": args.issue, "model": standard, "requeued": True}
+
+
+def cmd_answer(ctx, args):
+    data = ctx.show(args.card)
+    text = read_text("answer", args.text_file).strip()
+    if len(text) > COMMENT_LIMIT:
+        fail("answer", f"{len(text)} characters; the limit is {COMMENT_LIMIT}")
+    status = data["task"]["status"]
+    existing = data.get("comments")
+    # Resume: a rerun after the unblock but before `status-set` finds the card no longer
+    # blocked, with the answer already on it. Only the label is left to do.
+    left_over = (status in ("ready", "running") and args.status
+                 and any((c.get("body") or "").strip() == text for c in existing or []))
+    if not left_over:
+        require_status(data, args.card, ("blocked",))
+        ctx.card_comment(args.card, text, existing)
+        ctx.kanban("unblock", "unblock", args.card, "--reason", "answered")
+    if args.status:
+        forge_call(forge.status_set, ctx.project, args.issue, args.status)
+    return {"card": args.card, "issue": args.issue, "requeued": True, "status": args.status}
+
+
+def cmd_block_reason(ctx, args):
+    data = ctx.show(args.card)
+    require_status(data, args.card, ("blocked",))
+    runs = data.get("runs") or []
+    reason = runs[-1].get("summary") if runs else None
+    if not reason:  # fall back on the last `blocked` event
+        for event in reversed(data.get("events") or []):
+            payload = event.get("payload") or {}
+            if event.get("kind") == "blocked" and payload.get("reason"):
+                reason = payload["reason"]
+                break
+    verdict = None
+    try:
+        parsed = json.loads(reason or "")
+        verdict = parsed if isinstance(parsed, dict) else None
+    except ValueError:
+        pass
+    return {"card": args.card, "reason": reason, "verdict": verdict}
+
+
+def cmd_verify(ctx, args):
+    if args.tier == "light":
+        fail("tier", "tier light is not allowed for a verify")
+    brief = read_text("brief", args.brief_file)
+    if len(brief) > BODY_LIMIT:
+        fail("brief", f"brief is {len(brief)} characters; the limit is {BODY_LIMIT}")
+    if args.url not in brief:
+        fail("brief", f"the brief does not contain the URL {args.url}")
+    model = ctx.model_for(args.tier, args.model)
+    card = ctx.create_card(f"verify #{args.issue} @{args.sha[:7]}", "if-verifier", None,
+                           args.brief_file, "issue-flow-verifier",
+                           f"if-verify:{args.issue}:{args.sha}", model)
+    return {"card": card, "issue": args.issue, "sha": args.sha, "url": args.url, "model": model}
+
+
+def cmd_verify_verdict(ctx, args):
+    data = ctx.show(args.card)
+    status = data["task"]["status"]
+    if status != "done":
+        raise CardsError(f"show: card {args.card} is {status}, not done", 2)
+    runs = data.get("runs") or []
+    last = runs[-1] if runs else {}
+    return {"card": args.card, "verdict": last.get("metadata"),
+            "summary": last.get("summary") or data.get("latest_summary")}
+
+
 def cmd_finish(ctx, args):
     data = ctx.show(args.card)
     task = data["task"]
@@ -302,7 +421,7 @@ def cmd_finish(ctx, args):
     tree_gone = not Path(tree_path).exists()
     branch_deleted = remote_deleted = False
     # Only a member branch is deleted. Any other branch name on the card is left alone.
-    if tree_gone and branch.startswith("issue/"):
+    if tree_gone and branch.startswith(("issue/", "fix/")):
         ctx.git_ok("worktree", "prune")  # a registered but missing tree still holds the branch
         if ctx.git_ok("show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
             ctx.git("delete local branch", "branch", "-D", branch)
@@ -334,12 +453,20 @@ def build_parser():
     req_int, req = {"type": int, "required": True}, {"required": True}
     tiers = ("light", "standard", "strong")
     add("launch", issue=req_int, slug=req, base=req, brief_file=req,
-        tier={"choices": tiers}, model={}, title={}, max_runtime={}, remote={"default": "origin"})
+        tier={"choices": tiers}, model={}, title={}, max_runtime={}, remote={"default": "origin"},
+        fix={"action": "store_true"})
     add("check", issue=req_int, head_sha=req, brief_file=req, tier={"choices": tiers}, model={})
     add("check-verdict", issue=req_int, card=req)
     add("rework", issue=req_int, card=req, findings_file=req)
     add("checkpoint", issue=req_int, card=req, remaining=req)
     add("escalate", issue=req_int, card=req, reason=req, findings_file={}, model={})
+    add("step-up", issue=req_int, card=req, reason=req, findings_file={})
+    add("answer", issue=req_int, card=req, text_file=req,
+        status={"choices": ("status:in-progress", "status:in-review")})
+    add("block-reason", card=req)
+    add("verify", issue=req_int, sha=req, url=req, brief_file=req,
+        tier={"choices": tiers}, model={})
+    add("verify-verdict", card=req)
     add("finish", issue=req_int, card=req, summary={}, status={},
         keep_remote_branch={"action": "store_true"}, remote={"default": "origin"})
     return parser
@@ -347,7 +474,8 @@ def build_parser():
 
 COMMANDS = {"launch": cmd_launch, "check": cmd_check, "check-verdict": cmd_check_verdict,
             "rework": cmd_rework, "checkpoint": cmd_checkpoint, "escalate": cmd_escalate,
-            "finish": cmd_finish}
+            "step-up": cmd_step_up, "answer": cmd_answer, "block-reason": cmd_block_reason,
+            "verify": cmd_verify, "verify-verdict": cmd_verify_verdict, "finish": cmd_finish}
 
 
 def main(argv=None):

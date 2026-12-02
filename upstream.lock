@@ -32,9 +32,9 @@ upstream_path = "issue-flow/agents/criteria-checker.md"
 
 [[file]]
 path = "skills/issue-flow-verifier/SKILL.md"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "b7f5f2554e314e1aa0469dccd6f68a7189d84564331b99fb977771bf17b0a3d0"
-notes = "Ported by its agent skill step."
+notes = "Runbook for a Kanban card run; Hermes browser tools; verdict by Kanban tool call."
 upstream_path = "issue-flow/agents/deploy-verifier.md"
 
 [[file]]
@@ -137,9 +137,9 @@ upstream_path = "issue-flow/scripts/state_cas.py"
 
 [[file]]
 path = "skills/issue-flow-pm/scripts/usage.py"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "7b85a815c2902aaa8eb29511d1e950d0b52d854dab9679cd400ebf656806e21e"
-notes = "Phase 4."
+notes = "Reads Hermes board and state.db data."
 upstream_path = "issue-flow/scripts/usage.py"
 
 [[file]]
@@ -535,6 +535,24 @@ notes = "Port-only file."
 
 [[file]]
 path = "docs/exit-test-2026-12-01.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-verifier/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/usage/hermes"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_usage.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

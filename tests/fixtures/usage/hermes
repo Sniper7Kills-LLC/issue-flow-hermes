@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Fake `hermes kanban --board B list --archived --json` and `show <id> --json`.
+Serves $FAKE_HERMES_USAGE, a JSON file {"cards": {id: {"task": {...}, "events": [...],
+"runs": [...]}}}. Every call is logged to $FAKE_HERMES_LOG as {"argv": [...]}.
+"""
+import json, os, sys
+
+argv = sys.argv[1:]
+with open(os.environ["FAKE_HERMES_LOG"], "a") as handle:
+    handle.write(json.dumps({"argv": argv}) + "\n")
+with open(os.environ["FAKE_HERMES_USAGE"]) as handle:
+    cards = json.load(handle)["cards"]
+assert argv[0] == "kanban" and argv[1] == "--board", argv
+cmd, rest = argv[3], argv[4:]
+if cmd == "list":
+    assert "--archived" in rest and "--json" in rest, rest
+    print(json.dumps([{"id": cid, "title": c["task"]["title"]} for cid, c in cards.items()]))
+elif cmd == "show":
+    card = cards[rest[0]]
+    print(json.dumps({"task": card["task"], "latest_summary": None, "comments": [],
+                      "events": card["events"], "runs": card["runs"]}))
+else:
+    sys.exit("fake hermes: unsupported " + cmd)

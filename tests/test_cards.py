@@ -600,5 +600,387 @@ class FinishTest(CardsTest):
         self.assertEqual(self.gh()["labels"], ["status:batched"])
 
 
+class CardExtras:
+    def patch_card(self, card, **fields):
+        state = self.hermes()
+        state["cards"][card].update(fields)
+        self.set_hermes(**state)
+
+    def issue_comments(self, *bodies):
+        self.set_gh(labels=[], comments=[{"author": "pm", "body": b,
+                                          "createdAt": "2026-01-01T00:00:0%dZ" % i}
+                                         for i, b in enumerate(bodies)])
+
+
+class StepUpTest(CardExtras, CardsTest):
+    NOTE = "worker moved to the standard tier: too weak"
+
+    def setUp(self):
+        super().setUp()
+        self.write_settings(modelLight="m-light", modelStandard="m-std", modelStrong="m-strong")
+
+    def step_up(self, card, *extra):
+        return self.cli("step-up", "--issue", "19", "--card", card, "--reason", "too weak",
+                        *extra)
+
+    def test_happy_path_from_review(self):
+        card = self.add_card(model_override="m-light")
+        out = self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak")
+        self.assertEqual(out, {"card": card, "issue": 19, "model": "m-std", "requeued": True})
+        self.assertEqual(self.hermes_writes(), [
+            ["set-model", card, "m-std"],
+            ["comment", card, "tier step: too weak"],
+            ["reopen-review", card, "--reason", "tier step"]])
+        self.assertEqual([c["body"] for c in self.gh()["comments"]], [self.NOTE])
+        self.assertEqual(len(self.gh_writes()), 1)  # the comment only, no label change
+        self.assertEqual(self.gh()["labels"], ["status:ready"])
+
+    def test_from_blocked_uses_unblock_and_findings_are_appended(self):
+        card = self.add_card(status="blocked", model_override="m-light")
+        findings = self.work / "f.md"
+        findings.write_text("details\n")
+        self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak",
+                "--findings-file", str(findings))
+        self.assertEqual(self.hermes_writes()[1], ["comment", card, "tier step: too weak\n\ndetails"])
+        self.assertEqual(self.hermes_writes()[2], ["unblock", card, "--reason", "tier step"])
+
+    def test_without_light_or_standard_model_exits_1_and_writes_nothing(self):
+        for keys in ({"modelStandard": "m-std"}, {"modelLight": "m-light"}):
+            with self.subTest(keys=keys):
+                self.write_settings(**keys)
+                card = self.add_card(model_override="m-light")
+                result = self.step_up(card)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("modelLight", result.stderr)
+                self.assertEqual(self.hermes_writes(), [])
+                self.assertEqual(self.gh_writes(), [])
+
+    def test_other_status_exits_2(self):
+        card = self.add_card(status="running", model_override="m-light")
+        self.assertEqual(self.step_up(card).returncode, 2)
+        self.assertEqual(self.hermes_writes(), [])
+        self.assertEqual(self.gh_writes(), [])
+
+    def test_a_card_not_on_model_light_exits_2_with_no_escalated_comment(self):
+        for model in ("m-strong", "m-std", None):
+            with self.subTest(model=model):
+                card = self.add_card(model_override=model)
+                result = self.step_up(card)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(self.hermes_writes(), [])
+                self.assertEqual(self.gh_writes(), [])
+                self.assertFalse([c for c in self.gh()["comments"]
+                                  if c["body"].startswith("escalated: ")])
+
+    def test_never_writes_an_escalated_comment(self):
+        card = self.add_card(model_override="m-light")
+        self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak")
+        self.assertFalse([c for c in self.gh()["comments"]
+                          if c["body"].startswith(("escalated: ", "escalated to Opus: "))])
+
+    def test_long_findings_exit_1_without_a_write(self):
+        card = self.add_card(model_override="m-light")
+        findings = self.work / "f.md"
+        findings.write_text("d" * 2048)
+        self.assertEqual(self.step_up(card, "--findings-file", str(findings)).returncode, 1)
+        self.assertEqual(self.hermes_writes(), [])
+        self.assertEqual(self.gh_writes(), [])
+
+    def test_rerun_after_failure_between_comment_and_set_model(self):
+        card = self.add_card(model_override="m-light")
+        self.issue_comments(self.NOTE)
+        self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak")
+        self.assertEqual(self.gh_writes(), [])  # the comment is not posted twice
+        self.assertEqual([c[0] for c in self.hermes_writes()],
+                         ["set-model", "comment", "reopen-review"])
+
+    def test_rerun_after_failure_between_set_model_and_card_comment_completes(self):
+        card = self.add_card(model_override="m-std")  # set-model already done
+        self.issue_comments(self.NOTE)
+        out = self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak")
+        self.assertEqual(out["model"], "m-std")
+        self.assertEqual(self.gh_writes(), [])
+        self.assertEqual(self.hermes_writes(), [
+            ["comment", card, "tier step: too weak"],
+            ["reopen-review", card, "--reason", "tier step"]])
+        self.assertEqual(self.hermes()["cards"][card]["task"]["status"], "ready")
+
+    def test_rerun_after_failure_between_card_comment_and_requeue_completes(self):
+        card = self.add_card(model_override="m-std")
+        self.patch_card(card, comments=[{"author": "pm", "body": "tier step: too weak"}])
+        self.issue_comments(self.NOTE)
+        self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak")
+        self.assertEqual(self.hermes_writes(), [["reopen-review", card, "--reason", "tier step"]])
+
+    def test_a_standard_card_without_this_calls_issue_comment_is_not_resumed(self):
+        card = self.add_card(model_override="m-std")
+        self.issue_comments("worker moved to the standard tier: another reason")
+        self.assertEqual(self.step_up(card).returncode, 2)
+        self.assertEqual(self.hermes_writes(), [])
+
+    def test_a_completed_step_up_is_not_repeated(self):
+        card = self.add_card(model_override="m-light")
+        self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak")
+        state = self.hermes()
+        state["cards"][card]["task"]["status"] = "review"  # the standard attempt failed too
+        state["cards"][card]["comments"].append({"author": "w", "body": "still failing"})
+        self.set_hermes(**state)
+        self.hermes_log.unlink()
+        self.assertEqual(self.step_up(card).returncode, 2)
+        self.assertEqual(self.hermes_writes(), [])
+
+
+class AnswerTest(CardExtras, CardsTest):
+    def setUp(self):
+        super().setUp()
+        self.text = self.work / "answer.md"
+        self.text.write_text("use option B\n")
+
+    def answer(self, card, *extra):
+        return self.cli("answer", "--issue", "19", "--card", card, "--text-file", str(self.text),
+                        *extra)
+
+    def test_happy_path(self):
+        card = self.add_card(status="blocked")
+        out = self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text))
+        self.assertEqual(out, {"card": card, "issue": 19, "requeued": True, "status": None})
+        self.assertEqual(self.hermes_writes(), [["comment", card, "use option B"],
+                                                ["unblock", card, "--reason", "answered"]])
+        self.assertEqual(self.gh_writes(), [])
+
+    def test_applies_status(self):
+        card = self.add_card(status="blocked")
+        out = self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text),
+                      "--status", "status:in-progress")
+        self.assertEqual(out["status"], "status:in-progress")
+        self.assertEqual(self.gh()["labels"], ["status:in-progress"])
+
+    def test_refuses_a_status_outside_the_two(self):
+        card = self.add_card(status="blocked")
+        self.assertEqual(self.answer(card, "--status", "status:ready").returncode, 2)
+        self.assertEqual(self.hermes_writes(), [])
+
+    def test_exits_2_unless_blocked(self):
+        for status in ("review", "running", "ready"):
+            with self.subTest(status=status):
+                card = self.add_card(cid="t_" + status, status=status)
+                self.assertEqual(self.answer(card).returncode, 2)
+                self.assertEqual(self.hermes_writes(), [])
+                self.assertEqual(self.gh_writes(), [])
+
+    def test_refuses_long_text(self):
+        card = self.add_card(status="blocked")
+        self.text.write_text("z" * 2049)
+        self.assertEqual(self.answer(card).returncode, 1)
+        self.assertEqual(self.hermes_writes(), [])
+        self.text.write_text("z" * 2048)
+        self.assertEqual(self.answer(card).returncode, 0)
+
+    def test_rerun_after_failure_before_unblock_does_not_repeat_the_comment(self):
+        card = self.add_card(status="blocked")
+        self.patch_card(card, comments=[{"author": "pm", "body": "use option B"}])
+        self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text))
+        self.assertEqual(self.hermes_writes(), [["unblock", card, "--reason", "answered"]])
+
+    def test_rerun_after_failure_before_status_set_applies_only_the_label(self):
+        card = self.add_card(status="ready")
+        self.patch_card(card, comments=[{"author": "pm", "body": "use option B"}])
+        self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text),
+                "--status", "status:in-review")
+        self.assertEqual(self.hermes_writes(), [])
+        self.assertEqual(self.gh()["labels"], ["status:in-review"])
+
+
+class BlockReasonTest(CardExtras, CardsTest):
+    def test_json_reason_gives_a_verdict(self):
+        card = self.add_card(status="blocked")
+        reason = {"outcome": "needs-feedback", "question": "which one?"}
+        self.patch_card(card, runs=[{"outcome": "crashed", "summary": "old"},
+                                    {"outcome": "blocked", "summary": json.dumps(reason)}])
+        out = self.ok("block-reason", "--card", card)
+        self.assertEqual(out, {"card": card, "reason": json.dumps(reason), "verdict": reason})
+        self.assertEqual(self.hermes_writes(), [])
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_plain_text_gives_null(self):
+        card = self.add_card(status="blocked")
+        self.patch_card(card, runs=[{"outcome": "blocked", "summary": "waiting on a person"}])
+        out = self.ok("block-reason", "--card", card)
+        self.assertEqual(out, {"card": card, "reason": "waiting on a person", "verdict": None})
+
+    def test_json_that_is_not_an_object_gives_null(self):
+        card = self.add_card(status="blocked")
+        self.patch_card(card, runs=[{"outcome": "blocked", "summary": "[1, 2]"}])
+        self.assertIsNone(self.ok("block-reason", "--card", card)["verdict"])
+
+    def test_falls_back_on_the_last_blocked_event(self):
+        card = self.add_card(status="blocked")
+        self.patch_card(card, runs=[], events=[
+            {"kind": "blocked", "payload": {"reason": "first"}},
+            {"kind": "blocked", "payload": {"reason": "{\"outcome\": \"blocked\"}"}}])
+        out = self.ok("block-reason", "--card", card)
+        self.assertEqual(out["verdict"], {"outcome": "blocked"})
+
+    def test_exits_2_unless_blocked(self):
+        card = self.add_card(status="review")
+        result = self.cli("block-reason", "--card", card)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+
+
+class LaunchFixTest(CardExtras, CardsTest):
+    FIX = "fix/19-demo"
+
+    def fix(self, *extra):
+        return self.cli("launch", "--fix", "--issue", "19", "--slug", "demo", "--base",
+                        "origin/main", "--brief-file", str(self.brief), *extra)
+
+    def test_happy_path(self):
+        out = json.loads(self.fix("--tier", "standard").stdout)
+        tree = self.project / ".worktrees" / "fix_19_demo"
+        self.assertEqual(out, {"card": "t_00000001", "issue": 19, "branch": self.FIX,
+                               "worktree": str(tree),
+                               "baseSha": git(self.project, "rev-parse", "origin/main"),
+                               "model": "m-std"})
+        self.assertEqual(git(tree, "branch", "--show-current"), self.FIX)
+        self.assertEqual(self.hermes_writes(), [[
+            "create", "fix #19 demo", "--assignee", "if-worker", "--workspace", f"worktree:{tree}",
+            "--branch", self.FIX, "--body-file", str(self.brief), "--skill", "issue-flow-worker",
+            "--idempotency-key", "if-fix:19:demo", "--model", "m-std", "--json"]])
+        # No status change: the only forge write is the one comment.
+        self.assertEqual(self.gh()["labels"], ["status:ready"])
+        self.assertEqual([c["body"] for c in self.gh()["comments"]],
+                         ["fix worker launched: t_00000001"])
+        self.assertEqual(len(self.gh_writes()), 1)
+        self.assertEqual(self.gh_writes()[0][:2], ["issue", "comment"])
+
+    def test_title_override(self):
+        self.ok("launch", "--fix", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                "--brief-file", str(self.brief), "--title", "T")
+        self.assertEqual(self.hermes_calls()[0][1], "T")
+
+    def test_rerun_posts_the_comment_once_and_makes_one_card(self):
+        self.assertEqual(self.fix().returncode, 0)
+        self.assertEqual(self.fix().returncode, 0)
+        self.assertEqual(len(self.hermes()["cards"]), 1)
+        self.assertEqual(len(self.gh()["comments"]), 1)
+        self.assertEqual(len(self.gh_writes()), 1)
+
+    def test_does_not_collide_with_the_member_worker_of_the_same_issue(self):
+        self.assertEqual(self.launch().returncode, 0)
+        self.assertEqual(self.fix().returncode, 0)
+        self.assertEqual(len(self.hermes()["cards"]), 2)
+
+    def test_a_finished_fix_card_is_refused(self):
+        card = self.ok("launch", "--fix", "--issue", "19", "--slug", "demo", "--base",
+                       "origin/main", "--brief-file", str(self.brief))["card"]
+        self.patch_card(card, task={**self.hermes()["cards"][card]["task"], "status": "done"})
+        result = self.fix()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("archive it", result.stderr)
+
+
+class FinishFixTest(CardExtras, CardsTest):
+    def make(self, branch):
+        card = self.add_card(branch_name=branch, workspace_path=str(self.work / "gone"))
+        git(self.project, "branch", branch, "origin/main")
+        git(self.project, "push", "-q", "origin", branch)
+        return card
+
+    def test_deletes_a_fix_branch_local_and_remote(self):
+        card = self.make("fix/19-demo")
+        out = self.ok("finish", "--issue", "19", "--card", card)
+        self.assertEqual(out, {"card": card, "issue": 19, "worktreeRemoved": True,
+                               "branchDeleted": True, "remoteBranchDeleted": True,
+                               "status": None})
+        self.assertEqual(git(self.project, "branch", "--list", "fix/19-demo"), "")
+        self.assertEqual(git(self.project, "ls-remote", "--heads", "origin", "fix/19-demo"), "")
+
+    def test_still_refuses_any_other_prefix(self):
+        for branch in ("batch/3-x", "hotfix/19-demo", "fixes/19", "main"):
+            with self.subTest(branch=branch):
+                card = self.add_card(cid="t_" + branch.replace("/", "_"), branch_name=branch,
+                                     workspace_path=str(self.work / "gone"))
+                if branch != "main":
+                    git(self.project, "branch", branch, "origin/main")
+                    git(self.project, "push", "-q", "origin", branch)
+                out = self.ok("finish", "--issue", "19", "--card", card)
+                self.assertFalse(out["branchDeleted"])
+                self.assertFalse(out["remoteBranchDeleted"])
+                self.assertNotEqual(git(self.project, "ls-remote", "--heads", "origin", branch), "")
+
+
+class VerifyTest(CardExtras, CardsTest):
+    URL = "https://example.invalid/app"
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def setUp(self):
+        super().setUp()
+        self.brief.write_text(f"verify the deploy at {self.URL}\n")
+
+    def verify(self, *extra, url=None):
+        return self.cli("verify", "--issue", "19", "--sha", self.SHA, "--url", url or self.URL,
+                        "--brief-file", str(self.brief), *extra)
+
+    def test_happy_path_has_no_workspace_flag_and_no_forge_write(self):
+        out = json.loads(self.verify("--tier", "standard").stdout)
+        self.assertEqual(out, {"card": "t_00000001", "issue": 19, "sha": self.SHA,
+                               "url": self.URL, "model": "m-std"})
+        self.assertEqual(self.hermes_writes(), [[
+            "create", "verify #19 @0123456", "--assignee", "if-verifier", "--body-file",
+            str(self.brief), "--skill", "issue-flow-verifier", "--idempotency-key",
+            f"if-verify:19:{self.SHA}", "--model", "m-std", "--json"]])
+        self.assertNotIn("--workspace", self.hermes_calls()[0])
+        self.assertEqual(self.gh_calls(), [])
+        self.assertFalse((self.project / ".worktrees").exists())
+
+    def test_refuses_tier_light(self):
+        result = self.verify("--tier", "light")
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith("cards.py: tier"), result.stderr)
+        self.assertEqual(self.hermes_calls(), [])
+
+    def test_refuses_a_brief_without_the_url(self):
+        result = self.verify(url="https://other.invalid/")
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith("cards.py: brief"), result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.hermes_calls(), [])
+
+    def test_refuses_a_long_brief(self):
+        self.brief.write_text(self.URL + "x" * 8192)
+        self.assertEqual(self.verify().returncode, 1)
+        self.assertEqual(self.hermes_calls(), [])
+
+    def test_model_flag_and_rerun_make_one_card(self):
+        out = self.ok("verify", "--issue", "19", "--sha", self.SHA, "--url", self.URL,
+                      "--brief-file", str(self.brief), "--model", "custom")
+        self.assertEqual(out["model"], "custom")
+        self.assertEqual(self.verify("--model", "custom").returncode, 0)
+        self.assertEqual(len(self.hermes()["cards"]), 1)
+
+
+class VerifyVerdictTest(CardExtras, CardsTest):
+    def test_exits_2_unless_done(self):
+        for status in ("review", "running", "blocked"):
+            with self.subTest(status=status):
+                card = self.add_card(cid="t_" + status, status=status)
+                result = self.cli("verify-verdict", "--card", card)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+        self.assertEqual(self.hermes_writes(), [])
+
+    def test_done_returns_the_last_runs_metadata(self):
+        card = self.add_card(status="done")
+        self.patch_card(card, runs=[
+            {"outcome": "crashed", "summary": "old", "metadata": {"outcome": "stale"}},
+            {"outcome": "completed", "summary": "deploy ok",
+             "metadata": {"outcome": "verified", "checks": [1]}}])
+        out = self.ok("verify-verdict", "--card", card)
+        self.assertEqual(out, {"card": card, "verdict": {"outcome": "verified", "checks": [1]},
+                               "summary": "deploy ok"})
+        self.assertEqual(self.hermes_writes(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,11 @@
 
 Every run uses a temporary HERMES_HOME and a fake `hermes` (tests/fixtures/install/hermes) that
 logs its calls. Nothing touches the real ~/.hermes.
+
+install.sh runs from a fixture copy of the repository layout built in a temporary directory
+(`build_repo`): the real files for if-pm, if-worker and if-checker, and placeholder source files for
+if-verifier, whose real skill and SOUL.md are written separately and may not exist yet. No test reads
+skills/issue-flow-verifier or profiles/if-verifier from the real repository.
 """
 
 import os
@@ -13,10 +18,31 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-INSTALL = ROOT / "install.sh"
 FAKE = ROOT / "tests" / "fixtures" / "install" / "hermes"
-ROLES = {"if-pm": "issue-flow-pm", "if-worker": "issue-flow-worker", "if-checker": "issue-flow-checker"}
+ROLES = {"if-pm": "issue-flow-pm", "if-worker": "issue-flow-worker", "if-checker": "issue-flow-checker",
+         "if-verifier": "issue-flow-verifier"}
+GUARDED = ("if-checker", "if-verifier")
 SHARED = ["forge.md", "ste.md", "external-apis.md", "finding-policy.md"]
+PLACEHOLDER_SKILL = "---\nname: issue-flow-verifier\ndescription: placeholder for the install tests\n---\n\nplaceholder verifier skill\n"
+PLACEHOLDER_SOUL = "placeholder verifier soul\n"
+
+
+def build_repo(dest):
+    """A copy of the repository layout install.sh needs, with a placeholder if-verifier."""
+    dest = Path(dest)
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    dest.mkdir(parents=True)
+    shutil.copy2(ROOT / "install.sh", dest / "install.sh")
+    for d in ("hooks", "references"):
+        shutil.copytree(ROOT / d, dest / d, ignore=ignore)
+    shutil.copytree(ROOT / "skills", dest / "skills", ignore=shutil.ignore_patterns(
+        "__pycache__", "*.pyc", "issue-flow-verifier"))
+    shutil.copytree(ROOT / "profiles", dest / "profiles", ignore=shutil.ignore_patterns("if-verifier"))
+    (dest / "skills" / "issue-flow-verifier").mkdir()
+    (dest / "skills" / "issue-flow-verifier" / "SKILL.md").write_text(PLACEHOLDER_SKILL)
+    (dest / "profiles" / "if-verifier").mkdir()
+    (dest / "profiles" / "if-verifier" / "SOUL.md").write_text(PLACEHOLDER_SOUL)
+    return dest
 
 
 def snapshot(root):
@@ -38,6 +64,8 @@ class InstallBase(unittest.TestCase):
         FAKE.chmod(0o755)
         self.tmp = Path(tempfile.mkdtemp(prefix="install-test-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = build_repo(self.tmp / "repo")
+        self.install = self.repo / "install.sh"
         self.home = self.tmp / "hermes-home"
         self.home.mkdir()
         self.log = self.tmp / "fake.log"
@@ -55,7 +83,7 @@ class InstallBase(unittest.TestCase):
     def run_install(self, *args, env=None):
         e = dict(self.env)
         e.update(env or {})
-        return subprocess.run([str(INSTALL), *args], capture_output=True, text=True, env=e, cwd=str(self.tmp))
+        return subprocess.run([str(self.install), *args], capture_output=True, text=True, env=e, cwd=str(self.tmp))
 
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -71,11 +99,11 @@ class FreshInstall(InstallBase):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         for role, skill in ROLES.items():
             d = self.installed(role)
-            self.assertEqual((d / "SKILL.md").read_bytes(), (ROOT / "skills" / skill / "SKILL.md").read_bytes())
+            self.assertEqual((d / "SKILL.md").read_bytes(), (self.repo / "skills" / skill / "SKILL.md").read_bytes())
             for ref in SHARED:
-                self.assertEqual((d / "references" / ref).read_bytes(), (ROOT / "references" / ref).read_bytes())
+                self.assertEqual((d / "references" / ref).read_bytes(), (self.repo / "references" / ref).read_bytes())
             self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
-                             (ROOT / "profiles" / role / "SOUL.md").read_bytes())
+                             (self.repo / "profiles" / role / "SOUL.md").read_bytes())
         # the PM skill keeps its own scripts and references
         pm = self.installed("if-pm")
         for rel in ("scripts/cards.py", "scripts/forge.py", "scripts/gitea-ci-watch.sh", "references/batching.md"):
@@ -83,13 +111,15 @@ class FreshInstall(InstallBase):
         self.assertNotIn("__pycache__", [p.name for p in pm.rglob("*")])
         # the worker gets the CI watcher; the checker does not
         watcher = self.installed("if-worker") / "scripts" / "gitea-ci-watch.sh"
-        self.assertEqual(watcher.read_bytes(), (ROOT / "skills/issue-flow-pm/scripts/gitea-ci-watch.sh").read_bytes())
+        self.assertEqual(watcher.read_bytes(), (self.repo / "skills/issue-flow-pm/scripts/gitea-ci-watch.sh").read_bytes())
         self.assertTrue(os.access(watcher, os.X_OK))
         self.assertFalse((self.installed("if-checker") / "scripts").exists())
-        # the guard: if-checker only
-        guard = self.profile("if-checker") / "hooks" / "readonly-guard.py"
-        self.assertEqual(guard.read_bytes(), (ROOT / "hooks" / "readonly-guard.py").read_bytes())
-        self.assertTrue(os.access(guard, os.X_OK))
+        self.assertFalse((self.installed("if-verifier") / "scripts").exists())
+        # the guard: the two read-only roles only
+        for role in GUARDED:
+            guard = self.profile(role) / "hooks" / "readonly-guard.py"
+            self.assertEqual(guard.read_bytes(), (self.repo / "hooks" / "readonly-guard.py").read_bytes(), role)
+            self.assertTrue(os.access(guard, os.X_OK), role)
         self.assertFalse((self.profile("if-pm") / "hooks").exists())
         self.assertFalse((self.profile("if-worker") / "hooks").exists())
 
@@ -97,13 +127,17 @@ class FreshInstall(InstallBase):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
         sets = [c for c in self.calls() if " config set " in c]
-        self.assertEqual(len(sets), 1, self.calls())
-        self.assertIn("HERMES_HOME=%s " % self.profile("if-checker"), sets[0])
-        self.assertIn("hooks.pre_tool_call", sets[0])
-        self.assertIn(str(self.profile("if-checker") / "hooks" / "readonly-guard.py"), sets[0])
-        self.assertIn('"fail_closed": true', sets[0])
-        self.assertIn("terminal|write_file|patch", sets[0])
-        self.assertIn("readonly-guard.py", (self.profile("if-checker") / "config.yaml").read_text())
+        self.assertEqual(len(sets), 2, self.calls())
+        for role in GUARDED:
+            mine = [c for c in sets if c.startswith("HERMES_HOME=%s " % self.profile(role))]
+            self.assertEqual(len(mine), 1, (role, sets))
+            self.assertIn("hooks.pre_tool_call", mine[0])
+            self.assertIn(str(self.profile(role) / "hooks" / "readonly-guard.py"), mine[0])
+            self.assertIn('"fail_closed": true', mine[0])
+            self.assertIn("terminal|write_file|patch", mine[0])
+            self.assertIn("readonly-guard.py", (self.profile(role) / "config.yaml").read_text())
+        for role in ("if-pm", "if-worker"):
+            self.assertFalse((self.profile(role) / "config.yaml").exists(), role)
 
     def test_other_pre_tool_call_hooks_are_not_replaced(self):
         self.make_profiles()
@@ -112,7 +146,10 @@ class FreshInstall(InstallBase):
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(cfg.read_text(), "hooks:\n  pre_tool_call:\n    - command: other.sh\n")
-        self.assertFalse([c for c in self.calls() if " config set " in c])
+        # only if-verifier, which had no hooks of its own, is registered through the CLI
+        sets = [c for c in self.calls() if " config set " in c]
+        self.assertEqual(len(sets), 1, sets)
+        self.assertIn("HERMES_HOME=%s " % self.profile("if-verifier"), sets[0])
         self.assertIn("ACTION NEEDED", r.stdout)
         self.assertIn("fail_closed: true", r.stdout)
         self.assertIn("NOT-registered", r.stdout)
@@ -121,12 +158,15 @@ class FreshInstall(InstallBase):
         self.make_profiles()
         r = self.run_install()
         lines = [l for l in r.stdout.splitlines() if l.startswith("SUMMARY ")]
-        self.assertEqual(len(lines), 3, r.stdout)
+        self.assertEqual(len(lines), 4, r.stdout)
         for role in ROLES:
             self.assertEqual(len([l for l in lines if l.startswith("SUMMARY %s:" % role)]), 1)
         self.assertIn("skill=installed", lines[0])
         self.assertIn("guard=-", lines[0])
-        self.assertIn("registered", [l for l in lines if "if-checker" in l][0])
+        for role in GUARDED:
+            self.assertIn("registered", [l for l in lines if role in l][0])
+        for role in ("if-pm", "if-worker"):
+            self.assertIn("guard=-", [l for l in lines if role in l][0])
 
     def test_unknown_option_fails(self):
         r = self.run_install("--nope")
@@ -148,7 +188,7 @@ class FreshInstall(InstallBase):
         self.assertEqual(r.returncode, 0)
         self.assertFalse(stale.exists())
         self.assertEqual((self.installed("if-worker") / "SKILL.md").read_bytes(),
-                         (ROOT / "skills/issue-flow-worker/SKILL.md").read_bytes())
+                         (self.repo / "skills/issue-flow-worker/SKILL.md").read_bytes())
         self.assertIn("replaced skill issue-flow-worker", r.stdout)
         self.assertIn("unchanged", [l for l in r.stdout.splitlines() if "if-pm: skill" in l][0])
 
@@ -200,10 +240,12 @@ class Profiles(InstallBase):
         r = self.run_install("--create-profiles")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         creates = [c for c in self.calls() if " profile create " in c]
-        self.assertEqual(len(creates), 1, creates)
+        self.assertEqual(len(creates), 2, creates)  # if-pm and if-verifier were missing
         self.assertIn("profile create if-pm", creates[0])
-        self.assertIn("--no-alias", creates[0])
-        self.assertIn("--description", creates[0])
+        self.assertIn("profile create if-verifier", creates[1])
+        for c in creates:
+            self.assertIn("--no-alias", c)
+            self.assertIn("--description", c)
         self.assertTrue((self.installed("if-pm") / "SKILL.md").is_file())
         self.assertTrue((self.profile("if-pm") / "SOUL.md").is_file())
         self.assertIn("profile=created", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY if-pm")][0])
@@ -227,7 +269,7 @@ class Profiles(InstallBase):
         (fake_home / ".hermes" / "profiles").mkdir(parents=True)
         env = dict(self.env, HOME=str(fake_home))
         env.pop("HERMES_HOME")
-        r = subprocess.run([str(INSTALL), "--dry-run"], capture_output=True, text=True, env=env, cwd=str(self.tmp))
+        r = subprocess.run([str(self.install), "--dry-run"], capture_output=True, text=True, env=env, cwd=str(self.tmp))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(str(fake_home / ".hermes" / "profiles"), r.stderr)
 
@@ -254,7 +296,7 @@ class Soul(InstallBase):
         soul.write_text("my own soul\n")
         r = self.run_install("--force-soul")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(soul.read_bytes(), (ROOT / "profiles/if-worker/SOUL.md").read_bytes())
+        self.assertEqual(soul.read_bytes(), (self.repo / "profiles/if-worker/SOUL.md").read_bytes())
         self.assertIn("overwritten", r.stdout)
 
     def test_empty_or_blank_soul_is_replaced_without_force(self):
@@ -265,11 +307,11 @@ class Soul(InstallBase):
         self.assertEqual(r.returncode, 0, r.stderr)
         for role in ("if-pm", "if-worker"):
             self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
-                             (ROOT / "profiles" / role / "SOUL.md").read_bytes())
+                             (self.repo / "profiles" / role / "SOUL.md").read_bytes())
 
     def test_identical_soul_is_unchanged(self):
         self.make_profiles()
-        shutil.copy(ROOT / "profiles/if-pm/SOUL.md", self.profile("if-pm") / "SOUL.md")
+        shutil.copy(self.repo / "profiles/if-pm/SOUL.md", self.profile("if-pm") / "SOUL.md")
         before = (self.profile("if-pm") / "SOUL.md").stat().st_mtime_ns
         r = self.run_install()
         self.assertIn("soul=unchanged", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY if-pm")][0])
@@ -288,7 +330,8 @@ class DryRun(InstallBase):
         for role, skill in ROLES.items():
             self.assertIn("[dry-run] %s: installed skill %s" % (role, skill), r.stdout)
         self.assertIn("[dry-run] if-worker: overwritten SOUL.md", r.stdout)
-        self.assertIn("[dry-run] if-checker: register guard", r.stdout)
+        for role in GUARDED:
+            self.assertIn("[dry-run] %s: register guard" % role, r.stdout)
 
     def test_dry_run_with_create_profiles_creates_nothing(self):
         r = self.run_install("--dry-run", "--create-profiles")
@@ -325,7 +368,7 @@ class Uninstall(InstallBase):
             self.assertTrue((self.profile(role) / "SOUL.md").is_file())
         self.assertFalse((self.profile("if-checker") / "hooks" / "readonly-guard.py").exists())
         self.assertIn("ACTION NEEDED", r.stdout)  # the config entry is the operator's to remove
-        self.assertEqual(len([l for l in r.stdout.splitlines() if l.startswith("SUMMARY ")]), 3)
+        self.assertEqual(len([l for l in r.stdout.splitlines() if l.startswith("SUMMARY ")]), 4)
 
     def test_uninstall_is_idempotent_and_leaves_other_skills(self):
         self.make_profiles()
@@ -344,6 +387,87 @@ class Uninstall(InstallBase):
         r = self.run_install("--uninstall")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(list(self.home.rglob("*")), [])
+
+
+class FourRoles(InstallBase):
+    def test_four_roles_installed_with_the_guard_on_two(self):
+        self.make_profiles()
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(sorted(ROLES), ["if-checker", "if-pm", "if-verifier", "if-worker"])
+        for role, skill in ROLES.items():
+            self.assertEqual((self.installed(role) / "SKILL.md").read_bytes(),
+                             (self.repo / "skills" / skill / "SKILL.md").read_bytes(), role)
+            self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
+                             (self.repo / "profiles" / role / "SOUL.md").read_bytes(), role)
+            for ref in SHARED:
+                self.assertTrue((self.installed(role) / "references" / ref).is_file(), (role, ref))
+            self.assertEqual((self.profile(role) / "hooks" / "readonly-guard.py").exists(), role in GUARDED, role)
+        self.assertEqual((self.profile("if-verifier") / "SOUL.md").read_text(), PLACEHOLDER_SOUL)
+        self.assertEqual(sorted(p.name for p in (self.home / "profiles").iterdir()), sorted(ROLES))
+        lines = {l.split(":")[0].split()[1]: l for l in r.stdout.splitlines() if l.startswith("SUMMARY ")}
+        self.assertEqual(sorted(lines), sorted(ROLES))
+        self.assertIn("guard=installed,registered", lines["if-verifier"])
+        self.assertIn("guard=installed,registered", lines["if-checker"])
+
+    def test_registration_is_per_profile(self):
+        self.make_profiles()
+        self.run_install()
+        for role in GUARDED:
+            cfg = (self.profile(role) / "config.yaml").read_text()
+            self.assertIn(str(self.profile(role) / "hooks" / "readonly-guard.py"), cfg)
+            self.assertNotIn(str(self.profile("if-pm")), cfg)
+
+    def test_second_run_registers_nothing_twice(self):
+        self.make_profiles()
+        self.run_install()
+        n = len(self.calls())
+        r = self.run_install()
+        self.assertEqual(len(self.calls()), n)
+        self.assertIn("guard=unchanged,registered", [l for l in r.stdout.splitlines()
+                                                      if l.startswith("SUMMARY if-verifier")][0])
+
+    def test_uninstall_removes_both_guards(self):
+        self.make_profiles()
+        self.run_install()
+        r = self.run_install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for role in GUARDED:
+            self.assertFalse((self.profile(role) / "hooks" / "readonly-guard.py").exists(), role)
+            self.assertFalse(self.installed(role).exists(), role)
+            self.assertTrue((self.profile(role) / "SOUL.md").is_file(), role)
+            self.assertIn("ACTION NEEDED: remove the readonly-guard entry", "\n".join(
+                l for l in r.stdout.splitlines() if l.startswith(role + ":")))
+            self.assertIn("guard=removed,config-entry-remains",
+                          [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
+        for role in ("if-pm", "if-worker"):
+            self.assertIn("guard=-", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
+        # idempotent
+        before = snapshot(self.home)
+        self.assertEqual(self.run_install("--uninstall").returncode, 0)
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_missing_verifier_sources_fail_clearly(self):
+        self.make_profiles()
+        for rel in ("skills/issue-flow-verifier/SKILL.md", "profiles/if-verifier/SOUL.md"):
+            with self.subTest(missing=rel):
+                src = self.repo / rel
+                saved = src.read_bytes()
+                src.unlink()
+                try:
+                    before = snapshot(self.home)
+                    r = self.run_install()
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertIn("missing %s" % src, r.stderr)
+                    self.assertEqual(snapshot(self.home), before)
+                    self.assertEqual(self.calls(), [])
+                finally:
+                    src.write_bytes(saved)
+
+    def test_real_repository_sources_are_not_used(self):
+        """The fixture is a copy: the test never writes to or relies on the real verifier files."""
+        self.assertNotEqual(self.repo, ROOT)
+        self.assertEqual((self.repo / "skills/issue-flow-verifier/SKILL.md").read_text(), PLACEHOLDER_SKILL)
 
 
 class SkillReferences(InstallBase):
@@ -369,7 +493,7 @@ class SkillReferences(InstallBase):
                 found += 1
                 with self.subTest(skill=skill, ref=rel):
                     self.assertTrue((d / rel).is_file(), "%s references %s, not installed" % (skill, rel))
-            self.assertGreaterEqual(found, 1 if skill != "issue-flow-checker" else 0)
+            self.assertGreaterEqual(found, 0 if skill in ("issue-flow-checker", "issue-flow-verifier") else 1)
 
     def test_relative_links_resolve_in_the_installed_layout(self):
         for role, skill in ROLES.items():

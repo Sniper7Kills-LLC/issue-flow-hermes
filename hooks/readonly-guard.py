@@ -17,7 +17,16 @@ directory outside the worktree (`mktemp -d`, `$TMPDIR`, /tmp, /var/tmp). Blocked
     commit, push, merge, rebase, reset, checkout, switch, restore, worktree add/remove, ... are denied;
   * gh/tea: only read verbs (view, list, diff, status, checks, watch) pass; `gh api`/`tea api`
     must be GET with no body fields;
-  * curl/wget with a body or a non-GET method, and the PM's own forge/card scripts.
+  * curl/wget with a body or a non-GET method, and the PM's own forge/card scripts;
+  * the `hermes` CLI: only `--version`, `version`, `... --help|-h` and
+    `hermes kanban [--board B] show|list|runs` pass. A read-only role writes to the board only through
+    its Kanban tools (kanban_comment, kanban_complete, kanban_block, ...), never through the CLI;
+  * direct board/forge access that skips the CLIs: sqlite3, `python -m hermes...`, inline python
+    that imports hermes_cli/sqlite3/urllib/requests/socket, ssh/nc/socat, kill, wrappers that run
+    another command (flock, watch, parallel, su, busybox, ...).
+When the working directory is not inside a git worktree (a Kanban scratch workspace, see
+`evaluate`), writes are allowed only under the scratch roots, plus the card's own workspace when the
+hook input identifies it (`task_workspace`).
 Best effort, not a sandbox: it cannot see what a test script or `python file.py` does, and it
 treats inline interpreter code (`python -c ...`) heuristically. See docs in the module bottom.
 """
@@ -26,6 +35,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import sys
 
 BLOCK_EXIT = 2
@@ -498,6 +508,8 @@ INLINE_CODE = re.compile(
     r"fs\.(?:rm|unlink|rename|copy|mkdir|rmdir|write)|shutil\.|"
     r"os\.(?:remove|unlink|rename|rmdir|removedirs|system|popen|mkdir|makedirs|chmod|replace|truncate|exec\w*|spawn\w*)|"
     r"subprocess|child_process|\bsystem\s*\(|\bunlink\b|\bexec\s*\(|"
+    r"sqlite3|hermes_cli|hermes_state|kanban_db|urllib|http\.client|httplib|requests|httpx|aiohttp|"
+    r"\bsocket\b|XMLHttpRequest|\bfetch\s*\(|https?\.(?:request|get)\b|net\.connect|"
     r"open\s*\([^)]*['\"][^'\"]*[wax+][^'\"]*['\"]|"
     r"\bgit\s+(?:commit|push|merge|rebase|reset|checkout|switch|restore|add|tag|branch|worktree)\b|"
     r"\b(?:gh|tea)\s+(?:api|pr|issue|issues|pulls|release))"
@@ -506,6 +518,27 @@ INLINE_CODE = re.compile(
 WRITE_SCRIPTS = {"forge.py", "cards.py", "worktree.py", "state_cas.py"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "ash", "fish"}
 INTERPRETERS = {"node": "e", "nodejs": "e", "perl": "e", "ruby": "e", "php": "r", "lua": "e"}
+# Commands that run another command or reach the forge/board by a path this guard does not parse.
+BLOCKED_COMMANDS = {
+    "sqlite3": "sqlite3 can write the Kanban database directly",
+    "parallel": "parallel runs commands this guard cannot inspect",
+    "nsenter": "nsenter runs a command in another namespace", "unshare": "unshare runs a command in a namespace",
+    "chroot": "chroot runs a command this guard cannot inspect", "strace": "strace runs a command this guard cannot inspect",
+    "ltrace": "ltrace runs a command this guard cannot inspect", "gdb": "gdb can run commands",
+    "systemd-run": "systemd-run runs a command outside the guard", "watch": "watch runs a command this guard cannot inspect",
+    "su": "su runs a command this guard cannot inspect", "runuser": "runuser runs a command this guard cannot inspect",
+    "busybox": "busybox runs applets this guard cannot inspect", "script": "script runs a command this guard cannot inspect",
+    "expect": "expect runs commands this guard cannot inspect", "at": "at schedules a command", "batch": "batch schedules a command",
+    "crontab": "crontab schedules a command", "ssh": "ssh reaches another host", "scp": "scp writes to another host",
+    "sftp": "sftp writes to another host", "nc": "nc opens network connections", "ncat": "ncat opens network connections",
+    "netcat": "netcat opens network connections", "socat": "socat opens network connections", "telnet": "telnet opens network connections",
+    "kill": "kill can stop the dispatcher or other workers", "pkill": "pkill can stop the dispatcher or other workers",
+    "killall": "killall can stop the dispatcher or other workers", "systemctl": "systemctl controls services",
+    "service": "service controls services", "split": "split writes files into the current directory",
+    "csplit": "csplit writes files into the current directory", "rename": "rename moves files", "cpio": "cpio writes files",
+    "ar": "ar writes archives", "7z": "7z writes files", "7za": "7za writes files", "7zr": "7zr writes files", "pax": "pax writes files",
+}
+SCRIPT_RUNNERS = {"uv", "uvx", "pipx", "poetry", "pipenv", "npx", "pnpm", "yarn", "bun", "deno"}
 EDITORS = {"vi", "vim", "nvim", "nano", "emacs", "ed", "ex", "pico", "micro", "joe", "sed-edit"}
 
 ALL_WRITERS = {
@@ -682,8 +715,20 @@ class Guard:
             elif name in ("command", "builtin", "exec", "nohup", "setsid", "unbuffer", "time", "chronic"):
                 i = 1
                 while i < len(words) and words[i].lit().startswith("-"):
+                    if name == "command" and words[i].lit() in ("-v", "-V"):
+                        return  # `command -v NAME` only looks NAME up
                     i += 1
                 words = words[i:]
+            elif name == "flock":
+                i = 1
+                while i < len(words) and words[i].lit().startswith("-"):
+                    i += 2 if words[i].lit() in ("-w", "-E", "--timeout", "--wait", "--conflict-exit-code") else 1
+                rest = words[i + 1:]  # words[i] is the lock file or descriptor
+                if rest and rest[0].lit() in ("-c", "--command"):
+                    if len(rest) > 1:
+                        self.analyze_text(rest[1].lit(), st.copy(), depth + 1)
+                    return
+                words = rest
             elif name in ("nice", "ionice", "stdbuf", "timeout", "taskset", "chrt"):
                 i = 1
                 takes = {"nice": ("-n",), "ionice": ("-c", "-n", "-p"), "stdbuf": (),
@@ -706,6 +751,10 @@ class Guard:
         cmd = posixpath.basename(words[0].lit())
         args = words[1:]
         argt = [a.lit() for a in args]
+        if cmd == "hermes" or cmd.startswith("hermes-") or self.resolves_to_hermes(words[0], st):
+            return self.run_hermes(args)
+        if cmd in BLOCKED_COMMANDS:
+            raise Block("%s: %s" % (cmd, BLOCKED_COMMANDS[cmd]))
         self.check_write_scripts(cmd, args)
 
         if cmd == "eval":
@@ -762,6 +811,31 @@ class Guard:
             for p in targets:
                 self.need_scratch(p, st, cmd)
             return
+        if cmd in ("awk", "gawk", "mawk", "nawk"):
+            for t in argt:
+                if re.search(r"system\s*\(|print[^;}]*>|printf[^;}]*>|\|\s*&?\s*\"|\"\s*\||getline\s*<|@include|inplace", t):
+                    raise Block("awk program that writes a file or runs a command")
+            return
+        if cmd in ("sort", "shuf"):
+            fl, vals, pos = split_opts(args, "otTSk", ("output", "field-separator", "key", "buffer-size", "temporary-directory"))
+            for w in vals.get("o", []) + vals.get("output", []):
+                self.need_scratch(w, st, cmd + " -o")
+            return
+        if cmd == "uniq":
+            fl, vals, pos = split_opts(args, "fswcDu", ())
+            if len(pos) > 1:
+                self.need_scratch(pos[1], st, "uniq output file")
+            return
+        if cmd == "openssl":
+            for k, t in enumerate(argt):
+                if t in ("-out", "-keyout") and k + 1 < len(argt):
+                    self.need_scratch(args[k + 1], st, "openssl " + t)
+            return
+        if cmd == "zip":
+            fl, vals, pos = split_opts(args, "bnztPOFpx", ())
+            if pos:
+                self.need_scratch(pos[0], st, "zip archive")
+            return
         if cmd == "dd":
             for t in argt:
                 if t.startswith("of="):
@@ -802,16 +876,56 @@ class Guard:
             return self.run_wget(args, st)
 
     def check_write_scripts(self, cmd, args):
-        """The PM's own forge/card scripts write to the forge or to Kanban."""
-        first = None
-        if cmd.startswith("python") or cmd in SHELLS or cmd == "uv":
-            for a in args:
-                if not a.lit().startswith("-"):
-                    first = a.lit()
-                    break
-        for cand in (cmd, posixpath.basename(first or "")):
+        """The PM's own forge/card scripts write to the forge or to Kanban; `python -m hermes...`
+        is the hermes CLI by another name."""
+        runner = cmd.startswith("python") or cmd.startswith("pypy") or cmd in SHELLS or cmd in SCRIPT_RUNNERS
+        cands = [cmd]
+        if runner:
+            cands += [posixpath.basename(a.lit()) for a in args]
+        for cand in cands:
             if cand in WRITE_SCRIPTS:
                 raise Block("%s writes to the forge or to Kanban; the checker must not run it" % cand)
+        if runner:
+            t = [a.lit() for a in args]
+            for k, x in enumerate(t):
+                mod = t[k + 1] if x == "-m" and k + 1 < len(t) else (x[2:] if x.startswith("-m") and len(x) > 2 else "")
+                if mod.startswith(("hermes", "kanban")) or posixpath.basename(x) in ("hermes", "hermes_cli"):
+                    raise Block("%s runs the hermes CLI or its code; only `hermes kanban show|list|runs` is allowed" % cmd)
+
+    # -- hermes CLI
+    def resolves_to_hermes(self, head, st):
+        """A command whose path (or PATH lookup, or symlink target) is the hermes launcher."""
+        t = head.lit()
+        try:
+            if "/" in t:
+                found = t if t.startswith("/") or st.cwd is None else posixpath.join(st.cwd, t)
+            else:
+                found = shutil.which(t, path=self.environ.get("PATH"))
+            base = posixpath.basename(real(found)) if found else ""
+            return base == "hermes" or base.startswith("hermes-")
+        except Exception:
+            return False
+
+    HERMES_READ = {"show", "list", "runs"}
+
+    def run_hermes(self, args):
+        t = [a.lit() for a in args]
+        if t in (["--version"], ["version"]):
+            return
+        if t and t[-1] in ("--help", "-h"):
+            return
+        if t and t[0] == "kanban":
+            i = 1
+            if i < len(t) and t[i] == "--board" and i + 1 < len(t):
+                i += 2
+            elif i < len(t) and t[i].startswith("--board=") and len(t[i]) > 8:
+                i += 1
+            if i < len(t) and t[i] in self.HERMES_READ:
+                return
+            raise Block("hermes kanban %s is blocked: a read-only role writes to the board only through "
+                        "its Kanban tools (the CLI allows show, list, runs)" % (t[i] if i < len(t) else ""))
+        raise Block("hermes %s is blocked: only `hermes --version`, `--help` and `hermes kanban "
+                    "[--board B] show|list|runs` are allowed" % (t[0] if t else ""))
 
     # -- shells and interpreters
     def run_shell(self, args, st, depth, seg):
@@ -1188,6 +1302,34 @@ def find_worktree(cwd):
         p = parent
 
 
+def task_workspace(cwd, payload, environ):
+    """The card's own Kanban scratch workspace, or None.
+
+    Hermes runs a dispatched worker with cwd = `<board root>/workspaces/<task id>`
+    (hermes_cli/kanban_db_workspace.py:801-802; default board `<root>/kanban/workspaces/<id>`,
+    other boards `<root>/kanban/boards/<slug>/workspaces/<id>`, kanban_db.py:569-573) and the hook
+    payload carries `extra.kanban_task_id` (agent/shell_hooks.py:96-110, empty unless this is
+    the dispatcher-owned worker). Both must agree: cwd's last component is that id, its parent is
+    `workspaces`, and that sits in the board layout (or HERMES_KANBAN_WORKSPACES_ROOT).
+    """
+    extra = payload.get("extra")
+    tid = extra.get("kanban_task_id") if isinstance(extra, dict) else None
+    if not isinstance(tid, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", tid) or tid in (".", ".."):
+        return None
+    if posixpath.basename(cwd) != tid:
+        return None
+    parent = posixpath.dirname(cwd)
+    if posixpath.basename(parent) != "workspaces":
+        return None
+    pin = environ.get("HERMES_KANBAN_WORKSPACES_ROOT", "").strip()
+    grand = posixpath.dirname(parent)
+    ok = (pin and real(os.path.expanduser(pin)) == parent) \
+        or posixpath.basename(grand) == "kanban" \
+        or (posixpath.basename(posixpath.dirname(grand)) == "boards"
+            and posixpath.basename(posixpath.dirname(posixpath.dirname(grand))) == "kanban")
+    return cwd if ok else None
+
+
 def scratch_roots(environ):
     roots = []
     for v in (environ.get("TMPDIR"), "/tmp", "/var/tmp"):
@@ -1236,9 +1378,16 @@ def evaluate(payload, environ=None, roots=None):
         start = real(wd) if tool == "terminal" and isinstance(wd, str) and wd.startswith("/") else cwd
         rts = scratch_roots(environ) if roots is None else list(roots)
         worktree = find_worktree(cwd)
-        if worktree is None:
-            worktree = cwd
-            if any(real(r) == cwd or inside(real(r), cwd) or inside(cwd, real(r)) for r in rts):
+        # No git worktree at the working directory: a Kanban scratch workspace, a tmp dir or
+        # any plain directory. Nothing is a worktree to exclude; a write is allowed only
+        # under a scratch root. A cwd inside a scratch root is covered by that root, a cwd
+        # outside every root gets no write access at all. The one addition is the card's
+        # own scratch workspace, when the hook input identifies it (it may even sit below a
+        # git repository that contains the Hermes home; a .git in the workspace itself wins).
+        if worktree is None or worktree != cwd:
+            ws = task_workspace(cwd, payload, environ)
+            if ws:
+                rts = rts + [ws]
                 worktree = None
         g = Guard(start, rts, worktree, environ)
         if tool in ("write_file", "patch"):

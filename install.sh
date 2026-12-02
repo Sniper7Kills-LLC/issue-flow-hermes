@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# install.sh — install the issue-flow Hermes port into the three role profiles.
+# install.sh — install the issue-flow Hermes port into the four role profiles.
 #
-#   if-pm      skill issue-flow-pm       + SOUL.md
-#   if-worker  skill issue-flow-worker   + SOUL.md
-#   if-checker skill issue-flow-checker  + SOUL.md + the read-only guard (hooks/readonly-guard.py)
+#   if-pm       skill issue-flow-pm        + SOUL.md
+#   if-worker   skill issue-flow-worker    + SOUL.md
+#   if-checker  skill issue-flow-checker   + SOUL.md + the read-only guard (hooks/readonly-guard.py)
+#   if-verifier skill issue-flow-verifier  + SOUL.md + the read-only guard
 #
 # Target: $HERMES_HOME when set, else ~/.hermes. Profiles live in <target>/profiles/<name>/.
 # Skills go to <profile>/skills/<skill>/ (Hermes finds a skill by directory name or frontmatter
@@ -13,7 +14,7 @@
 #   --create-profiles  create a missing profile with `hermes profile create` (else stop)
 #   --force-soul       overwrite a non-empty SOUL.md that differs from the repository's
 #   --dry-run          print every action, change nothing
-#   --uninstall        remove the three skills and the guard; keep SOUL.md and the profiles
+#   --uninstall        remove the four skills and the guards; keep SOUL.md and the profiles
 #   -h, --help
 #
 # Environment: HERMES_HOME, ISSUE_FLOW_HERMES_BIN (default: hermes).
@@ -27,11 +28,12 @@ HERMES_BIN="${ISSUE_FLOW_HERMES_BIN:-hermes}"
 SHARED_REFS=(forge.md ste.md external-apis.md finding-policy.md)
 GUARD_NAME=readonly-guard.py
 GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage'
-ROLES=(if-pm if-worker if-checker)
+ROLES=(if-pm if-worker if-checker if-verifier)
+GUARDED_ROLES=(if-checker if-verifier)   # read-only roles: they get the guard
 
 CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0
 
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
@@ -51,13 +53,16 @@ skill_for() {
     if-pm) echo issue-flow-pm ;;
     if-worker) echo issue-flow-worker ;;
     if-checker) echo issue-flow-checker ;;
+    if-verifier) echo issue-flow-verifier ;;
   esac
 }
+guarded() { local r; for r in "${GUARDED_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
 description_for() {
   case "$1" in
     if-pm) echo "issue-flow project manager: plans, launches and gates work cards." ;;
     if-worker) echo "issue-flow worker: implements one issue per card." ;;
     if-checker) echo "issue-flow checker: independently verifies acceptance criteria; read-only." ;;
+    if-verifier) echo "issue-flow verifier: checks a deployed change against its URL; read-only." ;;
   esac
 }
 profile_dir() { echo "$HERMES_ROOT/profiles/$1"; }
@@ -187,7 +192,7 @@ $1: ACTION NEEDED: register the read-only guard in $(profile_dir "$1")/config.ya
 EOF
 }
 
-install_guard() { # profile (if-checker only)
+install_guard() { # profile (a guarded role)
   local p="$1" pd src dst cmd cfg json
   pd="$(profile_dir "$p")"; src="$REPO/hooks/$GUARD_NAME"; dst="$pd/hooks/$GUARD_NAME"
   cmd="$(guard_command "$dst")"
@@ -261,7 +266,7 @@ uninstall_profile() { # profile
     [ "$DRY" = 1 ] || rm -rf "$target"
     sk=removed
   fi
-  if [ "$p" = if-checker ]; then
+  if guarded "$p"; then
     gd=absent
     if [ -e "$pd/hooks/$GUARD_NAME" ]; then
       say "$p: remove guard $pd/hooks/$GUARD_NAME"
@@ -302,7 +307,7 @@ for p in "${ROLES[@]}"; do
   ensure_profile "$p"
   install_skill "$p"
   install_soul "$p" "${CREATED_NOW[$p]}"
-  if [ "$p" = if-checker ]; then install_guard "$p"; fi
+  if guarded "$p"; then install_guard "$p"; fi
 done
 
 for p in "${ROLES[@]}"; do
@@ -312,11 +317,13 @@ done
 cat <<EOF
 
 After install, by hand:
-  1. A shell hook runs only after consent. Approve it once for if-checker, or the guard is
-     silently skipped: set auto-accept for that profile
+  1. A shell hook runs only after consent. Approve it once for if-checker and if-verifier, or
+     the guard is silently skipped: set auto-accept for each profile
          HERMES_HOME=$(profile_dir if-checker) $HERMES_BIN config set hooks_auto_accept true
+         HERMES_HOME=$(profile_dir if-verifier) $HERMES_BIN config set hooks_auto_accept true
      then verify with
          HERMES_HOME=$(profile_dir if-checker) $HERMES_BIN hooks doctor
+         HERMES_HOME=$(profile_dir if-verifier) $HERMES_BIN hooks doctor
   2. Set each profile's model and credentials (blank profiles copy the active profile's keys).
   3. Load the skills in running sessions with /reload-skills, or start new sessions.
 EOF

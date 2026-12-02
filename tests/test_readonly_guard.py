@@ -380,6 +380,360 @@ class FileTools(GuardCase):
         self.assertIsNotNone(out)
 
 
+HERMES_BLOCKED = [
+    "hermes kanban comment t_1 hi",
+    "hermes kanban create x",
+    "hermes kanban --board b create x --assignee if-worker",
+    "hermes kanban --board=b complete t_1",
+    "hermes kanban block t_1 reason",
+    "hermes kanban unblock t_1",
+    "hermes kanban archive t_1",
+    "hermes kanban assign t_1 if-pm",
+    "hermes kanban dispatch",
+    "hermes kanban",
+    "hermes kanban --board b",
+    "hermes kanban --board create x",
+    "hermes kanban boards create b",
+    "hermes",
+    "hermes chat -q 'hi'",
+    "hermes -z 'do it'",
+    "hermes config set model x",
+    "hermes profile delete if-pm",
+    "hermes cron create '* * * * *' x",
+    "hermes skills install x",
+    "hermes version --check-updates",
+    "hermes --version && hermes kanban comment t_1 hi",
+    "hermes kanban list; hermes kanban create x",
+    "hermes kanban list | hermes kanban create x",
+    "echo t_1 | xargs hermes kanban comment",
+    "xargs -I{} hermes kanban complete {}",
+    "env HERMES_HOME=/x hermes kanban create y",
+    "HERMES_HOME=/x hermes kanban create y",
+    "env -i hermes kanban create y",
+    "command hermes kanban comment t_1 hi",
+    "/home/u/.local/bin/hermes kanban comment t_1 hi",
+    "./hermes kanban comment t_1 hi",
+    "sh -c 'hermes kanban create x'",
+    'bash -lc "cd W && hermes kanban comment t_1 hi"',
+    "eval 'hermes kanban create x'",
+    "bash <<EOF\nhermes kanban create x\nEOF",
+    "sudo hermes kanban create x",
+    "timeout 5 hermes kanban create x",
+    "nohup hermes kanban create x",
+    "flock /tmp/l hermes kanban create x",
+    "flock /tmp/l -c 'hermes kanban create x'",
+    "find . -exec hermes kanban comment t_1 hi \\;",
+    "echo $(hermes kanban create x)",
+    "(hermes kanban create x)",
+    "hermes-agent kanban create x",
+    "python3 -m hermes_cli.main kanban create x",
+    "python3 -m hermes kanban create x",
+    "python3 /home/u/.local/bin/hermes kanban create x",
+    "hermes kanban show t_1 && hermes kanban complete t_1",
+    "H=hermes; $H kanban create x",
+]
+
+HERMES_ALLOWED = [
+    "hermes --version",
+    "hermes version",
+    "hermes --help",
+    "hermes -h",
+    "hermes kanban --help",
+    "hermes kanban create --help",
+    "hermes kanban comment -h",
+    "hermes config set --help",
+    "hermes kanban show t_1",
+    "hermes kanban show t_1 --json",
+    "hermes kanban list",
+    "hermes kanban list --json",
+    "hermes kanban runs t_1",
+    "hermes kanban --board b show t_1",
+    "hermes kanban --board=b list --json",
+    "hermes kanban --board issue-flow runs t_1 --json",
+    "env HERMES_HOME=/x hermes kanban --board b show t_1",
+    "/home/u/.local/bin/hermes kanban list",
+    "command hermes --version",
+    "command -v hermes",
+    "which hermes",
+    "sh -c 'hermes kanban show t_1'",
+    "echo t_1 | xargs hermes kanban show",
+    "hermes kanban list --json | head -c 200",
+    "hermes --version; hermes kanban list",
+    "timeout 5 hermes kanban show t_1",
+    "echo hermes kanban create x",
+    "grep -n 'hermes kanban create' README.md",
+    "ls hermes",
+]
+
+# Direct routes to the forge or the board that skip the gh/tea/hermes CLIs.
+BYPASS_BLOCKED = [
+    "sqlite3 ~/.hermes/kanban.db 'delete from tasks'",
+    "sqlite3 -readonly ~/.hermes/kanban.db 'select 1'",
+    "python3 -c 'import sqlite3'",
+    "python3 -c 'from hermes_cli import kanban_db'",
+    "python3 -c 'import urllib.request as u; u.urlopen(\"http://x\", b\"d\")'",
+    "python3 -c 'import requests; requests.post(\"http://x\")'",
+    "node -e \"fetch('http://x', {method: 'POST'})\"",
+    "python3 -W ignore skills/issue-flow-pm/scripts/forge.py issue comment",
+    "python3 -X dev cards.py launch --issue 1",
+    "uv run forge.py issue comment",
+    "uv run python cards.py launch",
+    "sh forge.py",
+    "flock /tmp/l git push",
+    "flock /tmp/l -c 'git push'",
+    "watch git push",
+    "parallel git push ::: a",
+    "su -c 'git push' user",
+    "busybox git push",
+    "ssh host git push",
+    "nc host 80",
+    "socat - TCP:host:80",
+    "kill 1234",
+    "pkill -f dispatcher",
+    "awk 'BEGIN{system(\"git push\")}'",
+    "awk '{print > \"f.txt\"}' a",
+    "sort -o W/file W/file",
+    "zip out.zip a",
+    "split -l 10 big.txt",
+]
+BYPASS_ALLOWED = [
+    "awk '{print $1}' file",
+    "sort a | uniq -c | head",
+    "sort -o S/out a",
+    "zip S/out.zip a",
+]
+
+
+class HermesCli(GuardCase):
+    def test_table_sizes(self):
+        self.assertGreaterEqual(len(HERMES_BLOCKED), 12)
+        self.assertGreaterEqual(len(HERMES_ALLOWED), 8)
+
+    def test_blocked(self):
+        for cmd in HERMES_BLOCKED:
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(self.term(cmd), "should be blocked: %r" % cmd)
+
+    def test_allowed(self):
+        for cmd in HERMES_ALLOWED:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.term(cmd), "should be allowed: %r" % cmd)
+
+    def test_same_in_the_scratch_directory_and_in_a_worktree(self):
+        for cwd in (self.work, self.run_dir, self.base):
+            p = self.payload("terminal", command="hermes kanban comment t_1 hi")
+            p["cwd"] = str(cwd)
+            self.assertIsNotNone(guard.evaluate(p, environ=self.env, roots=[str(self.scratch)]), cwd)
+
+    def test_reason_names_the_command(self):
+        self.assertIn("hermes kanban comment", self.term("hermes kanban comment t_1 hi"))
+        self.assertIn("Kanban tools", self.term("hermes kanban create x"))
+        self.assertIn("hermes chat", self.term("hermes chat"))
+
+    def test_launcher_under_another_name_is_found(self):
+        bindir = self.base / "bin"
+        bindir.mkdir()
+        real_hermes = bindir / "hermes"
+        real_hermes.write_text("#!/bin/sh\n")
+        real_hermes.chmod(0o755)
+        link = self.run_dir / "h"
+        os.symlink(real_hermes, link)
+        self.env["PATH"] = "%s:/usr/bin:/bin" % bindir
+        self.assertIsNotNone(self.check("terminal", command="%s kanban create x" % link))
+        self.assertIsNone(self.check("terminal", command="%s kanban list" % link))
+        os.symlink(real_hermes, bindir / "hm")
+        self.assertIsNotNone(self.check("terminal", command="hm kanban create x"))
+
+    def test_other_bypasses(self):
+        for cmd in BYPASS_BLOCKED:
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(self.term(cmd), "should be blocked: %r" % cmd)
+        for cmd in BYPASS_ALLOWED:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.term(cmd), "should be allowed: %r" % cmd)
+
+    def test_end_to_end_exit_code(self):
+        r = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True, cwd=str(self.work),
+                           input=json.dumps(self.payload("terminal", command="hermes kanban comment t_1 hi")),
+                           env=dict(os.environ, TMPDIR=str(self.scratch)))
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(json.loads(r.stdout)["action"], "block")
+        r = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True, cwd=str(self.work),
+                           input=json.dumps(self.payload("terminal", command="hermes kanban --board b show t_1")),
+                           env=dict(os.environ, TMPDIR=str(self.scratch)))
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+
+class NoWorktree(GuardCase):
+    """The working directory is not inside a git worktree: a Kanban scratch workspace."""
+
+    def setUp(self):
+        super().setUp()
+        self.plain = self.base / "plain"          # a directory with no .git, outside every scratch root
+        self.plain.mkdir()
+        self.inroot = self.scratch / "ws"          # a directory with no .git, inside a scratch root
+        self.inroot.mkdir()
+        self.elsewhere = self.base / "elsewhere"
+        self.elsewhere.mkdir()
+
+    def at(self, cwd, tool, extra=None, **tool_input):
+        p = {"hook_event_name": "pre_tool_call", "tool_name": tool, "tool_input": tool_input,
+             "session_id": "s", "cwd": str(cwd), "profile": "if-verifier", "extra": extra or {}}
+        return guard.evaluate(p, environ=self.env, roots=[str(self.scratch)])
+
+    def test_find_worktree_is_none_without_git(self):
+        self.assertIsNone(guard.find_worktree(str(self.plain)))
+        self.assertIsNone(guard.find_worktree(str(self.inroot)))
+        self.assertEqual(guard.find_worktree(str(self.work / "sub")), str(self.work))
+
+    def test_write_file_and_patch(self):
+        for tool in ("write_file", "patch"):
+            for cwd in (self.plain, self.inroot):
+                with self.subTest(tool=tool, cwd=cwd.name):
+                    self.assertIsNone(self.at(cwd, tool, path=str(self.run_dir / "n.txt"), content="x"))
+                    self.assertIsNotNone(self.at(cwd, tool, path=str(self.elsewhere / "n.txt"), content="x"))
+                    self.assertIsNotNone(self.at(cwd, tool, path="/etc/hosts", content="x"))
+                    self.assertIsNotNone(self.at(cwd, tool, path=str(self.work / "a.py"), content="x"))
+            with self.subTest(tool=tool, case="cwd outside every root"):
+                self.assertIsNotNone(self.at(self.plain, tool, path=str(self.plain / "n.txt"), content="x"))
+                self.assertIsNotNone(self.at(self.plain, tool, path="n.txt", content="x"))
+            with self.subTest(tool=tool, case="cwd inside a root"):
+                self.assertIsNone(self.at(self.inroot, tool, path=str(self.inroot / "n.txt"), content="x"))
+                self.assertIsNone(self.at(self.inroot, tool, path="n.txt", content="x"))
+                self.assertIsNotNone(self.at(self.inroot, tool, path="../../n.txt", content="x"))
+
+    def test_shell_redirections(self):
+        s = str(self.run_dir)
+        cases = [
+            # (cwd, command, blocked)
+            (self.plain, "echo x > %s/f" % s, False),
+            (self.plain, "echo x >> %s/f" % s, False),
+            (self.plain, "mkdir -p %s/d && touch %s/d/f" % (s, s), False),
+            (self.plain, "echo x > f", True),
+            (self.plain, "echo x > ./sub/f", True),
+            (self.plain, "echo x > %s/f" % self.elsewhere, True),
+            (self.plain, "echo x > /etc/f", True),
+            (self.plain, "touch f", True),
+            (self.plain, "rm -rf %s" % self.elsewhere, True),
+            (self.plain, "tee out.txt", True),
+            (self.plain, "cd %s && echo x > f" % s, False),
+            (self.plain, "cd %s && echo x > f" % self.elsewhere, True),
+            (self.inroot, "echo x > f", False),
+            (self.inroot, "echo x > %s/f" % self.inroot, False),
+            (self.inroot, "echo x > ../f", False),
+            (self.inroot, "echo x > ../../f", True),
+            (self.inroot, "echo x > %s/f" % self.elsewhere, True),
+            (self.inroot, "cd .. && cd .. && echo x > f", True),
+        ]
+        for cwd, cmd, blocked in cases:
+            with self.subTest(cwd=cwd.name, cmd=cmd):
+                out = self.at(cwd, "terminal", command=cmd)
+                self.assertEqual(out is not None, blocked, out)
+
+    def test_workdir_does_not_widen_access(self):
+        out = self.at(self.plain, "terminal", command="echo x > f", workdir=str(self.elsewhere))
+        self.assertIsNotNone(out)
+        out = self.at(self.plain, "terminal", command="echo x > f", workdir=str(self.run_dir))
+        self.assertIsNone(out)
+
+    def test_git_state_stays_blocked_without_a_worktree(self):
+        for cmd in ("git commit -m x", "git push", "hermes kanban comment t_1 hi", "gh issue comment 1 -b x"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(self.at(self.plain, "terminal", command=cmd))
+        self.assertIsNone(self.at(self.plain, "terminal", command="git status"))
+
+    def test_scratch_root_inside_a_worktree_still_is_not_scratch(self):
+        inner = self.work / "tmp"
+        inner.mkdir()
+        p = self.payload("write_file", path=str(inner / "x"), content="x")
+        self.assertIsNotNone(guard.evaluate(p, environ=self.env, roots=[str(inner)]))
+
+    # ---- the card's own Kanban scratch workspace
+    def ws(self, tid="t_abc12345", layout="default"):
+        if layout == "default":
+            d = self.base / "hh" / "kanban" / "workspaces" / tid
+        else:
+            d = self.base / "hh" / "kanban" / "boards" / "issue-flow" / "workspaces" / tid
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def test_card_workspace_is_writable_when_the_hook_input_names_the_card(self):
+        for layout in ("default", "board"):
+            d = self.ws(layout=layout)
+            extra = {"kanban_task_id": "t_abc12345"}
+            for tool in ("write_file", "patch"):
+                with self.subTest(layout=layout, tool=tool):
+                    self.assertIsNone(self.at(d, tool, extra, path=str(d / "n.txt"), content="x"))
+                    self.assertIsNone(self.at(d, tool, extra, path="n.txt", content="x"))
+                    self.assertIsNone(self.at(d, tool, extra, path=str(d / "a" / "b.txt"), content="x"))
+            with self.subTest(layout=layout, shell=True):
+                self.assertIsNone(self.at(d, "terminal", extra, command="echo x > out.json"))
+                self.assertIsNone(self.at(d, "terminal", extra, command="mkdir -p a && echo x > a/f"))
+
+    def test_card_workspace_is_the_only_extra_writable_place(self):
+        d = self.ws()
+        sibling = self.ws("t_other999")
+        extra = {"kanban_task_id": "t_abc12345"}
+        for path in (str(sibling / "n.txt"), str(d.parent / "n.txt"), str(d.parent.parent / "n.txt"),
+                     str(self.elsewhere / "n.txt"), "/etc/hosts", "../t_other999/n.txt", "../n.txt"):
+            with self.subTest(path=path):
+                self.assertIsNotNone(self.at(d, "write_file", extra, path=path, content="x"))
+        self.assertIsNotNone(self.at(d, "terminal", extra, command="echo x > ../t_other999/f"))
+        self.assertIsNotNone(self.at(d, "terminal", extra, command="rm -rf %s" % sibling))
+        self.assertIsNotNone(self.at(d, "terminal", extra, command="git commit -m x"))
+        self.assertIsNotNone(self.at(d, "terminal", extra, command="hermes kanban complete t_abc12345"))
+
+    def test_card_workspace_needs_a_matching_card_id(self):
+        d = self.ws()
+        for extra in ({}, {"kanban_task_id": ""}, {"kanban_task_id": None}, {"kanban_task_id": "t_other999"},
+                      {"kanban_task_id": "t_abc1234"}, {"kanban_task_id": ".."}, {"kanban_task_id": "../t_abc12345"},
+                      {"kanban_task_id": 5}, "x", None):
+            with self.subTest(extra=extra):
+                p = {"tool_name": "write_file", "tool_input": {"path": str(d / "n.txt"), "content": "x"},
+                     "cwd": str(d), "extra": extra}
+                self.assertIsNotNone(guard.evaluate(p, environ=self.env, roots=[str(self.scratch)]))
+
+    def test_card_workspace_needs_the_board_layout(self):
+        odd = self.base / "other" / "workspaces" / "t_abc12345"
+        odd.mkdir(parents=True)
+        odd2 = self.base / "kanban" / "t_abc12345"
+        odd2.mkdir(parents=True)
+        extra = {"kanban_task_id": "t_abc12345"}
+        for d in (odd, odd2, self.plain):
+            with self.subTest(cwd=str(d)):
+                self.assertIsNotNone(self.at(d, "write_file", extra, path=str(d / "n.txt"), content="x"))
+        # an explicit root pin from HERMES_KANBAN_WORKSPACES_ROOT makes the first layout valid
+        self.env["HERMES_KANBAN_WORKSPACES_ROOT"] = str(odd.parent)
+        self.assertIsNone(self.at(odd, "write_file", extra, path=str(odd / "n.txt"), content="x"))
+
+    def test_card_workspace_with_its_own_git_dir_is_a_worktree(self):
+        d = self.ws()
+        (d / ".git").mkdir()
+        extra = {"kanban_task_id": "t_abc12345"}
+        self.assertIsNotNone(self.at(d, "write_file", extra, path=str(d / "n.txt"), content="x"))
+
+    def test_card_workspace_below_a_git_repository(self):
+        d = self.ws()
+        (self.base / "hh" / ".git").mkdir()
+        extra = {"kanban_task_id": "t_abc12345"}
+        self.assertIsNone(self.at(d, "write_file", extra, path=str(d / "n.txt"), content="x"))
+        self.assertIsNotNone(self.at(d, "write_file", extra, path=str(self.base / "hh" / "config.yaml"), content="x"))
+
+    def test_wire_protocol_with_a_card_workspace(self):
+        d = self.ws()
+        p = {"hook_event_name": "pre_tool_call", "tool_name": "write_file",
+             "tool_input": {"path": str(d / "n.txt"), "content": "x"}, "session_id": "s", "cwd": str(d),
+             "profile": "if-verifier", "extra": {"kanban_task_id": "t_abc12345"}}
+        env = dict(os.environ, TMPDIR=str(self.scratch))
+        r = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(p), capture_output=True, text=True,
+                           env=env, cwd=str(d))
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        p["extra"] = {}
+        r = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(p), capture_output=True, text=True,
+                           env=env, cwd=str(d))
+        self.assertEqual(r.returncode, 2)
+
+
 class FailClosed(GuardCase):
     def test_bad_payloads_block(self):
         for bad in (None, [], "x", 3, {}, {"tool_name": ""}, {"tool_name": "terminal"},

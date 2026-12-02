@@ -33,7 +33,7 @@ if cmd == "create":
     ws = opt("--workspace")
     state["cards"][cid] = {"task": {"id": cid, "status": "ready", "assignee": opt("--assignee"),
                                     "branch_name": opt("--branch"),
-                                    "workspace_path": ws.split(":", 1)[1],
+                                    "workspace_path": ws.split(":", 1)[1] if ws else None,
                                     "model_override": opt("--model")},
                            "comments": [], "runs": []}
     state["keys"][key] = cid
@@ -43,7 +43,7 @@ if cmd == "create":
 card = state["cards"][rest[0]]
 if cmd == "show":
     print(json.dumps({"task": card["task"], "latest_summary": None, "comments": card["comments"],
-                      "events": [], "runs": card["runs"]}))
+                      "events": card.get("events", []), "runs": card["runs"]}))
 elif cmd == "comment":
     card["comments"].append({"author": "pm", "body": " ".join(t for t in rest[1:] if t != "--")})
 elif cmd in ("reopen-review", "unblock"):
