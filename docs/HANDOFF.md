@@ -37,8 +37,7 @@ For the next working session. Read `design.md` first.
 1. Done. `upstream.lock` and a sync check, after the Codex port's `upstream_sync.py`.
 2. Done. `forge.py` and `cards.py` (`launch`, `check`, `check-verdict`, `rework`,
    `checkpoint`, `escalate`, `finish`) and `preflight.py`, with unit tests.
-3. `SOUL.md` for the three roles: written in `profiles/`. Not yet copied into the live
-   profiles, and the profile `if-pm` is not created. Do both with `install.sh`.
+3. Done. Profile `if-pm` and `SOUL.md` for the three roles, installed by `install.sh`.
 4. Skills: `issue-flow-pm`, `issue-flow-worker` and `issue-flow-checker` are written. None
    has run yet. The PM skill finds 158 of the 191 upstream rules by text, and 187 with the
    aliases in `pm-port-aliases.json`; 4 rules are removed (no Hermes equivalent). The
@@ -53,11 +52,14 @@ For the next working session. Read `design.md` first.
 
 Gaps found by the PM port, not yet decided:
 
-- `install.sh` and `hooks/readonly-guard.py` are written and tested against a temporary
-  Hermes home only. The real install has not run. The guard is best effort: it cannot see
-  what a script or a test suite writes, and it lets `hermes kanban` write commands pass.
-  After install the hook needs consent in the `if-checker` profile
-  (`hooks_auto_accept`), or Hermes skips it without a message.
+- `./install.sh --create-profiles --force-soul` ran on the build machine on 2026-12-01:
+  profile `if-pm` created (model `claude-fable-5-2`), the three skills and `SOUL.md` files
+  installed, the guard registered in `if-checker` with `hooks_auto_accept: true`.
+  `hermes hooks test pre_tool_call` fires the guard. `hermes hooks list` still shows it
+  as not allowlisted: consent is recorded when a session of that profile first starts.
+  Check `hermes hooks doctor` after the first checker card. The guard is best effort: it
+  cannot see what a script or a test suite writes, and it lets `hermes kanban` write
+  commands pass.
 - `cards.py` has no command for: the `light` to `standard` step, a fix worker on the
   integration branch (no `issue/` branch, no status change), a card comment or unblock
   after an answer. The PM skill uses raw `hermes kanban` calls for these.
