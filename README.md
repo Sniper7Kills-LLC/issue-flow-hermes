@@ -228,7 +228,7 @@ in `discord.free_response_channels` so that the PM answers without an @mention.
 
 #### What to do after a project is added
 
-![The page after a project is added](docs/images/projects-after-add.png)
+![A project row with its next step](docs/images/projects-next-step.png)
 
 Planning happens in a chat with the PM, not in the page. The page shows the next step and
 the text to give the PM, in the project's Discord channel or in a PM session
@@ -252,11 +252,14 @@ that has a specification gets a **Spec** control on its row.
 
 - The view shows the rendered specification, read-only: the index, each feature, extra
   pages and mockups. Links between the pages work inside the view.
+- Links to a section of the same page scroll to it.
 - Under it you write comments: choose a section of the page you are reading, type, save.
   Comments are written to `docs/specs/review-comments.md` in the project, which is the file
   the planner reads on its next round. You can remove a comment of yours while it is open.
 - The view ends with the text to give the PM: that you left comments and it should revise,
   or that the specification is approved.
+
+![The comment panel and the text for the PM](docs/images/projects-spec-comments.png)
 
 The view never renders, commits or pushes anything. When the rendered pages are older than
 the markdown it says so; the PM renders again on its next round.
