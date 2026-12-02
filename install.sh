@@ -15,11 +15,12 @@
 #   --force-soul       overwrite a non-empty SOUL.md that differs from the repository's
 #   --dry-run          print every action, change nothing
 #   --uninstall        remove the four skills and the guards; keep SOUL.md and the profiles
+#                      (toolsets are not touched)
 #   -h, --help
 #
 # Environment: HERMES_HOME, ISSUE_FLOW_HERMES_BIN (default: hermes).
-# Needs: bash, coreutils, python3; the hermes CLI only for --create-profiles and for
-# registering the guard.
+# Needs: bash, coreutils, python3; the hermes CLI only for --create-profiles, for registering
+# the guard and for the per-role toolsets (`hermes tools list|disable|enable`, platform cli).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,9 +32,21 @@ GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage'
 ROLES=(if-pm if-worker if-checker if-verifier)
 GUARDED_ROLES=(if-checker if-verifier)   # read-only roles: they get the guard
 
+# Toolsets per role. Platform `cli` is what Kanban card runs use (plus `kanban`, added at launch).
+# Hermes toolset names; see `hermes tools list`. A role's other toolsets are left as they are.
+TOOLS_PLATFORM=cli
+RO_OFF=(memory clarify cronjob computer_use image_gen tts video video_gen x_search stt connections session_search)
+declare -A TOOLS_OFF=(
+  [if-pm]="computer_use image_gen tts video video_gen x_search stt"
+  [if-worker]="${RO_OFF[*]}"
+  [if-checker]="${RO_OFF[*]} delegation code_execution browser"
+  [if-verifier]="${RO_OFF[*]} delegation code_execution"
+)
+declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifier]="browser")
+
 CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0
 
-usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
@@ -128,7 +141,7 @@ build_skill() { # $1 skill name -> $STAGE/$1
 }
 
 # ---- per-profile steps; each sets a status word used by the summary ---------------------
-declare -A S_SKILL S_SOUL S_GUARD
+declare -A S_SKILL S_SOUL S_GUARD S_TOOLS
 
 install_skill() { # profile
   local p="$1" skill pd target
@@ -238,6 +251,62 @@ install_guard() { # profile (a guarded role)
   fi
 }
 
+# Print "enabled NAME" / "disabled NAME" lines from `hermes tools list` of a profile; fail if the
+# command fails.
+tools_state() { # profile
+  local out
+  out="$(HERMES_HOME="$(profile_dir "$1")" "$HERMES_BIN" tools list --platform "$TOOLS_PLATFORM" 2>/dev/null)" || return 1
+  printf '%s\n' "$out" | awk '($1=="✓" && $2=="enabled") || ($1=="✗" && $2=="disabled") {print $2, $3}'
+}
+
+# Names from $2.. whose state in the list $1 is not $3 (enabled|disabled); unknown counts as wrong.
+tools_wrong() { # state-lines want name...
+  local state="$1" want="$2" n out=()
+  shift 2
+  for n in "$@"; do
+    printf '%s\n' "$state" | grep -qx "$want $n" || out+=("$n")
+  done
+  echo "${out[*]:-}"
+}
+
+install_tools() { # profile
+  local p="$1" pd state="" off on
+  pd="$(profile_dir "$p")"
+  read -r -a off <<<"${TOOLS_OFF[$p]}"; read -r -a on <<<"${TOOLS_ON[$p]}"
+  if [ "$DRY" = 1 ]; then
+    say "$p: set toolsets (platform $TOOLS_PLATFORM): disable ${off[*]:-none}; enable ${on[*]:-none}"
+    S_TOOLS[$p]=would-set
+    return
+  fi
+  state="$(tools_state "$p")" || state=""
+  local d e
+  d="$(tools_wrong "$state" disabled ${off[@]+"${off[@]}"})"; e="$(tools_wrong "$state" enabled ${on[@]+"${on[@]}"})"
+  if [ -z "$d" ] && [ -z "$e" ]; then
+    say "$p: toolsets unchanged"
+    S_TOOLS[$p]=unchanged
+    return
+  fi
+  local ok=1
+  if [ -n "$d" ]; then
+    # shellcheck disable=SC2086
+    HERMES_HOME="$pd" "$HERMES_BIN" tools disable --platform "$TOOLS_PLATFORM" $d >/dev/null || ok=0
+  fi
+  if [ -n "$e" ]; then
+    # shellcheck disable=SC2086
+    HERMES_HOME="$pd" "$HERMES_BIN" tools enable --platform "$TOOLS_PLATFORM" $e >/dev/null || ok=0
+  fi
+  # `hermes tools` exits 0 on an unknown toolset name, so read the state back.
+  state="$(tools_state "$p")" || state=""
+  if [ "$ok" = 1 ] && [ -z "$(tools_wrong "$state" disabled ${off[@]+"${off[@]}"})" ] \
+     && [ -z "$(tools_wrong "$state" enabled ${on[@]+"${on[@]}"})" ]; then
+    say "$p: toolsets set (platform $TOOLS_PLATFORM): disabled ${d:-none}; enabled ${e:-none}"
+    S_TOOLS[$p]=set
+  else
+    echo "$p: toolsets NOT set as intended; check: HERMES_HOME=$pd $HERMES_BIN tools list"
+    S_TOOLS[$p]=FAILED
+  fi
+}
+
 ensure_profile() { # profile
   local p="$1" pd
   pd="$(profile_dir "$p")"
@@ -257,7 +326,7 @@ uninstall_profile() { # profile
   pd="$(profile_dir "$p")"; skill="$(skill_for "$p")"; target="$pd/skills/$skill"
   if [ ! -d "$pd" ]; then
     say "$p: profile not present, nothing to remove"
-    echo "SUMMARY $p: profile=absent skill=- guard=-"
+    echo "SUMMARY $p: profile=absent skill=- guard=- tools=left-alone"
     return
   fi
   local sk=absent gd=-
@@ -279,7 +348,7 @@ uninstall_profile() { # profile
       gd="$gd,config-entry-remains"
     fi
   fi
-  echo "SUMMARY $p: profile=present skill=$sk guard=$gd soul=left-alone"
+  echo "SUMMARY $p: profile=present skill=$sk guard=$gd soul=left-alone tools=left-alone"
 }
 
 declare -A CREATED_NOW
@@ -303,15 +372,16 @@ fi
 
 for p in "${ROLES[@]}"; do
   CREATED_NOW[$p]=0
-  S_SKILL[$p]="" S_SOUL[$p]="" S_GUARD[$p]="-"
+  S_SKILL[$p]="" S_SOUL[$p]="" S_GUARD[$p]="-" S_TOOLS[$p]="-"
   ensure_profile "$p"
   install_skill "$p"
   install_soul "$p" "${CREATED_NOW[$p]}"
   if guarded "$p"; then install_guard "$p"; fi
+  install_tools "$p"
 done
 
 for p in "${ROLES[@]}"; do
-  echo "SUMMARY $p: skill=${S_SKILL[$p]} soul=${S_SOUL[$p]} guard=${S_GUARD[$p]}$([ "${CREATED_NOW[$p]}" = 1 ] && echo ' profile=created')"
+  echo "SUMMARY $p: skill=${S_SKILL[$p]} soul=${S_SOUL[$p]} guard=${S_GUARD[$p]} tools=${S_TOOLS[$p]}$([ "${CREATED_NOW[$p]}" = 1 ] && echo ' profile=created')"
 done
 
 cat <<EOF

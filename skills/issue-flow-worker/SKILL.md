@@ -515,7 +515,9 @@ This section runs on every run of the card, continuation runs included. The brie
    Imperative title; body covering what/why/how-tested, referencing `#<number>` (do
    **not** write `Closes #` — issues close via the batch PR, which the PM owns; write it
    only when `batch: standalone`). Set the issue label to `status:in-review` (remove
-   `status:in-progress`) with `forge.issue.status.set`.
+   `status:in-progress`) with `forge.issue.status.set`. **Exception: a fix worker.** When your
+   `branch` starts with `fix/`, the issue in your brief is the batch's tracking issue. Do not
+   change its label, here or at any later step.
 3. **Self-review** the diff by specialist lens — correctness, security, maintainability
    (rule by rule against the project's `.claude/rules/quality.md` when it exists, else
    the default slop list: try/catch that only rethrows, defensive casts against

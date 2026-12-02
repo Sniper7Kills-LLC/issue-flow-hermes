@@ -139,7 +139,7 @@ removes it when the fix deploys and verifies.
 
 | verdict | PM action |
 |---|---|
-| `succeeded` | **Verify before declaring done** — build-green ≠ working. Run the deploy verifier against the deployed URL ([below](#the-deploy-verifier-agent-browser-check); the verifier card is not yet available in the Hermes port). On `verified`: remove `status:deploying`, comment confirmation + screenshot. On `broken`/`unreachable`: treat as a deploy failure (rows below). |
+| `succeeded` | **Verify before declaring done** — build-green ≠ working. Run the deploy verifier against the deployed URL ([below](#the-deploy-verifier-agent-browser-check): a card made with `cards.py verify` and read with `cards.py verify-verdict`). On `verified`: remove `status:deploying`, comment confirmation + screenshot. On `broken`/`unreachable`: treat as a deploy failure (rows below). |
 | `failed` / `rolled-back` (cause `code-regression`) | `forge.issue.status.set <n> status:deploy-failed` (removes `status:deploying`), then open a `priority:high` `type:hotfix` `status:ready` **hotfix issue** citing the failed deploy, commit, failing step, and log excerpt. Hotfixes **bypass batching**: schedule a standalone worker immediately (`ci: run`, normal PR straight to dev — the merge gate follows the batch-PR column of `prAuthority`, [session-config.md](session-config.md)). |
 | `failed` (cause `config`/`secret`/`quota`/`infra`) | `forge.issue.status.set <n> status:deploy-failed` (removes `status:deploying`), then route for **human input as a comment** — `needs human input: <what>` naming the cause — and surface it to the user per the feedback policy. **No second `status:` label:** `deploy-failed` stays the only one, so no park is added here for Stage A0 step 3b to destroy. The cost is that the issue is not in the Stage A step 4 `status:needs-feedback` gather; the surfacing is what reaches the user. Do not guess at infra/secret changes. |
 | `timed-out` | A deployment was observed but never reached a terminal state in the budget. Re-query once (run the status command directly). Still not terminal → surface to the user with the job id/link — never assume success. Leave `status:deploying` in place. |
@@ -201,11 +201,12 @@ not be reported as one the merge triggered.
 A green build doesn't prove the app runs. After a deployment reports `succeeded` (and
 optionally for a PR preview), the deploy verifier checks the deployed app.
 
-**Not yet available in the Hermes port.** The design runs the verifier as a card on an
-`if-verifier` profile with a browser (a later phase). Upstream, it drives a real browser
-through the **Playwright** and **Chrome DevTools** MCP servers: it loads the URL, checks
+The verifier is a card on the `if-verifier` profile with the `issue-flow-verifier` skill, a
+port of upstream `agents/deploy-verifier.md`. It drives a real headless browser through the
+Hermes `browser` toolset: it loads the URL, checks
 HTTP/render/expected-content/console/network, screenshots, and returns
-`verified | broken | unreachable`. Its brief:
+`verified | broken | unreachable` with `kanban_complete`. It never writes to the repository
+or the forge. Its brief:
 
 ```
 url:      <deployed or PR-preview URL>
@@ -214,12 +215,34 @@ expect:   <optional text/selectors that must be present>
 issue/pr: #<n> / PR #<m>
 ```
 
-Until the verifier card exists, run the check that the upstream verifier falls back to when
-no browser is available: give the same brief to one `delegate_task` child, which loads the
-URL with `web_extract` or `curl`, checks the HTTP status and the expected content, and
-returns `verified | broken | unreachable`. Say in the confirmation comment and in the digest
-that no browser check ran. A `broken`/`unreachable` verdict flows into the same hotfix /
-needs-feedback routing as a deploy failure.
+Write the brief to a file and launch the card:
+
+```bash
+python3 ${HERMES_SKILL_DIR}/scripts/cards.py verify --issue <tracking issue> --sha <deployed sha> \
+  --url <url> --brief-file <brief file> [--tier standard|strong]
+```
+
+The brief must contain the URL (the script checks it) and stay under 8192 characters. Tier
+`light` is refused. The card has no worktree: Hermes gives it a scratch directory. Its
+idempotency key is `if-verify:<tracking issue>:<sha>`, so a second check at the same SHA
+needs the first card archived first (`hermes kanban --board <slug> archive <card>`); after
+the archive the same command makes a new card.
+
+**One browser-driving agent at a time.** Before the launch, check that no verify card is in
+`ready` or `running` on any board of this machine: `hermes kanban boards list` names the
+boards, and `hermes kanban --board <board> list --json --assignee if-verifier` lists the
+verify cards of one board. One in flight → launch nothing now, and check again at your next
+turn.
+
+The card reaching `done` reaches the PM through the board watch (SKILL.md Stage C,
+*Reading a worker notification*). Then `cards.py verify-verdict --card <id>` prints
+`{"card", "verdict", "summary"}`, where `verdict` is the verifier's JSON (exit 2 while the
+card is not `done`). Its `screenshot` field is a path on this machine.
+
+When the browser does not start, the verifier itself falls back to an HTTP/content check
+with `curl` or `web_extract` and says so in `detail`. From that fallback it returns
+`verified` only when `expect` was given and found. A `broken`/`unreachable` verdict flows
+into the same hotfix / needs-feedback routing as a deploy failure.
 
 ## Recovery note
 

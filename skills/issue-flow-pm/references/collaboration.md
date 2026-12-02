@@ -113,12 +113,13 @@ PM does three things, in this order:
    differently, and whether to keep or discard work already done. A running card:
    `hermes kanban --board <slug> comment <card> "<text>"` (and `reclaim` when it cannot
    wait). A card in `review`: `cards.py rework` with the correction as the findings file. A
-   `blocked` card: the comment, then `hermes kanban --board <slug> unblock <card>`.
+   `blocked` card: `cards.py answer` with the correction as the text file.
 3. Carry on. Do **not** block waiting for an acknowledgement — the worker folds it into its
    next step and reports at its verdict as usual.
 
 What is worth pushing: an answer to a question the worker parked (its card is `blocked`:
-comment, restore the status label, then unblock — SKILL.md C1, `needs-feedback`), a scope
+`cards.py answer` with `--status` set to the label the worker had — SKILL.md C1,
+`needs-feedback`), a scope
 change or new
 constraint on that issue, a human review comment on its PR, a decision that invalidates the
 plan it was handed, and a sibling's discovery that breaks an assumption it is working from

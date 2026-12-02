@@ -1,7 +1,7 @@
 {
  "rule-global-eae2bff2": {
   "class": "reworded",
-  "alias": "The other roles have their own **self-contained** runbooks and never load this one: the `issue-flow-worker` skill (the worker, on the `if-worker` profile) and the deploy verifier (Stage D's browser check, not yet available in the Hermes port)."
+  "alias": "The other roles have their own **self-contained** runbooks and never load this one: the `issue-flow-worker` skill (the worker, on the `if-worker` profile) and the `issue-flow-verifier` skill (the deploy verifier, Stage D's browser check, on the `if-verifier` profile)."
  },
  "rule-global-e69a6c9e": {
   "class": "reworded",
@@ -123,8 +123,8 @@
  },
  "rule-C2-aa9a4e2c": {
   "class": "replaced",
-  "alias": "On failure either way: launch a fix worker on the tracking issue — `cards.py launch --issue <tracking issue> --slug ci-fix --base <remote>/<integration-branch>`, with a brief whose plan names the failing checks — and read its events per *Reading a worker notification* above.",
-  "mechanism": "A fix worker is a card launched with `cards.py launch` on the tracking issue (gap: cards.py has no integration-branch mode)."
+  "alias": "On failure either way: launch a fix worker on the tracking issue — `python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --fix --issue <tracking issue> --slug ci-fix --base <remote>/<integration-branch> --brief-file <file>` (with `--tier` as for any worker), with a brief whose plan names the failing checks — and read its events per *Reading a worker notification* above.",
+  "mechanism": "A fix worker is a card launched with `cards.py launch --fix` on the tracking issue. It works on `fix/<tracking issue>-<slug>` and lands through a PR into the integration branch that the PM gates and squash-merges; upstream's fix worker commits on the integration branch itself."
  },
  "rule-D-a8806412": {
   "class": "reworded",

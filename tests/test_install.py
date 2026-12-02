@@ -85,8 +85,17 @@ class InstallBase(unittest.TestCase):
         e.update(env or {})
         return subprocess.run([str(self.install), *args], capture_output=True, text=True, env=e, cwd=str(self.tmp))
 
-    def calls(self):
+    def all_calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def calls(self):
+        """Every logged call except the read-only `tools list` (install.sh reads state with it)."""
+        return [c for c in self.all_calls() if " tools list" not in c]
+
+    def tool_state(self, role):
+        """Toolset name -> state, as the fake keeps it for a profile (defaults when never written)."""
+        f = self.profile(role) / "fake-tools"
+        return dict(l.split() for l in f.read_text().splitlines()) if f.exists() else {}
 
     def installed(self, role):
         return self.profile(role) / "skills" / ROLES[role]
@@ -524,6 +533,143 @@ class SkillReferences(InstallBase):
         text = (self.installed("if-worker") / "SKILL.md").read_text()
         self.assertIn("${HERMES_SKILL_DIR}/scripts/gitea-ci-watch.sh", text)
         self.assertTrue(os.access(self.installed("if-worker") / "scripts" / "gitea-ci-watch.sh", os.X_OK))
+
+
+
+RO_OFF = "memory clarify cronjob computer_use image_gen tts video video_gen x_search stt connections session_search"
+
+
+class Toolsets(InstallBase):
+    def tool_calls(self):
+        out = {}
+        for c in self.calls():
+            m = re.match(r"HERMES_HOME=(\S+) (tools .*)$", c)
+            if m:
+                out.setdefault(Path(m.group(1)).name, []).append(m.group(2))
+        return out
+
+    def test_exact_calls_per_role_on_a_fresh_install(self):
+        self.make_profiles()
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = self.tool_calls()
+        # fresh profile: video, video_gen, x_search and stt are already off, so calls name only the rest
+        self.assertEqual(got["if-pm"], ["tools disable --platform cli computer_use image_gen tts",
+                                        "tools enable --platform cli kanban"])
+        self.assertEqual(got["if-worker"], [
+            "tools disable --platform cli memory clarify cronjob computer_use image_gen tts connections session_search"])
+        self.assertEqual(got["if-checker"], [
+            "tools disable --platform cli memory clarify cronjob computer_use image_gen tts connections "
+            "session_search delegation code_execution browser"])
+        self.assertEqual(got["if-verifier"], [
+            "tools disable --platform cli memory clarify cronjob computer_use image_gen tts connections "
+            "session_search delegation code_execution"])
+
+    def test_state_after_install_matches_policy(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        for role, off in (("if-worker", RO_OFF.split()),
+                          ("if-checker", RO_OFF.split() + ["delegation", "code_execution", "browser"]),
+                          ("if-verifier", RO_OFF.split() + ["delegation", "code_execution"]),
+                          ("if-pm", "computer_use image_gen tts video video_gen x_search stt".split())):
+            st = self.tool_state(role)
+            for n in off:
+                self.assertEqual(st[n], "disabled", (role, n))
+        keep = {"if-worker": "web browser terminal file code_execution vision skills todo delegation",
+                "if-checker": "web terminal file vision skills todo",
+                "if-verifier": "web browser terminal file vision skills todo",
+                "if-pm": "web browser terminal file code_execution vision skills todo kanban memory "
+                         "session_search connections clarify delegation cronjob"}
+        for role, names in keep.items():
+            for n in names.split():
+                self.assertEqual(self.tool_state(role)[n], "enabled", (role, n))
+
+    def test_every_call_is_addressed_to_the_profile_and_uses_the_cli_platform(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        for c in self.calls():
+            if " tools " in c:
+                role = c.split(" ")[0].split("/")[-1]
+                self.assertIn(role, ROLES)
+                self.assertIn("--platform cli", c)
+                self.assertTrue(c.startswith(f"HERMES_HOME={self.profile(role)} "), c)
+
+    def test_second_run_makes_no_tools_change(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        n = len(self.tool_calls()["if-pm"]) + len(self.tool_calls()["if-checker"])
+        before = {r: self.tool_state(r) for r in ROLES}
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.tool_calls()["if-pm"]) + len(self.tool_calls()["if-checker"]), n)
+        self.assertEqual({x: self.tool_state(x) for x in ROLES}, before)
+        for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
+            self.assertIn("tools=unchanged", l)
+
+    def test_only_wrong_toolsets_are_changed(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        self.log.unlink()
+        # someone turns memory back on for the worker and browser off for the verifier
+        subprocess.run([str(FAKE), "tools", "enable", "memory"], env=dict(self.env, HERMES_HOME=str(self.profile("if-worker"))), check=True)
+        subprocess.run([str(FAKE), "tools", "disable", "browser"], env=dict(self.env, HERMES_HOME=str(self.profile("if-verifier"))), check=True)
+        self.log.unlink()
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tool_calls(), {"if-worker": ["tools disable --platform cli memory"],
+                                             "if-verifier": ["tools enable --platform cli browser"]})
+        self.assertEqual(self.tool_state("if-worker")["memory"], "disabled")
+        self.assertEqual(self.tool_state("if-verifier")["browser"], "enabled")
+
+    def test_summary_lines_carry_tools(self):
+        self.make_profiles()
+        r = self.run_install()
+        lines = [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]
+        self.assertEqual(len(lines), 4)
+        for l in lines:
+            self.assertIn("tools=set", l)
+        r = self.run_install("--dry-run")
+        for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
+            self.assertIn("tools=would-set", l)
+
+    def test_one_report_line_per_profile(self):
+        self.make_profiles()
+        r = self.run_install()
+        for role in ROLES:
+            self.assertEqual(len([l for l in r.stdout.splitlines() if l.startswith(f"{role}: toolsets")]), 1)
+
+    def test_dry_run_makes_no_hermes_call(self):
+        self.make_profiles()
+        r = self.run_install("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.all_calls(), [])
+        self.assertIn("if-checker: set toolsets", r.stdout)
+        self.assertFalse((self.profile("if-checker") / "fake-tools").exists())
+
+    def test_uninstall_makes_no_tools_call(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        state = {r: self.tool_state(r) for r in ROLES}
+        self.log.unlink()
+        r = self.run_install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([c for c in self.all_calls() if " tools " in c], [])
+        self.assertEqual({x: self.tool_state(x) for x in ROLES}, state)
+        for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
+            self.assertIn("tools=left-alone", l)
+
+    def test_failing_tools_command_is_reported(self):
+        self.make_profiles()
+        r = self.run_install(env={"FAKE_TOOLS_FAIL": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
+            self.assertIn("tools=FAILED", l)
+
+    def test_created_profile_gets_toolsets(self):
+        r = self.run_install("--create-profiles")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tool_state("if-checker")["browser"], "disabled")
+        self.assertEqual(self.tool_state("if-pm")["kanban"], "enabled")
 
 
 if __name__ == "__main__":

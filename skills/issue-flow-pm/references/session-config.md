@@ -87,8 +87,8 @@ keeps only upstream keys, in the upstream format.
   | Key | Meaning |
   |---|---|
   | `pluginVersion` | The version that last ran this project under Hermes (see below). |
-  | `modelLight` | The model of the `light` tier. Missing: no override, the `if-worker` profile's own model. |
-  | `modelStandard` | The model of the `standard` tier. Missing: no override, the profile's own model. |
+  | `modelLight` | The model of the `light` tier. Missing: no override, the `if-worker` profile's own model, and `cards.py step-up` fails. |
+  | `modelStandard` | The model of the `standard` tier. Missing: no override, the profile's own model, and `cards.py step-up` fails. |
   | `modelStrong` | The model of the `strong` tier. Missing: `cards.py launch --tier strong` and `cards.py escalate` fail. |
 
   ```json

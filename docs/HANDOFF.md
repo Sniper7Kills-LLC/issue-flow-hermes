@@ -50,31 +50,44 @@ For the next working session. Read `design.md` first.
 6. Run on 2026-12-01: see `exit-test-2026-12-01.md`. Batch PR open, escalation shown. Not
    shown: a rework round after a failed independent check. Eight findings to act on.
 
-Gaps found by the PM port, not yet decided:
+## Phase 3 and the gap closing (2026-12-01, after the exit test)
 
-- `./install.sh --create-profiles --force-soul` ran on the build machine on 2026-12-01:
-  profile `if-pm` created (model `claude-fable-5-2`), the three skills and `SOUL.md` files
-  installed, the guard registered in `if-checker` with `hooks_auto_accept: true`.
-  `hermes hooks test pre_tool_call` fires the guard. `hermes hooks list` still shows it
-  as not allowlisted: consent is recorded when a session of that profile first starts.
-  Check `hermes hooks doctor` after the first checker card. The guard is best effort: it
-  cannot see what a script or a test suite writes, and it lets `hermes kanban` write
-  commands pass.
-- `cards.py` has no command for: the `light` to `standard` step, a fix worker on the
-  integration branch (no `issue/` branch, no status change), a card comment or unblock
-  after an answer. The PM skill uses raw `hermes kanban` calls for these.
-- A second check at the same SHA and a relaunch after `archive` depend on Hermes making a
-  new card for a reused idempotency key after archive. Not verified.
-- Not verified against the real CLI: where the block reason is in `show --json`, the
-  field names of `list --json`, and whether `list --json` output is stable between
-  polls (the fallback watch compares it).
-- A `crossCheck` URL added after launch goes in a card comment; the worker runbook reads
-  it only from the brief.
-- The worker runbook says a worker runs on `standard`; design section 12 also allows
-  `light` and `strong` at plan time. Design 4.2 and 12 disagree on the tier of the PM's
-  children (the skill uses `light`).
-- The hard rule "a deploy is done only when browser-verified" is kept, but the verifier
-  is phase 3; Stage D uses an HTTP check until then.
+Built, tested with fakes, not yet run live:
+
+- `cards.py`: `step-up`, `answer`, `block-reason`, `launch --fix`, `verify`,
+  `verify-verdict` (contract section 8.1). The PM skill uses them.
+- Role `if-verifier`: skill `issue-flow-verifier`, `SOUL.md`, guard. Not verified: that a
+  headless card can open the browser.
+- `usage.py`: run on the real `if-spike` board; see the cost table in the session notes
+  ($3.70 for 22 card runs of the two exit-test runs).
+- `install.sh`: four roles, the guard on `if-checker` and `if-verifier`, and a toolset
+  step (memory off for card roles, and so on).
+- The guard blocks `hermes` CLI writes and direct board database access.
+
+Open:
+
+- A card parked by the checkpoint chain cap stays in `review`: no verified move from
+  `review` to `blocked`.
+- A comment on a running card is a raw `hermes kanban comment` call (three places).
+- A fix worker opens a PR from `fix/<T>-<slug>` into the integration branch. Upstream
+  commits on the integration branch itself.
+- Design 4.2 and 12 disagree on the tier of the PM's children (the skill uses `light`).
+- `hermes send` has no target on the build machine.
+- Not shown live: check fails, rework, check passes; `needs-feedback` and `answer`;
+  `step-up`; a fix worker; a verifier card.
+
+## Operator decisions for later phases (2026-12-01)
+
+- Discord: one bot for everything. One private server; a category for each client; a
+  channel for each project. Hermes binds a prompt to a channel (`discord.channel_prompts`),
+  not to a category, and has no per-channel working directory: the PM skill must take the
+  repository path from the channel prompt.
+- Client branding and background go in the repository (`AGENTS.md`, spec), not in the
+  `if-*` profiles. Cards are assigned to `if-worker` by name.
+- A dashboard plugin (web dashboard SDK: `manifest.json`, JS bundle, FastAPI routes under
+  `/api/plugins/<name>/`) with a "Projects" tab: list projects, add a project (clone,
+  board, config files, labels, channel prompt), show usage. It writes one registry file
+  that maps project to repository path, board and channel id, grouped by client.
 
 Use the cheapest model that fits each task. Scripts and runbooks: standard tier. The PM
 skill port: strong tier.

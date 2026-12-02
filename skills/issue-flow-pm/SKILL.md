@@ -88,8 +88,9 @@ Neither is required — issue-flow works on any triage-able tracker. `project-pl
 
 This file is the **PM's** operating manual — it is the only role that reads it. The
 other roles have their own **self-contained** runbooks and never load this one: the
-`issue-flow-worker` skill (the worker, on the `if-worker` profile) and the deploy
-verifier (Stage D's browser check, not yet available in the Hermes port). Stage C1 also
+`issue-flow-worker` skill (the worker, on the `if-worker` profile) and the
+`issue-flow-verifier` skill (the deploy verifier, Stage D's browser check, on the
+`if-verifier` profile). Stage C1 also
 creates a card for the `issue-flow-checker` skill (on the `if-checker` profile), which
 checks a branch against its acceptance criteria before a merge. The PM creates their cards
 with `cards.py` and passes only a short per-task brief as the card body; everything else
@@ -110,8 +111,8 @@ what the issue needs:
 State the tier and a one-line reason in the plan comment, and pass the same tier to
 `cards.py launch --tier`. The criteria checker never runs below `standard`, whatever the
 worker's tier: it is the guard against a cheap worker's partial fix (`cards.py check`
-refuses `light`). A `light` worker that fails goes to `standard` first, and that step is
-not the escalation. The one escalation of Stage C1 ("Escalation to the strong tier") is the
+refuses `light`). A `light` worker that fails goes to `standard` first
+(`cards.py step-up`), and that step is not the escalation. The one escalation of Stage C1 ("Escalation to the strong tier") is the
 move to `strong`, and `cards.py escalate` is the only command that does it. Your own
 `delegate_task` children (locate, cross-check, batch review, log reads) take their model
 from the delegation settings of the `if-pm` profile; `delegate_task` has no model
@@ -363,7 +364,8 @@ is an accelerator, never a dependency.
    in `.issue-flow.hermes.local.json` (gitignored). Never put a Hermes key in
    `.issue-flow.json`, and never read or write `.issue-flow.codex.json`. The tier map is
    not a startup question: state it in the first digest, and say so when `modelStrong` is
-   missing, because `cards.py escalate` then fails. Full option
+   missing, because `cards.py escalate` then fails. Say so too when `modelLight` or
+   `modelStandard` is missing, because `cards.py step-up` then fails. Full option
    tables, the authority matrix and how practices are enforced:
    [references/session-config.md](references/session-config.md).
    **Worker worktrees are created by `cards.py launch`, not by you and not by the worker.**
@@ -390,12 +392,13 @@ is an accelerator, never a dependency.
    `if-worker` profile decide what a worker may run (how a headless worker handles a
    destructive command is not yet verified). If a worker returns `blocked` on a refused
    command, that is a settings gap: surface the exact command to the user, get it allowed
-   on the `if-worker` profile, and run the card again (a card comment that says what
-   changed, then `hermes kanban --board <slug> unblock <card>`) rather than retrying
-   blindly.
+   on the `if-worker` profile, and run the card again (write what changed to a file, then
+   `python3 ${HERMES_SKILL_DIR}/scripts/cards.py answer --issue <n> --card <id> --text-file
+   <file> --status <label>`, with the status label the worker had: `status:in-review` when
+   its PR is open, `status:in-progress` otherwise) rather than retrying blindly.
 12. **State recovery.** Re-adopt unfinished work before picking new work:
    - `git branch -r` entries `epic/*` / `batch/*` → live batches: reconcile against their tracking issue's checklist (which members sub-merged, which are in flight).
-   - This repository's cards (`hermes kanban --board <slug> list --json`) and the `git worktree list` entries under `.worktrees/` → rebuild the issue-to-card map. The issue's `worker launched: <card id>` comment names its card, and a worker card's title starts `#<n>`. Cards outlive a PM session, so a card from an earlier session is not dead. A card in `running` or `ready` is still in flight: leave it and count its slot. A card in `review` or `blocked` holds a verdict that may not be gated yet: read it per *Reading a worker notification* (Stage C), unless its issue is already parked on that verdict. A `.worktrees/check_<n>` tree is a leftover criteria check: remove it with `git worktree remove -f -f`, archive its card (`hermes kanban --board <slug> archive <card>`), and check again when the issue reaches the gate. A `.worktrees/worker_<n>` tree whose card is `done` or `archived`, or that has no card, belongs to no live card. If its issue is parked (`status:needs-feedback` / `status:blocked` — a parked tree was kept on purpose, because it holds unpushed or uncommitted work), leave it and list it in the digest. Otherwise adopt the work from the **branch and its PR**, not the directory: remove the tree with `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n>` (it refuses a tree with uncommitted or unpushed work: then commit and push what the tree holds with `git -C <tree>`, or ask the user, first), `git worktree prune`, archive the old card, and launch the issue again with `--base <remote>/issue/<n>-<slug>`.
+   - This repository's cards (`hermes kanban --board <slug> list --json`) and the `git worktree list` entries under `.worktrees/` → rebuild the issue-to-card map. The issue's `worker launched: <card id>` comment names its card, and a worker card's title starts `#<n>`. Cards outlive a PM session, so a card from an earlier session is not dead. A card in `running` or `ready` is still in flight: leave it and count its slot. A card in `review` or `blocked` holds a verdict that may not be gated yet: read it per *Reading a worker notification* (Stage C), unless its issue is already parked on that verdict. A `.worktrees/check_<n>` tree is a leftover criteria check: remove it with `git worktree remove -f -f`, archive its card (`hermes kanban --board <slug> archive <card>`), and check again when the issue reaches the gate. A `.worktrees/worker_<n>` tree whose card is `done` or `archived`, or that has no card, belongs to no live card. If its issue is parked (`status:needs-feedback` / `status:blocked` — a parked tree was kept on purpose, because it holds unpushed or uncommitted work), leave it and list it in the digest. Otherwise adopt the work from the **branch and its PR**, not the directory: remove the tree with `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n>` (it refuses a tree with uncommitted or unpushed work: then commit and push what the tree holds with `git -C <tree>`, or ask the user, first), `git worktree prune`, archive the old card (`hermes kanban --board <slug> archive <card>`; after the archive, `cards.py launch` makes a new card for the issue), and launch the issue again with `--base <remote>/issue/<n>-<slug>`.
    - Open PRs (draft sub-PRs and open batch PRs) → resume at the right stage (sub-merge, batch gate, CI, integrate). A `worker launched: <card id>` comment from an earlier session names a card that may still be live: read its state first, and never launch a second card for an issue whose card is open.
    - Issues/tracking issues labeled **`status:awaiting-review`** → a previous session stopped holding a PR for a human. Re-check the PR: an approving review landed → resume at the merge it was waiting on; changes requested → route to a fix worker and re-request review; still waiting → carry it in the digest and leave it, don't re-request review on every session.
    - Recently merged batch PRs whose deployment hasn't been confirmed → resume Stage D.
@@ -738,6 +741,11 @@ the session (verified in the exit test of 2026-12-01). The board watch is the on
   base=$(s); while sleep 60; do now=$(s) || continue; [ "$now" != "$base" ] && { echo board-changed; exit 0; }; done
   ```
 
+  `list --json` prints a JSON list. Each element has `id`, `title`, `assignee`, `status`,
+  `model_override`, `branch_name` and `workspace_path`, among other fields. The watch
+  compares the bytes of the output: two calls with no change between them print the same
+  bytes.
+
   When it exits, read the board once (`hermes kanban --board <slug> list --json`), act on
   each card whose state you have not handled yet, and launch the watch again. Your own
   `cards.py` commands also change the board, so an exit can bring nothing new. Never poll
@@ -754,15 +762,19 @@ Read each event in this order:
 3. **A worker card in `review` or `blocked`, or a checker card in `done`, with verdict
    JSON** → read it with `hermes kanban --board <slug> show <card> --json`. For `review`,
    the verdict is the `metadata` of the last run (the worker verdict, `outcome` included).
-   For `blocked`, it is the block reason, the verdict JSON as a string; the newest card
-   comment holds the question or the blocker in full. For a checker card, run
+   For `blocked`, it is the block reason, the verdict JSON as a string: run
+   `python3 ${HERMES_SKILL_DIR}/scripts/cards.py block-reason --card <id>`, whose `verdict`
+   field is the worker verdict when the reason parses as JSON (`null` otherwise). The
+   worker's last card comment before the `BLOCKED: <reason>` comment that Hermes adds holds
+   the question or the blocker in full. For a checker card, run
    `cards.py check-verdict` (C1 step 1c). Act on its `outcome` (C1 below, or the C2 step
    that launched it).
 4. **No verdict JSON** (a card that Hermes blocked after failed runs, or metadata that does
    not parse) → run the card once more with a card comment that asks for the verdict JSON:
    `cards.py rework` with that request as the findings file when the card is in `review`;
-   for a `blocked` card, `hermes kanban --board <slug> comment <card> "<request>"`, then
-   `hermes kanban --board <slug> unblock <card> --reason "verdict missing"`. If the next
+   for a `blocked` card (`cards.py block-reason` prints `"verdict": null`),
+   `cards.py answer --issue <n> --card <id> --text-file <file>` with that request as the
+   text. If the next
    run still returns none, treat it as `blocked` with what it did say. Never hold the slot
    waiting for a notification that nothing will send.
 
@@ -770,11 +782,12 @@ Read each event in this order:
 
 Triggered by a worker's verdict on its card — read it as above. Act on its `outcome`:
 
-- **`needs-feedback`** → `forge.issue.status.set <n> status:needs-feedback` (removes whichever single `status:` label the issue is carrying — the outcome arrives from either `status:in-progress` or `status:in-review`), post the worker's `question` as an issue comment, park per the feedback policy. The card stays `blocked` and keeps its worktree and branch: do not remove the tree ([worktrees.md](references/worktrees.md#parked-standalone-worktrees)). When the answer arrives (Stage A0 step 2, Stage A step 4), record it on the issue first, then send it to the same card when a slot is free: `hermes kanban --board <slug> comment <card> "<the answer, or a link to it>"` (at most 2048 characters), restore the status label the worker had (`status:in-review` when its PR is open, `status:in-progress` otherwise), and `hermes kanban --board <slug> unblock <card> --reason "answered"`. The same card runs again in the same worktree and reads the answer. Free the slot → Stage A/B. **Never escalate a `needs-feedback` verdict to the strong tier.** It is a product question for the operator, and a stronger model cannot answer it.
+- **`needs-feedback`** → `forge.issue.status.set <n> status:needs-feedback` (removes whichever single `status:` label the issue is carrying — the outcome arrives from either `status:in-progress` or `status:in-review`), post the worker's `question` as an issue comment, park per the feedback policy. The card stays `blocked` and keeps its worktree and branch: do not remove the tree ([worktrees.md](references/worktrees.md#parked-standalone-worktrees)). When the answer arrives (Stage A0 step 2, Stage A step 4), record it on the issue first, then send it to the same card when a slot is free: write the answer, or a link to it, to a file (at most 2048 characters) and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py answer --issue <n> --card <id> --text-file <file> --status <label>`, with `--status` the status label the worker had (`status:in-review` when its PR is open, `status:in-progress` otherwise). It adds the answer as a card comment, queues the card again with `unblock`, and sets the label. The card must be `blocked` (exit 2 otherwise). The same card runs again in the same worktree and reads the answer. Free the slot → Stage A/B. **Never escalate a `needs-feedback` verdict to the strong tier.** It is a product question for the operator, and a stronger model cannot answer it.
 - **`blocked`** → **first, is this your own bookkeeping?** If the `blocker` names a missing,
   empty or unresolvable `crossCheck`, the issue is not blocked — you are. Post (or repair) the
-  step-4 cross-check comment, then give the card the URL: a card comment
-  `crossCheck: <URL>`, then `hermes kanban --board <slug> unblock <card> --reason "crossCheck posted"`.
+  step-4 cross-check comment, then give the card the URL: write `crossCheck: <URL>` to a
+  file and run `cards.py answer --issue <n> --card <id> --text-file <file>`, with no
+  `--status`.
   Do **not**
   label `status:blocked`: Stage A skips that label, so parking here would strand a perfectly
   workable issue on your own omission. **Second, is the blocker technical?** The worker
@@ -785,8 +798,9 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
   base that is red without the change, an external service. Otherwise
   `forge.issue.status.set <n> status:blocked`
   (removes whichever single `status:` label the issue is carrying), comment naming the
-  `blocker`. The card stays `blocked` with its worktree; when the blocker is gone, say on
-  the card what changed and unblock it. Free the slot.
+  `blocker`. The card stays `blocked` with its worktree; when the blocker is gone, write
+  what changed to a file and run `cards.py answer --issue <n> --card <id> --text-file
+  <file> --status <label>`, with the status label the worker had. Free the slot.
 - **`checkpoint`** → the worker hit its turn budget with work pushed and nothing wrong. **Run the same card again**, never a new card: `python3 ${HERMES_SKILL_DIR}/scripts/cards.py checkpoint --issue <n> --card <id> --remaining "<one-line remaining>"`. The next run is a fresh worker process with an empty context — the context the checkpoint exists to discard is gone — in the same worktree and on the same branch, and it reads the full `remaining` text from the metadata of the prior attempt. **When the issue was escalated**, the card keeps its `strong` model and its `escalation:` card comment, and you post no second `escalated:` comment: it is the same attempt ("Escalation to the strong tier" below). **Do not touch the status label** — leave it exactly as the checkpointed worker left it: `status:in-review` if it had already opened the PR (runbook step 2), `status:in-progress` if it checkpointed during implementation before that. Either is correct, the replacement adopts the open PR rather than re-opening one, and flipping the label buys nothing but thrash. **`cards.py checkpoint` posts one terse comment** — `checkpoint <k>: <one-line remaining>, replacement spawned` — which is what invariant 6 requires of any state change, what the chain cap below counts, and what Phase 0 reconstructs an interrupted run from. It also adds a card comment that tells the next run to continue from the pushed branch, and queues the card again. No gate, no digest line, and **do not free the slot** — the issue is still in flight and its replacement occupies the same one. This is routine flow control, not an exception — a long issue is *expected* to take two or three workers. **Keep the worktree**: it belongs to the card, and the next run continues in it. The commits are safe on the remote; that is what makes the handoff free. **Cap the chain: after 3 consecutive checkpoints on one issue**, stop queuing the card again — a worker that checkpoints without visible progress recycles forever and pays a fresh context ramp each time. `forge.issue.status.set <n> status:needs-feedback` (or `status:blocked` if the last `remaining` names a hard blocker) — it removes whichever single `status:` label the checkpointed worker left, `status:in-review` or `status:in-progress` — comment with the chain of `remaining` notes, free the slot, and park it per the feedback policy. The card stays in `review`, and its parked issue no longer counts as a slot (Stage B step 2); send the answer to it later with `cards.py rework`. Count the chain from those checkpoint comments, and reset it whenever a checkpoint's PR shows new commits.
 - **`ready-to-merge`** → sub-merge below (never on the worker's word alone):
   1. Verify: all PR threads resolved, PR targets the **integration branch**, worker reported the **local checks green** (`localChecks` in its verdict), and the session's `practices` were met (tests-first evidence, E2E where required, coverage threshold, commit style, docs — see [session-config.md](references/session-config.md)). When the PR adds or changes tests, `localChecks` must also carry the **pre-patch check** — the new tests were run against the pre-patch code and failed (the `issue-flow-worker` runbook, Verify): a test that already passed before the change is evidence of nothing, and its green is permanent. Missing or unstated goes back to the worker like any other unevidenced practice. A practice missed without a stated reason goes back to the worker; it is not waived at the gate. No provider CI to wait for.
@@ -795,7 +809,7 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
      - **Every criterion `met`** → go on to step 2. Merge only the commit the checker checked: if the PR head is no longer its `headSha`, run the check again.
      - **Any criterion `unmet` or `unclear`** → send the member back to the worker for **one rework round** (see "Anything that goes back to the worker" below). Quote each such criterion with the checker's `status` and `evidence`. Do not change the label. When the worker returns `ready-to-merge` again, run the whole gate again, with a new check on the new head.
      - **The re-check after that rework round still has a criterion `unmet` or `unclear`** → do not send it back a second time. Escalate the issue to the strong tier (see "Escalation to the strong tier" below), with the re-check's findings.
-     - **No verdict JSON** → archive the checker card (`hermes kanban --board <slug> archive <card>`) and run `cards.py check` once more. If the second check also returns no verdict, do not merge. Keep the member `status:in-review` and name it in the next digest.
+     - **No verdict JSON** → archive the checker card (`hermes kanban --board <slug> archive <card>`) and run `cards.py check` once more. The archive is required: at the same SHA, `cards.py check` returns the old card until it is archived, and after the archive the same command makes a new card. If the second check also returns no verdict, do not merge. Keep the member `status:in-review` and name it in the next digest.
 
      `cards.py check-verdict` removes the check worktree (`.worktrees/check_<n>`); Kanban does not, because the checker card's workspace is a `dir:`. In the upstream checker eval, a check cost $0.03 on the standard tier and took 20 to 30 seconds (`evals/candidates/119-criteria-check/`).
   2. **Conflict vs the integration branch** (a sibling just sub-merged): mechanical → resolve directly or via a short-lived worker; **semantic** (two intents on the same logic) → `forge.issue.status.set <n> status:needs-feedback` on both issues (each removes whichever single `status:` label it carries), park, do not guess.
@@ -849,7 +863,7 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
 
   `needs-feedback` never escalates, and neither does `checkpoint`.
 
-  **A `light` worker goes to `standard` first.** When a trigger fires on a card that runs on the `light` tier (`model_override` in `hermes kanban --board <slug> show <card> --json` is `modelLight`), do not escalate. Post the findings or the `blocker` on the issue and say there that the issue moves to the `standard` tier. Then run `hermes kanban --board <slug> set-model <card> <modelStandard>` (`none` when `.issue-flow.hermes.json` has no `modelStandard`: the `if-worker` profile's own model is the standard tier) and queue the card again: `cards.py rework` from `review`, or a card comment and `hermes kanban --board <slug> unblock <card> --reason "standard tier"` from `blocked`. This step is not the escalation: post no `escalated:` comment, and keep the label and the slot. The `standard` run is gated like any other, and a trigger on it escalates.
+  **A `light` worker goes to `standard` first.** When a trigger fires on a card that runs on the `light` tier (`model_override` in `hermes kanban --board <slug> show <card> --json` is `modelLight`), do not escalate. Post the findings or the `blocker` on the issue. Then write the findings (at most 2048 characters) to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py step-up --issue <n> --card <id> --reason "<reason>" --findings-file <file>`. It posts `worker moved to the standard tier: <reason>` on the issue, sets the card's model to `modelStandard`, adds a `tier step:` card comment with the findings, and queues the card again from `review` or `blocked`. This step is not the escalation: it posts no `escalated:` comment. Keep the label and the slot. Exit 2 means the card is not a `light`-tier card in `review` or `blocked`. Exit 1 on a missing `modelLight` or `modelStandard` → ask the operator to set it in `.issue-flow.hermes.json`. The `standard` run is gated like any other, and a trigger on it escalates.
 
   **A card launched on `strong` has nothing to escalate to.** When a trigger fires on a card that has run on the `strong` tier since plan time, treat it as a failed strong attempt: `forge.issue.status.set <n> status:blocked`, comment with the findings or the `blocker`, free the slot, and name the issue in the next digest for the operator.
 
@@ -906,7 +920,7 @@ parked work is entangled. That call is the PM's.
      Exit 0 only when retrievable log bytes exist for that SHA — a status with zero log bytes is treated the same as no run at all, regardless of what the status field says. Exit 2 means either the run is still in progress (logs aren't retrievable yet — that is not evidence it didn't run; re-check shortly) or the fetch itself hit an infra error (auth, rate limit, `tea`/`gh` unusable in that checkout) — also retry. Exit 5 means the invocation itself is malformed (`--forge github` without `--repo`, or neither `--forge` nor `--fixture` given) — fix the command, don't re-poll it. Only exit 1 means CI genuinely never executed.
    - **CI ran green but did not exercise the code** — a suite whose integration tests self-skip when their service is unreachable exits 0 and reports green (see the false-green trap in the `issue-flow-worker` runbook (installed in the `if-worker` profile)). Some projects point CI at an unreachable database deliberately. Where that is true, a green CI run is **weaker** than a local run against a live service, and the local gate is the real one. Confirm the tests that matter **executed** rather than skipped, wherever the gate ran, and state the counts.
 
-   On failure either way: launch a fix worker on the tracking issue — `cards.py launch --issue <tracking issue> --slug ci-fix --base <remote>/<integration-branch>`, with a brief whose plan names the failing checks — and read its events per *Reading a worker notification* above. Its branch forks the **integration branch**; it opens a draft PR into it, fixes, and pushes (fix commits may `[skip ci]` until ready to re-run). Gate it at C1 steps 1, 2 and 4: its plan's checks are its criteria, and the CI re-run is its independent check. Then run `cards.py finish --issue <tracking issue> --card <id>` and give the tracking issue back the status label it had before the launch (`forge.py status-set`, or `forge.py status-clear` when it had none), because `cards.py launch` set `status:in-progress` on it. A second fix on the same tracking issue needs the first fix card archived first. Then re-trigger — the re-trigger commit gets the same subject-only message and the same one-line check as step 1.
+   On failure either way: launch a fix worker on the tracking issue — `python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --fix --issue <tracking issue> --slug ci-fix --base <remote>/<integration-branch> --brief-file <file>` (with `--tier` as for any worker), with a brief whose plan names the failing checks — and read its events per *Reading a worker notification* above. Its brief also names `branch: fix/<tracking issue>-ci-fix`, the integration branch as `base`, `ci: skip`, `members: 1` and `crossCheck: n/a`. The command creates the branch `fix/<tracking issue>-ci-fix` off the **integration branch** in its own worktree, makes no status change, and posts `fix worker launched: <card id>` on the tracking issue. The fix worker opens a draft PR from that branch into the integration branch, fixes, and pushes (fix commits may `[skip ci]` until ready to re-run). This differs from upstream, where the fix worker commits on the integration branch itself: here the fix lands through a PR that you gate and merge. Gate it at C1 steps 1, 2 and 4: its plan's checks are its criteria, and the CI re-run is its independent check. Squash-merge it into the integration branch as in C1 step 4. Then run `cards.py finish --issue <tracking issue> --card <id>` with no `--status`; it deletes the `fix/` branch once Hermes has removed the worktree. A fix worker changes no label: the worker runbook skips its label step when the branch starts with `fix/`. A second fix with the same slug needs the first fix card archived first (`hermes kanban --board <slug> archive <card>`); after the archive the same command makes a new card. Then re-trigger — the re-trigger commit gets the same subject-only message and the same one-line check as step 1.
 4. **Conflict vs dev** (another batch landed first): resolve once, at this level — mechanical directly, semantic → park per policy.
 4b. **Authority gate.** Under the default `batch-review` (and under `review-all` /
    `propose-only`), the batch PR needs a **human approving review** before it merges:
@@ -961,12 +975,26 @@ between launch and exit, keep orchestrating — never poll it a turn at a time.
 On the watch's verdict:
 
 - **`succeeded`** → the build went green, but **green ≠ working**. Run the
-  **deploy-verifier** against the deployed URL captured in Phase 0. The verifier card (an
-  `if-verifier` profile with a browser) is not yet available in the Hermes port. Until it
-  is, run the check that the upstream verifier falls back to when it has no browser: one
-  `delegate_task` child loads the URL with `web_extract` or `curl`, checks the HTTP status
-  and the expected content, and returns `verified`, `broken` or `unreachable`. Say in the
-  confirmation comment that no browser check ran. On its verdict:
+  **deploy-verifier** against the deployed URL captured in Phase 0. It is a card on the
+  `if-verifier` profile, which drives a real browser; its runbook is the
+  `issue-flow-verifier` skill. Only one browser-driving agent runs at a time (Hard rules).
+  Before the launch, check that no verify card is in `ready` or `running` on any board of
+  this machine: `hermes kanban boards list` names the boards, and
+  `hermes kanban --board <board> list --json --assignee if-verifier` lists the verify cards
+  of one board. One is in flight → launch nothing now, and check again at your next turn.
+  Write the brief to a file: the fields the verifier runbook lists (`url`, `commit`,
+  `expect`, `issue/pr`), with the URL in it. Then run
+  `python3 ${HERMES_SKILL_DIR}/scripts/cards.py verify --issue <tracking issue> --sha <deployed sha> --url <url> --brief-file <file>`
+  (`--tier standard` or `--tier strong`; it refuses `light`). Do not wait in a turn for it:
+  the card reaching `done` reaches you through the board watch (Stage C, *Reading a worker
+  notification*). Then run `cards.py verify-verdict --card <id>` (exit 2: the card is not
+  `done` yet) and act on the `outcome` of its `verdict`. When the browser does not start,
+  the verifier itself falls back to an HTTP and content check and says so in `detail`.
+  The `screenshot` in the verdict is a path on this machine. A verify card that ends with
+  no verdict: archive it (`hermes kanban --board <slug> archive <card>`) and run
+  `cards.py verify` once more; after the archive the same command makes a new card. A
+  second run with no verdict → surface it to the user and leave `status:deploying` in
+  place. On its verdict:
   - **`verified`** → remove `status:deploying`, comment the confirmation with the
     screenshot ref on the batch PR / tracking issue. Digest + notify (Stage E). Done.
   - **`broken` / `unreachable`** → this is a failed deploy. Follow **Deploy failed**
@@ -1133,7 +1161,10 @@ a pass, and fall back to the close rate (closed/total) as the burst-run health s
 empty, or the user says stop), the convergence check trips, no workable issues remain, everything left is
 `status:blocked`/`status:needs-feedback`/`status:awaiting-review`, or the token budget
 (if set) is spent. Reaching a limit **never abandons work in flight** — let running
-workers finish and gate their results, then stop. On stop: stop the board watch (Stage C), then `git worktree list --porcelain`
+workers finish and gate their results, then stop. An instruction to stop when the batch PR
+is open means: stop after Stage C2 has finished its steps for that PR (the batch review,
+the CI run or the suite, and the `status:awaiting-review` hold label), unless the operator
+says "stop immediately". On stop: stop the board watch (Stage C), then `git worktree list --porcelain`
 → a tree under `.worktrees/` whose card is still open belongs to that card: leave it; a
 tree whose card is `done` or `archived`, on a merged or abandoned `issue/*` branch →
 remove it (`worktree.py remove`, with `--merged` when its PR merged) → `git worktree
@@ -1142,6 +1173,16 @@ Then
 post a final digest on all three channels — shipped, deployed, blocked (why),
 awaiting-feedback, awaiting human review, and anything skipped due to caps (never
 truncate silently).
+
+**Usage report.** To report what the run used, run
+`python3 ${HERMES_SKILL_DIR}/scripts/usage.py --board <slug> --format text`. `--issue <n>`
+(repeatable) and `--since <ISO date>` narrow it. `--format json`, the default, prints the
+same numbers as one JSON object. `--hermes-home <dir>` names the Hermes home when it is not
+`$HERMES_HOME` or `~/.hermes`. `--board-db <path>` reads a board database directly, read
+only. The script is read only. It reads the board's cards and runs and the session of each
+run, and reports requests, tokens and cost per card, per role and per model. The cost is
+Hermes's own estimate; there is no price table. A run that you completed by hand has no
+session: it is listed as `missing` and counts as zero.
 
 ---
 

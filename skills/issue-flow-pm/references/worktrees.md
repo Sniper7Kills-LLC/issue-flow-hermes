@@ -81,7 +81,8 @@ Verified against Hermes v0.23.5 and the port's spike:
 - A card in `review` or `blocked` keeps its workspace. Hermes cleans a workspace up only on
   completion or archive.
 - `hermes kanban set-model` on a card that already ran applies to its next run (measured).
-  `cards.py escalate` uses this; it is the only command that changes a card's model.
+  `cards.py escalate` and `cards.py step-up` use this; they are the only commands that
+  change a card's model.
 - **The scratch directory is not isolated.** Workers share the machine's temporary root,
   so the worker makes its own directory under it (the worker runbook, Worktree boundary).
 - **Nothing guards a shell command.** A worker's `terminal` call can write anywhere the OS
@@ -101,8 +102,9 @@ again before it opens its PR and before Verify. So:
 2. **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
    `hermes kanban --board <slug> comment <card> "<text>"`. For a card in `review`, use
    `cards.py rework` with the text as its findings file: it comments and queues the card
-   again. For a `blocked` card, comment and then
-   `hermes kanban --board <slug> unblock <card> --reason "<why>"`.
+   again. For a `blocked` card, use
+   `cards.py answer --issue <n> --card <id> --text-file <file>`: it comments and queues the
+   card again with `unblock`.
 3. **Stop a run only when waiting is worse.** `hermes kanban --board <slug> reclaim <card>`
    ends the running worker and puts the card back in `ready`; the next run starts from the
    pushed branch and reads the comment. Work that the stopped run had not committed stays in
@@ -138,13 +140,17 @@ same card again:
 | rework | `cards.py rework` | the same | the same | empty, plus earlier attempts and the findings comment |
 | checkpoint | `cards.py checkpoint` | the same | the same | empty, plus earlier attempts and the `checkpoint <k>:` comment |
 | escalation | `cards.py escalate` | the same | the same | empty, on the `strong` model, plus the `escalation:` comment |
-| answer after `blocked` | card comment, then `unblock` | the same | the same | empty, plus the answer |
+| tier step | `cards.py step-up` | the same | the same | empty, on the `standard` model, plus the `tier step:` comment |
+| answer after `blocked` | `cards.py answer` | the same | the same | empty, plus the answer |
 
 Every run is a fresh process with an empty context. That is what a `checkpoint` asks for,
 and the comment thread carries what a rework needs.
 
 A card that is `done` or `archived` cannot run again. When an issue has no open card (a
-card archived by hand, or an earlier session's card that ended), launch a new card with
+card archived by hand, or an earlier session's card that ended), archive a `done` card
+first (`hermes kanban --board <slug> archive <card>`): `cards.py launch` refuses while the
+issue's earlier card is `done`, and after the archive the same command makes a new card.
+Then launch a new card with
 `--base <remote>/issue/<number>-<slug>` so that it continues the published branch. A
 leftover worktree under `.worktrees/worker_<n>` on that branch is reused by
 `cards.py launch`.
@@ -199,8 +205,8 @@ A parked card keeps its tree. A card that returned `needs-feedback` or `blocked`
 up neither. Do not remove the tree of a parked card: the card's next run needs it, and only
 that run can commit and push what the tree holds.
 
-When the answer comes or the blocker is gone, send it to the same card (a card comment,
-then `unblock` from `blocked`, or `cards.py rework` from `review`; SKILL.md C1). The card
+When the answer comes or the blocker is gone, send it to the same card (`cards.py answer`
+from `blocked`, or `cards.py rework` from `review`; SKILL.md C1). The card
 runs again in the same tree.
 
 A parked card that nobody will answer this session holds one tree on disk. List the parked
@@ -214,8 +220,9 @@ The PM's own checkout never moves, and `git -C <path>` from the PM works on any 
 its own sequential integration-branch work (local sub-merges, the empty commit that
 re-triggers CI) the PM may `git worktree add .worktrees/<integration-branch>
 <remote>/<integration-branch>` and drive it with `git -C`. Never give such a tree to a
-card. A fix worker on the integration branch is a card of its own (SKILL.md Stage C2
-step 3).
+card. A fix worker on the integration branch is a card of its own, made by
+`cards.py launch --fix` in its own worktree on `fix/<tracking issue>-<slug>` (SKILL.md
+Stage C2 step 3).
 
 ### Suite runs
 

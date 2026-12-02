@@ -61,8 +61,8 @@ own sequential work (local sub-merges, the empty CI commit) a plain
 `git worktree add .worktrees/<integration-branch> <remote>/<integration-branch>` driven
 with `git -C <path>`; for a delegated suite run, a detached worktree of the integration
 branch that a `delegate_task` child runs the suite in
-([worktrees.md](worktrees.md#suite-runs)). A fix worker is a card (SKILL.md Stage C2
-step 3).
+([worktrees.md](worktrees.md#suite-runs)). A fix worker is a card made by
+`cards.py launch --fix` (SKILL.md Stage C2 step 3).
 
 ## The findings log — what one member learns, the batch keeps
 
@@ -256,9 +256,11 @@ Batch complete = every member `status:batched` or terminally parked.
 3. Optional **batch review**: one subagent reviews the whole integration→dev diff for
    cross-member integration problems (interface drift between members, duplicate
    migrations, conflicting config). Cheap — no CI involved.
-4. CI failure → fix worker, a card launched on the tracking issue with
-   `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3); interim commits may
-   `[skip ci]`; final push re-runs CI. CI red for pre-existing/base reasons → `blocked`.
+4. CI failure → fix worker, a card launched with `cards.py launch --fix` on the tracking
+   issue with `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3). It opens a
+   PR from `fix/<tracking issue>-<slug>` into the integration branch, which the PM gates
+   and squash-merges; interim commits may `[skip ci]`; the re-trigger after the merge
+   re-runs CI. CI red for pre-existing/base reasons → `blocked`.
 5. Conflict vs dev (another batch landed first) → resolve once here; semantic → park.
 6. Merge `--merge` (preserves per-member squashed commits; `--squash` only if the
    project's history style demands one commit), always with an explicit subject and an

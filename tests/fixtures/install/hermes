@@ -4,6 +4,12 @@
 # Supports only what install.sh calls:
 #   profile create NAME [options]   makes $HERMES_HOME/profiles/NAME (fails when FAKE_CREATE_FAIL is set)
 #   config set KEY VALUE            appends "KEY: VALUE" to $HERMES_HOME/config.yaml
+#   tools list [--platform P]       prints the toolset state in the real `hermes tools list` format,
+#                                   read from $HERMES_HOME/fake-tools (lines "name enabled|disabled");
+#                                   a fresh profile has the defaults below (not written by `list`)
+#   tools disable|enable [--platform P] NAME...   updates that file; unknown names print an error
+#                                   and still exit 0, like the real CLI
+# FAKE_TOOLS_FAIL set: `tools disable|enable` exits 1 without changing anything.
 set -euo pipefail
 printf 'HERMES_HOME=%s %s\n' "${HERMES_HOME:-}" "$*" >> "${FAKE_LOG:?FAKE_LOG not set}"
 case "${1:-} ${2:-}" in
@@ -13,6 +19,42 @@ case "${1:-} ${2:-}" in
     ;;
   "config set")
     printf 'hooks:\n  pre_tool_call: %s\n' "$4" >> "${HERMES_HOME:?}/config.yaml"
+    ;;
+  "tools list"|"tools disable"|"tools enable")
+    [ "$2" = list ] || [ -z "${FAKE_TOOLS_FAIL:-}" ] || { echo "fake hermes: tools failed" >&2; exit 1; }
+    python3 - "$2" "${HERMES_HOME:?}/fake-tools" "${@:3}" <<'PY'
+import os, sys
+action, path, *rest = sys.argv[1:]
+NAMES = "web browser terminal file code_execution vision video image_gen video_gen x_search tts stt skills todo kanban memory context_engine session_search connections clarify delegation cronjob computer_use".split()
+OFF = {"video", "video_gen", "x_search", "stt", "kanban", "context_engine"}
+state = {n: ("disabled" if n in OFF else "enabled") for n in NAMES}
+if os.path.exists(path):
+    for line in open(path):
+        n, v = line.split()
+        state[n] = v
+platform = "cli"
+names = []
+it = iter(rest)
+for a in it:
+    if a == "--platform":
+        platform = next(it)
+    else:
+        names.append(a)
+if action == "list":
+    print(f"Built-in toolsets ({platform}):")
+    for n in NAMES:
+        mark = "✓ enabled " if state[n] == "enabled" else "✗ disabled"
+        print(f"  {mark}  {n}  (fake)")
+else:
+    for n in names:
+        if n not in state:
+            print(f"Unknown toolset '{n}'", file=sys.stderr)
+        else:
+            state[n] = "enabled" if action == "enable" else "disabled"
+    with open(path, "w") as fh:
+        for n in NAMES:
+            fh.write(f"{n} {state[n]}\n")
+PY
     ;;
   *)
     echo "fake hermes: unsupported: $*" >&2
