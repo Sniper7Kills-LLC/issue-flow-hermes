@@ -896,6 +896,9 @@ class DesktopHalf(unittest.TestCase):
         self.check_next_step()
         self.check_settings_page()
         self.check_clients()
+        self.check_channel_names()
+        self.check_buttons()
+        self.check_add_layout()
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
 
@@ -934,7 +937,8 @@ class DesktopHalf(unittest.TestCase):
         for label in ("registry", "registry-later"):       # registry visible, counts still being read
             text = steps[label]["text"]
             self.assertEqual([c[1] for c in steps[label]["calls"]],
-                             ["/clients/full", "/settings", "/projects?cards=false", "/projects?cards=true"])
+                             ["/clients/full", "/settings", "/projects?cards=false", "/projects?cards=true", "/discord/channels"])
+            self.assertNotIn("Loading card counts", text, "the row text says it; the header does not repeat it")
             for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
                          "if-widgets", "123456789012345678"):
                 self.assertIn(word, text)
@@ -1036,7 +1040,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("Project newone was added.", r["afterAdd"])
         self.assertIn("applies after the gateway is restarted (hermes gateway restart)", r["afterAdd"])
         self.assertIn("a warning", r["afterAdd"])
-        self.assertIn("Next step", r["afterAdd"])
+        self.assertIn("Close", r["afterAdd"])
         self.assertEqual(r["reload"][:1], ["/projects?cards=false"])
         c = self.sc["addClone"]
         self.assertIn("Client: lowercase letters", c["clientProblem"])
@@ -1087,11 +1091,12 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("Give it in the Discord channel of this project (channel id 123456789012345678).", s["all"])
         self.assertIn("Load the issue-flow-pm skill and run it on this repository. Board: if-pm.", s["all"])
         self.assertIn("No Discord channel is bound. Start a PM chat in the clone: cd /src/pm && hermes -p boss", s["all"])
-        self.assertIn("Configured. Nothing to do here.", s["all"])
-        self.assertIn("Open cards: 4", s["all"])
+        self.assertNotIn("Configured. Nothing to do here.", s["all"], "a configured project shows no panel")
+        self.assertNotIn("Open cards", s["all"])
+        self.assertEqual(s["all"].count("Next step"), 4, "plan, pm, gone and legacy have one; the configured one none")
         self.assertIn("The folder /src/gone is not a git repository any more.", s["all"])
         self.assertIn("The state of the clone is not available from this backend version.", s["all"])
-        self.assertIn("Open cards: loading…", s["loadingCounts"], "counts say loading until their request ended")
+        self.assertIn("loading…", s["loadingCounts"], "counts say loading until their request ended")
         self.assertEqual(s["clip1"], [inherit])
         self.assertIn(planner, s["afterEmpty"])
         self.assertEqual(s["clip2"], [inherit, planner])
@@ -1109,6 +1114,11 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("Project brand was added.", fresh)
         self.assertIn("Load the skill project-planner and plan this project. Repository: /src/brand. Board: if-brand.", fresh)
         self.assertIn("Wording of project-planner.", fresh, "a repository made by the form is known to be empty")
+        f = self.sc["freshRepo"]
+        self.assertEqual(f["promptCount"], 1, "the next step is shown once: in the row, not again in the banner")
+        self.assertEqual(f["nextStepPanels"], 3, "widgets, gadgets and brand; zed is configured")
+        self.assertNotIn("Next step", f["banner"])
+        self.assertIn("Close", f["banner"])
 
     def check_settings_page(self):
         s = self.sc["settings"]
@@ -1133,16 +1143,29 @@ class DesktopHalf(unittest.TestCase):
 
     def check_clients(self):
         c = self.sc["clients"]
-        for word in ("acme 2 projects", "empty 0 projects", "zeta 1 project", "In use: remove its projects first."):
+        for word in ("acme 2 projects", "empty 0 projects", "zeta 1 project", "In use: remove its projects first.",
+                     "name: Acme Corp", "GitHub owner: acme-org", "data directory: /data/zeta",
+                     "GitHub owner: settings", "data directory: settings: ~/src", "Discord category: made on first use"):
             self.assertIn(word, c["text"])
+        self.assertIn("Discord category: Acme", c["text"], "the category is shown by its name when the lookup gave it")
+        self.assertNotIn("700000000000000001", c["text"])
+        self.assertFalse(c["inputsBefore"], "a row is read-only text until Edit")
+        self.assertEqual(c["editButtons"], 3)
+        self.assertEqual(c["saveButtonsBefore"], 0, "no Save on a row that is not being edited")
         self.assertEqual(c["removeButtons"], 1, "only a client without projects can be removed")
+        self.assertTrue(c["inputsAfter"])
+        self.assertEqual(c["saveButtonsEditing"], 1)
         self.assertTrue(c["saveDisabledAtFirst"], "no control without an effect")
         self.assertEqual(c["patch"], [["PATCH", "/clients/acme", {"name": "Acme Inc", "githubOwner": None, "discordCategory": None,
                                                                   "dataDir": "/data/acme"}, 60000]])
         self.assertTrue(c["busy"])
         self.assertIn("name is not valid", c["error"])
+        self.assertTrue(c["stillEditing"])
         self.assertTrue(c["badCategory"])
         self.assertTrue(c["saveBlocked"])
+        self.assertTrue(c["cancelClosesEmpty"])
+        self.assertTrue(c["cancelClosesAcme"])
+        self.assertIn("name: Acme Corp", c["afterCancel"], "Cancel drops the edit")
         self.assertTrue(c["confirmShown"])
         self.assertEqual(c["afterClick"], 0, "nothing is sent before the confirm")
         self.assertEqual(c["delete"], [["DELETE", "/clients/empty", None, 60000]])
@@ -1151,6 +1174,59 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(c["post"], [["POST", "/clients", {"slug": "newco", "name": "New Co", "githubOwner": "newco-org",
                                                            "discordCategory": "700000000000000009"}, 60000]])
 
+    def check_channel_names(self):
+        n = self.sc["channelNames"]
+        self.assertEqual(n["lookupsBeforeRegistry"], 0, "after the registry, not with it")
+        self.assertEqual(n["afterRegistry"], [["GET", "/projects?cards=false", None, 60000], ["GET", "/projects?cards=true", None, 200000],
+                                              ["GET", "/discord/channels", None, 130000]])
+        self.assertTrue(n["idsWhileLoading"])
+        self.assertTrue(n["listDone"], "the list does not wait for the names")
+        self.assertEqual(n["titled"], [["#widgets", "600000000000000002"]], "#name, the id as title")
+        self.assertEqual(n["unknown"], [["123456789012345678", "123456789012345678"]], "an id not in the answer stays as it is")
+        self.assertIn("Give it in the Discord channel #widgets of this project (channel id 600000000000000002).", n["text"])
+        self.assertIn("Give it in the Discord channel of this project (channel id 123456789012345678).", n["text"])
+        self.assertEqual((n["lookups"], n["lookupsAfterRefresh"]), (1, 1), "once for the page")
+        self.assertTrue(n["stillNamed"])
+        f = self.sc["channelNamesFail"]["text"]
+        self.assertIn("600000000000000002", f)
+        self.assertNotIn("#widgets", f)
+        self.assertNotIn("DISCORD_BOT_TOKEN", f, "a failed lookup is not an error of the page")
+        self.assertIn("no cards", f)
+
+    def check_buttons(self):
+        b = self.sc["buttonKinds"]
+        k = b["kinds"]
+        for label in ("Add project", "Save client", "Add client"):
+            self.assertEqual(k[label], "Button", label)
+        for label in ("Refresh", "Edit channel", "Usage", "Copy the text", "Repository is empty", "Edit", "formCancel", "clientCancel"):
+            self.assertEqual(k[label], "button", label)
+        self.assertEqual(k["Remove"], "button")
+        self.assertEqual(b["settings"], {"save": "Button", "reload": "button"})
+        self.assertTrue(b["reloadDisabledWhileBusy"], "disabled behaviour is kept")
+        self.assertLess(b["reloadDisabledStyle"], 1)
+        plain, danger = b["styles"]["edit"], b["styles"]["remove"]
+        self.assertEqual(plain["background"], "transparent")
+        self.assertEqual(plain["color"], "inherit")
+        self.assertEqual(plain["border"], "1px solid var(--ui-stroke-secondary)")
+        for style in (danger, b["styles"]["confirm"]):
+            self.assertEqual(style["background"], "transparent")
+            self.assertEqual(style["color"], "var(--ui-accent)")
+            self.assertEqual(style["border"], "1px solid var(--ui-accent)")
+
+    def check_add_layout(self):
+        s = self.sc["addLayout"]
+        self.assertEqual([g[0] for g in s["groups"]], ["Project", "Code", "Discord"])
+        self.assertEqual(s["groups"][0][1], ["ifp-client", "ifp-new-client", "ifp-new-name", "ifp-slug"])
+        self.assertEqual(s["groups"][1][1], ["ifp-source-repo", "ifp-folder", "ifp-owner"])
+        self.assertEqual(s["groups"][2][1], ["ifp-discord-none"])
+        self.assertEqual(s["groupShrink"] + [s["formShrink"]], [0, 0, 0, 0], "boxes keep their height: no cut-off labels")
+        self.assertGreaterEqual(s["fieldCount"], 7)
+        self.assertEqual(s["fieldAligns"], ["flex-start"], "label above control, top-aligned")
+        self.assertEqual(s["rowAligns"], ["flex-start"], "no row stretches a field to its tallest neighbour")
+        self.assertEqual(s["firstRow"], {"ids": ["ifp-client", "ifp-new-client", "ifp-new-name", "ifp-slug"], "alignItems": "flex-start"})
+        self.assertNotIn("1 1", "".join(s["fieldGrows"]), "no field grows to fill the row")
+        self.assertEqual(s["hintUnderField"], [3, "Board: if-<slug>."], "the hint stays under its field")
+        self.assertIn("Where does the code come from?", s["text"])
 
 if __name__ == "__main__":
     unittest.main()

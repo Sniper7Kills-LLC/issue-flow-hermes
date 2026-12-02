@@ -78,12 +78,16 @@ function findAll(tag, pred = () => true) { const out = []; walk(tree, n => { if 
 const byId = id => { const out = []; walk(tree, n => { if (n.props && n.props.id === id) out.push(n) }); if (!out[0]) throw new Error('no element ' + id + ' in: ' + pageText()); return out[0] }
 const has = id => { let found = false; walk(tree, n => { if (n.props && n.props.id === id) found = true }); return found }
 const val = id => byId(id).props.value
+// A primary action is the kit's Button, a secondary or destructive one a plain button.
+const isButton = n => n.tag === 'Button' || n.tag === 'button'
+function findButtons(pred) { const out = []; walk(tree, n => { if (isButton(n) && pred(n)) out.push(n) }); return out }
+const kindOf = label => { const b = findButtons(n => textOf(n).trim() === label)[0]; return b ? b.tag : null }
 function button(label, nth = 0) {
-  const all = findAll('Button', n => textOf(n).trim() === label)
+  const all = findButtons(n => textOf(n).trim() === label)
   if (!all[nth]) throw new Error('no button ' + label + ' #' + nth + ' in: ' + pageText())
   return all[nth]
 }
-const hasButton = label => findAll('Button', n => textOf(n).trim() === label).length > 0
+const hasButton = label => findButtons(n => textOf(n).trim() === label).length > 0
 const buttonDisabled = (label, nth = 0) => !!button(label, nth).props.disabled
 async function click(label, nth = 0) {
   const b = button(label, nth)
@@ -178,12 +182,13 @@ async function fail(h, path, error) {
   call.reject(error)
   await settle()
 }
-async function loaded(projects = REGISTRY, clients = CLIENTS, settings = SETTINGS) {
+async function loaded(projects = REGISTRY, clients = CLIENTS, settings = SETTINGS, channels = CHANNELS) {
   const h = makeCtx(); mountRoot(h)
   await reply(h, '/clients/full', { clients })
   await reply(h, '/settings', { settings, file: {} })
   await reply(h, '/projects?cards=false', { projects })
   await reply(h, '/projects?cards=true', { projects: projects.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
+  if (channels) await reply(h, '/discord/channels', channels) // the page's own lookup of the channel names
   return h
 }
 
@@ -479,6 +484,11 @@ async function openForm(h) { await click('Add project', 0) }
   await reply(h, '/projects?cards=false', { projects: [...REGISTRY, fresh] })
   await reply(h, '/projects?cards=true', { projects: [...REGISTRY, fresh].map(p => ({ ...p, cards: {} })) })
   s.text = pageText()
+  s.nextStepPanels = (s.text.match(/Next step/g) || []).length
+  s.promptCount = (s.text.match(/Repository: \/src\/brand/g) || []).length
+  let banner = null
+  walk(tree, n => { if (n.props.style && n.props.style.border && n.kids[0] && textOf(n.kids[0]).includes('Project brand was added.')) banner = textOf(n) })
+  s.banner = banner.replace(/\s+/g, ' ')
   out.scenarios.freshRepo = s
 }
 
@@ -511,19 +521,29 @@ async function openForm(h) { await click('Add project', 0) }
   out.scenarios.settingsFail = s
 }
 
-// the clients section
+// the clients section: one compact read-only row per client; Edit opens its fields
 {
   const h = await loaded(); const n = h.calls.length; const s = {}
   s.text = pageText()
-  s.removeButtons = findAll('Button', x => textOf(x).trim() === 'Remove client').length
+  s.inputsBefore = ['name', 'owner', 'category', 'dir'].some(k => has('ifp-c-' + k + '-acme'))
+  s.editButtons = findButtons(x => textOf(x).trim() === 'Edit').length
+  s.saveButtonsBefore = findButtons(x => textOf(x).trim() === 'Save client').length
+  s.removeButtons = findButtons(x => textOf(x).trim() === 'Remove client').length
+  await click('Edit', 0)
+  s.inputsAfter = ['name', 'owner', 'category', 'dir'].every(k => has('ifp-c-' + k + '-acme'))
+  s.saveButtonsEditing = findButtons(x => textOf(x).trim() === 'Save client').length
   s.saveDisabledAtFirst = buttonDisabled('Save client', 0)
   await type('ifp-c-name-acme', 'Acme Inc'); await type('ifp-c-owner-acme', ''); await type('ifp-c-dir-acme', '/data/acme')
   await click('Save client', 0); s.patch = summary(h, n)
   s.busy = buttonDisabled('Save client', 0)
-  await fail(h, '/clients/acme', new Error('400: {"detail":"name is not valid"}')); s.error = pageText()
+  await fail(h, '/clients/acme', new Error('400: {"detail":"name is not valid"}')); s.error = pageText(); s.stillEditing = has('ifp-c-name-acme')
+  await click('Edit', 0)   // the next client: empty
   await type('ifp-c-category-empty', '12'); s.badCategory = pageText().includes('Discord category: an id of 17 to 20 digits.')
   s.saveBlocked = buttonDisabled('Save client', 1)
   await type('ifp-c-category-empty', '')
+  await click('Cancel', 1); s.cancelClosesEmpty = !has('ifp-c-name-empty')
+  await click('Cancel', 0); s.cancelClosesAcme = !has('ifp-c-name-acme')
+  s.afterCancel = pageText()
   const m = h.calls.length
   await click('Remove client', 0); s.confirmShown = pageText().includes('Remove client empty?'); s.afterClick = h.calls.length - m
   await click('Confirm remove client'); s.delete = summary(h, m)
@@ -533,6 +553,92 @@ async function openForm(h) { await click('Add project', 0) }
   const k = h.calls.length
   await click('Save new client'); s.post = summary(h, k)
   out.scenarios.clients = s
+}
+
+// the Discord channel names: one lookup per page, after the registry, never blocking; ids stay when it fails
+{
+  const named = [
+    w('widgets', 'acme', { discordChannel: '600000000000000002' }),
+    w('gadgets', 'acme', { discordChannel: '123456789012345678', state: { exists: true, configured: false, spec: true, openCards: null } })
+  ]
+  const h = makeCtx(); mountRoot(h); const s = {}
+  await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
+  s.lookupsBeforeRegistry = h.calls.filter(c => c.path === '/discord/channels').length
+  await reply(h, '/projects?cards=false', { projects: named })
+  s.afterRegistry = summary(h).filter(c => c[1] === '/discord/channels' || c[1].startsWith('/projects'))
+  s.idsWhileLoading = pageText().includes('600000000000000002') && !pageText().includes('#widgets')
+  await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })   // the list does not wait for the names
+  s.listDone = pageText().includes('no cards') && !pageText().includes('#widgets')
+  await reply(h, '/discord/channels', CHANNELS)
+  s.titled = findAll('span', x => x.props.title === '600000000000000002').map(x => [textOf(x).trim(), x.props.title])
+  s.unknown = findAll('span', x => x.props.title === '123456789012345678').map(x => [textOf(x).trim(), x.props.title])
+  s.text = pageText()
+  s.lookups = h.calls.filter(c => c.path === '/discord/channels').length
+  await click('Refresh', 0)
+  await reply(h, '/projects?cards=false', { projects: named }); await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })
+  s.lookupsAfterRefresh = h.calls.filter(c => c.path === '/discord/channels').length
+  s.stillNamed = pageText().includes('#widgets')
+  out.scenarios.channelNames = s
+}
+{
+  const h = makeCtx(); mountRoot(h); const s = {}
+  const named = [w('widgets', 'acme', { discordChannel: '600000000000000002' })]
+  await reply(h, '/projects?cards=false', { projects: named })
+  await fail(h, '/discord/channels', new Error('503: {"detail":"DISCORD_BOT_TOKEN is not set"}'))
+  await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })
+  s.text = pageText()
+  out.scenarios.channelNamesFail = s
+}
+
+// the kind of each button: Button for the one primary action of an area, plain buttons for the rest
+{
+  const h = await loaded(); const s = { kinds: {}, styles: {} }
+  const note = label => { s.kinds[label] = kindOf(label) }
+  ;['Refresh', 'Add project', 'Edit channel', 'Usage', 'Remove', 'Copy the text', 'Repository is empty', 'Add client', 'Edit'].forEach(note)
+  const plain = label => findButtons(x => textOf(x).trim() === label)[0].props.style
+  s.styles.edit = plain('Edit'); s.styles.remove = plain('Remove');
+  await click('Add project', 0)       // opens the form: its submit is the only Add project
+  note('Add project'); s.kinds.formCancel = kindOf('Cancel')
+  await click('Edit', 0); note('Save client')
+  s.kinds.clientCancel = kindOf('Cancel')
+  await click('Remove', 0); note('Confirm remove'); s.styles.confirm = plain('Confirm remove')
+  out.scenarios.buttonKinds = s
+  const hs = makeCtx(); mountRoot(hs, 'settings'); await reply(hs, '/settings', { settings: SETTINGS, file: {} })
+  s.settings = { save: kindOf('Save settings'), reload: kindOf('Reload') }
+  await click('Reload'); s.reloadDisabledWhileBusy = buttonDisabled('Reload')
+  s.reloadDisabledStyle = findButtons(x => textOf(x).trim() === 'Reload')[0].props.style.opacity
+}
+
+// the add form: three titled groups, wrap layout, label above control, top-aligned
+{
+  const h = await loaded(); const s = {}
+  await click('Add project', 0)
+  await type('ifp-client', '__new__')
+  const holds = (node, id) => { let f = false; walk(node, x => { if (x.props && x.props.id === id) f = true }); return f }
+  const groups = []
+  walk(tree, n => {
+    const t = n.kids[0] && typeof n.kids[0] === 'object' && n.kids[0].tag === 'span' ? textOf(n.kids[0]).trim() : ''
+    if (['Project', 'Code', 'Discord'].includes(t) && n.props.style && n.props.style.border) groups.push({ title: t, style: n.props.style, ids: ['ifp-client', 'ifp-new-client', 'ifp-new-name', 'ifp-slug', 'ifp-source-repo', 'ifp-folder', 'ifp-owner', 'ifp-discord-none'].filter(id => holds(n, id)) })
+  })
+  s.groups = groups.map(g => [g.title, g.ids])
+  s.groupShrink = groups.map(g => g.style.flexShrink)
+  s.formShrink = null
+  walk(tree, n => { if (n.props.style && n.props.style.border && n.kids.some(k => k && k.tag === 'span' && textOf(k).trim() === 'Add project')) s.formShrink = n.props.style.flexShrink })
+  // every field: label first, control second, wrapper top-aligned; every wrap row top-aligned
+  const fields = []
+  walk(tree, n => { if (n.tag === 'div' && n.kids[0] && n.kids[0].tag === 'label' && n.kids[1] && ['input', 'select'].includes(n.kids[1].tag)) fields.push({ id: n.kids[1].props.id, style: n.props.style }) })
+  s.fieldCount = fields.length
+  s.fieldAligns = [...new Set(fields.map(f => f.style.alignItems))]
+  s.fieldGrows = [...new Set(fields.map(f => String(f.style.flex)))]
+  const rows = []
+  walk(tree, n => { if (n.props.style && n.props.style.flexWrap === 'wrap' && fields.some(f => holds(n, f.id)) && !n.kids.some(k => k && k.tag === 'div' && k.kids[0] && k.kids[0].tag === 'label' && false)) rows.push(n.props.style.alignItems) })
+  s.rowAligns = [...new Set(rows)]
+  s.firstRow = null
+  walk(tree, n => { if (!s.firstRow && n.props.style && n.props.style.flexWrap === 'wrap' && holds(n, 'ifp-client') && holds(n, 'ifp-slug') && !holds(n, 'ifp-source-repo')) s.firstRow = { ids: ['ifp-client', 'ifp-new-client', 'ifp-new-name', 'ifp-slug'].filter(id => holds(n, id)), alignItems: n.props.style.alignItems } })
+  s.hintUnderField = null
+  walk(tree, n => { if (n.tag === 'div' && n.kids[1] && n.kids[1].props && n.kids[1].props.id === 'ifp-slug') s.hintUnderField = [n.kids.length, textOf(n.kids[2]).trim()] })
+  s.text = pageText()
+  out.scenarios.addLayout = s
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

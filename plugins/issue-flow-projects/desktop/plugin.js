@@ -34,8 +34,13 @@ const SLOW_MS = 620 * 1000 // backend: 600 s for add (clone), usage, set, remove
 // Colours come from theme variables only; the page leaves the background alone.
 const S = {
   root: { display: 'flex', flexDirection: 'column', gap: '16px', padding: '16px', height: '100%', overflow: 'auto', fontSize: '0.875rem' },
-  box: { display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px' },
+  box: { display: 'flex', flexDirection: 'column', flexShrink: 0, gap: '8px', padding: '12px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px' },
   row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' },
+  // A wrap layout for form fields: every field is label above control and sits at the top of its line,
+  // so a tall neighbour (a hint, a problem) never stretches the others.
+  fields: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '12px' },
+  group: { display: 'flex', flexDirection: 'column', flexShrink: 0, alignItems: 'flex-start', gap: '10px', padding: '10px 12px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px' },
+  line: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 16px', padding: '4px 0', borderBottom: '1px solid var(--ui-stroke-secondary)' },
   title: { fontWeight: 600 },
   quiet: { color: 'var(--ui-text-tertiary)' },
   mono: { fontFamily: 'var(--font-mono, monospace)', fontSize: '0.8125rem', wordBreak: 'break-all' },
@@ -45,8 +50,10 @@ const S = {
   table: { width: '100%', borderCollapse: 'collapse' },
   th: { textAlign: 'left', padding: '4px 8px', color: 'var(--ui-text-tertiary)', fontWeight: 500, borderBottom: '1px solid var(--ui-stroke-secondary)' },
   td: { textAlign: 'left', padding: '6px 8px', verticalAlign: 'top', borderBottom: '1px solid var(--ui-stroke-secondary)' },
-  field: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: '180px', flex: '1 1 180px' },
+  field: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px', minWidth: '180px', flex: '0 1 260px' },
   input: { padding: '4px 6px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '4px', background: 'transparent', color: 'inherit', font: 'inherit' },
+  plain: { padding: '3px 10px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '6px', background: 'transparent', color: 'inherit', font: 'inherit' },
+  danger: { padding: '3px 10px', border: '1px solid var(--ui-accent)', borderRadius: '6px', background: 'transparent', color: 'var(--ui-accent)', font: 'inherit' },
   chip: { display: 'inline-block', marginRight: '4px', padding: '0 6px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '999px', fontSize: '0.75rem' }
 }
 
@@ -61,8 +68,27 @@ function h(type, props, ...kids) {
 const div = (style, ...kids) => h('div', { style }, ...kids)
 const span = (style, ...kids) => h('span', { style }, ...kids)
 
+// The one primary action of an area: the kit's Button.
 function btn(label, onClick, disabled) {
   return h(Button, { disabled: !!disabled, onClick }, label)
+}
+
+// Secondary and destructive actions: plain buttons (the reference gives Button no variant prop).
+function plainButton(style, label, onClick, disabled) {
+  return h('button', { type: 'button', style: { ...style, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1 }, disabled: !!disabled, onClick }, label)
+}
+const sbtn = (label, onClick, disabled) => plainButton(S.plain, label, onClick, disabled)
+const dbtn = (label, onClick, disabled) => plainButton(S.danger, label, onClick, disabled)
+
+const Group = (title, ...kids) => div(S.group, span(S.title, title), ...kids)
+
+// What the Discord lookup gave: { names: id -> channel name, categories: id -> category name }.
+function channelInfoOf(data) {
+  const names = {}
+  const categories = {}
+  if (data && Array.isArray(data.channels)) data.channels.forEach(c => { if (c && c.id && c.name) names[c.id] = c.name })
+  if (data && Array.isArray(data.categories)) data.categories.forEach(c => { if (c && c.id && c.name) categories[c.id] = c.name })
+  return { names, categories }
 }
 
 function show(value) {
@@ -169,7 +195,7 @@ function UsagePanel({ slug, report, onClose }) {
   const money = v => '$' + Number(v || 0).toFixed(2)
   return div(
     S.box,
-    div(S.row, span(S.title, 'Usage of ' + slug + ' (board ' + show(report.board) + ')'), btn('Close', onClose)),
+    div(S.row, span(S.title, 'Usage of ' + slug + ' (board ' + show(report.board) + ')'), sbtn('Close', onClose)),
     h(
       'p',
       null,
@@ -207,14 +233,15 @@ function UsagePanel({ slug, report, onClose }) {
 // What to do next with a project, from its `state`. `fresh` is true for a repository this page just
 // created: it is known to be empty. Nothing else tells an empty repository from one with code, so the
 // planning step offers both wordings (the choice defaults to "has code" except for a fresh repository).
-function NextStep({ project, pmProfile, cardsState, api, fresh }) {
+function NextStep({ project, pmProfile, channelNames, api, fresh }) {
   const [code, setCode] = useState(!fresh)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const kind = nextStepKind(project)
   const profile = pmProfile || 'if-pm'
+  const channelName = project.discordChannel && channelNames && channelNames[project.discordChannel]
   const where = project.discordChannel
-    ? 'Give it in the Discord channel of this project (channel id ' + project.discordChannel + ').'
+    ? 'Give it in the Discord channel ' + (channelName ? '#' + channelName + ' ' : '') + 'of this project (channel id ' + project.discordChannel + ').'
     : 'No Discord channel is bound. Start a PM chat in the clone:'
   const command = 'cd ' + project.path + ' && hermes -p ' + profile
   const prompt = kind === 'plan' ? planPrompt(code, project) : kind === 'pm' ? pmPrompt(project) : ''
@@ -238,10 +265,8 @@ function NextStep({ project, pmProfile, cardsState, api, fresh }) {
   let body
   if (kind === 'unknown') body = span(S.quiet, 'The state of the clone is not available from this backend version.')
   else if (kind === 'missing') body = span(null, 'The folder ' + project.path + ' is not a git repository any more. Clone it again, or remove the project.')
-  else if (kind === 'configured') {
-    body = div(S.row, span(null, 'Configured. Nothing to do here.'), span(S.quiet, 'Open cards:'),
-      cardsState === 'loading' ? span(S.quiet, 'loading…') : span(null, project.state.openCards === null || project.state.openCards === undefined ? 'unavailable' : String(project.state.openCards)))
-  } else {
+  else if (kind === 'configured') return null // nothing to do: nothing is shown
+  else {
     body = div(
       S.box,
       kind === 'plan'
@@ -249,17 +274,17 @@ function NextStep({ project, pmProfile, cardsState, api, fresh }) {
         : span(null, 'The spec exists and the project is not configured. Give the PM this text.'),
       kind === 'plan'
         ? div(S.row,
-            btn('Repository is empty', () => setCode(false), !code),
-            btn('Repository has code', () => setCode(true), code),
+            sbtn('Repository is empty', () => setCode(false), !code),
+            sbtn('Repository has code', () => setCode(true), code),
             span(S.quiet, code ? 'Wording of project-inherit.' : 'Wording of project-planner.'))
         : null,
       h('div', { style: S.prompt }, prompt),
       span(S.quiet, where),
       project.discordChannel ? null : h('div', { style: S.prompt }, command),
       div(S.row,
-        btn('Copy the text', () => copy(prompt), busy),
-        project.discordChannel ? null : btn('Copy the command', () => copy(command), busy),
-        api.canOpenChat ? btn('Open a new chat with this text', openChat, busy) : null),
+        sbtn('Copy the text', () => copy(prompt), busy),
+        project.discordChannel ? null : sbtn('Copy the command', () => copy(command), busy),
+        api.canOpenChat ? sbtn('Open a new chat with this text', openChat, busy) : null),
       note ? span(S.quiet, note) : null
     )
   }
@@ -375,70 +400,68 @@ function AddForm({ api, clients, settings, onAdded, onCancel }) {
     )
   }
 
+  const radio = (name, id, value, label) =>
+    h('label', { style: S.row }, h('input', { type: 'radio', name, id, checked: form[name === 'ifp-source' ? 'source' : 'discord'] === value, disabled: busy, onChange: () => set(name === 'ifp-source' ? 'source' : 'discord')(value) }), label)
+
   return div(
     S.box,
     span(S.title, 'Add project'),
-    // 1. client
-    div(
-      S.row,
-      h(Choice, { id: 'ifp-client', label: 'Client', value: form.client, onChange: set('client'), options: clientOptions, problem: shown('client'), disabled: busy }),
-      form.client === NEW_CLIENT
-        ? h(Field, { id: 'ifp-new-client', label: 'New client slug', value: form.newClient, onChange: set('newClient'), placeholder: 'acme', disabled: busy })
-        : null,
-      form.client === NEW_CLIENT
-        ? h(Field, { id: 'ifp-new-name', label: 'Client name (optional)', value: form.newName, onChange: set('newName'), placeholder: 'Acme Corp', hint: 'Also the name of its Discord category.', disabled: busy })
-        : null
+    Group(
+      'Project',
+      div(
+        S.fields,
+        h(Choice, { id: 'ifp-client', label: 'Client', value: form.client, onChange: set('client'), options: clientOptions, problem: shown('client'), disabled: busy }),
+        form.client === NEW_CLIENT
+          ? h(Field, { id: 'ifp-new-client', label: 'New client slug', value: form.newClient, onChange: set('newClient'), placeholder: 'acme', disabled: busy })
+          : null,
+        form.client === NEW_CLIENT
+          ? h(Field, { id: 'ifp-new-name', label: 'Client name (optional)', value: form.newName, onChange: set('newName'), placeholder: 'Acme Corp', hint: 'Also the name of its Discord category.', disabled: busy })
+          : null,
+        h(Field, { id: 'ifp-slug', label: 'Project name (slug)', value: form.slug, onChange: set('slug'), placeholder: 'widgets', problem: shown('slug'), hint: 'Board: ' + ((settings && settings.boardPrefix) || 'if-') + (form.slug || '<slug>') + '.', disabled: busy })
+      )
     ),
-    // 2. project name
-    div(S.row, h(Field, { id: 'ifp-slug', label: 'Project name (slug)', value: form.slug, onChange: set('slug'), placeholder: 'widgets', problem: shown('slug'), hint: 'Board: ' + ((settings && settings.boardPrefix) || 'if-') + (form.slug || '<slug>') + '.', disabled: busy })),
-    // 3. source
-    h('fieldset', { style: { ...S.box, margin: 0 } },
-      h('legend', null, 'Where does the code come from?'),
-      div(S.row,
-        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-source', id: 'ifp-source-repo', checked: form.source === 'repo', disabled: busy, onChange: () => set('source')('repo') }), 'A new GitHub repository'),
-        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-source', id: 'ifp-source-clone', checked: form.source === 'clone', disabled: busy, onChange: () => set('source')('clone') }), 'Clone a URL'),
-        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-source', id: 'ifp-source-path', checked: form.source === 'path', disabled: busy, onChange: () => set('source')('path') }), 'An existing folder')),
+    Group(
+      'Code',
+      span(S.quiet, 'Where does the code come from?'),
+      div(S.row, radio('ifp-source', 'ifp-source-repo', 'repo', 'A new GitHub repository'), radio('ifp-source', 'ifp-source-clone', 'clone', 'Clone a URL'), radio('ifp-source', 'ifp-source-path', 'path', 'An existing folder')),
       form.source === 'repo'
-        ? div(S.row,
+        ? div(S.fields,
             h(Choice, { id: 'ifp-owner', label: 'Owner', value: owner, onChange: set('owner'), options: ownerList.length ? ownerList.map(o => ({ value: o, label: o })) : [{ value: '', label: owners.state === 'loading' ? 'Loading…' : 'No owner' }], problem: shown('owner') || false, disabled: busy || owners.state === 'loading' }),
             h(Field, { id: 'ifp-repo-name', label: 'Repository name', value: repoName, onChange: v => setForm(old => ({ ...old, repoName: v, repoTouched: true })), problem: shown('repoName'), disabled: busy }),
             h(Choice, { id: 'ifp-visibility', label: 'Visibility', value: visibility, onChange: set('visibility'), options: ['private', 'internal', 'public'].map(v => ({ value: v, label: v })), disabled: busy }))
         : null,
-      form.source === 'repo' && owners.state === 'failed' ? div(S.row, h(ErrorBox, { text: 'GitHub owners: ' + owners.error }), btn('Try again', loadOwners, busy)) : null,
-      form.source === 'clone' ? h(Field, { id: 'ifp-clone', label: 'Clone URL', value: form.clone, onChange: set('clone'), placeholder: 'git@github.com:acme/widgets.git', problem: shown('clone'), disabled: busy }) : null,
-      h(Field, {
-        id: 'ifp-folder',
-        label: form.source === 'path' ? 'Folder of the existing clone' : 'Folder for the clone',
-        value: folder,
-        onChange: v => setForm(old => ({ ...old, folder: v, folderTouched: true })),
-        problem: shown('folder'),
-        hint: form.source === 'path' ? 'A git repository with a remote named origin.' : 'Data directory / client / project. You can change it.',
-        disabled: busy
-      })
+      form.source === 'repo' && owners.state === 'failed' ? div(S.row, h(ErrorBox, { text: 'GitHub owners: ' + owners.error }), sbtn('Try again', loadOwners, busy)) : null,
+      div(S.fields,
+        form.source === 'clone' ? h(Field, { id: 'ifp-clone', label: 'Clone URL', value: form.clone, onChange: set('clone'), placeholder: 'git@github.com:acme/widgets.git', problem: shown('clone'), disabled: busy }) : null,
+        h(Field, {
+          id: 'ifp-folder',
+          label: form.source === 'path' ? 'Folder of the existing clone' : 'Folder for the clone',
+          value: folder,
+          onChange: v => setForm(old => ({ ...old, folder: v, folderTouched: true })),
+          problem: shown('folder'),
+          hint: form.source === 'path' ? 'A git repository with a remote named origin.' : 'Data directory / client / project. You can change it.',
+          disabled: busy
+        }))
     ),
-    // 4. Discord
-    h('fieldset', { style: { ...S.box, margin: 0 } },
-      h('legend', null, 'Discord channel'),
-      div(S.row,
-        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-discord', id: 'ifp-discord-none', checked: form.discord === 'none', disabled: busy, onChange: () => set('discord')('none') }), 'None'),
-        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-discord', id: 'ifp-discord-existing', checked: form.discord === 'existing', disabled: busy, onChange: () => set('discord')('existing') }), 'An existing channel'),
-        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-discord', id: 'ifp-discord-new', checked: form.discord === 'new', disabled: busy, onChange: () => set('discord')('new') }), 'A new channel')),
+    Group(
+      'Discord',
+      div(S.row, radio('ifp-discord', 'ifp-discord-none', 'none', 'None'), radio('ifp-discord', 'ifp-discord-existing', 'existing', 'An existing channel'), radio('ifp-discord', 'ifp-discord-new', 'new', 'A new channel')),
       form.discord === 'existing' && channels.state !== 'failed'
-        ? h(Choice, { id: 'ifp-channel', label: 'Channel', value: form.channel, onChange: set('channel'), options: channelOptions, problem: shown('channel'), disabled: busy || channels.state === 'loading' })
+        ? div(S.fields, h(Choice, { id: 'ifp-channel', label: 'Channel', value: form.channel, onChange: set('channel'), options: channelOptions, problem: shown('channel'), disabled: busy || channels.state === 'loading' }))
         : null,
       form.discord === 'existing' && channels.state === 'failed'
-        ? div(S.row,
+        ? div(S.fields,
             h(ErrorBox, { text: 'Discord channels: ' + channels.error }),
-            btn('Try again', loadChannels, busy),
+            sbtn('Try again', loadChannels, busy),
             h(Field, { id: 'ifp-channel-id', label: 'Or type the channel id', value: form.channel, onChange: set('channel'), placeholder: '123456789012345678', problem: shown('channel'), disabled: busy }))
         : null,
       form.discord === 'new'
-        ? h(Field, { id: 'ifp-channel-name', label: 'Channel name', value: channelName, onChange: v => setForm(old => ({ ...old, channelName: v, channelTouched: true })), problem: shown('channelName'), hint: 'Created under the category of the client' + (clientSlug ? ' ' + clientSlug : '') + ' (made when it has none).', disabled: busy })
+        ? div(S.fields, h(Field, { id: 'ifp-channel-name', label: 'Channel name', value: channelName, onChange: v => setForm(old => ({ ...old, channelName: v, channelTouched: true })), problem: shown('channelName'), hint: 'Created under the category of the client' + (clientSlug ? ' ' + clientSlug : '') + ' (made when it has none).', disabled: busy }))
         : null
     ),
     h(ErrorBox, { text: error }),
     busy ? span(S.quiet, 'Working. Creating the repository, cloning and creating the board can take a minute.') : null,
-    div(S.row, btn('Add project', submit, busy), btn('Cancel', onCancel, busy))
+    div(S.row, btn('Add project', submit, busy), sbtn('Cancel', onCancel, busy))
   )
 }
 
@@ -501,14 +524,14 @@ function ChannelEditor({ project, api, onDone, onCancel }) {
           btn('Use this id', () => save(typed.trim()), busy || !typed.trim()))
       : null,
     div(S.row,
-      btn('Create channel "' + project.slug + '"', createNew, busy || channels.state === 'loading'),
-      project.discordChannel ? btn('Unbind the channel', () => save(''), busy) : null,
-      btn('Cancel', onCancel, busy)),
+      sbtn('Create channel "' + project.slug + '"', createNew, busy || channels.state === 'loading'),
+      project.discordChannel ? dbtn('Unbind the channel', () => save(''), busy) : null,
+      sbtn('Cancel', onCancel, busy)),
     h(ErrorBox, { text: error })
   )
 }
 
-function ProjectRow({ project, cardsState, api, pmProfile, fresh, onChanged }) {
+function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, onChanged }) {
   const { call } = api
   const p = project
   const forge = p.forge || {}
@@ -555,14 +578,14 @@ function ProjectRow({ project, cardsState, api, pmProfile, fresh, onChanged }) {
       h('label', { style: S.row },
         h('input', { type: 'checkbox', checked: archive, disabled: working, onChange: e => setArchive(e.target.checked) }),
         'Also archive the board'),
-      div(S.row, btn('Confirm remove', remove, working), btn('Cancel', () => { setMode(''); setError('') }, working))
+      div(S.row, dbtn('Confirm remove', remove, working), sbtn('Cancel', () => { setMode(''); setError('') }, working))
     )
   } else {
     actions = div(
       S.row,
-      btn('Edit channel', () => setMode('channel'), working),
-      btn('Usage', showUsage, working),
-      btn('Remove', () => { setArchive(false); setMode('remove') }, working)
+      sbtn('Edit channel', () => setMode('channel'), working),
+      sbtn('Usage', showUsage, working),
+      dbtn('Remove', () => { setArchive(false); setMode('remove') }, working)
     )
   }
 
@@ -574,7 +597,9 @@ function ProjectRow({ project, cardsState, api, pmProfile, fresh, onChanged }) {
       h('td', { style: S.td }, div(null, forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : '-'), div(S.mono, show(p.path))),
       h('td', { style: { ...S.td, ...S.mono } }, show(p.board)),
       h('td', { style: S.td }, h(CardCounts, { cards: p.cards, state: cardsState })),
-      h('td', { style: { ...S.td, ...S.mono } }, show(p.discordChannel)),
+      h('td', { style: { ...S.td, ...S.mono } }, p.discordChannel && channelNames && channelNames[p.discordChannel]
+        ? h('span', { style: { ...S.mono, wordBreak: 'normal' }, title: p.discordChannel }, '#' + channelNames[p.discordChannel])
+        : h('span', { title: p.discordChannel || undefined }, show(p.discordChannel))),
       h(
         'td',
         { style: S.td },
@@ -584,14 +609,16 @@ function ProjectRow({ project, cardsState, api, pmProfile, fresh, onChanged }) {
         h(ErrorBox, { text: error })
       )
     ),
-    h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, cardsState, api, fresh }))),
+    nextStepKind(p) === 'configured'
+      ? null
+      : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh }))),
     usage
       ? h('tr', { key: p.slug + ':usage' }, h('td', { style: S.td, colSpan: 6 }, h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) })))
       : null
   ]
 }
 
-function ClientTable({ client, projects, cardsState, api, pmProfile, freshSlug, onChanged }) {
+function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged }) {
   return div(
     S.box,
     span(S.title, client + ' (' + projects.length + ')'),
@@ -599,7 +626,7 @@ function ClientTable({ client, projects, cardsState, api, pmProfile, freshSlug, 
       'table',
       { style: S.table },
       h('thead', null, h('tr', null, ...['Project', 'Repository', 'Board', 'Cards by status', 'Discord channel', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
-      h('tbody', null, ...projects.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, api, pmProfile, fresh: p.slug === freshSlug, onChanged })))
+      h('tbody', null, ...projects.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged })))
     )
   )
 }
@@ -614,15 +641,17 @@ function clientProblem(f) {
   return ''
 }
 
-function ClientRow({ client, api, onChanged }) {
+function ClientRow({ client, settings, categories, api, onChanged }) {
   const { call } = api
   const c = client
-  const [f, setF] = useState({ name: c.name || '', githubOwner: c.githubOwner || '', discordCategory: c.discordCategory || '', dataDir: c.dataDir || '' })
+  const start = { name: c.name || '', githubOwner: c.githubOwner || '', discordCategory: c.discordCategory || '', dataDir: c.dataDir || '' }
+  const [f, setF] = useState(start)
+  const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const set = key => value => setF(old => ({ ...old, [key]: value }))
-  const dirty = f.name !== (c.name || '') || f.githubOwner !== (c.githubOwner || '') || f.discordCategory !== (c.discordCategory || '') || f.dataDir !== (c.dataDir || '')
+  const dirty = f.name !== start.name || f.githubOwner !== start.githubOwner || f.discordCategory !== start.discordCategory || f.dataDir !== start.dataDir
   const problem = clientProblem(f)
   const finish = err => {
     setBusy(false)
@@ -631,38 +660,51 @@ function ClientRow({ client, api, onChanged }) {
   function save() {
     setBusy(true)
     setError('')
-    call('PATCH', '/clients/' + encodeURIComponent(c.slug), { name: f.name.trim() || null, githubOwner: f.githubOwner.trim() || null, discordCategory: f.discordCategory.trim() || null, dataDir: f.dataDir.trim() || null }, QUICK_MS).then(() => { setBusy(false); onChanged() }, finish)
+    call('PATCH', '/clients/' + encodeURIComponent(c.slug), { name: f.name.trim() || null, githubOwner: f.githubOwner.trim() || null, discordCategory: f.discordCategory.trim() || null, dataDir: f.dataDir.trim() || null }, QUICK_MS).then(() => { setBusy(false); setEditing(false); onChanged() }, finish)
   }
   function remove() {
     setBusy(true)
     setError('')
     call('DELETE', '/clients/' + encodeURIComponent(c.slug), undefined, QUICK_MS).then(() => { setBusy(false); setConfirm(false); onChanged() }, finish)
   }
-  return h(
-    'tr',
-    { key: c.slug },
-    h('td', { style: S.td }, span(S.title, c.slug), div(S.quiet, c.projects + (c.projects === 1 ? ' project' : ' projects'))),
-    h('td', { style: S.td }, h('input', { id: 'ifp-c-name-' + c.slug, style: S.input, value: f.name, disabled: busy, onChange: e => set('name')(e.target.value) })),
-    h('td', { style: S.td }, h('input', { id: 'ifp-c-owner-' + c.slug, style: S.input, value: f.githubOwner, disabled: busy, placeholder: 'settings', onChange: e => set('githubOwner')(e.target.value) })),
-    h('td', { style: S.td }, h('input', { id: 'ifp-c-category-' + c.slug, style: S.input, value: f.discordCategory, disabled: busy, placeholder: 'made on first use', onChange: e => set('discordCategory')(e.target.value) })),
-    h('td', { style: S.td }, h('input', { id: 'ifp-c-dir-' + c.slug, style: S.input, value: f.dataDir, disabled: busy, placeholder: 'settings', onChange: e => set('dataDir')(e.target.value) })),
-    h(
-      'td',
-      { style: S.td },
-      confirm
-        ? div(S.box, span(null, 'Remove client ' + c.slug + '? Its Discord category and projects are not touched.'), div(S.row, btn('Confirm remove client', remove, busy), btn('Cancel', () => setConfirm(false), busy)))
-        : div(
-            S.row,
-            btn('Save client', save, busy || !dirty || !!problem),
-            c.projects > 0 ? span(S.quiet, 'In use: remove its projects first.') : btn('Remove client', () => setConfirm(true), busy)
-          ),
+  const cell = (label, value, fallback) =>
+    span(null, span(S.quiet, label + ': '), value ? span(null, value) : span(S.quiet, fallback))
+  const owner = settings && settings.github && settings.github.owner
+  const dir = settings && settings.dataDir
+  const head = div(S.row, span(S.title, c.slug), span(S.quiet, c.projects + (c.projects === 1 ? ' project' : ' projects')))
+  if (editing) {
+    return div(
+      S.line,
+      head,
+      div(S.fields,
+        h(Field, { id: 'ifp-c-name-' + c.slug, label: 'Name', value: f.name, onChange: set('name'), disabled: busy }),
+        h(Field, { id: 'ifp-c-owner-' + c.slug, label: 'GitHub owner', value: f.githubOwner, onChange: set('githubOwner'), placeholder: 'settings', disabled: busy }),
+        h(Field, { id: 'ifp-c-category-' + c.slug, label: 'Discord category id', value: f.discordCategory, onChange: set('discordCategory'), placeholder: 'made on first use', disabled: busy }),
+        h(Field, { id: 'ifp-c-dir-' + c.slug, label: 'Data directory', value: f.dataDir, onChange: set('dataDir'), placeholder: 'settings', disabled: busy })),
       dirty && problem ? span(S.problem, problem) : null,
+      div(S.row, btn('Save client', save, busy || !dirty || !!problem), sbtn('Cancel', () => { setEditing(false); setF(start); setError('') }, busy)),
       h(ErrorBox, { text: error })
     )
+  }
+  return div(
+    S.line,
+    head,
+    cell('name', c.name && c.name !== c.slug ? c.name : '', c.slug),
+    cell('GitHub owner', c.githubOwner, owner ? 'settings: ' + owner : 'settings'),
+    cell('Discord category', c.discordCategory ? categories[c.discordCategory] || c.discordCategory : '', 'made on first use'),
+    cell('data directory', c.dataDir, dir ? 'settings: ' + dir : 'settings'),
+    confirm
+      ? div(S.box, span(null, 'Remove client ' + c.slug + '? Its Discord category and projects are not touched.'), div(S.row, dbtn('Confirm remove client', remove, busy), sbtn('Cancel', () => setConfirm(false), busy)))
+      : div(
+          S.row,
+          sbtn('Edit', () => setEditing(true), false),
+          c.projects > 0 ? span(S.quiet, 'In use: remove its projects first.') : dbtn('Remove client', () => setConfirm(true), busy)
+        ),
+    h(ErrorBox, { text: error })
   )
 }
 
-function ClientsPanel({ clients, error, api, onChanged }) {
+function ClientsPanel({ clients, settings, categories, error, api, onChanged }) {
   const { call } = api
   const [adding, setAdding] = useState(false)
   const [f, setF] = useState({ slug: '', name: '', githubOwner: '', discordCategory: '', dataDir: '' })
@@ -695,7 +737,7 @@ function ClientsPanel({ clients, error, api, onChanged }) {
     adding
       ? div(
           S.box,
-          div(S.row,
+          div(S.fields,
             h(Field, { id: 'ifp-nc-slug', label: 'Slug', value: f.slug, onChange: set('slug'), placeholder: 'acme', disabled: busy }),
             h(Field, { id: 'ifp-nc-name', label: 'Name (optional)', value: f.name, onChange: set('name'), disabled: busy }),
             h(Field, { id: 'ifp-nc-owner', label: 'GitHub owner (optional)', value: f.githubOwner, onChange: set('githubOwner'), disabled: busy }),
@@ -711,12 +753,7 @@ function ClientsPanel({ clients, error, api, onChanged }) {
       ? span(S.quiet, 'No client yet. Adding a project makes its client, or use Add client to set its GitHub owner, Discord category and data directory first.')
       : null,
     clients !== null && clients.length
-      ? h(
-          'table',
-          { style: S.table },
-          h('thead', null, h('tr', null, ...['Client', 'Name', 'GitHub owner', 'Discord category', 'Data directory', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
-          h('tbody', null, ...clients.map(c => h(ClientRow, { key: c.slug + ':' + [c.name, c.githubOwner, c.discordCategory, c.dataDir, c.projects].join('|'), client: c, api, onChanged })))
-        )
+      ? div(null, ...clients.map(c => h(ClientRow, { key: c.slug + ':' + [c.name, c.githubOwner, c.discordCategory, c.dataDir, c.projects].join('|'), client: c, settings, categories: categories || {}, api, onChanged })))
       : null
   )
 }
@@ -815,19 +852,19 @@ function SettingsPage({ api }) {
       span(S.title, 'Projects: settings'),
       state === 'loading' ? span(S.quiet, 'Loading the settings…') : null,
       h(ErrorBox, { text: error }),
-      state === 'failed' ? btn('Try again', load, false) : null,
-      div(S.row,
+      state === 'failed' ? sbtn('Try again', load, false) : null,
+      div(S.fields,
         h(Field, { id: 'ifs-dataDir', label: 'Data directory', value: form.dataDir, onChange: set('dataDir'), problem: problems.dataDir, hint: 'Clones go to <directory>/<client>/<project>. ~ is the home folder of the host.', disabled: off }),
         h(Field, { id: 'ifs-pmProfile', label: 'PM profile', value: form.pmProfile, onChange: set('pmProfile'), problem: problems.pmProfile, hint: 'Project channels are routed to this profile.', disabled: off }),
         h(Field, { id: 'ifs-boardPrefix', label: 'Board prefix', value: form.boardPrefix, onChange: set('boardPrefix'), problem: problems.boardPrefix, hint: 'Board name: <prefix><project>.', disabled: off })),
-      div(S.row,
+      div(S.fields,
         h(Field, { id: 'ifs-owner', label: 'GitHub owner for new repositories', value: form.owner, onChange: set('owner'), problem: problems.owner, hint: 'Empty: the first organisation of your GitHub account, else your login.', disabled: off }),
         h(Choice, { id: 'ifs-visibility', label: 'Visibility of new repositories', value: form.visibility, onChange: set('visibility'), options: ['private', 'internal', 'public'].map(v => ({ value: v, label: v })), disabled: off }),
         h(Field, { id: 'ifs-guildId', label: 'Discord server id', value: form.guildId, onChange: set('guildId'), problem: problems.guildId, hint: 'Empty: the only server the bot is in.', disabled: off })),
       h('label', { style: S.row },
         h('input', { id: 'ifs-freeResponse', type: 'checkbox', checked: form.freeResponse, disabled: off, onChange: e => set('freeResponse')(e.target.checked) }),
         'A bound project channel answers without an @mention'),
-      div(S.row, btn('Save settings', save, off || Object.keys(problems).length > 0), btn('Reload', load, busy || state === 'loading')),
+      div(S.row, btn('Save settings', save, off || Object.keys(problems).length > 0), sbtn('Reload', load, busy || state === 'loading')),
       note ? span(S.quiet, note) : null
     )
   )
@@ -847,6 +884,8 @@ function ProjectsPage({ api }) {
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
   const [added, setAdded] = useState(null) // { slug, fresh }
+  const [channelInfo, setChannelInfo] = useState({ names: {}, categories: {} }) // from GET /discord/channels; empty until (unless) it answers
+  const channelsAsked = useRef(false)
   const generation = useRef(0)
   const alive = useRef(true)
 
@@ -872,7 +911,16 @@ function ProjectsPage({ api }) {
       .then(quick => {
         if (!current()) return null
         setProjects(Array.isArray(quick && quick.projects) ? quick.projects : [])
-        return call('GET', '/projects?cards=true', undefined, LIST_MS).then(
+        const counts = call('GET', '/projects?cards=true', undefined, LIST_MS)
+        // Channel names: once for the page, after the registry, and nothing waits for it. A failure leaves the ids.
+        if (!channelsAsked.current) {
+          channelsAsked.current = true
+          call('GET', '/discord/channels', undefined, LOOKUP_MS).then(
+            data => { if (alive.current) setChannelInfo(channelInfoOf(data)) },
+            () => {}
+          )
+        }
+        return counts.then(
           full => {
             if (!current()) return
             setProjects(Array.isArray(full && full.projects) ? full.projects : [])
@@ -907,7 +955,6 @@ function ProjectsPage({ api }) {
   })
   const names = Object.keys(groups).sort()
   const pmProfile = (settings && settings.pmProfile) || 'if-pm'
-  const addedProject = added && (projects || []).find(p => p.slug === added.slug)
 
   return div(
     S.root,
@@ -916,24 +963,20 @@ function ProjectsPage({ api }) {
       span(S.title, 'Projects'),
       div(
         S.row,
-        btn(loading ? 'Loading' : 'Refresh', load, loading),
+        sbtn(loading ? 'Loading' : 'Refresh', load, loading),
         btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding)),
         span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board and can take up to a minute.')
       ),
       loading && projects === null ? span(S.quiet, 'Loading the registry…') : null,
-      loading && projects !== null ? span(S.quiet, 'Loading card counts…') : null,
       h(ErrorBox, { text: error }),
       h(ErrorBox, { text: settingsError })
     ),
     added
       ? div(
           S.box,
-          div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), btn('Close', () => setAdded(null))),
+          div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), sbtn('Close', () => setAdded(null))),
           added.gateway ? span(S.quiet, 'A new Discord route applies after the gateway is restarted (' + added.gateway + ').') : null,
-          added.warnings.map((w, i) => h('div', { key: i, style: S.quiet }, w)),
-          addedProject
-            ? h(NextStep, { project: addedProject, pmProfile, cardsState, api, fresh: added.fresh })
-            : span(S.quiet, 'Loading the project…')
+          added.warnings.map((w, i) => h('div', { key: i, style: S.quiet }, w))
         )
       : null,
     adding
@@ -951,8 +994,8 @@ function ProjectsPage({ api }) {
     projects !== null && !names.length
       ? span(S.quiet, 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
       : null,
-    ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, api, pmProfile, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
-    h(ClientsPanel, { clients, error: clientsError, api, onChanged: load })
+    ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
+    h(ClientsPanel, { clients, settings, categories: channelInfo.categories, error: clientsError, api, onChanged: load })
   )
 }
 
