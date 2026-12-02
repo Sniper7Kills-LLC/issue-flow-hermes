@@ -312,3 +312,87 @@ stdout: `{"card", "role", "run", "flow", "worktree", "branch", "base", "baseSha"
 - Read-only guard: `if-checker`, `if-verifier`, `if-auditor`, `if-explorer`. Not the scribe.
 - Toolsets. `if-auditor`: as `if-checker`, and `web` off. `if-explorer`: as `if-verifier`.
   `if-scribe`: as `if-worker`, with `delegation`, `browser`, `web` and `code_execution` off.
+
+## 10. Projects registry, Discord binding and the dashboard plugin
+
+Operator decisions (2026-12-01): one Discord bot for everything, attached to the `if-pm`
+profile's gateway; a private server with one category for each client and one channel for
+each project; client background lives in the repository, not in a profile; projects are
+added from the Hermes web dashboard.
+
+### 10.1 Registry
+
+File `$HERMES_HOME/issue-flow/projects.json` (default home `~/.hermes`). It is local to the
+machine and is never committed.
+
+```json
+{"version": 1,
+ "projects": [{"slug": "widgets", "client": "acme", "path": "/abs/path/to/clone",
+               "board": "if-widgets", "forge": {"type": "github", "owner": "acme", "repo": "widgets"},
+               "discordChannel": "123456789012345678", "notifyTarget": "discord:123456789012345678",
+               "addedAt": "2026-12-02T05:00:00Z"}]}
+```
+
+`slug` matches `[a-z0-9][a-z0-9-]{0,40}` and is unique. `client` matches the same pattern.
+`discordChannel` and `notifyTarget` may be `null`. Writes are atomic (temporary file in the
+same directory, then rename) and keep unknown keys.
+
+### 10.2 `scripts/projects.py` (repository tool, installed to `$HERMES_HOME/issue-flow/projects.py`)
+
+Rules of section 1 apply (one JSON line on stdout, one line on stderr on failure, argument
+lists, no shell). Options for every command: `--hermes-home DIR`. Executables from
+`ISSUE_FLOW_HERMES_BIN`, `ISSUE_FLOW_GH_BIN`, `ISSUE_FLOW_GIT_BIN`.
+
+| Command | Steps, in order | stdout JSON |
+|---|---|---|
+| `list [--client C] [--cards]` | Read the registry. With `--cards`, add for each project the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). | `{"projects": [...]}` |
+| `show --slug S` | One entry, with `cards` as above, and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
+| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists. 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty. 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry. A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
+| `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
+| `remove --slug S [--archive-board]` | Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
+| `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
+
+It never creates labels, never writes `.issue-flow.json` and never starts a PM: the PM's
+Phase 0 does those.
+
+### 10.3 Discord channel binding
+
+The bot runs on the `if-pm` profile. For a project channel, `projects.py` sets
+`discord.channel_prompts.<channel id>` in that profile's `config.yaml` to this text (one
+template in the script; `<...>` filled from the entry):
+
+```
+This channel is the issue-flow project "<slug>" of client "<client>".
+Repository: <path>. Kanban board: <board>. Forge: <type> <owner>/<repo>.
+You are the PM of this project in this channel. Before any other action in a session, run
+`cd <path>` in the terminal and load the skill `issue-flow-pm`. Work only on this
+repository in this channel. Do not act on another project's repository or board from here.
+```
+
+How the key is written (the `hermes config set` form for a mapping keyed by a numeric
+string, or a direct YAML edit when the CLI cannot express it) is decided from the real
+CLI on a temporary Hermes home, and tested there. The gateway reads `channel_prompts`
+again on the next message; no restart. The PM skill needs no change: its commands run in
+the terminal's working directory, which `cd` sets and Hermes keeps between calls.
+
+### 10.4 Dashboard plugin `issue-flow-projects`
+
+Source in this repository under `plugins/issue-flow-projects/dashboard/`: `manifest.json`,
+`dist/index.js` (a hand-written IIFE on `window.__HERMES_PLUGIN_SDK__`; no build step, no
+dependency), optional `dist/style.css`, and `plugin_api.py` (a FastAPI `router`, mounted by
+Hermes under `/api/plugins/issue-flow-projects/`). Installed by
+`install.sh --dashboard-plugin` to `$HERMES_HOME/plugins/issue-flow-projects/`, together
+with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`.
+
+- Backend routes call `projects.py` as a subprocess and return its JSON: `GET /projects`
+  (`list --cards`), `GET /projects/{slug}`, `POST /projects` (add), `PATCH /projects/{slug}`
+  (set), `DELETE /projects/{slug}` (remove), `GET /projects/{slug}/usage` (runs `usage.py`
+  from the `if-pm` profile's installed skill with `--board`), `GET /clients` (distinct
+  clients). A script failure becomes an HTTP 4xx or 5xx with the script's stderr line as
+  the detail. Inputs are validated with the same patterns before the subprocess call; no
+  input reaches a shell.
+- UI: one tab "Projects". A table grouped by client: project, repository, board, cards by
+  status, Discord channel. An "Add project" form (client, slug, existing path or clone URL,
+  Discord channel id). Per project: edit channel, remove (with a confirm), show usage.
+  It uses the SDK's components and theme variables, and no external network resource.
+- The plugin shows registry and board state. It does not start, stop or talk to a PM.
