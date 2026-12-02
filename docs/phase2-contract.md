@@ -605,7 +605,9 @@ Rules:
   is. A link to another file of the package is rewritten so that a click posts
   `{type: "ifp-spec-nav", path}` to `parent` and does not navigate. The comment layer of
   the rendered site is hidden by an injected style rule and its script is left out, because
-  it cannot keep state in the frame. Nothing else of the document is changed.
+  it cannot keep state in the frame. With that rule goes one small script: a click on a link
+  to a section of the same page (`#id`) scrolls to that section, because the sandboxed frame
+  refuses the navigation. Nothing else of the document is changed.
 - `review-comments.md` is written atomically, existing comments are kept byte for byte, and
   a file this tool cannot parse is never rewritten: the command fails and says so.
 - The page: each project row with `state.spec` gets a "Spec" control. The view has the

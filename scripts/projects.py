@@ -1380,6 +1380,9 @@ SPEC_IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                ".avif": "image/avif"}
 SPEC_HIDE_LAYER = ('<style id="ifp-spec-hide-review">#rv-drawer,#rv-toggle,.rv-add,.rv-comment'
                    "{display:none !important}body.rv-open .layout{padding-right:0 !important}</style>\n")
+# A link to a section of the same page ("#id") is a navigation, and the sandboxed frame refuses it.
+# This handler scrolls to the section instead. Links to other pages (data-ifp-path) are not touched.
+SPEC_ANCHORS = ('<script id="ifp-spec-anchors">document.addEventListener(\'click\',function(e){var a=e.target&&e.target.closest?e.target.closest(\'a[href^="#"]\'):null;if(!a||a.hasAttribute(\'data-ifp-path\'))return;e.preventDefault();var id=a.getAttribute(\'href\').slice(1);try{id=decodeURIComponent(id)}catch(x){}var t=id?(document.getElementById(id)||document.getElementsByName(id)[0]):null;if(t&&t.scrollIntoView)t.scrollIntoView();else if(!id)window.scrollTo(0,0);},true);</script>\n')
 
 
 class SpecMissing(ProjectsError):
@@ -2030,7 +2033,7 @@ def spec_document(text, doc_path, read_asset):
         if not layer_removed:
             warnings.append("the review layer of the page was not recognised; its script was not removed")
         place = next((p for p in (scan.head_close, scan.head_open, scan.html_open, scan.doctype) if p is not None), 0)
-        edits.append((place, place, SPEC_HIDE_LAYER))
+        edits.append((place, place, SPEC_HIDE_LAYER + SPEC_ANCHORS))
     out, position = [], 0
     for start, end, replacement in sorted(edits, key=lambda e: (e[0], e[1])):
         out.append(text[position:start])

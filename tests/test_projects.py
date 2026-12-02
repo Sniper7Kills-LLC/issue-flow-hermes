@@ -2530,7 +2530,11 @@ class SpecPageDocument(SpecBase):
         expected = original.replace(f"<script>{module.REVIEW_JS}</script>", "")
         expected = expected.replace('<script src="../assets/mermaid.min.js"></script>', f"<script>{asset}</script>")
         expected = expected.replace("</head>", '<style id="ifp-spec-hide-review">#rv-drawer,#rv-toggle,.rv-add,.rv-comment'
-                                    "{display:none !important}body.rv-open .layout{padding-right:0 !important}</style>\n</head>")
+                                    "{display:none !important}body.rv-open .layout{padding-right:0 !important}</style>\n"
+                                    + load_module().SPEC_ANCHORS + "</head>")
+        self.assertIn("a[href^=\"#\"]", load_module().SPEC_ANCHORS)
+        self.assertIn("data-ifp-path", load_module().SPEC_ANCHORS, "links to other pages keep their own handler")
+        self.assertIn("preventDefault", load_module().SPEC_ANCHORS)
         rewritten = []
 
         def nav(match):
