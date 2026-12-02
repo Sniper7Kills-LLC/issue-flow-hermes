@@ -1,0 +1,262 @@
+"""Tests for skills/issue-flow-pm/scripts/forge.py.
+
+A fake `gh` and a fake `tea` (tests/fixtures/forge) serve the tracker from a JSON file and
+log every call. No test uses the network or a real forge CLI.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "skills" / "issue-flow-pm" / "scripts" / "forge.py"
+FIXTURES = ROOT / "tests" / "fixtures" / "forge"
+sys.path.insert(0, str(SCRIPT.parent))
+import forge  # noqa: E402
+
+
+class ForgeTest(unittest.TestCase):
+    kind = "github"
+
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix="forge-test-"))
+        self.addCleanup(shutil.rmtree, self.work)
+        self.project = self.work / "project"
+        self.project.mkdir()
+        (self.project / ".issue-flow.json").write_text(json.dumps({"forge": {"type": self.kind}}))
+        self.state_file = self.work / "state.json"
+        self.log_file = self.work / "log.jsonl"
+        self.set_state(labels=[], comments=[])
+        self.env = dict(os.environ, FAKE_STATE=str(self.state_file), FAKE_LOG=str(self.log_file),
+                        ISSUE_FLOW_GH_BIN=str(FIXTURES / "gh"),
+                        ISSUE_FLOW_TEA_BIN=str(FIXTURES / "tea"))
+        patcher = unittest.mock.patch.dict(os.environ, self.env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def set_state(self, **state):
+        state.setdefault("labels", [])
+        state.setdefault("comments", [])
+        self.state_file.write_text(json.dumps(state))
+
+    def state(self):
+        return json.loads(self.state_file.read_text())
+
+    def calls(self):
+        if not self.log_file.exists():
+            return []
+        return [json.loads(line) for line in self.log_file.read_text().splitlines()]
+
+    def writes(self):
+        return [c["argv"] for c in self.calls()
+                if c["argv"][:2] in (["issue", "edit"], ["issue", "comment"], ["issues", "edit"])
+                or "-X" in c["argv"]]
+
+    def cli(self, *args, project=None):
+        result = subprocess.run([sys.executable, str(SCRIPT), "--project",
+                                 str(project or self.project), *args],
+                                capture_output=True, text=True, env=self.env)
+        return result
+
+
+class StatusSetTest(ForgeTest):
+    def test_swaps_one_label_in_one_call(self):
+        self.set_state(labels=["status:ready", "bug"])
+        result = self.cli("status-set", "7", "status:in-progress")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"issue": 7, "status": "status:in-progress",
+                                                     "removed": ["status:ready"], "changed": True})
+        self.assertEqual(self.writes(), [["issue", "edit", "7", "--add-label",
+                                          "status:in-progress", "--remove-label", "status:ready"]])
+        self.assertEqual(sorted(self.state()["labels"]), ["bug", "status:in-progress"])
+
+    def test_removes_two_stale_labels_in_one_call(self):
+        self.set_state(labels=["status:ready", "status:batched"])
+        result = self.cli("status-set", "7", "status:in-progress")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.writes()), 1)
+        self.assertEqual(self.writes()[0][-1], "status:ready,status:batched")
+        self.assertEqual(json.loads(result.stdout)["removed"], ["status:ready", "status:batched"])
+
+    def test_no_write_when_already_correct(self):
+        self.set_state(labels=["status:in-progress", "bug"])
+        result = self.cli("status-set", "7", "status:in-progress")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(json.loads(result.stdout)["changed"])
+        self.assertEqual(self.writes(), [])
+
+    def test_refuses_a_label_without_the_status_prefix(self):
+        result = self.cli("status-set", "7", "bug")
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith("forge.py: "), result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.calls(), [])
+
+    def test_exits_1_when_read_back_shows_two_status_labels(self):
+        self.set_state(labels=["status:ready"], drop_remove=True)
+        result = self.cli("status-set", "7", "status:in-progress")
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith("forge.py: "))
+        self.assertEqual(result.stdout, "")
+
+    def test_exits_1_when_read_back_shows_no_status_label(self):
+        # An edit that does nothing leaves the issue without the new label.
+        self.set_state(labels=["bug"], ignore_edit=True)
+        result = self.cli("status-set", "7", "status:in-progress")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no status label", result.stderr)
+
+    def test_never_removes_a_non_status_label(self):
+        self.set_state(labels=["bug", "status:ready", "priority:high"])
+        self.cli("status-set", "7", "status:in-progress")
+        edit = self.writes()[0]
+        self.assertNotIn("bug", edit[edit.index("--remove-label") + 1].split(","))
+        self.assertEqual(sorted(self.state()["labels"]),
+                         ["bug", "priority:high", "status:in-progress"])
+
+    def test_status_clear_removes_every_status_label(self):
+        self.set_state(labels=["bug", "status:ready", "status:batched"])
+        result = self.cli("status-clear", "7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout),
+                         {"issue": 7, "removed": ["status:ready", "status:batched"]})
+        self.assertEqual(self.state()["labels"], ["bug"])
+
+
+class CommentTest(ForgeTest):
+    def test_once_posts_once(self):
+        first = self.cli("comment", "7", "--body", "worker launched: t_1", "--once")
+        second = self.cli("comment", "7", "--body", "worker launched: t_1\n", "--once")
+        self.assertEqual(json.loads(first.stdout), {"issue": 7, "posted": True})
+        self.assertEqual(json.loads(second.stdout), {"issue": 7, "posted": False})
+        self.assertEqual(len(self.state()["comments"]), 1)
+
+    def test_body_file(self):
+        body = self.work / "body.md"
+        body.write_text("from a file")
+        self.cli("comment", "7", "--body-file", str(body))
+        self.assertEqual(self.state()["comments"][0]["body"], "from a file")
+
+    def test_comments_filters_by_prefix_oldest_first(self):
+        # Stored out of order on purpose: the output sorts by createdAt.
+        self.set_state(comments=[
+            {"author": "a", "body": "checkpoint 2: b", "createdAt": "2026-01-02T00:00:00Z"},
+            {"author": "a", "body": "chatter", "createdAt": "2026-01-01T12:00:00Z"},
+            {"author": "a", "body": "escalated: x", "createdAt": "2026-01-03T00:00:00Z"},
+            {"author": "a", "body": "checkpoint 1: a", "createdAt": "2026-01-01T00:00:00Z"}])
+        result = self.cli("comments", "7", "--prefix", "checkpoint ", "--prefix", "escalated: ")
+        bodies = [c["body"] for c in json.loads(result.stdout)["comments"]]
+        self.assertEqual(bodies, ["checkpoint 1: a", "checkpoint 2: b", "escalated: x"])
+        only = self.cli("comments", "7", "--prefix", "checkpoint ")
+        self.assertEqual(len(json.loads(only.stdout)["comments"]), 2)
+
+    def test_labels(self):
+        self.set_state(labels=["a", "status:ready"])
+        self.assertEqual(json.loads(self.cli("labels", "7").stdout),
+                         {"issue": 7, "labels": ["a", "status:ready"]})
+
+    def test_sublink_makes_the_two_api_calls(self):
+        result = self.cli("sublink", "3", "9")
+        self.assertEqual(json.loads(result.stdout), {"parent": 3, "child": 9, "linked": True})
+        argvs = [c["argv"] for c in self.calls()]
+        self.assertEqual(argvs, [
+            ["api", "repos/{owner}/{repo}/issues/9", "-q", ".id"],
+            ["api", "-X", "POST", "repos/{owner}/{repo}/issues/3/sub_issues",
+             "-F", "sub_issue_id=5009"]])
+
+
+class GiteaTest(ForgeTest):
+    kind = "gitea"
+
+    def test_status_set_uses_tea_edit_with_plural_flags(self):
+        self.set_state(labels=["status:ready", "status:batched", "bug"])
+        result = self.cli("status-set", "7", "status:in-progress")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertTrue(all(c["tool"] == "tea" for c in calls))
+        self.assertEqual(calls[0]["argv"], ["api", "/repos/{owner}/{repo}/issues/7"])
+        self.assertEqual(self.writes(), [["issues", "edit", "7", "--add-labels",
+                                          "status:in-progress", "--remove-labels",
+                                          "status:ready,status:batched"]])
+        self.assertEqual(Path(calls[0]["cwd"]).resolve(), self.project.resolve())
+
+    def test_comment_posts_through_tea_api_with_a_json_file(self):
+        result = self.cli("comment", "7", "--body", "hello \"gitea\"\nline two")
+        self.assertEqual(json.loads(result.stdout), {"issue": 7, "posted": True})
+        argv = self.calls()[-1]["argv"]
+        self.assertEqual(argv[:4], ["api", "-X", "POST", "/repos/{owner}/{repo}/issues/7/comments"])
+        self.assertEqual(argv[4], "--data")
+        self.assertTrue(argv[5].startswith("@"))
+        self.assertEqual(self.state()["comments"][0]["body"], "hello \"gitea\"\nline two")
+
+    def test_comments_reads_the_issue_comments_endpoint(self):
+        self.set_state(comments=[{"author": "u", "body": "x", "createdAt": "2026-01-01T00:00:00Z"}])
+        result = self.cli("comments", "7")
+        self.assertEqual(json.loads(result.stdout)["comments"],
+                         [{"author": "u", "body": "x", "createdAt": "2026-01-01T00:00:00Z"}])
+        self.assertEqual(self.calls()[-1]["argv"],
+                         ["api", "/repos/{owner}/{repo}/issues/7/comments"])
+
+    def test_sublink_fails(self):
+        result = self.cli("sublink", "3", "9")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not supported", result.stderr)
+        self.assertTrue(result.stderr.startswith("forge.py: "))
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.calls(), [])
+
+
+class DetectTest(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix="forge-detect-"))
+        self.addCleanup(shutil.rmtree, self.work)
+        subprocess.run(["git", "init", "-q", str(self.work)], check=True)
+
+    def remote(self, url):
+        subprocess.run(["git", "-C", str(self.work), "remote", "add", "origin", url], check=True)
+
+    def test_config_wins_over_the_remote(self):
+        self.remote("https://github.com/o/r.git")
+        (self.work / ".issue-flow.json").write_text('{"forge": {"type": "gitea"}}')
+        self.assertEqual(forge.detect_forge(self.work), "gitea")
+
+    def test_github_https_remote(self):
+        self.remote("https://github.com/o/r.git")
+        self.assertEqual(forge.detect_forge(self.work), "github")
+
+    def test_github_ssh_remote(self):
+        self.remote("git@github.com:o/r.git")
+        self.assertEqual(forge.detect_forge(self.work), "github")
+
+    def test_github_ssh_url_remote_with_port(self):
+        self.remote("ssh://git@github.com:22/o/r.git")
+        self.assertEqual(forge.detect_forge(self.work), "github")
+
+    def test_a_host_that_only_contains_github_com_is_not_github(self):
+        self.remote("https://notgithub.com.example/o/r.git")
+        with self.assertRaises(forge.ForgeError):
+            forge.detect_forge(self.work)
+
+    def test_unknown_host_fails_and_names_forge_type(self):
+        self.remote("https://git.example.org/o/r.git")
+        with self.assertRaises(forge.ForgeError) as caught:
+            forge.detect_forge(self.work)
+        self.assertIn("forge.type", str(caught.exception))
+
+    def test_unknown_host_exits_1_on_the_cli(self):
+        self.remote("git@git.example.org:o/r.git")
+        result = subprocess.run([sys.executable, str(SCRIPT), "--project", str(self.work),
+                                 "labels", "1"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith("forge.py: "))
+        self.assertEqual(result.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

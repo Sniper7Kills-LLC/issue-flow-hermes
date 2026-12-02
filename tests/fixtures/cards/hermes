@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Fake `hermes kanban`. State: JSON file $FAKE_HERMES_STATE: {"cards": {id: card}, "keys": {}}.
+A card is {"task": {...}, "comments": [{"body"}], "runs": [...]}. Every call is logged to
+$FAKE_HERMES_LOG as {"argv": [...]}.
+"""
+import json, os, sys
+
+argv = sys.argv[1:]
+with open(os.environ["FAKE_HERMES_LOG"], "a") as handle:
+    handle.write(json.dumps({"argv": argv}) + "\n")
+with open(os.environ["FAKE_HERMES_STATE"]) as handle:
+    state = json.load(handle)
+assert argv[0] == "kanban" and argv[1] == "--board", argv
+rest = argv[3:]
+cmd, rest = rest[0], rest[1:]
+
+
+def save():
+    with open(os.environ["FAKE_HERMES_STATE"], "w") as handle:
+        json.dump(state, handle)
+
+
+def opt(name):
+    return rest[rest.index(name) + 1] if name in rest else None
+
+
+if cmd == "create":
+    key = opt("--idempotency-key")
+    if key in state["keys"]:
+        print(json.dumps({"id": state["keys"][key]}))
+        sys.exit(0)
+    cid = f"t_{len(state['cards']) + 1:08d}"
+    ws = opt("--workspace")
+    state["cards"][cid] = {"task": {"id": cid, "status": "ready", "assignee": opt("--assignee"),
+                                    "branch_name": opt("--branch"),
+                                    "workspace_path": ws.split(":", 1)[1],
+                                    "model_override": opt("--model")},
+                           "comments": [], "runs": []}
+    state["keys"][key] = cid
+    save()
+    print(json.dumps({"id": cid}))
+    sys.exit(0)
+card = state["cards"][rest[0]]
+if cmd == "show":
+    print(json.dumps({"task": card["task"], "latest_summary": None, "comments": card["comments"],
+                      "events": [], "runs": card["runs"]}))
+elif cmd == "comment":
+    card["comments"].append({"author": "pm", "body": " ".join(t for t in rest[1:] if t != "--")})
+elif cmd in ("reopen-review", "unblock"):
+    card["comments"].append({"author": "pm", "body": opt("--reason")})
+    card["task"]["status"] = "ready"
+elif cmd == "set-model":
+    card["task"]["model_override"] = rest[1]
+elif cmd == "complete":
+    card["task"]["status"] = "done"
+else:
+    print("fake hermes: unsupported " + cmd, file=sys.stderr)
+    sys.exit(2)
+save()

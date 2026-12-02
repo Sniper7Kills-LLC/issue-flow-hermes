@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fakeforge as f
+
+argv = sys.argv[1:]
+f.log("gh", argv)
+state = f.load()
+if state.get("fail_on") and state["fail_on"] in " ".join(argv):
+    print("boom", file=sys.stderr); sys.exit(1)
+if argv[:2] == ["issue", "view"]:
+    print(json.dumps({"labels": [{"name": x} for x in state["labels"]],
+                      "comments": [{"author": {"login": c["author"]}, "body": c["body"],
+                                    "createdAt": c["createdAt"]} for c in state["comments"]]}))
+elif argv[:2] == ["issue", "edit"]:
+    f.apply_edit(state, f.option(argv, "--add-label"), f.option(argv, "--remove-label"))
+    f.save(state)
+elif argv[:2] == ["issue", "comment"]:
+    f.add_comment(state, open(f.option(argv, "--body-file")).read())
+    f.save(state)
+elif argv[0] == "api" and "-q" in argv:
+    print(5000 + int(argv[1].rsplit("/", 1)[1]))
+elif argv[0] == "api" and "-X" in argv:
+    print("{}")
+else:
+    print("fake gh: unsupported " + " ".join(argv), file=sys.stderr); sys.exit(2)

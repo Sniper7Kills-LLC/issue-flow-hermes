@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fakeforge as f
+
+argv = sys.argv[1:]
+f.log("tea", argv)
+state = f.load()
+if argv[:2] == ["issues", "edit"]:
+    f.apply_edit(state, f.option(argv, "--add-labels"), f.option(argv, "--remove-labels"))
+    f.save(state)
+elif argv[0] == "api" and "-X" in argv:
+    data = f.option(argv, "--data")
+    f.add_comment(state, json.load(open(data[1:]))["body"])
+    f.save(state)
+elif argv[0] == "api" and argv[1].endswith("/comments"):
+    print(json.dumps([{"user": {"login": c["author"]}, "body": c["body"],
+                       "created_at": c["createdAt"]} for c in state["comments"]]))
+elif argv[0] == "api":
+    print(json.dumps({"labels": [{"name": x} for x in state["labels"]]}))
+else:
+    print("fake tea: unsupported " + " ".join(argv), file=sys.stderr); sys.exit(2)
