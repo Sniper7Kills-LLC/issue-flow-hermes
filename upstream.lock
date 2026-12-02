@@ -466,3 +466,21 @@ path = "tests/test_worktree.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-checker/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-pm/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-worker/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
