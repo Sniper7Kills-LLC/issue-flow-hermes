@@ -621,3 +621,34 @@ Rules:
   reference gives; messages are filtered by `event.source` and `type` as it describes.
 - The channel prompt (10.3) gains one sentence: when a spec is ready for review, say that it
   can be read and commented on the Projects page, under the project's "Spec" control.
+
+### 11.8 Continue with the PM from the page
+
+Why: the operator plans in the project's Discord channel, reviews the spec on a laptop in
+the Projects page, and must be able to answer the PM from there. Seen on 2026-12-02: the
+Webapp lists the PM's Discord conversation and opens it with its whole transcript and a
+message box (route `#/<stored session id>`). So the page does not build a chat of its own:
+it opens that conversation with the answer prepared.
+
+- `projects.py pm-session --slug S` / `GET /projects/{slug}/pm-session`: the conversation of
+  this project in the PM profile, read from `<pm profile home>/state.db` opened read-only
+  (`file:...?mode=ro`); prints `{"session": {"id", "title", "source", "lastActivityAt",
+  "profile"} | null}`. Choice, in order: for a project with a Discord channel, the session
+  with `source = 'discord'` and `chat_id` = the channel that has the latest activity; else
+  the session whose `cwd` or `git_repo_root` is the project's folder with the latest
+  activity; archived or hidden sessions and sessions with `parent_session_id` set
+  (subagent runs) are never chosen. A missing database or table is `null`, not an error.
+  No write, no lock that could block the gateway (a busy database is retried for at most
+  two seconds, then `null` with a `warning`).
+- The page, in the Spec view's hand-off block and in a row's next step: when a session was
+  found, the controls "Approve the spec" (only in the Spec view, only with no open
+  comment), "Ask for a revision" (only with an open comment) and "Open the PM conversation".
+  Each opens that conversation with `host.openSession(id, {profile})` and, for the first
+  two, puts the hand-off text in its message box through the composer draft API of the SDK
+  reference, if the reference gives a way to address that session's draft; the operator
+  sends it. When the draft cannot be set, the text is copied to the clipboard and the page
+  says so. Nothing is ever sent by the page itself. With no session, the present controls
+  (copy, new chat) stay as they are.
+- Wording: with no comment the hand-off text is "I have no comments. The spec is approved.";
+  with one comment "I left 1 review comment on the spec. Revise."; with more, "I left N
+  review comments on the spec. Revise."
