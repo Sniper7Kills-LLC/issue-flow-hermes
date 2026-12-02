@@ -46,7 +46,7 @@ For the next working session. Read `design.md` first.
    copies `references/` and `gitea-ci-watch.sh` into the worker skill) and
    `hooks/readonly-guard.py` (design 4.4).
 5. Done. Spike question 3: a CLI-created card does not wake the PM session. The watch is
-   the only channel. The `SPIKE-Q3` passage of the PM skill still needs the rewrite.
+   the only channel. The PM skill says so.
 6. Run on 2026-12-01: see `exit-test-2026-12-01.md`. Batch PR open, escalation shown. Not
    shown: a rework round after a failed independent check. Eight findings to act on.
 
