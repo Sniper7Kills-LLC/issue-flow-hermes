@@ -168,6 +168,24 @@ You answer its questions in the chat, or in a comment on the issue. The PM reads
 issues and comments at the start of a session, after each worker result and before every
 merge. Nothing wakes it between sessions yet.
 
+### Projects in the web dashboard
+
+`./install.sh --dashboard-plugin` adds a "Projects" tab to the Hermes web dashboard
+(`hermes dashboard`). Enable it once with `hermes plugins enable issue-flow-projects`.
+
+The tab lists the registered projects by client, with each project's repository, board,
+cards by status and usage. "Add project" registers a repository: it can clone it, creates
+the Kanban board, and writes the board name into the repository's local configuration. With
+a Discord channel id it also binds that channel to the project, so the PM in that channel
+works on that repository only. The same actions are available from the command line:
+
+```bash
+python3 ~/.hermes/issue-flow/projects.py add --client acme --slug widgets --path ~/src/acme/widgets
+python3 ~/.hermes/issue-flow/projects.py list --cards
+```
+
+The tab shows state. It does not start or stop a PM.
+
 ### The scripts
 
 The PM does not compose `gh` or `hermes kanban` calls by hand for anything these cover.
@@ -216,6 +234,8 @@ $0.03. The PM session is not in these numbers and costs more than its cards.
 - **One machine:** the board, the worktrees and the profiles are local. Two operators
   coordinate through the forge, as with the other harnesses.
 - **Browser:** one browser-driving card at a time (verifier or explorer).
+- **Discord:** the channel binding is written and tested against a temporary Hermes home.
+  No bot was connected, so no project channel has been used yet.
 - **`repo-mirror`** needs `git-filter-repo`, and its test is skipped when that is missing.
 
 ## Development

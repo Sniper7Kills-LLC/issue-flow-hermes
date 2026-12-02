@@ -76,6 +76,39 @@ Open:
 - Not shown live: check fails, rework, check passes; `needs-feedback` and `answer`;
   `step-up`; a fix worker; a verifier card.
 
+## State after the night of 2026-12-01 to 12-02
+
+- Phase 4 skills are ported and installed: `spec-to-issues`, `spec-update`,
+  `project-planner`, `project-inherit`, `project-review`, `repo-mirror`, and the roles
+  `if-auditor`, `if-explorer`, `if-scribe`. None has run. `cards.py review-card` exists.
+- Live runs on the spike repository: a verifier card (works; headless browser opens); a
+  headless PM run for issue 17; a PM run on `claude-opus-5-5` that merged PRs 11, 16 and
+  20 and used two fix workers for conflicts (`~/src/issue-flow-hermes-notes/pm-merge-report-2026-12-02.md`).
+  Its findings are fixed in the PM skill and the scripts.
+- `if-pm` runs on `claude-opus-5-5` (operator decision; a session cost about $3 against
+  $3 to $4.70 on the top model).
+- Projects registry, Discord channel prompt and the dashboard plugin are built
+  (contract section 10). The plugin is installed and enabled on the build machine, and
+  the spike repository is registered. Seen live: the tab, the add form, the usage view.
+  Not tried live: adding or removing a project from the tab, the clone path, a Discord
+  channel. The first paint shows "unavailable" for cards until the counts load.
+- Host settings changed on the build machine: `security.protected_instruction_files:
+  false` on the default profile (operator approved; a daily 9:00 cron job reminds while it
+  is off; set it back to `true` when the port no longer writes `SOUL.md` or `AGENTS.md`
+  files); `hooks_auto_accept: true` on `if-checker`, `if-verifier`, `if-auditor`,
+  `if-explorer`.
+
+Open:
+
+- `references/forge.md` (verbatim upstream) says to resolve a batch conflict by a push to
+  the PR head branch. The PM skill now gives it to a fix worker. Raise it upstream.
+- `repo-mirror` excludes `CLAUDE.md` and `.claude/` by default but not `AGENTS.md`.
+- Not shown live: check fails then rework then pass; `answer`; `step-up`; `project-review`
+  and its cards; the planning skills; Gitea.
+- README images: real screenshots are in `~/src/issue-flow-hermes-notes/` (they show a
+  private repository name; the operator decides what is published).
+- Phase 5 (evals runner) and phase 6 (interop test with a Claude Code PM) are not started.
+
 ## Operator decisions for later phases (2026-12-01)
 
 - Discord: one bot for everything. One private server; a category for each client; a
