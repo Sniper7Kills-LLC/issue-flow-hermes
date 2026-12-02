@@ -193,6 +193,8 @@ Then switch the page on:
 
 After an update of the plugin, press **Rescan** again and restart the gateway.
 
+![The Projects page in the Hermes Webapp, with its sidebar entry](docs/images/projects-in-app.png)
+
 #### Add a project
 
 ![The add-project form](docs/images/projects-add-form.png)
