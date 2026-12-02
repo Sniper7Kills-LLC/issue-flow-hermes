@@ -12,6 +12,7 @@
                                         [--notify-target T|none]
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
+    projects.py [--hermes-home DIR] pm-session --slug S
     projects.py [--hermes-home DIR] settings get | set --key K --value V [--key K --value V ...]
     projects.py [--hermes-home DIR] client list | add --slug S [--name N] [--github-owner O]
                     [--discord-category ID] [--data-dir DIR] | set --slug S ... | remove --slug S
@@ -39,6 +40,9 @@ spec-comments.json`, the ids of the comments this tool added (only those can be 
 segment by segment without following links and refused when it leaves docs/specs, is a link, is not a regular file or is
 larger than 8 MiB; it runs no script of the repository and never commits.
 
+`pm-session` (contract 11.8) looks up the project's conversation in `<hermes home>/profiles/<pmProfile>/state.db`,
+opened read-only (`mode=ro`, one SELECT, a busy file is retried for 2 seconds): `{"session": {...} | null}`.
+
 The Discord token is the environment variable DISCORD_BOT_TOKEN of this process, else the line
 DISCORD_BOT_TOKEN= of `<hermes home>/.env` (the file the gateway takes it from; a gateway that serves
 several profiles does not pass it to a plugin's process). It is never printed, logged or written. The API base is $ISSUE_FLOW_DISCORD_API (tests).
@@ -61,12 +65,14 @@ import os
 import posixpath
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from html.parser import HTMLParser
@@ -86,6 +92,7 @@ PREFIX = re.compile(r"^[a-z0-9][a-z0-9_-]{0,21}$")        # prefix + a 41-charac
 VISIBILITIES = ("private", "internal", "public")
 CLOSED_STATUSES = ("done", "archived")
 RATE_LIMIT_WAIT_MAX = 10.0
+PM_SESSION_WAIT = 2.0        # seconds a busy state.db is retried before pm-session answers null with a warning
 GATEWAY_RESTART = ("gateway.profile_routes is read once when the gateway starts (gateway/config.py "
                    "GatewayConfig.from_dict); a new or removed route applies after `hermes gateway restart`")
 PROMPT = (
@@ -2148,6 +2155,79 @@ def cmd_spec_comment_remove(home, args):
     return {"removed": args.id, "open": sum(c["status"] != "resolved" for c in left)}
 
 
+# ---- the PM's conversation (contract 11.8) -----------------------------------------------------
+
+def folder_key(text):
+    return os.path.normpath(os.path.expanduser(text)) if isinstance(text, str) and text.strip() else None
+
+
+def pm_session_pick(rows, entry):
+    """The row of `sessions` (a dict) that is this project's conversation, or None.
+
+    Rows are already free of archived, hidden and child sessions. A project with a Discord channel
+    takes the latest `discord` session of that channel; else (also when the channel has none) the
+    latest session whose cwd or git_repo_root is the project's folder."""
+    def latest(candidates):
+        return max(candidates, key=lambda r: (r["activity"], r["started"], r["id"]), default=None)
+    channel = entry.get("discordChannel")
+    if channel:
+        found = latest([r for r in rows if r["source"] == "discord" and str(r["chat_id"] or "") == str(channel)])
+        if found:
+            return found
+    folder = folder_key(entry.get("path"))
+    if folder:
+        return latest([r for r in rows if folder in (folder_key(r["cwd"]), folder_key(r["git_repo_root"]))])
+    return None
+
+
+def pm_session_rows(db):
+    """Candidate sessions of the PM profile's state.db, read through a read-only connection.
+
+    (rows, warning). A missing file or table is ([], None); a database that stays busy for
+    PM_SESSION_WAIT seconds, or cannot be read, is ([], <why>). Nothing is written, and the one
+    statement takes only a read lock, so the gateway is never blocked."""
+    if not db.is_file():
+        return [], None
+    uri = "file:" + urllib.parse.quote(str(db)) + "?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=PM_SESSION_WAIT)
+    except sqlite3.Error as error:
+        return [], f"{db} cannot be opened: {error}"
+    try:
+        cur = con.execute(
+            "SELECT id, source, chat_id, cwd, git_repo_root, title, last_activity_at, started_at FROM sessions "
+            "WHERE COALESCE(archived, 0) = 0 AND COALESCE(hidden, 0) = 0 "
+            "AND (parent_session_id IS NULL OR parent_session_id = '')")
+        rows = [{"id": str(r[0]), "source": r[1], "chat_id": r[2], "cwd": r[3], "git_repo_root": r[4], "title": r[5],
+                 "last": r[6], "activity": r[6] if isinstance(r[6], (int, float)) else (r[7] if isinstance(r[7], (int, float)) else 0),
+                 "started": r[7] if isinstance(r[7], (int, float)) else 0} for r in cur.fetchall()]
+        return rows, None
+    except sqlite3.OperationalError as error:
+        text = str(error)
+        if "no such table" in text:
+            return [], None
+        if "locked" in text or "busy" in text:
+            return [], f"{db.name} stayed busy for {PM_SESSION_WAIT:g} seconds; the conversation was not looked up"
+        return [], f"{db.name} cannot be read: {text}"
+    except sqlite3.Error as error:
+        return [], f"{db.name} cannot be read: {error}"
+    finally:
+        con.close()
+
+
+def cmd_pm_session(home, args):
+    entry = find(load_registry(home), args.slug)
+    _, settings = load_settings(home)
+    profile = settings["pmProfile"]
+    rows, warning = pm_session_rows(pm_profile_home(home, settings) / "state.db")
+    row = pm_session_pick(rows, entry)
+    out = {"session": None if row is None else {"id": row["id"], "title": row["title"], "source": row["source"],
+                                                 "lastActivityAt": row["last"], "profile": profile}}
+    if warning:
+        out["warning"] = warning
+    return out
+
+
 # ---- commands -------------------------------------------------------------------------------
 
 def project_state(entry, cards=None):
@@ -2450,6 +2530,9 @@ def build_parser():
     g = group("github")
     command("owners", g)
 
+    p = command("pm-session")
+    p.add_argument("--slug", required=True)
+
     g = group("spec")
     p = command("show", g)
     p.add_argument("--slug", required=True)
@@ -2468,7 +2551,7 @@ def build_parser():
     return parser
 
 
-COMMANDS = {("list", None): cmd_list, ("show", None): cmd_show, ("add", None): cmd_add, ("set", None): cmd_set,
+COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("show", None): cmd_show, ("add", None): cmd_add, ("set", None): cmd_set,
             ("remove", None): cmd_remove, ("channel-prompt", None): cmd_channel_prompt,
             ("settings", "get"): cmd_settings_get, ("settings", "set"): cmd_settings_set,
             ("client", "list"): cmd_client_list, ("client", "add"): cmd_client_add,

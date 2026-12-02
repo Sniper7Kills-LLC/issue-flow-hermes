@@ -32,6 +32,8 @@ const QUICK_MS = 60 * 1000 // registry, settings, clients
 const LOOKUP_MS = 130 * 1000 // one Discord or GitHub call (backend: 120 s)
 const LIST_MS = 200 * 1000 // backend: 180 s for `list --cards`
 const SLOW_MS = 620 * 1000 // backend: 600 s for add (clone), usage, set, remove
+const DRAFT_TRIES = 8 // setDraft answers false until the opened conversation's composer is mounted
+const DRAFT_WAIT_MS = 400
 
 // Colours come from theme variables only; the page leaves the background alone.
 const S = {
@@ -242,8 +244,9 @@ function UsagePanel({ slug, report, onClose }) {
 // What to do next with a project, from its `state`. `fresh` is true for a repository this page just
 // created: it is known to be empty. Nothing else tells an empty repository from one with code, so the
 // planning step offers both wordings (the choice defaults to "has code" except for a fresh repository).
-function NextStep({ project, pmProfile, channelNames, api, fresh }) {
+function NextStep({ project, pmProfile, channelNames, api, fresh, session }) {
   const [code, setCode] = useState(!fresh)
+  const [opened, openPm] = usePmOpen(api, session)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const kind = nextStepKind(project)
@@ -275,7 +278,10 @@ function NextStep({ project, pmProfile, channelNames, api, fresh }) {
   if (kind === 'unknown') body = span(S.quiet, 'The state of the clone is not available from this backend version.')
   else if (kind === 'missing') body = span(null, 'The folder ' + project.path + ' is not a git repository any more. Clone it again, or remove the project.')
   else if (kind === 'configured') return null // nothing to do: nothing is shown
-  else if (kind === 'review') body = div(S.box, span(null, 'The spec is not approved yet (status: ' + project.state.specStatus + '). Read it under Spec, leave your comments there, then give the PM the text that the Spec view shows: to revise, or that the spec is approved.'))
+  else if (kind === 'review') {
+    body = div(S.box, span(null, 'The spec is not approved yet (status: ' + project.state.specStatus + '). Read it under Spec, leave your comments there, then give the PM the text that the Spec view shows: to revise, or that the spec is approved.'),
+      session ? div(S.row, sbtn('Open the PM conversation', () => openPm(''), opened.busy), opened.note ? span(S.quiet, opened.note) : null) : null)
+  }
   else {
     body = div(
       S.box,
@@ -294,8 +300,10 @@ function NextStep({ project, pmProfile, channelNames, api, fresh }) {
       div(S.row,
         sbtn('Copy the text', () => copy(prompt), busy),
         project.discordChannel ? null : sbtn('Copy the command', () => copy(command), busy),
-        api.canOpenChat ? sbtn('Open a new chat with this text', openChat, busy) : null),
-      note ? span(S.quiet, note) : null
+        api.canOpenChat ? sbtn('Open a new chat with this text', openChat, busy) : null,
+        session ? sbtn('Open the PM conversation', () => openPm(''), opened.busy) : null),
+      note ? span(S.quiet, note) : null,
+      opened.note ? span(S.quiet, opened.note) : null
     )
   }
   return div(null, span(S.title, 'Next step'), body)
@@ -564,8 +572,34 @@ function commentProblem(text) {
   return ''
 }
 
+// The text for the PM (contract 11.8).
 function handOff(open) {
-  return open > 0 ? 'I left ' + open + ' review comments on the spec. Revise.' : 'The spec is approved.'
+  if (open > 0) return 'I left ' + open + (open === 1 ? ' review comment' : ' review comments') + ' on the spec. Revise.'
+  return 'I have no comments. The spec is approved.'
+}
+
+// Opens the PM conversation through api.openPm (the page's one door to host.openSession). `text` is put in the message
+// box of that conversation, never sent; '' only opens it. Returns [{busy, note}, run(text)].
+function usePmOpen(api, session) {
+  const [state, setState] = useState({ busy: false, note: '' })
+  const alive = useRef(true)
+  const asking = useRef(false)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  function run(text) {
+    if (asking.current || !session) return
+    asking.current = true
+    setState({ busy: true, note: '' })
+    api.openPm(session, text).then(result => {
+      asking.current = false
+      if (alive.current) setState({ busy: false, note: result.message })
+    })
+  }
+  return [state, run]
 }
 
 const KIND_TITLES = { index: 'Index', feature: 'Features', page: 'Pages', mockup: 'Mockups' }
@@ -573,8 +607,9 @@ const KIND_TITLES = { index: 'Index', feature: 'Features', page: 'Pages', mockup
 // The page list, the rendered page in the frame, the comments of that page, and the text to give the PM.
 // The frame gets the page as a data: URL. A link inside the page posts {type: 'ifp-spec-nav', path} to its parent;
 // only a message whose source is this frame's window, with that type and a path that is in the page list, navigates.
-function SpecView({ project, api, pmProfile, onClose }) {
+function SpecView({ project, api, pmProfile, session, onReloadSession, onClose }) {
   const { call } = api
+  const [opened, openPm] = usePmOpen(api, session)
   const slug = project.slug
   const [show, setShow] = useState({ state: 'loading', data: null, error: '' })
   const [doc, setDoc] = useState({ state: 'idle', path: '', url: '', warnings: [], error: '', note: '' })
@@ -758,7 +793,7 @@ function SpecView({ project, api, pmProfile, onClose }) {
     div(
       S.row,
       span(S.title, 'Spec of ' + slug + (data && data.status ? ' (' + data.status + ')' : '')),
-      sbtn(loadingShow ? 'Loading' : 'Reload', () => loadShow(), loadingShow || working),
+      sbtn(loadingShow ? 'Loading' : 'Reload', () => { loadShow(); if (onReloadSession) onReloadSession() }, loadingShow || working),
       sbtn('Close', onClose)
     ),
     loadingShow && !data ? span(S.quiet, 'Loading the spec…') : null,
@@ -833,7 +868,13 @@ function SpecView({ project, api, pmProfile, onClose }) {
                 null,
                 h('div', { style: S.prompt }, handOff(data.open)),
                 span(S.quiet, where),
-                div(S.row, sbtn('Copy the text', () => copy(handOff(data.open)), copying), copyNote ? span(S.quiet, copyNote) : null)
+                div(S.row,
+                  sbtn('Copy the text', () => copy(handOff(data.open)), copying),
+                  session ? sbtn(data.open > 0 ? 'Ask for a revision' : 'Approve the spec', () => openPm(handOff(data.open)), opened.busy) : null,
+                  session ? sbtn('Open the PM conversation', () => openPm(''), opened.busy) : null,
+                  copyNote ? span(S.quiet, copyNote) : null),
+                session ? span(S.quiet, 'Opens the conversation with the PM (' + (session.title || session.id) + ') and puts the text in its message box. You send it.') : null,
+                opened.note ? span(S.quiet, opened.note) : null
               )
         )
       : null
@@ -851,6 +892,35 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
   const [usage, setUsage] = useState(null)
   const [specOpen, setSpecOpen] = useState(false)
   const [note, setNote] = useState('')
+  const [pm, setPm] = useState(null) // the PM's conversation of this project (GET .../pm-session), null when none was found
+  const alive = useRef(true)
+  const pmAsk = useRef(0)
+  const wantsPm = !!(p.state && (p.state.spec || ['plan', 'review', 'pm'].includes(nextStepKind(p))))
+
+  // The conversation is looked up when a control that opens it could be shown; an answer or a failure that is not the
+  // newest request's is dropped. A failure is no session: the present controls stay.
+  function loadPm() {
+    const mine = ++pmAsk.current
+    call('GET', '/projects/' + encodeURIComponent(p.slug) + '/pm-session', undefined, QUICK_MS).then(
+      result => {
+        const s = result && result.session
+        if (alive.current && mine === pmAsk.current) setPm(s && typeof s.id === 'string' && s.id ? s : null)
+      },
+      () => {
+        if (alive.current && mine === pmAsk.current) setPm(null)
+      }
+    )
+  }
+  useEffect(() => {
+    alive.current = true
+    setPm(null)
+    if (wantsPm) loadPm()
+    else pmAsk.current++
+    return () => {
+      alive.current = false
+    }
+  }, [p.slug, p.discordChannel, wantsPm])
+  const session = wantsPm ? pm : null
 
   function done(message) {
     setBusy('')
@@ -922,9 +992,9 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
     ),
     nextStepKind(p) === 'configured'
       ? null
-      : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh }))),
+      : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
     specOpen
-      ? h('tr', { key: p.slug + ':spec' }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { project: p, api, pmProfile, onClose: () => setSpecOpen(false) })))
+      ? h('tr', { key: p.slug + ':spec' }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { project: p, api, pmProfile, session, onReloadSession: () => { if (wantsPm) loadPm() }, onClose: () => setSpecOpen(false) })))
       : null,
     usage
       ? h('tr', { key: p.slug + ':usage' }, h('td', { style: S.td, colSpan: 6 }, h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) })))
@@ -1351,6 +1421,53 @@ export default {
         return { ok: false, message: 'Could not open a chat: ' + messageOf(error) }
       }
     }
+    // The PM conversation (contract 11.8). host.openSession(id, { profile }) takes a stored session id (SDK reference,
+    // Host API); host.composer.setDraft(id, text) takes a stored or runtime id and answers false while no mounted surface
+    // owns that session, which is the case just after the session was opened: so it is asked again a few times. When it
+    // never answers true, the text goes to the clipboard and a toast and the note say so (the page may be gone: the
+    // conversation replaces it). Nothing is ever sent.
+    const toast = (kind, message) => {
+      try {
+        if (host && typeof host.notify === 'function') host.notify({ kind, message })
+      } catch (error) {
+        /* the note in the page still says it */
+      }
+    }
+    const openPm = async (session, text) => {
+      const hasText = typeof text === 'string' && text !== ''
+      const fallback = async why => {
+        const copied = await copy(text)
+        const message = why + (copied ? ' The text is copied: paste it into the message box and send it.' : ' The text could not be copied either: select it on the page and copy it by hand.')
+        toast('warning', message)
+        return { ok: false, message }
+      }
+      if (!host || typeof host.openSession !== 'function') {
+        const why = 'This version of the app cannot open a conversation from a plugin.'
+        if (hasText) return fallback(why)
+        toast('warning', why)
+        return { ok: false, message: why }
+      }
+      try {
+        await host.openSession(session.id, { profile: session.profile })
+      } catch (error) {
+        const why = 'Could not open the PM conversation: ' + messageOf(error) + '.'
+        if (hasText) return fallback(why)
+        toast('warning', why)
+        return { ok: false, message: why }
+      }
+      if (!hasText) return { ok: true, message: 'The PM conversation is open.' }
+      try {
+        if (host.composer && typeof host.composer.setDraft === 'function') {
+          for (let attempt = 0; attempt < DRAFT_TRIES; attempt++) {
+            if (await host.composer.setDraft(session.id, text)) return { ok: true, message: 'The text is in the message box of the PM conversation. Read it, then send it.' }
+            await new Promise(resolve => ctx.setTimeout(resolve, DRAFT_WAIT_MS))
+          }
+        }
+      } catch (error) {
+        /* the same as a draft that was not taken */
+      }
+      return fallback('The message box of the PM conversation did not take the text.')
+    }
     // The page's one door to a DOM event: scoped to this plugin, so it is removed with it.
     const win = typeof window !== 'undefined' ? window : null
     const listen = (target, type, listener) => {
@@ -1360,7 +1477,7 @@ export default {
         return () => {}
       }
     }
-    const api = { call, copy, openChat, canOpenChat, listen, win }
+    const api = { call, copy, openChat, openPm, canOpenChat, listen, win }
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: PAGE_PATH }, render: () => h(ProjectsPage, { api }) },
       { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PAGE_PATH, label: 'Projects', codicon: 'project' } }

@@ -8,6 +8,9 @@ here with the script's own patterns first; nothing reaches a shell.
 The four spec routes (contract 11.7: GET /projects/{slug}/spec, GET .../spec/page?path=, POST .../spec/comments,
 DELETE .../spec/comments/{id}) map to `projects.py spec show|page|comment|comment-remove`.
 
+One more route (contract 11.8): GET /projects/{slug}/pm-session maps to `projects.py pm-session` (the PM's conversation of the
+project, read-only from the PM profile's state.db, or null).
+
 The route logic is in plain functions (`list_projects`, `add_project`, ...) that raise
 `PluginError`; the FastAPI `router` at the bottom is a thin layer over them. The handlers are
 plain `def`, so Hermes runs them in a worker thread, not on its event loop.
@@ -367,6 +370,13 @@ def github_owners():
     return projects_cli(["github", "owners"], QUICK_TIMEOUT)
 
 
+# ---- the PM's conversation (contract 11.8) ------------------------------------------------
+
+def get_pm_session(slug):
+    # the script waits at most 2 s for a busy state.db; the rest is the start of the interpreter
+    return projects_cli(["pm-session", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
+
+
 # ---- spec review (contract 11.7): the four routes map to `projects.py spec ...` ------------
 
 def get_spec(slug):
@@ -491,6 +501,10 @@ else:
     @router.get("/projects/{slug}/usage")
     def route_usage(slug: str):
         return _call(project_usage, slug)
+
+    @router.get("/projects/{slug}/pm-session")
+    def route_pm_session(slug: str):
+        return _call(get_pm_session, slug)
 
     @router.get("/projects/{slug}/spec")
     def route_spec(slug: str):

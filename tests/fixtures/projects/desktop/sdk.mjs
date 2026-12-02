@@ -2,13 +2,16 @@
 // website/docs/developer-guide/desktop-plugin-sdk.md lists (the families written with a `*` there are
 // left out), so an import of any other name stops the plugin at link time. Values are plain markers.
 // `host` records the members a plugin touches in globalThis.__hostTouched and the calls in globalThis.__host
-// (see driver.mjs). It has exactly `newChat`, `composer.setDraft` and `navigate`: the members this plugin
-// may use are the ones the reference shows with their signatures.
+// (see driver.mjs). It has exactly `newChat`, `composer.setDraft`, `openSession`, `notify` and `navigate`: the members
+// this plugin may use are the ones the reference shows with their signatures ("Composer draft API", "Host API").
+// openSession(id, { profile?, intent? }) opens a STORED session id; setDraft(id, text) answers false while no mounted
+// surface owns that session (log.draftAnswers; the stub answers false for log.draftNotMounted calls after an openSession).
 const touch = (name, value) => { (globalThis.__hostTouched = globalThis.__hostTouched || new Set()).add(name); return value }
 const composer = new Proxy({
   setDraft: async (sessionId, text) => {
     const log = globalThis.__host
     log.drafts.push([sessionId, text])
+    if (log.draftThrows) throw new Error('composer bus is down')
     return log.draftAnswers.length ? log.draftAnswers.shift() : true
   }
 }, { get: (t, k) => touch('composer.' + String(k), t[k]) })
@@ -19,6 +22,12 @@ export const host = new Proxy({
     log.newChats.push(profile)
   },
   composer,
+  openSession: async (id, options) => {
+    const log = globalThis.__host
+    log.opened.push([id, options === undefined ? null : JSON.parse(JSON.stringify(options))])
+    if (log.openFails) throw new Error('no such session')
+  },
+  notify: toast => { globalThis.__host.toasts.push(JSON.parse(JSON.stringify(toast))); return 'toast-1' },
   navigate: () => {}
 }, { get: (t, k) => touch('host.' + String(k), t[k]) })
 export const ROUTES_AREA = 'routes'

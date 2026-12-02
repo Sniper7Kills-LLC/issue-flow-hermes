@@ -8,7 +8,7 @@ const rt = { cur: null, store: new Map(), effects: [], dirty: false, seen: new S
 globalThis.__rt = rt
 globalThis.__hostTouched = new Set()
 globalThis.__ctxTouched = new Set()
-globalThis.__host = { newChats: [], drafts: [], draftAnswers: [], newChatFails: false }
+globalThis.__host = { newChats: [], drafts: [], draftAnswers: [], newChatFails: false, opened: [], toasts: [], openFails: false, draftThrows: false }
 globalThis.window = { name: 'the-app-window' }
 
 function slot() {
@@ -755,8 +755,8 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   s.pageFail = { text: pageText(), frame: frameInfo().src, chosen: pageText().includes('Comments on m.html'), enabled: !buttonDisabled('Alpha') }
   // reload keeps the page; the listener goes with the view
   const r = h.calls.length
-  await click('Reload'); s.reloadFirst = summary(h, r); s.reloadDisabled = buttonDisabled('Loading')
-  await reply(h, showPath, SPEC); s.reloadThen = summary(h, r + 1)
+  await click('Reload'); s.reloadFirst = summary(h, r).filter(c => !c[1].endsWith('/pm-session')); s.reloadAsksPm = summary(h, r).filter(c => c[1].endsWith('/pm-session')).length; s.reloadDisabled = buttonDisabled('Loading')
+  await reply(h, showPath, SPEC); s.reloadThen = summary(h, r + 1).filter(c => !c[1].endsWith('/pm-session'))
   await reply(h, pagePath('mockups/m.html'), { path: 'mockups/m.html', html: '<p>mockup again</p>', warnings: [] })
   await click('Close'); s.stillOpen = pageText().includes('Spec of gadgets'); s.listenersAfterClose = h.listeners.filter(l => l.active).length
   const c = h.calls.length
@@ -789,7 +789,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   await fail(h, showPath + '/comments/c-cccccccccc', new Error('409: {"detail":"projects.py: comment c-cccccccccc cannot be removed: it is resolved, only an open comment can be"}'))
   s.delError = pageText().includes('it is resolved'); s.stillThere = pageText().includes('Explain the flows.')
   await click('Remove comment'); await reply(h, showPath + '/comments/c-cccccccccc', { removed: 'c-cccccccccc', open: 1 })
-  s.removed = !pageText().includes('Explain the flows.'); s.handOffAfter = pageText().includes('I left 1 review comments on the spec. Revise.')
+  s.removed = !pageText().includes('Explain the flows.'); s.handOffAfter = pageText().includes('I left 1 review comment on the spec. Revise.')
   // the whole page, no section: the body has no `section`
   await type('ifp-spec-section', ''); await type('ifp-spec-text', 'Whole page.')
   const q = h.calls.length
@@ -835,7 +835,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   await fail(h, showPath, new Error('404: {"detail":"projects.py: no project with slug \'gadgets\'"}'))
   s.error = pageText(); s.reloadEnabled = !buttonDisabled('Reload')
   const n = h.calls.length
-  await click('Reload'); s.reload = summary(h, n); s.disabled = buttonDisabled('Loading')
+  await click('Reload'); s.reload = summary(h, n).filter(c => !c[1].endsWith('/pm-session')); s.disabled = buttonDisabled('Loading')
   await reply(h, showPath, SPEC)
   await fail(h, pagePath('spec.html'), new Error('500: {"detail":"projects.py: spec path \'spec.html\' is not valid: larger than 8 MiB"}'))
   s.pageError = pageText(); s.noFrame = findAll('iframe').length; s.listStillThere = hasButton('Alpha')
@@ -863,6 +863,121 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   s.untitled = run({ src: 'https://example.org/' }).newProblems
   s.warnings = globalThis.__frames.warnings.length
   out.scenarios.frameStub = s
+}
+
+{
+  // the PM conversation (contract 11.8): controls, where they appear, what they do and what they never do
+  const SESSION = { id: '20261202_133109_2420660f', title: 'Planning gadgets', source: 'discord', lastActivityAt: 1764700000.5, profile: 'if-pm' }
+  const host = () => globalThis.__host
+  const resetHost = () => Object.assign(host(), { newChats: [], drafts: [], draftAnswers: [], newChatFails: false, opened: [], toasts: [], openFails: false, draftThrows: false })
+  const pmPaths = h => h.calls.filter(c => c.path.endsWith('/pm-session')).map(c => c.path)
+  const count = label => findButtons(x => textOf(x).trim() === label).length
+  const PM_LABELS = ['Approve the spec', 'Ask for a revision', 'Open the PM conversation', 'Copy the text', 'Open a new chat with this text']
+  const counts = () => Object.fromEntries(PM_LABELS.map(l => [l, count(l)]))
+  const snapshot = h => ({ opened: JSON.parse(JSON.stringify(host().opened)), drafts: JSON.parse(JSON.stringify(host().drafts)), toasts: JSON.parse(JSON.stringify(host().toasts)), clip: h.clipboard.slice(), newChats: host().newChats.length })
+  // a loaded page whose pm-session requests are answered: gadgets (spec) and widgets (plan) with `sessions`
+  async function withPm(sessions = { gadgets: SESSION, widgets: SESSION }, spec = SPEC, ctxOpts = {}) {
+    resetHost()
+    const h = makeCtx('pending', ctxOpts); mountRoot(h)
+    await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
+    await reply(h, '/projects?cards=false', { projects: REGISTRY })
+    await reply(h, '/projects?cards=true', { projects: REGISTRY.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
+    await reply(h, '/discord/channels', CHANNELS)
+    for (const slug of ['widgets', 'gadgets', 'zed']) {
+      if (!h.calls.some(c => !c.done && c.path === '/projects/' + slug + '/pm-session')) continue
+      const s = sessions[slug]
+      if (s instanceof Error) await fail(h, '/projects/' + slug + '/pm-session', s)
+      else await reply(h, '/projects/' + slug + '/pm-session', { session: s === undefined ? null : s })
+    }
+    await click('Spec', 0)       // gadgets: the first project with a spec
+    await reply(h, showPath, spec)
+    await reply(h, pagePath('spec.html'), { path: 'spec.html', html: '<p>x</p>', warnings: [] })
+    return h
+  }
+  const more = async () => { for (let i = 0; i < 6; i++) await settle() }
+  const s = {}
+
+  // which projects ask, and what the request is
+  {
+    resetHost()
+    const h = makeCtx(); mountRoot(h)
+    const projects = [w('plan', 'acme'), w('hasspec', 'acme', { state: { exists: true, configured: false, spec: true, openCards: null, specStatus: 'draft' } }),
+      w('done', 'acme', { state: { exists: true, configured: true, spec: false, openCards: null } }), w('gone', 'acme', { state: { exists: false, configured: false, spec: false, openCards: null } }),
+      w('legacy', 'acme', { state: undefined }), w('zed', 'zeta', { state: { exists: true, configured: true, spec: true, openCards: null } })]
+    await reply(h, '/projects?cards=false', { projects })
+    s.asked = h.calls.filter(c => c.path.endsWith('/pm-session')).map(c => [c.options.method, c.path, c.options.body === undefined ? null : c.options.body])
+  }
+
+  // no session: the present controls, unchanged
+  {
+    const h = await withPm({ gadgets: null, widgets: null })
+    s.noSession = { counts: counts(), text: pageText().includes('puts the text in its message box'), snap: snapshot(h), handOff: pageText().includes('I left 1 review comment on the spec. Revise.') }
+    const failing = await withPm({ gadgets: new Error('500: {"detail":"projects.py: boom"}'), widgets: new Error('404: {"detail":"Plugin not found"}') })
+    s.failedLookup = { counts: counts(), quiet: !pageText().includes('boom') && !pageText().includes('Plugin not found') }
+    const old = await withPm({ gadgets: undefined, widgets: undefined })
+    await clickLast('Copy the text'); s.copyClip = old.clipboard.slice()
+    await click('Open a new chat with this text', 0); s.newChatStill = { newChats: host().newChats.slice(), drafts: JSON.parse(JSON.stringify(host().drafts)), opened: host().opened.length }
+  }
+
+  // a session, one open comment: Ask for a revision, never Approve; the draft is set; nothing is sent
+  {
+    const h = await withPm()
+    s.withComment = { counts: counts(), text: pageText().includes('Planning gadgets') }
+    const restBefore = h.calls.length
+    await clickLast('Ask for a revision')
+    s.revision = { snap: snapshot(h), note: pageText().includes('The text is in the message box of the PM conversation. Read it, then send it.'), rest: h.calls.length - restBefore, copied: h.clipboard.length }
+  }
+  // two comments, three comments (wording), and no comment: Approve the spec
+  {
+    const one = { ...SPEC.comments[0] }
+    const mk = (n) => ({ ...SPEC, comments: Array.from({ length: n }, (_, i) => ({ ...one, id: 'c-' + String(i).padStart(10, 'a') })), open: n })
+    const three = await withPm(undefined, mk(3)); await clickLast('Ask for a revision'); s.three = { drafts: JSON.parse(JSON.stringify(host().drafts)), counts: counts() }
+    const zero = await withPm(undefined, mk(0)); s.zeroCounts = counts()
+    await clickLast('Approve the spec'); s.zero = { snap: snapshot(zero) }
+    const resolved = await withPm(undefined, { ...SPEC, comments: [{ ...SPEC.comments[0], status: 'resolved' }], open: 0 }); s.resolvedCounts = counts()
+    const withError = await withPm(undefined, { ...SPEC, commentsError: 'review-comments.md is not UTF-8 text; it is not rewritten', comments: [], open: 0 }); s.errorCounts = counts()
+  }
+  // the PM conversation, with no text: opened, nothing drafted, nothing copied
+  {
+    const h = await withPm({ gadgets: { ...SESSION, profile: 'boss' }, widgets: SESSION })
+    await clickLast('Open the PM conversation')
+    s.plainOpen = { snap: snapshot(h), note: pageText().includes('The PM conversation is open.') }
+    // the next step of a row: the session of that row, no text
+    const n = host().opened.length
+    await click('Open the PM conversation', 0)           // widgets: the first row
+    s.rowOpen = { opened: JSON.parse(JSON.stringify(host().opened.slice(n))), drafts: host().drafts.length, counts: counts() }
+  }
+  // the draft cannot be set: asked again, then the clipboard, and the page says so
+  {
+    const h = await withPm(); host().draftAnswers = [false, false, true]
+    await clickLast('Ask for a revision'); await more()
+    s.lateDraft = { drafts: JSON.parse(JSON.stringify(host().drafts)), clip: h.clipboard.slice(), note: pageText().includes('The text is in the message box'), toasts: host().toasts.length }
+    const g = await withPm(); host().draftAnswers = Array(50).fill(false)
+    await clickLast('Ask for a revision'); await more()
+    s.neverDraft = { tries: host().drafts.length, ids: [...new Set(host().drafts.map(d => d[0]))], clip: g.clipboard.slice(), toasts: JSON.parse(JSON.stringify(host().toasts)), note: pageText().includes('The message box of the PM conversation did not take the text. The text is copied: paste it into the message box and send it.'), opened: host().opened.length }
+    const t = await withPm(); host().draftThrows = true
+    await clickLast('Ask for a revision'); await more()
+    s.draftThrows = { clip: t.clipboard.slice(), note: pageText().includes('did not take the text. The text is copied') }
+    const c = await withPm(undefined, SPEC, { clipboardFails: true }); host().draftAnswers = Array(50).fill(false)
+    await clickLast('Ask for a revision'); await more()
+    s.noClipboard = { note: pageText().includes('The text could not be copied either: select it on the page and copy it by hand.'), toasts: host().toasts.length }
+    const o = await withPm(); host().openFails = true
+    await clickLast('Ask for a revision'); await more()
+    s.openFails = { clip: o.clipboard.slice(), drafts: host().drafts.length, note: pageText().includes('Could not open the PM conversation: no such session. The text is copied'), toasts: host().toasts.length }
+    const p = await withPm(); host().openFails = true
+    await clickLast('Open the PM conversation'); await more()
+    s.openFailsPlain = { clip: p.clipboard.slice(), note: pageText().includes('Could not open the PM conversation: no such session.'), toasts: host().toasts.length }
+  }
+  // Reload of the spec asks for the conversation again; a conversation that appears later is found
+  {
+    const h = await withPm({ gadgets: null, widgets: null })
+    s.beforeReload = counts()['Open the PM conversation']
+    const n = h.calls.length
+    await clickLast('Reload'); s.reloadAsks = pmPaths({ calls: h.calls.slice(n) })
+    await reply(h, '/projects/gadgets/pm-session', { session: SESSION })
+    s.afterReload = counts()
+  }
+  out.scenarios.pmConversation = s
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

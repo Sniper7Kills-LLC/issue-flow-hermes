@@ -1735,6 +1735,189 @@ class ProjectState(Base):
         self.assertIsNone(self.ok("list", "--cards")["projects"][0]["state"]["openCards"])
 
 
+class PmSession(Base):
+    """pm-session (contract 11.8): the PM's conversation, read from a fake state.db of the PM profile."""
+
+    CHAN = "123456789012345678"
+    OTHER = "223456789012345678"
+
+    def setUp(self):
+        super().setUp()
+        self.db = self.home / "profiles" / "if-pm" / "state.db"
+
+    def make_db(self, rows, journal=None):
+        import sqlite3
+        con = sqlite3.connect(str(self.db))
+        con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, chat_id TEXT, cwd TEXT, "
+                    "git_repo_root TEXT, title TEXT, parent_session_id TEXT, last_activity_at REAL, "
+                    "started_at REAL, archived INTEGER, hidden INTEGER, profile_name TEXT)")
+        for r in rows:
+            row = dict(source="discord", chat_id=None, cwd=None, git_repo_root=None, title=None, parent_session_id=None,
+                       last_activity_at=1.0, started_at=1.0, archived=0, hidden=0, profile_name="if-pm")
+            row.update(r)
+            con.execute("INSERT INTO sessions VALUES (:id,:source,:chat_id,:cwd,:git_repo_root,:title,"
+                        ":parent_session_id,:last_activity_at,:started_at,:archived,:hidden,:profile_name)", row)
+        con.commit()
+        con.close()
+
+    def project(self, channel=None, slug="widgets"):
+        entry = self.add(slug)["project"]
+        if channel:
+            data = json.loads(self.registry.read_text())
+            data["projects"][0]["discordChannel"] = channel
+            self.registry.write_text(json.dumps(data))
+        return entry
+
+    def session(self, slug="widgets"):
+        return self.ok("pm-session", "--slug", slug)
+
+    def test_discord_session_of_the_channel_with_the_latest_activity(self):
+        self.project(self.CHAN)
+        self.make_db([
+            dict(id="20261202_100000_aaaaaaaa", chat_id=self.CHAN, last_activity_at=100.5, title="old"),
+            dict(id="20261202_133109_2420660f", chat_id=self.CHAN, last_activity_at=300.25, title="Planning widgets"),
+            dict(id="20261202_120000_bbbbbbbb", chat_id=self.OTHER, last_activity_at=900.0, title="other channel"),
+            dict(id="20261202_110000_cccccccc", source="cli", chat_id=self.CHAN, last_activity_at=999.0),
+        ])
+        self.assertEqual(self.session(), {"session": {
+            "id": "20261202_133109_2420660f", "title": "Planning widgets", "source": "discord",
+            "lastActivityAt": 300.25, "profile": "if-pm"}})
+
+    def test_the_profile_is_the_pm_profile_of_the_settings(self):
+        self.project(self.CHAN)
+        (self.home / "profiles" / "boss").mkdir()
+        self.ok("settings", "set", "--key", "pmProfile", "--value", "boss")
+        self.db = self.home / "profiles" / "boss" / "state.db"
+        self.make_db([dict(id="s1", chat_id=self.CHAN)])
+        self.assertEqual(self.session()["session"]["profile"], "boss")
+
+    def test_folder_choice_for_a_project_without_channel(self):
+        entry = self.project()
+        path = entry["path"]
+        self.make_db([
+            dict(id="by-cwd", source="cli", cwd=path, last_activity_at=10.0),
+            dict(id="by-root", source="tui", cwd=path + "/src", git_repo_root=path, last_activity_at=20.0),
+            dict(id="elsewhere", source="cli", cwd=path + "-other", git_repo_root="/x", last_activity_at=99.0),
+            dict(id="discord-here", chat_id=self.CHAN, last_activity_at=98.0),     # a channel the project is not bound to
+        ])
+        self.assertEqual(self.session()["session"]["id"], "by-root")
+        self.assertEqual(self.session()["session"]["source"], "tui")
+
+    def test_a_channel_without_a_discord_session_falls_back_to_the_folder(self):
+        entry = self.project(self.CHAN)
+        self.make_db([dict(id="by-cwd", source="cli", cwd=entry["path"] + "/", last_activity_at=10.0),
+                      dict(id="no-match", chat_id=self.OTHER, last_activity_at=50.0)])
+        self.assertEqual(self.session()["session"]["id"], "by-cwd")
+
+    def test_discord_wins_over_a_later_folder_session(self):
+        entry = self.project(self.CHAN)
+        self.make_db([dict(id="discord", chat_id=self.CHAN, last_activity_at=1.0),
+                      dict(id="cli", source="cli", cwd=entry["path"], last_activity_at=500.0)])
+        self.assertEqual(self.session()["session"]["id"], "discord")
+
+    def test_archived_hidden_and_child_sessions_are_never_chosen(self):
+        self.project(self.CHAN)
+        self.make_db([
+            dict(id="archived", chat_id=self.CHAN, last_activity_at=900.0, archived=1),
+            dict(id="hidden", chat_id=self.CHAN, last_activity_at=800.0, hidden=1),
+            dict(id="child", chat_id=self.CHAN, last_activity_at=700.0, parent_session_id="parent"),
+            dict(id="plain", chat_id=self.CHAN, last_activity_at=5.0, archived=None, hidden=None),
+        ])
+        self.assertEqual(self.session()["session"]["id"], "plain")
+
+    def test_only_unusable_sessions_gives_null(self):
+        self.project(self.CHAN)
+        self.make_db([dict(id="archived", chat_id=self.CHAN, archived=1), dict(id="child", chat_id=self.CHAN, parent_session_id="p")])
+        self.assertEqual(self.session(), {"session": None})
+
+    def test_a_project_without_channel_and_without_a_folder_session_is_null(self):
+        self.project()
+        self.make_db([dict(id="d", chat_id=self.CHAN)])
+        self.assertEqual(self.session(), {"session": None})
+
+    def test_no_database_is_null_not_an_error(self):
+        self.project(self.CHAN)
+        self.assertFalse(self.db.exists())
+        self.assertEqual(self.session(), {"session": None})
+        self.assertFalse(self.db.exists(), "a missing database is not created")
+        (self.home / "profiles" / "if-pm").rmdir()
+        self.assertEqual(self.session(), {"session": None})
+
+    def test_no_table_is_null_not_an_error(self):
+        import sqlite3
+        self.project(self.CHAN)
+        con = sqlite3.connect(str(self.db))
+        con.execute("CREATE TABLE other (x)")
+        con.commit()
+        con.close()
+        self.assertEqual(self.session(), {"session": None})
+
+    def test_an_unreadable_file_is_null_with_a_warning(self):
+        self.project(self.CHAN)
+        self.db.write_bytes(b"this is not a database" * 100)
+        out = self.session()
+        self.assertIsNone(out["session"])
+        self.assertIn("cannot be read", out["warning"])
+
+    def test_unknown_project_is_an_error(self):
+        self.fails("pm-session", "--slug", "nope", text="no project with slug")
+
+    def test_a_locked_database_is_null_with_a_warning_within_the_limit(self):
+        import sqlite3
+        self.project(self.CHAN)
+        self.make_db([dict(id="s1", chat_id=self.CHAN)])
+        holder = sqlite3.connect(str(self.db), isolation_level=None)
+        holder.execute("BEGIN EXCLUSIVE")
+        try:
+            start = time.monotonic()
+            out = self.session()
+            took = time.monotonic() - start
+        finally:
+            holder.execute("ROLLBACK")
+            holder.close()
+        self.assertIsNone(out["session"])
+        self.assertIn("busy", out["warning"])
+        self.assertGreaterEqual(took, 1.5, "a busy database is retried")
+        self.assertLess(took, 4.5, "and given up within the limit (2 s plus the start of the interpreter)")
+        self.assertEqual(self.session()["session"]["id"], "s1", "readable again once the lock is gone")
+
+    def test_a_reader_does_not_take_a_lock_that_blocks_a_writer(self):
+        import sqlite3
+        self.project(self.CHAN)
+        self.make_db([dict(id="s1", chat_id=self.CHAN)])
+        self.session()
+        writer = sqlite3.connect(str(self.db), timeout=0.2)
+        writer.execute("UPDATE sessions SET title = 'written after' WHERE id = 's1'")
+        writer.commit()
+        writer.close()
+
+    def test_the_database_is_not_touched(self):
+        self.project(self.CHAN)
+        self.make_db([dict(id="s1", chat_id=self.CHAN, last_activity_at=2.0), dict(id="s2", chat_id=self.CHAN, last_activity_at=3.0)])
+        folder = self.db.parent
+        before = (self.db.read_bytes(), sorted(p.name for p in folder.iterdir()), self.db.stat().st_mtime_ns)
+        for _ in range(3):
+            self.assertEqual(self.session()["session"]["id"], "s2")
+        after = (self.db.read_bytes(), sorted(p.name for p in folder.iterdir()), self.db.stat().st_mtime_ns)
+        self.assertEqual(before, after, "same bytes, same files next to it, same modification time")
+
+    def test_a_wal_database_is_read_without_changing_the_main_file(self):
+        import sqlite3
+        self.project(self.CHAN)
+        self.make_db([dict(id="s1", chat_id=self.CHAN)])
+        con = sqlite3.connect(str(self.db))
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("UPDATE sessions SET title = 'in the wal' WHERE id = 's1'")
+        con.commit()                         # the connection stays open: -wal and -shm exist, as under a running gateway
+        try:
+            before = self.db.read_bytes()
+            out = self.session()
+            self.assertEqual(out["session"]["title"], "in the wal", out)
+            self.assertEqual(self.db.read_bytes(), before)
+        finally:
+            con.close()
+
+
 class Binding(Base):
     """The three config writes of a bound channel (11.3), with the fake `hermes`."""
 

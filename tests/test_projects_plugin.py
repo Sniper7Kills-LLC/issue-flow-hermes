@@ -627,7 +627,8 @@ class RouterLayer(PluginBase):
         spec = {("GET", "/projects/{slug}/spec"), ("GET", "/projects/{slug}/spec/page"),
                 ("POST", "/projects/{slug}/spec/comments"), ("DELETE", "/projects/{slug}/spec/comments/{comment_id}")}
         self.assertTrue(first_version <= found, "the routes of the first version are all still there")
-        self.assertEqual(found, first_version | added | spec)
+        pm = {("GET", "/projects/{slug}/pm-session")}
+        self.assertEqual(found, first_version | added | spec | pm)
 
     def test_full_round_trip_over_http(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
@@ -706,6 +707,67 @@ class SpecRouterLayer(PluginBase, SpecBase):
         self.assertEqual((r.status_code, r.json()), (200, {"removed": added["id"], "open": 0}))
         self.assertEqual(self.client.delete(f"{self.base}/projects/widgets/spec/comments/{added['id']}").status_code, 404)
         self.assertEqual(self.client.get(f"{self.base}/projects/ghost/spec").status_code, 404)
+
+
+class PmSessionRoute(PluginBase):
+    """GET /projects/{slug}/pm-session (contract 11.8) over a fake state.db of the PM profile."""
+
+    def make_db(self, rows):
+        import sqlite3
+        db = self.home / "profiles" / "if-pm" / "state.db"
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, chat_id TEXT, cwd TEXT, git_repo_root TEXT, "
+                    "title TEXT, parent_session_id TEXT, last_activity_at REAL, started_at REAL, archived INTEGER, "
+                    "hidden INTEGER, profile_name TEXT)")
+        for r in rows:
+            con.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", r)
+        con.commit()
+        con.close()
+        return db
+
+    def test_the_route_returns_the_script_answer(self):
+        self.project("widgets", "acme", "discordChannel", CHANNEL)
+        self.assertEqual(self.api.get_pm_session("widgets"), {"session": None})
+        db = self.make_db([("20261202_133109_2420660f", "discord", CHANNEL, None, None, "Widgets", None, 5.5, 1.0, 0, 0, "if-pm")])
+        before = db.read_bytes()
+        self.assertEqual(self.api.get_pm_session("widgets"), {"session": {
+            "id": "20261202_133109_2420660f", "title": "Widgets", "source": "discord", "lastActivityAt": 5.5, "profile": "if-pm"}})
+        self.assertEqual(db.read_bytes(), before)
+
+    def test_errors(self):
+        self.assertEqual(self.error(self.api.get_pm_session, "ghost").status, 404)
+        self.assertEqual(self.error(self.api.get_pm_session, "Bad Slug").status, 400)
+        self.assertEqual(self.error(self.api.get_pm_session, "../x").status, 400)
+        self.assertEqual(self.error(self.api.get_pm_session, None).status, 400)
+
+    def test_a_missing_script_is_503(self):
+        with mock.patch.dict(os.environ, {"ISSUE_FLOW_PROJECTS_SCRIPT": str(self.tmp / "nope.py")}):
+            self.assertEqual(self.error(self.api.get_pm_session, "widgets").status, 503)
+
+    def test_route_is_registered_as_get_and_is_a_plain_function(self):
+        if not router_available():
+            self.skipTest("fastapi is not importable in this interpreter")
+        routes = [r for r in self.api.router.routes if r.path == "/projects/{slug}/pm-session"]
+        self.assertEqual([sorted(r.methods) for r in routes], [["GET"]])
+
+
+@unittest.skipUnless(router_available(), "fastapi or httpx is not importable in this interpreter: "
+                     "the FastAPI router layer is not exercised (the route functions are, above)")
+class PmSessionRouterLayer(PluginBase):
+    make_db = PmSessionRoute.make_db
+
+    def test_over_http(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        app.include_router(self.api.router, prefix="/api/plugins/issue-flow-projects")
+        client = TestClient(app)
+        base = "/api/plugins/issue-flow-projects"
+        self.project("widgets", "acme", "discordChannel", CHANNEL)
+        self.make_db([("s1", "discord", CHANNEL, None, None, "T", None, 1.0, 1.0, 0, 0, "if-pm")])
+        r = client.get(f"{base}/projects/widgets/pm-session")
+        self.assertEqual((r.status_code, r.json()["session"]["id"]), (200, "s1"))
+        self.assertEqual(client.get(f"{base}/projects/ghost/pm-session").status_code, 404)
 
 
 class Manifest(unittest.TestCase):
@@ -933,7 +995,9 @@ class DesktopHalf(unittest.TestCase):
     # plugin may import from '@hermes/plugin-sdk'. ToggleRow and ListRow are named in the text of "Plugin
     # settings pages" but are not exports and have no documented props, so they must not be used.
     SDK_DOCUMENTED = {"host", "ROUTES_AREA", "SIDEBAR_NAV_AREA", "SETTINGS_PLUGINS_AREA", "Button", "SandboxedFrame"}
-    HOST_DOCUMENTED = {"host.newChat", "host.composer", "composer.setDraft"}   # "Composer draft API", host.newChat(profile?)
+    HOST_DOCUMENTED = {"host.newChat", "host.composer", "composer.setDraft", "host.openSession", "host.notify"}
+    # "Composer draft API" (setDraft: stored or runtime id), "Host API": newChat(profile?), openSession(id, {profile?, intent?}) of a
+    # stored session, notify({kind, message})
 
     def setUp(self):
         self.js = DESKTOP.read_text(encoding="utf-8")
@@ -1000,7 +1064,7 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/discord/channels"), ("POST", "/discord/channels"),
                                 ("GET", "/github/owners"), ("GET", "/projects/{}/spec"),
                                 ("GET", "/projects/{}/spec/page"), ("POST", "/projects/{}/spec/comments"),
-                                ("DELETE", "/projects/{}/spec/comments/{}")})
+                                ("DELETE", "/projects/{}/spec/comments/{}"), ("GET", "/projects/{}/pm-session")})
         self.assertEqual(len(re.findall(r"ctx\.rest\(", self.js)), 1, "one door to the backend")
         self.assertNotRegex(self.js, r"""['"`]/api/plugins""", "ctx.rest paths are relative to the plugin's namespace")
         self.assertNotIn("..", "".join(t for _, t in calls))
@@ -1043,6 +1107,7 @@ class DesktopHalf(unittest.TestCase):
         self.check_spec_comments()
         self.check_spec_notices_and_hand_off()
         self.check_frame_stub()
+        self.check_pm_conversation()
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
 
@@ -1091,6 +1156,77 @@ class DesktopHalf(unittest.TestCase):
         self.assertLessEqual(set(out["hostTouched"]), self.HOST_DOCUMENTED)
         self.assertEqual(set(out["hostTouched"]), self.HOST_DOCUMENTED)
 
+    def check_pm_conversation(self):
+        """Contract 11.8: controls, when they appear, what they do, and that nothing is sent."""
+        c = self.sc["pmConversation"]
+        sid = "20261202_133109_2420660f"
+        plain = {"Approve the spec": 0, "Ask for a revision": 0, "Open the PM conversation": 0}
+        only = lambda counts, **more: {**{k: v for k, v in counts.items() if k in plain}, **{}} == {**plain, **more}
+        # who asks for the conversation: a project that shows a Spec control or a next step that names the PM, by GET, no body
+        self.assertEqual(c["asked"], [["GET", "/projects/plan/pm-session", None], ["GET", "/projects/hasspec/pm-session", None],
+                                      ["GET", "/projects/zed/pm-session", None]])
+        # no session (null, or a failing lookup): the present controls, unchanged, and the host is never touched
+        for counts in (c["noSession"]["counts"], c["failedLookup"]["counts"]):
+            self.assertTrue(only(counts), counts)
+            self.assertEqual((counts["Copy the text"], counts["Open a new chat with this text"]), (3, 2))
+        self.assertFalse(c["noSession"]["text"])
+        self.assertEqual(c["noSession"]["snap"], {"opened": [], "drafts": [], "toasts": [], "clip": [], "newChats": 0})
+        self.assertTrue(c["failedLookup"]["quiet"], "a failed lookup is no session, not an error on the page")
+        self.assertEqual(c["copyClip"], ["I left 1 review comment on the spec. Revise."])
+        self.assertEqual(c["newChatStill"]["newChats"], ["if-pm"])
+        self.assertEqual(c["newChatStill"]["drafts"][0][0], "new")
+        self.assertEqual(c["newChatStill"]["opened"], 0)
+        # one open comment: Ask for a revision (not Approve); the session id is the stored id, the profile the PM's
+        self.assertTrue(only(c["withComment"]["counts"], **{"Ask for a revision": 1, "Open the PM conversation": 3}), c["withComment"])
+        self.assertTrue(c["withComment"]["text"])
+        snap = c["revision"]["snap"]
+        self.assertEqual(snap["opened"], [[sid, {"profile": "if-pm"}]])
+        self.assertEqual(snap["drafts"], [[sid, "I left 1 review comment on the spec. Revise."]])
+        self.assertEqual((snap["clip"], snap["toasts"], snap["newChats"]), ([], [], 0))
+        self.assertTrue(c["revision"]["note"])
+        self.assertEqual(c["revision"]["rest"], 0, "the page asks the backend for nothing when it opens the conversation")
+        # the three wordings
+        self.assertEqual(c["three"]["drafts"], [[sid, "I left 3 review comments on the spec. Revise."]])
+        self.assertTrue(only(c["three"]["counts"], **{"Ask for a revision": 1, "Open the PM conversation": 3}))
+        self.assertTrue(only(c["zeroCounts"], **{"Approve the spec": 1, "Open the PM conversation": 3}))
+        self.assertEqual(c["zero"]["snap"]["drafts"], [[sid, "I have no comments. The spec is approved."]])
+        self.assertEqual(c["zero"]["snap"]["opened"], [[sid, {"profile": "if-pm"}]])
+        self.assertTrue(only(c["resolvedCounts"], **{"Approve the spec": 1, "Open the PM conversation": 3}), "a resolved comment is no open comment")
+        self.assertTrue(only(c["errorCounts"], **{"Open the PM conversation": 2}), "no hand-off text, so no control that places one")
+        # Open the PM conversation: opened with the profile the backend named, no draft, nothing copied
+        self.assertEqual(c["plainOpen"]["snap"], {"opened": [[sid, {"profile": "boss"}]], "drafts": [], "toasts": [], "clip": [], "newChats": 0})
+        self.assertTrue(c["plainOpen"]["note"])
+        self.assertEqual(c["rowOpen"]["opened"], [[sid, {"profile": "if-pm"}]])
+        self.assertEqual(c["rowOpen"]["drafts"], 0)
+        self.assertEqual(c["rowOpen"]["counts"]["Approve the spec"] + c["rowOpen"]["counts"]["Ask for a revision"], 1, "only the Spec view has them")
+        # a draft that is refused while the conversation mounts is asked again; when it never is taken: clipboard, note, toast
+        late = c["lateDraft"]
+        self.assertEqual(len(late["drafts"]), 3)
+        self.assertEqual((late["clip"], late["toasts"]), ([], 0))
+        self.assertTrue(late["note"])
+        never = c["neverDraft"]
+        self.assertEqual((never["tries"], never["ids"], never["opened"]), (8, [sid], 1))
+        self.assertEqual(never["clip"], ["I left 1 review comment on the spec. Revise."])
+        self.assertEqual([t["kind"] for t in never["toasts"]], ["warning"])
+        self.assertTrue(never["note"])
+        self.assertEqual(c["draftThrows"]["clip"], ["I left 1 review comment on the spec. Revise."])
+        self.assertTrue(c["draftThrows"]["note"])
+        self.assertTrue(c["noClipboard"]["note"])
+        self.assertEqual(c["openFails"]["clip"], ["I left 1 review comment on the spec. Revise."])
+        self.assertEqual(c["openFails"]["drafts"], 0, "no draft for a conversation that did not open")
+        self.assertTrue(c["openFails"]["note"])
+        self.assertEqual((c["openFailsPlain"]["clip"], c["openFailsPlain"]["toasts"]), ([], 1))
+        self.assertTrue(c["openFailsPlain"]["note"])
+        # Reload of the spec asks again; a conversation that appeared meanwhile is found
+        self.assertEqual((c["beforeReload"], c["reloadAsks"]), (0, ["/projects/gadgets/pm-session"]))
+        self.assertTrue(only(c["afterReload"], **{"Ask for a revision": 1, "Open the PM conversation": 2}))
+
+    def test_the_page_never_sends_a_message(self):
+        # submit() sends; nothing of the page may name it, nor insertText/getDraft (not needed), nor the DOM of the composer
+        self.assertNotRegex(self.js, r"composer\.(submit|insertText|getDraft|focus)\b")
+        self.assertRegex(self.js, r"host\.openSession\(session\.id, \{ profile: session\.profile \}\)")
+        self.assertRegex(self.js, r"host\.composer\.setDraft\(session\.id, text\)")
+
     def check_loading(self):
         steps = {s["label"]: s for s in self.sc["loading"]["steps"]}
         self.assertEqual(steps["mounted"]["calls"][0][:2], ["GET", "/clients/full"])
@@ -1099,7 +1235,8 @@ class DesktopHalf(unittest.TestCase):
         for label in ("registry", "registry-later"):       # registry visible, counts still being read
             text = steps[label]["text"]
             self.assertEqual([c[1] for c in steps[label]["calls"]],
-                             ["/clients/full", "/settings", "/projects?cards=false", "/projects?cards=true", "/discord/channels"])
+                             ["/clients/full", "/settings", "/projects?cards=false", "/projects?cards=true", "/discord/channels",
+                              "/projects/widgets/pm-session", "/projects/gadgets/pm-session", "/projects/zed/pm-session"])
             self.assertNotIn("Loading card counts", text, "the row text says it; the header does not repeat it")
             for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
                          "if-widgets", "123456789012345678"):
@@ -1340,7 +1477,9 @@ class DesktopHalf(unittest.TestCase):
         n = self.sc["channelNames"]
         self.assertEqual(n["lookupsBeforeRegistry"], 0, "after the registry, not with it")
         self.assertEqual(n["afterRegistry"], [["GET", "/projects?cards=false", None, 60000], ["GET", "/projects?cards=true", None, 200000],
-                                              ["GET", "/discord/channels", None, 130000]])
+                                              ["GET", "/discord/channels", None, 130000],
+                                              ["GET", "/projects/widgets/pm-session", None, 60000],
+                                              ["GET", "/projects/gadgets/pm-session", None, 60000]])
         self.assertTrue(n["idsWhileLoading"])
         self.assertTrue(n["listDone"], "the list does not wait for the names")
         self.assertEqual(n["titled"], [["#widgets", "600000000000000002"]], "#name, the id as title")
@@ -1413,6 +1552,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(f["chosen"])
         self.assertTrue(f["enabled"])
         self.assertEqual(v["reloadFirst"], [["GET", "/projects/gadgets/spec", None, 130000]])
+        self.assertEqual(v["reloadAsksPm"], 1, "Reload also looks the PM conversation up again")
         self.assertTrue(v["reloadDisabled"])
         self.assertEqual(v["reloadThen"], [["GET", "/projects/gadgets/spec/page?path=mockups%2Fm.html", None, 130000]],
                          "Reload asks again for the page that is shown")
@@ -1461,11 +1601,11 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(c["options"], ["", "page-title", "a-purpose", "a-flows"])
         self.assertIn("This project has no docs/specs/spec.md yet.", n["none"]["text"])
         self.assertEqual((n["none"]["frame"], n["none"]["calls"]), (0, 1))
-        self.assertIn("The spec is approved.", n["approved"])
+        self.assertIn("I have no comments. The spec is approved.", n["approved"])
         self.assertNotIn("review comments on the spec", n["approved"])
         self.assertIn("features/x.md skipped: boom", n["approved"], "the warnings of the package are shown")
         self.assertIn("I left 3 review comments on the spec. Revise.", n["three"])
-        self.assertEqual(n["approvedClip"], ["The spec is approved."])
+        self.assertEqual(n["approvedClip"], ["I have no comments. The spec is approved."])
         self.assertTrue(n["copied"])
         self.assertEqual(n["threeClip"], ["I left 3 review comments on the spec. Revise."])
         self.assertTrue(n["copyFailed"])
