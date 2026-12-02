@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Fake `gh` for the projects tests. `gh repo clone URL DEST` clones the local repository named by
 $FAKE_GH_SOURCE into DEST, then points `origin` at URL (as the real gh does). Calls are logged to
-$FAKE_GH_LOG, one JSON argv per line. `FAKE_GH_FAIL=1` makes it fail."""
+$FAKE_GH_LOG, one JSON argv per line. `FAKE_GH_FAIL=1` makes every call fail; FAKE_GH_FAIL_ON="repo clone"
+makes the calls that start with those words fail.
+`repo view OWNER/NAME` succeeds when the name is in $FAKE_GH_EXISTS (comma list), else fails like gh;
+`repo create` succeeds (and prints the URL); `api user` prints {"login": $FAKE_GH_LOGIN or "me"};
+`api user/orgs` prints one {"login": ...} for each name of $FAKE_GH_ORGS (comma list)."""
 import json, os, subprocess, sys
 
 argv = sys.argv[1:]
@@ -10,6 +14,24 @@ with open(os.environ["FAKE_GH_LOG"], "a") as handle:
 if os.environ.get("FAKE_GH_FAIL"):
     print("gh: boom", file=sys.stderr)
     sys.exit(1)
+if os.environ.get("FAKE_GH_FAIL_ON") and " ".join(argv).startswith(os.environ["FAKE_GH_FAIL_ON"]):
+    print("gh: boom on " + os.environ["FAKE_GH_FAIL_ON"], file=sys.stderr)
+    sys.exit(1)
+if argv[:2] == ["repo", "view"]:
+    if argv[2] in os.environ.get("FAKE_GH_EXISTS", "").split(","):
+        print(json.dumps({"name": argv[2]}))
+        sys.exit(0)
+    print("GraphQL: Could not resolve to a Repository with the name '%s'. (repository)" % argv[2], file=sys.stderr)
+    sys.exit(1)
+if argv[:2] == ["repo", "create"]:
+    print("https://github.com/" + argv[2])
+    sys.exit(0)
+if argv == ["api", "user"]:
+    print(json.dumps({"login": os.environ.get("FAKE_GH_LOGIN", "me")}))
+    sys.exit(0)
+if argv == ["api", "user/orgs"]:
+    print(json.dumps([{"login": o} for o in os.environ.get("FAKE_GH_ORGS", "").split(",") if o]))
+    sys.exit(0)
 if argv[:2] == ["repo", "clone"]:
     url, dest = argv[2], argv[3]
     subprocess.run(["git", "clone", "-q", os.environ["FAKE_GH_SOURCE"], dest], check=True)

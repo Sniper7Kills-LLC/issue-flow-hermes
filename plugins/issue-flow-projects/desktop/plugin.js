@@ -2,11 +2,15 @@
 // registry. One ESM file, no build step, no JSX, no external resource. Imports only what a disk
 // plugin may import: @hermes/plugin-sdk, react, react/jsx-runtime.
 //
-// One page "Projects" and one sidebar nav entry. All data goes through ctx.rest to the routes of
-// dashboard/plugin_api.py (mounted at /api/plugins/issue-flow-projects/); nothing else is called.
-// The page shows the registry first (fast) and the card counts afterwards (one `hermes` call per
-// board, seconds to half a minute): a count is "loading" until its request has ended.
-import { Button, ROUTES_AREA, SIDEBAR_NAV_AREA } from '@hermes/plugin-sdk'
+// One page "Projects" with a sidebar nav entry, and one settings page (Settings > Plugins). All
+// data goes through ctx.rest (the one function `call` below) to the routes of dashboard/plugin_api.py
+// (mounted at /api/plugins/issue-flow-projects/); nothing else is called. The page shows the registry
+// first (fast) and the card counts afterwards (one `hermes` call per board, seconds to half a
+// minute): a count is "loading" until its request has ended.
+//
+// The UI kit gives no props for most of its components in the SDK reference, so the page uses the
+// `Button` of the kit and plain elements (input, select, label, table) for everything else.
+import { Button, host, ROUTES_AREA, SETTINGS_PLUGINS_AREA, SIDEBAR_NAV_AREA } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
@@ -15,9 +19,15 @@ const PAGE_PATH = '/issue-flow-projects'
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,40}$/
 const CHANNEL = /^[0-9]{17,20}$/
+const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/
+const REPO = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/
+const PROFILE = /^[a-z0-9][a-z0-9_-]{0,63}$/
+const PREFIX = /^[a-z0-9][a-z0-9_-]{0,21}$/
+const NEW_CLIENT = '__new__'
 
 // ctx.rest gives up after 30 s unless told otherwise; the backend allows these times.
-const QUICK_MS = 60 * 1000 // registry only
+const QUICK_MS = 60 * 1000 // registry, settings, clients
+const LOOKUP_MS = 130 * 1000 // one Discord or GitHub call (backend: 120 s)
 const LIST_MS = 200 * 1000 // backend: 180 s for `list --cards`
 const SLOW_MS = 620 * 1000 // backend: 600 s for add (clone), usage, set, remove
 
@@ -29,7 +39,9 @@ const S = {
   title: { fontWeight: 600 },
   quiet: { color: 'var(--ui-text-tertiary)' },
   mono: { fontFamily: 'var(--font-mono, monospace)', fontSize: '0.8125rem', wordBreak: 'break-all' },
+  prompt: { fontFamily: 'var(--font-mono, monospace)', fontSize: '0.8125rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word', padding: '6px 8px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '4px' },
   error: { padding: '8px', border: '1px solid var(--ui-accent)', borderRadius: '6px', color: 'var(--ui-text-secondary)', whiteSpace: 'pre-wrap' },
+  problem: { color: 'var(--ui-accent)' },
   table: { width: '100%', borderCollapse: 'collapse' },
   th: { textAlign: 'left', padding: '4px 8px', color: 'var(--ui-text-tertiary)', fontWeight: 500, borderBottom: '1px solid var(--ui-stroke-secondary)' },
   td: { textAlign: 'left', padding: '6px 8px', verticalAlign: 'top', borderBottom: '1px solid var(--ui-stroke-secondary)' },
@@ -80,12 +92,62 @@ function messageOf(error, ms) {
   return text
 }
 
-function Field({ id, label, value, onChange, placeholder, hint }) {
+// ---- the rules of the add form and of the next step (plain functions) -----------------------
+
+// <data directory of the client, else of the settings>/<client>/<project>; '' until both names are valid.
+// The `~` stays as typed: the backend expands it.
+function folderFor(settings, clients, clientSlug, slug) {
+  if (!NAME.test(clientSlug || '') || !NAME.test(slug || '')) return ''
+  const known = (clients || []).find(c => c.slug === clientSlug)
+  const dir = (known && known.dataDir) || (settings && settings.dataDir) || ''
+  return dir ? dir.replace(/\/+$/, '') + '/' + clientSlug + '/' + slug : '' // unknown: the backend picks its default
+}
+
+function ownerChoices(info, clients, clientSlug) {
+  const known = (clients || []).find(c => c.slug === clientSlug)
+  const all = [known && known.githubOwner, info && info.default, ...((info && info.orgs) || []), info && info.login]
+  return all.filter((v, i) => v && all.indexOf(v) === i)
+}
+
+function planPrompt(code, project) {
+  return 'Load the skill ' + (code ? 'project-inherit' : 'project-planner') + ' and plan this project. Repository: ' + project.path + '. Board: ' + project.board + '.'
+}
+
+function pmPrompt(project) {
+  return 'Load the issue-flow-pm skill and run it on this repository. Board: ' + project.board + '.'
+}
+
+// 'missing' | 'plan' | 'pm' | 'configured' | 'unknown', from the `state` of the backend.
+function nextStepKind(project) {
+  const s = project && project.state
+  if (!s) return 'unknown'
+  if (!s.exists) return 'missing'
+  if (!s.configured && !s.spec) return 'plan'
+  if (!s.configured) return 'pm'
+  return 'configured'
+}
+
+// ---- small components ------------------------------------------------------------------------
+
+function Field({ id, label, value, onChange, placeholder, hint, problem, disabled }) {
   return div(
     S.field,
     h('label', { htmlFor: id }, label),
-    h('input', { id, style: S.input, value, placeholder: placeholder || '', onChange: e => onChange(e.target.value) }),
-    hint ? span(S.quiet, hint) : null
+    h('input', { id, style: S.input, value, disabled: !!disabled, placeholder: placeholder || '', onChange: e => onChange(e.target.value) }),
+    problem ? span(S.problem, problem) : hint ? span(S.quiet, hint) : null
+  )
+}
+
+function Choice({ id, label, value, onChange, options, problem, hint, disabled }) {
+  return div(
+    S.field,
+    h('label', { htmlFor: id }, label),
+    h(
+      'select',
+      { id, style: S.input, value, disabled: !!disabled, onChange: e => onChange(e.target.value) },
+      ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))
+    ),
+    problem ? span(S.problem, problem) : hint ? span(S.quiet, hint) : null
   )
 }
 
@@ -142,110 +204,337 @@ function UsagePanel({ slug, report, onClose }) {
   )
 }
 
-function AddForm({ call, onAdded, onCancel }) {
-  const [form, setForm] = useState({ client: '', slug: '', mode: 'path', path: '', clone: '', dest: '', channel: '' })
+// What to do next with a project, from its `state`. `fresh` is true for a repository this page just
+// created: it is known to be empty. Nothing else tells an empty repository from one with code, so the
+// planning step offers both wordings (the choice defaults to "has code" except for a fresh repository).
+function NextStep({ project, pmProfile, cardsState, api, fresh }) {
+  const [code, setCode] = useState(!fresh)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const kind = nextStepKind(project)
+  const profile = pmProfile || 'if-pm'
+  const where = project.discordChannel
+    ? 'Give it in the Discord channel of this project (channel id ' + project.discordChannel + ').'
+    : 'No Discord channel is bound. Start a PM chat in the clone:'
+  const command = 'cd ' + project.path + ' && hermes -p ' + profile
+  const prompt = kind === 'plan' ? planPrompt(code, project) : kind === 'pm' ? pmPrompt(project) : ''
+
+  function copy(text) {
+    setBusy(true)
+    api.copy(text).then(ok => {
+      setBusy(false)
+      setNote(ok ? 'Copied.' : 'Could not copy. Select the text and copy it by hand.')
+    })
+  }
+  function openChat() {
+    setBusy(true)
+    setNote('')
+    api.openChat(prompt, profile).then(result => {
+      setBusy(false)
+      setNote(result.message)
+    })
+  }
+
+  let body
+  if (kind === 'unknown') body = span(S.quiet, 'The state of the clone is not available from this backend version.')
+  else if (kind === 'missing') body = span(null, 'The folder ' + project.path + ' is not a git repository any more. Clone it again, or remove the project.')
+  else if (kind === 'configured') {
+    body = div(S.row, span(null, 'Configured. Nothing to do here.'), span(S.quiet, 'Open cards:'),
+      cardsState === 'loading' ? span(S.quiet, 'loading…') : span(null, project.state.openCards === null || project.state.openCards === undefined ? 'unavailable' : String(project.state.openCards)))
+  } else {
+    body = div(
+      S.box,
+      kind === 'plan'
+        ? span(null, 'Planning: this project has no .issue-flow.json and no spec yet. Give the PM this text.')
+        : span(null, 'The spec exists and the project is not configured. Give the PM this text.'),
+      kind === 'plan'
+        ? div(S.row,
+            btn('Repository is empty', () => setCode(false), !code),
+            btn('Repository has code', () => setCode(true), code),
+            span(S.quiet, code ? 'Wording of project-inherit.' : 'Wording of project-planner.'))
+        : null,
+      h('div', { style: S.prompt }, prompt),
+      span(S.quiet, where),
+      project.discordChannel ? null : h('div', { style: S.prompt }, command),
+      div(S.row,
+        btn('Copy the text', () => copy(prompt), busy),
+        project.discordChannel ? null : btn('Copy the command', () => copy(command), busy),
+        api.canOpenChat ? btn('Open a new chat with this text', openChat, busy) : null),
+      note ? span(S.quiet, note) : null
+    )
+  }
+  return div(null, span(S.title, 'Next step'), body)
+}
+
+// ---- add form --------------------------------------------------------------------------------
+
+function AddForm({ api, clients, settings, onAdded, onCancel }) {
+  const { call } = api
+  const [form, setForm] = useState({
+    client: '', newClient: '', newName: '', slug: '', source: 'repo', owner: '', repoName: '', repoTouched: false,
+    visibility: '', clone: '', folder: '', folderTouched: false, discord: 'none', channel: '', channelName: '', channelTouched: false
+  })
+  const [owners, setOwners] = useState({ state: 'idle', data: null, error: '' })
+  const [channels, setChannels] = useState({ state: 'idle', data: null, error: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [tried, setTried] = useState(false)
   const set = key => value => setForm(old => ({ ...old, [key]: value }))
 
+  const clientSlug = form.client === NEW_CLIENT ? form.newClient : form.client
+  const repoName = form.repoTouched ? form.repoName : form.slug
+  const folder = form.folderTouched ? form.folder : folderFor(settings, clients, clientSlug, form.slug)
+  const channelName = form.channelTouched ? form.channelName : form.slug
+  const visibility = form.visibility || (settings && settings.github && settings.github.visibility) || 'private'
+  const ownerList = ownerChoices(owners.data, clients, clientSlug)
+  const owner = form.owner && ownerList.includes(form.owner) ? form.owner : ownerList[0] || ''
+
+  function loadOwners() {
+    setOwners({ state: 'loading', data: null, error: '' })
+    call('GET', '/github/owners', undefined, LOOKUP_MS).then(
+      data => setOwners({ state: 'done', data, error: '' }),
+      err => setOwners({ state: 'failed', data: null, error: messageOf(err, LOOKUP_MS) })
+    )
+  }
+  function loadChannels() {
+    setChannels({ state: 'loading', data: null, error: '' })
+    call('GET', '/discord/channels', undefined, LOOKUP_MS).then(
+      data => setChannels({ state: 'done', data, error: '' }),
+      err => setChannels({ state: 'failed', data: null, error: messageOf(err, LOOKUP_MS) })
+    )
+  }
+  useEffect(() => {
+    if (form.source === 'repo' && owners.state === 'idle') loadOwners()
+  }, [form.source, owners.state])
+  useEffect(() => {
+    if (form.discord === 'existing' && channels.state === 'idle') loadChannels()
+  }, [form.discord, channels.state])
+
+  const problems = {}
+  if (!clientSlug) problems.client = form.client === NEW_CLIENT ? 'Give the new client a name (a slug).' : 'Choose a client.'
+  else if (!NAME.test(clientSlug)) problems.client = 'Client: lowercase letters, digits and -, at most 41 characters.'
+  else if (form.client === NEW_CLIENT && (clients || []).some(c => c.slug === clientSlug)) problems.client = 'This client exists: choose it in the list.'
+  if (!form.slug) problems.slug = 'Give the project a slug.'
+  else if (!NAME.test(form.slug)) problems.slug = 'Slug: lowercase letters, digits and -, at most 41 characters.'
+  if (form.source === 'repo') {
+    if (!repoName) problems.repoName = 'Give the repository a name.'
+    else if (!REPO.test(repoName) || /\.git$/.test(repoName)) problems.repoName = 'Repository name: letters, digits, . - _ (at most 100).'
+    if (!owner) problems.owner = owners.state === 'failed' ? 'The owner could not be read: see the message beside it.' : 'No owner yet.'
+  }
+  if (form.source === 'clone' && !form.clone.trim()) problems.clone = 'Give the clone URL.'
+  if (form.source === 'path' && !folder.trim()) problems.folder = 'Give the folder of the existing clone.'
+  if (form.discord === 'existing' && !CHANNEL.test(form.channel.trim())) problems.channel = 'Choose a channel (a Discord channel id has 17 to 20 digits).'
+  if (form.discord === 'new' && !channelName.trim()) problems.channelName = 'Give the channel a name.'
+  const typed = { client: clientSlug, slug: form.slug, repoName, owner, clone: form.clone, folder, channel: form.channel, channelName }
+  const shown = key => (tried || (typed[key] || '') !== '') && problems[key]
+
   function submit() {
-    const channel = form.channel.trim()
-    const problem = !NAME.test(form.client) ? 'Client: lowercase letters, digits and -, at most 41 characters.'
-      : !NAME.test(form.slug) ? 'Slug: lowercase letters, digits and -, at most 41 characters.'
-      : form.mode === 'path' && !form.path.trim() ? 'Give the path of an existing clone.'
-      : form.mode === 'clone' && !form.clone.trim() ? 'Give the clone URL.'
-      : channel && !CHANNEL.test(channel) ? 'Discord channel id: 17 to 20 digits.'
-      : ''
-    if (problem) {
-      setError(problem)
+    setTried(true)
+    if (Object.keys(problems).length) {
+      setError('')
       return
     }
-    const body = { client: form.client, slug: form.slug }
-    if (form.mode === 'path') body.path = form.path.trim()
-    else {
+    const body = { client: clientSlug, slug: form.slug }
+    if (form.source === 'repo') {
+      body.createRepo = owner + '/' + repoName
+      body.visibility = visibility
+      if (folder.trim()) body.dest = folder.trim()
+    } else if (form.source === 'clone') {
       body.clone = form.clone.trim()
-      if (form.dest.trim()) body.dest = form.dest.trim()
+      if (folder.trim()) body.dest = folder.trim()
+    } else body.path = folder.trim()
+    if (form.discord === 'existing') body.discordChannel = form.channel.trim()
+    if (form.discord === 'new') {
+      body.discordCreate = true
+      body.discordName = channelName.trim()
     }
-    if (channel) body.discordChannel = channel
     setBusy(true)
     setError('')
-    call('POST', '/projects', body, SLOW_MS).then(
-      () => {
-        setBusy(false)
-        onAdded()
-      },
-      err => {
-        setBusy(false)
-        setError(messageOf(err, SLOW_MS))
-      }
+    const first = form.client === NEW_CLIENT ? call('POST', '/clients', { slug: clientSlug, ...(form.newName.trim() ? { name: form.newName.trim() } : {}) }, QUICK_MS) : Promise.resolve(null)
+    first
+      .then(() => call('POST', '/projects', body, SLOW_MS))
+      .then(
+        result => {
+          setBusy(false)
+          onAdded(result, form.source === 'repo')
+        },
+        err => {
+          setBusy(false)
+          setError(messageOf(err, SLOW_MS))
+        }
+      )
+  }
+
+  const clientOptions = [{ value: '', label: 'Choose…' }, ...(clients || []).map(c => ({ value: c.slug, label: c.name && c.name !== c.slug ? c.name + ' (' + c.slug + ')' : c.slug })), { value: NEW_CLIENT, label: 'New client…' }]
+  const channelOptions = [{ value: '', label: channels.state === 'loading' ? 'Loading channels…' : 'Choose a channel…' }]
+  if (channels.data) {
+    const cats = {}
+    ;(channels.data.categories || []).forEach(c => { cats[c.id] = c.name })
+    ;(channels.data.channels || []).forEach(c =>
+      channelOptions.push({ value: c.id, disabled: !!c.boundTo, label: '#' + c.name + (c.category && cats[c.category] ? ' (' + cats[c.category] + ')' : '') + (c.boundTo ? ' — taken by ' + c.boundTo : '') })
     )
   }
 
   return div(
     S.box,
     span(S.title, 'Add project'),
+    // 1. client
     div(
       S.row,
-      h(Field, { id: 'ifp-client', label: 'Client', value: form.client, onChange: set('client'), placeholder: 'acme', hint: "The client's category in Discord." }),
-      h(Field, { id: 'ifp-slug', label: 'Project slug', value: form.slug, onChange: set('slug'), placeholder: 'widgets', hint: 'Board name: if-<slug>.' }),
-      h(Field, { id: 'ifp-channel', label: 'Discord channel id (optional)', value: form.channel, onChange: set('channel'), placeholder: '123456789012345678' })
+      h(Choice, { id: 'ifp-client', label: 'Client', value: form.client, onChange: set('client'), options: clientOptions, problem: shown('client'), disabled: busy }),
+      form.client === NEW_CLIENT
+        ? h(Field, { id: 'ifp-new-client', label: 'New client slug', value: form.newClient, onChange: set('newClient'), placeholder: 'acme', disabled: busy })
+        : null,
+      form.client === NEW_CLIENT
+        ? h(Field, { id: 'ifp-new-name', label: 'Client name (optional)', value: form.newName, onChange: set('newName'), placeholder: 'Acme Corp', hint: 'Also the name of its Discord category.', disabled: busy })
+        : null
     ),
-    div(
-      S.row,
-      btn('Existing clone', () => set('mode')('path'), form.mode === 'path'),
-      btn('Clone a URL', () => set('mode')('clone'), form.mode === 'clone')
+    // 2. project name
+    div(S.row, h(Field, { id: 'ifp-slug', label: 'Project name (slug)', value: form.slug, onChange: set('slug'), placeholder: 'widgets', problem: shown('slug'), hint: 'Board: ' + ((settings && settings.boardPrefix) || 'if-') + (form.slug || '<slug>') + '.', disabled: busy })),
+    // 3. source
+    h('fieldset', { style: { ...S.box, margin: 0 } },
+      h('legend', null, 'Where does the code come from?'),
+      div(S.row,
+        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-source', id: 'ifp-source-repo', checked: form.source === 'repo', disabled: busy, onChange: () => set('source')('repo') }), 'A new GitHub repository'),
+        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-source', id: 'ifp-source-clone', checked: form.source === 'clone', disabled: busy, onChange: () => set('source')('clone') }), 'Clone a URL'),
+        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-source', id: 'ifp-source-path', checked: form.source === 'path', disabled: busy, onChange: () => set('source')('path') }), 'An existing folder')),
+      form.source === 'repo'
+        ? div(S.row,
+            h(Choice, { id: 'ifp-owner', label: 'Owner', value: owner, onChange: set('owner'), options: ownerList.length ? ownerList.map(o => ({ value: o, label: o })) : [{ value: '', label: owners.state === 'loading' ? 'Loading…' : 'No owner' }], problem: shown('owner') || false, disabled: busy || owners.state === 'loading' }),
+            h(Field, { id: 'ifp-repo-name', label: 'Repository name', value: repoName, onChange: v => setForm(old => ({ ...old, repoName: v, repoTouched: true })), problem: shown('repoName'), disabled: busy }),
+            h(Choice, { id: 'ifp-visibility', label: 'Visibility', value: visibility, onChange: set('visibility'), options: ['private', 'internal', 'public'].map(v => ({ value: v, label: v })), disabled: busy }))
+        : null,
+      form.source === 'repo' && owners.state === 'failed' ? div(S.row, h(ErrorBox, { text: 'GitHub owners: ' + owners.error }), btn('Try again', loadOwners, busy)) : null,
+      form.source === 'clone' ? h(Field, { id: 'ifp-clone', label: 'Clone URL', value: form.clone, onChange: set('clone'), placeholder: 'git@github.com:acme/widgets.git', problem: shown('clone'), disabled: busy }) : null,
+      h(Field, {
+        id: 'ifp-folder',
+        label: form.source === 'path' ? 'Folder of the existing clone' : 'Folder for the clone',
+        value: folder,
+        onChange: v => setForm(old => ({ ...old, folder: v, folderTouched: true })),
+        problem: shown('folder'),
+        hint: form.source === 'path' ? 'A git repository with a remote named origin.' : 'Data directory / client / project. You can change it.',
+        disabled: busy
+      })
     ),
-    form.mode === 'path'
-      ? h(Field, { id: 'ifp-path', label: 'Path of the clone', value: form.path, onChange: set('path'), placeholder: '/home/me/src/acme/widgets', hint: 'A git repository with a remote named origin.' })
-      : div(
-          S.row,
-          h(Field, { id: 'ifp-clone', label: 'Clone URL', value: form.clone, onChange: set('clone'), placeholder: 'git@github.com:acme/widgets.git' }),
-          h(Field, { id: 'ifp-dest', label: 'Destination (optional)', value: form.dest, onChange: set('dest'), hint: 'Default: ~/src/<client>/<slug>.' })
-        ),
+    // 4. Discord
+    h('fieldset', { style: { ...S.box, margin: 0 } },
+      h('legend', null, 'Discord channel'),
+      div(S.row,
+        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-discord', id: 'ifp-discord-none', checked: form.discord === 'none', disabled: busy, onChange: () => set('discord')('none') }), 'None'),
+        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-discord', id: 'ifp-discord-existing', checked: form.discord === 'existing', disabled: busy, onChange: () => set('discord')('existing') }), 'An existing channel'),
+        h('label', { style: S.row }, h('input', { type: 'radio', name: 'ifp-discord', id: 'ifp-discord-new', checked: form.discord === 'new', disabled: busy, onChange: () => set('discord')('new') }), 'A new channel')),
+      form.discord === 'existing' && channels.state !== 'failed'
+        ? h(Choice, { id: 'ifp-channel', label: 'Channel', value: form.channel, onChange: set('channel'), options: channelOptions, problem: shown('channel'), disabled: busy || channels.state === 'loading' })
+        : null,
+      form.discord === 'existing' && channels.state === 'failed'
+        ? div(S.row,
+            h(ErrorBox, { text: 'Discord channels: ' + channels.error }),
+            btn('Try again', loadChannels, busy),
+            h(Field, { id: 'ifp-channel-id', label: 'Or type the channel id', value: form.channel, onChange: set('channel'), placeholder: '123456789012345678', problem: shown('channel'), disabled: busy }))
+        : null,
+      form.discord === 'new'
+        ? h(Field, { id: 'ifp-channel-name', label: 'Channel name', value: channelName, onChange: v => setForm(old => ({ ...old, channelName: v, channelTouched: true })), problem: shown('channelName'), hint: 'Created under the category of the client' + (clientSlug ? ' ' + clientSlug : '') + ' (made when it has none).', disabled: busy })
+        : null
+    ),
     h(ErrorBox, { text: error }),
-    busy ? span(S.quiet, 'Working. Cloning and creating the board can take a minute.') : null,
+    busy ? span(S.quiet, 'Working. Creating the repository, cloning and creating the board can take a minute.') : null,
     div(S.row, btn('Add project', submit, busy), btn('Cancel', onCancel, busy))
   )
 }
 
-function ProjectRow({ project, cardsState, call, onChanged }) {
+// ---- one project -----------------------------------------------------------------------------
+
+function ChannelEditor({ project, api, onDone, onCancel }) {
+  const { call } = api
+  const [channels, setChannels] = useState({ state: 'loading', data: null, error: '' })
+  const [pick, setPick] = useState(project.discordChannel || '')
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    call('GET', '/discord/channels', undefined, LOOKUP_MS).then(
+      data => setChannels({ state: 'done', data, error: '' }),
+      err => setChannels({ state: 'failed', data: null, error: messageOf(err, LOOKUP_MS) })
+    )
+  }, [])
+  const failed = ms => err => {
+    setBusy(false)
+    setError(messageOf(err, ms))
+  }
+  function save(value) {
+    if (value && !CHANNEL.test(value)) {
+      setError('Discord channel id: 17 to 20 digits.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    call('PATCH', '/projects/' + encodeURIComponent(project.slug), { discordChannel: value || null }, SLOW_MS).then(() => { setBusy(false); onDone() }, failed(SLOW_MS))
+  }
+  function createNew() {
+    setBusy(true)
+    setError('')
+    call('POST', '/discord/channels', { name: project.slug, client: project.client }, LOOKUP_MS)
+      .then(made => call('PATCH', '/projects/' + encodeURIComponent(project.slug), { discordChannel: made.channel.id }, SLOW_MS))
+      .then(() => { setBusy(false); onDone() }, failed(SLOW_MS))
+  }
+  const options = [{ value: '', label: 'Choose a channel…' }]
+  if (channels.data) {
+    const cats = {}
+    ;(channels.data.categories || []).forEach(c => { cats[c.id] = c.name })
+    ;(channels.data.channels || []).forEach(c => {
+      const taken = c.boundTo && c.boundTo !== project.slug
+      options.push({ value: c.id, disabled: !!taken, label: '#' + c.name + (c.category && cats[c.category] ? ' (' + cats[c.category] + ')' : '') + (taken ? ' — taken by ' + c.boundTo : '') })
+    })
+  }
+  return div(
+    S.box,
+    channels.state === 'loading' ? span(S.quiet, 'Loading the channels of the server…') : null,
+    channels.state === 'failed' ? h(ErrorBox, { text: 'Discord channels: ' + channels.error }) : null,
+    channels.state === 'done'
+      ? div(S.row,
+          h('select', { style: S.input, value: pick, disabled: busy, onChange: e => setPick(e.target.value) }, ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))),
+          btn('Use this channel', () => save(pick), busy || !pick || pick === project.discordChannel))
+      : null,
+    channels.state === 'failed'
+      ? div(S.row,
+          h('input', { style: S.input, value: typed, placeholder: 'channel id', disabled: busy, onChange: e => setTyped(e.target.value) }),
+          btn('Use this id', () => save(typed.trim()), busy || !typed.trim()))
+      : null,
+    div(S.row,
+      btn('Create channel "' + project.slug + '"', createNew, busy || channels.state === 'loading'),
+      project.discordChannel ? btn('Unbind the channel', () => save(''), busy) : null,
+      btn('Cancel', onCancel, busy)),
+    h(ErrorBox, { text: error })
+  )
+}
+
+function ProjectRow({ project, cardsState, api, pmProfile, fresh, onChanged }) {
+  const { call } = api
   const p = project
   const forge = p.forge || {}
   const [mode, setMode] = useState('') // '', 'channel', 'remove'
-  const [channel, setChannel] = useState('')
   const [archive, setArchive] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [usage, setUsage] = useState(null)
+  const [note, setNote] = useState('')
 
-  function done() {
+  function done(message) {
     setBusy('')
     setMode('')
     setError('')
+    setNote(message || '')
     onChanged()
   }
   const failed = ms => err => {
     setBusy('')
     setError(messageOf(err, ms))
   }
-
-  function saveChannel() {
-    const value = channel.trim()
-    if (value && !CHANNEL.test(value)) {
-      setError('Discord channel id: 17 to 20 digits, or empty to unbind.')
-      return
-    }
-    setBusy('save')
-    setError('')
-    call('PATCH', '/projects/' + encodeURIComponent(p.slug), { discordChannel: value || null }, SLOW_MS).then(done, failed(SLOW_MS))
-  }
-
   function remove() {
     setBusy('remove')
     setError('')
-    call('DELETE', '/projects/' + encodeURIComponent(p.slug) + (archive ? '?archive_board=true' : ''), undefined, SLOW_MS).then(done, failed(SLOW_MS))
+    call('DELETE', '/projects/' + encodeURIComponent(p.slug) + (archive ? '?archive_board=true' : ''), undefined, SLOW_MS).then(() => done(''), failed(SLOW_MS))
   }
-
   function showUsage() {
     setBusy('usage')
     setError('')
@@ -258,25 +547,20 @@ function ProjectRow({ project, cardsState, call, onChanged }) {
   const working = busy !== ''
   let actions
   if (mode === 'channel') {
-    actions = div(
-      S.row,
-      h('input', { style: S.input, value: channel, placeholder: 'channel id, empty to unbind', onChange: e => setChannel(e.target.value) }),
-      btn('Save', saveChannel, working),
-      btn('Cancel', () => { setMode(''); setError('') }, working)
-    )
+    actions = h(ChannelEditor, { project: p, api, onDone: () => done('Channel changed. A new or removed Discord route applies after the gateway is restarted.'), onCancel: () => setMode('') })
   } else if (mode === 'remove') {
     actions = div(
       S.box,
-      span(null, 'Remove ' + p.slug + ' from the registry and unbind its channel? The clone and the board stay.'),
+      span(null, 'Remove ' + p.slug + ' from the registry and unbind its channel? The clone and the board stay.' + (p.discordChannel ? ' The route of the channel is dropped after the gateway is restarted.' : '')),
       h('label', { style: S.row },
-        h('input', { type: 'checkbox', checked: archive, onChange: e => setArchive(e.target.checked) }),
+        h('input', { type: 'checkbox', checked: archive, disabled: working, onChange: e => setArchive(e.target.checked) }),
         'Also archive the board'),
       div(S.row, btn('Confirm remove', remove, working), btn('Cancel', () => { setMode(''); setError('') }, working))
     )
   } else {
     actions = div(
       S.row,
-      btn('Edit channel', () => { setChannel(p.discordChannel || ''); setMode('channel') }, working),
+      btn('Edit channel', () => setMode('channel'), working),
       btn('Usage', showUsage, working),
       btn('Remove', () => { setArchive(false); setMode('remove') }, working)
     )
@@ -296,16 +580,18 @@ function ProjectRow({ project, cardsState, call, onChanged }) {
         { style: S.td },
         actions,
         busy === 'usage' ? span(S.quiet, 'Loading usage. This can take up to a minute.') : null,
+        note ? span(S.quiet, note) : null,
         h(ErrorBox, { text: error })
       )
     ),
+    h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, cardsState, api, fresh }))),
     usage
       ? h('tr', { key: p.slug + ':usage' }, h('td', { style: S.td, colSpan: 6 }, h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) })))
       : null
   ]
 }
 
-function ClientTable({ client, projects, cardsState, call, onChanged }) {
+function ClientTable({ client, projects, cardsState, api, pmProfile, freshSlug, onChanged }) {
   return div(
     S.box,
     span(S.title, client + ' (' + projects.length + ')'),
@@ -313,17 +599,254 @@ function ClientTable({ client, projects, cardsState, call, onChanged }) {
       'table',
       { style: S.table },
       h('thead', null, h('tr', null, ...['Project', 'Repository', 'Board', 'Cards by status', 'Discord channel', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
-      h('tbody', null, ...projects.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, call, onChanged })))
+      h('tbody', null, ...projects.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, api, pmProfile, fresh: p.slug === freshSlug, onChanged })))
     )
   )
 }
 
-function ProjectsPage({ call }) {
+// ---- clients ---------------------------------------------------------------------------------
+
+function clientProblem(f) {
+  if (f.slug !== undefined && !NAME.test(f.slug)) return 'Slug: lowercase letters, digits and -, at most 41 characters.'
+  if (f.name.length > 80) return 'Name: at most 80 characters.'
+  if (f.githubOwner.trim() && !OWNER.test(f.githubOwner.trim())) return 'GitHub owner: a user or organisation name.'
+  if (f.discordCategory.trim() && !CHANNEL.test(f.discordCategory.trim())) return 'Discord category: an id of 17 to 20 digits.'
+  return ''
+}
+
+function ClientRow({ client, api, onChanged }) {
+  const { call } = api
+  const c = client
+  const [f, setF] = useState({ name: c.name || '', githubOwner: c.githubOwner || '', discordCategory: c.discordCategory || '', dataDir: c.dataDir || '' })
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const set = key => value => setF(old => ({ ...old, [key]: value }))
+  const dirty = f.name !== (c.name || '') || f.githubOwner !== (c.githubOwner || '') || f.discordCategory !== (c.discordCategory || '') || f.dataDir !== (c.dataDir || '')
+  const problem = clientProblem(f)
+  const finish = err => {
+    setBusy(false)
+    setError(messageOf(err, QUICK_MS))
+  }
+  function save() {
+    setBusy(true)
+    setError('')
+    call('PATCH', '/clients/' + encodeURIComponent(c.slug), { name: f.name.trim() || null, githubOwner: f.githubOwner.trim() || null, discordCategory: f.discordCategory.trim() || null, dataDir: f.dataDir.trim() || null }, QUICK_MS).then(() => { setBusy(false); onChanged() }, finish)
+  }
+  function remove() {
+    setBusy(true)
+    setError('')
+    call('DELETE', '/clients/' + encodeURIComponent(c.slug), undefined, QUICK_MS).then(() => { setBusy(false); setConfirm(false); onChanged() }, finish)
+  }
+  return h(
+    'tr',
+    { key: c.slug },
+    h('td', { style: S.td }, span(S.title, c.slug), div(S.quiet, c.projects + (c.projects === 1 ? ' project' : ' projects'))),
+    h('td', { style: S.td }, h('input', { id: 'ifp-c-name-' + c.slug, style: S.input, value: f.name, disabled: busy, onChange: e => set('name')(e.target.value) })),
+    h('td', { style: S.td }, h('input', { id: 'ifp-c-owner-' + c.slug, style: S.input, value: f.githubOwner, disabled: busy, placeholder: 'settings', onChange: e => set('githubOwner')(e.target.value) })),
+    h('td', { style: S.td }, h('input', { id: 'ifp-c-category-' + c.slug, style: S.input, value: f.discordCategory, disabled: busy, placeholder: 'made on first use', onChange: e => set('discordCategory')(e.target.value) })),
+    h('td', { style: S.td }, h('input', { id: 'ifp-c-dir-' + c.slug, style: S.input, value: f.dataDir, disabled: busy, placeholder: 'settings', onChange: e => set('dataDir')(e.target.value) })),
+    h(
+      'td',
+      { style: S.td },
+      confirm
+        ? div(S.box, span(null, 'Remove client ' + c.slug + '? Its Discord category and projects are not touched.'), div(S.row, btn('Confirm remove client', remove, busy), btn('Cancel', () => setConfirm(false), busy)))
+        : div(
+            S.row,
+            btn('Save client', save, busy || !dirty || !!problem),
+            c.projects > 0 ? span(S.quiet, 'In use: remove its projects first.') : btn('Remove client', () => setConfirm(true), busy)
+          ),
+      dirty && problem ? span(S.problem, problem) : null,
+      h(ErrorBox, { text: error })
+    )
+  )
+}
+
+function ClientsPanel({ clients, error, api, onChanged }) {
+  const { call } = api
+  const [adding, setAdding] = useState(false)
+  const [f, setF] = useState({ slug: '', name: '', githubOwner: '', discordCategory: '', dataDir: '' })
+  const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState('')
+  const set = key => value => setF(old => ({ ...old, [key]: value }))
+  const problem = f.slug ? clientProblem(f) : ''
+  function add() {
+    const bad = clientProblem(f) || (!f.slug ? 'Give the client a slug.' : '')
+    if (bad) {
+      setFormError(bad)
+      return
+    }
+    const body = { slug: f.slug }
+    if (f.name.trim()) body.name = f.name.trim()
+    if (f.githubOwner.trim()) body.githubOwner = f.githubOwner.trim()
+    if (f.discordCategory.trim()) body.discordCategory = f.discordCategory.trim()
+    if (f.dataDir.trim()) body.dataDir = f.dataDir.trim()
+    setBusy(true)
+    setFormError('')
+    call('POST', '/clients', body, QUICK_MS).then(
+      () => { setBusy(false); setAdding(false); setF({ slug: '', name: '', githubOwner: '', discordCategory: '', dataDir: '' }); onChanged() },
+      err => { setBusy(false); setFormError(messageOf(err, QUICK_MS)) }
+    )
+  }
+  return div(
+    S.box,
+    div(S.row, span(S.title, 'Clients'), btn(adding ? 'Hide the form' : 'Add client', () => { setAdding(!adding); setFormError('') })),
+    h(ErrorBox, { text: error }),
+    adding
+      ? div(
+          S.box,
+          div(S.row,
+            h(Field, { id: 'ifp-nc-slug', label: 'Slug', value: f.slug, onChange: set('slug'), placeholder: 'acme', disabled: busy }),
+            h(Field, { id: 'ifp-nc-name', label: 'Name (optional)', value: f.name, onChange: set('name'), disabled: busy }),
+            h(Field, { id: 'ifp-nc-owner', label: 'GitHub owner (optional)', value: f.githubOwner, onChange: set('githubOwner'), disabled: busy }),
+            h(Field, { id: 'ifp-nc-category', label: 'Discord category id (optional)', value: f.discordCategory, onChange: set('discordCategory'), disabled: busy }),
+            h(Field, { id: 'ifp-nc-dir', label: 'Data directory (optional)', value: f.dataDir, onChange: set('dataDir'), disabled: busy })),
+          problem ? span(S.problem, problem) : null,
+          h(ErrorBox, { text: formError }),
+          div(S.row, btn('Save new client', add, busy))
+        )
+      : null,
+    clients === null && !error ? span(S.quiet, 'Loading the clients…') : null,
+    clients !== null && !clients.length
+      ? span(S.quiet, 'No client yet. Adding a project makes its client, or use Add client to set its GitHub owner, Discord category and data directory first.')
+      : null,
+    clients !== null && clients.length
+      ? h(
+          'table',
+          { style: S.table },
+          h('thead', null, h('tr', null, ...['Client', 'Name', 'GitHub owner', 'Discord category', 'Data directory', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
+          h('tbody', null, ...clients.map(c => h(ClientRow, { key: c.slug + ':' + [c.name, c.githubOwner, c.discordCategory, c.dataDir, c.projects].join('|'), client: c, api, onChanged })))
+        )
+      : null
+  )
+}
+
+// ---- the settings page (Settings > Plugins) --------------------------------------------------
+
+function settingsForm(settings) {
+  const s = settings || {}
+  return {
+    dataDir: s.dataDir || '',
+    pmProfile: s.pmProfile || '',
+    boardPrefix: s.boardPrefix || '',
+    owner: (s.github && s.github.owner) || '',
+    visibility: (s.github && s.github.visibility) || 'private',
+    guildId: (s.discord && s.discord.guildId) || '',
+    freeResponse: !s.discord || s.discord.freeResponse !== false
+  }
+}
+
+function settingsProblems(f) {
+  const out = {}
+  if (!f.dataDir.trim()) out.dataDir = 'Give a directory.'
+  if (!PROFILE.test(f.pmProfile)) out.pmProfile = 'Profile name: lowercase letters, digits, - and _.'
+  if (!PREFIX.test(f.boardPrefix)) out.boardPrefix = 'Prefix: lowercase letters, digits, - and _, at most 22 characters.'
+  if (f.owner.trim() && !OWNER.test(f.owner.trim())) out.owner = 'A GitHub user or organisation name.'
+  if (f.guildId.trim() && !CHANNEL.test(f.guildId.trim())) out.guildId = 'A Discord server id has 17 to 20 digits.'
+  return out
+}
+
+function SettingsPage({ api }) {
+  const { call } = api
+  const [state, setState] = useState('loading') // 'loading' | 'ready' | 'failed'
+  const [form, setForm] = useState(settingsForm(null))
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const alive = useRef(true)
+  const set = key => value => { setForm(old => ({ ...old, [key]: value })); setNote('') }
+
+  const load = useCallback(() => {
+    setState('loading')
+    setError('')
+    call('GET', '/settings', undefined, QUICK_MS).then(
+      data => {
+        if (!alive.current) return
+        setForm(settingsForm(data && data.settings))
+        setState('ready')
+      },
+      err => {
+        if (!alive.current) return
+        setState('failed')
+        setError(messageOf(err, QUICK_MS))
+      }
+    )
+  }, [call])
+  useEffect(() => {
+    alive.current = true
+    load()
+    return () => { alive.current = false }
+  }, [load])
+
+  const problems = settingsProblems(form)
+  function save() {
+    if (Object.keys(problems).length) return
+    setBusy(true)
+    setError('')
+    setNote('')
+    const body = {
+      dataDir: form.dataDir.trim(),
+      pmProfile: form.pmProfile,
+      boardPrefix: form.boardPrefix,
+      'github.owner': form.owner.trim() || null,
+      'github.visibility': form.visibility,
+      'discord.guildId': form.guildId.trim() || null,
+      'discord.freeResponse': form.freeResponse
+    }
+    call('PUT', '/settings', body, QUICK_MS).then(
+      data => {
+        if (!alive.current) return
+        setBusy(false)
+        setForm(settingsForm(data && data.settings))
+        setNote('Saved. These values are kept on the host: every browser and the scripts see them.')
+      },
+      err => {
+        if (!alive.current) return
+        setBusy(false)
+        setError(messageOf(err, QUICK_MS))
+      }
+    )
+  }
+  const off = busy || state !== 'ready'
+  return div(
+    S.root,
+    div(
+      S.box,
+      span(S.title, 'Projects: settings'),
+      state === 'loading' ? span(S.quiet, 'Loading the settings…') : null,
+      h(ErrorBox, { text: error }),
+      state === 'failed' ? btn('Try again', load, false) : null,
+      div(S.row,
+        h(Field, { id: 'ifs-dataDir', label: 'Data directory', value: form.dataDir, onChange: set('dataDir'), problem: problems.dataDir, hint: 'Clones go to <directory>/<client>/<project>. ~ is the home folder of the host.', disabled: off }),
+        h(Field, { id: 'ifs-pmProfile', label: 'PM profile', value: form.pmProfile, onChange: set('pmProfile'), problem: problems.pmProfile, hint: 'Project channels are routed to this profile.', disabled: off }),
+        h(Field, { id: 'ifs-boardPrefix', label: 'Board prefix', value: form.boardPrefix, onChange: set('boardPrefix'), problem: problems.boardPrefix, hint: 'Board name: <prefix><project>.', disabled: off })),
+      div(S.row,
+        h(Field, { id: 'ifs-owner', label: 'GitHub owner for new repositories', value: form.owner, onChange: set('owner'), problem: problems.owner, hint: 'Empty: the first organisation of your GitHub account, else your login.', disabled: off }),
+        h(Choice, { id: 'ifs-visibility', label: 'Visibility of new repositories', value: form.visibility, onChange: set('visibility'), options: ['private', 'internal', 'public'].map(v => ({ value: v, label: v })), disabled: off }),
+        h(Field, { id: 'ifs-guildId', label: 'Discord server id', value: form.guildId, onChange: set('guildId'), problem: problems.guildId, hint: 'Empty: the only server the bot is in.', disabled: off })),
+      h('label', { style: S.row },
+        h('input', { id: 'ifs-freeResponse', type: 'checkbox', checked: form.freeResponse, disabled: off, onChange: e => set('freeResponse')(e.target.checked) }),
+        'A bound project channel answers without an @mention'),
+      div(S.row, btn('Save settings', save, off || Object.keys(problems).length > 0), btn('Reload', load, busy || state === 'loading')),
+      note ? span(S.quiet, note) : null
+    )
+  )
+}
+
+// ---- the page --------------------------------------------------------------------------------
+
+function ProjectsPage({ api }) {
+  const { call } = api
   const [projects, setProjects] = useState(null)
+  const [clients, setClients] = useState(null)
+  const [settings, setSettings] = useState(null)
   const [cardsState, setCardsState] = useState('loading') // 'loading' | 'done' | 'failed'
   const [error, setError] = useState('')
+  const [clientsError, setClientsError] = useState('')
+  const [settingsError, setSettingsError] = useState('')
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
+  const [added, setAdded] = useState(null) // { slug, fresh }
   const generation = useRef(0)
   const alive = useRef(true)
 
@@ -333,6 +856,17 @@ function ProjectsPage({ call }) {
     setLoading(true)
     setCardsState('loading')
     setError('')
+    setClientsError('')
+    setSettingsError('')
+    // Clients and settings beside the registry: each failure is shown beside its own part.
+    call('GET', '/clients/full', undefined, QUICK_MS).then(
+      data => { if (current()) setClients(Array.isArray(data && data.clients) ? data.clients : []) },
+      err => { if (current()) { setClients(old => old || []); setClientsError('Clients: ' + messageOf(err, QUICK_MS)) } }
+    )
+    call('GET', '/settings', undefined, QUICK_MS).then(
+      data => { if (current()) setSettings((data && data.settings) || null) },
+      err => { if (current()) setSettingsError('Settings: ' + messageOf(err, QUICK_MS)) }
+    )
     // First the registry alone (fast), then again with the card counts (one `hermes` call per board).
     call('GET', '/projects?cards=false', undefined, QUICK_MS)
       .then(quick => {
@@ -371,7 +905,9 @@ function ProjectsPage({ call }) {
   ;(projects || []).forEach(p => {
     (groups[p.client] = groups[p.client] || []).push(p)
   })
-  const clients = Object.keys(groups).sort()
+  const names = Object.keys(groups).sort()
+  const pmProfile = (settings && settings.pmProfile) || 'if-pm'
+  const addedProject = added && (projects || []).find(p => p.slug === added.slug)
 
   return div(
     S.root,
@@ -386,11 +922,37 @@ function ProjectsPage({ call }) {
       ),
       loading && projects === null ? span(S.quiet, 'Loading the registry…') : null,
       loading && projects !== null ? span(S.quiet, 'Loading card counts…') : null,
-      h(ErrorBox, { text: error })
+      h(ErrorBox, { text: error }),
+      h(ErrorBox, { text: settingsError })
     ),
-    adding ? h(AddForm, { call, onAdded: () => { setAdding(false); load() }, onCancel: () => setAdding(false) }) : null,
-    projects !== null && !clients.length ? span(S.quiet, 'No project yet. Use Add project.') : null,
-    ...clients.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, call, onChanged: load }))
+    added
+      ? div(
+          S.box,
+          div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), btn('Close', () => setAdded(null))),
+          added.gateway ? span(S.quiet, 'A new Discord route applies after the gateway is restarted (' + added.gateway + ').') : null,
+          added.warnings.map((w, i) => h('div', { key: i, style: S.quiet }, w)),
+          addedProject
+            ? h(NextStep, { project: addedProject, pmProfile, cardsState, api, fresh: added.fresh })
+            : span(S.quiet, 'Loading the project…')
+        )
+      : null,
+    adding
+      ? h(AddForm, {
+          api, clients: clients || [], settings,
+          onAdded: (result, fresh) => {
+            setAdding(false)
+            const gateway = result && result.gateway && result.gateway.command
+            setAdded({ slug: result.project.slug, fresh, gateway: gateway || '', warnings: (result && result.warnings) || [] })
+            load()
+          },
+          onCancel: () => setAdding(false)
+        })
+      : null,
+    projects !== null && !names.length
+      ? span(S.quiet, 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
+      : null,
+    ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, api, pmProfile, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
+    h(ClientsPanel, { clients, error: clientsError, api, onChanged: load })
   )
 }
 
@@ -409,9 +971,37 @@ export default {
         return Promise.reject(error)
       }
     }
+    const copy = text => {
+      try {
+        return Promise.resolve(ctx.os.writeClipboard(text)).then(ok => !!ok, () => false)
+      } catch (error) {
+        return Promise.resolve(false)
+      }
+    }
+    const canOpenChat = !!(host && typeof host.newChat === 'function' && host.composer && typeof host.composer.setDraft === 'function')
+    // host.newChat(profile) gives a fresh chat draft; host.composer.setDraft('new', text) fills the draft that
+    // has no session yet. Both are in the SDK reference; the answer says whether the text was placed.
+    const openChat = async (text, profile) => {
+      if (!canOpenChat) return { ok: false, message: 'This version of the app cannot open a chat from a plugin. Copy the text instead.' }
+      try {
+        await host.newChat(profile)
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (await host.composer.setDraft('new', text)) return { ok: true, message: 'The text is in the input of a new chat (profile ' + profile + '). Read it, then send it.' }
+          await new Promise(resolve => ctx.setTimeout(resolve, 300))
+        }
+        return { ok: false, message: 'The new chat did not take the text. Copy it instead.' }
+      } catch (error) {
+        return { ok: false, message: 'Could not open a chat: ' + messageOf(error) }
+      }
+    }
+    const api = { call, copy, openChat, canOpenChat }
     ctx.registerMany([
-      { id: 'page', area: ROUTES_AREA, data: { path: PAGE_PATH }, render: () => h(ProjectsPage, { call }) },
+      { id: 'page', area: ROUTES_AREA, data: { path: PAGE_PATH }, render: () => h(ProjectsPage, { api }) },
       { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PAGE_PATH, label: 'Projects', codicon: 'project' } }
     ])
+    // Settings > Plugins: registerSettingsPage where the host has it, else the same contribution spelled out.
+    const settingsPage = { id: 'settings', title: 'Projects', icon: 'project', render: () => h(SettingsPage, { api }) }
+    if (typeof ctx.registerSettingsPage === 'function') ctx.registerSettingsPage(settingsPage)
+    else ctx.register({ id: 'settings', area: SETTINGS_PLUGINS_AREA, title: 'Projects', render: settingsPage.render, data: { icon: 'project' } })
   }
 }

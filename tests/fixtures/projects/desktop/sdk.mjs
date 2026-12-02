@@ -1,7 +1,26 @@
 // Stub of @hermes/plugin-sdk for tests/test_projects_plugin.py. It exports exactly the names that
 // website/docs/developer-guide/desktop-plugin-sdk.md lists (the families written with a `*` there are
 // left out), so an import of any other name stops the plugin at link time. Values are plain markers.
-export const host = {}
+// `host` records the members a plugin touches in globalThis.__hostTouched and the calls in globalThis.__host
+// (see driver.mjs). It has exactly `newChat`, `composer.setDraft` and `navigate`: the members this plugin
+// may use are the ones the reference shows with their signatures.
+const touch = (name, value) => { (globalThis.__hostTouched = globalThis.__hostTouched || new Set()).add(name); return value }
+const composer = new Proxy({
+  setDraft: async (sessionId, text) => {
+    const log = globalThis.__host
+    log.drafts.push([sessionId, text])
+    return log.draftAnswers.length ? log.draftAnswers.shift() : true
+  }
+}, { get: (t, k) => touch('composer.' + String(k), t[k]) })
+export const host = new Proxy({
+  newChat: async profile => {
+    const log = globalThis.__host
+    if (log.newChatFails) throw new Error('no chat surface')
+    log.newChats.push(profile)
+  },
+  composer,
+  navigate: () => {}
+}, { get: (t, k) => touch('host.' + String(k), t[k]) })
 export const ROUTES_AREA = 'routes'
 export const SIDEBAR_NAV_AREA = 'sidebarNav'
 export const PANES_AREA = 'panes'

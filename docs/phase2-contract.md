@@ -471,10 +471,11 @@ it). `add` of a project with an unknown client creates the client entry (name = 
 
 ### 11.3 Discord
 
-Token: read from the environment variable `DISCORD_BOT_TOKEN` of the process only. It is
-never read from a file by this tool, never printed, never logged, never written, and never
-part of an error message. With no token, every Discord command fails with one line that
-says the gateway process must have it. HTTP through `urllib` to `https://discord.com/api/v10`
+Token: the environment variable `DISCORD_BOT_TOKEN` of the process, else the
+`DISCORD_BOT_TOKEN=` line of `$HERMES_HOME/.env` (a gateway that serves several profiles
+keeps secrets out of the environment a plugin's process gets, and a shell has none). It is
+never printed, never logged, never written, and never part of an error message. With no
+token, every Discord command fails with one line that says so. HTTP through `urllib` to `https://discord.com/api/v10`
 with `Authorization: Bot <token>`; base URL overridable with `ISSUE_FLOW_DISCORD_API` for
 tests (tests run a local `http.server` fake; no test reaches the network).
 

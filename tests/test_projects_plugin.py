@@ -1,4 +1,4 @@
-"""Tests for plugins/issue-flow-projects (contract sections 10.4 and 10.5): backend functions, the
+"""Tests for plugins/issue-flow-projects (contract sections 10.4, 10.5, 11.5 and 11.6): backend functions, the
 FastAPI router, the manifest, the dashboard bundle and the desktop half (desktop/plugin.js).
 
 The backend tests call the plain route functions of plugin_api.py with the real
@@ -23,9 +23,9 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT
+    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
-    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT
+    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
@@ -63,6 +63,8 @@ class PluginBase(Base):
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
+        for name in ("DISCORD_BOT_TOKEN", "ISSUE_FLOW_DISCORD_API", "GITHUB_TOKEN", "GH_TOKEN"):
+            os.environ.pop(name, None)      # a test never uses a real credential or reaches the real services
         self.api = load_api()
 
     def error(self, function, *args, **kwargs):
@@ -149,6 +151,194 @@ class Routes(PluginBase):
 
     def test_usage_of_an_unknown_project(self):
         self.assertEqual(self.error(self.api.project_usage, "ghost").status, 404)
+
+
+class SecondVersionRoutes(PluginBase):
+    """Section 11.5: settings, clients, Discord channels, GitHub owners and the new fields of POST /projects."""
+
+    def setUp(self):
+        super().setUp()
+        self.source = self.make_repo("seed", files={"README.md": "x\n"})
+        env = {"FAKE_GH_SOURCE": str(self.source), "FAKE_GH_LOGIN": "me", "FAKE_GH_ORGS": "acme-org"}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def no_process(self):
+        return mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started"))
+
+    def test_settings_get_and_put_flat_nested_and_null(self):
+        got = self.api.get_settings()
+        self.assertEqual(got["settings"]["pmProfile"], "if-pm")
+        self.assertEqual(got["file"], {})
+        out = self.api.put_settings({"dataDir": "~/code", "github.visibility": "public",
+                                     "discord": {"freeResponse": False, "guildId": GUILD}})
+        self.assertEqual(out["settings"]["dataDir"], "~/code")
+        self.assertEqual(out["settings"]["github"]["visibility"], "public")
+        self.assertIs(out["settings"]["discord"]["freeResponse"], False)
+        self.assertEqual(out["settings"]["discord"]["guildId"], GUILD)
+        self.assertEqual(self.api.get_settings(), out)
+        out = self.api.put_settings({"github": {"visibility": None}, "discord.guildId": None})
+        self.assertEqual(out["settings"]["github"]["visibility"], "private")
+        self.assertIsNone(out["settings"]["discord"]["guildId"])
+
+    def test_a_value_that_starts_with_a_dash_is_a_value_not_an_option(self):
+        out = self.api.put_settings({"dataDir": "-weird"})
+        self.assertEqual(out["settings"]["dataDir"], "-weird")
+
+    def test_settings_input_is_validated_before_a_process_starts_and_by_the_script(self):
+        with self.no_process():
+            for body in ({}, {"nope": "x"}, {"dataDir": 5}, {"dataDir": ""}, {"dataDir": "a\nb"}, {"dataDir": ["x"]},
+                         {"github": {"nope": 1}}, "text", None, []):
+                self.assertEqual(self.error(self.api.put_settings, body).status, 400, body)
+        for body in ({"github.visibility": "secret"}, {"pmProfile": "Bad Name"}, {"discord.guildId": "12"},
+                     {"discord.freeResponse": "maybe"}):
+            err = self.error(self.api.put_settings, body)
+            self.assertEqual(err.status, 400, body)
+            self.assertEqual(len(err.detail.splitlines()), 1)
+
+    def test_clients_full_add_patch_delete(self):
+        self.assertEqual(self.api.list_clients_full(), {"clients": []})
+        out = self.api.add_client({"slug": "acme", "name": "Acme Corp", "githubOwner": "acme-org",
+                                   "discordCategory": CHANNEL, "dataDir": "~/acme"})
+        self.assertEqual(out["client"]["name"], "Acme Corp")
+        self.assertEqual(self.api.list_clients_full()["clients"][0]["projects"], 0)
+        out = self.api.patch_client("acme", {"name": "Acme Inc", "githubOwner": None, "dataDir": ""})
+        self.assertEqual((out["client"]["name"], out["client"]["githubOwner"], out["client"]["dataDir"]),
+                         ("Acme Inc", None, None))
+        self.assertEqual(out["client"]["discordCategory"], CHANNEL, "a field that is not named is kept")
+        self.project("w", "acme")
+        err = self.error(self.api.delete_client, "acme")
+        self.assertEqual(err.status, 409)
+        self.api.delete_project("w")
+        self.assertEqual(self.api.delete_client("acme"), {"removed": "acme"})
+        self.assertEqual(self.api.list_clients(), {"clients": []})
+
+    def test_client_errors(self):
+        self.api.add_client({"slug": "acme"})
+        self.assertEqual(self.error(self.api.add_client, {"slug": "acme"}).status, 409)
+        self.assertEqual(self.error(self.api.patch_client, "ghost", {"name": "x"}).status, 404)
+        self.assertEqual(self.error(self.api.delete_client, "ghost").status, 404)
+        with self.no_process():
+            for body in ({}, {"slug": "Bad"}, {"slug": "x", "name": "a" * 81}, {"slug": "x", "discordCategory": "12"},
+                         {"slug": "x", "dataDir": 5}, "no", None):
+                self.assertEqual(self.error(self.api.add_client, body).status, 400, body)
+            for body in ({}, {"path": "/x"}, {"discordCategory": "zz"}, {"name": "x" * 90}, "no"):
+                self.assertEqual(self.error(self.api.patch_client, "acme", body).status, 400, body)
+            for slug in ("A", "a b", "../x"):
+                self.assertEqual(self.error(self.api.patch_client, slug, {"name": "x"}).status, 400, slug)
+                self.assertEqual(self.error(self.api.delete_client, slug).status, 400, slug)
+
+    def test_github_owners(self):
+        self.assertEqual(self.api.github_owners(), {"login": "me", "orgs": ["acme-org"], "default": "acme-org"})
+        with mock.patch.dict(os.environ, {"ISSUE_FLOW_GH_BIN": str(self.tmp / "no")}):
+            err = self.error(self.api.github_owners)
+        self.assertEqual(err.status, 503)
+
+    def test_discord_channels_and_create(self):
+        fake = FakeDiscord(channels={GUILD: []})
+        self.addCleanup(fake.stop)
+        env = {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": fake.url}
+        with mock.patch.dict(os.environ, env):
+            self.api.add_client({"slug": "acme", "name": "Acme"})
+            made = self.api.create_discord_channel({"name": "Widgets Chat", "client": "acme", "topic": "hi"})
+            self.assertEqual(made["created"], {"category": True, "channel": True})
+            self.assertEqual(made["channel"]["name"], "widgets-chat")
+            listed = self.api.discord_channels()
+            self.assertEqual([c["name"] for c in listed["channels"]], ["widgets-chat"])
+            self.assertEqual(listed["guild"], {"id": GUILD, "name": "Acme HQ"})
+            self.assertEqual(self.error(self.api.create_discord_channel, {"name": "x", "client": "ghost"}).status, 404)
+            for body in ({}, {"name": "x", "client": "Bad"}, {"name": "x", "category": "12"},
+                         {"name": "x", "client": "acme", "category": CHANNEL}, {"name": "a\nb"}, "no"):
+                self.assertEqual(self.error(self.api.create_discord_channel, body).status, 400, body)
+        env.pop("DISCORD_BOT_TOKEN")
+        with mock.patch.dict(os.environ, {"ISSUE_FLOW_DISCORD_API": fake.url}):
+            os.environ.pop("DISCORD_BOT_TOKEN", None)
+            err = self.error(self.api.discord_channels)
+        self.assertEqual(err.status, 503)
+        self.assertIn("no Discord bot token", err.detail)
+
+    def test_a_missing_manage_channels_permission_is_a_403_with_the_script_text(self):
+        fake = FakeDiscord(channels={GUILD: []})
+        self.addCleanup(fake.stop)
+        fake.script[("POST", f"/guilds/{GUILD}/channels")] = [(403, {"message": "Missing Permissions"}, {})]
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": fake.url}):
+            err = self.error(self.api.create_discord_channel, {"name": "x"})
+        self.assertEqual(err.status, 403)
+        self.assertIn("Manage Channels permission", err.detail)
+        self.assertNotIn(TOKEN, err.detail)
+
+    def test_add_with_a_new_repository_and_a_new_channel(self):
+        fake = FakeDiscord(channels={GUILD: []})
+        self.addCleanup(fake.stop)
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": fake.url}):
+            out = self.api.add_project({"slug": "widgets", "client": "acme", "createRepo": "acme-org/widgets",
+                                        "visibility": "internal", "description": "-A description", "discordCreate": True,
+                                        "discordName": "Widget Talk"})
+        self.assertTrue(out["created"]["repo"])
+        self.assertEqual(out["project"]["forge"]["owner"], "acme-org")
+        self.assertEqual(fake.posts()[1]["name"], "widget-talk")
+        calls = [json.loads(l) for l in self.gh_log.read_text().splitlines()]
+        self.assertEqual(calls[1], ["repo", "create", "acme-org/widgets", "--internal", "--add-readme",
+                                    "--description", "-A description"])
+        self.assertTrue(out["gateway"]["restartNeeded"])
+
+    def test_add_new_fields_are_validated_before_any_process(self):
+        base = {"slug": "w", "client": "acme"}
+        with self.no_process():
+            for extra in ({}, {"createRepo": "a/b", "path": "/x"}, {"createRepo": "a/b", "clone": "u"},
+                          {"createRepo": "a/b", "visibility": "secret"}, {"path": "/x", "visibility": "public"},
+                          {"path": "/x", "description": "d"}, {"createRepo": "a/b", "description": "x" * 400},
+                          {"createRepo": "a/b", "discordCreate": "yes"}, {"createRepo": 5},
+                          {"createRepo": "a/b", "discordCreate": True, "discordChannel": CHANNEL},
+                          {"path": "/x", "discordName": "n"}, {"path": "/x", "discordCreate": True, "discordName": "a\nb"},
+                          {"path": "/x", "dest": "/y"}):
+                self.assertEqual(self.error(self.api.add_project, dict(base, **extra)).status, 400, extra)
+
+    def test_new_values_are_passed_as_single_arguments(self):
+        calls = []
+        real = subprocess.run
+
+        def spy(argv, *a, **k):
+            calls.append(argv)
+            return real(argv, *a, **k)
+        body = {"slug": "w", "client": "acme", "createRepo": "--upload-pack=x", "description": "-d; touch pwned",
+                "discordCreate": True, "discordName": "$(id)"}
+        with mock.patch.object(self.api.subprocess, "run", side_effect=spy):
+            self.error(self.api.add_project, body)
+        argv = calls[0]
+        self.assertIn("--create-repo=--upload-pack=x", argv)
+        self.assertIn("--description=-d; touch pwned", argv)
+        self.assertIn("--discord-name=$(id)", argv)
+        self.assertFalse((self.tmp / "pwned").exists())
+
+    def test_usage_uses_the_pm_profile_of_the_settings(self):
+        self.project()
+        self.api.put_settings({"pmProfile": "boss"})
+        usage = self.home / "profiles" / "boss" / "skills" / "issue-flow-pm" / "scripts" / "usage.py"
+        usage.parent.mkdir(parents=True)
+        usage.write_text("import json, sys\nprint(json.dumps({'argv': sys.argv[1:]}))\n")
+        self.assertEqual(self.api.project_usage("widgets")["argv"][:2], ["--board", "if-widgets"])
+
+    def test_show_and_list_carry_the_state(self):
+        self.project()
+        self.assertEqual(self.api.get_project("widgets")["project"]["state"]["exists"], True)
+        self.assertIn("state", self.api.list_projects(cards=False)["projects"][0])
+
+    def test_the_existing_clients_route_keeps_its_shape(self):
+        self.project("a", "globex")
+        self.project("b", "acme")
+        self.assertEqual(self.api.list_clients(), {"clients": ["acme", "globex"]})
+
+    def test_status_for_the_new_messages(self):
+        f = self.api.status_for
+        self.assertEqual(f("projects.py: no client with slug 'x'"), 404)
+        self.assertEqual(f("projects.py: client 'x' is still used by project 'y'"), 409)
+        self.assertEqual(f("projects.py: GitHub repository a/b already exists; add it with --clone"), 409)
+        self.assertEqual(f("projects.py: no Discord bot token: DISCORD_BOT_TOKEN is not in the environment of this process"), 503)
+        self.assertEqual(f("projects.py: the bot lacks the Manage Channels permission in this server"), 403)
+        self.assertEqual(f("projects.py: Discord is rate limiting this bot (HTTP 429)"), 429)
+        self.assertEqual(f("projects.py: something else"), 500)
 
 
 class Errors(PluginBase):
@@ -328,9 +518,14 @@ class RouterLayer(PluginBase):
 
     def test_every_route_is_mounted_under_the_plugin_prefix(self):
         found = {(m, r.path) for r in self.api.router.routes for m in r.methods}
-        self.assertEqual(found, {("GET", "/projects"), ("GET", "/clients"), ("GET", "/projects/{slug}"),
-                                 ("POST", "/projects"), ("PATCH", "/projects/{slug}"),
-                                 ("DELETE", "/projects/{slug}"), ("GET", "/projects/{slug}/usage")})
+        first_version = {("GET", "/projects"), ("GET", "/clients"), ("GET", "/projects/{slug}"),
+                         ("POST", "/projects"), ("PATCH", "/projects/{slug}"),
+                         ("DELETE", "/projects/{slug}"), ("GET", "/projects/{slug}/usage")}
+        added = {("GET", "/settings"), ("PUT", "/settings"), ("GET", "/clients/full"), ("POST", "/clients"),
+                 ("PATCH", "/clients/{slug}"), ("DELETE", "/clients/{slug}"), ("GET", "/discord/channels"),
+                 ("POST", "/discord/channels"), ("GET", "/github/owners")}
+        self.assertTrue(first_version <= found, "the routes of the first version are all still there")
+        self.assertEqual(found, first_version | added)
 
     def test_full_round_trip_over_http(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
@@ -345,6 +540,20 @@ class RouterLayer(PluginBase):
         self.assertEqual(r.json()["project"]["discordChannel"], CHANNEL)
         r = self.client.delete(f"{self.base}/projects/widgets?archive_board=true")
         self.assertEqual(r.json(), {"removed": "widgets", "boardArchived": True})
+
+    def test_new_routes_over_http(self):
+        r = self.client.put(f"{self.base}/settings", json={"dataDir": "~/x", "github": {"visibility": "internal"}})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.client.get(f"{self.base}/settings").json()["settings"]["dataDir"], "~/x")
+        self.assertEqual(self.client.put(f"{self.base}/settings", json={"nope": 1}).status_code, 400)
+        self.assertEqual(self.client.post(f"{self.base}/clients", json={"slug": "acme", "name": "Acme"}).status_code, 200)
+        self.assertEqual(self.client.get(f"{self.base}/clients/full").json()["clients"][0]["name"], "Acme")
+        r = self.client.patch(f"{self.base}/clients/acme", json={"name": "Acme 2"})
+        self.assertEqual(r.json()["client"]["name"], "Acme 2")
+        self.assertEqual(self.client.delete(f"{self.base}/clients/acme").json(), {"removed": "acme"})
+        self.assertEqual(self.client.delete(f"{self.base}/clients/acme").status_code, 404)
+        self.assertEqual(self.client.get(f"{self.base}/discord/channels").status_code, 503)
+        self.assertEqual(self.client.post(f"{self.base}/discord/channels", json={}).status_code, 400)
 
     def test_errors_carry_the_status_and_the_detail(self):
         r = self.client.get(f"{self.base}/projects/ghost")
@@ -513,7 +722,7 @@ def plugin_routes():
     """(method, path template, handler parameter names) of every route of plugin_api.py."""
     text = API.read_text(encoding="utf-8")
     out = []
-    for m in re.finditer(r'@router\.(get|post|patch|delete)\("([^"]+)"\)\s*\n\s*def \w+\(([^)]*)\)', text):
+    for m in re.finditer(r'@router\.(get|post|put|patch|delete)\("([^"]+)"\)\s*\n\s*def \w+\(([^)]*)\)', text):
         params = {part.split(":")[0].strip() for part in m.group(3).split(",") if part.strip()}
         out.append((m.group(1).upper(), re.sub(r"\{[^}]*\}", "{}", m.group(2)), params))
     return out
@@ -581,7 +790,13 @@ def path_template(expression):
 
 
 class DesktopHalf(unittest.TestCase):
-    """plugins/issue-flow-projects/desktop/plugin.js (contract section 10.5)."""
+    """plugins/issue-flow-projects/desktop/plugin.js (contract sections 10.5 and 11.6)."""
+
+    # What the reference lists at "SDK exports at a glance" (Host, Area constants, UI kit): the names this
+    # plugin may import from '@hermes/plugin-sdk'. ToggleRow and ListRow are named in the text of "Plugin
+    # settings pages" but are not exports and have no documented props, so they must not be used.
+    SDK_DOCUMENTED = {"host", "ROUTES_AREA", "SIDEBAR_NAV_AREA", "SETTINGS_PLUGINS_AREA", "Button"}
+    HOST_DOCUMENTED = {"host.newChat", "host.composer", "composer.setDraft"}   # "Composer draft API", host.newChat(profile?)
 
     def setUp(self):
         self.js = DESKTOP.read_text(encoding="utf-8")
@@ -615,14 +830,24 @@ class DesktopHalf(unittest.TestCase):
         r = subprocess.run([NODE, "--check", "--input-type=module", "-"], input=self.js, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_only_documented_sdk_names_are_imported(self):
+        imported = set()
+        for match in re.finditer(r"(?m)^import\s*\{([^}]*)\}\s*from\s*'@hermes/plugin-sdk'", self.js):
+            imported |= {n.strip() for n in match.group(1).split(",") if n.strip()}
+        self.assertTrue(imported)
+        self.assertLessEqual(imported, self.SDK_DOCUMENTED)
+        for name in ("ToggleRow", "ListRow", "SegmentedControl", "Switch", "Select", "CopyButton", "ConfirmDialog"):
+            self.assertNotRegex(self.js, rf"\bh\(\s*{name}\b", f"{name}: the reference gives no props for it")
+        self.assertNotRegex(self.js, r"\bwindow\.hermesDesktop\b|\blocalStorage\b|\bdocument\.")
+
     def test_every_rest_path_is_a_route_of_the_backend(self):
         routes = plugin_routes()
-        self.assertGreaterEqual(len(routes), 7)
+        self.assertGreaterEqual(len(routes), 16)
         calls = []
-        for m in re.finditer(r"\bcall\('(GET|POST|PATCH|DELETE)',", self.js):
+        for m in re.finditer(r"\bcall\('(GET|POST|PUT|PATCH|DELETE)',", self.js):
             args = split_args(self.js, m.end())
             calls.append((m.group(1), path_template(args[0])))
-        self.assertGreaterEqual(len(calls), 6)
+        self.assertGreaterEqual(len(calls), 14)
         seen = set()
         for method, template in calls:
             path, _, query = template.partition("?")
@@ -632,7 +857,11 @@ class DesktopHalf(unittest.TestCase):
                 self.assertIn(name, matching[0][2], f"{template}: {name} is not a parameter of the route")
             seen.add((method, path))
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
-                                ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage")})
+                                ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
+                                ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
+                                ("DELETE", "/clients/{}"), ("GET", "/settings"), ("PUT", "/settings"),
+                                ("GET", "/discord/channels"), ("POST", "/discord/channels"),
+                                ("GET", "/github/owners")})
         self.assertEqual(len(re.findall(r"ctx\.rest\(", self.js)), 1, "one door to the backend")
         self.assertNotRegex(self.js, r"""['"`]/api/plugins""", "ctx.rest paths are relative to the plugin's namespace")
         self.assertNotIn("..", "".join(t for _, t in calls))
@@ -654,21 +883,27 @@ class DesktopHalf(unittest.TestCase):
         shutil.copy2(DESKTOP, tmp / "plugin.mjs")
         shutil.copy2(DESKTOP_FIX / "driver.mjs", tmp / "driver.mjs")
         r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs")], capture_output=True, text=True,
-                           cwd=str(tmp), timeout=60)
+                           cwd=str(tmp), timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         self.out = json.loads(r.stdout)
+        self.sc = self.out["scenarios"]
         self.check_contract()
         self.check_loading()
         self.check_errors()
         self.check_actions()
+        self.check_channel_editor()
+        self.check_add_form()
+        self.check_next_step()
+        self.check_settings_page()
+        self.check_clients()
 
-    # -- checks on the node run; each reads self.out ---------------------------------------------
+    # -- checks on the node run; each reads self.out / self.sc ------------------------------------
 
     def check_contract(self):
         out = self.out
         self.assertEqual((out["id"], out["name"]), ("issue-flow-projects", "Projects"))
         self.assertEqual(out["keys"], ["id", "name", "register"])
-        reg = out["scenarios"]["register"]
+        reg = self.sc["register"]
         pages = [c for c in reg["registered"] if c["area"] == reg["areas"]["routes"]]
         navs = [c for c in reg["registered"] if c["area"] == reg["areas"]["nav"]]
         self.assertEqual(len(reg["registered"]), 2, "exactly one page and one nav entry")
@@ -676,37 +911,51 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(pages[0]["hasRender"])
         self.assertEqual(navs[0]["data"], {"path": pages[0]["data"]["path"], "label": "Projects", "codicon": "project"})
         self.assertTrue(pages[0]["data"]["path"].startswith("/"))
+        # one settings page, registered as "Plugin settings pages" gives it
+        self.assertEqual(len(reg["settingsPages"]), 1)
+        page = reg["settingsPages"][0]
+        self.assertEqual((page["id"], page["title"], page["icon"], page["hasRender"]), ("settings", "Projects", "project", True))
+        self.assertLessEqual(set(page["keys"]), {"id", "title", "icon", "order", "render", "children"})
+        # on a host without registerSettingsPage, the same contribution spelled out
+        self.assertEqual(len(reg["fallback"]), 1)
+        self.assertEqual(reg["fallback"][0]["data"], {"icon": "project"})
+        self.assertEqual(reg["fallbackOthers"], 2)
         self.assertLessEqual(set(reg["touched"]), CTX_MEMBERS)
         self.assertEqual(reg["restCalls"], 0, "register() asks the backend nothing")
+        self.assertLessEqual(set(out["ctxTouched"]), CTX_MEMBERS)
+        self.assertLessEqual(set(out["hostTouched"]), self.HOST_DOCUMENTED)
+        self.assertEqual(set(out["hostTouched"]), self.HOST_DOCUMENTED)
 
     def check_loading(self):
-        steps = {s["label"]: s for s in self.out["scenarios"]["loading"]["steps"]}
-        self.assertEqual(steps["mounted"]["calls"][0][:2], ["GET", "/projects?cards=false"])
+        steps = {s["label"]: s for s in self.sc["loading"]["steps"]}
+        self.assertEqual(steps["mounted"]["calls"][0][:2], ["GET", "/clients/full"])
+        self.assertEqual([c[1] for c in steps["mounted"]["calls"]], ["/clients/full", "/settings", "/projects?cards=false"])
         self.assertIn("Loading the registry", steps["mounted"]["text"])
         for label in ("registry", "registry-later"):       # registry visible, counts still being read
             text = steps[label]["text"]
-            self.assertEqual([c[1] for c in steps[label]["calls"]], ["/projects?cards=false", "/projects?cards=true"])
+            self.assertEqual([c[1] for c in steps[label]["calls"]],
+                             ["/clients/full", "/settings", "/projects?cards=false", "/projects?cards=true"])
             for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
                          "if-widgets", "123456789012345678"):
                 self.assertIn(word, text)
             self.assertLess(text.index("acme (2)"), text.index("zeta (1)"), "grouped by client, sorted")
             self.assertIn("loading…", text)
             self.assertNotIn("unavailable", text)
-        self.assertGreater(steps["registry"]["calls"][1][2], 180_000, "longer than the backend's 180 s")
+        self.assertGreater(steps["registry"]["calls"][3][2], 180_000, "longer than the backend's 180 s")
         done = steps["counts"]["text"]
         self.assertIn("todo 2", done)
         self.assertIn("done 1", done)
         self.assertIn("no cards", done)
         self.assertIn("unavailable", done)
-        self.assertNotIn("loading", done)
-        fail = {s["label"]: s["text"] for s in self.out["scenarios"]["countsFail"]["steps"]}
+        self.assertNotIn("loading…", done)
+        fail = {s["label"]: s["text"] for s in self.sc["countsFail"]["steps"]}
         self.assertNotIn("unavailable", fail["before"])
         self.assertIn("unavailable", fail["after"])
         self.assertIn("Card counts could not be read: projects.py did not finish in 180 seconds", fail["after"])
         self.assertIn("widgets", fail["after"], "the registry stays on screen")
 
     def check_errors(self):
-        f = self.out["scenarios"]["failures"]
+        f = self.sc["failures"]
         self.assertIn("projects.py is not installed at /h/issue-flow/projects.py; run install.sh --dashboard-plugin", f["http"]["text"])
         self.assertNotIn('{"detail"', f["http"]["text"])
         self.assertIn("Plugin not found", f["notMounted"]["text"])
@@ -717,9 +966,13 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("desktop bridge unavailable", f["syncThrow"]["text"])
         for name, value in f.items():
             self.assertNotIn("loading…", value["text"], name)
+        partial = self.sc["partial"]["text"]
+        self.assertIn("Clients: clients are broken", partial)
+        self.assertIn("Settings: settings are broken", partial)
+        self.assertIn("widgets", partial, "a failing part leaves the others")
 
     def check_actions(self):
-        sc = self.out["scenarios"]
+        sc = self.sc
         remove = sc["remove"]
         self.assertIn("Confirm remove", remove["confirmShown"])
         self.assertIn("The clone and the board stay", remove["confirmShown"])
@@ -727,13 +980,9 @@ class DesktopHalf(unittest.TestCase):
         self.assertFalse(remove["afterCancel"])
         self.assertEqual(remove["callsAfterCancel"], 0)
         self.assertEqual(remove["deleteCall"], [["DELETE", "/projects/widgets?archive_board=true", None, 620000]])
-        self.assertEqual(remove["reloadCalls"], ["/projects?cards=false"])
-        channel = sc["channel"]
-        self.assertIn("17 to 20 digits", channel["invalid"])
-        self.assertEqual(channel["callsAfterInvalid"], 0)
-        self.assertEqual(channel["patch"], [["PATCH", "/projects/widgets", {"discordChannel": "987654321098765432"}, 620000]])
-        self.assertIn("discord channel '1' is not valid", channel["patchError"])
-        self.assertEqual(sc["unbind"]["unbind"], [["PATCH", "/projects/widgets", {"discordChannel": None}, 620000]])
+        self.assertTrue(remove["disabledWhileBusy"], "one request in flight: the control is disabled meanwhile")
+        self.assertEqual(remove["reloadCalls"], ["/clients/full", "/settings", "/projects?cards=false"])
+        self.assertIn("The route of the channel is dropped after the gateway is restarted", remove["confirmShown"])
         usage = sc["usage"]
         self.assertTrue(usage["loading"])
         self.assertEqual(usage["call"], [["GET", "/projects/widgets/usage", None, 620000]])
@@ -741,22 +990,166 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("3 runs, 9 requests, 100 input and 50 output tokens, estimated cost $0.50", usage["report"])
         self.assertIn("if-worker", usage["report"])
         self.assertFalse(usage["closed"])
-        add = sc["add"]
-        self.assertTrue(add["formShown"])
-        self.assertIn("Client: lowercase letters", add["invalid"])
-        self.assertEqual(add["callsAfterInvalid"], 0)
-        self.assertEqual(add["post"], [["POST", "/projects", {"client": "acme", "slug": "newone", "path": "/src/newone",
-                                                              "discordChannel": "123456789012345678"}, 620000]])
-        self.assertTrue(add["busy"])
-        self.assertEqual(add["reload"], ["/projects?cards=false"])
-        body = add["clonePost"][0][2]
-        self.assertEqual(body["clone"], "git@example.org:acme/cloned.git")
-        self.assertEqual(body["dest"], "/src/acme/cloned")
-        self.assertNotIn("path", body)
-        self.assertIn("slug 'cloned' already exists", add["cloneError"])
-        allowed = {"client", "slug", "path", "clone", "dest", "board", "discordChannel", "notifyTarget"}
-        self.assertLessEqual(set(body), allowed)
-        self.assertIn("No project yet", sc["empty"]["empty"])
+
+    def check_channel_editor(self):
+        c = self.sc["channel"]
+        self.assertEqual(c["lookup"], [["GET", "/discord/channels", None, 130000]])
+        self.assertTrue(c["loadingText"])
+        self.assertEqual([o["label"] for o in c["options"]], ["Choose a channel…", "#lobby", "#widgets (Acme) — taken by widgets",
+                                                               "#free (Acme)"])
+        self.assertEqual([o["disabled"] for o in c["options"]], [False, False, True, False], "a channel bound to another project is taken")
+        self.assertTrue(c["useDisabledAtFirst"], "no control without an effect")
+        self.assertEqual(c["patch"], [["PATCH", "/projects/gadgets", {"discordChannel": "600000000000000003"}, 620000]])
+        self.assertIn("discord channel '1' is not valid", c["patchError"])
+        self.assertEqual(c["create"], [["POST", "/discord/channels", {"name": "gadgets", "client": "acme"}, 130000]])
+        self.assertEqual(c["thenPatch"], [["PATCH", "/projects/gadgets", {"discordChannel": "600000000000000004"}, 620000]])
+        self.assertIn("applies after the gateway is restarted", c["afterCreate"])
+        self.assertEqual(c["unbind"], [["PATCH", "/projects/widgets", {"discordChannel": None}, 620000]])
+        f = self.sc["channelFallback"]
+        self.assertIn("Discord channels: the bot may not read this server's channels", f["error"])
+        self.assertTrue(f["typedDisabled"])
+        self.assertIn("17 to 20 digits", f["invalid"])
+        self.assertEqual(f["callsAfterInvalid"], 0)
+        self.assertEqual(f["patch"], [["PATCH", "/projects/gadgets", {"discordChannel": "987654321098765432"}, 620000]])
+
+    def check_add_form(self):
+        r = self.sc["addRepo"]
+        self.assertTrue(r["formShown"])
+        self.assertEqual(r["order"], [True] * 5, "client, project name, source, folder, Discord: in this order")
+        self.assertEqual(r["ownersCall"], [["GET", "/github/owners", None, 130000]])
+        self.assertTrue(r["sourceDefault"], "a new GitHub repository is the first choice")
+        self.assertEqual([o["value"] for o in r["clientOptions"]], ["", "acme", "empty", "zeta", "__new__"])
+        self.assertEqual([o["label"] for o in r["clientOptions"]][-1], "New client…")
+        self.assertIn("Slug: lowercase letters, digits and -", r["slugProblem"], "validated as typed")
+        self.assertEqual(r["owners"], ["acme-org", "second-org", "me"])
+        self.assertEqual((r["owner"], r["repoName"], r["visibility"], r["folder"]), ("acme-org", "newone", "private", "~/src/acme/newone"))
+        self.assertTrue(r["boardHint"])
+        self.assertEqual((r["repoNameFollows"], r["folderFollows"]), ("newer", "~/src/acme/newer"), "defaults follow the slug")
+        self.assertEqual((r["repoNameKept"], r["folderStillFollows"]), ("custom-name", "~/src/acme/newest"), "an edited name stays")
+        self.assertEqual(r["folderKept"], "/mine/newest", "an edited folder stays")
+        self.assertEqual(r["channelName"], "newone", "the channel name defaults to the slug")
+        self.assertEqual(r["post"], [["POST", "/projects", {"client": "acme", "slug": "newone", "createRepo": "acme-org/custom-name",
+                                                           "visibility": "public", "dest": "/src/acme/newone",
+                                                           "discordCreate": True, "discordName": "newone"}, 620000]])
+        self.assertTrue(r["busy"])
+        self.assertIn("is disabled", r["noSecondRequest"], "one request in flight")
+        self.assertIn("Project newone was added.", r["afterAdd"])
+        self.assertIn("applies after the gateway is restarted (hermes gateway restart)", r["afterAdd"])
+        self.assertIn("a warning", r["afterAdd"])
+        self.assertIn("Next step", r["afterAdd"])
+        self.assertEqual(r["reload"][:1], ["/projects?cards=false"])
+        c = self.sc["addClone"]
+        self.assertIn("Client: lowercase letters", c["clientProblem"])
+        self.assertEqual(c["folder"], "~/src/fresh/cloned", "a new client has no data directory of its own: the setting is used")
+        self.assertEqual(c["channelsCall"], "pending")
+        self.assertEqual([o["label"] for o in c["channelOptions"]],
+                         ["Choose a channel…", "#lobby", "#widgets (Acme) — taken by widgets", "#free (Acme)"])
+        self.assertEqual([o["disabled"] for o in c["channelOptions"]], [False, False, True, False])
+        self.assertTrue(c["problemShown"])
+        self.assertEqual(c["callsAfterInvalid"], 0)
+        self.assertEqual(c["first"][0][:3], ["POST", "/clients", {"slug": "fresh", "name": "Fresh Ltd"}])
+        self.assertEqual(len(c["first"]), 1, "the project is sent after the client was made")
+        self.assertEqual(c["then"], [["POST", "/projects", {"client": "fresh", "slug": "cloned", "clone": "git@example.org:fresh/cloned.git",
+                                                           "dest": "~/src/fresh/cloned", "discordChannel": "600000000000000003"}, 620000]])
+        self.assertIn("project 'cloned' already exists", c["error"])
+        self.assertTrue(c["stillOpen"])
+        self.assertTrue(c["enabledAgain"])
+        self.assertEqual(c["ownerLookups"], 1, "one lookup, made when the form opened; none after the source changed")
+        p = self.sc["addPath"]
+        self.assertIn("GitHub owners: gh is not installed or not on PATH", p["ownersError"], "the error is beside that part")
+        self.assertTrue(p["formUsable"])
+        self.assertEqual(p["folder"], "/data/zeta/zeta/old", "the data directory of the client wins")
+        self.assertIn("Discord channels: DISCORD_BOT_TOKEN is not set in this process", p["channelsError"])
+        self.assertEqual(p["post"], [["POST", "/projects", {"client": "zeta", "slug": "old", "path": "/home/me/old",
+                                                           "discordChannel": "987654321098765432"}, 620000]])
+        bad = self.sc["addInvalid"]
+        self.assertEqual(bad["calls"], 0)
+        self.assertIn("Choose a client.", bad["text"])
+        self.assertIn("Give the project a slug.", bad["text"])
+        n = self.sc["noSettings"]
+        self.assertEqual(n["folder"], "", "no data directory is guessed")
+        self.assertTrue(n["error"])
+        self.assertEqual(n["post"], [["POST", "/projects", {"client": "acme", "slug": "abc", "createRepo": "acme-org/abc",
+                                                           "visibility": "private"}, 620000]])
+        self.assertIn("No project yet. Use Add project", self.sc["empty"]["text"])
+        self.assertIn("No client yet", self.sc["empty"]["text"])
+        self.assertLessEqual(set(self.sc["addRepo"]["post"][0][2]), {"client", "slug", "path", "clone", "dest", "createRepo",
+                                                                       "visibility", "description", "discordChannel",
+                                                                       "discordCreate", "discordName", "board", "notifyTarget"})
+
+    def check_next_step(self):
+        s = self.sc["nextStep"]
+        self.assertIn("Next step", s["all"])
+        self.assertIn("Planning: this project has no .issue-flow.json and no spec yet.", s["all"])
+        inherit = "Load the skill project-inherit and plan this project. Repository: /src/plan. Board: if-plan."
+        planner = "Load the skill project-planner and plan this project. Repository: /src/plan. Board: if-plan."
+        self.assertIn(inherit, s["all"])
+        self.assertIn("Give it in the Discord channel of this project (channel id 123456789012345678).", s["all"])
+        self.assertIn("Load the issue-flow-pm skill and run it on this repository. Board: if-pm.", s["all"])
+        self.assertIn("No Discord channel is bound. Start a PM chat in the clone: cd /src/pm && hermes -p boss", s["all"])
+        self.assertIn("Configured. Nothing to do here.", s["all"])
+        self.assertIn("Open cards: 4", s["all"])
+        self.assertIn("The folder /src/gone is not a git repository any more.", s["all"])
+        self.assertIn("The state of the clone is not available from this backend version.", s["all"])
+        self.assertIn("Open cards: loading…", s["loadingCounts"], "counts say loading until their request ended")
+        self.assertEqual(s["clip1"], [inherit])
+        self.assertIn(planner, s["afterEmpty"])
+        self.assertEqual(s["clip2"], [inherit, planner])
+        self.assertEqual(s["clip3"][-1], "cd /src/pm && hermes -p boss")
+        self.assertTrue(s["copyNote"])
+        self.assertEqual(s["chat"], {"newChats": ["boss"], "drafts": [["new", planner]]})
+        self.assertTrue(s["chatNote"])
+        n = self.sc["nextStepNoChannel"]
+        self.assertIn("cd /src/acme/solo && hermes -p if-pm", n["text"])
+        self.assertEqual(n["clip"], ["cd /src/acme/solo && hermes -p if-pm"])
+        self.assertTrue(n["copyFailed"])
+        self.assertTrue(n["chatFailed"])
+        self.assertTrue(n["chatThrew"])
+        fresh = self.sc["freshRepo"]["text"]
+        self.assertIn("Project brand was added.", fresh)
+        self.assertIn("Load the skill project-planner and plan this project. Repository: /src/brand. Board: if-brand.", fresh)
+        self.assertIn("Wording of project-planner.", fresh, "a repository made by the form is known to be empty")
+
+    def check_settings_page(self):
+        s = self.sc["settings"]
+        self.assertEqual(s["call"], [["GET", "/settings", None, 60000]])
+        self.assertTrue(s["loading"])
+        self.assertEqual(s["values"], ["~/code", "if-pm", "if-", "acme-org", "internal", "800000000000000001"])
+        self.assertFalse(s["free"])
+        self.assertIn("Profile name: lowercase letters", s["problems"])
+        self.assertIn("A Discord server id has 17 to 20 digits.", s["problems"])
+        self.assertTrue(s["saveDisabled"])
+        self.assertEqual(s["put"], [["PUT", "/settings", {"dataDir": "~/code", "pmProfile": "boss", "boardPrefix": "pm-",
+                                                          "github.owner": None, "github.visibility": "public",
+                                                          "discord.guildId": None, "discord.freeResponse": True}, 60000]])
+        self.assertTrue(s["busy"])
+        self.assertTrue(s["saved"])
+        self.assertEqual(s["afterSave"], ["boss", "", "public"])
+        self.assertIn("pmProfile 'x' is not valid", s["error"])
+        f = self.sc["settingsFail"]
+        self.assertIn("projects.py is not installed at /h/issue-flow/projects.py", f["text"])
+        self.assertTrue(f["saveDisabled"])
+        self.assertEqual([c[1] for c in f["retry"]], ["/settings", "/settings"])
+
+    def check_clients(self):
+        c = self.sc["clients"]
+        for word in ("acme 2 projects", "empty 0 projects", "zeta 1 project", "In use: remove its projects first."):
+            self.assertIn(word, c["text"])
+        self.assertEqual(c["removeButtons"], 1, "only a client without projects can be removed")
+        self.assertTrue(c["saveDisabledAtFirst"], "no control without an effect")
+        self.assertEqual(c["patch"], [["PATCH", "/clients/acme", {"name": "Acme Inc", "githubOwner": None, "discordCategory": None,
+                                                                  "dataDir": "/data/acme"}, 60000]])
+        self.assertTrue(c["busy"])
+        self.assertIn("name is not valid", c["error"])
+        self.assertTrue(c["badCategory"])
+        self.assertTrue(c["saveBlocked"])
+        self.assertTrue(c["confirmShown"])
+        self.assertEqual(c["afterClick"], 0, "nothing is sent before the confirm")
+        self.assertEqual(c["delete"], [["DELETE", "/clients/empty", None, 60000]])
+        self.assertEqual(c["reload"], ["/clients/full"])
+        self.assertTrue(c["addProblem"])
+        self.assertEqual(c["post"], [["POST", "/clients", {"slug": "newco", "name": "New Co", "githubOwner": "newco-org",
+                                                           "discordCategory": "700000000000000009"}, 60000]])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """Backend of the issue-flow-projects dashboard plugin, mounted at /api/plugins/issue-flow-projects/.
 
-Every route calls `<hermes home>/issue-flow/projects.py` (or, for usage, the if-pm profile's
+Every route calls `<hermes home>/issue-flow/projects.py` (or, for usage, the PM profile's
 installed `usage.py`) as a subprocess with an argument list, and returns its JSON. A failing
 script becomes an HTTP error whose detail is the script's one stderr line. Input is validated
 here with the script's own patterns first; nothing reaches a shell.
@@ -29,6 +29,10 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 LIST_TIMEOUT = 180       # `list --cards` starts `hermes` once for each board
 SCRIPT_TIMEOUT = 600     # add may clone a repository
 USAGE_TIMEOUT = 600
+QUICK_TIMEOUT = 120      # settings, clients, one Discord or GitHub lookup
+VISIBILITIES = ("private", "internal", "public")
+SETTING_KEYS = ("dataDir", "pmProfile", "boardPrefix", "github.owner", "github.visibility", "discord.guildId",
+                "discord.freeResponse")
 
 
 class PluginError(Exception):
@@ -54,8 +58,8 @@ def projects_script(home):
     return Path(os.environ.get("ISSUE_FLOW_PROJECTS_SCRIPT") or home / "issue-flow" / "projects.py")
 
 
-def usage_script(home):
-    return home / "profiles" / "if-pm" / "skills" / "issue-flow-pm" / "scripts" / "usage.py"
+def usage_script(home, profile="if-pm"):
+    return home / "profiles" / profile / "skills" / "issue-flow-pm" / "scripts" / "usage.py"
 
 
 def child_env():
@@ -72,12 +76,22 @@ def child_env():
 # ---- running the scripts -------------------------------------------------------------------
 
 def status_for(message):
-    if "no project with slug" in message:
+    if "no project with slug" in message or "no client with slug" in message:
         return 404
-    if "already exists" in message or "already uses" in message:
+    if "already exists" in message or "already uses" in message or "is still used" in message:
         return 409
-    if re.search(r"is not valid|give exactly one|nothing to change|--dest goes with|must not start", message):
+    if re.search(r"is not valid|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
+                 r"each --key|not both|goes with --|has no letter or digit|is not a category|repository (name|owner)",
+                 message):
         return 400
+    if "Manage Channels permission" in message:
+        return 403
+    if "rate limiting" in message:
+        return 429
+    if re.search(r"no Discord bot token|gh is not installed|not installed at", message):
+        return 503
+    if re.search(r"rejected the bot token|cannot reach Discord|may not read this server", message):
+        return 502
     return 500
 
 
@@ -150,23 +164,48 @@ def add_project(body):
     args = ["add", "--slug", need_name(body.get("slug"), "slug"),
             "--client", need_name(body.get("client"), "client")]
     path, clone = optional_text(body, "path"), optional_text(body, "clone")
-    if bool(path) == bool(clone):
-        raise PluginError(400, "give exactly one of path and clone")
+    create = optional_text(body, "createRepo", 300)
+    if sum(bool(x) for x in (path, clone, create)) != 1:
+        raise PluginError(400, "give exactly one of path and clone (or createRepo)")
     if path:
         args += ["--path", path]
-    else:
+    elif clone:
         if clone.startswith("-"):
             raise PluginError(400, "clone URL must not start with '-'")
         args += ["--clone", clone]
-        dest = optional_text(body, "dest")
-        if dest:
-            args += ["--dest", dest]
-    if optional_text(body, "dest") and not clone:
-        raise PluginError(400, "dest goes with clone")
+    else:
+        args.append(f"--create-repo={create}")
+    dest = optional_text(body, "dest")
+    if dest and not (clone or create):
+        raise PluginError(400, "dest goes with clone or createRepo")
+    if dest:
+        args += ["--dest", dest]
+    visibility, description = optional_text(body, "visibility", 20), optional_text(body, "description", 350)
+    if (visibility or description) and not create:
+        raise PluginError(400, "visibility and description go with createRepo")
+    if visibility:
+        if visibility not in VISIBILITIES:
+            raise PluginError(400, f"visibility {visibility!r} is not valid: use private, internal or public")
+        args += ["--visibility", visibility]
+    if description:
+        args.append(f"--description={description}")
     if optional_text(body, "board"):
         args += ["--board", need_name(body["board"], "board", BOARD)]
-    if optional_text(body, "discordChannel"):
-        args += ["--discord-channel", need_name(body["discordChannel"], "discord channel", CHANNEL)]
+    channel = optional_text(body, "discordChannel")
+    create_channel = body.get("discordCreate")
+    if create_channel is not None and not isinstance(create_channel, bool):
+        raise PluginError(400, "discordCreate is not valid: true or false")
+    if channel and create_channel:
+        raise PluginError(400, "give discordChannel or discordCreate, not both")
+    if channel:
+        args += ["--discord-channel", need_name(channel, "discord channel", CHANNEL)]
+    if create_channel:
+        args.append("--discord-create")
+    discord_name = optional_text(body, "discordName", 100)
+    if discord_name and not create_channel:
+        raise PluginError(400, "discordName goes with discordCreate")
+    if discord_name:
+        args.append(f"--discord-name={discord_name}")
     if optional_text(body, "notifyTarget"):
         args += ["--notify-target", body["notifyTarget"]]
     return projects_cli(args)
@@ -207,8 +246,114 @@ def project_usage(slug):
     board = project.get("board")
     if not board:
         raise PluginError(404, f"project {slug!r} has no board")
-    return run_script(usage_script(home), ["--board", board, "--hermes-home", str(home)], USAGE_TIMEOUT,
+    profile = get_settings()["settings"]["pmProfile"]       # the profile whose installed usage.py is used
+    return run_script(usage_script(home, profile), ["--board", board, "--hermes-home", str(home)], USAGE_TIMEOUT,
                       label="usage.py")
+
+
+def settings_arguments(body):
+    """`--key K --value=V` pairs from {key: value}; nested `github` and `discord` objects are flattened.
+    A null value resets the key."""
+    flat = {}
+    for key, value in need_body(body).items():
+        if key in ("github", "discord") and isinstance(value, dict):
+            flat.update({f"{key}.{inner}": v for inner, v in value.items()})
+        else:
+            flat[key] = value
+    if not flat:
+        raise PluginError(400, "nothing to change: give at least one setting")
+    args = []
+    for key, value in flat.items():
+        if key not in SETTING_KEYS:
+            raise PluginError(400, f"unknown setting {key!r}")
+        if value is None:
+            text = "null"
+        elif isinstance(value, bool):
+            text = "true" if value else "false"
+        elif isinstance(value, str) and value and len(value) <= 500 and not CONTROL.search(value):
+            text = value
+        else:
+            raise PluginError(400, f"setting {key} is not valid")
+        args += ["--key", key, f"--value={text}"]
+    return args
+
+
+def get_settings():
+    return projects_cli(["settings", "get"], QUICK_TIMEOUT)
+
+
+def put_settings(body):
+    return projects_cli(["settings", "set", *settings_arguments(body)], QUICK_TIMEOUT)
+
+
+def client_arguments(body, clearing):
+    """The option flags of `client add|set`. With `clearing`, an empty value or null clears a field."""
+    args = []
+    for key, flag, pattern in (("name", "--name", None), ("githubOwner", "--github-owner", None),
+                               ("discordCategory", "--discord-category", CHANNEL), ("dataDir", "--data-dir", None)):
+        if key not in body:
+            continue
+        value = optional_text(body, key, 500 if key == "dataDir" else 80)
+        if value is None:
+            if not clearing:
+                continue
+            value = "none"
+        elif pattern is not None:
+            need_name(value, key, pattern)
+        args.append(f"{flag}={value}")
+    return args
+
+
+def list_clients_full():
+    return projects_cli(["client", "list"], QUICK_TIMEOUT)
+
+
+def add_client(body):
+    body = need_body(body)
+    args = ["client", "add", "--slug", need_name(body.get("slug"), "slug")]
+    return projects_cli([*args, *client_arguments(body, clearing=False)], QUICK_TIMEOUT)
+
+
+def patch_client(slug, body):
+    body = need_body(body)
+    unknown = set(body) - {"name", "githubOwner", "discordCategory", "dataDir"}
+    if unknown:
+        raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
+    args = client_arguments(body, clearing=True)
+    if not args:
+        raise PluginError(400, "nothing to change: give name, githubOwner, discordCategory or dataDir")
+    return projects_cli(["client", "set", "--slug", need_name(slug, "slug"), *args], QUICK_TIMEOUT)
+
+
+def delete_client(slug):
+    return projects_cli(["client", "remove", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
+
+
+def discord_channels():
+    return projects_cli(["discord", "channels"], QUICK_TIMEOUT)
+
+
+def create_discord_channel(body):
+    body = need_body(body)
+    name = optional_text(body, "name", 100)
+    if not name:
+        raise PluginError(400, "name is not valid")
+    args = ["discord", "create-channel", f"--name={name}"]
+    client, category = optional_text(body, "client"), optional_text(body, "category")
+    if client and category:
+        raise PluginError(400, "give client or category, not both")
+    if client:
+        args += ["--client", need_name(client, "client")]
+    if category:
+        args += ["--category", need_name(category, "category", CHANNEL)]
+    topic = optional_text(body, "topic", 1024)
+    if topic:
+        args.append(f"--topic={topic}")
+    return projects_cli(args, QUICK_TIMEOUT)
+
+
+def github_owners():
+    return projects_cli(["github", "owners"], QUICK_TIMEOUT)
 
 
 def list_clients():
@@ -239,6 +384,42 @@ else:
     @router.get("/clients")
     def route_clients():
         return _call(list_clients)
+
+    @router.get("/clients/full")
+    def route_clients_full():
+        return _call(list_clients_full)
+
+    @router.post("/clients")
+    def route_client_add(body: dict):
+        return _call(add_client, body)
+
+    @router.patch("/clients/{slug}")
+    def route_client_patch(slug: str, body: dict):
+        return _call(patch_client, slug, body)
+
+    @router.delete("/clients/{slug}")
+    def route_client_delete(slug: str):
+        return _call(delete_client, slug)
+
+    @router.get("/settings")
+    def route_settings():
+        return _call(get_settings)
+
+    @router.put("/settings")
+    def route_settings_put(body: dict):
+        return _call(put_settings, body)
+
+    @router.get("/discord/channels")
+    def route_discord_channels():
+        return _call(discord_channels)
+
+    @router.post("/discord/channels")
+    def route_discord_create(body: dict):
+        return _call(create_discord_channel, body)
+
+    @router.get("/github/owners")
+    def route_github_owners():
+        return _call(github_owners)
 
     @router.get("/projects/{slug}")
     def route_get(slug: str):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fake `hermes` for the projects tests: `kanban boards ...`, `kanban --board B list --json`, and
-`config get discord.channel_prompts.<id>`.
+`config get|set|unset` (see the comment at the `config` branch).
 
 State: JSON file $FAKE_HERMES_STATE {"boards": {slug: meta}, "cards": {slug: [task, ...]},
 "fail": ["<words>", ...]}; every call is logged to $FAKE_HERMES_LOG as {"argv", "home"}. The config
@@ -34,24 +34,82 @@ def config_file():
 
 
 if argv[0] == "config":
-    # Only `config get discord.channel_prompts.<id>` is supported: projects.py edits config.yaml itself
-    # (the real `config set` cannot store the prompt), so a `set` or `unset` is a test failure (exit 3).
-    # This double reads the one-line form projects.py writes: `    '<id>': "<JSON string>"`. The real
-    # YAML reader is the oracle in RealHermesConfig (tests/test_projects.py).
+    # `config get [--json] KEY`, `config set KEY VALUE`, `config unset KEY`.
+    # Keys set through the CLI live in $HERMES_HOME/fake-config.json ({dotted key: value}); a get also
+    # reads what projects.py wrote into config.yaml as text: the one-line channel prompt
+    # (`    '<id>': "<JSON string>"`) and discord.free_response_channels (a scalar, a flow list or a
+    # block list). A value that starts with [ or { is parsed as JSON, true/false as booleans, anything
+    # else is a string (as the real CLI does). state["ignore_set"] = [keys]: `set` of that key is
+    # accepted and does nothing (a read-back that differs). The real YAML reader is the oracle in
+    # RealHermesConfig (tests/test_projects.py).
     import re
-    if argv[1] != "get":
-        print("fake hermes: unexpected " + joined, file=sys.stderr)
-        sys.exit(3)
-    key = argv[2]
-    path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    home = os.environ["HERMES_HOME"]
+    store_path = os.path.join(home, "fake-config.json")
+    store = json.load(open(store_path)) if os.path.exists(store_path) else {}
+    op = argv[1]
+    rest_args = [a for a in argv[2:] if a != "--json"]
+    as_json = "--json" in argv[2:]
+    key = rest_args[0] if rest_args else ""
+    path = os.path.join(home, "config.yaml")
     text = open(path).read() if os.path.exists(path) else ""
-    channel = key.rsplit(".", 1)[1]
-    match = re.search(r"^\s+['\"]?" + re.escape(channel) + r"['\"]?:\s*(\".*\")\s*$", text, re.M)
-    if not key.startswith("discord.channel_prompts.") or not match:
-        print(f"Config key not set: {key}")
-        sys.exit(1)
-    print(json.loads(match.group(1)))
-    sys.exit(0)
+
+    def lookup():
+        if key in store:
+            return True, store[key]
+        m = re.match(r"discord\.channel_prompts\.(\d+)$", key)
+        if m:
+            hit = re.search(r"^\s+['\"]?" + m.group(1) + r"['\"]?:\s*(\".*\")\s*$", text, re.M)
+            return (True, json.loads(hit.group(1))) if hit else (False, None)
+        if key == "discord.free_response_channels":
+            lines = text.split("\n")
+            for n, line in enumerate(lines):
+                hit = re.match(r"^(\s+)free_response_channels:\s*(.*?)\s*(#.*)?$", line)
+                if not hit:
+                    continue
+                rest = hit.group(2)
+                if rest.startswith("["):
+                    return True, [i.strip().strip("'\"") for i in rest[1:-1].split(",") if i.strip()]
+                if rest:
+                    return True, rest.strip("'\"")
+                items = []
+                for later in lines[n + 1:]:
+                    dash = re.match(r"^\s*- (.*?)\s*(#.*)?$", later)
+                    if not dash:
+                        if later.strip() and not later.strip().startswith("#"):
+                            break
+                        continue
+                    items.append(dash.group(1).strip("'\""))
+                return True, items
+        return False, None
+
+    if op == "get":
+        found, value = lookup()
+        if not found:
+            print(f"Config key not set: {key}")
+            sys.exit(1)
+        print(json.dumps(value) if as_json else (value if isinstance(value, str) else json.dumps(value)))
+        sys.exit(0)
+    if op == "set":
+        if key in state.get("ignore_set", []):
+            sys.exit(0)
+        raw = rest_args[1]
+        if raw[:1] in "[{":
+            value = json.loads(raw)
+        elif raw in ("true", "false"):
+            value = raw == "true"
+        else:
+            value = raw
+        store[key] = value
+        json.dump(store, open(store_path, "w"))
+        print(f"Set {key}")
+        sys.exit(0)
+    if op == "unset":
+        store.pop(key, None)
+        json.dump(store, open(store_path, "w"))
+        print(f"Unset {key}")
+        sys.exit(0)
+    print("fake hermes: unexpected " + joined, file=sys.stderr)
+    sys.exit(3)
 
 assert argv[0] == "kanban", argv
 rest = argv[1:]

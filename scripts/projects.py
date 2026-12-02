@@ -3,21 +3,36 @@
 
     projects.py [--hermes-home DIR] list [--client C] [--cards]
     projects.py [--hermes-home DIR] show --slug S
-    projects.py [--hermes-home DIR] add --slug S --client C (--path DIR | --clone URL [--dest DIR])
-                                        [--board B] [--discord-channel ID] [--notify-target T]
+    projects.py [--hermes-home DIR] add --slug S --client C
+                    (--path DIR | --clone URL [--dest DIR] | --create-repo [OWNER/]NAME [--visibility V]
+                     [--description D] [--dest DIR])
+                    [--board B] [--discord-channel ID | --discord-create [--discord-name N]]
+                    [--notify-target T]
     projects.py [--hermes-home DIR] set --slug S [--client C] [--discord-channel ID|none]
                                         [--notify-target T|none]
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
+    projects.py [--hermes-home DIR] settings get | set --key K --value V [--key K --value V ...]
+    projects.py [--hermes-home DIR] client list | add --slug S [--name N] [--github-owner O]
+                    [--discord-category ID] [--data-dir DIR] | set --slug S ... | remove --slug S
+    projects.py [--hermes-home DIR] discord channels | create-channel --name N
+                    [--category ID | --client C] [--topic T]
+    projects.py [--hermes-home DIR] github owners
 
-The registry is `<hermes home>/issue-flow/projects.json` (home: --hermes-home, else
-$HERMES_HOME, else ~/.hermes). It is local to the machine. Writes are atomic and keep keys this
-script does not know. A Discord channel is bound to a project by setting
-`discord.channel_prompts.<channel id>` in the `if-pm` profile's config.yaml with
-a direct text edit of that one mapping (the `hermes config set` CLI cannot store the text;
-see the comment above `edit_channel_prompt`), read back through `hermes config get`.
-`remove` never deletes the clone. This script never creates labels, never writes
-`.issue-flow.json` and never starts a PM.
+Files under `<hermes home>/issue-flow/` (home: --hermes-home, else $HERMES_HOME, else ~/.hermes):
+`projects.json` (registry and clients) and `settings.json`. Both are local to the machine; writes are
+atomic and keep keys this script does not know. A Discord channel is bound to a project by three
+writes to the config.yaml of the home itself (the default profile, whose gateway owns the shared
+bot): a `gateway.profile_routes` entry and `discord.free_response_channels` through the real
+`hermes config set` CLI, `discord.channel_prompts.<id>` by a text edit of that one mapping (the CLI
+cannot store the text; see `edit_channel_prompt`). Every write is read back through `hermes config
+get` and the file is put back as it was when the read-back differs. `remove` never deletes the clone
+or the Discord channel. This script never creates labels, never writes `.issue-flow.json` and never
+starts a PM.
+
+The Discord token is the environment variable DISCORD_BOT_TOKEN of this process, else the line
+DISCORD_BOT_TOKEN= of `<hermes home>/.env` (the file the gateway takes it from; a gateway that serves
+several profiles does not pass it to a plugin's process). It is never printed, logged or written. The API base is $ISSUE_FLOW_DISCORD_API (tests).
 
 Success: exit 0 and one JSON object on one line. Failure: exit 1 and one line on stderr that
 starts with `projects.py: `. Executables: $ISSUE_FLOW_HERMES_BIN, $ISSUE_FLOW_GH_BIN,
@@ -35,6 +50,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -43,8 +61,17 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 BOARD_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")   # Hermes: 1-64 chars, lowercase, - and _
 CHANNEL = re.compile(r"^[0-9]{17,20}$")                    # a Discord snowflake
 LOCAL_FILE = ".issue-flow.hermes.local.json"
-PM_PROFILE = "if-pm"
 KANBAN_JOBS = 6
+DISCORD_API = "https://discord.com/api/v10"
+GITHUB_LOGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
+GITHUB_REPO = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")
+PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+PREFIX = re.compile(r"^[a-z0-9][a-z0-9_-]{0,21}$")        # prefix + a 41-character slug stays a valid board name
+VISIBILITIES = ("private", "internal", "public")
+CLOSED_STATUSES = ("done", "archived")
+RATE_LIMIT_WAIT_MAX = 10.0
+GATEWAY_RESTART = ("gateway.profile_routes is read once when the gateway starts (gateway/config.py "
+                   "GatewayConfig.from_dict); a new or removed route applies after `hermes gateway restart`")
 PROMPT = (
     'This channel is the issue-flow project "{slug}" of client "{client}".\n'
     "Repository: {path}. Kanban board: {board}. Forge: {type} {owner}/{repo}.\n"
@@ -105,6 +132,10 @@ def registry_path(home):
     return home / "issue-flow" / "projects.json"
 
 
+def settings_path(home):
+    return home / "issue-flow" / "settings.json"
+
+
 def read_json_object(path, what):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -143,13 +174,41 @@ def write_json_atomic(path, data):
 def load_registry(home):
     path = registry_path(home)
     if not path.exists():
-        return {"version": 1, "projects": []}
+        return {"version": 1, "projects": [], "clients": []}
     data = read_json_object(path, "registry")
     if data.get("version") != 1:
         raise ProjectsError(f"registry {path} has version {data.get('version')!r}; this script reads version 1")
     if not isinstance(data.get("projects"), list) or not all(isinstance(p, dict) for p in data["projects"]):
         raise ProjectsError(f"registry {path}: 'projects' must be a list of objects")
+    if "clients" not in data:
+        data["clients"] = []        # a registry of the first version: the clients are read from the projects
+    if not isinstance(data["clients"], list) or not all(isinstance(c, dict) for c in data["clients"]):
+        raise ProjectsError(f"registry {path}: 'clients' must be a list of objects")
+    for entry in data["projects"]:
+        if entry.get("client"):
+            ensure_client(data, entry["client"])
     return data
+
+
+def new_client(slug, name=None):
+    return {"slug": slug, "name": name or slug, "githubOwner": None, "discordCategory": None, "dataDir": None}
+
+
+def ensure_client(data, slug):
+    """The client entry of `slug`; one with name = slug is added to `data` (in memory) when missing."""
+    for client in data["clients"]:
+        if client.get("slug") == slug:
+            return client
+    client = new_client(slug)
+    data["clients"].append(client)
+    return client
+
+
+def find_client(data, slug):
+    for client in data["clients"]:
+        if client.get("slug") == slug:
+            return client
+    raise ProjectsError(f"no client with slug {slug!r}")
 
 
 @contextmanager
@@ -213,6 +272,114 @@ def check_path_text(path):
 
 def absolute(text):
     return Path(os.path.abspath(os.path.expanduser(text)))
+
+
+# ---- settings -------------------------------------------------------------------------------
+
+def _text(limit, what):
+    def check(value):
+        if (not isinstance(value, str) or not value.strip() or len(value) > limit or ODD_CHARS.search(value)
+                or "\n" in value):
+            raise ProjectsError(f"{what} {value!r} is not valid: a line of text, at most {limit} characters")
+        return value
+    return check
+
+
+def _pattern(regex, what, hint):
+    def check(value):
+        if not isinstance(value, str) or not regex.match(value):
+            raise ProjectsError(f"{what} {value!r} is not valid: {hint}")
+        return value
+    return check
+
+
+def _choice(options, what):
+    def check(value):
+        if value not in options:
+            raise ProjectsError(f"{what} {value!r} is not valid: use one of {', '.join(options)}")
+        return value
+    return check
+
+
+def _bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    raise ProjectsError(f"discord.freeResponse {value!r} is not valid: use true or false")
+
+
+# key -> (default, validator). `github.*` and `discord.*` are nested objects in the file.
+SETTINGS = {
+    "dataDir": ("~/src", _text(500, "dataDir")),
+    "pmProfile": ("if-pm", _pattern(PROFILE_NAME, "pmProfile", "lowercase letters, digits, - and _, at most 64 characters")),
+    "boardPrefix": ("if-", _pattern(PREFIX, "boardPrefix", "lowercase letters, digits, - and _, at most 22 characters")),
+    "github.owner": (None, _pattern(GITHUB_LOGIN, "github.owner", "a GitHub user or organisation name")),
+    "github.visibility": ("private", _choice(VISIBILITIES, "github.visibility")),
+    "discord.guildId": (None, _pattern(CHANNEL, "discord.guildId", "a Discord server id is 17 to 20 digits")),
+    "discord.freeResponse": (True, _bool),
+}
+
+
+def _walk(data, key, create=False):
+    """(container, last name) of a dotted settings key inside `data`; None when a level is missing."""
+    *parents, last = key.split(".")
+    for name in parents:
+        nxt = data.get(name)
+        if not isinstance(nxt, dict):
+            if not create:
+                return None, last
+            nxt = data[name] = {}
+        data = nxt
+    return data, last
+
+
+def load_settings(home):
+    """(file, effective): the stored object (unknown keys kept) and the values with defaults."""
+    path = settings_path(home)
+    stored = read_json_object(path, "settings file") if path.exists() else {}
+    effective = {}
+    for key, (default, check) in SETTINGS.items():
+        container, last = _walk(stored, key)
+        value = container.get(last) if isinstance(container, dict) else None
+        if value is None:
+            value = default
+        else:
+            try:
+                value = check(value)
+            except ProjectsError as error:
+                raise ProjectsError(f"{path}: {error}")
+        _walk(effective, key, create=True)[0][key.split(".")[-1]] = value
+    return stored, effective
+
+
+def settings_view(stored, effective):
+    return {"settings": effective, "file": stored}
+
+
+def cmd_settings_get(home, args):
+    return settings_view(*load_settings(home))
+
+
+def cmd_settings_set(home, args):
+    keys, values = args.key or [], args.value or []
+    if not keys or len(keys) != len(values):
+        raise ProjectsError("give each --key with a --value (use --value null to reset a key)")
+    for key in keys:
+        if key not in SETTINGS:
+            raise ProjectsError(f"unknown setting {key!r}: use one of {', '.join(SETTINGS)}")
+    with registry_lock(home):
+        stored, _ = load_settings(home)
+        for key, value in zip(keys, values):
+            container, last = _walk(stored, key, create=True)
+            if value == "null":
+                container.pop(last, None)
+                if not container and "." in key:
+                    stored.pop(key.split(".")[0], None)
+            else:
+                container[last] = SETTINGS[key][1](_bool(value) if key == "discord.freeResponse" else value)
+        write_json_atomic(settings_path(home), stored)
+        return settings_view(*load_settings(home))
 
 
 # ---- git and forge --------------------------------------------------------------------------
@@ -401,10 +568,20 @@ def ensure_excluded(path):
             handle.write(("" if not text or text.endswith("\n") else "\n") + LOCAL_FILE + "\n")
 
 
-# ---- Discord channel prompt -----------------------------------------------------------------
+# ---- Discord binding: config.yaml of the home (default profile) -----------------------------
 
-def profile_home(home):
-    return home / "profiles" / PM_PROFILE
+def config_file(home):
+    return home / "config.yaml"
+
+
+def pm_profile_home(home, settings):
+    return home / "profiles" / settings["pmProfile"]
+
+
+def need_pm_profile(home, settings):
+    if not pm_profile_home(home, settings).is_dir():
+        raise ProjectsError(f"profile {settings['pmProfile']} not found at {pm_profile_home(home, settings)}; "
+                            "install the profiles first")
 
 
 def prompt_key(channel):
@@ -412,7 +589,7 @@ def prompt_key(channel):
 
 
 def config_env(home):
-    return dict(os.environ, HERMES_HOME=str(profile_home(home)))
+    return dict(os.environ, HERMES_HOME=str(home))
 
 
 def prompt_text(entry):
@@ -422,15 +599,34 @@ def prompt_text(entry):
                          repo=forge.get("repo"))
 
 
-def prompt_get(home, channel):
-    """The channel's prompt as the real YAML reader sees it (`hermes config get`), or None."""
-    result = run([hermes_bin(), "config", "get", prompt_key(channel)], env=config_env(home), check=False)
+def config_get_text(home, key):
+    """The value `hermes config get KEY` prints (None: not set)."""
+    result = run([hermes_bin(), "config", "get", key], env=config_env(home), check=False)
     if result.returncode == 0:
         return result.stdout.rstrip("\n")
     if "not set" in (result.stdout + result.stderr):
         return None
-    raise ProjectsError(scrub(f"hermes config get {prompt_key(channel)} failed: "
+    raise ProjectsError(scrub(f"hermes config get {key} failed: "
                               f"{(result.stderr or result.stdout).strip() or result.returncode}"))
+
+
+def config_get_json(home, key):
+    """(found, value) of `hermes config get --json KEY`."""
+    result = run([hermes_bin(), "config", "get", "--json", key], env=config_env(home), check=False)
+    if result.returncode == 0:
+        try:
+            return True, json.loads(result.stdout)
+        except ValueError:
+            raise ProjectsError(f"hermes config get --json {key} printed output that is not JSON")
+    if "not set" in (result.stdout + result.stderr):
+        return False, None
+    raise ProjectsError(scrub(f"hermes config get --json {key} failed: "
+                              f"{(result.stderr or result.stdout).strip() or result.returncode}"))
+
+
+def prompt_get(home, channel):
+    """The channel's prompt as the real YAML reader sees it (`hermes config get`), or None."""
+    return config_get_text(home, prompt_key(channel))
 
 
 # `hermes config set discord.channel_prompts.<id> <text>` cannot store the prompt: the CLI takes a
@@ -565,17 +761,27 @@ def write_text_atomic(path, text):
         raise
 
 
-def change_prompt(home, channel, value):
-    """Edit the if-pm config.yaml and read the result back; put the old text back on a mismatch."""
-    if not profile_home(home).is_dir():
-        raise ProjectsError(f"profile {PM_PROFILE} not found at {profile_home(home)}; install the profiles first")
-    config = profile_home(home) / "config.yaml"
+def read_config_text(config):
     try:
-        old = config.read_text(encoding="utf-8") if config.exists() else ""
+        return config.read_text(encoding="utf-8") if config.exists() else None
     except (OSError, UnicodeDecodeError) as error:
         raise ProjectsError(f"cannot read {config}: {error}")
-    new = edit_channel_prompt(old, channel, value)
-    if new == old:
+
+
+def put_back(config, old):
+    if old is None:
+        if config.exists():
+            config.unlink()
+    else:
+        write_text_atomic(config, old)
+
+
+def change_prompt(home, channel, value):
+    """Edit config.yaml and read the result back; put the old text back on a mismatch."""
+    config = config_file(home)
+    old = read_config_text(config)
+    new = edit_channel_prompt(old or "", channel, value)
+    if new == (old or ""):
         return False
     write_text_atomic(config, new)
     try:
@@ -583,8 +789,7 @@ def change_prompt(home, channel, value):
     except ProjectsError:
         ok = False
     if not ok:
-        if old or config.exists():
-            write_text_atomic(config, old)
+        put_back(config, old)
         raise ProjectsError(f"{config} did not read back as written for channel {channel}; "
                             "the file was put back as it was")
     return True
@@ -594,8 +799,6 @@ def prompt_set(home, channel, text):
     """Set the channel prompt; True when written, False when it already has exactly this text."""
     if ODD_CHARS.search(text):
         raise ProjectsError("the prompt would hold a control character; refusing to write it to config.yaml")
-    if not profile_home(home).is_dir():
-        raise ProjectsError(f"profile {PM_PROFILE} not found at {profile_home(home)}; install the profiles first")
     if prompt_get(home, channel) == text:
         return False
     return change_prompt(home, channel, text)
@@ -603,23 +806,567 @@ def prompt_set(home, channel, text):
 
 def prompt_remove(home, channel):
     """Remove the channel prompt; True when there was one."""
-    if not profile_home(home).is_dir():
+    text = read_config_text(config_file(home))
+    if not text or channel not in text:
         return False
     return change_prompt(home, channel, None)
 
 
+# gateway.profile_routes: `hermes config set` writes a list of mappings correctly (checked on a
+# temporary home: comments and the other entries stay), so the CLI is used and read back.
+
+def route_name(slug):
+    return f"issue-flow-{slug}"
+
+
+def routes_get(home):
+    found, top = config_get_json(home, "profile_routes")
+    if found and top:
+        raise ProjectsError("config.yaml sets profile_routes at the top level, which the gateway reads before "
+                            "gateway.profile_routes; move it under gateway: first. Not edited")
+    found, routes = config_get_json(home, "gateway.profile_routes")
+    if not found or routes is None:
+        return []
+    if not isinstance(routes, list):
+        raise ProjectsError("gateway.profile_routes in config.yaml is not a list; not edited")
+    return routes
+
+
+def routes_write(home, routes):
+    if routes:
+        run([hermes_bin(), "config", "set", "gateway.profile_routes", json.dumps(routes)], env=config_env(home))
+    else:
+        run([hermes_bin(), "config", "unset", "gateway.profile_routes"], env=config_env(home))
+
+
+def route_change(home, name, route):
+    """Set (route dict) or remove (None) the entry called `name`; True when the list changed. The
+    other entries are neither touched nor reordered; an entry of that name is replaced in place."""
+    routes = routes_get(home)
+    if route is None:
+        wanted = [r for r in routes if not (isinstance(r, dict) and r.get("name") == name)]
+    elif any(isinstance(r, dict) and r.get("name") == name for r in routes):
+        wanted = [route if isinstance(r, dict) and r.get("name") == name else r for r in routes]
+    else:
+        wanted = routes + [route]
+    if wanted == routes:
+        return False
+    routes_write(home, wanted)
+    try:
+        ok = routes_get(home) == wanted
+    except ProjectsError:
+        ok = False
+    if not ok:
+        raise ProjectsError(f"gateway.profile_routes did not read back as written for {name}")
+    return True
+
+
+# discord.free_response_channels is a comma string or a YAML list. `hermes config set` stores a
+# comma string correctly (a single id is quoted) but turns a list into a string, so a list is
+# edited as text, with the same fail-closed checks, and both are read back.
+
+def free_ids(raw):
+    if raw is None:
+        return []
+    if isinstance(raw, list):
+        return [str(item).strip() for item in raw if str(item).strip()]
+    if isinstance(raw, (int, str)) and not isinstance(raw, bool):
+        text = str(raw).strip()
+        if text.startswith("["):
+            raise ProjectsError("discord.free_response_channels is a string that looks like a list; edit it by hand")
+        return [part.strip() for part in text.split(",") if part.strip()]
+    raise ProjectsError("discord.free_response_channels in config.yaml has an unexpected type; not edited")
+
+
+def split_config_lines(text):
+    if "\r" in text:
+        raise ProjectsError("config.yaml has CRLF line endings; edit it by hand")
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    for number, line in enumerate(lines):
+        if re.match(r"^ *\t", line):
+            raise ProjectsError(f"config.yaml line {number + 1} is indented with a tab; not edited")
+        if (line.startswith("---") and number > 0) or line.startswith("..."):
+            raise ProjectsError("config.yaml holds more than one YAML document; not edited")
+    return lines
+
+
+def edit_free_list(text, channel, add):
+    """config.yaml text with `channel` added to / removed from the YAML list
+    discord.free_response_channels (block items or one flow line). Anything else raises."""
+    lines = split_config_lines(text)
+    found = [i for i, l in enumerate(lines) if re.match(r"""^(["']?)discord\1\s*:""", l)]
+    if len(found) != 1 or value_after_colon(lines[found[0]].split(":", 1)[1]):
+        raise ProjectsError("config.yaml: no block 'discord' mapping to edit free_response_channels in; not edited")
+    d = found[0]
+    end = next((i for i in range(d + 1, len(lines)) if not skippable(lines[i]) and indent_of(lines[i]) == 0), len(lines))
+    block = [i for i in range(d + 1, end) if not skippable(lines[i])]
+    c = indent_of(lines[block[0]]) if block else 2
+    keys = [i for i in block if indent_of(lines[i]) == c
+            and re.match(r"""^ *(["']?)free_response_channels\1\s*:""", lines[i])]
+    if len(keys) != 1:
+        raise ProjectsError("config.yaml: discord.free_response_channels is not found exactly once; not edited")
+    k = keys[0]
+    rest = value_after_colon(lines[k].split(":", 1)[1])
+    token = f"'{channel}'"
+
+    def same(item):
+        return item.strip().strip("'\"") == channel
+
+    flow = re.match(r"^(\s*[^:]+:\s*)\[(.*)\](\s+#.*)?\s*$", lines[k])
+    if flow and rest.startswith("["):
+        items = [i.strip() for i in flow.group(2).split(",") if i.strip()]
+        if any(re.search(r"[\[\]{}&*!|>]", i) for i in items):
+            raise ProjectsError("config.yaml: discord.free_response_channels has an item this tool does not parse; not edited")
+        wanted = [i for i in items if not same(i)] if not add else (items if any(same(i) for i in items) else items + [token])
+        if wanted == items:
+            return text
+        lines[k] = flow.group(1) + "[" + ", ".join(wanted) + "]" + (flow.group(3) or "")
+        return "\n".join(lines) + "\n"
+    if rest:
+        raise ProjectsError("config.yaml: discord.free_response_channels is not a block list; not edited")
+    body = [i for i in range(k + 1, end) if not skippable(lines[i])]
+    stop = next((n for n, i in enumerate(body) if indent_of(lines[i]) < c or (
+        indent_of(lines[i]) == c and not lines[i].lstrip().startswith("-"))), len(body))
+    body = body[:stop]
+    if not body or not all(lines[i].lstrip().startswith("- ") for i in body):
+        raise ProjectsError("config.yaml: discord.free_response_channels is not a list of plain items; not edited")
+    indent = indent_of(lines[body[0]])
+    if any(indent_of(lines[i]) != indent for i in body):
+        raise ProjectsError("config.yaml: discord.free_response_channels items are not evenly indented; not edited")
+    values = [re.sub(r"\s+#.*$", "", lines[i].lstrip()[2:]).strip() for i in body]
+    if any(re.search(r"[\[\]{}&*!|>:]", v) for v in values):
+        raise ProjectsError("config.yaml: discord.free_response_channels has an item this tool does not parse; not edited")
+    mine = [i for i, v in zip(body, values) if same(v)]
+    if add:
+        if mine:
+            return text
+        at = body[-1] + 1
+        return "\n".join(lines[:at] + [" " * indent + f"- {token}"] + lines[at:]) + "\n"
+    if not mine:
+        return text
+    out = [l for i, l in enumerate(lines) if i not in mine]
+    if len(mine) == len(body):
+        out[k] = re.sub(r":.*$", ": []", lines[k])
+    return "\n".join(out) + "\n"
+
+
+def free_read(home):
+    found, raw = config_get_json(home, "discord.free_response_channels")
+    return (raw if found else None)
+
+
+def free_change(home, channel, add):
+    """Add or remove the channel in discord.free_response_channels in the form the file uses."""
+    config = config_file(home)
+    old = read_config_text(config)
+    raw = free_read(home)
+    ids = free_ids(raw)
+    wanted = ids + [channel] if add and channel not in ids else [i for i in ids if i != channel] if not add else ids
+    if wanted == ids:
+        return False
+    try:
+        if isinstance(raw, list):
+            write_text_atomic(config, edit_free_list(old or "", channel, add))
+        elif wanted:
+            run([hermes_bin(), "config", "set", "discord.free_response_channels", ",".join(wanted)],
+                env=config_env(home))
+        else:
+            run([hermes_bin(), "config", "unset", "discord.free_response_channels"], env=config_env(home))
+        ok = free_ids(free_read(home)) == wanted
+    except ProjectsError:
+        put_back(config, old)
+        raise
+    if not ok:
+        put_back(config, old)
+        raise ProjectsError(f"discord.free_response_channels did not read back as written for channel {channel}; "
+                            "the file was put back as it was")
+    return True
+
+
+def put_back_text(error):
+    text = str(error)
+    return text if "put back" in text else f"{text}; config.yaml was put back as it was"
+
+
+def route_for(slug, channel, guild, settings):
+    route = {"name": route_name(slug), "platform": "discord"}
+    if guild:
+        route["guild_id"] = guild
+    route.update({"chat_id": channel, "profile": settings["pmProfile"]})
+    return route
+
+
+def bind_channel(home, settings, entry, guild):
+    """The three writes of a bound channel (route, prompt, free response), all or none: on any failure
+    config.yaml is put back as it was before the first of them."""
+    config = config_file(home)
+    old = read_config_text(config)
+    channel = entry["discordChannel"]
+    done = {"route": False, "channelPrompt": False, "freeResponse": False}
+    try:
+        done["route"] = route_change(home, route_name(entry["slug"]), route_for(entry["slug"], channel, guild, settings))
+        done["channelPrompt"] = prompt_set(home, channel, prompt_text(entry))
+        if settings["discord"]["freeResponse"]:
+            done["freeResponse"] = free_change(home, channel, True)
+    except ProjectsError as error:
+        put_back(config, old)
+        raise ProjectsError(put_back_text(error))
+    return done
+
+
+def unbind_channel(home, slug, channel, keep_route=False):
+    """Remove exactly the three writes of bind_channel (never the Discord channel itself)."""
+    config = config_file(home)
+    old = read_config_text(config)
+    done = {"route": False, "channelPrompt": False, "freeResponse": False}
+    try:
+        if not keep_route:
+            done["route"] = route_change(home, route_name(slug), None)
+        done["channelPrompt"] = prompt_remove(home, channel)
+        done["freeResponse"] = free_change(home, channel, False)
+    except ProjectsError as error:
+        put_back(config, old)
+        raise ProjectsError(put_back_text(error))
+    return done
+
+
+def gateway_note(*changes):
+    """The `gateway` object of an output when a new or changed route was written."""
+    if any(c.get("route") for c in changes):
+        return {"restartNeeded": True, "reason": GATEWAY_RESTART, "command": "hermes gateway restart"}
+    return None
+
+
+# ---- GitHub ---------------------------------------------------------------------------------
+
+def gh_json(*args):
+    if not have_executable(gh_bin()):
+        raise ProjectsError("gh is not installed or not on PATH; it is needed for GitHub repositories")
+    out = run([gh_bin(), *args]).stdout
+    try:
+        return json.loads(out)
+    except ValueError:
+        raise ProjectsError(f"unexpected output from 'gh {' '.join(args)}'")
+
+
+def github_owner_info(settings):
+    user = gh_json("api", "user")
+    orgs = gh_json("api", "user/orgs")
+    if not isinstance(user, dict) or not user.get("login") or not isinstance(orgs, list):
+        raise ProjectsError("unexpected output from 'gh api user'")
+    logins = [o["login"] for o in orgs if isinstance(o, dict) and o.get("login")]
+    default = settings["github"]["owner"] or (logins[0] if logins else user["login"])
+    return {"login": user["login"], "orgs": logins, "default": default}
+
+
+def cmd_github_owners(home, args):
+    return github_owner_info(load_settings(home)[1])
+
+
+def repo_owner_name(spec, client, settings):
+    """(owner, name) of --create-repo [OWNER/]NAME: the client's owner, then the setting, then gh's."""
+    owner, _, name = spec.rpartition("/") if "/" in spec else ("", "", spec)
+    if not GITHUB_REPO.match(name) or name in (".", "..") or name.endswith(".git"):
+        raise ProjectsError(f"repository name {name!r} is not valid: letters, digits, . - _ (at most 100)")
+    if owner:
+        if not GITHUB_LOGIN.match(owner):
+            raise ProjectsError(f"repository owner {owner!r} is not valid: a GitHub user or organisation name")
+    else:
+        owner = client.get("githubOwner") or settings["github"]["owner"] or github_owner_info(settings)["default"]
+    return owner, name
+
+
+def create_github_repo(owner, name, visibility, description):
+    """`gh repo create`; refused when the repository exists. Returns the clone URL."""
+    if not have_executable(gh_bin()):
+        raise ProjectsError("gh is not installed or not on PATH; --create-repo needs it (logged in with `gh auth login`)")
+    full = f"{owner}/{name}"
+    if run([gh_bin(), "repo", "view", full], check=False).returncode == 0:
+        raise ProjectsError(f"GitHub repository {full} already exists; add it with --clone instead of --create-repo")
+    argv = [gh_bin(), "repo", "create", full, f"--{visibility}", "--add-readme"]
+    if description:
+        argv += ["--description", description]
+    run(argv)
+    return f"https://github.com/{full}.git"
+
+
+# ---- Discord API ----------------------------------------------------------------------------
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_HOME = None  # the Hermes home of this run, set in main(); where the token's fallback file is
+
+
+def discord_token(required=True):
+    """The bot token: the environment variable, else the DISCORD_BOT_TOKEN line of <home>/.env."""
+    token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+    if not token and _HOME is not None:
+        try:
+            lines = (Path(_HOME) / ".env").read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            line = line.strip()
+            if line.startswith("export "):
+                line = line[7:].lstrip()
+            if line.startswith("DISCORD_BOT_TOKEN="):
+                value = line.split("=", 1)[1].strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                token = value.strip()
+    if not token and required:
+        raise ProjectsError("no Discord bot token: DISCORD_BOT_TOKEN is not in the environment of this process "
+                            "and not in the .env file of the Hermes home")
+    return token
+
+
+def _discord_message(body):
+    try:
+        message = json.loads(body).get("message")
+    except (ValueError, AttributeError):
+        message = None
+    return str(message)[:200] if message else "no details"
+
+
+def discord_request(method, path, payload=None):
+    """One Discord REST call; the JSON answer. A 429 is retried once after the wait Discord names
+    (at most RATE_LIMIT_WAIT_MAX seconds). The token appears in the request header only."""
+    token = discord_token()
+    base = (os.environ.get("ISSUE_FLOW_DISCORD_API") or DISCORD_API).rstrip("/")
+    opener = urllib.request.build_opener(_NoRedirect)
+
+    def fail(text):
+        raise ProjectsError(scrub(text.replace(token, "***")).replace("\n", " "))
+
+    for attempt in (1, 2):
+        request = urllib.request.Request(
+            base + path, method=method, data=None if payload is None else json.dumps(payload).encode(),
+            headers={"Authorization": f"Bot {token}", "User-Agent": "DiscordBot (issue-flow-projects, 1)",
+                     "Content-Type": "application/json", "Accept": "application/json"})
+        try:
+            with opener.open(request, timeout=20) as response:
+                return json.loads(response.read().decode("utf-8") or "null")
+        except urllib.error.HTTPError as error:
+            status = error.code
+            body = error.read().decode("utf-8", "replace")
+            if status == 429:
+                try:
+                    wait = float(json.loads(body).get("retry_after"))
+                except (ValueError, TypeError, AttributeError):
+                    wait = float(error.headers.get("Retry-After") or 1)
+                if attempt == 1:
+                    time.sleep(min(max(wait, 0.0), RATE_LIMIT_WAIT_MAX))
+                    continue
+                fail("Discord is rate limiting this bot (HTTP 429); try again in a moment")
+            if status == 401:
+                fail("Discord rejected the bot token (HTTP 401); check DISCORD_BOT_TOKEN of the gateway process")
+            if status == 403:
+                if method == "GET":
+                    fail("the bot may not read this server's channels (HTTP 403): check that it is in the server "
+                         "and may View Channels")
+                fail("the bot lacks the Manage Channels permission in this server")
+            fail(f"Discord answered HTTP {status}: {_discord_message(body)}")
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            fail(f"cannot reach Discord: {getattr(error, 'reason', error)}")
+
+
+def discord_guild(settings):
+    """{"id", "name"} of the server the bot works in: the setting, else the only server it is in."""
+    wanted = settings["discord"]["guildId"]
+    if wanted:
+        guild = discord_request("GET", f"/guilds/{wanted}")
+        return {"id": str(guild["id"]), "name": str(guild.get("name", ""))}
+    guilds = discord_request("GET", "/users/@me/guilds")
+    if not isinstance(guilds, list) or not guilds:
+        raise ProjectsError("the bot is not in any Discord server; invite it first")
+    if len(guilds) > 1:
+        names = ", ".join(f"{g.get('name')} ({g.get('id')})" for g in guilds)
+        raise ProjectsError(f"the bot is in {len(guilds)} servers: {names}; choose one with "
+                            "`settings set --key discord.guildId --value <id>`")
+    return {"id": str(guilds[0]["id"]), "name": str(guilds[0].get("name", ""))}
+
+
+def discord_channel_list(guild):
+    channels = discord_request("GET", f"/guilds/{guild['id']}/channels")
+    if not isinstance(channels, list):
+        raise ProjectsError("unexpected answer from Discord for the channel list")
+    return [c for c in channels if isinstance(c, dict) and c.get("id")]
+
+
+def channel_name(text):
+    """Lower-case, every run of characters outside [a-z0-9-] becomes one '-', trimmed, at most 100."""
+    name = re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9-]+", "-", str(text).lower())).strip("-")[:100].strip("-")
+    if not name:
+        raise ProjectsError(f"channel name {text!r} has no letter or digit left after reducing it to [a-z0-9-]")
+    return name
+
+
+def snowflake_order(channel):
+    return int(channel["id"]) if str(channel["id"]).isdigit() else 0
+
+
+def cmd_discord_channels(home, args):
+    data = load_registry(home)
+    guild = discord_guild(load_settings(home)[1])
+    channels = discord_channel_list(guild)
+    cats = sorted((c for c in channels if c.get("type") == 4), key=lambda c: (c.get("position", 0), snowflake_order(c)))
+    rank = {c["id"]: n for n, c in enumerate(cats)}
+    texts = sorted((c for c in channels if c.get("type") == 0),
+                   key=lambda c: (rank.get(c.get("parent_id"), -1), c.get("position", 0), snowflake_order(c)))
+    bound = {p.get("discordChannel"): p.get("slug") for p in data["projects"] if p.get("discordChannel")}
+    return {"guild": guild,
+            "categories": [{"id": c["id"], "name": c.get("name")} for c in cats],
+            "channels": [{"id": c["id"], "name": c.get("name"), "category": c.get("parent_id"),
+                          "boundTo": bound.get(c["id"])} for c in texts]}
+
+
+def ensure_discord_channel(data, settings, name, category=None, client=None, topic=None):
+    """Create (or find) the text channel; mutates `data` when a client gets its category. Returns
+    {"guild", "channel", "created"}. Nothing is deleted."""
+    if category and client:
+        raise ProjectsError("give --category or --client, not both")
+    name = channel_name(name)
+    if topic is not None and (len(topic) > 1024 or ODD_CHARS.search(topic)):
+        raise ProjectsError("topic is not valid: at most 1024 characters, no control characters")
+    if category:
+        check_channel(category)
+    owner = find_client(data, client) if client else None
+    guild = discord_guild(settings)
+    channels = discord_channel_list(guild)
+    created = {"category": False, "channel": False}
+    categories = {c["id"]: c for c in channels if c.get("type") == 4}
+    if category and category not in categories:
+        raise ProjectsError(f"category {category} is not a category of the server {guild['name']!r}")
+    if owner:
+        category = owner.get("discordCategory")
+        if category not in categories:
+            by_name = [c for c in categories.values() if str(c.get("name", "")).lower() == owner["name"].lower()]
+            if by_name:
+                category = by_name[0]["id"]
+            else:
+                made = discord_request("POST", f"/guilds/{guild['id']}/channels",
+                                       {"name": owner["name"][:100], "type": 4})
+                category, created["category"] = str(made["id"]), True
+            owner["discordCategory"] = category
+    for existing in channels:
+        if existing.get("type") == 0 and existing.get("name") == name and (existing.get("parent_id") or None) == (category or None):
+            return {"guild": guild, "created": created,
+                    "channel": {"id": existing["id"], "name": name, "category": category or None}}
+    body = {"name": name, "type": 0}
+    if category:
+        body["parent_id"] = category
+    if topic:
+        body["topic"] = topic
+    made = discord_request("POST", f"/guilds/{guild['id']}/channels", body)
+    created["channel"] = True
+    return {"guild": guild, "created": created, "channel": {"id": str(made["id"]), "name": name, "category": category or None}}
+
+
+def cmd_discord_create_channel(home, args):
+    with registry_lock(home):
+        data = load_registry(home)
+        before = json.dumps(data["clients"], sort_keys=True)
+        out = ensure_discord_channel(data, load_settings(home)[1], args.name, args.category, args.client, args.topic)
+        if json.dumps(data["clients"], sort_keys=True) != before:
+            write_json_atomic(registry_path(home), data)
+    return {"channel": out["channel"], "created": out["created"]}
+
+
+# ---- clients --------------------------------------------------------------------------------
+
+def check_client_fields(args, client):
+    """Apply the options of `client add|set` to the entry (`none` clears a field)."""
+    if args.name is not None:
+        client["name"] = client["slug"] if args.name == "none" else _text(80, "name")(args.name)
+    for attr, key, check in (("github_owner", "githubOwner", _pattern(GITHUB_LOGIN, "github owner", "a GitHub user or organisation name")),
+                             ("discord_category", "discordCategory", check_channel),
+                             ("data_dir", "dataDir", _text(500, "data dir"))):
+        value = getattr(args, attr)
+        if value is not None:
+            client[key] = None if value == "none" else check(value)
+
+
+def client_view(data, client):
+    count = sum(1 for p in data["projects"] if p.get("client") == client["slug"])
+    return {**client, "projects": count}
+
+
+def cmd_client_list(home, args):
+    data = load_registry(home)
+    return {"clients": [client_view(data, c) for c in data["clients"]]}
+
+
+def cmd_client_add(home, args):
+    slug = check_name(args.slug, "client")
+    with registry_lock(home):
+        data = load_registry(home)
+        if any(c.get("slug") == slug for c in data["clients"]):
+            raise ProjectsError(f"client {slug!r} already exists")
+        client = new_client(slug)
+        check_client_fields(args, client)
+        data["clients"].append(client)
+        write_json_atomic(registry_path(home), data)
+    return {"client": client_view(data, client)}
+
+
+def cmd_client_set(home, args):
+    if all(getattr(args, a) is None for a in ("name", "github_owner", "discord_category", "data_dir")):
+        raise ProjectsError("nothing to change: give --name, --github-owner, --discord-category or --data-dir")
+    with registry_lock(home):
+        data = load_registry(home)
+        client = find_client(data, check_name(args.slug, "client"))
+        check_client_fields(args, client)
+        write_json_atomic(registry_path(home), data)
+    return {"client": client_view(data, client)}
+
+
+def cmd_client_remove(home, args):
+    with registry_lock(home):
+        data = load_registry(home)
+        client = find_client(data, check_name(args.slug, "client"))
+        users = [p.get("slug") for p in data["projects"] if p.get("client") == client["slug"]]
+        if users:
+            raise ProjectsError(f"client {client['slug']!r} is still used by project {users[0]!r}"
+                                + (f" and {len(users) - 1} more" if len(users) > 1 else ""))
+        data["clients"] = [c for c in data["clients"] if c is not client]
+        write_json_atomic(registry_path(home), data)
+    return {"removed": client["slug"]}
+
+
 # ---- commands -------------------------------------------------------------------------------
+
+def project_state(entry, cards=None):
+    """What the clone holds: git repository, .issue-flow.json, a file under docs/specs/, open cards."""
+    path = Path(entry["path"]) if entry.get("path") else None
+    exists = bool(path) and is_git_repo(path)
+    specs = path / "docs" / "specs" if path else None
+    spec = bool(specs) and specs.is_dir() and any(
+        f.is_file() and not f.name.startswith(".") for f in specs.rglob("*"))
+    return {"exists": exists, "configured": bool(path) and (path / ".issue-flow.json").is_file(), "spec": spec,
+            "openCards": None if cards is None else sum(n for status, n in cards.items() if status not in CLOSED_STATUSES)}
+
+
+def with_state(entries):
+    for entry in entries:
+        entry["state"] = project_state(entry, entry.get("cards"))
+    return entries
+
 
 def cmd_list(home, args):
     entries = [e for e in load_registry(home)["projects"] if not args.client or e.get("client") == args.client]
-    return {"projects": with_cards(home, entries) if args.cards else entries}
+    return {"projects": with_state(with_cards(home, entries) if args.cards else [dict(e) for e in entries])}
 
 
 def cmd_show(home, args):
     entry = dict(find(load_registry(home), args.slug))
     entry["cards"] = card_counts(home, entry["board"]) if entry.get("board") else None
     entry["exists"] = is_git_repo(Path(entry.get("path", "")))
-    return {"project": entry}
+    return {"project": with_state([entry])[0]}
 
 
 def cmd_channel_prompt(home, args):
@@ -627,22 +1374,51 @@ def cmd_channel_prompt(home, args):
     return {"slug": entry["slug"], "channel": entry.get("discordChannel"), "prompt": prompt_text(entry)}
 
 
+def route_guild(settings):
+    """(guild id or None, warning or None) for a route: the setting, else Discord's answer; with no
+    token and no setting the route has no guild_id (it still matches by channel)."""
+    if settings["discord"]["guildId"]:
+        return settings["discord"]["guildId"], None
+    if not discord_token(required=False):
+        return None, ("the route has no guild_id: set discord.guildId, or give the bot token so that the "
+                      "server can be found; the route matches by channel id alone")
+    return discord_guild(settings)["id"], None
+
+
+def default_dest(client, slug, settings):
+    return absolute(str(Path(client.get("dataDir") or settings["dataDir"]) / client["slug"] / slug))
+
+
 def cmd_add(home, args):
-    slug, client = check_name(args.slug, "slug"), check_name(args.client, "client")
-    board = check_board(args.board) if args.board else f"if-{slug}"
+    slug, client_slug = check_name(args.slug, "slug"), check_name(args.client, "client")
+    settings = load_settings(home)[1]
+    board = check_board(args.board) if args.board else f"{settings['boardPrefix']}{slug}"
+    if args.discord_channel and args.discord_create:
+        raise ProjectsError("give --discord-channel or --discord-create, not both")
     channel = check_channel(args.discord_channel) if args.discord_channel else None
     notify = check_notify(args.notify_target) if args.notify_target else (f"discord:{channel}" if channel else None)
-    if bool(args.path) == bool(args.clone):
-        raise ProjectsError("give exactly one of --path and --clone")
-    if args.dest and not args.clone:
-        raise ProjectsError("--dest goes with --clone")
-    if args.path:
-        path = check_path_text(absolute(args.path))
-    else:
-        path = check_path_text(absolute(args.dest) if args.dest
-                               else Path.home() / "src" / client / slug)
+    if sum(bool(x) for x in (args.path, args.clone, args.create_repo)) != 1:
+        raise ProjectsError("give exactly one of --path and --clone (or --create-repo)")
+    if args.dest and not (args.clone or args.create_repo):
+        raise ProjectsError("--dest goes with --clone or --create-repo")
+    if (args.visibility or args.description) and not args.create_repo:
+        raise ProjectsError("--visibility and --description go with --create-repo")
+    if args.discord_name and not args.discord_create:
+        raise ProjectsError("--discord-name goes with --discord-create")
+    visibility = _choice(VISIBILITIES, "visibility")(args.visibility or settings["github"]["visibility"])
+    description = args.description
+    if description is not None and (len(description) > 350 or ODD_CHARS.search(description) or "\n" in description):
+        raise ProjectsError("description is not valid: one line, at most 350 characters")
+    if args.discord_create:
+        discord_token()                     # before anything is created
+        channel_name(args.discord_name or slug)
     with registry_lock(home):
         data = load_registry(home)
+        client = ensure_client(data, client_slug)
+        if args.path:
+            path = check_path_text(absolute(args.path))
+        else:
+            path = check_path_text(absolute(args.dest) if args.dest else default_dest(client, slug, settings))
         for other in data["projects"]:
             if other.get("slug") == slug:
                 raise ProjectsError(f"project {slug!r} already exists")
@@ -650,44 +1426,81 @@ def cmd_add(home, args):
                 raise ProjectsError(f"project {other.get('slug')!r} already uses the path {path}")
             if channel and other.get("discordChannel") == channel:
                 raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
-        if channel and not profile_home(home).is_dir():
-            raise ProjectsError(f"profile {PM_PROFILE} not found at {profile_home(home)}; install the profiles first")
-        created = {"clone": False, "board": False, "channelPrompt": False}
-        if args.clone:
-            created["clone"] = clone_repository(args.clone, path)
+        if channel or args.discord_create:
+            need_pm_profile(home, settings)
+        created = {"clone": False, "board": False, "channelPrompt": False, "repo": False,
+                   "route": False, "freeResponse": False}
+        url = None
+        if args.create_repo:
+            owner, name = repo_owner_name(args.create_repo, client, settings)
+            if path.exists() and not path.is_dir():
+                raise ProjectsError(f"clone destination {path} exists and is not a directory")
+            if path.is_dir() and any(path.iterdir()):
+                raise ProjectsError(f"clone destination {path} exists and is not empty")
+            url = create_github_repo(owner, name, visibility, description)
+            created["repo"] = True
         try:
-            entry = finish_add(home, data, slug, client, path, board, channel, notify, created)
+            if args.clone or url:
+                created["clone"] = clone_repository(args.clone or url, path)
+            result = finish_add(home, data, settings, slug, client, path, board, channel, notify, created,
+                                args.discord_name or slug if args.discord_create else None)
         except ProjectsError as error:
+            if url:
+                raise ProjectsError(f"{error}; the GitHub repository {owner}/{name} was created and is left as it is"
+                                    f"{', with its clone at ' + str(path) if path.exists() else ''}: "
+                                    f"run the command again with --clone {url} to continue")
             if args.clone:
                 raise ProjectsError(f"{error}; the clone at {path} was left in place, "
                                     "run the same command again to continue")
             raise
-    return {"project": entry, "created": created}
+    return result
 
 
-def finish_add(home, data, slug, client, path, board, channel, notify, created):
+def finish_add(home, data, settings, slug, client, path, board, channel, notify, created, new_channel):
     forge = forge_of(path)
-    entry = {"slug": slug, "client": client, "path": str(path), "board": board, "forge": forge,
-             "discordChannel": channel, "notifyTarget": notify, "addedAt": now()}
     created["board"] = ensure_board(home, board, path)
+    guild = None
+    warnings = []
+    if new_channel:
+        made = ensure_discord_channel(data, settings, new_channel, client=client["slug"])
+        channel, guild = made["channel"]["id"], made["guild"]["id"]
+        created["channel"], created["category"] = made["created"]["channel"], made["created"]["category"]
+        for other in data["projects"]:
+            if other.get("discordChannel") == channel:
+                raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
+        notify = notify or f"discord:{channel}"
+    entry = {"slug": slug, "client": client["slug"], "path": str(path), "board": board, "forge": forge,
+             "discordChannel": channel, "notifyTarget": notify, "addedAt": now()}
     write_local_file(path, board, notify)
     ensure_excluded(path)
     if channel:
-        created["channelPrompt"] = prompt_set(home, channel, prompt_text(entry))
+        if guild is None:
+            guild, warning = route_guild(settings)
+            warnings += [warning] if warning else []
+        done = bind_channel(home, settings, entry, guild)
+        created.update(done)
     data["projects"].append(entry)
     write_json_atomic(registry_path(home), data)
-    return entry
+    out = {"project": entry, "created": created}
+    if channel and gateway_note(created):
+        out["gateway"] = gateway_note(created)
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 def cmd_set(home, args):
     if args.client is None and args.discord_channel is None and args.notify_target is None:
         raise ProjectsError("nothing to change: give --client, --discord-channel or --notify-target")
+    settings = load_settings(home)[1]
+    warnings, changes = [], []
     with registry_lock(home):
         data = load_registry(home)
         entry = find(data, args.slug)
         new = dict(entry)
         if args.client is not None:
             new["client"] = check_name(args.client, "client")
+            ensure_client(data, new["client"])
         old_channel = entry.get("discordChannel")
         channel = old_channel
         if args.discord_channel is not None:
@@ -700,20 +1513,27 @@ def cmd_set(home, args):
             new["notifyTarget"] = None if args.notify_target == "none" else check_notify(args.notify_target)
         elif channel != old_channel and entry.get("notifyTarget") in (None, f"discord:{old_channel}"):
             new["notifyTarget"] = f"discord:{channel}" if channel else None   # followed the channel
-        if channel and not profile_home(home).is_dir():
-            raise ProjectsError(f"profile {PM_PROFILE} not found at {profile_home(home)}; install the profiles first")
+        if channel:
+            need_pm_profile(home, settings)
         if not is_git_repo(Path(new["path"])):
             raise ProjectsError(f"{new['path']} is not a git repository; the local settings file cannot be updated")
         write_local_file(Path(new["path"]), new["board"], new.get("notifyTarget"))
         ensure_excluded(Path(new["path"]))
         if channel:
-            prompt_set(home, channel, prompt_text(new))
-        if old_channel and old_channel != channel:
-            prompt_remove(home, old_channel)
+            guild, warning = route_guild(settings)
+            warnings += [warning] if warning else []
+            changes.append(bind_channel(home, settings, new, guild))
+        if old_channel and old_channel != channel:   # the route is one entry for the project: kept when rebound
+            unbind_channel(home, new["slug"], old_channel, keep_route=bool(channel))
         entry.clear()
         entry.update(new)
         write_json_atomic(registry_path(home), data)
-    return {"project": new}
+    out = {"project": new}
+    if gateway_note(*changes):
+        out["gateway"] = gateway_note(*changes)
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 def cmd_remove(home, args):
@@ -721,8 +1541,8 @@ def cmd_remove(home, args):
     with registry_lock(home):
         data = load_registry(home)
         entry = find(data, args.slug)
-        if entry.get("discordChannel"):
-            prompt_remove(home, entry["discordChannel"])
+        if entry.get("discordChannel"):      # a removed route also needs a gateway restart; the output keeps its shape
+            unbind_channel(home, entry["slug"], entry["discordChannel"])
         if args.archive_board and entry.get("board"):
             meta = list_boards(home).get(entry["board"])
             if meta is not None and not meta.get("archived"):
@@ -744,10 +1564,14 @@ def build_parser():
     parser.add_argument("--hermes-home", help="default $HERMES_HOME or ~/.hermes")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
 
-    def command(name):
-        p = sub.add_parser(name)
+    def command(name, parent=None):
+        p = (parent or sub).add_parser(name)
         p.add_argument("--hermes-home", default=argparse.SUPPRESS)
         return p
+
+    def group(name):
+        g = command(name)
+        return g.add_subparsers(dest="action", required=True, parser_class=Parser)
 
     p = command("list")
     p.add_argument("--client")
@@ -759,9 +1583,14 @@ def build_parser():
     p.add_argument("--client", required=True)
     p.add_argument("--path")
     p.add_argument("--clone")
+    p.add_argument("--create-repo")
+    p.add_argument("--visibility")
+    p.add_argument("--description")
     p.add_argument("--dest")
     p.add_argument("--board")
     p.add_argument("--discord-channel")
+    p.add_argument("--discord-create", action="store_true")
+    p.add_argument("--discord-name")
     p.add_argument("--notify-target")
     p = command("set")
     p.add_argument("--slug", required=True)
@@ -773,17 +1602,53 @@ def build_parser():
     p.add_argument("--archive-board", action="store_true")
     p = command("channel-prompt")
     p.add_argument("--slug", required=True)
+
+    g = group("settings")
+    command("get", g)
+    p = command("set", g)
+    p.add_argument("--key", action="append")
+    p.add_argument("--value", action="append")
+
+    g = group("client")
+    command("list", g)
+    for name in ("add", "set"):
+        p = command(name, g)
+        p.add_argument("--slug", required=True)
+        p.add_argument("--name")
+        p.add_argument("--github-owner")
+        p.add_argument("--discord-category")
+        p.add_argument("--data-dir")
+    p = command("remove", g)
+    p.add_argument("--slug", required=True)
+
+    g = group("discord")
+    command("channels", g)
+    p = command("create-channel", g)
+    p.add_argument("--name", required=True)
+    p.add_argument("--category")
+    p.add_argument("--client")
+    p.add_argument("--topic")
+
+    g = group("github")
+    command("owners", g)
     return parser
 
 
-COMMANDS = {"list": cmd_list, "show": cmd_show, "add": cmd_add, "set": cmd_set,
-            "remove": cmd_remove, "channel-prompt": cmd_channel_prompt}
+COMMANDS = {("list", None): cmd_list, ("show", None): cmd_show, ("add", None): cmd_add, ("set", None): cmd_set,
+            ("remove", None): cmd_remove, ("channel-prompt", None): cmd_channel_prompt,
+            ("settings", "get"): cmd_settings_get, ("settings", "set"): cmd_settings_set,
+            ("client", "list"): cmd_client_list, ("client", "add"): cmd_client_add,
+            ("client", "set"): cmd_client_set, ("client", "remove"): cmd_client_remove,
+            ("discord", "channels"): cmd_discord_channels, ("discord", "create-channel"): cmd_discord_create_channel,
+            ("github", "owners"): cmd_github_owners}
 
 
 def main(argv=None):
+    global _HOME
     args = build_parser().parse_args(argv)
     try:
-        out = COMMANDS[args.command](hermes_home(args.hermes_home), args)
+        _HOME = hermes_home(args.hermes_home)
+        out = COMMANDS[(args.command, getattr(args, "action", None))](hermes_home(args.hermes_home), args)
     except ProjectsError as error:
         print(f"projects.py: {error}".replace("\n", " "), file=sys.stderr)
         sys.exit(1)
