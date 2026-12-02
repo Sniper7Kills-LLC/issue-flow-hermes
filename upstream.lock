@@ -18,9 +18,9 @@ upstream_path = "issue-flow/README.md"
 
 [[file]]
 path = "skills/issue-flow-auditor/SKILL.md"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "6e2dc453867c70efcc94995a429d718c358c1deba65230a503a1e7cabd669826"
-notes = "Ported by its agent skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/agents/code-auditor.md"
 
 [[file]]
@@ -46,16 +46,16 @@ upstream_path = "issue-flow/agents/issue-worker.md"
 
 [[file]]
 path = "skills/issue-flow-scribe/SKILL.md"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "3a372336d9e61b9602c725e51d31246a179fde49f93a30e5f6f5af5638b7f55b"
-notes = "Ported by its agent skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/agents/review-scribe.md"
 
 [[file]]
 path = "skills/issue-flow-explorer/SKILL.md"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "ff8061fccbd2f2929b6838b99b0b51620326f354f615fc0be4dec2f9f89156da"
-notes = "Ported by its agent skill step."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/agents/ux-explorer.md"
 
 [[file]]
@@ -228,79 +228,79 @@ upstream_path = "issue-flow/skills/issue-flow/references/worktrees.md"
 
 [[file]]
 path = "skills/project-inherit/SKILL.md"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "1f00f2c75f45dcb43f39be22c89be97be5722db0b54ecb5d49f7504c7e0256bd"
-notes = "Phase 4."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/project-inherit/SKILL.md"
 
 [[file]]
 path = "skills/project-planner/SKILL.md"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "826d24b0dcee8e87bef27cd2e7d6c9787416f286fd9876647b0e67d5d56c7ceb"
-notes = "Phase 4."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/project-planner/SKILL.md"
 
 [[file]]
 path = "skills/project-planner/references/scaffold.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "c27d15efb3e641e38b4fe1a3ff14e1722804cc33cd377d62f597c86b7465da38"
-notes = "Phase 4."
+notes = "Hermes tool names and paths; AGENTS.md where the scaffold is named. Rules kept."
 upstream_path = "issue-flow/skills/project-planner/references/scaffold.md"
 
 [[file]]
 path = "skills/project-planner/references/spec-format.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "423e84cafeca1d1004cc8cacdf9e6f83a61887ad2a00c4fa6b715c3d58ed6c28"
-notes = "Phase 4."
+notes = "Hermes tool names and paths; AGENTS.md where the scaffold is named. Rules kept."
 upstream_path = "issue-flow/skills/project-planner/references/spec-format.md"
 
 [[file]]
 path = "skills/project-planner/scripts/render-spec.py"
-mode = "deferred"
+mode = "verbatim"
 upstream_sha256 = "d6fe9b720c86c7d2b49a63d82475a7f7e945c59e94b8d8fa2564699fb72f1856"
-notes = "Phase 4."
+notes = ""
 upstream_path = "issue-flow/skills/project-planner/scripts/render-spec.py"
 
 [[file]]
 path = "skills/project-review/SKILL.md"
-mode = "deferred"
+mode = "rewritten"
 upstream_sha256 = "a77e614259c45f1f92e313296d15999f7fba3b614cfe0771e06500dfe151c99f"
-notes = "Phase 4."
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/project-review/SKILL.md"
 
 [[file]]
 path = "skills/repo-mirror/SKILL.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "116c57ac9f5ca1508e839d771af02b433159b4d1246f6abcbb7aa531629d6f13"
-notes = "Phase 4."
+notes = "Hermes tool names and paths; AGENTS.md where the scaffold is named. Rules kept."
 upstream_path = "issue-flow/skills/repo-mirror/SKILL.md"
 
 [[file]]
 path = "skills/repo-mirror/scripts/mirror_filter.py"
-mode = "deferred"
+mode = "verbatim"
 upstream_sha256 = "24940cdc7f711c8907b2ebdb5a6b87011fc8b20daf99896541f7e1c292e8c66b"
-notes = "Phase 4."
+notes = ""
 upstream_path = "issue-flow/skills/repo-mirror/scripts/mirror_filter.py"
 
 [[file]]
 path = "skills/repo-mirror/templates/mirror.yml"
-mode = "deferred"
+mode = "verbatim"
 upstream_sha256 = "fb6e50375d850e95f71c4d70186197f2275b6590d9aeb0835ff81a62afa90b02"
-notes = "Phase 4."
+notes = ""
 upstream_path = "issue-flow/skills/repo-mirror/templates/mirror.yml"
 
 [[file]]
 path = "skills/spec-to-issues/SKILL.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "777429a3f1c4e7f1b4abf456bbada3582a72e72db8139b8755deb3ea736864ed"
-notes = "Phase 4."
+notes = "Hermes tool names and paths; AGENTS.md where the scaffold is named. Rules kept."
 upstream_path = "issue-flow/skills/spec-to-issues/SKILL.md"
 
 [[file]]
 path = "skills/spec-update/SKILL.md"
-mode = "deferred"
+mode = "patched"
 upstream_sha256 = "2e1259e8059fe0c7de32ca9c75be97a48e62e45f263af55fed5cacaca0ac986c"
-notes = "Phase 4."
+notes = "Hermes tool names and paths; AGENTS.md where the scaffold is named. Rules kept."
 upstream_path = "issue-flow/skills/spec-update/SKILL.md"
 
 [[file]]
@@ -553,6 +553,36 @@ notes = "Port-only file."
 
 [[file]]
 path = "tests/test_usage.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-auditor/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-explorer/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-scribe/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_mirror_filter.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_render_spec.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

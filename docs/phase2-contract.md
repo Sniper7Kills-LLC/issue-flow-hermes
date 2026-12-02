@@ -264,3 +264,51 @@ A rewrite of upstream `scripts/usage.py` for Hermes data. Read only.
 - It uses Hermes's own cost estimate. `pricing.json` is not ported.
 - The exact table and column names of the board database and of `state.db` come from the
   real files on this machine (read-only) and from `docs/hermes-capabilities.md`.
+
+## 9. Phase 4 additions
+
+### 9.1 `cards.py review-card` (used by the skill `project-review`)
+
+```
+review-card --role auditor|explorer|scribe --run RUN_ID --brief-file F [--flow SLUG]
+            [--base REF] [--round K] [--tier standard|strong | --model M] [--title T]
+            [--max-runtime D] [--remote origin]
+```
+
+Steps, in order. Each is safe to run again after a failure part-way.
+
+1. Validate. `RUN_ID` matches `YYYY-MM-DD-<slug>` with slug `[a-z0-9-]+`; `SLUG` matches
+   `[a-z0-9-]+`. `--flow` is required for an explorer, `--base` for a scribe. `--round`
+   defaults to 1. Refuse a brief over 8192 characters and tier `light` (exit 1).
+2. Explorer only: exit 4 when a card assigned to `if-explorer` or `if-verifier` is `ready`
+   or `running` on this board (`list --json`). Exit code 4 means "another browser card is
+   in flight". Other boards are the PM's check, not the script's. The `verify` command
+   gets the same check and the same exit code.
+3. Workspace. Auditor and explorer: `--workspace dir:<absolute project root>`; no worktree.
+   Scribe: branch `review/<RUN_ID>`, task `scribe_<RUN_ID>`,
+   `worktree.py create --task scribe_<RUN_ID> --branch review/<RUN_ID> --base <BASE>`;
+   reuse `.worktrees/scribe_<RUN_ID>` when it already is a worktree on that branch;
+   workspace `worktree:<path>` with `--branch review/<RUN_ID>`.
+4. Create the card: assignee `if-<role>`, `--skill issue-flow-<role>`, model from the
+   tier. Idempotency keys `if-review:<RUN_ID>:auditor`,
+   `if-review:<RUN_ID>:explorer:<SLUG>`, `if-review:<RUN_ID>:scribe:<ROUND>`. A returned
+   card that is `done` or `archived` is an error: archive it first. Titles
+   `review <RUN_ID> audit`, `review <RUN_ID> explore <SLUG>`, `review <RUN_ID> scribe r<K>`.
+5. No forge write and no label change.
+
+stdout: `{"card", "role", "run", "flow", "worktree", "branch", "base", "baseSha", "model"}`
+(`null` for the fields a role does not have). The verdict is read with `verify-verdict`.
+`finish` never deletes a `review/` branch: the PM pushes it and opens a PR from it.
+
+### 9.2 Install layout
+
+- `if-pm` gets these skills side by side in its skills directory: `issue-flow-pm`,
+  `spec-to-issues`, `spec-update`, `project-planner`, `project-inherit`, `project-review`,
+  `repo-mirror`. A skill reaches the PM scripts as
+  `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/<name>`. Each installed skill gets the
+  four shared reference files in its own `references/`.
+- New card roles: `if-auditor` (`issue-flow-auditor`), `if-explorer`
+  (`issue-flow-explorer`), `if-scribe` (`issue-flow-scribe`).
+- Read-only guard: `if-checker`, `if-verifier`, `if-auditor`, `if-explorer`. Not the scribe.
+- Toolsets. `if-auditor`: as `if-checker`, and `web` off. `if-explorer`: as `if-verifier`.
+  `if-scribe`: as `if-worker`, with `delegation`, `browser`, `web` and `code_execution` off.
