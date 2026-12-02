@@ -565,3 +565,53 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
 - Cleanup: one request in flight for each action with the control disabled meanwhile; every
   error as text beside what caused it; no control without an effect; card counts show
   "loading" until their request ends; empty states say what to do next.
+
+### 11.7 Spec review in the Projects page
+
+Why: `project-planner` and `project-inherit` end with a review of `docs/specs/` (the
+rendered `spec.html` site with a comment layer that exports `review-comments.md`). That
+works on the machine that holds the clone. An operator who plans through Discord or the
+Webapp has no way to open those files, and the comment layer keeps its state in
+`localStorage`, which a sandboxed frame does not have.
+
+Design: the page shows the rendered spec read-only in the SDK's `SandboxedFrame`, and has
+its own comment panel that writes `docs/specs/review-comments.md` in the format the
+planner already reads (`skills/project-planner/references/spec-format.md`, section Review
+comments, and the parser in `scripts/render-spec.py`: the file written here must
+round-trip through that parser; a test proves it with the real parser). Nothing here runs
+a script of the repository, commits, or pushes.
+
+`projects.py` commands (the backend routes map one to one):
+
+| Command | Route | Output |
+|---|---|---|
+| `spec show --slug S` | `GET /projects/{slug}/spec` | `{"exists": bool, "status": front-matter status or null, "title", "rendered": bool (spec.html is there), "stale": bool (a markdown file is newer than spec.html), "pages": [{"path", "title", "kind": "index"\|"feature"\|"page"\|"mockup", "sections": [{"id", "title"}]}], "comments": [{...as parsed..., "status": "open"\|"resolved"}], "open": n}` |
+| `spec page --slug S --path P` | `GET /projects/{slug}/spec/page?path=P` | `{"path", "html"}`: that file of the rendered site as one self-contained document |
+| `spec comment --slug S --page P [--section ID] --text T [--author A]` | `POST /projects/{slug}/spec/comments` | adds one comment with `status: open`; prints the new comment and `open` |
+| `spec comment-remove --slug S --id ID` | `DELETE /projects/{slug}/spec/comments/{id}` | removes a comment that is still `open` and was added through this tool |
+
+Rules:
+
+- Every path is resolved inside `<clone>/docs/specs` and refused when it leaves it, is or
+  passes through a symbolic link, is not a regular file, or is larger than 8 MiB. `page`
+  serves `.html` files only.
+- `page` makes the document self-contained: a relative `<script src>`, stylesheet or image
+  that lies inside `docs/specs` is inlined (images as `data:` URLs; total at most 12 MiB,
+  else that asset is left out and named in a `warnings` list); every other URL stays as it
+  is. A link to another file of the package is rewritten so that a click posts
+  `{type: "ifp-spec-nav", path}` to `parent` and does not navigate. The comment layer of
+  the rendered site is hidden by an injected style rule and its script is left out, because
+  it cannot keep state in the frame. Nothing else of the document is changed.
+- `review-comments.md` is written atomically, existing comments are kept byte for byte, and
+  a file this tool cannot parse is never rewritten: the command fails and says so.
+- The page: each project row with `state.spec` gets a "Spec" control. The view has the
+  page list (index, features, pages, mockups), the frame, and a comment panel: the comments
+  of the shown page with their status, and a form (section choice from that page's
+  headings, text). It says when the rendered site is missing or older than the markdown and
+  that the PM re-renders on the next round. It ends with the text to give the PM, with the
+  copy control: "I left N review comments on the spec. Revise." when comments are open,
+  else "The spec is approved.".
+- `SandboxedFrame` gets the document as a `data:text/html` URL, with the props the SDK
+  reference gives; messages are filtered by `event.source` and `type` as it describes.
+- The channel prompt (10.3) gains one sentence: when a spec is ready for review, say that it
+  can be read and commented on the Projects page, under the project's "Spec" control.
