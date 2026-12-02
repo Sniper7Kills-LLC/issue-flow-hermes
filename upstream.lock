@@ -532,3 +532,9 @@ path = "tests/test_readonly_guard.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "docs/exit-test-2026-12-01.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

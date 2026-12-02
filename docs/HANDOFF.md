@@ -45,10 +45,10 @@ For the next working session. Read `design.md` first.
    Still needed: `install.sh` (installs the three skills and the `SOUL.md` files, and
    copies `references/` and `gitea-ci-watch.sh` into the worker skill) and
    `hooks/readonly-guard.py` (design 4.4).
-5. Open spike question: the PM chat wake on card events (spike question 3). The PM skill
-   works either way; the passage is marked `SPIKE-Q3`.
-6. Exit test: a three-member batch on the spike repository, with one forced rework and one
-   forced escalation.
+5. Done. Spike question 3: a CLI-created card does not wake the PM session. The watch is
+   the only channel. The `SPIKE-Q3` passage of the PM skill still needs the rewrite.
+6. Run on 2026-12-01: see `exit-test-2026-12-01.md`. Batch PR open, escalation shown. Not
+   shown: a rework round after a failed independent check. Eight findings to act on.
 
 Gaps found by the PM port, not yet decided:
 
