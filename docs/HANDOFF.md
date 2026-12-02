@@ -12,7 +12,7 @@ For the next working session. Read `design.md` first.
 - Phase 2, steps 1 and 2 and part of step 4 (see "Next"): `upstream.lock` and
   `scripts/upstream_sync.py`; `forge.py`, `cards.py`, `worktree.py` under
   `skills/issue-flow-pm/scripts/`; the worker and checker runbooks. Their interface is
-  `phase2-contract.md`. Tests: `python3 -m unittest discover -s tests` (142 tests).
+  `phase2-contract.md`. Tests: `python3 -m unittest discover -s tests` (194 tests).
   Not run against the real `gh`, `tea` or `hermes` yet; the Gitea command forms are from
   `references/forge.md` only.
 
@@ -53,6 +53,11 @@ For the next working session. Read `design.md` first.
 
 Gaps found by the PM port, not yet decided:
 
+- `install.sh` and `hooks/readonly-guard.py` are written and tested against a temporary
+  Hermes home only. The real install has not run. The guard is best effort: it cannot see
+  what a script or a test suite writes, and it lets `hermes kanban` write commands pass.
+  After install the hook needs consent in the `if-checker` profile
+  (`hooks_auto_accept`), or Hermes skips it without a message.
 - `cards.py` has no command for: the `light` to `standard` step, a fix worker on the
   integration branch (no `issue/` branch, no status change), a card comment or unblock
   after an answer. The PM skill uses raw `hermes kanban` calls for these.

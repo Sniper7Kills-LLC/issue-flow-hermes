@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Fake `hermes` for tests/test_install.py. Logs every call to $FAKE_LOG as one line:
+#   HERMES_HOME=<value> <args...>
+# Supports only what install.sh calls:
+#   profile create NAME [options]   makes $HERMES_HOME/profiles/NAME (fails when FAKE_CREATE_FAIL is set)
+#   config set KEY VALUE            appends "KEY: VALUE" to $HERMES_HOME/config.yaml
+set -euo pipefail
+printf 'HERMES_HOME=%s %s\n' "${HERMES_HOME:-}" "$*" >> "${FAKE_LOG:?FAKE_LOG not set}"
+case "${1:-} ${2:-}" in
+  "profile create")
+    [ -z "${FAKE_CREATE_FAIL:-}" ] || { echo "fake hermes: create failed" >&2; exit 1; }
+    mkdir -p "${HERMES_HOME:?}/profiles/$3/skills"
+    ;;
+  "config set")
+    printf 'hooks:\n  pre_tool_call: %s\n' "$4" >> "${HERMES_HOME:?}/config.yaml"
+    ;;
+  *)
+    echo "fake hermes: unsupported: $*" >&2
+    exit 64
+    ;;
+esac

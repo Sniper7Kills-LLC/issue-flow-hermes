@@ -1,0 +1,1283 @@
+#!/usr/bin/env python3
+"""Read-only guard for the issue-flow checker profile (design section 4.4).
+
+Registered as a Hermes *shell hook* on `pre_tool_call` (agent/shell_hooks.py):
+  stdin  : one JSON object {hook_event_name, tool_name, tool_input, session_id, cwd, profile, extra}
+  allow  : exit 0, no output
+  block  : print {"action":"block","message":"..."} on stdout and exit 2 (Hermes honours either)
+  failure: any input this script cannot parse, and any internal error, blocks (exit 2). Register the
+           hook with `fail_closed: true` so a crash (exit 1) or a timeout blocks too.
+
+Policy. The checker may read the worktree and run tests. It may write only inside a scratch
+directory outside the worktree (`mktemp -d`, `$TMPDIR`, /tmp, /var/tmp). Blocked:
+  * write_file, patch, execute_code, skill_manage, and write_file/patch targets outside scratch;
+  * shell redirections and file-writing commands (rm, mv, cp, tee, sed -i, dd of=, tar x, ...)
+    whose target is not provably inside scratch;
+  * git: only an allowlist of read-only sub-commands (status, diff, log, show, ...) passes;
+    commit, push, merge, rebase, reset, checkout, switch, restore, worktree add/remove, ... are denied;
+  * gh/tea: only read verbs (view, list, diff, status, checks, watch) pass; `gh api`/`tea api`
+    must be GET with no body fields;
+  * curl/wget with a body or a non-GET method, and the PM's own forge/card scripts.
+Best effort, not a sandbox: it cannot see what a test script or `python file.py` does, and it
+treats inline interpreter code (`python -c ...`) heuristically. See docs in the module bottom.
+"""
+
+import json
+import os
+import posixpath
+import re
+import sys
+
+BLOCK_EXIT = 2
+GUARDED_TOOLS = {"terminal", "write_file", "patch", "execute_code", "skill_manage"}
+ALWAYS_BLOCKED_TOOLS = {
+    "execute_code": "execute_code runs arbitrary code that this guard cannot inspect",
+    "skill_manage": "skill_manage writes skill files",
+}
+DOLLAR = "\ue000"   # a `$` that must not be expanded (single quotes, backslash)
+UNKNOWN = "\ue001"  # a value this guard cannot compute (command substitution)
+MAX_DEPTH = 8
+
+
+class Block(Exception):
+    pass
+
+
+class ParseError(Block):
+    pass
+
+
+# --------------------------------------------------------------------------- tokenizer
+
+class Word:
+    __slots__ = ("text", "subs", "quoted")
+
+    def __init__(self, text, subs, quoted):
+        self.text, self.subs, self.quoted = text, subs, quoted
+
+    def lit(self):
+        return self.text.replace(DOLLAR, "$")
+
+    def __repr__(self):
+        return "Word(%r)" % self.text
+
+
+class Redir:
+    __slots__ = ("op", "target", "heredoc")
+
+    def __init__(self, op, heredoc=None):
+        self.op, self.target, self.heredoc = op, None, heredoc
+
+
+class Heredoc:
+    __slots__ = ("delim", "expand", "strip_tabs", "body")
+
+    def __init__(self, delim, expand, strip_tabs):
+        self.delim, self.expand, self.strip_tabs, self.body = delim, expand, strip_tabs, ""
+
+
+def scan_paren(s, i):
+    """s[i-1] is '('. Return the index of the matching ')'. Quote aware."""
+    depth = 1
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'":
+            j = s.find("'", i + 1)
+            if j < 0:
+                raise ParseError("unterminated quote")
+            i = j + 1
+            continue
+        if c == '"':
+            i += 1
+            while i < n and s[i] != '"':
+                if s[i] == "\\":
+                    i += 1
+                elif s[i] == "$" and s[i + 1:i + 2] == "(":
+                    i = scan_paren(s, i + 2)
+                i += 1
+            if i >= n:
+                raise ParseError("unterminated quote")
+            i += 1
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise ParseError("unbalanced parenthesis")
+
+
+def subs_in_text(text):
+    """Command substitutions inside a here-document body or a ${...} expansion."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c == "$" and text[i + 1:i + 2] == "(":
+            j = scan_paren(text, i + 2)
+            out.append(text[i + 2:j])
+            i = j + 1
+        elif c == "`":
+            j = i + 1
+            while j < n and text[j] != "`":
+                j += 2 if text[j] == "\\" else 1
+            if j >= n:
+                raise ParseError("unterminated backtick")
+            out.append(text[i + 1:j].replace("\\`", "`"))
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+def read_dq(s, i):
+    """s[i] == '"'. Return (text, subs, next index)."""
+    buf, subs, n = [], [], len(s)
+    i += 1
+    while i < n:
+        c = s[i]
+        if c == '"':
+            return "".join(buf), subs, i + 1
+        if c == "\\":
+            if i + 1 >= n:
+                break
+            nx = s[i + 1]
+            if nx in '$`"\\':
+                buf.append(DOLLAR if nx == "$" else nx)
+            elif nx == "\n":
+                pass
+            else:
+                buf.append("\\" + nx)
+            i += 2
+            continue
+        if c == "$" and s[i + 1:i + 2] == "(":
+            j = scan_paren(s, i + 2)
+            subs.append(s[i + 2:j])
+            buf.append(UNKNOWN)
+            i = j + 1
+            continue
+        if c == "$" and s[i + 1:i + 2] == "{":
+            j = s.find("}", i)
+            if j < 0:
+                raise ParseError("unterminated ${")
+            raw = s[i:j + 1]
+            subs.extend(subs_in_text(raw))
+            buf.append(raw)
+            i = j + 1
+            continue
+        if c == "`":
+            j = i + 1
+            while j < n and s[j] != "`":
+                j += 2 if s[j] == "\\" else 1
+            if j >= n:
+                raise ParseError("unterminated backtick")
+            subs.append(s[i + 1:j].replace("\\`", "`"))
+            buf.append(UNKNOWN)
+            i = j + 1
+            continue
+        buf.append(c)
+        i += 1
+    raise ParseError("unterminated double quote")
+
+
+def tokenize(s):
+    toks = []
+    i, n = 0, len(s)
+    buf, subs = [], []
+    state = {"in": False, "q": False}
+    pending = []
+
+    def flush():
+        if state["in"]:
+            toks.append(Word("".join(buf), list(subs), state["q"]))
+        del buf[:]
+        del subs[:]
+        state["in"] = False
+        state["q"] = False
+
+    def read_heredoc_delim(j):
+        while j < n and s[j] in " \t":
+            j += 1
+        d, quoted = [], False
+        while j < n and s[j] not in " \t\n;&|()<>":
+            c = s[j]
+            if c in "'\"":
+                k = s.find(c, j + 1)
+                if k < 0:
+                    raise ParseError("unterminated quote in here-document delimiter")
+                d.append(s[j + 1:k])
+                j = k + 1
+                quoted = True
+            elif c == "\\":
+                d.append(s[j + 1:j + 2])
+                j += 2
+                quoted = True
+            else:
+                d.append(c)
+                j += 1
+        if not d:
+            raise ParseError("here-document without delimiter")
+        return "".join(d), quoted, j
+
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            if i + 1 >= n:
+                raise ParseError("trailing backslash")
+            nx = s[i + 1]
+            if nx == "\n":
+                i += 2
+                continue
+            buf.append(DOLLAR if nx == "$" else nx)
+            state["in"] = state["q"] = True
+            i += 2
+            continue
+        if c == "'":
+            j = s.find("'", i + 1)
+            if j < 0:
+                raise ParseError("unterminated single quote")
+            buf.append(s[i + 1:j].replace("$", DOLLAR))
+            state["in"] = state["q"] = True
+            i = j + 1
+            continue
+        if c == '"':
+            t, sb, i = read_dq(s, i)
+            buf.append(t)
+            subs.extend(sb)
+            state["in"] = state["q"] = True
+            continue
+        if c == "$" and s[i + 1:i + 2] == "'":
+            j = i + 2
+            while j < n and s[j] != "'":
+                j += 2 if s[j] == "\\" else 1
+            if j >= n:
+                raise ParseError("unterminated $'...'")
+            try:
+                dec = s[i + 2:j].encode("latin-1", "backslashreplace").decode("unicode_escape")
+            except Exception:
+                dec = s[i + 2:j]
+            buf.append(dec.replace("$", DOLLAR))
+            state["in"] = state["q"] = True
+            i = j + 1
+            continue
+        if c == "$" and s[i + 1:i + 2] == '"':
+            t, sb, i = read_dq(s, i + 1)
+            buf.append(t)
+            subs.extend(sb)
+            state["in"] = state["q"] = True
+            continue
+        if c == "$" and s[i + 1:i + 2] == "(":
+            j = scan_paren(s, i + 2)
+            subs.append(s[i + 2:j])
+            buf.append(UNKNOWN)
+            state["in"] = True
+            i = j + 1
+            continue
+        if c == "$" and s[i + 1:i + 2] == "{":
+            j = s.find("}", i)
+            if j < 0:
+                raise ParseError("unterminated ${")
+            raw = s[i:j + 1]
+            subs.extend(subs_in_text(raw))
+            buf.append(raw)
+            state["in"] = True
+            i = j + 1
+            continue
+        if c == "`":
+            j = i + 1
+            while j < n and s[j] != "`":
+                j += 2 if s[j] == "\\" else 1
+            if j >= n:
+                raise ParseError("unterminated backtick")
+            subs.append(s[i + 1:j].replace("\\`", "`"))
+            buf.append(UNKNOWN)
+            state["in"] = True
+            i = j + 1
+            continue
+        if c in " \t":
+            flush()
+            i += 1
+            continue
+        if c == "\n":
+            flush()
+            toks.append("\n")
+            i += 1
+            for hd in pending:
+                lines = []
+                while i < n:
+                    j = s.find("\n", i)
+                    line = s[i:] if j < 0 else s[i:j]
+                    i = n if j < 0 else j + 1
+                    cmp = line.lstrip("\t") if hd.strip_tabs else line
+                    if cmp == hd.delim:
+                        break
+                    lines.append(line)
+                hd.body = "\n".join(lines)
+            del pending[:]
+            continue
+        if c == "#" and not state["in"]:
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c in ";|&":
+            nx = s[i + 1:i + 2]
+            if c == "&" and nx == ">":
+                flush()
+                op = "&>>" if s[i:i + 3] == "&>>" else "&>"
+                toks.append(Redir(op))
+                i += len(op)
+                continue
+            flush()
+            if c == ";":
+                op = ";"
+                i += 2 if nx in ";&" else 1
+            elif c == "&":
+                op = "&&" if nx == "&" else "&"
+                i += 2 if nx == "&" else 1
+            else:
+                op = "|"
+                i += 2 if nx in "|&" else 1
+            toks.append(op)
+            continue
+        if c in "()":
+            flush()
+            toks.append(c)
+            i += 1
+            continue
+        if c in "<>":
+            if state["in"] and not state["q"] and "".join(buf).isdigit():
+                del buf[:]
+                state["in"] = False
+            else:
+                flush()
+            nx = s[i + 1:i + 2]
+            if nx == "(":
+                j = scan_paren(s, i + 2)
+                toks.append(Word(UNKNOWN, [s[i + 2:j]], False))
+                if c == ">":
+                    toks.append("&")  # keep the next word out of this one
+                i = j + 1
+                continue
+            if c == "<":
+                if s[i:i + 3] == "<<<":
+                    op = "<<<"
+                elif s[i:i + 2] == "<<":
+                    strip = s[i:i + 3] == "<<-"
+                    op = "<<-" if strip else "<<"
+                    delim, quoted, j = read_heredoc_delim(i + len(op))
+                    hd = Heredoc(delim, not quoted, strip)
+                    pending.append(hd)
+                    toks.append(Redir(op, hd))
+                    i = j
+                    continue
+                elif nx == "&":
+                    op = "<&"
+                elif nx == ">":
+                    op = "<>"
+                else:
+                    op = "<"
+            else:
+                op = ">" + (nx if nx in ">|&" else "")
+            toks.append(Redir(op))
+            i += len(op)
+            continue
+        buf.append(c)
+        state["in"] = True
+        i += 1
+    flush()
+    return toks
+
+
+class Segment:
+    __slots__ = ("words", "redirs")
+
+    def __init__(self):
+        self.words, self.redirs = [], []
+
+
+def segments(toks):
+    out, cur, waiting = [], Segment(), None
+    for t in toks:
+        if isinstance(t, Word):
+            if waiting is not None:
+                waiting.target = t
+                waiting = None
+            else:
+                cur.words.append(t)
+        elif isinstance(t, Redir):
+            cur.redirs.append(t)
+            waiting = None if t.heredoc is not None else t
+        else:
+            waiting = None
+            if cur.words or cur.redirs:
+                out.append(cur)
+            cur = Segment()
+    if cur.words or cur.redirs:
+        out.append(cur)
+    return out
+
+
+# --------------------------------------------------------------------------- option helper
+
+def split_opts(args, short_val=(), long_val=()):
+    """-> (flags:set of short letters and long names, vals:dict name->[Word], pos:[Word])."""
+    flags, vals, pos = set(), {}, []
+    i, n = 0, len(args)
+    while i < n:
+        w = args[i]
+        t = w.lit()
+        if t == "--":
+            pos.extend(args[i + 1:])
+            break
+        if t.startswith("--") and len(t) > 2:
+            name, eq, val = t[2:].partition("=")
+            flags.add(name)
+            if eq:
+                vals.setdefault(name, []).append(Word(val, [], True))
+            elif name in long_val and i + 1 < n:
+                vals.setdefault(name, []).append(args[i + 1])
+                i += 1
+        elif t.startswith("-") and len(t) > 1:
+            j = 1
+            while j < len(t):
+                ch = t[j]
+                flags.add(ch)
+                if ch in short_val:
+                    rest = t[j + 1:]
+                    if rest:
+                        vals.setdefault(ch, []).append(Word(rest, [], True))
+                    elif i + 1 < n:
+                        vals.setdefault(ch, []).append(args[i + 1])
+                        i += 1
+                    break
+                j += 1
+        else:
+            pos.append(w)
+        i += 1
+    return flags, vals, pos
+
+
+# --------------------------------------------------------------------------- state / paths
+
+class State:
+    def __init__(self, cwd, variables=None):
+        self.cwd = cwd
+        self.vars = dict(variables or {})
+        self.find_scratch = False
+
+    def copy(self):
+        s = State(self.cwd, self.vars)
+        s.find_scratch = self.find_scratch
+        return s
+
+
+def real(p):
+    try:
+        return os.path.realpath(p)
+    except Exception:
+        return posixpath.normpath(p)
+
+
+def inside(path, root):
+    return path != root and path.startswith(root.rstrip("/") + "/")
+
+
+ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$", re.S)
+VAR = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+SAFE_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zero"}
+
+INLINE_CODE = re.compile(
+    r"(\.write\(|write_text|write_bytes|writeFile|appendFile|createWriteStream|"
+    r"fs\.(?:rm|unlink|rename|copy|mkdir|rmdir|write)|shutil\.|"
+    r"os\.(?:remove|unlink|rename|rmdir|removedirs|system|popen|mkdir|makedirs|chmod|replace|truncate|exec\w*|spawn\w*)|"
+    r"subprocess|child_process|\bsystem\s*\(|\bunlink\b|\bexec\s*\(|"
+    r"open\s*\([^)]*['\"][^'\"]*[wax+][^'\"]*['\"]|"
+    r"\bgit\s+(?:commit|push|merge|rebase|reset|checkout|switch|restore|add|tag|branch|worktree)\b|"
+    r"\b(?:gh|tea)\s+(?:api|pr|issue|issues|pulls|release))"
+)
+
+WRITE_SCRIPTS = {"forge.py", "cards.py", "worktree.py", "state_cas.py"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "ash", "fish"}
+INTERPRETERS = {"node": "e", "nodejs": "e", "perl": "e", "ruby": "e", "php": "r", "lua": "e"}
+EDITORS = {"vi", "vim", "nvim", "nano", "emacs", "ed", "ex", "pico", "micro", "joe", "sed-edit"}
+
+ALL_WRITERS = {
+    "rm": ((), ()), "rmdir": ((), ()), "mv": ("tS", ("target-directory", "suffix")),
+    "touch": ("dtr", ("date", "reference")), "mkdir": ("m", ("mode",)),
+    "truncate": ("sr", ("size", "reference")), "shred": ("n", ("iterations",)), "unlink": ((), ()),
+    "tee": ((), ()), "mkfifo": ("m", ("mode",)), "sponge": ((), ()),
+    "fallocate": ("lon", ("length", "offset")), "chattr": ((), ()), "setfacl": ("mMxX", ()),
+    "mknod": ("m", ("mode",)),
+}
+OWNER_WRITERS = {"chmod", "chown", "chgrp"}   # first positional is the mode / owner
+DEST_WRITERS = {"cp": "tS", "ln": "tS", "install": "tmogS", "rsync": ""}
+
+
+class Guard:
+    def __init__(self, cwd, scratch_roots, worktree=None, environ=None):
+        self.environ = os.environ if environ is None else environ
+        self.cwd = cwd
+        self.roots = []
+        for r in scratch_roots:
+            rr = real(r)
+            if rr not in self.roots and rr != "/":
+                self.roots.append(rr)
+        self.worktree = worktree
+
+    # -- paths
+    def expand(self, text, st):
+        """Expand $VAR in text. Return None when a value is unknown."""
+        if UNKNOWN in text:
+            return None
+        bad = []
+
+        def rep(m):
+            name = m.group(1) or m.group(2)
+            if name in st.vars:
+                v = st.vars[name]
+            else:
+                v = self.environ.get(name)
+            if v is None or UNKNOWN in v:
+                bad.append(name)
+                return ""
+            return v.replace("$", DOLLAR)
+        out = VAR.sub(rep, text)
+        if bad or "$" in out and re.search(r"\$[\{A-Za-z_0-9@*#?!$-]", out):
+            return None
+        return out.replace(DOLLAR, "$")
+
+    def resolve(self, word, st):
+        """Absolute real path of a path word, or None when it cannot be known."""
+        t = word.text if isinstance(word, Word) else word
+        if t == "{}" and st.find_scratch and self.roots:
+            return self.roots[0] + "/__find__"
+        t = self.expand(t, st)
+        if t is None or t == "":
+            return None
+        if "{" in t and "," in t:
+            return None  # brace expansion: cannot tell where it lands
+        if t == "~" or t.startswith("~/"):
+            t = os.path.expanduser(t)
+        elif t.startswith("~"):
+            return None
+        if not t.startswith("/"):
+            if st.cwd is None:
+                return None
+            t = st.cwd.rstrip("/") + "/" + t
+        return real(t)
+
+    def in_scratch(self, p):
+        if self.worktree and (p == self.worktree or inside(p, self.worktree)):
+            return False
+        return any(inside(p, r) for r in self.roots)
+
+    def need_scratch(self, word, st, what):
+        t = word.lit() if isinstance(word, Word) else word
+        if t in SAFE_DEVICES or re.match(r"^/dev/fd/\d+$", t):
+            return
+        p = self.resolve(word, st)
+        if p is None:
+            raise Block("%s: cannot tell where %r points; use a literal path under the scratch directory" % (what, t))
+        if not self.in_scratch(p):
+            raise Block("%s: %s is outside the scratch directory (the checker is read-only; write under `mktemp -d`)" % (what, p))
+
+    # -- driver
+    def analyze_text(self, text, st, depth=0):
+        if depth > MAX_DEPTH:
+            raise Block("shell nesting too deep to inspect")
+        for seg in segments(tokenize(text)):
+            self.analyze_seg(seg, st, depth)
+
+    def analyze_seg(self, seg, st, depth):
+        # redirections
+        for r in seg.redirs:
+            if r.heredoc is not None:
+                if r.heredoc.expand:
+                    for inner in subs_in_text(r.heredoc.body):
+                        self.analyze_text(inner, st.copy(), depth + 1)
+                continue
+            tgt = r.target
+            if tgt is None:
+                raise ParseError("redirection without a target")
+            for inner in tgt.subs:
+                self.analyze_text(inner, st.copy(), depth + 1)
+            if r.op in (">", ">>", ">|", "&>", "&>>", "<>"):
+                self.need_scratch(tgt, st, "redirection %s" % r.op)
+            elif r.op == ">&":
+                if not re.match(r"^(\d+|-)$", tgt.lit()):
+                    self.need_scratch(tgt, st, "redirection >&")
+        for w in seg.words:
+            for inner in w.subs:
+                self.analyze_text(inner, st.copy(), depth + 1)
+        words = list(seg.words)
+        # leading assignments
+        assigns = []
+        while words and ASSIGN.match(words[0].text):
+            assigns.append(words.pop(0))
+        while words and words[0].text in ("if", "then", "else", "elif", "do", "while", "until",
+                                          "!", "{", "}", "fi", "done", "esac", "in", "coproc"):
+            words.pop(0)
+        if words and words[0].text in ("for", "case", "select", "function"):
+            return
+        persist = not words or words[0].text in ("export", "declare", "local", "readonly", "typeset")
+        if persist:
+            cands = assigns + [w for w in words[1:] if ASSIGN.match(w.text)]
+            for a in cands:
+                m = ASSIGN.match(a.text)
+                name, val = m.group(1), m.group(2)
+                if val == UNKNOWN and len(a.subs) == 1 and self.is_mktemp(a.subs[0]) and self.roots:
+                    st.vars[name] = self.roots[0] + "/__mktemp__"
+                else:
+                    ex = self.expand(val, st)
+                    st.vars[name] = ex if ex is not None else UNKNOWN
+        if not words:
+            if seg.redirs and any(r.heredoc for r in seg.redirs):
+                pass
+            return
+        self.run_argv(words, st, depth, seg)
+
+    def is_mktemp(self, inner):
+        try:
+            segs = segments(tokenize(inner))
+        except Block:
+            return False
+        return (len(segs) == 1 and segs[0].words and
+                posixpath.basename(segs[0].words[0].lit()) == "mktemp")
+
+    # -- command dispatch
+    def run_argv(self, words, st, depth, seg=None, xargs=False):
+        # strip wrappers
+        while words:
+            head = words[0]
+            if UNKNOWN in head.text or (head.text.startswith("$") and not head.quoted):
+                exp = self.expand(head.text, st)
+                if exp is None:
+                    raise Block("command name %r is computed at run time; cannot inspect" % head.lit())
+                words = [Word(exp, [], True)] + words[1:]
+                head = words[0]
+            name = posixpath.basename(head.lit())
+            if name == "env":
+                i = 1
+                while i < len(words):
+                    t = words[i].lit()
+                    if t in ("-u", "-C", "-S", "--chdir", "--unset", "--split-string"):
+                        i += 2
+                    elif t.startswith("-") or ASSIGN.match(t):
+                        i += 1
+                    else:
+                        break
+                words = words[i:]
+            elif name in ("sudo", "doas"):
+                i = 1
+                while i < len(words) and words[i].lit().startswith("-"):
+                    i += 2 if words[i].lit() in ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U") else 1
+                words = words[i:]
+            elif name in ("command", "builtin", "exec", "nohup", "setsid", "unbuffer", "time", "chronic"):
+                i = 1
+                while i < len(words) and words[i].lit().startswith("-"):
+                    i += 1
+                words = words[i:]
+            elif name in ("nice", "ionice", "stdbuf", "timeout", "taskset", "chrt"):
+                i = 1
+                takes = {"nice": ("-n",), "ionice": ("-c", "-n", "-p"), "stdbuf": (),
+                         "timeout": ("-s", "-k", "--signal", "--kill-after"), "taskset": (), "chrt": ()}[name]
+                while i < len(words) and words[i].lit().startswith("-"):
+                    i += 2 if words[i].lit() in takes else 1
+                if name in ("timeout", "taskset", "chrt") and i < len(words):
+                    i += 1  # DURATION / MASK / PRIORITY
+                words = words[i:]
+            elif name == "xargs":
+                xargs = True
+                i = 1
+                while i < len(words) and words[i].lit().startswith("-"):
+                    i += 2 if words[i].lit() in ("-I", "-n", "-P", "-d", "-a", "-E", "-s", "-L", "-i") else 1
+                words = words[i:]
+            else:
+                break
+        if not words:
+            return
+        cmd = posixpath.basename(words[0].lit())
+        args = words[1:]
+        argt = [a.lit() for a in args]
+        self.check_write_scripts(cmd, args)
+
+        if cmd == "eval":
+            self.analyze_text(" ".join(argt), st.copy(), depth + 1)
+            return
+        if cmd in SHELLS:
+            self.run_shell(args, st, depth, seg)
+            return
+        if cmd == "cd":
+            st.cwd = self.resolve(args[0], st) if args and argt[0] not in ("-",) else None
+            return
+        if cmd in ("pushd", "popd"):
+            st.cwd = None
+            return
+        if cmd == "git":
+            return self.run_git(args, st)
+        if cmd == "gh":
+            return self.run_gh(args)
+        if cmd == "tea":
+            return self.run_tea(args)
+        if cmd in ("mktemp",):
+            return self.run_mktemp(args, st)
+        if cmd in ALL_WRITERS:
+            sv, lv = ALL_WRITERS[cmd]
+            fl, vals, pos = split_opts(args, sv, lv)
+            if xargs:
+                raise Block("%s under xargs: its targets come from stdin and cannot be checked" % cmd)
+            for k in ("t", "target-directory"):
+                pos = pos + vals.get(k, [])
+            for p in pos:
+                self.need_scratch(p, st, cmd)
+            return
+        if cmd in OWNER_WRITERS:
+            fl, vals, pos = split_opts(args, (), ("reference",))
+            if xargs:
+                raise Block("%s under xargs cannot be checked" % cmd)
+            if "reference" not in fl:
+                pos = pos[1:]
+            for p in pos:
+                self.need_scratch(p, st, cmd)
+            return
+        if cmd in DEST_WRITERS:
+            fl, vals, pos = split_opts(args, DEST_WRITERS[cmd], ("target-directory", "suffix"))
+            if xargs:
+                raise Block("%s under xargs cannot be checked" % cmd)
+            if cmd == "install" and "d" in fl:
+                targets = pos
+            else:
+                targets = vals.get("t", []) + vals.get("target-directory", [])
+                if not targets and pos:
+                    targets = [pos[-1]]
+            if cmd == "rsync" and ("delete" in fl or "remove-source-files" in fl):
+                targets = targets + pos
+            for p in targets:
+                self.need_scratch(p, st, cmd)
+            return
+        if cmd == "dd":
+            for t in argt:
+                if t.startswith("of="):
+                    self.need_scratch(Word(t[3:], [], True), st, "dd of=")
+            return
+        if cmd == "sed":
+            return self.run_sed(args, st)
+        if cmd in INTERPRETERS or cmd.startswith("python") or cmd == "pypy" or cmd == "pypy3":
+            return self.run_interp(cmd, args, st, seg)
+        if cmd == "find":
+            return self.run_find(args, st, depth)
+        if cmd == "tar":
+            return self.run_tar(args, st)
+        if cmd == "unzip":
+            fl, vals, pos = split_opts(args, "dxPC", ())
+            if fl & set("lpZt"):
+                return
+            if "d" not in vals:
+                raise Block("unzip without -d <scratch dir> would extract into the current directory")
+            self.need_scratch(vals["d"][0], st, "unzip -d")
+            return
+        if cmd in ("gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zstd", "unzstd", "lz4"):
+            fl, vals, pos = split_opts(args, "SsbZ", ("suffix",))
+            if fl & set("ctl") or fl & {"stdout", "to-stdout", "test", "list"}:
+                return
+            for p in pos:
+                self.need_scratch(p, st, cmd + " (in place)")
+            return
+        if cmd == "patch":
+            if not ({"dry-run", "check"} & set(split_opts(args, "pdioFrVBYzD", ())[0])):
+                raise Block("patch edits files; use `git apply --check` is also blocked: the checker is read-only")
+            return
+        if cmd in EDITORS:
+            raise Block("%s is an editor; the checker is read-only" % cmd)
+        if cmd == "curl":
+            return self.run_curl(args, st)
+        if cmd == "wget":
+            return self.run_wget(args, st)
+
+    def check_write_scripts(self, cmd, args):
+        """The PM's own forge/card scripts write to the forge or to Kanban."""
+        first = None
+        if cmd.startswith("python") or cmd in SHELLS or cmd == "uv":
+            for a in args:
+                if not a.lit().startswith("-"):
+                    first = a.lit()
+                    break
+        for cand in (cmd, posixpath.basename(first or "")):
+            if cand in WRITE_SCRIPTS:
+                raise Block("%s writes to the forge or to Kanban; the checker must not run it" % cand)
+
+    # -- shells and interpreters
+    def run_shell(self, args, st, depth, seg):
+        fl, vals, pos = split_opts(args, "o", ())
+        cflag = any(isinstance(a, Word) and re.match(r"^-[A-Za-z]*c[A-Za-z]*$", a.lit()) for a in args)
+        if cflag and pos:
+            self.analyze_text(pos[0].lit(), st.copy(), depth + 1)
+            return
+        if seg is not None:
+            body = False
+            for r in seg.redirs:
+                if r.heredoc is not None and r.heredoc.body:
+                    body = True
+                    self.analyze_text(r.heredoc.body, st.copy(), depth + 1)
+            for r in seg.redirs:
+                if r.op == "<<<" and r.target is not None:
+                    body = True
+                    self.analyze_text(r.target.lit(), st.copy(), depth + 1)
+            if not pos and not body:
+                raise Block("a shell reading commands from stdin cannot be inspected")
+        if pos and posixpath.basename(pos[0].lit()) in WRITE_SCRIPTS:
+            raise Block("%s writes to the forge or to Kanban; the checker must not run it" % pos[0].lit())
+
+    def run_interp(self, cmd, args, st, seg):
+        codeflags = {"python": "c", "node": "e", "nodejs": "e", "perl": "e", "ruby": "e", "php": "r", "lua": "e"}
+        base = "python" if (cmd.startswith("python") or cmd.startswith("pypy")) else cmd
+        flag = codeflags.get(base)
+        code = []
+        i = 0
+        while i < len(args):
+            t = args[i].lit()
+            if t == "--":
+                break
+            if t.startswith("-") and not t.startswith("--"):
+                letters = t[1:]
+                if flag in letters or (cmd == "perl" and set(letters) & set("eE")) or (base == "node" and letters in ("p",)):
+                    if i + 1 < len(args):
+                        code.append(args[i + 1].lit())
+                    i += 1
+            elif t in ("--eval", "--print", "--command"):
+                if i + 1 < len(args):
+                    code.append(args[i + 1].lit())
+                i += 1
+            elif not t.startswith("-"):
+                break
+            i += 1
+        if seg is not None:
+            for r in seg.redirs:
+                if r.heredoc is not None and r.heredoc.body:
+                    code.append(r.heredoc.body)
+        for c in code:
+            m = INLINE_CODE.search(c)
+            if m:
+                raise Block("inline %s code that writes files or runs commands (%r); put a read-only check in the test command instead" % (cmd, m.group(0)))
+        if cmd == "perl":
+            fl, vals, pos = split_opts(args, "eEIiMmlxCV", ())
+            if "i" in fl:
+                files = pos if ({"e", "E"} & fl) else pos[1:]
+                for p in files:
+                    self.need_scratch(p, st, "perl -i")
+
+    def run_sed(self, args, st):
+        fl, vals, pos = split_opts(args, "efl", ("expression", "file", "line-length"))
+        scripts = [w.lit() for k in ("e", "expression") for w in vals.get(k, [])]
+        has_script_opt = bool({"e", "f", "expression", "file"} & set(fl))
+        if not has_script_opt and pos:
+            scripts.append(pos[0].lit())
+        for sc in scripts:
+            if re.search(r"(?:^|[;\n{}/ ])\s*[wW]\s+[^\s;]", sc) or re.search(r"(^|[;\n{}])\s*e\b", sc):
+                raise Block("sed script writes a file or runs a command (w/e)")
+        if "i" in fl or any(f.startswith("in-place") for f in fl):
+            files = pos if has_script_opt else pos[1:]
+            for p in files:
+                self.need_scratch(p, st, "sed -i")
+
+    def run_find(self, args, st, depth):
+        texts = [a.lit() for a in args]
+        starts = []
+        for a in args:
+            t = a.lit()
+            if t.startswith("-") or t in ("(", "!", ")"):
+                break
+            starts.append(a)
+        bad = ("-delete", "-fprint", "-fprint0", "-fprintf", "-fls")
+        for t in texts:
+            if t in bad:
+                raise Block("find %s modifies files" % t)
+        scratch_starts = bool(starts)
+        for s in starts:
+            p = self.resolve(s, st)
+            if p is None or not self.in_scratch(p):
+                scratch_starts = False
+        i = 0
+        while i < len(args):
+            if texts[i] in ("-exec", "-execdir", "-ok", "-okdir"):
+                j = i + 1
+                sub = []
+                while j < len(args) and not (texts[j] in (";", "+") and (args[j].quoted)):
+                    sub.append(args[j])
+                    j += 1
+                if j >= len(args):
+                    raise ParseError("find -exec without terminator")
+                s2 = st.copy()
+                s2.find_scratch = scratch_starts
+                if sub:
+                    self.run_argv(sub, s2, depth + 1, None, xargs=False)
+                i = j
+            i += 1
+
+    def run_tar(self, args, st):
+        fl, vals, pos = split_opts(args, "fCIT", ("file", "directory", "to-command", "use-compress-program"))
+        if args and not args[0].lit().startswith("-"):
+            letters = set(args[0].lit())
+            fl |= letters
+            pos = pos[1:] if pos and pos[0] is args[0] else pos
+            # old style: `tar xf FILE`: the first value belongs to f
+            if "f" in letters and pos:
+                vals.setdefault("f", []).append(pos[0])
+                pos = pos[1:]
+        if "to-command" in fl or "use-compress-program" in fl or "I" in fl:
+            raise Block("tar option runs an external command")
+        extract = bool({"x", "extract", "get"} & fl)
+        create = bool({"c", "create", "r", "append", "u", "update"} & fl)
+        if extract:
+            d = vals.get("C", []) + vals.get("directory", [])
+            if not d:
+                raise Block("tar extract without -C <scratch dir> would write into the current directory")
+            self.need_scratch(d[-1], st, "tar -C")
+        elif create:
+            f = vals.get("f", []) + vals.get("file", [])
+            if not f:
+                raise Block("tar create without -f")
+            if f[-1].lit() != "-":
+                self.need_scratch(f[-1], st, "tar -f")
+
+    def run_mktemp(self, args, st):
+        fl, vals, pos = split_opts(args, "p", ("tmpdir", "suffix"))
+        dirs = vals.get("p", []) + vals.get("tmpdir", [])
+        for d in dirs:
+            self.need_scratch(d, st, "mktemp -p")
+        tmpflag = bool({"t", "tmpdir"} & fl)
+        for tpl in pos:
+            if not dirs and not tmpflag:
+                self.need_scratch(tpl, st, "mktemp template")
+
+    def run_curl(self, args, st):
+        fl, vals, pos = split_opts(args, "XdFTouDcHAebwmKxyYrtzECQPUhV".replace("V", ""),
+                                   ("request", "data", "data-ascii", "data-binary", "data-raw", "data-urlencode",
+                                    "form", "form-string", "upload-file", "output", "dump-header", "cookie-jar",
+                                    "json", "output-dir", "trace", "trace-ascii", "stderr", "config", "url-query"))
+        for m in vals.get("X", []) + vals.get("request", []):
+            if m.lit().upper() not in ("GET", "HEAD"):
+                raise Block("curl -X %s is a write to a remote service" % m.lit())
+        if {"d", "F", "T", "json", "upload-file", "form", "form-string", "K", "config"} & set(fl) or \
+                any(f.startswith("data") for f in fl):
+            raise Block("curl with a request body, upload or config file")
+        if {"O", "J", "remote-name", "remote-name-all", "remote-header-name"} & set(fl):
+            raise Block("curl -O/-J writes into the current directory; use -o <scratch path>")
+        for k in ("o", "output", "D", "dump-header", "c", "cookie-jar", "trace", "trace-ascii", "stderr", "output-dir"):
+            for w in vals.get(k, []):
+                if w.lit() != "-":
+                    self.need_scratch(w, st, "curl -" + k)
+
+    def run_wget(self, args, st):
+        fl, vals, pos = split_opts(args, "OPoaeTtwUiBIXQ", ("output-document", "directory-prefix", "output-file",
+                                                           "append-output", "post-data", "post-file", "method",
+                                                           "body-data", "body-file"))
+        if {"post-data", "post-file", "method", "body-data", "body-file"} & set(fl):
+            raise Block("wget with a request body or explicit method")
+        paths = vals.get("O", []) + vals.get("output-document", [])
+        dirs = vals.get("P", []) + vals.get("directory-prefix", [])
+        logs = vals.get("o", []) + vals.get("a", []) + vals.get("output-file", []) + vals.get("append-output", [])
+        if "spider" not in fl and not paths and not dirs:
+            raise Block("wget writes into the current directory; use -O <scratch path> or -O -")
+        for w in paths:
+            if w.lit() != "-":
+                self.need_scratch(w, st, "wget -O")
+        for w in dirs + logs:
+            self.need_scratch(w, st, "wget")
+
+    # -- git
+    GIT_READ = {
+        "status", "diff", "log", "show", "rev-parse", "rev-list", "ls-files", "ls-tree", "cat-file", "blame",
+        "annotate", "grep", "describe", "name-rev", "merge-base", "show-ref", "for-each-ref", "shortlog",
+        "whatchanged", "diff-tree", "diff-index", "diff-files", "ls-remote", "check-ignore", "check-attr",
+        "count-objects", "var", "version", "help", "show-branch", "range-diff", "cherry", "verify-commit",
+        "verify-tag", "fsck", "patch-id", "get-tar-commit-id", "stripspace", "column", "grep", "fetch",
+        "archive", "format-patch", "merge-tree", "ls-remote", "unpack-file", "rerere-status",
+    }
+
+    def run_git(self, args, st):
+        i, n = 0, len(args)
+        while i < n:
+            t = args[i].lit()
+            if t in ("-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"):
+                i += 2
+            elif t == "-c" or t.startswith("-c") and len(t) > 2 and "=" in t and not t.startswith("--"):
+                kv = args[i + 1].lit() if t == "-c" and i + 1 < n else t[2:]
+                key = kv.split("=", 1)[0].lower()
+                if re.match(r"^(alias\.|core\.|include|credential\.|filter\.|diff\.external|pager\.|"
+                            r"gpg\.|http\.|url\.|protocol\.|uploadpack\.|receive\.|safe\.)", key):
+                    raise Block("git -c %s can run commands or redirect git" % key)
+                i += 2 if t == "-c" else 1
+            elif t.startswith("-") and t != "-":
+                i += 1
+            else:
+                break
+        if i >= n:
+            return
+        sub = args[i].lit()
+        rest = args[i + 1:]
+        rt = [a.lit() for a in rest]
+        if sub not in self.GIT_READ and sub not in ("branch", "tag", "remote", "config", "stash", "worktree",
+                                                     "reflog", "notes", "submodule"):
+            raise Block("git %s is not on the read-only list (git state changes are blocked)" % sub)
+        if any(t == "--output" or t.startswith("--output=") or t == "-o" and sub in ("diff", "log", "show") for t in rt):
+            raise Block("git %s --output writes a file" % sub)
+        if sub == "grep" and any(t.startswith("-O") or t == "--open-files-in-pager" or t.startswith("--open-files-in-pager=") for t in rt):
+            raise Block("git grep -O runs a program")
+        if sub == "fetch" and any(":" in t for t in rt):
+            raise Block("git fetch with a refspec can overwrite a local ref")
+        if sub == "format-patch" and "--stdout" not in rt:
+            raise Block("git format-patch writes files; pass --stdout")
+        if sub == "archive" and any(t in ("-o",) or t.startswith("--output") for t in rt):
+            raise Block("git archive -o writes a file; pipe it to tar -C <scratch> instead")
+        if sub == "branch":
+            flags = {t for t in rt if t.startswith("-")}
+            writers = {"-d", "-D", "-m", "-M", "-c", "-C", "-f", "--delete", "--move", "--copy", "--force", "-u",
+                       "--set-upstream-to", "--unset-upstream", "--edit-description", "-t", "--track", "--no-track",
+                       "--create-reflog", "--recurse-submodules"}
+            for f in flags:
+                if f in writers or f.startswith("--set-upstream-to=") or re.match(r"^-[a-zA-Z]*[dDmMcCfut]", f) and not f.startswith("--") and not re.match(r"^-[avrilq]+$", f):
+                    raise Block("git branch %s changes branches" % f)
+            listy = {"--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"}
+            if [t for t in rt if not t.startswith("-")] and not (flags & listy):
+                raise Block("git branch <name> creates a branch")
+        elif sub == "tag":
+            writers = {"-a", "-s", "-u", "-d", "-f", "-m", "-F", "-e", "--delete", "--force", "--sign",
+                       "--annotate", "--create-reflog", "--local-user", "--message", "--file", "--edit"}
+            flags = {t for t in rt if t.startswith("-")}
+            if flags & writers:
+                raise Block("git tag changes tags")
+            listy = {"-l", "--list", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "-v", "--verify"}
+            if [t for t in rt if not t.startswith("-")] and not (flags & listy):
+                raise Block("git tag <name> creates a tag")
+        elif sub == "remote":
+            words = [t for t in rt if not t.startswith("-")]
+            if words and words[0] not in ("show", "get-url"):
+                raise Block("git remote %s changes remotes" % words[0])
+        elif sub == "config":
+            readers = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "get", "list"}
+            writers = {"--add", "--unset", "--unset-all", "--replace-all", "--edit", "-e", "--rename-section",
+                       "--remove-section", "set", "unset", "edit", "rename-section", "remove-section"}
+            if set(rt) & writers or not set(rt) & readers:
+                raise Block("git config is allowed only to read")
+        elif sub == "stash":
+            if not rt or rt[0] not in ("list", "show"):
+                raise Block("git stash changes the stash or the worktree")
+        elif sub == "worktree":
+            if not rt or rt[0] != "list":
+                raise Block("git worktree %s changes worktrees" % (rt[0] if rt else ""))
+        elif sub == "reflog":
+            if rt and rt[0] not in ("show", "exists") and not rt[0].startswith("-"):
+                raise Block("git reflog %s rewrites the reflog" % rt[0])
+        elif sub == "notes":
+            if not rt or rt[0] not in ("list", "show"):
+                raise Block("git notes changes notes")
+        elif sub == "submodule":
+            if not rt or rt[0] not in ("status", "summary"):
+                raise Block("git submodule changes submodules")
+
+    # -- forge CLIs
+    GH_VERBS = {"view", "list", "ls", "diff", "status", "checks", "watch", "get", "search"}
+
+    def _api_check(self, tool, args):
+        t = [a.lit() for a in args]
+        method = None
+        has_body = False
+        for k, x in enumerate(t):
+            lx = x.lower()
+            if x in ("-X", "--method") and k + 1 < len(t):
+                method = t[k + 1].upper()
+            elif x.startswith("--method="):
+                method = x.split("=", 1)[1].upper()
+            elif x.startswith("-X") and len(x) > 2:
+                method = x[2:].lstrip("=").upper()
+            elif x in ("-f", "-F", "--field", "--raw-field", "--input", "-d", "--data") or \
+                    re.match(r"^(-[fFd].+|--(field|raw-field|input|data)=.*)$", x):
+                has_body = True
+            if "mutation" in lx:
+                raise Block("%s api: GraphQL mutation" % tool)
+            if "method-override" in lx:
+                raise Block("%s api: method override header" % tool)
+        if method is not None and method != "GET":
+            raise Block("%s api with method %s is a forge write" % (tool, method))
+        if method is None and has_body:
+            raise Block("%s api with body fields implies POST; a forge write" % tool)
+
+    def run_gh(self, args):
+        t = [a.lit() for a in args]
+        pos, i = [], 0
+        while i < len(t):
+            if t[i] in ("-R", "--repo", "--hostname"):
+                i += 2
+                continue
+            if t[i].startswith("-"):
+                i += 1
+                continue
+            pos.append(t[i])
+            i += 1
+        if "api" in pos[:1]:
+            return self._api_check("gh", args[1:] if t and t[0] == "api" else [a for a in args if a.lit() != "api"])
+        if not pos:
+            return
+        group = pos[0]
+        if group in ("search", "status", "browse", "help", "version", "completion"):
+            return
+        verb = pos[1] if len(pos) > 1 else None
+        if verb is None:
+            if any(x in ("--help", "-h") for x in t):
+                return
+            raise Block("gh %s without a read verb" % group)
+        if group in ("auth",) and verb == "status":
+            return
+        if verb in self.GH_VERBS:
+            return
+        raise Block("gh %s %s is not a read verb (forge writes are blocked)" % (group, verb))
+
+    TEA_VERBS = {"list", "ls", "view", "details", "show"}
+
+    def run_tea(self, args):
+        t = [a.lit() for a in args]
+        pos, i = [], 0
+        while i < len(t):
+            if t[i] in ("-l", "--login", "-r", "--repo", "-o", "--output", "-f", "--fields") and t[i] != "-f":
+                i += 2
+                continue
+            if t[i].startswith("-"):
+                i += 1
+                continue
+            pos.append(t[i])
+            i += 1
+        if not pos:
+            return
+        group = pos[0]
+        if group == "api":
+            return self._api_check("tea", args)
+        if group in ("open", "o", "whoami", "help", "version") and len(pos) == 1:
+            return
+        read_groups = ("issues", "issue", "i", "pulls", "pull", "pr", "releases", "release", "r",
+                       "labels", "label", "milestones", "milestone", "ms", "repos", "repo", "branches",
+                       "branch", "b", "times", "t", "organizations", "organization", "org", "logins",
+                       "login", "notifications", "notification", "n")
+        if group not in read_groups:
+            raise Block("tea %s is not a read command" % group)
+        if len(pos) == 1:
+            return
+        verb = pos[1]
+        if verb in self.TEA_VERBS or re.match(r"^#?\d+$", verb):
+            return
+        raise Block("tea %s %s is not a read verb (forge writes are blocked)" % (group, verb))
+
+
+# --------------------------------------------------------------------------- entry points
+
+def find_worktree(cwd):
+    p = cwd
+    while True:
+        if os.path.exists(os.path.join(p, ".git")):
+            return real(p)
+        parent = os.path.dirname(p)
+        if parent == p:
+            return None
+        p = parent
+
+
+def scratch_roots(environ):
+    roots = []
+    for v in (environ.get("TMPDIR"), "/tmp", "/var/tmp"):
+        if v:
+            roots.append(v)
+    roots.extend(r for r in environ.get("ISSUE_FLOW_GUARD_SCRATCH", "").split(":") if r)
+    return roots
+
+
+def patch_paths(args):
+    paths = []
+    if isinstance(args.get("path"), str) and args["path"]:
+        paths.append(args["path"])
+    body = args.get("patch")
+    if isinstance(body, str):
+        for m in re.finditer(r"^\*\*\* (?:Update|Add|Delete) File:\s*(.+?)\s*$|^\*\*\* Move to:\s*(.+?)\s*$",
+                             body, re.M):
+            paths.append(m.group(1) or m.group(2))
+        for m in re.finditer(r"^(?:---|\+\+\+) (?:[ab]/)?(\S+)", body, re.M):
+            if m.group(1) != "/dev/null":
+                paths.append(m.group(1))
+    return paths
+
+
+def evaluate(payload, environ=None, roots=None):
+    """Return a block reason (str) or None to allow. Raises nothing but returns a reason on error."""
+    environ = os.environ if environ is None else environ
+    try:
+        if not isinstance(payload, dict):
+            return "hook input is not a JSON object"
+        tool = payload.get("tool_name")
+        if not isinstance(tool, str) or not tool:
+            return "hook input has no tool_name"
+        if tool not in GUARDED_TOOLS:
+            return None
+        if tool in ALWAYS_BLOCKED_TOOLS:
+            return "%s is blocked on a read-only role: %s" % (tool, ALWAYS_BLOCKED_TOOLS[tool])
+        args = payload.get("tool_input")
+        if not isinstance(args, dict):
+            return "tool_input missing or not an object for %s" % tool
+        cwd = payload.get("cwd")
+        if not isinstance(cwd, str) or not cwd:
+            cwd = os.getcwd()
+        cwd = real(cwd)
+        wd = args.get("workdir")
+        start = real(wd) if tool == "terminal" and isinstance(wd, str) and wd.startswith("/") else cwd
+        rts = scratch_roots(environ) if roots is None else list(roots)
+        worktree = find_worktree(cwd)
+        if worktree is None:
+            worktree = cwd
+            if any(real(r) == cwd or inside(real(r), cwd) or inside(cwd, real(r)) for r in rts):
+                worktree = None
+        g = Guard(start, rts, worktree, environ)
+        if tool in ("write_file", "patch"):
+            paths = patch_paths(args)
+            if not paths:
+                return "%s without a path that can be checked" % tool
+            st = State(start)
+            for p in paths:
+                g.need_scratch(Word(p, [], True), st, tool)
+            return None
+        cmd = args.get("command")
+        if not isinstance(cmd, str):
+            return "terminal call without a command string"
+        g.analyze_text(cmd, State(start))
+        return None
+    except Block as exc:
+        return str(exc)
+    except RecursionError:
+        return "command too deeply nested to inspect"
+    except Exception as exc:  # fail closed
+        return "guard error (%s: %s)" % (type(exc).__name__, exc)
+
+
+def main():
+    try:
+        raw = sys.stdin.read()
+        payload = json.loads(raw)
+    except Exception as exc:
+        reason = "unreadable hook input (%s)" % type(exc).__name__
+    else:
+        reason = evaluate(payload)
+    if reason is None:
+        return 0
+    message = ("issue-flow read-only guard: %s. The checker never writes to the worktree, git or the forge; "
+               "write scratch files only under the directory from `mktemp -d`." % reason)
+    sys.stdout.write(json.dumps({"action": "block", "message": message}) + "\n")
+    sys.stderr.write(message + "\n")
+    return BLOCK_EXIT
+
+
+if __name__ == "__main__":
+    sys.exit(main())
