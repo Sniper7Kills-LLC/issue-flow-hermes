@@ -72,8 +72,11 @@ Quote those verbatim — they are evidence.
 
 Upstream of this skill: `project-planner` writes a reviewed project spec, and
 `spec-to-issues` turns an approved spec into epics + sub-issues shaped for this loop.
-Neither is required — issue-flow works on any triage-able tracker. `project-planner` and
-`spec-to-issues` are not ported to Hermes yet.
+Neither is required — issue-flow works on any triage-able tracker.
+In this port, every companion skill this file names (`project-planner`, `spec-to-issues`,
+`spec-update`, `project-review`) is installed beside this skill at
+`${HERMES_SKILL_DIR}/../<name>/`. To run one, load it by name with `skill_view` in this
+session, or let the user invoke it.
 
 ## Two roles
 
@@ -444,7 +447,8 @@ read what they did since `LAST_SWEEP`. Full playbook —
 1. **Find what moved.** `forge.issue.list.since <LAST_SWEEP>` and
    `forge.pr.list.since <LAST_SWEEP>`; fetch comments **only**
    for those numbers (delegate long threads to a subagent). Refresh `LAST_SWEEP` and keep
-   it in your status-issue block.
+   it in your status-issue block. Skip comments and label changes that your own login made
+   in this session. A worker's `finding:` comment can carry your login: read it all the same.
 2. **Apply what humans said.** Answers to parked questions → record, apply, clear
    `status:needs-feedback`. New instructions or scope changes on an issue → authoritative,
    update and re-triage; if one contradicts the spec, say so and ask which wins. PR
@@ -612,7 +616,7 @@ back in `notesForPM`.
      **Name the worker's model tier in the plan, with a one-line reason** (for example
      `tier: light — rename only, no logic change`; see "Model tiers" above). Pass the same
      tier to `cards.py launch --tier` at step 5.
-   - **Claim with compare-and-set:** immediately before claiming, re-read the issue's labels/assignees; if another worker already took it, abandon and pick the next. Else `forge.issue.assign`, then `forge.issue.status.set <n> status:in-progress`. **On a multi-member batch, assign every member here but hold the status swap** until each one actually launches (step 5) — step 4 forbids `status:in-progress` before the cross-check comment exists, and the assignee is what holds the claim in the meantime (assignee = lock; on Gitea resolve your login with `forge.user.login` first — `tea` has no `@me`).
+   - **Claim with compare-and-set:** immediately before claiming, re-read the issue's labels/assignees; if another worker already took it, abandon and pick the next. Else `forge.issue.assign`, then `forge.issue.status.set <n> status:in-progress`. **On a multi-member batch, assign every member here but hold the status swap** until each one actually launches (step 5) — step 4 forbids `status:in-progress` before the cross-check comment exists, and the assignee is what holds the claim in the meantime (assignee = lock; on Gitea resolve your login with `forge.user.login` first — `tea` has no `@me`). Every claim leaves a comment naming the session, so a human can see who has what ([collaboration.md](references/collaboration.md) §5).
    - If planning surfaces a user-only decision, don't guess: comment the question, `forge.issue.status.set <n> status:needs-feedback` (removes whichever single `status:` label the issue is carrying — `status:in-progress` if the claim already swapped it, none if it has not), drop the claim, pick different work.
 4. **Cross-check the batch's plans — a gate, before the batch's first launch.**
 
@@ -1101,8 +1105,10 @@ Between milestones, stay quiet. Never let reporting block scheduling.
 ### Project review
 
 If the session's `review.when` trigger fires (after each batch, after every N batches, or
-end of session), say in the digest that a project review is due. The `project-review` skill
-is not ported to Hermes yet, so do not try to run it. Issues that a later review files
+end of session), offer to run `project-review` — it is a long, browser-driving pass, so
+ask (`clarify`) before launching unless the user already chose it for this session.
+To launch it, load the `project-review` skill with `skill_view` and follow it in this session.
+Keep the board watch running while it runs. Issues it files
 land back in Stage A triage.
 
 ### Convergence check (at every merge gate)

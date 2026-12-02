@@ -71,6 +71,8 @@ forge.pr.view <n>
 ```
 
 Fetch comments **only** for items the search returned — never sweep the whole tracker.
+Skip comments and label changes that your own login made in this session. A worker's
+`finding:` comment can carry your login: read it all the same.
 Delegate the read to a subagent when a thread is long; the PM wants the decision, not
 the transcript.
 

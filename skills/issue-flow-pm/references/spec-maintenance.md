@@ -13,8 +13,7 @@ lasting rationale happen with or without a spec.
 These mechanisms are the PM's, for changes that happen **during a run**. When the user
 wants the spec itself moved between runs — new scope, a retired feature, or an old
 package migrated to the current format — that is the `spec-update` skill, not a PM
-mechanism; suggest it rather than absorbing planner-scale edits into the loop. The
-`project-planner`, `spec-to-issues` and `spec-update` skills are not ported to Hermes yet.
+mechanism; suggest it rather than absorbing planner-scale edits into the loop.
 
 ## Three mechanisms, different weights
 

@@ -122,8 +122,7 @@ Hermes file, and notes the drift for the config's owner in the digest.
 
 Version drift can also mean the **spec package** predates the current format (missing
 diagrams, hand-written `spec.html`, no quality rules). That is not config business:
-mention it once and point the user at the `spec-update` skill (refresh mode) between runs;
-that skill is not ported to Hermes yet.
+mention it once and point the user at the `spec-update` skill (refresh mode) between runs.
 
 ## forge — which tracker this project uses
 
@@ -318,9 +317,10 @@ servers the PM offered, which the user installed, and whether they declined.
 
 ## review.when
 
-When the trigger fires, the PM says in the digest that a project review is due. The
-`project-review` skill is not ported to Hermes yet, so the PM does not launch it. A review
-that files issues feeds straight back into Stage A triage.
+When the trigger fires, the PM **asks** (`clarify`) before launching `project-review` (it is a long,
+browser-driving run) unless the user chose it explicitly for this session. The PM launches
+it by loading the `project-review` skill with `skill_view` in the same session. A review that
+files issues feeds straight back into Stage A triage.
 
 ## practices — how they reach the workers
 
