@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fake `hermes kanban --board B list --archived --json` and `show <id> --json`.
 Serves $FAKE_HERMES_USAGE, a JSON file {"cards": {id: {"task": {...}, "events": [...],
-"runs": [...]}}}. Every call is logged to $FAKE_HERMES_LOG as {"argv": [...]}.
+"runs": [...]}}}. Env FAKE_HERMES_FAIL_SHOW=id,id makes `show` fail for those cards.
+Every call is logged to $FAKE_HERMES_LOG as {"argv": [...]}.
 """
 import json, os, sys
 
@@ -14,8 +15,11 @@ assert argv[0] == "kanban" and argv[1] == "--board", argv
 cmd, rest = argv[3], argv[4:]
 if cmd == "list":
     assert "--archived" in rest and "--json" in rest, rest
-    print(json.dumps([{"id": cid, "title": c["task"]["title"]} for cid, c in cards.items()]))
+    print(json.dumps([{"id": cid, "title": c["task"]["title"],
+                      "completed_at": c["task"].get("completed_at")} for cid, c in cards.items()]))
 elif cmd == "show":
+    if rest[0] in os.environ.get("FAKE_HERMES_FAIL_SHOW", "").split(","):
+        sys.exit("boom: cannot show " + rest[0])
     card = cards[rest[0]]
     print(json.dumps({"task": card["task"], "latest_summary": None, "comments": [],
                       "events": card["events"], "runs": card["runs"]}))

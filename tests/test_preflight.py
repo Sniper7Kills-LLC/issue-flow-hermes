@@ -192,6 +192,29 @@ class PreflightTest(unittest.TestCase):
         git(self.project, "remote", "set-url", "origin", str(self.base / "gone.git"))
         self.assertIn("fetch FAILED — refs may be stale", self.digest())
 
+    def test_default_branch_falls_back_to_ls_remote(self):
+        # make_project uses `git remote add`, so there is no refs/remotes/origin/HEAD.
+        result = subprocess.run(["git", "-C", str(self.project), "symbolic-ref",
+                                 "refs/remotes/origin/HEAD"], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("- default branch: main; dev branch: present", self.digest())
+
+    def test_default_branch_prefers_origin_head_over_the_fallback(self):
+        git(self.project, "remote", "set-head", "origin", "dev")  # differs from the remote's HEAD
+        self.assertIn("- default branch: dev;", self.digest())
+
+    def test_default_branch_from_ls_remote_with_a_slashed_name(self):
+        subprocess.run(["git", "-C", str(self.base / "remote.git"), "symbolic-ref", "HEAD",
+                        "refs/heads/epic/42-auth"], check=True)
+        self.assertIn("- default branch: epic/42-auth;", self.digest())
+
+    def test_failing_fallback_prints_unknown_and_exits_0(self):
+        # An unreachable remote: fetch and ls-remote both fail, the digest still prints.
+        git(self.project, "remote", "set-url", "origin", str(self.base / "gone.git"))
+        out = self.digest()
+        self.assertIn("fetch FAILED", out)
+        self.assertIn("- default branch: unknown; dev branch:", out)
+
     def test_malformed_config_keeps_git_digest(self):
         (self.project / ".issue-flow.json").write_text("{broken json")
         self.assertIn("issue-flow preflight", self.digest())

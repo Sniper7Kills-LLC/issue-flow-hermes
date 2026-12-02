@@ -56,6 +56,7 @@ class ForgeTest(unittest.TestCase):
     def writes(self):
         return [c["argv"] for c in self.calls()
                 if c["argv"][:2] in (["issue", "edit"], ["issue", "comment"], ["issues", "edit"])
+                or c["argv"][:2] in (["issue", "close"], ["issues", "close"])
                 or "-X" in c["argv"]]
 
     def cli(self, *args, project=None):
@@ -171,6 +172,79 @@ class CommentTest(ForgeTest):
              "-F", "sub_issue_id=5009"]])
 
 
+class CloseTest(ForgeTest):
+    def test_happy_path_exact_argv(self):
+        self.set_state(labels=["bug", "status:done", "status:batched"])
+        result = self.cli("close", "7", "--body", "all merged")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "issue": 7, "closed": True, "alreadyClosed": False, "commented": True,
+            "removed": ["status:done", "status:batched"]})
+        writes = self.writes()
+        self.assertEqual(writes[0][:3], ["issue", "comment", "7"])
+        self.assertEqual(writes[1], ["issue", "edit", "7", "--remove-label",
+                                     "status:done,status:batched"])
+        self.assertEqual(writes[2], ["issue", "close", "7", "--reason", "completed"])
+        self.assertEqual(len(writes), 3)
+        self.assertEqual(self.state()["labels"], ["bug"])
+        self.assertEqual(self.state()["state"], "closed")
+        self.assertEqual(self.state()["comments"][0]["body"], "all merged")
+
+    def test_without_body_posts_nothing(self):
+        result = self.cli("close", "7")
+        self.assertEqual(json.loads(result.stdout), {
+            "issue": 7, "closed": True, "alreadyClosed": False, "commented": False, "removed": []})
+        self.assertEqual(self.writes(), [["issue", "close", "7", "--reason", "completed"]])
+
+    def test_both_reasons(self):
+        self.cli("close", "7", "--reason", "not-planned")
+        self.assertEqual(self.writes()[-1], ["issue", "close", "7", "--reason", "not planned"])
+        self.assertEqual(self.state()["close_reason"], "not planned")
+        self.set_state()
+        self.cli("close", "7", "--reason", "completed")
+        self.assertEqual(self.state()["close_reason"], "completed")
+
+    def test_bad_reason_is_refused(self):
+        result = self.cli("close", "7", "--reason", "duplicate")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.calls(), [])
+
+    def test_already_closed_does_the_missing_steps(self):
+        self.set_state(state="closed", labels=["status:done", "bug"])
+        result = self.cli("close", "7", "--body", "late note")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "issue": 7, "closed": False, "alreadyClosed": True, "commented": True,
+            "removed": ["status:done"]})
+        self.assertFalse(any(w[:2] == ["issue", "close"] for w in self.writes()))
+        self.assertEqual(self.state()["labels"], ["bug"])
+
+    def test_rerun_posts_the_body_once(self):
+        first = json.loads(self.cli("close", "7", "--body", "done", "--reason", "completed").stdout)
+        second = json.loads(self.cli("close", "7", "--body", "done").stdout)
+        self.assertTrue(first["commented"] and first["closed"])
+        self.assertEqual({k: second[k] for k in ("commented", "closed", "alreadyClosed")},
+                         {"commented": False, "closed": False, "alreadyClosed": True})
+        self.assertEqual(len(self.state()["comments"]), 1)
+
+    def test_body_file(self):
+        body = self.work / "body.md"
+        body.write_text("from a file")
+        self.cli("close", "7", "--body-file", str(body))
+        self.assertEqual(self.state()["comments"][0]["body"], "from a file")
+
+    def test_failure_exits_1_with_one_line(self):
+        self.set_state(fail_on="issue close")
+        result = self.cli("close", "7")
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith("forge.py: "))
+        self.assertEqual(result.stdout, "")
+
+    def test_module_function(self):
+        out = forge.close(self.project, 7, reason="not-planned")
+        self.assertTrue(out["closed"])
+
+
 class GiteaTest(ForgeTest):
     kind = "gitea"
 
@@ -202,6 +276,25 @@ class GiteaTest(ForgeTest):
                          [{"author": "u", "body": "x", "createdAt": "2026-01-01T00:00:00Z"}])
         self.assertEqual(self.calls()[-1]["argv"],
                          ["api", "/repos/{owner}/{repo}/issues/7/comments"])
+
+    def test_close_uses_tea_issues_close(self):
+        self.set_state(labels=["status:done", "bug"])
+        result = self.cli("close", "7", "--body", "done", "--reason", "not-planned")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "issue": 7, "closed": True, "alreadyClosed": False, "commented": True,
+            "removed": ["status:done"]})
+        self.assertTrue(all(c["tool"] == "tea" for c in self.calls()))
+        self.assertEqual(self.calls()[-1]["argv"], ["issues", "close", "7"])
+        self.assertEqual(self.state()["state"], "closed")
+        self.assertEqual(self.state()["labels"], ["bug"])
+
+    def test_close_already_closed(self):
+        self.set_state(state="closed", labels=["status:done"])
+        out = json.loads(self.cli("close", "7").stdout)
+        self.assertEqual(out, {"issue": 7, "closed": False, "alreadyClosed": True,
+                               "commented": False, "removed": ["status:done"]})
+        self.assertFalse(any(w[:2] == ["issues", "close"] for w in self.writes()))
 
     def test_sublink_fails(self):
         result = self.cli("sublink", "3", "9")

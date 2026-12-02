@@ -76,7 +76,7 @@ upstream_path = "issue-flow/hooks/hooks.json"
 path = "skills/issue-flow-pm/scripts/preflight.py"
 mode = "patched"
 upstream_sha256 = "a4274436cbe1ba41b50f25d52c5c41d9e6a317e707d6eef5ae88c92e7e9af7a1"
-notes = "Hook wrapper removed, --project, port version from .issue-flow.hermes.json. Digest logic stays."
+notes = "Hook wrapper removed, --project, port version from .issue-flow.hermes.json. Digest logic stays. Default-branch fallback through ls-remote."
 upstream_path = "issue-flow/hooks/preflight.py"
 
 [[file]]

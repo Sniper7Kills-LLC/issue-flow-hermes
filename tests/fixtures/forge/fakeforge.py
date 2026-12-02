@@ -2,7 +2,8 @@
 
 State keys: labels (list of names), comments (list of {author, body, createdAt}),
 drop_remove (bool: an edit applies the add half only), ignore_edit (bool: an edit
-does nothing), fail_on (string: exit 1 when it
+does nothing), state ("open"/"closed", default open; `close` sets closed),
+fail_on (string: exit 1 when it
 occurs in the joined argv).
 """
 import json

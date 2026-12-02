@@ -2,12 +2,16 @@
 """Report requests, tokens and estimated cost of issue-flow card runs on a Hermes Kanban board.
 
     usage.py --board <slug> [--issue N]... [--since <ISO date>] [--hermes-home DIR]
-             [--format json|text] [--board-db PATH]
+             [--format json|text] [--board-db PATH] [--jobs N]
 
 Read only. The board is read through `hermes kanban --board <slug> list --archived --json`
 and `show <id> --json` (executable: $ISSUE_FLOW_HERMES_BIN, default `hermes`), because the
 board database schema is internal to Hermes. `--board-db` reads a board database directly
 instead, through a read-only SQLite URI; it exists for a shell that may not run `hermes`.
+Each `hermes` start takes seconds, so the `show` calls run concurrently (`--jobs`, default 6);
+the output order is the order of `list`. With `--since`, `show` is skipped for a card whose
+`completed_at` in the `list` output is set and earlier than the cut-off: it has no run that
+started after it.
 
 How a run is joined to its tokens (verified against real files, Hermes 0.23.5):
 
@@ -29,6 +33,7 @@ line on stderr that starts with `usage.py: `.
 """
 
 import argparse
+import concurrent.futures
 import datetime
 import json
 import math
@@ -98,7 +103,10 @@ def issue_of(task):
 
 # --- board sources: each returns [{"task": {...}, "events": [...], "runs": [...]}] ---
 
-def read_board_cli(hermes_bin, board):
+DEFAULT_JOBS = 6
+
+
+def read_board_cli(hermes_bin, board, jobs=DEFAULT_JOBS, since=None):
     def call(*args):
         try:
             done = subprocess.run([hermes_bin, "kanban", "--board", board, *args],
@@ -117,18 +125,26 @@ def read_board_cli(hermes_bin, board):
     listing = call("list", "--archived", "--json")
     if isinstance(listing, dict):
         listing = listing.get("tasks") or []
-    cards = []
+    ids = []
     for item in listing:
         card_id = item.get("id") if isinstance(item, dict) else None
         if not card_id:
             continue
+        done_at = item.get("completed_at")
+        if (since is not None and isinstance(done_at, (int, float))
+                and not isinstance(done_at, bool) and done_at < since):
+            continue
+        ids.append(card_id)
+
+    def show(card_id):
         data = call("show", card_id, "--json")
         task = data.get("task") if isinstance(data, dict) else None
         if not isinstance(task, dict):
             raise UsageError(f"unexpected `show` output for card {card_id}")
-        cards.append({"task": task, "events": data.get("events") or [],
-                      "runs": data.get("runs") or []})
-    return cards
+        return {"task": task, "events": data.get("events") or [], "runs": data.get("runs") or []}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        return list(pool.map(show, ids))  # list order; the first failure in that order raises
 
 
 def read_board_db(path):
@@ -306,6 +322,8 @@ def build_parser():
     parser.add_argument("--hermes-home", help="default $HERMES_HOME or ~/.hermes; used when an "
                         "event's state.db path is unreadable")
     parser.add_argument("--format", choices=("json", "text"), default="json")
+    parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
+                        help="concurrent `show` calls (default %(default)s)")
     parser.add_argument("--board-db", help="read this board database directly (read only)")
     return parser
 
@@ -313,13 +331,16 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
+        if args.jobs < 1:
+            raise UsageError("--jobs must be at least 1")
         since = parse_since(args.since) if args.since else None
         home = args.hermes_home or os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
         board = resolve_board(args.board, os.getcwd())
         if args.board_db:
             cards = read_board_db(args.board_db)
         else:
-            cards = read_board_cli(os.environ.get("ISSUE_FLOW_HERMES_BIN") or "hermes", board)
+            cards = read_board_cli(os.environ.get("ISSUE_FLOW_HERMES_BIN") or "hermes", board,
+                                    args.jobs, since)
         report = build_report(board, cards, set(args.issue), since, home)
     except UsageError as error:
         print(f"usage.py: {error}", file=sys.stderr)

@@ -269,6 +269,52 @@ class UsageTest(unittest.TestCase):
         self.assertTrue(done.stderr.startswith("usage.py: "))
         self.assertEqual(len(done.stderr.strip().splitlines()), 1)
 
+    def shows(self):
+        calls = [json.loads(line)["argv"] for line in self.log.read_text().splitlines()]
+        return [a[4] for a in calls if a[3] == "show"]
+
+    def test_jobs_1_and_jobs_6_give_identical_output(self):
+        for fmt in ("json", "text"):
+            one = self.run_script("--board", "b", "--format", fmt, "--jobs", "1").stdout
+            six = self.run_script("--board", "b", "--format", fmt, "--jobs", "6").stdout
+            self.assertEqual(one, six)
+        self.assertEqual([c["card"] for c in self.report("--jobs", "6")["cards"]],
+            ["t_1", "t_2", "t_3", "t_4", "t_5", "t_6"])  # order of `list`
+
+    def test_jobs_must_be_positive(self):
+        done = self.run_script("--board", "b", "--jobs", "0", check=False)
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue(done.stderr.startswith("usage.py: "))
+
+    def test_since_skips_show_for_a_card_completed_before_the_cutoff(self):
+        self.cards["t_2"]["task"]["completed_at"] = T0 + 500  # old: its only run began at T0+100
+        self.cards["t_3"]["task"]["completed_at"] = T0 + 5500  # not before the cut-off
+        self.write_board()
+        since = datetime.datetime.fromtimestamp(T0 + 1000, datetime.timezone.utc).isoformat()
+        with_skip = self.report("--since", since)
+        self.assertNotIn("t_2", self.shows())
+        self.assertIn("t_3", self.shows())
+        self.assertIn("t_1", self.shows())  # no completed_at: still shown
+        self.log.unlink()
+        for cid in ("t_2", "t_3"):
+            self.cards[cid]["task"].pop("completed_at")
+        self.write_board()
+        self.assertEqual(self.report("--since", since), with_skip)  # same output without the skip
+        self.assertIn("t_2", self.shows())
+        self.log.unlink()
+        self.report()  # no --since: nothing skipped
+        self.assertEqual(len(self.shows()), len(self.cards))
+
+    def test_a_failing_show_fails_the_command_with_one_line(self):
+        env = dict(self.env, FAKE_HERMES_FAIL_SHOW="t_3")
+        for jobs in ("1", "6"):
+            done = self.run_script("--board", "b", "--jobs", jobs, env=env, check=False)
+            self.assertEqual(done.returncode, 1)
+            self.assertEqual(done.stdout, "")
+            self.assertTrue(done.stderr.startswith("usage.py: "), done.stderr)
+            self.assertIn("t_3", done.stderr)
+            self.assertEqual(len(done.stderr.strip().splitlines()), 1)
+
     def test_board_db_option_reads_the_database_directly(self):
         path = self.work / "kanban.db"
         db = sqlite3.connect(path)

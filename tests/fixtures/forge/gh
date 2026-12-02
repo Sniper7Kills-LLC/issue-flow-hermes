@@ -11,7 +11,11 @@ if state.get("fail_on") and state["fail_on"] in " ".join(argv):
 if argv[:2] == ["issue", "view"]:
     print(json.dumps({"labels": [{"name": x} for x in state["labels"]],
                       "comments": [{"author": {"login": c["author"]}, "body": c["body"],
-                                    "createdAt": c["createdAt"]} for c in state["comments"]]}))
+                                    "createdAt": c["createdAt"]} for c in state["comments"]],
+                      "state": state.get("state", "open").upper()}))
+elif argv[:2] == ["issue", "close"]:
+    state["state"] = "closed"; state["close_reason"] = f.option(argv, "--reason")
+    f.save(state)
 elif argv[:2] == ["issue", "edit"]:
     f.apply_edit(state, f.option(argv, "--add-label"), f.option(argv, "--remove-label"))
     f.save(state)

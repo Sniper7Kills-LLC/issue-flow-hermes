@@ -7,6 +7,8 @@
     python3 forge.py [--project DIR] comments <n> [--prefix P]...
     python3 forge.py [--project DIR] labels <n>
     python3 forge.py [--project DIR] sublink <parent> <child>
+    python3 forge.py [--project DIR] close <n> [--reason completed|not-planned]
+                                     [--body TEXT | --body-file PATH]
 
 Success: exit 0 and one JSON object on one line. Failure: exit 1 and one line on stderr
 that starts with `forge.py: `. The forge is `forge.type` in `.issue-flow.json`, else the
@@ -83,13 +85,19 @@ def detect_forge(project):
 
 def read_issue(project, n):
     """Return (labels: list[str], comments: list[{author, body, createdAt}]), oldest first."""
+    return read_issue_full(project, n)[:2]
+
+
+def read_issue_full(project, n):
+    """Like read_issue, plus the state: (labels, comments, closed: bool)."""
     if detect_forge(project) == "github":
-        out = run([gh_bin(), "issue", "view", str(n), "--json", "labels,comments"], project)
+        out = run([gh_bin(), "issue", "view", str(n), "--json", "labels,comments,state"], project)
         try:
             data = json.loads(out)
             labels = [item["name"] for item in data.get("labels", [])]
             comments = [{"author": (c.get("author") or {}).get("login"), "body": c.get("body", ""),
                          "createdAt": c.get("createdAt")} for c in data.get("comments", [])]
+            closed = str(data.get("state", "")).upper() == "CLOSED"
         except (ValueError, KeyError, AttributeError, TypeError) as error:
             raise ForgeError(f"unexpected gh output for issue {n}: {error}")
     else:
@@ -99,10 +107,11 @@ def read_issue(project, n):
             labels = [item["name"] for item in issue.get("labels") or []]
             comments = [{"author": (c.get("user") or {}).get("login"), "body": c.get("body", ""),
                          "createdAt": c.get("created_at")} for c in raw or []]
+            closed = str(issue.get("state", "")).lower() == "closed"
         except (ValueError, KeyError, AttributeError, TypeError) as error:
             raise ForgeError(f"unexpected tea output for issue {n}: {error}")
     comments.sort(key=lambda c: c["createdAt"] or "")  # stable: keeps forge order on ties
-    return labels, comments
+    return labels, comments, closed
 
 
 def labels(project, n):
@@ -171,6 +180,24 @@ def comment(project, n, body, once=False):
     return {"issue": n, "posted": True}
 
 
+def close(project, n, reason="completed", body=None):
+    """Post `body` once, clear the status labels, close. Already closed is not an error."""
+    if reason not in ("completed", "not-planned"):
+        raise ForgeError(f"unknown reason {reason!r}; use completed or not-planned")
+    already = read_issue_full(project, n)[2]
+    commented = bool(body) and comment(project, n, body, once=True)["posted"]
+    removed = status_clear(project, n)["removed"]
+    if not already:
+        if detect_forge(project) == "github":
+            run([gh_bin(), "issue", "close", str(n), "--reason",
+                 "not planned" if reason == "not-planned" else "completed"], project)
+        else:
+            # forge.md documents `tea issues close <n>`; tea has no reason option.
+            run([tea_bin(), "issues", "close", str(n)], project)
+    return {"issue": n, "closed": not already, "alreadyClosed": already,
+            "commented": commented, "removed": removed}
+
+
 def sublink(project, parent, child):
     if detect_forge(project) != "github":
         raise ForgeError("sublink is not supported on Gitea (no sub-issue API)")
@@ -206,6 +233,12 @@ def main(argv=None):
     p = sub.add_parser("sublink")
     p.add_argument("parent", type=int)
     p.add_argument("child", type=int)
+    p = sub.add_parser("close")
+    p.add_argument("issue", type=int)
+    p.add_argument("--reason", choices=["completed", "not-planned"], default="completed")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--body")
+    group.add_argument("--body-file")
     args = parser.parse_args(argv)
     project = Path(args.project)
     try:
@@ -213,13 +246,16 @@ def main(argv=None):
             out = status_set(project, args.issue, args.label)
         elif args.command == "status-clear":
             out = status_clear(project, args.issue)
-        elif args.command == "comment":
+        elif args.command in ("comment", "close"):
             try:
-                body = args.body if args.body is not None else Path(args.body_file).read_text(
-                    encoding="utf-8")
+                body = args.body if args.body is not None else (
+                    Path(args.body_file).read_text(encoding="utf-8") if args.body_file else None)
             except OSError as error:
                 raise ForgeError(f"cannot read body file: {error}")
-            out = comment(project, args.issue, body, once=args.once)
+            if args.command == "close":
+                out = close(project, args.issue, args.reason, body)
+            else:
+                out = comment(project, args.issue, body, once=args.once)
         elif args.command == "comments":
             out = {"issue": args.issue, "comments": comments(project, args.issue, args.prefix)}
         elif args.command == "labels":

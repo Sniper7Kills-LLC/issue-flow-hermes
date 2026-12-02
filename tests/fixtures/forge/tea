@@ -9,6 +9,9 @@ state = f.load()
 if argv[:2] == ["issues", "edit"]:
     f.apply_edit(state, f.option(argv, "--add-labels"), f.option(argv, "--remove-labels"))
     f.save(state)
+elif argv[:2] == ["issues", "close"]:
+    state["state"] = "closed"
+    f.save(state)
 elif argv[0] == "api" and "-X" in argv:
     data = f.option(argv, "--data")
     f.add_comment(state, json.load(open(data[1:]))["body"])
@@ -17,6 +20,7 @@ elif argv[0] == "api" and argv[1].endswith("/comments"):
     print(json.dumps([{"user": {"login": c["author"]}, "body": c["body"],
                        "created_at": c["createdAt"]} for c in state["comments"]]))
 elif argv[0] == "api":
-    print(json.dumps({"labels": [{"name": x} for x in state["labels"]]}))
+    print(json.dumps({"labels": [{"name": x} for x in state["labels"]],
+                      "state": state.get("state", "open")}))
 else:
     print("fake tea: unsupported " + " ".join(argv), file=sys.stderr); sys.exit(2)

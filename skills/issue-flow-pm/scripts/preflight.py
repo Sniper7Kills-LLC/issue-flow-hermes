@@ -119,6 +119,14 @@ def default_branch(root, remote):
     out = run(["git", "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD"], root)
     if out:
         return out.strip().removeprefix(f"{remote}/")
+    # No refs/remotes/<remote>/HEAD: only `git clone` (or `git remote set-head`) writes it,
+    # not `git remote add` plus fetch. Ask the remote; any failure leaves the branch unknown.
+    out = run(["git", "ls-remote", "--symref", remote, "HEAD"], root, FETCH_TIMEOUT)
+    for line in (out or "").splitlines():
+        parts = line.split()  # "ref: refs/heads/<branch>\tHEAD"
+        if len(parts) == 3 and parts[0] == "ref:" and parts[2] == "HEAD" \
+                and parts[1].startswith("refs/heads/"):
+            return parts[1].removeprefix("refs/heads/")
     return None
 
 
