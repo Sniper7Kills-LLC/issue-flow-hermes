@@ -396,3 +396,27 @@ with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`.
   Discord channel id). Per project: edit channel, remove (with a confirm), show usage.
   It uses the SDK's components and theme variables, and no external network resource.
 - The plugin shows registry and board state. It does not start, stop or talk to a PM.
+
+### 10.5 Desktop half of the plugin (the Hermes desktop app and its Webapp)
+
+Section 10.4 builds a web dashboard plugin, which only `hermes dashboard` shows. The
+desktop app and the Webapp that a gateway serves (`webapp.enabled`) use a different plugin
+system (`website/docs/developer-guide/desktop-plugin-sdk.md`). The operator uses the Webapp,
+so the package also ships a desktop half.
+
+- File: `plugins/issue-flow-projects/desktop/plugin.js`, one hand-written ESM file, no build
+  step, no dependency beyond what the SDK reference says a disk plugin may import, and no
+  external network resource. The package stays one folder ("One package, both SDKs").
+- It contributes one page "Projects" with a sidebar nav entry. The page has the same
+  functions as the dashboard tab: projects grouped by client (repository, board, cards by
+  status, Discord channel), the add form (client, slug, existing path or clone URL, Discord
+  channel id), edit channel, remove with a confirm step, and the usage view.
+- All data goes through `ctx.rest` to the existing routes of `dashboard/plugin_api.py`.
+  The backend does not change. A failing or disabled backend shows the error text in the
+  page; it never throws out of the plugin.
+- Card counts and usage are slow (seconds): the page shows the registry first, marks
+  counts as "loading", and never shows "unavailable" before the request has ended.
+- `install.sh --dashboard-plugin` also makes the desktop half loadable on this host, in
+  the way the Hermes source does it for a unified package (found by reading the source;
+  cite file:line), and `--uninstall --dashboard-plugin` removes what it added. Any step
+  the operator must do in the app (enable switch, Rescan) is printed as an ACTION line.
