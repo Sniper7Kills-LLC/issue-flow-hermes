@@ -1,4 +1,4 @@
-"""Tests for plugins/issue-flow-projects (contract sections 10.4, 10.5, 11.5 and 11.6): backend functions, the
+"""Tests for plugins/issue-flow-projects (contract sections 10.4, 10.5, 11.5, 11.6 and 12.5): backend functions, the
 FastAPI router, the manifest, the dashboard bundle and the desktop half (desktop/plugin.js).
 
 The backend tests call the plain route functions of plugin_api.py with the real
@@ -441,6 +441,204 @@ class SpecRoutes(PluginBase, SpecBase):
         self.assertEqual(self.api.get_spec("widgets")["comments"][0]["body"], "$(id); `x` | y & z '\"quoted\"'")
 
 
+# A stand-in for projects.py: it records its argument list and, when a --kickoff-file is named, the file's content
+# (read while the script runs), then prints a JSON object or fails with the message in FAKE_IDEA_FAIL.
+FAKE_IDEA_SCRIPT = textwrap.dedent("""
+    import json, os, sys
+    argv = sys.argv[1:]
+    entry = {"argv": argv}
+    for arg in argv:
+        if arg.startswith("--kickoff-file="):
+            path = arg.split("=", 1)[1]
+            entry["kickoffPath"] = path
+            entry["kickoff"] = open(path, encoding="utf-8").read()
+            entry["mode"] = os.stat(path).st_mode & 0o777
+    with open(os.environ["FAKE_IDEA_LOG"], "a") as handle:
+        handle.write(json.dumps(entry) + "\\n")
+    if os.environ.get("FAKE_IDEA_FAIL"):
+        print(os.environ["FAKE_IDEA_FAIL"], file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps({"ok": True}))
+""")
+
+
+class IdeaFake(PluginBase):
+    """The plugin pointed at FAKE_IDEA_SCRIPT, with helpers to read what it was called with."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = self.tmp / "fake_projects.py"
+        self.fake.write_text(FAKE_IDEA_SCRIPT)
+        self.log = self.tmp / "fake-idea.log"
+        patcher = mock.patch.dict(os.environ, {"ISSUE_FLOW_PROJECTS_SCRIPT": str(self.fake), "FAKE_IDEA_LOG": str(self.log)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("FAKE_IDEA_FAIL", None)
+
+    def runs(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def tail(self, run):
+        """The argument list after `--hermes-home <home>`."""
+        self.assertEqual(run["argv"][:2], ["--hermes-home", str(self.home)])
+        return run["argv"][2:]
+
+    def timeouts(self):
+        """Wrap subprocess.run of the plugin: the `timeout` of every call, then the real call."""
+        seen, real = [], subprocess.run
+
+        def spy(argv, *args, **kwargs):
+            seen.append(kwargs.get("timeout"))
+            return real(argv, *args, **kwargs)
+
+        patcher = mock.patch.object(self.api.subprocess, "run", side_effect=spy)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+
+class IdeaRoutes(IdeaFake):
+    """Section 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /ideas/{slug}."""
+
+    def test_list_and_show_are_one_call_each_and_list_asks_for_no_room_state(self):
+        seen = self.timeouts()
+        self.assertEqual(self.api.list_ideas(), {"ok": True})
+        self.assertEqual(self.api.get_idea("inventory"), {"ok": True})
+        runs = self.runs()
+        self.assertEqual([self.tail(r) for r in runs], [["idea", "list"], ["idea", "show", "--slug", "inventory"]])
+        self.assertNotIn("--state", runs[0]["argv"], "a state read takes seconds for each idea")
+        self.assertEqual(seen, [self.api.QUICK_TIMEOUT] * 2)
+
+    def test_add_sends_the_kickoff_in_a_file_that_is_removed_afterwards(self):
+        seen = self.timeouts()
+        kickoff = "A stock system.\nLine two with $(touch x) and 'quotes' \"q\" and é 日本."
+        out = self.api.add_idea({"client": "acme", "slug": "inventory", "name": "Inventory system",
+                                 "members": ["if-pm", "if-product", "if-ux"], "kickoff": kickoff})
+        self.assertEqual(out, {"ok": True})
+        [run] = self.runs()
+        path = run["kickoffPath"]
+        self.assertEqual(self.tail(run), ["idea", "add", "--client", "acme", "--slug", "inventory", "--name=Inventory system",
+                                          "--members=if-pm,if-product,if-ux", f"--kickoff-file={path}"])
+        self.assertEqual(run["kickoff"], kickoff, "the text arrives whole")
+        self.assertEqual(run["mode"], 0o600, "a file only this process can read")
+        self.assertFalse(Path(path).exists(), "removed after the call")
+        self.assertFalse(any("--kickoff=" in a or kickoff[:10] in a for a in run["argv"]), "never on the command line")
+        self.assertEqual(seen, [180], "the call makes five gateway connections")
+        self.assertEqual(self.api.IDEA_ADD_TIMEOUT, 180)
+
+    def test_add_with_only_the_required_fields(self):
+        self.api.add_idea({"client": "acme", "slug": "inv", "kickoff": "  x  "})
+        [run] = self.runs()
+        self.assertEqual(self.tail(run), ["idea", "add", "--client", "acme", "--slug", "inv", f"--kickoff-file={run['kickoffPath']}"])
+        self.api.add_idea({"client": "acme", "slug": "inv2", "name": "", "members": None, "kickoff": "x"})
+        self.assertNotIn("--name=", " ".join(self.runs()[1]["argv"]))
+        self.assertFalse(any(a.startswith(("--name", "--members")) for a in self.runs()[1]["argv"]))
+
+    def test_the_kickoff_file_is_removed_when_the_script_fails_and_when_it_times_out(self):
+        with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": "projects.py: idea 'inv' already exists"}):
+            err = self.error(self.api.add_idea, {"client": "acme", "slug": "inv", "kickoff": "text"})
+        self.assertEqual((err.status, err.detail), (409, "projects.py: idea 'inv' already exists"))
+        [run] = self.runs()
+        self.assertEqual(run["kickoff"], "text")
+        self.assertFalse(Path(run["kickoffPath"]).exists())
+        made = []
+        real = tempfile.mkstemp
+
+        def spy(*args, **kwargs):
+            handle, path = real(*args, **kwargs)
+            made.append(path)
+            return handle, path
+
+        with mock.patch.object(self.api.tempfile, "mkstemp", side_effect=spy), \
+                mock.patch.object(self.api.subprocess, "run", side_effect=subprocess.TimeoutExpired("x", 180)):
+            err = self.error(self.api.add_idea, {"client": "acme", "slug": "inv", "kickoff": "text"})
+        self.assertEqual(err.status, 504)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(Path(made[0]).exists(), "removed after a timeout")
+        # and when the script is not installed
+        with mock.patch.dict(os.environ, {"ISSUE_FLOW_PROJECTS_SCRIPT": str(self.tmp / "nope.py")}), \
+                mock.patch.object(self.api.tempfile, "mkstemp", side_effect=spy):
+            err = self.error(self.api.add_idea, {"client": "acme", "slug": "inv", "kickoff": "text"})
+        self.assertEqual(err.status, 503)
+        self.assertFalse(Path(made[-1]).exists())
+
+    def test_add_accepts_the_limits(self):
+        self.api.add_idea({"client": "a" * 41, "slug": "b" * 41, "name": "n" * 80, "members": ["if-pm", "a", "b", "c", "d", "e"],
+                           "kickoff": "k" * 8000})
+        self.assertEqual(len(self.runs()[0]["kickoff"]), 8000)
+        self.api.add_idea({"client": "acme", "slug": "x", "kickoff": " " * 5 + "k" * 8000 + " " * 5})     # the script strips first
+        self.api.add_idea({"client": "acme", "slug": "x", "members": ["if-pm", "if-product"], "kickoff": "k\tt\r\nl"})
+
+    def test_every_invalid_add_is_a_400_before_any_process_or_file(self):
+        good = {"client": "acme", "slug": "inv", "kickoff": "text"}
+        bad = [{**good, "client": "Bad"}, {**good, "client": None}, {**good, "client": "$(id)"}, {**good, "slug": "a b"},
+               {**good, "slug": "x" * 42}, {**good, "slug": 5}, {k: v for k, v in good.items() if k != "slug"},
+               {**good, "name": "n" * 81}, {**good, "name": "two\nlines"}, {**good, "name": 7}, {**good, "name": "a\x07b"},
+               {**good, "members": "if-pm,if-product"}, {**good, "members": ["if-pm"]}, {**good, "members": ["a"] * 2},
+               {**good, "members": [f"p{i}" for i in range(7)]}, {**good, "members": ["if-pm", "Bad Name"]},
+               {**good, "members": ["if-pm", 3]}, {**good, "members": ["if-pm", "../x"]},
+               {k: v for k, v in good.items() if k != "kickoff"}, {**good, "kickoff": None}, {**good, "kickoff": ""},
+               {**good, "kickoff": " \n\t "}, {**good, "kickoff": "k" * 8001}, {**good, "kickoff": 5}, {**good, "kickoff": ["x"]},
+               {**good, "kickoff": "bad\x00byte"}, {**good, "kickoff": "bell\x07"}, "not an object", None, []]
+        with mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started")), \
+                mock.patch.object(self.api.tempfile, "mkstemp", side_effect=AssertionError("a file was made")):
+            for body in bad:
+                self.assertEqual(self.error(self.api.add_idea, body).status, 400, body)
+            for slug in ("A", "../etc", "a b", "a;b", "x" * 50):
+                self.assertEqual(self.error(self.api.get_idea, slug).status, 400, slug)
+                self.assertEqual(self.error(self.api.delete_idea, slug).status, 400, slug)
+        self.assertEqual(self.runs(), [])
+
+    def test_delete_adds_disband_only_when_asked_and_has_a_timeout(self):
+        seen = self.timeouts()
+        self.api.delete_idea("inventory")
+        self.api.delete_idea("inventory", False)
+        self.api.delete_idea("inventory", True)
+        self.assertEqual([self.tail(r) for r in self.runs()], [["idea", "remove", "--slug", "inventory"]] * 2
+                         + [["idea", "remove", "--slug", "inventory", "--disband"]])
+        self.assertEqual(seen, [self.api.QUICK_TIMEOUT] * 3)
+
+    def test_script_errors_map_to_statuses(self):
+        cases = [("projects.py: no idea with slug 'ghost'", 404), ("projects.py: idea 'inv' already exists", 409),
+                 ("projects.py: a planning room has 2 to 6 members, not 1", 400),
+                 ("projects.py: the members must include the pmProfile 'if-pm', the lead of the room", 400),
+                 ("projects.py: members must not repeat a profile", 400), ("projects.py: kickoff must be 1 to 8000 characters", 400),
+                 ("projects.py: no profile directory under /h/profiles for if-ux: create the profiles with install.sh --create-profiles", 503),
+                 ("projects.py: the gateway does not serve the profile(s) if-ux: a running gateway serves a new profile after its next "
+                  "profile rescan or a restart; the planning folder /d/_planning/inv is in place, run the same command again", 503),
+                 ("projects.py: planning folder /d/_planning/inv is not empty and is not a git repository that holds idea.md", 409),
+                 ("projects.py: groups.disband: the gateway refused", 500)]
+        for message, status in cases:
+            with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": message}):
+                for call in (self.api.list_ideas, lambda: self.api.get_idea("a"), lambda: self.api.delete_idea("a", True),
+                             lambda: self.api.add_idea({"client": "acme", "slug": "inv", "kickoff": "x"})):
+                    err = self.error(call)
+                    self.assertEqual((err.status, err.detail), (status, message))
+
+    def test_the_real_script_answers_an_empty_registry_and_unknown_ideas(self):
+        with mock.patch.dict(os.environ, {"ISSUE_FLOW_PROJECTS_SCRIPT": str(SCRIPT)}):
+            self.assertEqual(self.api.list_ideas(), {"ideas": []})
+            for call in (lambda: self.api.get_idea("ghost"), lambda: self.api.delete_idea("ghost"),
+                         lambda: self.api.delete_idea("ghost", True)):
+                err = self.error(call)
+                self.assertEqual((err.status, err.detail), (404, "projects.py: no idea with slug 'ghost'"))
+            # no profile directories in this home: the script refuses before it touches a gateway; the file is gone
+            made, real = [], tempfile.mkstemp
+
+            def spy(*args, **kwargs):
+                handle, path = real(*args, **kwargs)
+                made.append(path)
+                return handle, path
+
+            with mock.patch.object(self.api.tempfile, "mkstemp", side_effect=spy):
+                err = self.error(self.api.add_idea, {"client": "acme", "slug": "inv", "kickoff": "x"})
+            self.assertEqual(err.status, 503, err.detail)
+            self.assertIn("no profile directory under", err.detail)
+            self.assertEqual(len(made), 1)
+            self.assertFalse(Path(made[0]).exists())
+            self.assertFalse(list(self.home.glob("**/inv")), "nothing was made for the idea")
+
+
 class Errors(PluginBase):
     def test_script_failures_become_http_errors_with_the_stderr_line(self):
         err = self.error(self.api.get_project, "ghost")
@@ -628,7 +826,8 @@ class RouterLayer(PluginBase):
                 ("POST", "/projects/{slug}/spec/comments"), ("DELETE", "/projects/{slug}/spec/comments/{comment_id}")}
         self.assertTrue(first_version <= found, "the routes of the first version are all still there")
         pm = {("GET", "/projects/{slug}/pm-session")}
-        self.assertEqual(found, first_version | added | spec | pm)
+        ideas = {("GET", "/ideas"), ("GET", "/ideas/{slug}"), ("POST", "/ideas"), ("DELETE", "/ideas/{slug}")}
+        self.assertEqual(found, first_version | added | spec | pm | ideas)
 
     def test_full_round_trip_over_http(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
@@ -768,6 +967,47 @@ class PmSessionRouterLayer(PluginBase):
         r = client.get(f"{base}/projects/widgets/pm-session")
         self.assertEqual((r.status_code, r.json()["session"]["id"]), (200, "s1"))
         self.assertEqual(client.get(f"{base}/projects/ghost/pm-session").status_code, 404)
+
+
+@unittest.skipUnless(router_available(), "fastapi or httpx is not importable in this interpreter: "
+                     "the FastAPI router layer is not exercised (the route functions are, above)")
+class IdeaRouterLayer(IdeaFake):
+    def setUp(self):
+        super().setUp()
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        app.include_router(self.api.router, prefix="/api/plugins/issue-flow-projects")
+        self.client = TestClient(app)
+        self.base = "/api/plugins/issue-flow-projects"
+
+    def test_over_http(self):
+        self.assertEqual(self.client.get(f"{self.base}/ideas").json(), {"ok": True})
+        self.assertEqual(self.client.get(f"{self.base}/ideas/inventory").json(), {"ok": True})
+        r = self.client.post(f"{self.base}/ideas", json={"client": "acme", "slug": "inv", "kickoff": "hello", "members": ["if-pm", "if-ux"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.client.delete(f"{self.base}/ideas/inv").status_code, 200)
+        self.assertEqual(self.client.delete(f"{self.base}/ideas/inv?disband=true").status_code, 200)
+        self.assertEqual(self.client.delete(f"{self.base}/ideas/inv?disband=false").status_code, 200)
+        runs = self.runs()
+        self.assertEqual([self.tail(r)[:2] for r in runs], [["idea", "list"], ["idea", "show"], ["idea", "add"], ["idea", "remove"],
+                                                           ["idea", "remove"], ["idea", "remove"]])
+        self.assertEqual(runs[2]["kickoff"], "hello")
+        self.assertEqual([("--disband" in r["argv"]) for r in runs[3:]], [False, True, False])
+
+    def test_errors_carry_the_status_and_the_detail(self):
+        r = self.client.post(f"{self.base}/ideas", json={"client": "Bad", "slug": "inv", "kickoff": "x"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post(f"{self.base}/ideas", json={"client": "acme", "slug": "inv"})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.get(f"{self.base}/ideas/Bad%20Slug").status_code, 400)
+        with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": "projects.py: no idea with slug 'ghost'"}):
+            r = self.client.get(f"{self.base}/ideas/ghost")
+        self.assertEqual((r.status_code, r.json()["detail"]), (404, "projects.py: no idea with slug 'ghost'"))
+        self.assertEqual(self.client.post(f"{self.base}/ideas", content="not json", headers={"Content-Type": "application/json"}).status_code, 422)
+        import inspect
+        for route in self.api.router.routes:
+            self.assertFalse(inspect.iscoroutinefunction(route.endpoint), route.path)
 
 
 class Manifest(unittest.TestCase):
@@ -1064,7 +1304,8 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/discord/channels"), ("POST", "/discord/channels"),
                                 ("GET", "/github/owners"), ("GET", "/projects/{}/spec"),
                                 ("GET", "/projects/{}/spec/page"), ("POST", "/projects/{}/spec/comments"),
-                                ("DELETE", "/projects/{}/spec/comments/{}"), ("GET", "/projects/{}/pm-session")})
+                                ("DELETE", "/projects/{}/spec/comments/{}"), ("GET", "/projects/{}/pm-session"),
+                                ("GET", "/ideas"), ("GET", "/ideas/{}"), ("POST", "/ideas"), ("DELETE", "/ideas/{}")})
         self.assertEqual(len(re.findall(r"ctx\.rest\(", self.js)), 1, "one door to the backend")
         self.assertNotRegex(self.js, r"""['"`]/api/plugins""", "ctx.rest paths are relative to the plugin's namespace")
         self.assertNotIn("..", "".join(t for _, t in calls))
@@ -1108,6 +1349,10 @@ class DesktopHalf(unittest.TestCase):
         self.check_spec_notices_and_hand_off()
         self.check_frame_stub()
         self.check_pm_conversation()
+        self.check_idea_form()
+        self.check_idea_submit()
+        self.check_idea_rows()
+        self.check_idea_remove()
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
 
@@ -1221,6 +1466,139 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual((c["beforeReload"], c["reloadAsks"]), (0, ["/projects/gadgets/pm-session"]))
         self.assertTrue(only(c["afterReload"], **{"Ask for a revision": 1, "Open the PM conversation": 2}))
 
+    def check_idea_form(self):
+        """Contract 12.5: the button, the Ideas section when there is nothing, and the form's fields and rules."""
+        e = self.sc["ideaForm"]["empty"]
+        self.assertEqual((e["ideasTitle"], e["button"], e["kind"], e["form"]), (0, True, "Button", False),
+                         "with no idea and no form nothing is shown but the button")
+        self.assertEqual(e["ideasCall"], [["GET", "/ideas", None, 60000]], "the list, once, with no room state")
+        failed = self.sc["ideaForm"]["listFails"]
+        self.assertIn("Ideas: Not Found", failed["text"], "an error is text in the section")
+        self.assertTrue(failed["projects"], "the projects stay")
+        f = self.sc["ideaForm"]
+        self.assertEqual(f["noCallOnOpen"], 0)
+        self.assertEqual(f["order"], [True] * 5, "client, name, slug, team, text")
+        self.assertEqual(f["ids"], ["ifp-idea-client", "ifp-idea-name", "ifp-idea-slug", "ifp-idea-role-pm", "ifp-idea-role-product",
+                                    "ifp-idea-role-architect", "ifp-idea-role-ux", "ifp-idea-role-qa", "ifp-idea-text"],
+                         "the fields come in the order of the contract")
+        self.assertEqual(f["clientOptions"], ["", "acme", "empty", "zeta", "__new__"], "the choice of Add project")
+        self.assertEqual(f["roles"], [["pm", True, True], ["product", True, False], ["architect", True, False],
+                                      ["ux", False, False], ["qa", False, False]], "PM fixed and checked; Product, Architect checked; UX, QA not")
+        for words in ("PM", "Product", "Architect", "UX", "QA", "Leads the room", "Who the users are", "How it is built",
+                      "How people use it", "How each feature is checked", "Describe your idea", "0 / 8000 characters", "Start planning"):
+            self.assertIn(words, f["roleText"])
+        self.assertEqual(f["textTag"], "textarea")
+        self.assertIn("rough description is enough", f["placeholder"])
+        self.assertIn("team asks its questions in the room", f["placeholder"])
+        self.assertTrue(f["count0"])
+        # the slug rule
+        self.assertEqual(f["slugFollows"], "inventory-system-v2", "lower case, a run of other characters is one -, trimmed")
+        self.assertEqual(f["slugLong"], "n-n-" + "x" * 37, "at most 41 characters")
+        self.assertEqual(f["slugEmpty"], "")
+        self.assertTrue(f["slugProblem"], "validated as typed")
+        self.assertEqual(f["slugKept"], "Bad Slug", "an edited slug stops following the name")
+        self.assertTrue(f["nameProblem"])
+        self.assertEqual(f["invalidCalls"], 0, "nothing is sent while the form is invalid")
+        for words in ("Choose a client.", "Describe the idea"):
+            self.assertIn(words, f["invalidText"])
+        self.assertTrue(f["tooLong"] and f["tooLongCount"], "the count runs against 8000")
+        self.assertTrue(f["control"] and f["blank"])
+        self.assertTrue(f["emojiOk"], "characters are counted as the script counts them, not as UTF-16 units")
+
+    def check_idea_submit(self):
+        t = self.sc["ideaSubmit"]
+        self.assertEqual(t["post"], [["POST", "/ideas", {"client": "acme", "slug": "inventory-system", "name": "Inventory system",
+                                                         "kickoff": "A system for stock.\nTwo lines."}, 200000]],
+                         "the default team is not sent; a timeout over the backend's 180 s")
+        self.assertEqual(t["busy"], {"text": True, "button": True, "cancel": True, "fields": True})
+        self.assertIn("is disabled", t["second"], "one request in flight")
+        self.assertTrue(t["formClosed"])
+        self.assertIn("The team has started on the idea Inventory system.", t["after"])
+        self.assertIn("Open Bots in the sidebar and choose the room Acme Corp / Inventory system planning to answer its questions.", t["after"])
+        self.assertEqual(t["reload"], ["/ideas"], "the list reloads after an add")
+        self.assertEqual(t["noHostCalls"], {"navigated": False, "openedWorkspace": False}, "the page only says where the room is")
+        self.assertTrue(t["row"])
+        self.assertEqual(t["rowCalls"], ["/ideas/inventory"], "the new row asks for its state")
+        self.assertTrue(t["noticeClosed"])
+        u = self.sc["ideaTeams"]
+        pm = "boss"
+        self.assertTrue(u["pmLocked"])
+        self.assertEqual(u["all"], [["POST", "/ideas", {"client": "acme", "slug": "inv", "members": [pm, "if-product", "if-architect", "if-ux", "if-qa"],
+                                                       "kickoff": "x"}, 200000]], "the PM is the pmProfile setting")
+        self.assertIn("the gateway does not serve the profile(s) if-ux", u["error"])
+        self.assertTrue(u["stillOpen"] and u["noNotice"] and u["enabledAgain"])
+        self.assertEqual(u["textKept"], "x", "a failed start keeps what was typed")
+        self.assertEqual(u["defaultTeam"], [["POST", "/ideas", {"client": "acme", "slug": "inv", "kickoff": "x"}, 200000]])
+        self.assertEqual(u["noProduct"][0][2]["members"], [pm, "if-architect"])
+        self.assertTrue(u["newClientProblem"])
+        self.assertEqual(u["newClient"][0][2]["client"], "fresh")
+        self.assertEqual(u["clientsPosts"], 0, "the idea add makes the client")
+        self.assertTrue(u["cancelled"])
+
+    def check_idea_rows(self):
+        t = self.sc["ideaRows"]
+        self.assertEqual(t["calls"], [["GET", "/ideas/" + s, 130000] for s in ("one", "two", "three", "four", "five", "six")],
+                         "one state read for each row, after the list")
+        self.assertEqual((t["loading"], t["stillLoading"]), (6, 5), "a row says loading until its request ends")
+        self.assertTrue(t["refreshWhileLoading"])
+        r = t["rows"]
+        # the five wordings, in the order of the contract
+        self.assertIn("Team: the team is working", r["one"], "working wins over a waiting or bounded room")
+        self.assertIn("Team: waiting for your answer in the room", r["two"], "waiting wins over bounded")
+        self.assertIn("Team: paused at the discussion limit: say Continue in the room", r["three"])
+        self.assertIn("Team: no message yet: describe the idea in the room", r["four"])
+        self.assertIn("Team: idle", r["five"])
+        # the plan
+        self.assertIn("Plan: no spec yet", r["one"])
+        self.assertIn("Plan: spec draft, 1 repository", r["two"])
+        self.assertIn("Plan: spec approved, 3 repositories", r["three"])
+        self.assertIn("Plan: spec (no status)", r["four"])
+        self.assertNotIn("repositor", r["four"], "no count when the number is not known")
+        # a room that could not be read shows the script's warning
+        self.assertIn("idea six: the planning room could not be read: gateway down", r["six"])
+        self.assertIn("The room could not be read", r["six"])
+        self.assertIn("Plan: no spec yet", r["six"])
+        # name, client, room name, handles, folder
+        self.assertIn("One system client acme", r["one"])
+        self.assertIn("Room in Bots: Acme Corp / One system planning", r["one"])
+        self.assertIn("Room in Bots: zeta / Three system planning", r["three"])
+        self.assertIn("Members: @pm @product @architect", r["one"])
+        self.assertIn("Members: @pm @ux @boss", r["six"], "the handle is the profile name without a leading if-")
+        self.assertIn("Planning folder: /data/acme/_planning/one", r["one"])
+        self.assertEqual(t["refreshCount"], 7, "the page's Refresh and one for each row")
+        self.assertEqual(t["removeKinds"], ["button", "button"])
+        self.assertEqual(t["refresh"], [["GET", "/ideas/three", None, 130000]], "Refresh asks again for that row only")
+        self.assertTrue(t["refreshBusy"] and t["afterRefresh"])
+        self.assertEqual(t["clip"], ["/data/acme/_planning/one"])
+        self.assertTrue(t["copied"])
+        self.assertIn("projects.py did not finish in 120 seconds", t["stateFails"], "a failed read is text beside its row")
+        self.assertIn("One system", t["stateFails"])
+        self.assertNotIn("loading", t["stateFails"])
+
+    def check_idea_remove(self):
+        t = self.sc["ideaRemove"]
+        self.assertIn("The planning folder /data/acme/_planning/one is kept.", t["confirm"])
+        self.assertIn("also disband the room", t["confirm"])
+        self.assertEqual((t["callsAfterClick"], t["disband"]), (0, [False]), "asks first; the room is not disbanded by default")
+        self.assertFalse(t["afterCancel"])
+        self.assertEqual(t["callsAfterCancel"], 0)
+        self.assertEqual(t["disbandReset"], [False])
+        self.assertEqual(t["plain"], [["DELETE", "/ideas/one", None, 130000]], "without disband: no query")
+        self.assertTrue(t["busy"], "one request in flight")
+        self.assertTrue(t["error"] and t["rowStays"] and t["stillAsking"], "a failure is text, the row stays, the question stays")
+        self.assertEqual(t["withDisband"], [["DELETE", "/ideas/one?disband=true", None, 130000]])
+        self.assertEqual(t["reload"], ["/ideas"], "the list reloads after a remove")
+        self.assertEqual(t["after"], {"one": False, "two": True})
+
+    def test_the_idea_rules_are_the_ones_of_the_contract(self):
+        for words in ("Plan an idea with the team", "Start planning", "Describe your idea", "also disband the room", "is kept."):
+            self.assertIn(words, self.js)
+        self.assertIn("const KICKOFF_MAX = 8000", self.js)
+        self.assertIn("const SLUG_MAX = 41", self.js)
+        self.assertIn("'Webapp > Bots > '", self.js)
+        self.assertNotRegex(self.js, r"host\.navigate|host\.openWorkspace", "the page only tells where the room is")
+        self.assertNotRegex(self.js, r"\bsetInterval\b")
+
     def test_the_page_never_sends_a_message(self):
         # submit() sends; nothing of the page may name it, nor insertText/getDraft (not needed), nor the DOM of the composer
         self.assertNotRegex(self.js, r"composer\.(submit|insertText|getDraft|focus)\b")
@@ -1230,12 +1608,12 @@ class DesktopHalf(unittest.TestCase):
     def check_loading(self):
         steps = {s["label"]: s for s in self.sc["loading"]["steps"]}
         self.assertEqual(steps["mounted"]["calls"][0][:2], ["GET", "/clients/full"])
-        self.assertEqual([c[1] for c in steps["mounted"]["calls"]], ["/clients/full", "/settings", "/projects?cards=false"])
+        self.assertEqual([c[1] for c in steps["mounted"]["calls"]], ["/clients/full", "/settings", "/projects?cards=false", "/ideas"])
         self.assertIn("Loading the registry", steps["mounted"]["text"])
         for label in ("registry", "registry-later"):       # registry visible, counts still being read
             text = steps[label]["text"]
             self.assertEqual([c[1] for c in steps[label]["calls"]],
-                             ["/clients/full", "/settings", "/projects?cards=false", "/projects?cards=true", "/discord/channels",
+                             ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/projects?cards=true", "/discord/channels",
                               "/projects/widgets/pm-session", "/projects/gadgets/pm-session", "/projects/zed/pm-session"])
             self.assertNotIn("Loading card counts", text, "the row text says it; the header does not repeat it")
             for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
@@ -1244,7 +1622,7 @@ class DesktopHalf(unittest.TestCase):
             self.assertLess(text.index("acme (2)"), text.index("zeta (1)"), "grouped by client, sorted")
             self.assertIn("loading…", text)
             self.assertNotIn("unavailable", text)
-        self.assertGreater(steps["registry"]["calls"][3][2], 180_000, "longer than the backend's 180 s")
+        self.assertGreater(steps["registry"]["calls"][4][2], 180_000, "longer than the backend's 180 s")
         done = steps["counts"]["text"]
         self.assertIn("todo 2", done)
         self.assertIn("done 1", done)
@@ -1284,7 +1662,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(remove["callsAfterCancel"], 0)
         self.assertEqual(remove["deleteCall"], [["DELETE", "/projects/widgets?archive_board=true", None, 620000]])
         self.assertTrue(remove["disabledWhileBusy"], "one request in flight: the control is disabled meanwhile")
-        self.assertEqual(remove["reloadCalls"], ["/clients/full", "/settings", "/projects?cards=false"])
+        self.assertEqual(remove["reloadCalls"], ["/clients/full", "/settings", "/projects?cards=false", "/ideas"])
         self.assertIn("The route of the channel is dropped after the gateway is restarted", remove["confirmShown"])
         usage = sc["usage"]
         self.assertTrue(usage["loading"])

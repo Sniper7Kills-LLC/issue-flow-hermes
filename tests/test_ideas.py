@@ -239,7 +239,8 @@ class AddTests(Base):
         self.assertEqual(out["open"], "Webapp > Bots > acme / Inventory system planning")
         self.assertEqual({k: v for k, v in entry.items() if k != "createdAt"},
                          {"slug": "inventory", "client": "acme", "name": "Inventory system", "path": str(folder),
-                          "room": "ifp-idea-acme-inventory", "members": ["if-pm", "if-product", "if-architect"],
+                          "room": "ifp-idea-acme-inventory", "roomName": "acme / Inventory system planning",
+                          "members": ["if-pm", "if-product", "if-architect"],
                           "status": "planning", "projects": []})
         self.assertRegex(entry["createdAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(self.read_registry()["ideas"], [entry])
