@@ -29,9 +29,12 @@ PM_SKILLS = ["issue-flow-pm", "spec-to-issues", "spec-update", "project-planner"
              "project-review", "repo-mirror"]
 ROLE_SKILLS = {r: [s] for r, s in ROLES.items()}
 ROLE_SKILLS["if-pm"] = PM_SKILLS
-GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer")
-UNGUARDED = tuple(r for r in ROLES if r not in GUARDED)
-CARD_ROLES = tuple(r for r in ROLES if r != "if-pm")
+PLANNING = ("if-product", "if-architect", "if-ux", "if-qa")        # contract 12.4: SOUL.md, guard, no skill
+ALL_ROLES = tuple(ROLES) + PLANNING                                 # install.sh's ROLES, in its order
+GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING
+UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED)
+CARD_ROLES = tuple(r for r in ALL_ROLES if r != "if-pm")           # get the default model on creation
+SKILL_CARD_ROLES = tuple(r for r in ROLES if r != "if-pm")         # card roles that carry one skill
 NEW_ROLES = ("if-auditor", "if-explorer", "if-scribe")
 SHARED = ["forge.md", "ste.md", "external-apis.md", "finding-policy.md"]
 PLACEHOLDER_SKILL = "---\nname: issue-flow-verifier\ndescription: placeholder for the install tests\n---\n\nplaceholder verifier skill\n"
@@ -56,6 +59,7 @@ def build_repo(dest):
     shutil.copytree(ROOT / "plugins", dest / "plugins", ignore=ignore)           # --dashboard-plugin
     (dest / "scripts").mkdir()
     shutil.copy2(ROOT / "scripts" / "projects.py", dest / "scripts" / "projects.py")
+    shutil.copy2(ROOT / "scripts" / "room_client.py", dest / "scripts" / "room_client.py")
     (dest / "skills" / "issue-flow-verifier").mkdir()
     (dest / "skills" / "issue-flow-verifier" / "SKILL.md").write_text(PLACEHOLDER_SKILL)
     (dest / "profiles" / "if-verifier").mkdir()
@@ -66,6 +70,12 @@ def build_repo(dest):
         if not (dest / "skills" / skill / "SKILL.md").is_file():
             (dest / "skills" / skill).mkdir(parents=True, exist_ok=True)
             (dest / "skills" / skill / "SKILL.md").write_text(placeholder_skill(skill))
+        if not (dest / "profiles" / role / "SOUL.md").is_file():
+            (dest / "profiles" / role).mkdir(parents=True, exist_ok=True)
+            (dest / "profiles" / role / "SOUL.md").write_text("placeholder %s soul\n" % role)
+    # the planning roles have a SOUL.md and no skill; a SOUL.md not written yet gets a placeholder in
+    # this copy only (TestPlanningSources checks the real repository)
+    for role in PLANNING:
         if not (dest / "profiles" / role / "SOUL.md").is_file():
             (dest / "profiles" / role).mkdir(parents=True, exist_ok=True)
             (dest / "profiles" / role / "SOUL.md").write_text("placeholder %s soul\n" % role)
@@ -104,7 +114,7 @@ class InstallBase(unittest.TestCase):
     def profile(self, name):
         return self.home / "profiles" / name
 
-    def make_profiles(self, names=tuple(ROLES)):
+    def make_profiles(self, names=ALL_ROLES):
         for n in names:
             (self.profile(n) / "skills").mkdir(parents=True)
 
@@ -469,6 +479,11 @@ class FreshInstall(InstallBase):
             self.assertTrue(os.access(guard, os.X_OK), role)
         for role in UNGUARDED:
             self.assertFalse((self.profile(role) / "hooks").exists(), role)
+        # the planning roles: SOUL.md and the guard, and no skill
+        for role in PLANNING:
+            self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
+                             (self.repo / "profiles" / role / "SOUL.md").read_bytes(), role)
+            self.assertEqual(list((self.profile(role) / "skills").iterdir()), [], role)
 
     def test_guard_registered_through_hermes_config_set(self):
         self.make_profiles()
@@ -506,8 +521,8 @@ class FreshInstall(InstallBase):
         self.make_profiles()
         r = self.run_install()
         lines = [l for l in r.stdout.splitlines() if l.startswith("SUMMARY ")]
-        self.assertEqual(len(lines), len(ROLES), r.stdout)
-        for role in ROLES:
+        self.assertEqual(len(lines), len(ALL_ROLES), r.stdout)
+        for role in ALL_ROLES:
             self.assertEqual(len([l for l in lines if l.startswith("SUMMARY %s:" % role)]), 1)
         self.assertIn("skill=installed", lines[0])
         self.assertIn("guard=-", lines[0])
@@ -553,7 +568,7 @@ class Idempotent(InstallBase):
         self.assertEqual(self.calls(), calls_before)
         self.assertNotIn("installed skill", r.stdout)
         for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
-            self.assertIn("skill=unchanged", l)
+            self.assertIn("skill=-" if any(l.startswith("SUMMARY %s:" % p) for p in PLANNING) else "skill=unchanged", l)
             self.assertIn("soul=unchanged", l)
 
     def test_second_run_with_create_flag_creates_nothing_more(self):
@@ -580,7 +595,7 @@ class Profiles(InstallBase):
     def test_all_missing_are_named(self):
         r = self.run_install()
         self.assertNotEqual(r.returncode, 0)
-        for role in ROLES:
+        for role in ALL_ROLES:
             self.assertIn(role, r.stderr)
 
     def test_create_profiles_creates_only_missing_ones(self):
@@ -588,8 +603,8 @@ class Profiles(InstallBase):
         r = self.run_install("--create-profiles")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         creates = [c for c in self.calls() if " profile create " in c]
-        self.assertEqual(len(creates), 5, creates)  # all but if-worker and if-checker were missing
-        for c, role in zip(creates, ("if-pm", "if-verifier", "if-auditor", "if-explorer", "if-scribe")):
+        self.assertEqual(len(creates), 9, creates)  # all but if-worker and if-checker were missing
+        for c, role in zip(creates, ("if-pm", "if-verifier", "if-auditor", "if-explorer", "if-scribe") + PLANNING):
             self.assertIn("profile create %s " % role, c)
         for c in creates:
             self.assertIn("--no-alias", c)
@@ -602,9 +617,11 @@ class Profiles(InstallBase):
         r = self.run_install("--create-profiles")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         creates = [c.split(" profile create ")[1].split()[0] for c in self.calls() if " profile create " in c]
-        self.assertEqual(sorted(creates), sorted(ROLES))
+        self.assertEqual(sorted(creates), sorted(ALL_ROLES))
         for role in ROLES:
             self.assertTrue((self.installed(role) / "SKILL.md").is_file())
+        for role in PLANNING:
+            self.assertTrue((self.profile(role) / "SOUL.md").is_file(), role)
 
     def test_create_failure_is_reported(self):
         r = self.run_install("--create-profiles", env={"FAKE_CREATE_FAIL": "1"})
@@ -686,7 +703,7 @@ class DryRun(InstallBase):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(list(self.home.rglob("*")), [])
         self.assertEqual(self.calls(), [])
-        for role in ROLES:
+        for role in ALL_ROLES:
             self.assertIn("[dry-run] %s: create profile: %s profile create %s" % (role, FAKE, role), r.stdout)
 
     def test_dry_run_without_create_flag_still_stops_on_missing(self):
@@ -710,14 +727,14 @@ class Uninstall(InstallBase):
         self.assertEqual(self.run_install().returncode, 0)
         r = self.run_install("--uninstall")
         self.assertEqual(r.returncode, 0, r.stderr)
-        for role in ROLES:
-            for skill in ROLE_SKILLS[role]:
+        for role in ALL_ROLES:
+            for skill in ROLE_SKILLS.get(role, []):
                 self.assertFalse(self.installed(role, skill).exists(), (role, skill))
             self.assertTrue(self.profile(role).is_dir())
             self.assertTrue((self.profile(role) / "SOUL.md").is_file())
         self.assertFalse((self.profile("if-checker") / "hooks" / "readonly-guard.py").exists())
         self.assertIn("ACTION NEEDED", r.stdout)  # the config entry is the operator's to remove
-        self.assertEqual(len([l for l in r.stdout.splitlines() if l.startswith("SUMMARY ")]), len(ROLES))
+        self.assertEqual(len([l for l in r.stdout.splitlines() if l.startswith("SUMMARY ")]), len(ALL_ROLES))
 
     def test_uninstall_is_idempotent_and_leaves_other_skills(self):
         self.make_profiles()
@@ -739,7 +756,7 @@ class Uninstall(InstallBase):
 
 
 class AllRoles(InstallBase):
-    def test_seven_roles_installed_with_the_guard_on_four(self):
+    def test_eleven_roles_installed_with_the_guard_on_eight(self):
         self.make_profiles()
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -754,9 +771,13 @@ class AllRoles(InstallBase):
                 self.assertTrue((self.installed(role) / "references" / ref).is_file(), (role, ref))
             self.assertEqual((self.profile(role) / "hooks" / "readonly-guard.py").exists(), role in GUARDED, role)
         self.assertEqual((self.profile("if-verifier") / "SOUL.md").read_text(), PLACEHOLDER_SOUL)
-        self.assertEqual(sorted(p.name for p in (self.home / "profiles").iterdir()), sorted(ROLES))
+        self.assertEqual(sorted(p.name for p in (self.home / "profiles").iterdir()), sorted(ALL_ROLES))
         lines = {l.split(":")[0].split()[1]: l for l in r.stdout.splitlines() if l.startswith("SUMMARY ")}
-        self.assertEqual(sorted(lines), sorted(ROLES))
+        self.assertEqual(sorted(lines), sorted(ALL_ROLES))
+        for role in PLANNING:
+            self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
+                             (self.repo / "profiles" / role / "SOUL.md").read_bytes(), role)
+            self.assertTrue((self.profile(role) / "hooks" / "readonly-guard.py").is_file(), role)
         self.assertIn("guard=installed,registered", lines["if-verifier"])
         self.assertIn("guard=installed,registered", lines["if-checker"])
 
@@ -784,7 +805,8 @@ class AllRoles(InstallBase):
         self.assertEqual(r.returncode, 0, r.stderr)
         for role in GUARDED:
             self.assertFalse((self.profile(role) / "hooks" / "readonly-guard.py").exists(), role)
-            self.assertFalse(self.installed(role).exists(), role)
+            if role in ROLES:
+                self.assertFalse(self.installed(role).exists(), role)
             self.assertTrue((self.profile(role) / "SOUL.md").is_file(), role)
             self.assertIn("ACTION NEEDED: remove the readonly-guard entry", "\n".join(
                 l for l in r.stdout.splitlines() if l.startswith(role + ":")))
@@ -939,6 +961,9 @@ class Toolsets(InstallBase):
         self.assertEqual(got["if-scribe"], [
             "tools disable --platform cli memory clarify cronjob computer_use image_gen tts connections "
             "session_search delegation browser web code_execution"])
+        # planning roles: exactly the toolsets of the checker, nothing enabled, web left as it is
+        for role in PLANNING:
+            self.assertEqual(got[role], got["if-checker"], role)
 
     def test_state_after_install_matches_policy(self):
         self.make_profiles()
@@ -949,6 +974,7 @@ class Toolsets(InstallBase):
                           ("if-auditor", RO_OFF.split() + ["delegation", "code_execution", "browser", "web"]),
                           ("if-explorer", RO_OFF.split() + ["delegation", "code_execution"]),
                           ("if-scribe", RO_OFF.split() + ["delegation", "browser", "web", "code_execution"]),
+                          *((r, RO_OFF.split() + ["delegation", "code_execution", "browser"]) for r in PLANNING),
                           ("if-pm", "computer_use image_gen tts video video_gen x_search stt".split())):
             st = self.tool_state(role)
             for n in off:
@@ -959,6 +985,7 @@ class Toolsets(InstallBase):
                 "if-auditor": "terminal file vision skills todo",
                 "if-explorer": "web browser terminal file vision skills todo",
                 "if-scribe": "terminal file vision skills todo",
+                **{r: "web terminal file vision skills todo" for r in PLANNING},
                 "if-pm": "web browser terminal file code_execution vision skills todo kanban memory "
                          "session_search connections clarify delegation cronjob"}
         for role, names in keep.items():
@@ -971,7 +998,7 @@ class Toolsets(InstallBase):
         for c in self.calls():
             if " tools " in c:
                 role = c.split(" ")[0].split("/")[-1]
-                self.assertIn(role, ROLES)
+                self.assertIn(role, ALL_ROLES)
                 self.assertIn("--platform cli", c)
                 self.assertTrue(c.startswith(f"HERMES_HOME={self.profile(role)} "), c)
 
@@ -979,11 +1006,11 @@ class Toolsets(InstallBase):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
         n = len(self.tool_calls()["if-pm"]) + len(self.tool_calls()["if-checker"])
-        before = {r: self.tool_state(r) for r in ROLES}
+        before = {r: self.tool_state(r) for r in ALL_ROLES}
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.tool_calls()["if-pm"]) + len(self.tool_calls()["if-checker"]), n)
-        self.assertEqual({x: self.tool_state(x) for x in ROLES}, before)
+        self.assertEqual({x: self.tool_state(x) for x in ALL_ROLES}, before)
         for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
             self.assertIn("tools=unchanged", l)
 
@@ -1006,7 +1033,7 @@ class Toolsets(InstallBase):
         self.make_profiles()
         r = self.run_install()
         lines = [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]
-        self.assertEqual(len(lines), len(ROLES))
+        self.assertEqual(len(lines), len(ALL_ROLES))
         for l in lines:
             self.assertIn("tools=set", l)
         r = self.run_install("--dry-run")
@@ -1016,7 +1043,7 @@ class Toolsets(InstallBase):
     def test_one_report_line_per_profile(self):
         self.make_profiles()
         r = self.run_install()
-        for role in ROLES:
+        for role in ALL_ROLES:
             self.assertEqual(len([l for l in r.stdout.splitlines() if l.startswith(f"{role}: toolsets")]), 1)
 
     def test_dry_run_makes_no_hermes_call(self):
@@ -1030,12 +1057,12 @@ class Toolsets(InstallBase):
     def test_uninstall_makes_no_tools_call(self):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
-        state = {r: self.tool_state(r) for r in ROLES}
+        state = {r: self.tool_state(r) for r in ALL_ROLES}
         self.log.unlink()
         r = self.run_install("--uninstall")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([c for c in self.all_calls() if " tools " in c], [])
-        self.assertEqual({x: self.tool_state(x) for x in ROLES}, state)
+        self.assertEqual({x: self.tool_state(x) for x in ALL_ROLES}, state)
         for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
             self.assertIn("tools=left-alone", l)
 
@@ -1072,8 +1099,10 @@ class SevenSkills(InstallBase):
             self.assertTrue((self.profile("if-pm") / "skills" / rel).is_file(), rel)
         self.assertTrue((self.installed("if-pm", "spec-to-issues") / ".." / "issue-flow-pm" / "scripts" / "forge.py").is_file())
         # no other role gets the extra skills
-        for role in CARD_ROLES:
+        for role in SKILL_CARD_ROLES:
             self.assertEqual([p.name for p in (self.profile(role) / "skills").iterdir()], [ROLES[role]], role)
+        for role in PLANNING:
+            self.assertEqual(list((self.profile(role) / "skills").iterdir()), [], role)
 
     def test_a_different_file_in_a_skills_references_is_an_error(self):
         self.make_profiles()
@@ -1130,7 +1159,7 @@ class SevenSkills(InstallBase):
         line = [l for l in r.stdout.splitlines() if l.startswith("SUMMARY if-pm:")][0]
         self.assertIn("removed=7/7", line)
         self.assertIn("skills=" + ",".join(PM_SKILLS), line)
-        for role in ROLES:
+        for role in ALL_ROLES:
             self.assertEqual(len([l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)]), 1)
         r = self.run_install("--uninstall")
         self.assertIn("removed=0/7", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY if-pm:")][0])
@@ -1163,24 +1192,24 @@ class NewRoles(InstallBase):
         r = self.run_install("--create-profiles")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         creates = [c.split(" profile create ")[1].split()[0] for c in self.calls() if " profile create " in c]
-        self.assertEqual(creates, list(ROLES))
+        self.assertEqual(creates, list(ALL_ROLES))
         for role in NEW_ROLES:
             self.assertTrue((self.installed(role) / "SKILL.md").is_file(), role)
             self.assertTrue((self.profile(role) / "SOUL.md").is_file(), role)
             self.assertIn("profile=created", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
 
-    def test_guard_is_on_exactly_four_profiles(self):
+    def test_guard_is_on_exactly_eight_profiles(self):
         self.make_profiles()
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr)
-        have = sorted(role for role in ROLES if (self.profile(role) / "hooks" / "readonly-guard.py").exists())
-        self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer"]))
+        have = sorted(role for role in ALL_ROLES if (self.profile(role) / "hooks" / "readonly-guard.py").exists())
+        self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer", *PLANNING]))
         sets = [c for c in self.calls() if " config set " in c]
         self.assertEqual(sorted(Path(c.split()[0].split("=", 1)[1]).name for c in sets), have)
         for role in ("if-scribe", "if-worker", "if-pm"):
             self.assertFalse((self.profile(role) / "config.yaml").exists(), role)
 
-    def test_uninstall_removes_all_four_guards_and_every_skill(self):
+    def test_uninstall_removes_all_eight_guards_and_every_skill(self):
         self.make_profiles()
         self.run_install()
         r = self.run_install("--uninstall")
@@ -1189,12 +1218,12 @@ class NewRoles(InstallBase):
             self.assertFalse((self.profile(role) / "hooks" / "readonly-guard.py").exists(), role)
             self.assertIn("guard=removed,config-entry-remains",
                           [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
-        for role in ROLES:
-            for skill in ROLE_SKILLS[role]:
+        for role in ALL_ROLES:
+            for skill in ROLE_SKILLS.get(role, []):
                 self.assertFalse(self.installed(role, skill).exists(), (role, skill))
             self.assertTrue((self.profile(role) / "SOUL.md").is_file())
 
-    def test_hint_covers_all_four_guarded_profiles(self):
+    def test_hint_covers_all_eight_guarded_profiles(self):
         self.make_profiles()
         r = self.run_install()
         for role in GUARDED:
@@ -1203,7 +1232,7 @@ class NewRoles(InstallBase):
         for role in UNGUARDED:
             self.assertNotIn("HERMES_HOME=%s %s config set hooks_auto_accept" % (self.profile(role), FAKE), r.stdout)
 
-    def test_second_run_is_idempotent_for_all_seven_roles(self):
+    def test_second_run_is_idempotent_for_all_eleven_roles(self):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
         before = snapshot(self.home)
@@ -1212,7 +1241,8 @@ class NewRoles(InstallBase):
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.calls(), [c for c in self.all_calls()[:n] if " tools list" not in c])
         for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
-            self.assertIn("skill=unchanged", l)
+            if not any(l.startswith("SUMMARY %s:" % p) for p in PLANNING):
+                self.assertIn("skill=unchanged", l)
             self.assertIn("tools=unchanged", l)
 
 
@@ -1255,7 +1285,7 @@ class ModelStep(InstallBase):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "m1"})
         self.assertEqual(r.returncode, 0, r.stderr)
         got = sorted(Path(c.split()[0].split("=", 1)[1]).name for c in self.model_calls())
-        self.assertEqual(got, ["if-auditor", "if-explorer", "if-scribe", "if-verifier"])
+        self.assertEqual(got, sorted(["if-auditor", "if-explorer", "if-scribe", "if-verifier", *PLANNING]))
         for role in ("if-worker", "if-checker"):
             self.assertIn("model=-", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
         # without the variable: ACTION lines only for the created ones
@@ -1287,6 +1317,246 @@ class ModelStep(InstallBase):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertIn("model=FAILED", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY if-worker:")][0])
         self.assertIn("if-worker: ACTION NEEDED: 'hermes config set model' failed", r.stdout)
+
+
+class PlanningRoles(InstallBase):
+    """Contract 12.4: if-product, if-architect, if-ux, if-qa: SOUL.md, guard, checker toolsets, no skill."""
+
+    DESCRIPTIONS = {
+        "if-product": "issue-flow product planner: scope, users and priorities in a planning room; read-only.",
+        "if-architect": "issue-flow architect: stack, data model, interfaces and repository layout in a planning room; read-only.",
+        "if-ux": "issue-flow UX planner: flows, screens and states in a planning room; read-only.",
+        "if-qa": "issue-flow QA planner: testability and acceptance criteria in a planning room; read-only.",
+    }
+
+    def summary(self, r, role):
+        return [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0]
+
+    def test_the_real_repository_has_a_soul_for_each_planning_role(self):
+        missing = [str(ROOT / "profiles" / r / "SOUL.md") for r in PLANNING
+                   if not (ROOT / "profiles" / r / "SOUL.md").is_file()]
+        self.assertEqual(missing, [], "missing SOUL.md source file(s): %s" % ", ".join(missing))
+
+    def test_a_missing_soul_stops_the_run_and_names_the_file(self):
+        self.make_profiles()
+        for role in PLANNING:
+            src = self.repo / "profiles" / role / "SOUL.md"
+            saved = src.read_bytes()
+            src.unlink()
+            try:
+                before = snapshot(self.home)
+                r = self.run_install()
+                self.assertNotEqual(r.returncode, 0, role)
+                self.assertIn("missing %s" % src, r.stderr)
+                self.assertEqual(snapshot(self.home), before)
+                self.assertEqual(self.calls(), [])
+            finally:
+                src.write_bytes(saved)
+
+    def test_soul_installed_no_skill_and_no_skill_line_anywhere(self):
+        self.make_profiles()
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        for role in PLANNING:
+            self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
+                             (self.repo / "profiles" / role / "SOUL.md").read_bytes(), role)
+            self.assertEqual(list((self.profile(role) / "skills").iterdir()), [], role)
+            self.assertFalse([l for l in r.stdout.splitlines() if l.startswith(role + ": ") and "skill" in l.lower()
+                              and "guard" not in l], role)
+            line = self.summary(r, role)
+            self.assertIn("skill=- skills=- soul=installed guard=installed,registered tools=set", line)
+        self.assertNotIn("skill=installed skills= ", r.stdout)
+
+    def test_skill_step_does_not_create_the_skills_directory(self):
+        for role in PLANNING:
+            self.profile(role).mkdir(parents=True)      # a profile with no skills/ at all
+        self.make_profiles(tuple(r for r in ALL_ROLES if r not in PLANNING))
+        self.assertEqual(self.run_install().returncode, 0)
+        for role in PLANNING:
+            self.assertFalse((self.profile(role) / "skills").exists(), role)
+
+    def test_guard_registration_and_toolsets_follow_the_checker(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        for role in PLANNING:
+            self.assertIn("readonly-guard.py", (self.profile(role) / "config.yaml").read_text(), role)
+            self.assertEqual(self.tool_state(role), self.tool_state("if-checker"), role)
+            self.assertEqual(self.tool_state(role)["web"], "enabled")
+            self.assertEqual(self.tool_state(role)["browser"], "disabled")
+
+    def test_create_profiles_uses_the_exact_descriptions_and_sets_the_model(self):
+        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        for role, text in self.DESCRIPTIONS.items():
+            creates = [c for c in self.calls() if " profile create %s " % role in c]
+            self.assertEqual(len(creates), 1, role)
+            self.assertTrue(creates[0].endswith('--description %s' % text) or text in creates[0], creates[0])
+            self.assertIn("model: std-m", (self.profile(role) / "config.yaml").read_text())
+            line = self.summary(r, role)
+            self.assertIn("model=set", line)
+            self.assertIn("profile=created", line)
+
+    def test_without_a_model_variable_each_created_planning_profile_gets_an_action_line(self):
+        r = self.run_install("--create-profiles")
+        for role in PLANNING:
+            self.assertEqual(len([l for l in r.stdout.splitlines()
+                                  if l.startswith(role + ": ACTION NEEDED: new profile")]), 1, role)
+
+    def test_an_existing_planning_profile_gets_no_model(self):
+        self.make_profiles()
+        r = self.run_install(env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
+        self.assertEqual([c for c in self.calls() if " config set model " in c], [])
+        for role in PLANNING:
+            self.assertIn("model=-", self.summary(r, role))
+
+    def test_a_non_empty_soul_is_kept_without_force_and_replaced_with_it(self):
+        self.make_profiles()
+        for role in PLANNING:
+            (self.profile(role) / "SOUL.md").write_text("mine\n")
+        r = self.run_install()
+        for role in PLANNING:
+            self.assertEqual((self.profile(role) / "SOUL.md").read_text(), "mine\n")
+            self.assertIn("soul=kept", self.summary(r, role))
+        r = self.run_install("--force-soul")
+        for role in PLANNING:
+            self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
+                             (self.repo / "profiles" / role / "SOUL.md").read_bytes())
+            self.assertIn("soul=overwritten", self.summary(r, role))
+
+    def test_dry_run_changes_nothing_and_names_the_planning_roles(self):
+        r = self.run_install("--dry-run", "--create-profiles")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(list(self.home.rglob("*")), [])
+        self.assertEqual(self.all_calls(), [])
+        for role in PLANNING:
+            self.assertIn("[dry-run] %s: installed SOUL.md" % role, r.stdout)
+            self.assertIn("[dry-run] %s: register guard" % role, r.stdout)
+            self.assertNotIn("%s: installed skill" % role, r.stdout)
+            line = self.summary(r, role)
+            self.assertIn("skill=- skills=-", line)
+        self.make_profiles()
+        before = snapshot(self.home)
+        self.assertEqual(self.run_install("--dry-run").returncode, 0)
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_uninstall_removes_the_guard_and_no_skill_and_keeps_soul(self):
+        self.make_profiles()
+        self.run_install()
+        foreign = self.profile("if-ux") / "skills" / "mine" / "SKILL.md"
+        foreign.parent.mkdir()
+        foreign.write_text("keep")
+        r = self.run_install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for role in PLANNING:
+            self.assertFalse((self.profile(role) / "hooks" / "readonly-guard.py").exists(), role)
+            self.assertTrue((self.profile(role) / "SOUL.md").is_file(), role)
+            line = self.summary(r, role)
+            self.assertIn("skill=- skills=- removed=0/0 guard=removed,config-entry-remains", line)
+            self.assertFalse([l for l in r.stdout.splitlines() if l.startswith(role + ": remove skill")], role)
+        self.assertEqual(foreign.read_text(), "keep")
+        before = snapshot(self.home)
+        self.assertEqual(self.run_install("--uninstall").returncode, 0)
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_uninstall_without_profiles_reports_them_absent(self):
+        r = self.run_install("--uninstall")
+        for role in PLANNING:
+            self.assertIn("SUMMARY %s: profile=absent" % role, r.stdout)
+
+    def test_closing_notes_cover_the_gateway_and_the_guard_hint_names_the_planning_roles(self):
+        self.make_profiles()
+        r = self.run_install()
+        self.assertRegex(r.stdout, r"running gateway serves a new profile only after its next profile rescan or a restart")
+        self.assertIn("planning room needs", r.stdout)
+        for role in PLANNING:
+            self.assertIn("HERMES_HOME=%s %s config set hooks_auto_accept true" % (self.profile(role), FAKE), r.stdout)
+
+    def test_help_names_the_planning_roles_and_the_room_client(self):
+        out = self.run_install("--help").stdout
+        for role in PLANNING:
+            self.assertIn(role, out)
+        self.assertIn("room_client.py", out)
+        self.assertNotIn("set -euo", out)
+        self.assertIn("the hermes CLI only for --create-profiles", out)       # the last line is still there
+
+
+class RoomClientInstall(InstallBase):
+    """--dashboard-plugin also installs scripts/room_client.py beside projects.py (contract 12.4)."""
+
+    def setUp(self):
+        super().setUp()
+        self.dst = self.home / "issue-flow" / "room_client.py"
+        self.src = self.repo / "scripts" / "room_client.py"
+
+    def test_installed_beside_projects_py_executable_and_reported(self):
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.dst.read_bytes(), self.src.read_bytes())
+        self.assertTrue(os.access(self.dst, os.X_OK))
+        self.assertTrue((self.home / "issue-flow" / "projects.py").is_file())
+        self.assertIn("installed room_client.py -> %s" % self.dst, r.stdout)
+        self.assertIn("room_client=installed", r.stdout)
+        self.assertEqual(self.all_calls(), [])
+
+    def test_second_run_is_unchanged_and_writes_nothing(self):
+        self.run_install("--dashboard-plugin")
+        before = snapshot(self.home)
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertIn("room_client.py unchanged", r.stdout)
+        self.assertIn("room_client=unchanged", r.stdout)
+
+    def test_replaced_whole_when_different_or_not_executable(self):
+        self.run_install("--dashboard-plugin")
+        self.dst.write_text("old\n")
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("replaced room_client.py", r.stdout)
+        self.assertEqual(self.dst.read_bytes(), self.src.read_bytes())
+        self.dst.chmod(0o644)
+        r = self.run_install("--dashboard-plugin")
+        self.assertIn("room_client=replaced", r.stdout)
+        self.assertTrue(os.access(self.dst, os.X_OK))
+        self.assertEqual([p.name for p in self.dst.parent.iterdir() if ".new." in p.name], [])
+
+    def test_dry_run_changes_nothing(self):
+        r = self.run_install("--dashboard-plugin", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[dry-run] installed room_client.py", r.stdout)
+        self.assertFalse(self.dst.exists())
+        self.run_install("--dashboard-plugin")
+        self.dst.write_text("old\n")
+        before = snapshot(self.home)
+        r = self.run_install("--dashboard-plugin", "--dry-run")
+        self.assertIn("[dry-run] replaced room_client.py", r.stdout)
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_uninstall_removes_it_and_keeps_the_registry(self):
+        self.run_install("--dashboard-plugin")
+        registry = self.home / "issue-flow" / "projects.json"
+        registry.write_text("{}\n")
+        r = self.run_install("--dashboard-plugin", "--uninstall", "--dry-run")
+        self.assertIn("[dry-run] remove %s" % self.dst, r.stdout)
+        self.assertTrue(self.dst.exists())
+        r = self.run_install("--dashboard-plugin", "--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.dst.exists())
+        self.assertFalse((self.home / "issue-flow" / "projects.py").exists())
+        self.assertEqual(registry.read_text(), "{}\n")
+        self.assertIn("room_client=removed", r.stdout)
+        r = self.run_install("--dashboard-plugin", "--uninstall")
+        self.assertIn("room_client=absent", r.stdout)
+
+    def test_a_missing_source_stops_before_anything_is_written(self):
+        self.src.unlink()
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("missing %s" % self.src, r.stderr)
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_the_profile_install_does_not_install_it(self):
+        self.make_profiles()
+        self.run_install()
+        self.assertFalse(self.dst.exists())
 
 
 if __name__ == "__main__":

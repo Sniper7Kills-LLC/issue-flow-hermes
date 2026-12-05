@@ -111,6 +111,30 @@ if argv[0] == "config":
     print("fake hermes: unexpected " + joined, file=sys.stderr)
     sys.exit(3)
 
+if argv[:3] == ["gateway", "tickets", "--serve"]:
+    # The ticket call of scripts/room_client.py: one request line on stdin, JSON lines on stdout.
+    # $FAKE_GATEWAY_ORIGIN is the api_origin; $FAKE_GATEWAY_TICKET the ticket (default "tkt-fake-secret");
+    # $FAKE_TICKET_MODE: "ok" (default), "refuse" ({"id":1,"ok":false,...}), "noserver" (a
+    # {"type":"error"} line and exit 1), "nohello", "noreply" (no ticket line), "hang" (sleeps).
+    mode = os.environ.get("FAKE_TICKET_MODE", "ok")
+    request = sys.stdin.readline()
+    if mode == "hang":
+        import time
+        time.sleep(30)
+    if mode == "noserver":
+        print(json.dumps({"type": "error", "error": {"code": "no_gateway", "reason_code": "not_running",
+                                                     "message": "no gateway"}}))
+        sys.exit(1)
+    if mode != "nohello":
+        print(json.dumps({"type": "hello", "protocol": 1,
+                          "endpoint": {"api_origin": os.environ.get("FAKE_GATEWAY_ORIGIN", ""), "extra": 1}}))
+    if mode == "refuse":
+        print(json.dumps({"id": 1, "ok": False, "error": {"code": "forbidden", "message": "refused"}}))
+    elif mode != "noreply":
+        print(json.dumps({"id": json.loads(request).get("id"), "ok": True,
+                          "ticket": os.environ.get("FAKE_GATEWAY_TICKET", "tkt-fake-secret"), "expires_in": 30}))
+    sys.exit(0)
+
 assert argv[0] == "kanban", argv
 rest = argv[1:]
 if rest[:1] == ["--board"]:

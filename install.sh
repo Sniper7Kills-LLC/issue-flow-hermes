@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — install the issue-flow Hermes port into the seven role profiles.
+# install.sh — install the issue-flow Hermes port into the eleven role profiles.
 #
 #   if-pm       seven skills: issue-flow-pm, spec-to-issues, spec-update, project-planner,
 #               project-inherit, project-review, repo-mirror  + SOUL.md
@@ -9,6 +9,9 @@
 #   if-auditor  skill issue-flow-auditor   + SOUL.md + the read-only guard
 #   if-explorer skill issue-flow-explorer  + SOUL.md + the read-only guard
 #   if-scribe   skill issue-flow-scribe    + SOUL.md
+#   if-product, if-architect, if-ux, if-qa   planning-room roles (contract 12.4): SOUL.md + the
+#               read-only guard + the toolsets of if-checker, and NO skill (none installed, none
+#               removed). They get the default model like a card role when this run creates them.
 #
 # Target: $HERMES_HOME when set, else ~/.hermes. Profiles live in <target>/profiles/<name>/.
 # Skills go to <profile>/skills/<skill>/ (Hermes finds a skill by directory name or frontmatter
@@ -22,10 +25,11 @@
 #                      (toolsets and models are not touched)
 #   --dashboard-plugin install only the projects dashboard plugin (no profile is needed or touched):
 #                      plugins/issue-flow-projects/ -> <target>/plugins/issue-flow-projects/ and
-#                      scripts/projects.py -> <target>/issue-flow/projects.py, each replaced whole,
-#                      unchanged when identical. Prints ACTION lines: the plugin must be enabled
+#                      scripts/projects.py -> <target>/issue-flow/projects.py and
+#                      scripts/room_client.py -> <target>/issue-flow/room_client.py, each replaced
+#                      whole, unchanged when identical. Prints ACTION lines: the plugin must be enabled
 #                      (`hermes plugins enable issue-flow-projects`); config is not edited.
-#                      With --uninstall: remove both; projects.json is never touched.
+#                      With --uninstall: remove all three; projects.json is never touched.
 #                      The package's desktop half (desktop/plugin.js, for the Hermes desktop app and
 #                      the Webapp) travels in that same folder. Nothing is copied to
 #                      <target>/desktop-plugins/ here: Hermes does that itself, with its own
@@ -49,9 +53,9 @@ HERMES_BIN="${ISSUE_FLOW_HERMES_BIN:-hermes}"
 SHARED_REFS=(forge.md ste.md external-apis.md finding-policy.md)
 GUARD_NAME=readonly-guard.py
 GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage'
-ROLES=(if-pm if-worker if-checker if-verifier if-auditor if-explorer if-scribe)
-GUARDED_ROLES=(if-checker if-verifier if-auditor if-explorer)   # read-only roles: they get the guard
-CARD_ROLES=(if-worker if-checker if-verifier if-auditor if-explorer if-scribe)   # get the default model on creation
+ROLES=(if-pm if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa)
+GUARDED_ROLES=(if-checker if-verifier if-auditor if-explorer if-product if-architect if-ux if-qa)   # read-only roles: they get the guard
+CARD_ROLES=(if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa)   # get the default model on creation
 MODEL_STANDARD="${ISSUE_FLOW_MODEL_STANDARD:-}"
 
 # Toolsets per role. Platform `cli` is what Kanban card runs use (plus `kanban`, added at launch).
@@ -66,13 +70,18 @@ declare -A TOOLS_OFF=(
   [if-auditor]="${RO_OFF[*]} delegation code_execution browser web"   # as if-checker, web off
   [if-explorer]="${RO_OFF[*]} delegation code_execution"              # as if-verifier
   [if-scribe]="${RO_OFF[*]} delegation browser web code_execution"    # as if-worker, four more off
+  [if-product]="${RO_OFF[*]} delegation code_execution browser"       # planning roles: as if-checker
+  [if-architect]="${RO_OFF[*]} delegation code_execution browser"
+  [if-ux]="${RO_OFF[*]} delegation code_execution browser"
+  [if-qa]="${RO_OFF[*]} delegation code_execution browser"
 )
 declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifier]="browser"
-                     [if-auditor]="" [if-explorer]="browser" [if-scribe]="")
+                     [if-auditor]="" [if-explorer]="browser" [if-scribe]=""
+                     [if-product]="" [if-architect]="" [if-ux]="" [if-qa]="")
 
 CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0 DASHBOARD=0
 
-usage() { sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,47p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
@@ -97,6 +106,7 @@ skills_for() { # profile -> its skill names, space separated
     if-auditor) echo issue-flow-auditor ;;
     if-explorer) echo issue-flow-explorer ;;
     if-scribe) echo issue-flow-scribe ;;
+    if-product|if-architect|if-ux|if-qa) ;;   # planning roles: no skill
   esac
 }
 card_role() { local r; for r in "${CARD_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
@@ -110,6 +120,10 @@ description_for() {
     if-auditor) echo "issue-flow auditor: audits a project against its spec and standards; read-only." ;;
     if-explorer) echo "issue-flow explorer: explores a running application and reports what it finds; read-only." ;;
     if-scribe) echo "issue-flow scribe: writes user documentation from a running application." ;;
+    if-product) echo "issue-flow product planner: scope, users and priorities in a planning room; read-only." ;;
+    if-architect) echo "issue-flow architect: stack, data model, interfaces and repository layout in a planning room; read-only." ;;
+    if-ux) echo "issue-flow UX planner: flows, screens and states in a planning room; read-only." ;;
+    if-qa) echo "issue-flow QA planner: testability and acceptance criteria in a planning room; read-only." ;;
   esac
 }
 profile_dir() { echo "$HERMES_ROOT/profiles/$1"; }
@@ -198,6 +212,11 @@ declare -A S_SKILL S_SKILLS S_SOUL S_GUARD S_TOOLS S_MODEL
 install_skill() { # profile: every skill of the profile, one status word for the summary
   local p="$1" skill pd target state word seen="" names=()
   pd="$(profile_dir "$p")"
+  if [ -z "$(skills_for "$p")" ]; then   # a role with no skill installs nothing and says nothing
+    S_SKILL[$p]=-
+    S_SKILLS[$p]=-
+    return
+  fi
   for skill in $(skills_for "$p"); do
     target="$pd/skills/$skill"
     names+=("$skill")
@@ -409,7 +428,7 @@ uninstall_profile() { # profile
     echo "SUMMARY $p: profile=absent skill=- guard=- tools=left-alone"
     return
   fi
-  for skill in "${names[@]}"; do
+  for skill in ${names[@]+"${names[@]}"}; do
     target="$pd/skills/$skill"
     if [ -e "$target" ]; then
       say "$p: remove skill $target"
@@ -417,8 +436,10 @@ uninstall_profile() { # profile
       removed=$((removed+1))
     fi
   done
-  local sk=absent gd=-
+  local sk=absent gd=- skl
   [ "$removed" -gt 0 ] && sk=removed
+  skl="$(IFS=,; echo "${names[*]:-}")"
+  if [ "${#names[@]}" = 0 ]; then sk=-; skl=-; fi
   if guarded "$p"; then
     gd=absent
     if [ -e "$pd/hooks/$GUARD_NAME" ]; then
@@ -432,7 +453,7 @@ uninstall_profile() { # profile
       gd="$gd,config-entry-remains"
     fi
   fi
-  echo "SUMMARY $p: profile=present skill=$sk skills=$(IFS=,; echo "${names[*]}") removed=$removed/${#names[@]} guard=$gd soul=left-alone tools=left-alone"
+  echo "SUMMARY $p: profile=present skill=$sk skills=$skl removed=$removed/${#names[@]} guard=$gd soul=left-alone tools=left-alone"
 }
 
 declare -A CREATED_NOW
@@ -443,6 +464,8 @@ PLUGIN_SRC="$REPO/plugins/$PLUGIN_NAME"
 PLUGIN_DST="$HERMES_ROOT/plugins/$PLUGIN_NAME"
 SCRIPT_SRC="$REPO/scripts/projects.py"
 SCRIPT_DST="$HERMES_ROOT/issue-flow/projects.py"
+ROOM_SRC="$REPO/scripts/room_client.py"
+ROOM_DST="$HERMES_ROOT/issue-flow/room_client.py"
 DESKTOP_COPY="$HERMES_ROOT/desktop-plugins/$PLUGIN_NAME"   # Hermes' own copy of desktop/plugin.js
 PACKAGE_MARKER=.hermes-package.json
 
@@ -468,10 +491,11 @@ check_dashboard_sources() {
     [ -f "$PLUGIN_SRC/$f" ] || die "missing $PLUGIN_SRC/$f"
   done
   [ -f "$SCRIPT_SRC" ] || die "missing $SCRIPT_SRC"
+  [ -f "$ROOM_SRC" ] || die "missing $ROOM_SRC"
 }
 
 install_dashboard() {
-  local pstate sstate
+  local pstate sstate rstate
   mkdir -p "$STAGE/plugin"
   cp -R "$PLUGIN_SRC/." "$STAGE/plugin/"
   find "$STAGE/plugin" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} + 2>/dev/null || true
@@ -502,10 +526,24 @@ install_dashboard() {
       mv -f "$SCRIPT_DST.new.$$" "$SCRIPT_DST"
     fi
   fi
+  if [ -f "$ROOM_DST" ] && cmp -s "$ROOM_SRC" "$ROOM_DST" && [ -x "$ROOM_DST" ]; then
+    rstate=unchanged
+    say "room_client.py unchanged: $ROOM_DST"
+  else
+    rstate=installed
+    [ -e "$ROOM_DST" ] && rstate=replaced
+    say "$rstate room_client.py -> $ROOM_DST"
+    if [ "$DRY" = 0 ]; then
+      mkdir -p "$(dirname "$ROOM_DST")"
+      cp "$ROOM_SRC" "$ROOM_DST.new.$$"
+      chmod 755 "$ROOM_DST.new.$$"
+      mv -f "$ROOM_DST.new.$$" "$ROOM_DST"
+    fi
+  fi
   local dstate
   dstate="$(desktop_copy_state)"
   say "desktop half: desktop/plugin.js is in $PLUGIN_DST/desktop/ ($dstate at $DESKTOP_COPY); Hermes copies it, this script does not"
-  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate"
+  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate"
   echo "ACTION NEEDED: enable the dashboard plugin (Hermes serves a user plugin only while enabled; config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins enable $PLUGIN_NAME"
   echo "ACTION NEEDED: in the Hermes desktop app or the Webapp open Capabilities > Plugins, press Rescan, then switch on both columns of the $PLUGIN_NAME row (Desktop: a package's desktop half starts off; Agent: serves its backend), restart the gateway, and open Projects in the sidebar."
   if [ "$dstate" = hand-installed ]; then
@@ -515,7 +553,7 @@ install_dashboard() {
 }
 
 uninstall_dashboard() {
-  local pstate=absent sstate=absent
+  local pstate=absent sstate=absent rstate=absent
   if [ -e "$PLUGIN_DST" ]; then
     say "remove dashboard plugin $PLUGIN_DST"
     [ "$DRY" = 1 ] || rm -rf "$PLUGIN_DST"
@@ -526,9 +564,14 @@ uninstall_dashboard() {
     [ "$DRY" = 1 ] || rm -f "$SCRIPT_DST"
     sstate=removed
   fi
+  if [ -e "$ROOM_DST" ]; then
+    say "remove $ROOM_DST"
+    [ "$DRY" = 1 ] || rm -f "$ROOM_DST"
+    rstate=removed
+  fi
   local dstate
   dstate="$(desktop_copy_state)"
-  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate"
+  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate"
   echo "ACTION NEEDED: take the plugin out of the enabled list (config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins disable $PLUGIN_NAME"
   case "$dstate" in
     copied) echo "NOTE: the desktop copy $DESKTOP_COPY is Hermes' own and is left for Hermes: it drops it at its next scan, now that the package is gone (Capabilities > Plugins > Rescan does it at once)." ;;
@@ -583,7 +626,7 @@ cat <<EOF
 
 After install, by hand:
   1. A shell hook runs only after consent. Approve it once for each guarded profile
-     (if-checker, if-verifier, if-auditor, if-explorer), or the guard is silently skipped:
+     (if-checker, if-verifier, if-auditor, if-explorer, if-product, if-architect, if-ux, if-qa), or the guard is silently skipped:
      set auto-accept for each profile
 $(for r in "${GUARDED_ROLES[@]}"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN config set hooks_auto_accept true"; done)
      then verify with
@@ -591,4 +634,7 @@ $(for r in "${GUARDED_ROLES[@]}"; do echo "         HERMES_HOME=$(profile_dir "$
   2. Set each profile's model and credentials (blank profiles copy the active profile's keys; a
      profile created by this run got ISSUE_FLOW_MODEL_STANDARD, or an ACTION line above).
   3. Load the skills in running sessions with /reload-skills, or start new sessions.
+  4. A running gateway serves a new profile only after its next profile rescan or a restart.
+     A planning room needs if-product, if-architect, if-ux and if-qa served: rescan or restart
+     the gateway after creating them. The planning roles have no skill.
 EOF
