@@ -980,6 +980,174 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   out.scenarios.pmConversation = s
 }
 
+// ---- ideas and planning rooms (contract 12.5) ------------------------------------------------
+const idea = (slug, client, extra = {}) => ({
+  slug, client, name: slug[0].toUpperCase() + slug.slice(1) + ' system', path: '/data/' + client + '/_planning/' + slug, room: 'ifp-idea-' + client + '-' + slug,
+  members: ['if-pm', 'if-product', 'if-architect'], status: 'planning', projects: [], createdAt: '2026-12-05T20:00:00Z', ...extra
+})
+const FOLDER_NONE = { exists: true, spec: false, specStatus: null, repositories: null }
+const roomState = (extra = {}) => ({ working: false, blocked: false, pendingActions: 0, latestSeq: 9, messages: 4, lastActivity: 'settled', waitingForOperator: false, lastMessageAt: '2026-12-05T20:10:00Z', ...extra })
+async function ideasLoaded(list, answers = {}, opts = {}) {
+  const h = await loaded()
+  await reply(h, '/ideas', { ideas: list })
+  for (const i of list) if (i.slug in answers) await reply(h, '/ideas/' + i.slug, answers[i.slug])
+  return h
+}
+{
+  const s = {}
+  // no idea, no form: nothing but the button
+  {
+    const h = await loaded(); await reply(h, '/ideas', { ideas: [] })
+    s.empty = { ideasTitle: findAll('span', n => textOf(n).trim() === 'Ideas').length, button: hasButton('Plan an idea with the team'), kind: kindOf('Plan an idea with the team'),
+      ideasCall: summary(h).filter(c => c[1].startsWith('/ideas')), form: has('ifp-idea-text') }
+  }
+  // the list failing is text in the Ideas section; the rest of the page stays
+  {
+    const h = await loaded(); await fail(h, '/ideas', new Error('404: {"detail":"Not Found"}'))
+    s.listFails = { text: pageText(), projects: pageText().includes('widgets') }
+  }
+  // the form
+  {
+    const h = await loaded(); await reply(h, '/ideas', { ideas: [] })
+    const n = h.calls.length
+    await click('Plan an idea with the team')
+    s.noCallOnOpen = h.calls.length - n
+    s.order = ['ifp-idea-client', 'ifp-idea-name', 'ifp-idea-slug', 'ifp-idea-role-pm', 'ifp-idea-text'].map(has)
+    const ids = []; walk(tree, x => { if (x.props && typeof x.props.id === 'string' && x.props.id.startsWith('ifp-idea-')) ids.push(x.props.id) })
+    s.ids = ids
+    s.clientOptions = options('ifp-idea-client').map(o => o.value)
+    s.roles = ['pm', 'product', 'architect', 'ux', 'qa'].map(k => [k, byId('ifp-idea-role-' + k).props.checked, !!byId('ifp-idea-role-' + k).props.disabled])
+    s.roleText = pageText()
+    s.placeholder = byId('ifp-idea-text').props.placeholder
+    s.textTag = byId('ifp-idea-text').tag
+    s.count0 = pageText().includes('0 / 8000')
+    await type('ifp-idea-name', 'Inventory system, v2!  ')
+    s.slugFollows = val('ifp-idea-slug')
+    await type('ifp-idea-name', '--Ünï  Ünï ' + 'x'.repeat(60))
+    s.slugLong = val('ifp-idea-slug')
+    await type('ifp-idea-name', '')
+    s.slugEmpty = val('ifp-idea-slug')
+    await type('ifp-idea-name', 'Second thing'); await type('ifp-idea-slug', 'Bad Slug')
+    s.slugProblem = pageText().includes('Slug: lowercase letters, digits and -, at most 41 characters.')
+    await type('ifp-idea-name', 'Third thing'); s.slugKept = val('ifp-idea-slug')
+    await type('ifp-idea-slug', 'third')
+    await type('ifp-idea-name', 'x'.repeat(81)); s.nameProblem = pageText().includes('At most 80 characters.')
+    // nothing is sent while the form is invalid
+    const m = h.calls.length
+    await click('Start planning'); s.invalidText = pageText(); s.invalidCalls = h.calls.length - m
+    await type('ifp-idea-text', 'é'.repeat(8001)); s.tooLong = pageText().includes('At most 8000 characters.'); s.tooLongCount = pageText().includes('8001 / 8000')
+    await type('ifp-idea-text', 'ok\u0007'); s.control = pageText().includes('The text has a control character.')
+    await type('ifp-idea-text', '  \n '); s.blank = pageText().includes('Describe the idea')
+    await type('ifp-idea-text', '😀'.repeat(8000)); s.emojiOk = !pageText().includes('At most 8000') && pageText().includes('8000 / 8000')
+    out.scenarios.ideaForm = s
+  }
+  // submit: default team, then the other teams
+  {
+    const h = await loaded(); await reply(h, '/ideas', { ideas: [] })
+    await click('Plan an idea with the team')
+    const t = {}
+    await type('ifp-idea-client', 'acme'); await type('ifp-idea-name', '  Inventory system '); await type('ifp-idea-text', '  A system for stock.\nTwo lines.  ')
+    const m = h.calls.length
+    await click('Start planning'); t.post = summary(h, m)
+    t.busy = { text: pageText().includes('The room is being created. This takes up to half a minute.'), button: buttonDisabled('Start planning'), cancel: buttonDisabled('Cancel'), fields: byId('ifp-idea-text').props.disabled }
+    t.second = await click('Start planning').then(() => 'clicked', e => String(e.message).slice(0, 40))
+    await reply(h, '/ideas', { idea: idea('inventory', 'acme', { name: 'Inventory system' }), created: { folder: true, room: true, kickoff: true }, open: 'Webapp > Bots > Acme Corp / Inventory system planning' })
+    t.after = pageText(); t.formClosed = !has('ifp-idea-text')
+    t.reload = summary(h, m + 1).map(c => c[1])
+    t.noHostCalls = { navigated: [...globalThis.__hostTouched].includes('host.navigate'), openedWorkspace: [...globalThis.__hostTouched].includes('host.openWorkspace') }
+    await reply(h, '/ideas', { ideas: [idea('inventory', 'acme', { name: 'Inventory system' })] })
+    t.row = pageText().includes('Inventory system') && pageText().includes('Acme Corp / Inventory system planning')
+    t.rowCalls = summary(h, m + 2).map(c => c[1])
+    await click('Close'); t.noticeClosed = !pageText().includes('has started on the idea')
+    out.scenarios.ideaSubmit = t
+  }
+  {
+    const t = {}
+    const h = await loaded(undefined, undefined, { ...SETTINGS, pmProfile: 'boss' }); await reply(h, '/ideas', { ideas: [] })
+    await click('Plan an idea with the team')
+    await type('ifp-idea-client', 'acme'); await type('ifp-idea-slug', 'inv'); await type('ifp-idea-text', 'x')
+    await check('ifp-idea-role-ux', true); await check('ifp-idea-role-qa', true)
+    t.pmLocked = byId('ifp-idea-role-pm').props.disabled
+    let m = h.calls.length; await click('Start planning'); t.all = summary(h, m)
+    await fail(h, '/ideas', new Error('503: {"detail":"the gateway does not serve the profile(s) if-ux"}'))
+    t.error = pageText(); t.stillOpen = has('ifp-idea-text'); t.textKept = val('ifp-idea-text'); t.enabledAgain = !buttonDisabled('Start planning'); t.noNotice = !pageText().includes('has started on the idea')
+    await check('ifp-idea-role-ux', false); await check('ifp-idea-role-qa', false)
+    m = h.calls.length; await click('Start planning'); t.defaultTeam = summary(h, m)
+    await fail(h, '/ideas', new Error('500: {"detail":"x"}'))
+    await check('ifp-idea-role-product', false)
+    m = h.calls.length; await click('Start planning'); t.noProduct = summary(h, m)
+    await fail(h, '/ideas', new Error('500: {"detail":"x"}'))
+    // a new client is named in the body; the idea add makes it, so the page makes none
+    await type('ifp-idea-client', '__new__'); await type('ifp-idea-new-client', 'Bad Client'); t.newClientProblem = pageText().includes('Client: lowercase letters')
+    await type('ifp-idea-new-client', 'fresh')
+    m = h.calls.length; await click('Start planning'); t.newClient = summary(h, m)
+    t.clientsPosts = h.calls.filter(c => c.path === '/clients' && c.options.method === 'POST').length
+    await fail(h, '/ideas', new Error('500: {"detail":"x"}'))
+    await click('Cancel'); t.cancelled = !has('ifp-idea-text')
+    out.scenarios.ideaTeams = t
+  }
+  // rows: the five wordings, the plan, a room that could not be read, refresh, copy, remove
+  {
+    const list = [idea('one', 'acme'), idea('two', 'acme'), idea('three', 'zeta'), idea('four', 'acme'), idea('five', 'acme'), idea('six', 'acme', { members: ['if-pm', 'if-ux', 'boss'] })]
+    const h = await loaded(); const n = h.calls.length
+    await reply(h, '/ideas', { ideas: list })
+    const t = {}
+    t.calls = summary(h, n).map(c => [c[0], c[1], c[3]])
+    t.loading = pageText().split('Team and plan: loading…').length - 1
+    t.refreshWhileLoading = buttonDisabled('Loading', 0)
+    const show = (slug, room, folder = FOLDER_NONE, extra = {}) => reply(h, '/ideas/' + slug, { idea: list.find(i => i.slug === slug), state: { folder, room }, ...extra })
+    await show('one', roomState({ working: true, waitingForOperator: true, lastActivity: 'bounded', messages: 0 }))
+    t.stillLoading = pageText().split('Team and plan: loading…').length - 1
+    await show('two', roomState({ waitingForOperator: true, lastActivity: 'bounded', messages: 0 }), { exists: true, spec: true, specStatus: 'draft', repositories: 1 })
+    await show('three', roomState({ lastActivity: 'bounded', messages: 0 }), { exists: true, spec: true, specStatus: 'approved', repositories: 3 })
+    await show('four', roomState({ messages: 0, lastActivity: null }), { exists: true, spec: true, specStatus: null, repositories: null })
+    await show('five', roomState())
+    await show('six', null, FOLDER_NONE, { warning: 'idea six: the planning room could not be read: gateway down' })
+    t.text = pageText()
+    const rowText = slug => { const row = findAll('div', x => x.props.style && x.props.style.borderBottom && textOf(x).includes('Planning folder') && textOf(x).includes(slug[0].toUpperCase() + slug.slice(1) + ' system')); return textOf(row[row.length - 1]).replace(/\s+/g, ' ') }
+    t.rows = Object.fromEntries(list.map(i => [i.slug, rowText(i.slug)]))
+    t.refreshCount = findButtons(x => textOf(x).trim() === 'Refresh').length
+    t.removeKinds = [kindOf('Remove idea'), kindOf('Copy the path')]
+    // refresh of one row asks again for that row only
+    let m = h.calls.length
+    await click('Refresh', 3); t.refresh = summary(h, m)
+    t.refreshBusy = hasButton('Loading') && buttonDisabled('Loading', 0)
+    await show('three', roomState({ working: true }))
+    t.afterRefresh = rowText('three').includes('the team is working')
+    // copy
+    await click('Copy the path', 0); t.clip = h.clipboard.slice(); t.copied = pageText().includes('Copied.')
+    // a failing state read is text beside that row, the row stays
+    m = h.calls.length
+    await click('Refresh', 1); await fail(h, '/ideas/one', new Error('504: {"detail":"projects.py did not finish in 120 seconds"}'))
+    t.stateFails = rowText('one')
+    out.scenarios.ideaRows = t
+  }
+  // remove: ask first, a check box for the room, with and without --disband
+  {
+    const list = [idea('one', 'acme'), idea('two', 'acme')]
+    const h = await ideasLoaded(list, { one: { idea: list[0], state: { folder: FOLDER_NONE, room: roomState() } }, two: { idea: list[1], state: { folder: FOLDER_NONE, room: roomState() } } })
+    const t = {}; let n = h.calls.length
+    await click('Remove idea', 0)
+    t.confirm = pageText(); t.callsAfterClick = h.calls.length - n
+    const box = () => findAll('input', x => x.props.type === 'checkbox' && x.props.checked !== undefined && !x.props.id)
+    t.disband = box().map(b => b.props.checked)
+    await click('Cancel', 0); t.afterCancel = pageText().includes('Confirm remove idea'); t.callsAfterCancel = h.calls.length - n
+    await click('Remove idea', 0); t.disbandReset = box().map(b => b.props.checked)
+    await click('Confirm remove idea', 0); t.plain = summary(h, n)
+    t.busy = buttonDisabled('Confirm remove idea', 0) && buttonDisabled('Cancel', 0)
+    await fail(h, '/ideas/one', new Error('500: {"detail":"groups.disband: boom"}'))
+    t.error = pageText().includes('groups.disband: boom'); t.rowStays = pageText().includes('One system'); t.stillAsking = hasButton('Confirm remove idea')
+    box()[0].props.onChange({ target: { checked: true } }); render()
+    n = h.calls.length
+    await click('Confirm remove idea', 0); t.withDisband = summary(h, n)
+    await reply(h, '/ideas/one?disband=true', { removed: 'one', disbanded: true, folder: '/data/acme/_planning/one' })
+    t.reload = summary(h, n + 1).map(c => c[1])
+    await reply(h, '/ideas', { ideas: [list[1]] })
+    t.after = { one: pageText().includes('One system'), two: pageText().includes('Two system') }
+    out.scenarios.ideaRemove = t
+  }
+}
+
 out.hostTouched = [...globalThis.__hostTouched].sort()
 out.ctxTouched = [...globalThis.__ctxTouched].sort()
 console.log(JSON.stringify(out))

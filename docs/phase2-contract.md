@@ -672,6 +672,7 @@ Not in this section yet: `idea hand-off` (creates the repositories).
 ```json
 {"slug": "inventory", "client": "acme", "name": "Inventory system",
  "path": "/abs/data/acme/_planning/inventory", "room": "ifp-idea-acme-inventory",
+ "roomName": "Acme Corp / Inventory system planning",
  "members": ["if-pm", "if-product", "if-architect"], "status": "planning",
  "projects": [], "createdAt": "2026-12-05T20:00:00Z"}
 ```

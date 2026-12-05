@@ -11,6 +11,9 @@ DELETE .../spec/comments/{id}) map to `projects.py spec show|page|comment|commen
 One more route (contract 11.8): GET /projects/{slug}/pm-session maps to `projects.py pm-session` (the PM's conversation of the
 project, read-only from the PM profile's state.db, or null).
 
+Four routes (contract 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /ideas/{slug}) map to
+`projects.py idea list|show|add|remove`.
+
 The route logic is in plain functions (`list_projects`, `add_project`, ...) that raise
 `PluginError`; the FastAPI `router` at the bottom is a thin layer over them. The handlers are
 plain `def`, so Hermes runs them in a worker thread, not on its event loop.
@@ -26,6 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
@@ -35,6 +39,8 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 LIST_TIMEOUT = 180       # `list --cards` starts `hermes` once for each board
 SCRIPT_TIMEOUT = 600     # add may clone a repository
 USAGE_TIMEOUT = 600
+IDEA_ADD_TIMEOUT = 180   # idea add makes five gateway connections
+IDEA_KICKOFF_MAX = 8000
 QUICK_TIMEOUT = 120      # settings, clients, one Discord or GitHub lookup
 COMMENT_PAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 COMMENT_SECTION = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
@@ -88,6 +94,8 @@ def child_env():
 def status_for(message):
     if "no project with slug" in message or "no client with slug" in message:
         return 404
+    if "no idea with slug" in message:
+        return 404
     if re.search(r"no such file in docs/specs|has no docs/specs/spec\.md|no comment with id", message):
         return 404
     if re.search(r"not rewritten|cannot be removed|changed while it was being written", message):
@@ -95,14 +103,18 @@ def status_for(message):
     if "already exists" in message or "already uses" in message or "is still used" in message:
         return 409
     if re.search(r"is not valid|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
-                 r"each --key|not both|goes with --|has no letter or digit|is not a category|repository (name|owner)",
+                 r"each --key|not both|goes with --|has no letter or digit|is not a category|repository (name|owner)|"
+                 r"members must|a planning room has|must be 1 to",
                  message):
         return 400
+    if re.search(r"planning folder .* is not empty|exists and is not a folder", message):
+        return 409
     if "Manage Channels permission" in message:
         return 403
     if "rate limiting" in message:
         return 429
-    if re.search(r"no Discord bot token|gh is not installed|not installed at", message):
+    if re.search(r"no Discord bot token|gh is not installed|not installed at|no profile directory under|"
+                 r"the gateway does not serve", message):
         return 503
     if re.search(r"rejected the bot token|cannot reach Discord|may not read this server", message):
         return 502
@@ -417,6 +429,58 @@ def delete_spec_comment(slug, comment_id):
                          need_name(comment_id, "comment id", COMMENT_ID)], QUICK_TIMEOUT)
 
 
+# ---- ideas and planning rooms (contract 12.5) ------------------------------------------------
+
+def list_ideas():
+    return projects_cli(["idea", "list"], QUICK_TIMEOUT)         # no room state: that read is slow
+
+
+def get_idea(slug):
+    return projects_cli(["idea", "show", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
+
+
+def add_idea(body):
+    body = need_body(body)
+    args = ["idea", "add", "--client", need_name(body.get("client"), "client"),
+            "--slug", need_name(body.get("slug"), "slug")]
+    name = optional_text(body, "name", 80)
+    if name is not None:
+        name = name.strip()
+        if name:
+            args.append(f"--name={name}")
+    members = body.get("members")
+    if members is not None:
+        if not isinstance(members, list) or not 2 <= len(members) <= 6:
+            raise PluginError(400, "members is not valid: a list of 2 to 6 profile names")
+        for member in members:
+            need_name(member, "member")
+        if len(set(members)) != len(members):
+            raise PluginError(400, "members is not valid: a profile is named twice")
+        args.append("--members=" + ",".join(members))
+    kickoff = body.get("kickoff")
+    if not isinstance(kickoff, str) or TEXT_CONTROL.search(kickoff) or not kickoff.strip() \
+            or len(kickoff.strip()) > IDEA_KICKOFF_MAX:
+        raise PluginError(400, f"kickoff is not valid: 1 to {IDEA_KICKOFF_MAX} characters, no control characters")
+    # The text goes to the script in a file that only this process can read, never on the command line.
+    handle, path = tempfile.mkstemp(prefix="ifp-kickoff-", suffix=".txt")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as out:
+            out.write(kickoff)
+        return projects_cli([*args, f"--kickoff-file={path}"], IDEA_ADD_TIMEOUT)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def delete_idea(slug, disband=False):
+    args = ["idea", "remove", "--slug", need_name(slug, "slug")]
+    if disband:
+        args.append("--disband")
+    return projects_cli(args, QUICK_TIMEOUT)
+
+
 def list_clients():
     projects = list_projects(cards=False)["projects"]
     return {"clients": sorted({p.get("client") for p in projects if p.get("client")})}
@@ -481,6 +545,22 @@ else:
     @router.get("/github/owners")
     def route_github_owners():
         return _call(github_owners)
+
+    @router.get("/ideas")
+    def route_ideas():
+        return _call(list_ideas)
+
+    @router.get("/ideas/{slug}")
+    def route_idea(slug: str):
+        return _call(get_idea, slug)
+
+    @router.post("/ideas")
+    def route_idea_add(body: dict):
+        return _call(add_idea, body)
+
+    @router.delete("/ideas/{slug}")
+    def route_idea_delete(slug: str, disband: bool = False):
+        return _call(delete_idea, slug, disband)
 
     @router.get("/projects/{slug}")
     def route_get(slug: str):

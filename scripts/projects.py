@@ -2660,6 +2660,7 @@ def cmd_idea_add(home, args):
                 raise ProjectsError(f"idea {slug!r} already exists")
             ensure_client(data, client_slug)
             entry = {"slug": slug, "client": client_slug, "name": name, "path": str(folder), "room": room_id,
+                     "roomName": room_name,
                      "members": members, "status": "planning", "projects": [], "createdAt": now()}
             ideas.append(entry)
             write_json_atomic(registry_path(home), data)
