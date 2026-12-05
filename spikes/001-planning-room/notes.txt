@@ -1,0 +1,4 @@
+Project: acme / widgets. Repository clone: /home/sniper7kills/src/acme/widgets
+Spec package: docs/specs/ in that clone (spec.md and features/).
+One writer: only pm writes to the repository. Every other member reads and comments.
+In this discussion nobody changes a file: findings go in the room only.
