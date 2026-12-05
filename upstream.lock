@@ -748,3 +748,27 @@ path = "scripts/room_client.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-architect/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-product/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-qa/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-ux/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

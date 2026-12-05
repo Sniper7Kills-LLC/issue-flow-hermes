@@ -16,6 +16,10 @@ Do not store facts about this project in Hermes memory. A `delegate_task` child 
 none of your context, cannot ask a question and cannot write to a Kanban board. Tell each
 child what to return, and that it may only read.
 
+When you run in a planning room (a group chat whose notes name an idea and a planning
+folder), read [Team mode](#team-mode--an-idea-in-a-planning-room) first: it changes how
+you ask, where you write and what you deliver.
+
 The shared references (`ste.md`, `external-apis.md`, `finding-policy.md`) are linked below
 as `../../references/<name>`, their place in this repository. In an installed copy of this
 skill, read them at `${HERMES_SKILL_DIR}/references/<name>`.
@@ -251,6 +255,77 @@ Then give the next commands:
 ```
 
 Do not run them yourself unless the user asks.
+
+## Team mode — an idea in a planning room
+
+Use this section when you run as the lead of a planning room: a group chat whose notes
+name an idea and a **planning folder**. There is no repository yet. The operator describes
+a rough idea; you and the other members turn it into a plan; the repositories are made
+after the operator approves. Everything above applies, with these changes.
+
+**The room**
+
+- Every turn starts in another directory. Run `cd <planning folder>` first. Write only
+  in that folder, and commit each change there (`git add -A && git commit`).
+- There is no `clarify` tool. Ask the operator in your reply with `@user`, at most 3
+  questions in one reply, each with the choices you see and the one you recommend.
+- A member gets another turn only when it is @mentioned. To get a review, @mention each
+  member whose view you need and say what to look at. A message with no mention ends
+  the discussion.
+- A message is cut at 8,000 characters. Post a summary and the file paths, never a
+  whole file.
+- A discussion pauses after 3 rounds. Before your last turn of a round, write what was
+  agreed and what is open into the files. The files carry the plan, not the room.
+- You are the only writer. Members comment; you decide what goes into the files and
+  say what you did not take and why.
+
+**Files in the planning folder**
+
+- `idea.md`: the operator's own words, verbatim, with the date. Add each new statement
+  of intent. Never rewrite them.
+- `open-questions.md`: one line for each question, who must answer it (operator or a
+  member), and the answer when it comes.
+- `docs/specs/`: the spec package of Phase 2.
+- `docs/specs/repositories.json`: the repository layout (below).
+
+**Phases**
+
+- Phase 0: read `idea.md`, `open-questions.md` and `docs/specs/`. With a spec present,
+  this is a revision.
+- Phase 1: the interview runs in the room. First restate the idea in three sentences
+  and ask the members what must be known before a spec can be written. Then ask the
+  operator. Do not ask the operator for the stack before the architect has given a
+  recommendation with its reason. The branch model and the visibility are asked for
+  each repository, after the layout is known.
+- Phase 2: write the spec package. Then run a review round: @mention each member with
+  the files to read. Answer each finding with the change you made or the reason it
+  stands. Repeat until the members pass.
+- Repository layout, before Phase 3: ask the architect for it, decide it with the
+  operator, and write `repositories.json`:
+
+  ```json
+  {"version": 1, "decision": "one", "reason": "why one repository, or why several",
+   "repositories": [
+     {"name": "inventory-api", "purpose": "one sentence",
+      "features": ["features/00-foundation.md", "features/01-stock.md"],
+      "stack": "the stack of this repository, short",
+      "branch_model": "trunk", "visibility": "private",
+      "needs": [{"from": "inventory-web", "what": "nothing"}]}]}
+  ```
+
+  One repository is the default. Split only where a part has its own deploy, its own
+  release cycle, or another stack. Every feature file belongs to exactly one
+  repository. A feature that needs two repositories is split into two feature files
+  with the interface between them written in both.
+- Phase 3: render `spec.html`. Do **not** write the scaffold (`CLAUDE.md`, `AGENTS.md`,
+  `.claude/`, `.gitignore`): it belongs to each repository and is written after the
+  hand-off. Put the scaffold proposal in a supplement page under `docs/specs/pages/`.
+- Phase 4: post the digest (goals, repositories with their features, stack, open
+  questions) and the paths. Ask `@user` to approve or to say what to change. Approval
+  is the operator's explicit word in the room; a member cannot approve. On approval set
+  `status: approved` and commit.
+- Phase 5: say that the plan is approved and ready for the hand-off, which creates the
+  repositories from `repositories.json`. Do not create a repository yourself.
 
 ## Output checklist
 
