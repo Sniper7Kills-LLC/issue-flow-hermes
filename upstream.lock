@@ -772,3 +772,15 @@ path = "profiles/if-ux/SOUL.md"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "tests/test_ideas.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_room_client.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

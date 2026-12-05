@@ -22,6 +22,10 @@
     projects.py [--hermes-home DIR] spec show --slug S | page --slug S --path P
                     | comment --slug S --page P [--section ID] --text T [--author A]
                     | comment-remove --slug S --id ID
+    projects.py [--hermes-home DIR] idea add --client C --slug S [--name N] [--members P,P,...]
+                    [--kickoff TEXT | --kickoff-file F] | list [--client C] [--state] | show --slug S
+                    | say --slug S (--text T | --text-file F) | log --slug S [--since N]
+                    | remove --slug S [--disband]
 
 Files under `<hermes home>/issue-flow/` (home: --hermes-home, else $HERMES_HOME, else ~/.hermes):
 `projects.json` (registry and clients) and `settings.json`. Both are local to the machine; writes are
@@ -39,6 +43,10 @@ starts a PM.
 spec-comments.json`, the ids of the comments this tool added (only those can be removed through it). Every path is opened
 segment by segment without following links and refused when it leaves docs/specs, is a link, is not a regular file or is
 larger than 8 MiB; it runs no script of the repository and never commits.
+
+`idea` (contract 12) keeps ideas in the registry's `ideas` list: a planning folder, `<client data dir>/<client>/_planning/<slug>`
+(a git repository), and a Hermes group chat room made through the gateway with scripts/room_client.py (found beside this
+file). `idea remove` never deletes the folder.
 
 `pm-session` (contract 11.8) looks up the project's conversation in `<hermes home>/profiles/<pmProfile>/state.db`,
 opened read-only (`mode=ro`, one SELECT, a busy file is retried for 2 seconds): `{"session": {...} | null}`.
@@ -72,6 +80,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import uuid
 import urllib.parse
 import urllib.request
 from contextlib import contextmanager
@@ -1362,6 +1371,10 @@ def cmd_client_remove(home, args):
         if users:
             raise ProjectsError(f"client {client['slug']!r} is still used by project {users[0]!r}"
                                 + (f" and {len(users) - 1} more" if len(users) > 1 else ""))
+        idea_users = [i.get("slug") for i in ideas_of(data) if i.get("client") == client["slug"]]
+        if idea_users:
+            raise ProjectsError(f"client {client['slug']!r} is still used by idea {idea_users[0]!r}"
+                                + (f" and {len(idea_users) - 1} more" if len(idea_users) > 1 else ""))
         data["clients"] = [c for c in data["clients"] if c is not client]
         write_json_atomic(registry_path(home), data)
     return {"removed": client["slug"]}
@@ -2451,6 +2464,378 @@ def cmd_remove(home, args):
     return {"removed": args.slug, "boardArchived": archived}
 
 
+# ---- ideas and planning rooms (contract 12) --------------------------------------------------
+# An idea is a registry entry, a planning folder (a git repository holding idea.md and, later, the spec
+# package) and a Hermes group chat room. Every gateway call goes through scripts/room_client.py, one
+# ticket and one connection each. Every step of `idea add` is safe to repeat.
+
+IDEA_THREAD = "main"
+IDEA_TEXT_MAX = 8000
+IDEA_NOTES_MAX = 4096
+IDEA_HANDLES = {"if-pm": ("pm", "PM"), "if-product": ("product", "Product"),
+                "if-architect": ("architect", "Architect"), "if-ux": ("ux", "UX"), "if-qa": ("qa", "QA")}
+IDEA_OPTIONAL = ("if-product", "if-architect")
+IDEA_NOTES = (
+    "Idea: {name} (client {client}). Planning folder: {path}\n"
+    "Every turn: run `cd {path}` first. A turn starts in another directory.\n"
+    "Deliverable: the spec package in docs/specs/ of that folder, and docs/specs/repositories.json\n"
+    "(one entry for each repository the plan needs: name, purpose, the feature files it owns,\n"
+    "what it needs from the other repositories). One repository or several: decide it from the\n"
+    "idea, and give the reason.\n"
+    "One writer: only @{pm} writes files, in that folder only, and commits each change.\n"
+    "Every other member reads and comments.\n"
+    "To get an answer from a member, @mention it: a member gets another turn only when it is\n"
+    "@mentioned. End a finding or a question for the lead with @{pm}. Pass when you have\n"
+    "nothing new.\n"
+    "Questions for the operator go through @{pm}, who asks with @user, at most 3 at a\n"
+    "time. There is no clarify tool in this room.\n"
+    "The lead keeps idea.md (the operator's own words) and the list of open questions in the\n"
+    "planning folder. Approval of the plan is the operator's explicit word."
+)
+IDEA_PURPOSE = 'Turn the idea "{name}" of client {client} into an approved plan: a spec package and a repository layout.'
+IDEA_MD = "# {name}\n\nClient: {client}\n\n## The operator's words\n\n"
+
+
+def room_client():
+    """scripts/room_client.py, from the directory of this file (the repository or the install)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        import room_client as module
+    except ImportError as error:
+        raise ProjectsError(f"cannot load room_client.py from {here}: {error}")
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def room_call(home, method, params):
+    rooms = room_client()
+    try:
+        return rooms.call(home, method, params)
+    except rooms.RoomError as error:
+        raise ProjectsError(f"{method}: {error}")
+
+
+def ideas_of(data):
+    ideas = data.setdefault("ideas", [])
+    if not isinstance(ideas, list) or not all(isinstance(i, dict) for i in ideas):
+        raise ProjectsError("registry: 'ideas' must be a list of objects")
+    return ideas
+
+
+def find_idea(data, slug):
+    for entry in ideas_of(data):
+        if entry.get("slug") == slug:
+            return entry
+    raise ProjectsError(f"no idea with slug {slug!r}")
+
+
+def idea_member(profile):
+    handle, display = IDEA_HANDLES.get(profile, (profile[3:] if profile.startswith("if-") and len(profile) > 3
+                                                  else profile, profile))
+    return {"member_id": profile, "profile": profile, "handle": handle, "display_name": display}
+
+
+def idea_event_id(*parts):
+    return "ifp-" + hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
+
+
+def idea_members(option, pm):
+    names = [m.strip() for m in option.split(",")] if option is not None else [pm, *IDEA_OPTIONAL]
+    for name in names:
+        check_name(name, "member")
+    if len(set(names)) != len(names):
+        raise ProjectsError("members must not repeat a profile")
+    if not 2 <= len(names) <= 6:
+        raise ProjectsError(f"a planning room has 2 to 6 members, not {len(names)}")
+    if pm not in names:
+        raise ProjectsError(f"the members must include the pmProfile {pm!r}, the lead of the room")
+    return names
+
+
+def idea_text(value, path, what, option):
+    """The text of `--<option> TEXT` or `--<option>-file F`: 1 to 8000 characters, or None."""
+    if value is not None and path is not None:
+        raise ProjectsError(f"give --{option} or --{option}-file, not both")
+    if path is not None:
+        try:
+            value = Path(path).expanduser().read_text(encoding="utf-8")
+        except (OSError, ValueError) as error:
+            raise ProjectsError(f"cannot read {what} file {path}: {error}")
+    if value is None:
+        return None
+    value = value.strip()
+    if not value or len(value) > IDEA_TEXT_MAX:
+        raise ProjectsError(f"{what} must be 1 to {IDEA_TEXT_MAX} characters")
+    return value
+
+
+def idea_context(name, client, folder, pm):
+    notes = IDEA_NOTES.format(name=name, client=client, path=folder, pm=idea_member(pm)["handle"])
+    if len(notes.encode("utf-8")) > IDEA_NOTES_MAX:
+        raise ProjectsError(f"the room notes are over {IDEA_NOTES_MAX} bytes (the folder path is too long)")
+    return {"purpose": IDEA_PURPOSE.format(name=name, client=client), "notes": notes,
+            "routing": "lead", "lead_member_id": pm}
+
+
+def idea_commit(folder):
+    run([git_bin(), "-C", str(folder), "add", "idea.md"])
+    run([git_bin(), "-C", str(folder), "commit", "-q", "-m", "idea: start"])
+
+
+def idea_folder(folder, name, client):
+    """Step 3. True when the folder was created by this run."""
+    if folder.exists() and not folder.is_dir():
+        raise ProjectsError(f"planning folder {folder} exists and is not a folder")
+    if folder.is_dir() and any(folder.iterdir()):
+        if not (is_git_repo(folder) and (folder / "idea.md").is_file()):
+            raise ProjectsError(f"planning folder {folder} is not empty and is not a git repository that holds idea.md")
+        if run([git_bin(), "-C", str(folder), "rev-parse", "--verify", "-q", "HEAD"], check=False).returncode != 0:
+            try:
+                idea_commit(folder)             # a first run that stopped before its commit
+            except ProjectsError as error:
+                raise ProjectsError(f"{error}; the planning folder {folder} is in place, run the same command again")
+        return False
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        run([git_bin(), "init", "-q", "-b", "main", str(folder)])
+        (folder / "idea.md").write_text(IDEA_MD.format(name=name, client=client), encoding="utf-8")
+        idea_commit(folder)
+    except (OSError, ProjectsError) as error:
+        raise ProjectsError(f"{error}; the planning folder {folder} is in place, run the same command again")
+    return True
+
+
+def cmd_idea_add(home, args):
+    slug, client_slug = check_name(args.slug, "slug"), check_name(args.client, "client")
+    name = _text(80, "name")(args.name) if args.name is not None else slug
+    settings = load_settings(home)[1]
+    pm = settings["pmProfile"]
+    members = idea_members(args.members, pm)
+    kickoff = idea_text(args.kickoff, args.kickoff_file, "kickoff", "kickoff")
+    with registry_lock(home):
+        data = load_registry(home)
+        if any(i.get("slug") == slug for i in ideas_of(data)):
+            raise ProjectsError(f"idea {slug!r} already exists")
+        client = ensure_client(data, client_slug)
+    missing = [m for m in members if not (home / "profiles" / m).is_dir()]
+    if missing:
+        raise ProjectsError(f"no profile directory under {home / 'profiles'} for {', '.join(missing)}: "
+                            "create the profiles with install.sh --create-profiles")
+    folder = absolute(str(Path(client.get("dataDir") or settings["dataDir"]) / client_slug / "_planning" / slug))
+    check_path_text(folder)
+    room_id = f"ifp-idea-{client_slug}-{slug}"
+    room_name = f"{client['name']} / {name} planning"
+    context = idea_context(name, client_slug, folder, pm)
+    created = {"folder": False, "room": False, "kickoff": False}
+    created["folder"] = idea_folder(folder, name, client_slug)
+    try:
+        caps = room_call(home, "groups.capabilities", {})
+        seatable = caps.get("seatable_profiles") if isinstance(caps.get("seatable_profiles"), list) else []
+        unserved = [m for m in members if m not in seatable]
+        if unserved:
+            raise ProjectsError(f"the gateway does not serve the profile(s) {', '.join(unserved)}: a running gateway "
+                                "serves a new profile after its next profile rescan or a restart")
+        made = room_call(home, "groups.create", {"room_id": room_id, "name": room_name,
+                                                 "members": [idea_member(m) for m in members]})
+        created["room"] = not (made.get("room") or {}).get("idempotent")
+        have = room_call(home, "groups.state", {"room_id": room_id}).get("context") or {}
+        if any(have.get(key) != value for key, value in context.items()):
+            room_call(home, "groups.context", {
+                "room_id": room_id, "event_id": idea_event_id(room_id, "context", context["purpose"], context["notes"],
+                                                              context["routing"], context["lead_member_id"]),
+                **context})
+        if kickoff is not None:
+            sent = room_call(home, "groups.send", {
+                "room_id": room_id, "event_id": idea_event_id(room_id, "send", IDEA_THREAD, kickoff),
+                "payload": {"thread_id": IDEA_THREAD, "text": kickoff}})
+            created["kickoff"] = not (sent.get("event") or {}).get("idempotent")
+        with registry_lock(home):
+            data = load_registry(home)
+            ideas = ideas_of(data)
+            if any(i.get("slug") == slug for i in ideas):
+                raise ProjectsError(f"idea {slug!r} already exists")
+            ensure_client(data, client_slug)
+            entry = {"slug": slug, "client": client_slug, "name": name, "path": str(folder), "room": room_id,
+                     "members": members, "status": "planning", "projects": [], "createdAt": now()}
+            ideas.append(entry)
+            write_json_atomic(registry_path(home), data)
+    except ProjectsError as error:
+        raise ProjectsError(f"{error}; the planning folder {folder} is in place, run the same command again")
+    return {"idea": entry, "created": created, "open": f"Webapp > Bots > {room_name}"}
+
+
+def iso_time(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return datetime.datetime.fromtimestamp(value, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def room_events(rooms, home, room_id, since=0):
+    """(events oldest first, latest_seq): every page of groups.log after `since`. Raises RoomError."""
+    events, latest = [], since
+    for _ in range(100000):
+        page = rooms.call(home, "groups.log", {"room_id": room_id, "since_seq": since})
+        got = [e for e in page.get("events") or [] if isinstance(e, dict)]
+        events.extend(got)
+        if isinstance(page.get("latest_seq"), int):
+            latest = page["latest_seq"]
+        cursor = page.get("cursor")
+        if not page.get("has_more") or not isinstance(cursor, int) or cursor <= since:
+            break
+        since = cursor
+    events.sort(key=lambda e: e.get("seq") if isinstance(e.get("seq"), int) else 0)
+    return events, latest
+
+
+def event_text(event):
+    text = (event.get("payload") or {}).get("text")
+    return text if isinstance(text, str) else ""
+
+
+def idea_room_view(state, events, latest):
+    status = state.get("driver_status") if isinstance(state.get("driver_status"), dict) else {}
+    working = bool(status.get("working"))
+    pending = status.get("pending_actions")
+    messages = [e for e in events if e.get("kind") in ("message.user", "message.member")]
+    users = [n for n, e in enumerate(events) if e.get("kind") == "message.user"]
+    after = events[users[-1] + 1:] if users else events
+    activity = [(e.get("payload") or {}).get("status") for e in after if e.get("kind") == "room.activity"]
+    members = [e for e in after if e.get("kind") == "message.member"]
+    return {"working": working, "blocked": bool(status.get("blocked")),
+            "pendingActions": len(pending) if isinstance(pending, list) else 0, "latestSeq": latest,
+            "messages": len(messages),
+            "lastActivity": activity[-1] if activity and activity[-1] in ("settled", "bounded") else None,
+            "waitingForOperator": not working and bool(members) and "@user" in event_text(members[-1]),
+            "lastMessageAt": iso_time(messages[-1].get("created_at")) if messages else None}
+
+
+def idea_folder_view(entry):
+    folder = Path(entry.get("path") or "")
+    specs = folder / "docs" / "specs"
+    spec = specs / "spec.md"
+    status, count = None, None
+    if spec.is_file():
+        try:
+            status = _text_of(spec_front_matter(spec.read_text(encoding="utf-8", errors="replace"))[0].get("status"), None)
+        except (OSError, ValueError, TypeError, AttributeError):
+            status = None
+    try:
+        listed = json.loads((specs / "repositories.json").read_text(encoding="utf-8"))
+        if isinstance(listed, dict):
+            listed = listed.get("repositories")
+        count = len(listed) if isinstance(listed, list) else None
+    except (OSError, ValueError):
+        count = None
+    return {"exists": bool(entry.get("path")) and folder.is_dir(), "spec": spec.is_file(), "specStatus": status,
+            "repositories": count}
+
+
+def idea_state(home, entry):
+    """(state, warning or None). A gateway that cannot be reached, or does not know the room: room null."""
+    rooms = room_client()
+    room, warning = None, None
+    try:
+        state = rooms.call(home, "groups.state", {"room_id": entry.get("room")})
+        events, latest = room_events(rooms, home, entry.get("room"))
+        room = idea_room_view(state, events, latest)
+    except rooms.RoomError as error:
+        warning = f"idea {entry.get('slug')}: the planning room could not be read: {error}"
+        if error.reason == "permission_denied":
+            warning += " (the gateway does not know this room, or this connection may not read it)"
+    return {"folder": idea_folder_view(entry), "room": room}, warning
+
+
+def cmd_idea_list(home, args):
+    ideas = [dict(i) for i in ideas_of(load_registry(home)) if not args.client or i.get("client") == args.client]
+    warnings = []
+    if args.state:
+        for entry in ideas:
+            entry["state"], warning = idea_state(home, entry)
+            if warning:
+                warnings.append(warning)
+    out = {"ideas": ideas}
+    if warnings:
+        out["warning"] = "; ".join(warnings)
+    return out
+
+
+def cmd_idea_show(home, args):
+    entry = dict(find_idea(load_registry(home), args.slug))
+    state, warning = idea_state(home, entry)
+    out = {"idea": entry, "state": state}
+    if warning:
+        out["warning"] = warning
+    return out
+
+
+def cmd_idea_say(home, args):
+    entry = find_idea(load_registry(home), args.slug)
+    text = idea_text(args.text, args.text_file, "text", "text")
+    if text is None:
+        raise ProjectsError("give --text or --text-file")
+    sent = room_call(home, "groups.send", {
+        "room_id": entry["room"], "event_id": "ifp-" + uuid.uuid4().hex,   # a repeated text is a new message
+        "payload": {"thread_id": IDEA_THREAD, "text": text}})
+    seq = (sent.get("event") or {}).get("seq")
+    if not isinstance(seq, int):
+        raise ProjectsError("groups.send: the gateway's reply has no event number")
+    return {"slug": entry["slug"], "seq": seq}
+
+
+def cmd_idea_log(home, args):
+    if args.since < 0:
+        raise ProjectsError("--since must be 0 or more")
+    entry = find_idea(load_registry(home), args.slug)
+    rooms = room_client()
+    try:
+        events, latest = room_events(rooms, home, entry["room"], args.since)
+    except rooms.RoomError as error:
+        raise ProjectsError(f"groups.log: {error}")
+    messages = []
+    for event in events:
+        kind = event.get("kind")
+        if kind not in ("message.user", "message.member"):
+            continue
+        who = "user" if kind == "message.user" else str((event.get("actor") or {}).get("id")
+                                                        or (event.get("payload") or {}).get("member_id") or "member")
+        messages.append({"seq": event.get("seq"), "from": who, "text": event_text(event),
+                         "at": iso_time(event.get("created_at"))})
+    return {"slug": entry["slug"], "messages": messages, "latestSeq": latest}
+
+
+def cmd_idea_remove(home, args):
+    entry = find_idea(load_registry(home), args.slug)
+    disbanded = False
+    if args.disband:
+        rooms = room_client()
+        try:
+            rooms.call(home, "groups.disband", {"room_id": entry["room"]})
+            disbanded = True
+        except rooms.RoomError as error:
+            # The gateway answers `permission_denied` for a room it does not know (run live), so ask it
+            # for its rooms: a room that is not listed is gone, and that is not an error.
+            try:
+                listed = rooms.call(home, "groups.list", {}).get("rooms")
+            except rooms.RoomError:
+                listed = None
+            if not isinstance(listed, list) or any(isinstance(r, dict) and r.get("room_id") == entry["room"]
+                                                   for r in listed):
+                raise ProjectsError(f"groups.disband: {error}")
+    with registry_lock(home):
+        data = load_registry(home)
+        ideas = ideas_of(data)
+        data["ideas"] = [i for i in ideas if i.get("slug") != entry["slug"]]
+        write_json_atomic(registry_path(home), data)
+    return {"removed": entry["slug"], "disbanded": disbanded, "folder": entry.get("path")}
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         print(f"projects.py: {message}", file=sys.stderr)
@@ -2533,6 +2918,30 @@ def build_parser():
     p = command("pm-session")
     p.add_argument("--slug", required=True)
 
+    g = group("idea")
+    p = command("add", g)
+    p.add_argument("--client", required=True)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--name")
+    p.add_argument("--members")
+    p.add_argument("--kickoff")
+    p.add_argument("--kickoff-file")
+    p = command("list", g)
+    p.add_argument("--client")
+    p.add_argument("--state", action="store_true")
+    p = command("show", g)
+    p.add_argument("--slug", required=True)
+    p = command("say", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--text")
+    p.add_argument("--text-file")
+    p = command("log", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--since", type=int, default=0)
+    p = command("remove", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--disband", action="store_true")
+
     g = group("spec")
     p = command("show", g)
     p.add_argument("--slug", required=True)
@@ -2559,7 +2968,9 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("discord", "channels"): cmd_discord_channels, ("discord", "create-channel"): cmd_discord_create_channel,
             ("github", "owners"): cmd_github_owners, ("spec", "show"): cmd_spec_show,
             ("spec", "page"): cmd_spec_page, ("spec", "comment"): cmd_spec_comment,
-            ("spec", "comment-remove"): cmd_spec_comment_remove}
+            ("spec", "comment-remove"): cmd_spec_comment_remove,
+            ("idea", "add"): cmd_idea_add, ("idea", "list"): cmd_idea_list, ("idea", "show"): cmd_idea_show,
+            ("idea", "say"): cmd_idea_say, ("idea", "log"): cmd_idea_log, ("idea", "remove"): cmd_idea_remove}
 
 
 def main(argv=None):
