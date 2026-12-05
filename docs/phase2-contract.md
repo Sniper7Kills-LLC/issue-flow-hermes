@@ -652,3 +652,176 @@ it opens that conversation with the answer prepared.
 - Wording: with no comment the hand-off text is "I have no comments. The spec is approved.";
   with one comment "I left 1 review comment on the spec. Revise."; with more, "I left N
   review comments on the spec. Revise."
+
+## 12. Ideas and planning rooms (issue #2)
+
+Why: the operator starts with a rough idea, not a repository. A planning room (a Hermes
+group chat) turns the idea into a spec package and a repository layout; the repositories are
+made afterwards. Facts below marked "run live" come from
+[`../spikes/001-planning-room/README.md`](../spikes/001-planning-room/README.md) (Hermes
+v0.23.6). Rules of sections 1 and 10.2 apply. Anything the real tools contradict is
+reported, not worked around.
+
+Not in this section yet: `idea hand-off` (creates the repositories) and the "Ideas" part of
+the Projects page.
+
+### 12.1 Registry
+
+`projects.json` gains `"ideas": [...]` (a registry without it is read as an empty list;
+`version` stays 1; unknown keys are kept):
+
+```json
+{"slug": "inventory", "client": "acme", "name": "Inventory system",
+ "path": "/abs/data/acme/_planning/inventory", "room": "ifp-idea-acme-inventory",
+ "members": ["if-pm", "if-product", "if-architect"], "status": "planning",
+ "projects": [], "createdAt": "2026-12-05T20:00:00Z"}
+```
+
+`slug` and `client` match the project slug pattern. An idea slug is unique among ideas (it
+may equal a project slug). `name` is free text, 1 to 80 characters, one line. `status` is
+`planning`, `approved` or `handed-off`; this section only ever writes `planning`. `client
+remove` is refused while an idea names the client.
+
+### 12.2 `scripts/room_client.py` (installed beside `projects.py`)
+
+Importable module, standard library only, no CLI. `projects.py` imports it from its own
+directory (`sys.path` gets the directory of `projects.py`), so it works in the repository
+and installed.
+
+```
+class RoomError(Exception)            # .code: the JSON-RPC error code or None; .reason: data.reason or None
+call(home, method, params, timeout=30.0) -> dict      # the JSON-RPC result
+```
+
+One `call` is one ticket and one connection (a ticket is single-use and lasts 30 seconds):
+
+1. Ticket (run live). Run `[hermes, "gateway", "tickets", "--serve"]` (executable from
+   `ISSUE_FLOW_HERMES_BIN`, environment `HERMES_HOME=<home>`) with the stdin line
+   `{"id":1,"purpose":"interactive"}` and then end of file. Stdout holds JSON lines:
+   `{"type":"hello","protocol":1,"endpoint":{"api_origin":"http://127.0.0.1:9121",...}}` and
+   `{"id":1,"ok":true,"ticket":"...","expires_in":30}`. A refusal is
+   `{"id":1,"ok":false,"error":{"code","message"}}`; no gateway is
+   `{"type":"error","error":{"code","reason_code","message"}}` and a nonzero exit. Any of
+   these, or a missing line, is `RoomError("no gateway ticket: <code>")`. The ticket is a
+   credential: never printed, logged, written, or put in an error message.
+2. Dial `<api_origin>/api/ws` with `http` replaced by `ws` (an `https` origin uses TLS with
+   the default context). HTTP/1.1 upgrade with a random `Sec-WebSocket-Key`,
+   `Sec-WebSocket-Version: 13` and
+   `Sec-WebSocket-Protocol: hermes-gateway-v1, hermes-gateway-ticket.<ticket>`. Require
+   status 101 and the right `Sec-WebSocket-Accept`; anything else is `RoomError` with the
+   status code.
+3. Send one masked text frame: `{"jsonrpc":"2.0","id":1,"method":M,"params":P}`.
+4. Read frames until the one whose JSON has `"id": 1`. Frames without that id are server
+   events and are skipped. Handle continuation frames, answer a ping with a pong, treat a
+   close frame or end of stream as `RoomError`. A frame or message over 16 MiB is
+   `RoomError`. The whole call is bounded by `timeout` (socket timeouts), then `RoomError`.
+5. A reply with `error` raises `RoomError(<error.message>)` with `code` and `reason` set.
+   Close the socket (send a close frame, best effort) and return `result`.
+
+Result shapes, run live:
+
+- `groups.capabilities {}` → `{"driver": bool, "seatable_profiles": [names], ...}`.
+- `groups.create {room_id, name, members: [{member_id, profile, handle, display_name}]}` →
+  `{"room": {"room_id", "name", "members": [...], "idempotent": bool, "revision", ...}}`. A
+  second call with the same `room_id` returns the existing room with `idempotent: true`.
+- `groups.context {room_id, event_id, purpose, notes, routing, lead_member_id}` →
+  `{"context": {"purpose", "notes", "routing", "lead_member_id"}, "event": {...}}`.
+  `purpose` is at most 500 characters and `notes` at most 4096 bytes. `event_id` is the
+  retry key.
+- `groups.send {room_id, event_id, payload: {"thread_id", "text"}}` →
+  `{"event": {"seq", ...}, "accepted": true, "driver_started": true}`. The payload has
+  exactly those two keys.
+- `groups.state {room_id}` → `{"room": {...}, "context": {...}, "driver_status":
+  {"running", "working", "blocked", "counts", "pending_actions": [...], "member_activity":
+  [...], "last_error", "max_rounds", ...}}`.
+- `groups.log {room_id, since_seq}` → `{"events": [{"seq", "event_id", "kind", "actor":
+  {"kind", "id"}, "payload": {...}, "created_at": float}], "cursor": n, "latest_seq": n,
+  "has_more": bool}`. Page with `since_seq = cursor` while `has_more`. Kinds seen:
+  `room.context_set`; `message.user` (payload `text`, `thread_id`); `message.member` (actor
+  id = the member id; payload `text`, `member_id`, `round_index`, `thread_id`);
+  `turn.settled` (payload `member_id`, `passed`: bool); `room.activity` (payload `status`:
+  `settled` or `bounded`, `reason_code`: `silent_round`, `max_rounds` or `max_messages`).
+- `groups.disband {room_id}` → `{"tombstone": {...}}` (read in source, not run). The room
+  id can never be used again.
+
+Tests (`tests/test_room_client.py`) run a fake gateway in the test process: a socket server
+on 127.0.0.1 that does the upgrade, checks the two subprotocols and the mask bit, and
+answers from a table; and a fake `hermes` whose `gateway tickets --serve` prints the hello
+line (with the fake server's origin) and the ticket line. Cases: a result; an error reply;
+an event frame before the reply; a fragmented reply; a ping before the reply; a reply over
+125 bytes and one over 65535 bytes; a wrong accept header; a close before the reply; no
+ticket (each of the three refusal forms); a timeout; the ticket text is in no exception
+message.
+
+### 12.3 `projects.py idea ...`
+
+Constants: thread id `main`. Room id `ifp-idea-<client>-<slug>`. Default members: the
+`pmProfile` setting, `if-product`, `if-architect`. Handles and display names: `if-pm` →
+`pm` / `PM`, `if-product` → `product` / `Product`, `if-architect` → `architect` /
+`Architect`, `if-ux` → `ux` / `UX`, `if-qa` → `qa` / `QA`; any other profile: the handle is
+the profile name without a leading `if-`, the display name is the profile name. The member
+id is the profile name. An `event_id` is `ifp-` and the first 32 hexadecimal characters of
+the SHA-256 of the call's content (room id, kind, and the text fields), so the same call
+twice is one event.
+
+Notes template (`<...>` filled in; the result must be at most 4096 bytes, else exit 1):
+
+```
+Idea: <name> (client <client>). Planning folder: <path>
+Every turn: run `cd <path>` first. A turn starts in another directory.
+Deliverable: the spec package in docs/specs/ of that folder, and docs/specs/repositories.json
+(one entry for each repository the plan needs: name, purpose, the feature files it owns,
+what it needs from the other repositories). One repository or several: decide it from the
+idea, and give the reason.
+One writer: only @<pm handle> writes files, in that folder only, and commits each change.
+Every other member reads and comments.
+To get an answer from a member, @mention it: a member gets another turn only when it is
+@mentioned. End a finding or a question for the lead with @<pm handle>. Pass when you have
+nothing new.
+Questions for the operator go through @<pm handle>, who asks with @user, at most 3 at a
+time. There is no clarify tool in this room.
+The lead keeps idea.md (the operator's own words) and the list of open questions in the
+planning folder. Approval of the plan is the operator's explicit word.
+```
+
+Purpose: `Turn the idea "<name>" of client <client> into an approved plan: a spec package
+and a repository layout.`
+
+| Command | Steps, in order | stdout JSON |
+|---|---|---|
+| `idea add --client C --slug S [--name N] [--members P,P,...] [--kickoff TEXT \| --kickoff-file F]` | 1. Validate names; `name` defaults to the slug; refuse an idea slug that exists. Members: 2 to 6 profile names (`[a-z0-9][a-z0-9-]{0,40}`), no repeat, the `pmProfile` among them; each must be a directory under `<home>/profiles/`, else exit 1 naming the missing ones and `install.sh`. A kickoff is 1 to 8000 characters. 2. Client: created when unknown, as `add` does. 3. Folder `<client dataDir or settings dataDir>/<client>/_planning/<slug>`: absent or empty: create it, `git init -b main`, write `idea.md` (`# <name>`, an empty line, `Client: <client>`, an empty line, `## The operator's words`, an empty line), `git add idea.md`, commit `idea: start`. A folder that is a git repository and holds `idea.md` is reused unchanged (a rerun). Any other non-empty folder: exit 1. 4. `groups.capabilities`: every member must be in `seatable_profiles`, else exit 1 naming those that are not and that the gateway does not serve them. 5. `groups.create`. 6. `groups.state`; when the context differs from purpose, notes, routing `lead` and the PM as lead: `groups.context`. 7. With a kickoff: `groups.send`. 8. Write the registry entry, last. A failure after step 3 says the folder is in place; a second run finishes the job (every step is safe to repeat). | `{"idea": {...}, "created": {"folder": bool, "room": bool, "kickoff": bool}, "open": "Webapp > Bots > <room name>"}` |
+| `idea list [--client C] [--state]` | The entries. With `--state`, each gets `state` as `idea show` does. | `{"ideas": [...]}` |
+| `idea show --slug S` | The entry and `state`: `{"folder": {"exists": bool, "spec": bool (docs/specs/spec.md is a file), "specStatus": front-matter status or null, "repositories": n or null (entries of docs/specs/repositories.json when it parses as a list or as an object with a `repositories` list)}, "room": {"working": bool, "blocked": bool, "pendingActions": n, "latestSeq": n, "messages": n (user and member messages), "lastActivity": "settled" \| "bounded" \| null (status of the last `room.activity` event after the last `message.user`), "waitingForOperator": bool (not working, and the last member message after the last user message contains `@user`), "lastMessageAt": ISO time or null} \| null}`. A gateway that cannot be reached, or a room it does not know, gives `"room": null` and a top-level `"warning"`; it is not an error. | `{"idea": {...}, "state": {...}}` |
+| `idea say --slug S (--text T \| --text-file F)` | Post one operator message to the room (`groups.send`, 1 to 8000 characters). | `{"slug", "seq": n}` |
+| `idea log --slug S [--since N]` | The user and member messages after `since` (default 0), oldest first, all pages. | `{"slug", "messages": [{"seq", "from": "user" or the member id, "text", "at": ISO time}], "latestSeq": n}` |
+| `idea remove --slug S [--disband]` | Remove the registry entry. Never deletes the folder. With `--disband`: `groups.disband` first; a room the gateway does not know is not an error. | `{"removed": S, "disbanded": bool, "folder": path}` |
+
+The room name is `<client name> / <idea name> planning`.
+
+Tests (`tests/test_ideas.py`) use the fake gateway of 12.2 with a room table in memory
+(create is idempotent, context and send append events, state and log read them), the fake
+`hermes` of `tests/fixtures/projects/` extended with `gateway tickets --serve`, and real
+temporary git repositories. Cases: each step of `add` and its refusals; a rerun after a
+failure at each of steps 4 to 8 ends with one room, one context event, one kickoff and one
+entry; `show` for a settled, a bounded, a working and a waiting room and for an unreachable
+gateway; `log` over two pages; `remove` with and without `--disband`; `client remove`
+refused; an old registry without `ideas` is read and written.
+
+### 12.4 Roles
+
+Four profiles: `if-product`, `if-architect`, `if-ux`, `if-qa`. Each has
+`profiles/<role>/SOUL.md` and no skill. `install.sh`:
+
+- They are in `ROLES` (created with `--create-profiles`, `SOUL.md` installed, removed by
+  `--uninstall`) and in `GUARDED_ROLES` (the read-only guard and its hook entry).
+- A profile created by the run gets `ISSUE_FLOW_MODEL_STANDARD`, as a card role does.
+- Toolsets off (platform `cli`, as today): those of `if-checker`. `web` stays as it is.
+- A role with no skill installs none and removes none; nothing else in the run changes.
+- With `--dashboard-plugin`, `scripts/room_client.py` is installed to
+  `$HERMES_HOME/issue-flow/room_client.py` with `projects.py`, replaced whole, and removed
+  by `--uninstall --dashboard-plugin`.
+- The closing notes say that a new profile is served by a running gateway after its next
+  profile rescan or a restart, and that a planning room needs it served.
+
+Open, to check in a room after the install: which toolsets a room turn gives each role (a
+room turn does not use platform `cli`; `gateway/session_hosted_rpc.py:98-99`).
