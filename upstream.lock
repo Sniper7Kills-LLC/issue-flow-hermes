@@ -742,3 +742,9 @@ path = "spikes/001-planning-room/transcript.json"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "scripts/room_client.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
