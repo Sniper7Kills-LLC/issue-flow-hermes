@@ -662,8 +662,7 @@ made afterwards. Facts below marked "run live" come from
 v0.23.6). Rules of sections 1 and 10.2 apply. Anything the real tools contradict is
 reported, not worked around.
 
-Not in this section yet: `idea hand-off` (creates the repositories) and the "Ideas" part of
-the Projects page.
+Not in this section yet: `idea hand-off` (creates the repositories).
 
 ### 12.1 Registry
 
@@ -829,3 +828,59 @@ Four profiles: `if-product`, `if-architect`, `if-ux`, `if-qa`. Each has
 
 Open, to check in a room after the install: which toolsets a room turn gives each role (a
 room turn does not use platform `cli`; `gateway/session_hosted_rpc.py:98-99`).
+
+### 12.5 Ideas on the Projects page
+
+Rules of 10.4, 10.5, 11.5 and 11.6 apply (plain route functions that raise `PluginError`, a
+thin FastAPI layer, one `projects.py` call for each route, the page's cleanup rules).
+Existing routes and their responses do not change.
+
+Routes (in `dashboard/plugin_api.py`; a new route loads at the next gateway start):
+
+| Route | `projects.py` call | Notes |
+|---|---|---|
+| `GET /ideas` | `idea list` | No room state: a state read takes several seconds for each idea |
+| `GET /ideas/{slug}` | `idea show --slug` | The entry, `state` and, when present, `warning` |
+| `POST /ideas` | `idea add` | Body: `client` (name pattern), `slug` (name pattern), `name` (optional text, at most 80), `members` (optional list of 2 to 6 profile names), `kickoff` (required text, 1 to 8000 characters). The kickoff goes to the script through `--kickoff-file` on a temporary file that is removed afterwards, never on the command line. Timeout 180 seconds: the call makes five gateway connections |
+| `DELETE /ideas/{slug}` | `idea remove --slug` | Query `disband` (default false) adds `--disband` |
+
+A value that fails the checks above is status 400 before any script runs. Script errors map
+to statuses as for the other routes (`status_for`).
+
+The page (`desktop/plugin.js`):
+
+- A button **"Plan an idea with the team"** beside "Add project". It opens a form, in this
+  order: client (the same choice as "Add project": a known client or a new one); working
+  name (free text); slug (filled in from the name as typed: lower case, each run of other
+  characters becomes one `-`, trimmed, at most 41 characters; editable, validated as typed);
+  team (five check boxes: PM, checked and fixed; Product and Architect, checked; UX and QA,
+  not checked; one line under each role says its concern); **"Describe your idea"** (a large
+  text area, required, with a character count against 8000; the placeholder says a rough
+  description is enough and that the team asks its questions in the room). Submit:
+  "Start planning". While the request runs the control is disabled and the form says that
+  the room is being created and that this takes up to half a minute.
+- After a success the form closes and a notice says: the team has started on the idea; open
+  **Bots** in the sidebar and choose the room `<room name>` (the text after `Webapp > Bots > `
+  in the response's `open`) to answer its questions. The SDK has no documented way for a
+  plugin to open a group chat, so the page does not try; it does not use `host.navigate`
+  for it.
+- An **"Ideas"** section above the project list, shown when there is an idea or the form is
+  open; with no idea and no form, nothing is shown but the button. One row for each idea:
+  name, client, the room name, the members' handles, and the state, loaded for each row
+  with `GET /ideas/{slug}` after the list (the row says "loading" until it ends, and the
+  `warning` text when the room could not be read). State wording: `working` → "the team is
+  working"; else `waitingForOperator` → "waiting for your answer in the room"; else
+  `lastActivity == "bounded"` → "paused at the discussion limit: say Continue in the
+  room"; else `messages == 0` → "no message yet: describe the idea in the room"; else
+  "idle". Then the plan: no spec → "no spec yet"; a spec → its `specStatus`, and the
+  number of repositories when `repositories` is a number. The planning folder path with a
+  copy control. A "Refresh" control for the row's state. A "Remove" control that asks
+  first, with a check box "also disband the room" (not checked); it says that the planning
+  folder is kept.
+- Nothing polls: a state read is slow. The list reloads after an add or a remove.
+
+Tests: `tests/test_projects_plugin.py` gains the route cases (each route's argv, the
+kickoff file's content and its removal on success and on failure, each 400, the timeout
+value) and the page cases in the style of the existing page tests (registration is
+unchanged, the request paths and bodies of the form, the slug rule, the state wording for
+each of the five cases, remove with and without disband).
