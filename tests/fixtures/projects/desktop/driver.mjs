@@ -158,7 +158,7 @@ const REGISTRY = [
   w('gadgets', 'acme', { state: { exists: true, configured: false, spec: true, openCards: null } }),
   w('zed', 'zeta', { state: { exists: true, configured: true, spec: true, openCards: null } })
 ]
-const SETTINGS = { dataDir: '~/src', pmProfile: 'if-pm', boardPrefix: 'if-', github: { owner: null, visibility: 'private' }, discord: { guildId: null, freeResponse: true } }
+const SETTINGS = { dataDir: '~/src', pmProfile: 'if-pm', boardPrefix: 'if-', github: { owner: null, visibility: 'private' }, discord: { guildId: null, freeResponse: true }, ideas: { notifyChannel: null, notifyUser: null } }
 const CLIENTS = [
   { slug: 'acme', name: 'Acme Corp', githubOwner: 'acme-org', discordCategory: null, dataDir: null, projects: 2 },
   { slug: 'empty', name: 'empty', githubOwner: null, discordCategory: null, dataDir: null, projects: 0 },
@@ -504,13 +504,13 @@ async function openForm(h) { await click('Add project', 0) }
   const h = makeCtx(); mountRoot(h, 'settings')
   const s = { call: summary(h) }
   s.loading = pageText().includes('Loading the settings')
-  await reply(h, '/settings', { settings: { ...SETTINGS, dataDir: '~/code', github: { owner: 'acme-org', visibility: 'internal' }, discord: { guildId: '800000000000000001', freeResponse: false } }, file: {} })
-  s.values = ['ifs-dataDir', 'ifs-pmProfile', 'ifs-boardPrefix', 'ifs-owner', 'ifs-visibility', 'ifs-guildId'].map(id => val(id))
+  await reply(h, '/settings', { settings: { ...SETTINGS, dataDir: '~/code', github: { owner: 'acme-org', visibility: 'internal' }, discord: { guildId: '800000000000000001', freeResponse: false }, ideas: { notifyChannel: '900000000000000002', notifyUser: '900000000000000003' } }, file: {} })
+  s.values = ['ifs-dataDir', 'ifs-pmProfile', 'ifs-boardPrefix', 'ifs-owner', 'ifs-visibility', 'ifs-guildId', 'ifs-notifyChannel', 'ifs-notifyUser'].map(id => val(id))
   s.free = byId('ifs-freeResponse').props.checked
-  await type('ifs-pmProfile', 'Bad Name'); await type('ifs-guildId', '12')
+  await type('ifs-pmProfile', 'Bad Name'); await type('ifs-guildId', '12'); await type('ifs-notifyChannel', '7'); await type('ifs-notifyUser', 'abc')
   s.problems = pageText(); s.saveDisabled = buttonDisabled('Save settings')
   const n = h.calls.length
-  await type('ifs-pmProfile', 'boss'); await type('ifs-guildId', ''); await type('ifs-owner', ''); await type('ifs-boardPrefix', 'pm-')
+  await type('ifs-pmProfile', 'boss'); await type('ifs-guildId', ''); await type('ifs-notifyChannel', '900000000000000009'); await type('ifs-notifyUser', ''); await type('ifs-owner', ''); await type('ifs-boardPrefix', 'pm-')
   await check('ifs-freeResponse', true); await type('ifs-visibility', 'public')
   await click('Save settings'); s.put = summary(h, n)
   s.busy = buttonDisabled('Save settings')

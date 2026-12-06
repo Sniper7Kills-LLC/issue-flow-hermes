@@ -48,7 +48,7 @@ COMMENT_ID = re.compile(r"^c-[0-9a-f]{10}(-[0-9]+)?$")
 TEXT_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufeff]")     # a comment may hold \n and \t
 VISIBILITIES = ("private", "internal", "public")
 SETTING_KEYS = ("dataDir", "pmProfile", "boardPrefix", "github.owner", "github.visibility", "discord.guildId",
-                "discord.freeResponse")
+                "discord.freeResponse", "ideas.notifyChannel", "ideas.notifyUser")
 
 
 class PluginError(Exception):
@@ -278,11 +278,11 @@ def project_usage(slug):
 
 
 def settings_arguments(body):
-    """`--key K --value=V` pairs from {key: value}; nested `github` and `discord` objects are flattened.
+    """`--key K --value=V` pairs from {key: value}; nested `github`, `discord` and `ideas` objects are flattened.
     A null value resets the key."""
     flat = {}
     for key, value in need_body(body).items():
-        if key in ("github", "discord") and isinstance(value, dict):
+        if key in ("github", "discord", "ideas") and isinstance(value, dict):
             flat.update({f"{key}.{inner}": v for inner, v in value.items()})
         else:
             flat[key] = value

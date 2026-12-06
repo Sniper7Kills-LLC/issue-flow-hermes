@@ -356,6 +356,8 @@ SETTINGS = {
     "github.visibility": ("private", _choice(VISIBILITIES, "github.visibility")),
     "discord.guildId": (None, _pattern(CHANNEL, "discord.guildId", "a Discord server id is 17 to 20 digits")),
     "discord.freeResponse": (True, _bool),
+    "ideas.notifyChannel": (None, _pattern(CHANNEL, "ideas.notifyChannel", "a Discord channel id is 17 to 20 digits")),
+    "ideas.notifyUser": (None, _pattern(CHANNEL, "ideas.notifyUser", "a Discord user id is 17 to 20 digits")),
 }
 
 
@@ -2484,11 +2486,16 @@ IDEA_NOTES = (
     "idea, and give the reason.\n"
     "One writer: only @{pm} writes files, in that folder only, and commits each change.\n"
     "Every other member reads and comments.\n"
+    "Planning only: this room writes the plan and never builds. No code, no working prototype,\n"
+    "no scaffold, no repository, no install, no deploy. A mockup is a rough static sketch (HTML\n"
+    "and CSS, no script): enough to show the point, not a design to build against. A wish to build or to see something working is written into the plan as a\n"
+    "requirement; building starts after the hand-off. A guard blocks everything else.\n"
     "To get an answer from a member, @mention it: a member gets another turn only when it is\n"
     "@mentioned. End a finding or a question for the lead with @{pm}. Pass when you have\n"
     "nothing new.\n"
-    "Questions for the operator go through @{pm}, who asks with @user, at most 3 at a\n"
-    "time. There is no clarify tool in this room.\n"
+    "Questions for the operator go through @{pm}. The lead puts them last in its reply,\n"
+    "under the heading `## @user Questions for you (N)`, numbered, at most 3, each with choices\n"
+    "and a recommendation; nothing comes after them. There is no clarify tool.\n"
     "The lead keeps idea.md (the operator's own words) and the list of open questions in the\n"
     "planning folder. Approval of the plan is the operator's explicit word."
 )
@@ -2609,6 +2616,18 @@ def idea_folder(folder, name, client):
     return True
 
 
+def idea_set_context(home, room_id, context):
+    """Set the room's context when it differs from `context`. True when it was set."""
+    have = room_call(home, "groups.state", {"room_id": room_id}).get("context") or {}
+    if not any(have.get(key) != value for key, value in context.items()):
+        return False
+    room_call(home, "groups.context", {
+        "room_id": room_id, "event_id": idea_event_id(room_id, "context", context["purpose"], context["notes"],
+                                                      context["routing"], context["lead_member_id"]),
+        **context})
+    return True
+
+
 def cmd_idea_add(home, args):
     slug, client_slug = check_name(args.slug, "slug"), check_name(args.client, "client")
     name = _text(80, "name")(args.name) if args.name is not None else slug
@@ -2642,12 +2661,7 @@ def cmd_idea_add(home, args):
         made = room_call(home, "groups.create", {"room_id": room_id, "name": room_name,
                                                  "members": [idea_member(m) for m in members]})
         created["room"] = not (made.get("room") or {}).get("idempotent")
-        have = room_call(home, "groups.state", {"room_id": room_id}).get("context") or {}
-        if any(have.get(key) != value for key, value in context.items()):
-            room_call(home, "groups.context", {
-                "room_id": room_id, "event_id": idea_event_id(room_id, "context", context["purpose"], context["notes"],
-                                                              context["routing"], context["lead_member_id"]),
-                **context})
+        idea_set_context(home, room_id, context)
         if kickoff is not None:
             sent = room_call(home, "groups.send", {
                 "room_id": room_id, "event_id": idea_event_id(room_id, "send", IDEA_THREAD, kickoff),
@@ -2738,18 +2752,23 @@ def idea_folder_view(entry):
             "repositories": count}
 
 
-def idea_state(home, entry):
-    """(state, warning or None). A gateway that cannot be reached, or does not know the room: room null."""
+def idea_room_read(home, entry):
+    """(room view or None, events, warning or None). A room that cannot be read: view None."""
     rooms = room_client()
-    room, warning = None, None
     try:
         state = rooms.call(home, "groups.state", {"room_id": entry.get("room")})
         events, latest = room_events(rooms, home, entry.get("room"))
-        room = idea_room_view(state, events, latest)
+        return idea_room_view(state, events, latest), events, None
     except rooms.RoomError as error:
         warning = f"idea {entry.get('slug')}: the planning room could not be read: {error}"
         if error.reason == "permission_denied":
             warning += " (the gateway does not know this room, or this connection may not read it)"
+        return None, [], warning
+
+
+def idea_state(home, entry):
+    """(state, warning or None). A gateway that cannot be reached, or does not know the room: room null."""
+    room, _, warning = idea_room_read(home, entry)
     return {"folder": idea_folder_view(entry), "room": room}, warning
 
 
@@ -2835,6 +2854,116 @@ def cmd_idea_remove(home, args):
         data["ideas"] = [i for i in ideas if i.get("slug") != entry["slug"]]
         write_json_atomic(registry_path(home), data)
     return {"removed": entry["slug"], "disbanded": disbanded, "folder": entry.get("path")}
+
+
+class PartialFailure(ProjectsError):
+    """A command that did part of its work: `out` is printed on stdout, then the error and exit 1."""
+
+    def __init__(self, message, out):
+        super().__init__(message)
+        self.out = out
+
+
+NOTIFY_MESSAGE_MAX = 1900
+NOTIFY_EXCERPT_MAX = 600
+NOTIFY_REASONS = {"waiting": "the planning team is waiting for your answer",
+                  "pending": "a command is waiting for your approval",
+                  "bounded": "the discussion is paused at its limit: say Continue"}
+
+
+def idea_needs_operator(room):
+    """The reason key when the room waits for the operator, else None."""
+    if room["working"]:
+        return None
+    if room["waitingForOperator"]:
+        return "waiting"
+    if room["pendingActions"] > 0:
+        return "pending"
+    if room["lastActivity"] == "bounded":
+        return "bounded"
+    return None
+
+
+def last_member_text(events):
+    """The text of the last member message after the last operator message, or ''."""
+    users = [n for n, e in enumerate(events) if e.get("kind") == "message.user"]
+    after = events[users[-1] + 1:] if users else events
+    members = [e for e in after if e.get("kind") == "message.member"]
+    return event_text(members[-1]).strip() if members else ""
+
+
+def idea_notify_text(entry, reason, excerpt, user):
+    name = entry.get("roomName") or entry.get("room") or entry.get("slug")
+    head = (f"<@{user}> " if user else "") + f"**{name}**: {NOTIFY_REASONS[reason]}"
+    tail = f"Open Webapp > Bots > {name}"
+    if len(excerpt) > NOTIFY_EXCERPT_MAX:
+        excerpt = excerpt[:NOTIFY_EXCERPT_MAX - 1].rstrip() + "…"
+
+    def build(text):
+        quote = "\n".join("> " + line for line in text.splitlines()) if text else ""
+        return "\n".join(part for part in (head, quote, tail) if part)
+
+    message = build(excerpt)
+    while len(message) > NOTIFY_MESSAGE_MAX and excerpt:
+        excerpt = excerpt[:max(0, len(excerpt) - (len(message) - NOTIFY_MESSAGE_MAX) - 1)].rstrip()
+        excerpt = excerpt + "…" if excerpt else ""
+        message = build(excerpt)
+    return message[:NOTIFY_MESSAGE_MAX]
+
+
+def cmd_idea_notify(home, args):
+    settings = load_settings(home)[1]["ideas"]
+    channel, user = settings["notifyChannel"], settings["notifyUser"]
+    if channel is None:
+        return {"notified": [], "checked": 0, "off": True}
+    data = load_registry(home)
+    if args.slug:
+        entry = find_idea(data, args.slug)
+        entries = [entry] if entry.get("status") == "planning" else []
+        if not entries:
+            raise ProjectsError(f"idea {args.slug!r} is {entry.get('status')!r}, not 'planning': nothing to check")
+    else:
+        entries = [e for e in ideas_of(data) if e.get("status") == "planning"]
+    out = {"notified": [], "checked": len(entries), "skipped": [], "failed": []}
+    for entry in entries:
+        slug = entry.get("slug")
+        room, events, warning = idea_room_read(home, entry)
+        if room is None:
+            out["skipped"].append({"slug": slug, "warning": warning})
+            continue
+        reason = idea_needs_operator(room)
+        seen = entry.get("notifiedSeq")
+        if reason is None or room["latestSeq"] <= (seen if isinstance(seen, int) and not isinstance(seen, bool) else 0):
+            continue
+        if args.dry_run:
+            out["notified"].append(slug)
+            continue
+        payload = {"content": idea_notify_text(entry, reason, last_member_text(events), user),
+                   "allowed_mentions": {"parse": [], "users": [user] if user else []}}
+        try:
+            discord_request("POST", f"/channels/{channel}/messages", payload)
+        except ProjectsError as error:
+            out["failed"].append({"slug": slug, "error": str(error)})
+            continue
+        out["notified"].append(slug)
+        with registry_lock(home):
+            fresh = load_registry(home)
+            for stored in ideas_of(fresh):
+                if stored.get("slug") == slug:
+                    stored["notifiedSeq"] = room["latestSeq"]
+            write_json_atomic(registry_path(home), fresh)
+    if args.dry_run:
+        out["dryRun"] = True
+    if out["failed"]:
+        raise PartialFailure("; ".join(f"idea {f['slug']}: {f['error']}" for f in out["failed"]), out)
+    return out
+
+
+def cmd_idea_context(home, args):
+    entry = find_idea(load_registry(home), args.slug)
+    pm = load_settings(home)[1]["pmProfile"]
+    context = idea_context(entry.get("name") or entry["slug"], entry.get("client"), entry.get("path"), pm)
+    return {"slug": entry["slug"], "changed": idea_set_context(home, entry["room"], context)}
 
 
 class Parser(argparse.ArgumentParser):
@@ -2942,6 +3071,11 @@ def build_parser():
     p = command("remove", g)
     p.add_argument("--slug", required=True)
     p.add_argument("--disband", action="store_true")
+    p = command("notify", g)
+    p.add_argument("--slug")
+    p.add_argument("--dry-run", action="store_true")
+    p = command("context", g)
+    p.add_argument("--slug", required=True)
 
     g = group("spec")
     p = command("show", g)
@@ -2971,7 +3105,8 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("spec", "page"): cmd_spec_page, ("spec", "comment"): cmd_spec_comment,
             ("spec", "comment-remove"): cmd_spec_comment_remove,
             ("idea", "add"): cmd_idea_add, ("idea", "list"): cmd_idea_list, ("idea", "show"): cmd_idea_show,
-            ("idea", "say"): cmd_idea_say, ("idea", "log"): cmd_idea_log, ("idea", "remove"): cmd_idea_remove}
+            ("idea", "say"): cmd_idea_say, ("idea", "log"): cmd_idea_log, ("idea", "remove"): cmd_idea_remove,
+            ("idea", "notify"): cmd_idea_notify, ("idea", "context"): cmd_idea_context}
 
 
 def main(argv=None):
@@ -2981,6 +3116,8 @@ def main(argv=None):
         _HOME = hermes_home(args.hermes_home)
         out = COMMANDS[(args.command, getattr(args, "action", None))](hermes_home(args.hermes_home), args)
     except ProjectsError as error:
+        if isinstance(error, PartialFailure):
+            print(json.dumps(error.out))
         print(f"projects.py: {error}".replace("\n", " "), file=sys.stderr)
         sys.exit(1)
     print(json.dumps(out))

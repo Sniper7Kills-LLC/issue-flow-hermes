@@ -1,4 +1,4 @@
-"""Tests for `projects.py idea ...` (contract sections 12.1 and 12.3).
+"""Tests for `projects.py idea ...` (contract sections 12.1, 12.3 and 12.7).
 
 Every run uses a temporary Hermes home, a temporary HOME, the fake `hermes` of tests/fixtures/projects/
 (its `gateway tickets --serve` gives the ticket), the fake gateway of tests/test_room_client.py with a room
@@ -35,6 +35,9 @@ def load(name, path):
 
 gateway_tests = load("room_client_tests_for_ideas", ROOT / "tests" / "test_room_client.py")
 FakeGateway, GatewayError, TICKET = gateway_tests.FakeGateway, gateway_tests.GatewayError, gateway_tests.TICKET
+projects_tests = load("projects_tests_for_ideas", ROOT / "tests" / "test_projects.py")   # only FakeDiscord and TOKEN are used
+FakeDiscord, TOKEN = projects_tests.FakeDiscord, projects_tests.TOKEN
+NOTIFY_CHANNEL, NOTIFY_USER = "123456789012345678", "223456789012345678"
 BASE_TIME = 1796498168.0
 
 
@@ -750,3 +753,228 @@ class SayLogRemoveTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NotifyTests(Base):
+    """Contract 12.7: `idea notify` and `idea context`, with the fake gateway and a fake Discord (tests/test_projects.py)."""
+
+    def setUp(self):
+        super().setUp()
+        self.discord = FakeDiscord()
+        self.addCleanup(self.discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+        self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.")
+        self.room = self.room_id()
+        self.name = "acme / Inventory system planning"
+        self.ok("settings", "set", "--key", "ideas.notifyChannel", "--value", NOTIFY_CHANNEL,
+                "--key", "ideas.notifyUser", "--value", NOTIFY_USER)
+
+    def posts(self):
+        return [r for r in self.discord.requests if r["method"] == "POST"]
+
+    def notify(self, *args):
+        out = self.ok("idea", "notify", *args)
+        self.assertNotIn(TOKEN, json.dumps(out))
+        return out
+
+    def seq_of(self, slug="inventory"):
+        return next(i for i in self.read_registry()["ideas"] if i["slug"] == slug).get("notifiedSeq")
+
+    def second_idea(self):
+        self.add("billing", "acme", "--name", "Billing", "--kickoff", "Go.")
+        return self.room_id("billing")
+
+    def test_waiting_room_gets_one_message_with_the_exact_text(self):
+        self.rooms.member_says(self.room, "if-product", "Not for you.")
+        self.rooms.member_says(self.room, "if-pm", "Which stock system?\nAnd which sites? @user")
+        out = self.notify()
+        self.assertEqual(out, {"notified": ["inventory"], "checked": 1, "skipped": [], "failed": []})
+        (post,) = self.posts()
+        self.assertEqual(post["path"], f"/channels/{NOTIFY_CHANNEL}/messages")
+        self.assertEqual(post["auth"], "Bot " + TOKEN)
+        self.assertEqual(post["body"]["content"], (
+            f"<@{NOTIFY_USER}> **{self.name}**: the planning team is waiting for your answer\n"
+            f"> Which stock system?\n> And which sites? @user\nOpen Webapp > Bots > {self.name}"))
+        self.assertEqual(post["body"]["allowed_mentions"], {"parse": [], "users": [NOTIFY_USER]})
+        self.assertEqual(self.seq_of(), 4)
+
+    def test_pending_approval_reason(self):
+        self.rooms.status.update(pending_actions=[{"id": 1}])
+        self.rooms.member_says(self.room, "if-pm", "Running the tests.")
+        self.assertEqual(self.notify()["notified"], ["inventory"])
+        self.assertIn("**: a command is waiting for your approval\n> Running the tests.\n", self.posts()[0]["body"]["content"])
+
+    def test_bounded_reason_and_no_quote_without_a_member_message_after_the_operator(self):
+        self.rooms.member_says(self.room, "if-pm", "Old words.")
+        self.rooms.user_says(self.room, "Continue the plan.")
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        self.assertEqual(self.notify()["notified"], ["inventory"])
+        self.assertEqual(self.posts()[0]["body"]["content"], (
+            f"<@{NOTIFY_USER}> **{self.name}**: the discussion is paused at its limit: say Continue\n"
+            f"Open Webapp > Bots > {self.name}"))
+
+    def test_waiting_comes_before_pending_and_bounded(self):
+        self.rooms.status.update(pending_actions=[{"id": 1}])
+        self.rooms.member_says(self.room, "if-pm", "Question? @user")
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        self.notify()
+        self.assertIn("waiting for your answer", self.posts()[0]["body"]["content"])
+
+    def test_working_idle_and_unreadable_rooms_are_not_notified(self):
+        other = self.second_idea()
+        third = self.add("quotes", "acme", "--kickoff", "Go.")
+        self.rooms.status.update(working=True, pending_actions=[{"id": 1}])
+        self.rooms.member_says(self.room, "if-pm", "Question? @user")          # working: never
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        out = self.notify()
+        self.assertEqual((out["notified"], out["checked"]), ([], 3))
+        self.rooms.status.update(working=False, pending_actions=[])
+        self.rooms.member_says(other, "if-pm", "Fine, no question.")           # idle: no reason
+        self.rooms.activity(other, "settled", "silent_round")
+        del self.rooms.rooms[self.room_id("quotes")]                             # unreadable
+        out = self.notify("--slug", "billing")
+        self.assertEqual(out["notified"], [])
+        out = self.notify()
+        self.assertEqual(out["notified"], ["inventory"])    # the first room waits now: bounded after the user message
+        self.assertEqual([x["slug"] for x in out["skipped"]], ["quotes"])
+        self.assertIn("could not be read", out["skipped"][0]["warning"])
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_one_message_for_one_waiting_state_and_a_new_one_after_an_answer(self):
+        self.rooms.member_says(self.room, "if-pm", "First question? @user")
+        for _ in range(3):
+            self.notify()
+        self.assertEqual(len(self.posts()), 1)
+        self.rooms.user_says(self.room, "My answer.")
+        self.assertEqual(self.notify()["notified"], [])           # the room is not waiting
+        self.rooms.member_says(self.room, "if-pm", "Second question? @user")
+        self.assertEqual(self.notify()["notified"], ["inventory"])
+        self.assertEqual(len(self.posts()), 2)
+        self.assertIn("> Second question? @user", self.posts()[1]["body"]["content"])
+        self.assertEqual(self.seq_of(), 5)
+        self.notify()
+        self.assertEqual(len(self.posts()), 2)
+
+    def test_channel_null_is_off_and_makes_no_gateway_call(self):
+        self.ok("settings", "set", "--key", "ideas.notifyChannel", "--value", "null")
+        self.rooms.member_says(self.room, "if-pm", "Question? @user")
+        before = len(self.gateway.requests)
+        self.assertEqual(self.ok("idea", "notify"), {"notified": [], "checked": 0, "off": True})
+        self.assertEqual(len(self.gateway.requests), before)
+        self.assertEqual(self.discord.requests, [])
+
+    def test_no_user_means_no_mention(self):
+        self.ok("settings", "set", "--key", "ideas.notifyUser", "--value", "null")
+        self.rooms.member_says(self.room, "if-pm", "Question? <@999> @everyone @user")
+        self.notify()
+        body = self.posts()[0]["body"]
+        self.assertTrue(body["content"].startswith(f"**{self.name}**: "), body["content"])
+        self.assertEqual(body["allowed_mentions"], {"parse": [], "users": []})
+
+    def test_excerpt_is_cut_at_600_characters(self):
+        text = "@user " + "y" * 700
+        self.rooms.member_says(self.room, "if-pm", text)
+        self.notify()
+        lines = self.posts()[0]["body"]["content"].splitlines()
+        self.assertEqual(lines[1], "> " + text[:599] + "…")
+        self.assertEqual(len(lines[1]), 602)
+        self.rooms.user_says(self.room, "ok")
+        self.rooms.member_says(self.room, "if-pm", "@user " + "z" * 594)                 # exactly 600: kept whole
+        self.notify()
+        self.assertEqual(self.posts()[1]["body"]["content"].splitlines()[1], "> @user " + "z" * 594)
+
+    def test_message_is_at_most_1900_characters(self):
+        registry = self.read_registry()
+        registry["ideas"][0]["roomName"] = "R" * 700
+        self.registry.write_text(json.dumps(registry))
+        self.rooms.member_says(self.room, "if-pm", "@user " + "line\n".join(["w" * 90] * 8))
+        self.notify()
+        content = self.posts()[0]["body"]["content"]
+        self.assertLessEqual(len(content), 1900)
+        self.assertGreater(len(content), 1800)
+        quote = [l for l in content.splitlines() if l.startswith("> ")]
+        self.assertTrue(quote and quote[-1].endswith("…"), content)
+        self.assertTrue(content.endswith("R" * 700))
+        self.assertTrue(content.splitlines()[-1].startswith("Open Webapp > Bots > "))
+
+    def test_a_discord_failure_for_one_of_two_ideas_does_not_stop_the_other(self):
+        other = self.second_idea()
+        self.rooms.member_says(self.room, "if-pm", "Question one? @user")
+        self.rooms.member_says(other, "if-pm", "Question two? @user")
+        self.discord.script[("POST", f"/channels/{NOTIFY_CHANNEL}/messages")] = [(500, {"message": "boom"}, {})]
+        r = self.cli("idea", "notify")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+        self.assertTrue(r.stderr.startswith("projects.py: "), r.stderr)
+        self.assertNotIn(TOKEN, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["notified"], ["billing"])
+        self.assertEqual([f["slug"] for f in out["failed"]], ["inventory"])
+        self.assertIn("HTTP 500", out["failed"][0]["error"])
+        self.assertIsNone(self.seq_of("inventory"))
+        self.assertEqual(self.seq_of("billing"), 3)
+        self.assertEqual(self.notify()["notified"], ["inventory"])      # the next run retries only the failed one
+
+    def test_no_token_is_a_failed_entry_and_exit_1(self):
+        self.rooms.member_says(self.room, "if-pm", "Question? @user")
+        r = self.cli("idea", "notify", env={"DISCORD_BOT_TOKEN": ""})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no Discord bot token", json.loads(r.stdout)["failed"][0]["error"])
+        self.assertTrue(r.stderr.startswith("projects.py: ") and len(r.stderr.splitlines()) == 1, r.stderr)
+
+    def test_dry_run_posts_nothing_and_writes_nothing(self):
+        self.rooms.member_says(self.room, "if-pm", "Question? @user")
+        before = self.registry.read_text()
+        out = self.notify("--dry-run")
+        self.assertEqual((out["notified"], out["dryRun"]), (["inventory"], True))
+        self.assertEqual(self.discord.requests, [])
+        self.assertEqual(self.registry.read_text(), before)
+        self.assertEqual(self.notify()["notified"], ["inventory"])
+
+    def test_only_planning_ideas_and_the_named_one(self):
+        self.second_idea()
+        registry = self.read_registry()
+        registry["ideas"][0]["status"] = "handed-off"
+        self.registry.write_text(json.dumps(registry))
+        self.rooms.member_says(self.room, "if-pm", "Question? @user")
+        out = self.notify()
+        self.assertEqual((out["notified"], out["checked"]), ([], 1))
+        self.fails("idea", "notify", "--slug", "inventory", text="not 'planning'")
+        self.fails("idea", "notify", "--slug", "nope", text="no idea with slug")
+
+    def test_unknown_keys_of_the_entry_are_kept_when_notified_seq_is_written(self):
+        registry = self.read_registry()
+        registry["ideas"][0]["odd"] = {"keep": 1}
+        self.registry.write_text(json.dumps(registry))
+        self.rooms.member_says(self.room, "if-pm", "Question? @user")
+        self.notify()
+        entry = self.read_registry()["ideas"][0]
+        self.assertEqual((entry["odd"], entry["notifiedSeq"]), ({"keep": 1}, 3))
+
+    def test_context_unchanged_then_changed_then_unchanged(self):
+        self.assertEqual(self.ok("idea", "context", "--slug", "inventory"), {"slug": "inventory", "changed": False})
+        self.assertEqual(self.rooms.kinds(self.room).count("room.context_set"), 1)
+        room = self.rooms.rooms[self.room]
+        old = dict(room["context"], notes=room["context"]["notes"].split("Planning only:")[0])   # made before the change
+        room["events"][0].update(event_id="older-template", payload=old)     # the new event_id must not be in the log
+        room["context"] = old
+        self.assertEqual(self.ok("idea", "context", "--slug", "inventory"), {"slug": "inventory", "changed": True})
+        self.assertEqual(self.rooms.kinds(self.room).count("room.context_set"), 2)
+        self.assertEqual(self.rooms.rooms[self.room]["context"]["notes"], self.gateway.requests[3]["params"]["notes"])
+        self.assertEqual(self.ok("idea", "context", "--slug", "inventory")["changed"], False)
+        self.assertEqual(self.rooms.kinds(self.room).count("room.context_set"), 2)
+
+    def test_context_errors(self):
+        self.fails("idea", "context", "--slug", "nope", text="no idea with slug")
+        del self.rooms.rooms[self.room]
+        self.fails("idea", "context", "--slug", "inventory", text="groups.state")
+
+    def test_notes_carry_the_planning_only_lines_and_stay_small(self):
+        notes = self.gateway.requests[3]["params"]["notes"]
+        self.assertIn("Every other member reads and comments.\nPlanning only: this room writes the plan and never "
+                      "builds. No code, no working prototype,\nno scaffold, no repository, no install, no deploy. "
+                      "A mockup is a rough static sketch (HTML\nand CSS, no script): enough to show the point, not a design to "
+                      "build against. A wish to build or to see something working "
+                      "is written into the plan as a\nrequirement; building starts after the hand-off. A guard "
+                      "blocks everything else.\nTo get an answer", notes)
+        self.assertLessEqual(len(notes.encode()), 4096)

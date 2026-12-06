@@ -182,6 +182,18 @@ class SecondVersionRoutes(PluginBase):
         self.assertEqual(out["settings"]["github"]["visibility"], "private")
         self.assertIsNone(out["settings"]["discord"]["guildId"])
 
+    def test_settings_ideas_notify_keys_flat_nested_and_validated(self):
+        out = self.api.put_settings({"ideas": {"notifyChannel": GUILD}, "ideas.notifyUser": "900000000000000003"})
+        self.assertEqual(out["settings"]["ideas"], {"notifyChannel": GUILD, "notifyUser": "900000000000000003"})
+        self.assertEqual(self.api.get_settings(), out)
+        out = self.api.put_settings({"ideas.notifyChannel": None, "ideas.notifyUser": None})
+        self.assertEqual(out["settings"]["ideas"], {"notifyChannel": None, "notifyUser": None})
+        for body in ({"ideas.notifyChannel": "12"}, {"ideas": {"notifyUser": "abc"}}):
+            err = self.error(self.api.put_settings, body)
+            self.assertEqual(err.status, 400, body)
+        with self.no_process():
+            self.assertEqual(self.error(self.api.put_settings, {"ideas": {"nope": "1"}}).status, 400)
+
     def test_a_value_that_starts_with_a_dash_is_a_value_not_an_option(self):
         out = self.api.put_settings({"dataDir": "-weird"})
         self.assertEqual(out["settings"]["dataDir"], "-weird")
@@ -1801,14 +1813,19 @@ class DesktopHalf(unittest.TestCase):
         s = self.sc["settings"]
         self.assertEqual(s["call"], [["GET", "/settings", None, 60000]])
         self.assertTrue(s["loading"])
-        self.assertEqual(s["values"], ["~/code", "if-pm", "if-", "acme-org", "internal", "800000000000000001"])
+        self.assertEqual(s["values"], ["~/code", "if-pm", "if-", "acme-org", "internal", "800000000000000001",
+                                      "900000000000000002", "900000000000000003"])
         self.assertFalse(s["free"])
         self.assertIn("Profile name: lowercase letters", s["problems"])
         self.assertIn("A Discord server id has 17 to 20 digits.", s["problems"])
+        self.assertIn("A Discord channel id has 17 to 20 digits.", s["problems"])
+        self.assertIn("A Discord user id has 17 to 20 digits.", s["problems"])
         self.assertTrue(s["saveDisabled"])
         self.assertEqual(s["put"], [["PUT", "/settings", {"dataDir": "~/code", "pmProfile": "boss", "boardPrefix": "pm-",
                                                           "github.owner": None, "github.visibility": "public",
-                                                          "discord.guildId": None, "discord.freeResponse": True}, 60000]])
+                                                          "discord.guildId": None, "discord.freeResponse": True,
+                                                          "ideas.notifyChannel": "900000000000000009",
+                                                          "ideas.notifyUser": None}, 60000]])
         self.assertTrue(s["busy"])
         self.assertTrue(s["saved"])
         self.assertEqual(s["afterSave"], ["boss", "", "public"])

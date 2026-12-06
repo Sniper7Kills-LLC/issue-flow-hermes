@@ -751,6 +751,7 @@ class Guard:
         cmd = posixpath.basename(words[0].lit())
         args = words[1:]
         argt = [a.lit() for a in args]
+        self.check_command(cmd, words, st, seg)
         if cmd == "hermes" or cmd.startswith("hermes-") or self.resolves_to_hermes(words[0], st):
             return self.run_hermes(args)
         if cmd in BLOCKED_COMMANDS:
@@ -874,6 +875,13 @@ class Guard:
             return self.run_curl(args, st)
         if cmd == "wget":
             return self.run_wget(args, st)
+
+    def check_command(self, cmd, words, st, seg):
+        """Extension point (contract 12.6): called for every command once its wrappers are
+        removed, before the rules below. `cmd` is the program's base name, `words` the command
+        and its arguments. A subclass may raise Block; it cannot allow anything the rules below
+        block. The read-only guard adds nothing here."""
+        return None
 
     def check_write_scripts(self, cmd, args):
         """The PM's own forge/card scripts write to the forge or to Kanban; `python -m hermes...`
@@ -1116,6 +1124,13 @@ class Guard:
         "archive", "format-patch", "merge-tree", "ls-remote", "unpack-file", "rerere-status",
     }
 
+    def git_allows(self, global_opts, sub, rest, st):
+        """Extension point (contract 12.6): asked only for a git sub-command that is NOT on the
+        read-only list, just before it is blocked. True lets it run; the subclass then owns every
+        check of that command (its global options `global_opts`, e.g. `-C <dir>`, and its
+        arguments `rest`). It may also raise Block. The read-only guard allows nothing more."""
+        return False
+
     def run_git(self, args, st):
         i, n = 0, len(args)
         while i < n:
@@ -1140,6 +1155,8 @@ class Guard:
         rt = [a.lit() for a in rest]
         if sub not in self.GIT_READ and sub not in ("branch", "tag", "remote", "config", "stash", "worktree",
                                                      "reflog", "notes", "submodule"):
+            if self.git_allows(args[:i], sub, rest, st):
+                return
             raise Block("git %s is not on the read-only list (git state changes are blocked)" % sub)
         if any(t == "--output" or t.startswith("--output=") or t == "-o" and sub in ("diff", "log", "show") for t in rt):
             raise Block("git %s --output writes a file" % sub)

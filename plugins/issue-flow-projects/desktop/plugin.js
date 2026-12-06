@@ -1441,7 +1441,9 @@ function settingsForm(settings) {
     owner: (s.github && s.github.owner) || '',
     visibility: (s.github && s.github.visibility) || 'private',
     guildId: (s.discord && s.discord.guildId) || '',
-    freeResponse: !s.discord || s.discord.freeResponse !== false
+    freeResponse: !s.discord || s.discord.freeResponse !== false,
+    notifyChannel: (s.ideas && s.ideas.notifyChannel) || '',
+    notifyUser: (s.ideas && s.ideas.notifyUser) || ''
   }
 }
 
@@ -1452,6 +1454,8 @@ function settingsProblems(f) {
   if (!PREFIX.test(f.boardPrefix)) out.boardPrefix = 'Prefix: lowercase letters, digits, - and _, at most 22 characters.'
   if (f.owner.trim() && !OWNER.test(f.owner.trim())) out.owner = 'A GitHub user or organisation name.'
   if (f.guildId.trim() && !CHANNEL.test(f.guildId.trim())) out.guildId = 'A Discord server id has 17 to 20 digits.'
+  if (f.notifyChannel.trim() && !CHANNEL.test(f.notifyChannel.trim())) out.notifyChannel = 'A Discord channel id has 17 to 20 digits.'
+  if (f.notifyUser.trim() && !CHANNEL.test(f.notifyUser.trim())) out.notifyUser = 'A Discord user id has 17 to 20 digits.'
   return out
 }
 
@@ -1500,7 +1504,9 @@ function SettingsPage({ api }) {
       'github.owner': form.owner.trim() || null,
       'github.visibility': form.visibility,
       'discord.guildId': form.guildId.trim() || null,
-      'discord.freeResponse': form.freeResponse
+      'discord.freeResponse': form.freeResponse,
+      'ideas.notifyChannel': form.notifyChannel.trim() || null,
+      'ideas.notifyUser': form.notifyUser.trim() || null
     }
     call('PUT', '/settings', body, QUICK_MS).then(
       data => {
@@ -1536,6 +1542,9 @@ function SettingsPage({ api }) {
       h('label', { style: S.row },
         h('input', { id: 'ifs-freeResponse', type: 'checkbox', checked: form.freeResponse, disabled: off, onChange: e => set('freeResponse')(e.target.checked) }),
         'A bound project channel answers without an @mention'),
+      div(S.fields,
+        h(Field, { id: 'ifs-notifyChannel', label: 'Discord channel for idea notices', value: form.notifyChannel, onChange: set('notifyChannel'), problem: problems.notifyChannel, hint: 'Where `idea notify` says that a planning room waits for you. Empty: no notice.', disabled: off }),
+        h(Field, { id: 'ifs-notifyUser', label: 'Discord user to mention', value: form.notifyUser, onChange: set('notifyUser'), problem: problems.notifyUser, hint: 'Empty: the notice mentions nobody.', disabled: off })),
       div(S.row, btn('Save settings', save, off || Object.keys(problems).length > 0), sbtn('Reload', load, busy || state === 'loading')),
       note ? span(S.quiet, note) : null
     )
