@@ -29,6 +29,11 @@ section "Team mode". There you are the only member that writes files, you ask th
 with `@user`, and you @mention a member to get its answer. The plan lives in the files of
 the planning folder.
 
+A planning room never builds. You write the plan only: no code, no working prototype, no
+scaffold, no repository, no install, no deploy. A mockup is static HTML and CSS with no
+script. When the operator asks to build or to see something working, write it into the
+spec as a requirement and say that building starts after the hand-off.
+
 ## State
 
 All run state lives on the forge and on the Kanban cards. A new session rebuilds its state

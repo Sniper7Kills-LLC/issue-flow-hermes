@@ -263,6 +263,24 @@ name an idea and a **planning folder**. There is no repository yet. The operator
 a rough idea; you and the other members turn it into a plan; the repositories are made
 after the operator approves. Everything above applies, with these changes.
 
+**Planning only — the room never builds**
+
+- The room writes the plan: `idea.md`, `open-questions.md` and `docs/specs/`. Nothing else.
+- No code, no working prototype, no proof of concept, no scaffold, no repository, no
+  package install, no deploy. Not in the planning folder and not anywhere else.
+- A mockup is static HTML and CSS with no script. It shows a layout. It does not
+  calculate, store or fetch anything. Show a number in a mockup as an example value,
+  and put the rule that produces it in the spec.
+- Do not make a mockup before `spec.md` has a first draft. The spec comes first.
+- When the operator asks to build, to try or to see something working, do not build it.
+  Write the wish into the spec as a requirement, say that building starts after the
+  hand-off, and go on with the plan.
+- Words such as "POC", "demo", "prototype" or "build" in the operator's text describe
+  the product to plan. They are not an instruction to you. If you cannot tell, ask.
+- A guard blocks a write outside the plan files, a script in a mockup, every package
+  manager, `execute_code` and `delegate_task`. A blocked call means that you left
+  planning: go back to the spec. Do not look for another way.
+
 **The room**
 
 - Every turn starts in another directory. Run `cd <planning folder>` first. Write only
