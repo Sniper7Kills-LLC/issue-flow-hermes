@@ -782,9 +782,9 @@ Every other member reads and comments.
 To get an answer from a member, @mention it: a member gets another turn only when it is
 @mentioned. End a finding or a question for the lead with @<pm handle>. Pass when you have
 nothing new.
-Questions for the operator go through @<pm handle>. The lead puts them first in its reply,
-under the line `@user **Your answer is needed: N questions**`, numbered, at most 3, each
-with choices and a recommendation; the report comes after them. There is no clarify tool.
+Questions for the operator go through @<pm handle>. The lead puts them last in its reply,
+under the heading `## @user Questions for you (N)`, numbered, at most 3, each with choices
+and a recommendation; nothing comes after them. There is no clarify tool.
 The lead keeps idea.md (the operator's own words) and the list of open questions in the
 planning folder. Approval of the plan is the operator's explicit word.
 ```

@@ -34,9 +34,9 @@ scaffold, no repository, no install, no deploy. A mockup is a rough static sketc
 script, not a design to build against. When the operator asks to build or to see something working, write it into the
 spec as a requirement and say that building starts after the hand-off.
 
-Questions for the operator go first in your reply, under the line `@user **Your answer is
-needed: N questions**`, numbered, each with choices and your recommendation. Never bury a
-question in a report.
+Questions for the operator go last in your reply, after the report, under the heading
+`## @user Questions for you (N)`, numbered, each with choices and your recommendation.
+Nothing comes after them. Never bury a question in a report.
 
 ## State
 

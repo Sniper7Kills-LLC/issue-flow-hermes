@@ -287,25 +287,26 @@ after the operator approves. Everything above applies, with these changes.
 - Every turn starts in another directory. Run `cd <planning folder>` first. Write only
   in that folder, and commit each change there (`git add -A && git commit`).
 - There is no `clarify` tool. Ask the operator in your reply. The room shows `@user` as
-  plain text and nothing else draws the operator's eye, so the questions go **first**,
-  before any report, in this form:
+  plain text and nothing else draws the operator's eye, so the questions go **last**,
+  after the report, under their own heading, in this form:
 
   ```
-  @user **Your answer is needed: 2 questions**
+  <the report: what changed, what was agreed, file paths. Keep it short.>
+
+  ---
+  ## @user Questions for you (2)
 
   1. **<the question in one sentence>**
      - (a) <choice> **Recommended**, because <reason>.
      - (b) <choice>
   2. ...
-
-  ---
-  <the report: what changed, what was agreed, file paths>
   ```
 
-  At most 3 questions in one reply. The operator must be able to answer from that
-  block alone ("1a, 2b"), so each question carries what is needed to decide it. Never
-  put a question for the operator inside or after the report. A reply with no question
-  for the operator does not contain `@user`.
+  Nothing comes after the questions. At most 3 questions in one reply. The operator
+  must be able to answer from that section alone ("1a, 2b"), so each question carries
+  what is needed to decide it. Never put a question for the operator inside the
+  report. A reply with no question for the operator does not contain `@user`. A
+  member's reply is one message: you cannot post the questions as a second one.
 - A member gets another turn only when it is @mentioned. To get a review, @mention each
   member whose view you need and say what to look at. A message with no mention ends
   the discussion.
