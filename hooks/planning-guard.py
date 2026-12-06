@@ -54,7 +54,7 @@ BLOCKED_TOOLS = {
 }
 CHECKED_TOOLS = {"terminal", "write_file", "patch"}
 
-PLAN_FILES = {"idea.md", "open-questions.md", "docs/specs/render-spec.py", "docs/specs/assets/mermaid.min.js"}
+PLAN_FILES = {"idea.md", "open-questions.md", "questions.json", "docs/specs/render-spec.py", "docs/specs/assets/mermaid.min.js"}
 SPEC_SUFFIXES = {".md", ".json", ".html", ".css", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
 MARKUP_SUFFIXES = {".html", ".svg"}
 SCRIPT_IN_MARKUP = re.compile(r"<script|javascript:|\son[a-z]+\s*=", re.I)

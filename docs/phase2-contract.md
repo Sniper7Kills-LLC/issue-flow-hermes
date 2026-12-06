@@ -1030,3 +1030,193 @@ The settings page case in `tests/test_projects_plugin.py`.
 Scheduling is not part of `install.sh`: the host runs `idea notify` every two minutes (a
 Hermes cron job with `--no-agent`, or any scheduler). One run costs two gateway
 connections for each planning idea (about 9 seconds of CPU each on the build machine).
+
+### 12.8 The planning process: stages, the question queue, a quiet team
+
+Why (run live, the first real idea, 2026-12-06): 222 room messages, 190 of them from the
+team; the lead's questions were buried and 17 of its messages pointed back to earlier
+ones; each answer started another open-ended review (the team reached "round 38"). The
+operator asked for one clear process and for questions as a form.
+
+```
+Idea -> [ Clarifications -> Review ] (repeat) -> Plan -> Projects -> Issue-flow launch
+```
+
+| Stage | Who acts | Ends when |
+|---|---|---|
+| Idea | The operator describes the idea. The lead records it and collects the team's questions | The lead has written the question queue |
+| Clarifications | The operator answers the open questions in a form on the Projects page | The operator submits answers |
+| Review | The team discusses the answers, once. The lead updates the plan files and the queue | The room is idle. Open questions: back to Clarifications. None: Plan is offered |
+| Plan | The lead finishes the spec package and the repository layout; one objections round | The operator approves |
+| Projects | Hand-off: the repositories and projects are made from the plan | (not in this section) |
+| Issue-flow launch | Each project starts its pipeline (`spec-to-issues`, `issue-flow-pm`) | (the existing "Next step" of a project) |
+
+The script starts each stage with a message it composes (below). The room stays open: the
+operator may still write there (`idea say` or the Webapp), which changes no stage.
+
+**Registry.** An idea entry gains `stage` (`idea`, `clarifications`, `review`, `plan`,
+`approved`; absent = `idea`) and `round` (integer, absent = 0). Only the commands below
+write them. `status` (12.1) becomes `approved` with `idea approve`.
+
+**The question queue**: `questions.json` at the root of the planning folder, written by the
+lead (the planning guard's file rule allows it), answered by the script.
+
+```json
+{"version": 1, "questions": [
+  {"id": "Q12", "subject": "Tenancy", "text": "Who is the first buyer?",
+   "why": "It decides whether tenants nest under an MSP.", "blocking": true,
+   "options": [{"key": "a", "text": "An MSP with several customers", "recommended": true,
+                "because": "One design covers both"},
+               {"key": "b", "text": "A single business"}],
+   "status": "open"}]}
+```
+
+Valid: `version` 1; `questions` a list of at most 200; `id` matches `Q[0-9]{1,4}` and is
+unique; `text` 1 to 400 characters; `subject` 1 to 40; `why` 0 to 300; `blocking` a
+boolean; `options` 0 to 6 entries with `key` one lower-case letter (unique), `text` 1 to
+300, optional `recommended` (at most one true) and `because` (0 to 300); `status` one of
+`open`, `answered`, `assumed`, `withdrawn`; an `answer` object when not open. Unknown keys
+are kept. The script reads the committed file or the working file, whichever is newer on
+disk (the working file); an invalid file is reported, never repaired.
+
+**Derived state.** `idea show` gains `"process"`:
+
+```json
+{"stage": "clarifications", "round": 2, "waitingOn": "you", "action": "answer",
+ "openQuestions": 5, "blockingOpen": 3, "queueProblem": null}
+```
+
+- The room is working: `waitingOn` `team`, `action` `wait`, `stage` as stored.
+- Else, stored stage `idea`, `clarifications` or `review`:
+  no `questions.json`, or an invalid one → `action` `publish` (`queueProblem` says why),
+  `waitingOn` `you`; open questions → `stage` shown as `clarifications`, `action` `answer`;
+  no open question → `stage` shown as `review`, `action` `plan`. With open questions and
+  `blockingOpen` 0, `plan` is also possible (`"canPlan": true`).
+- Stored stage `plan`: `docs/specs/spec.md` with front-matter status `review` and a valid
+  `docs/specs/repositories.json` → `action` `approve`, `waitingOn` `you`; else `action`
+  `none`, `waitingOn` `nobody` (the lead did not finish: the operator writes in the room).
+- Stored stage `approved`: `action` `hand-off`, `waitingOn` `you`.
+- The room cannot be read: `process` still gives the stored `stage` and `round`, with
+  `action` `none` and the warning of 12.3.
+A discussion that ended at the room's limit (`bounded`) is a normal end of a review.
+
+**Commands** (each refuses while the room is working: exit 1, "the team is still working").
+
+| Command | Steps | stdout JSON |
+|---|---|---|
+| `idea add ... --kickoff ...` | As 12.3, but the kickoff is posted inside the IDEA message below. Sets `stage` `idea`, `round` 0. | as 12.3 |
+| `idea questions --slug S` | The queue as the page needs it. | `{"slug", "process": {...}, "questions": [open questions, blocking first, then by id], "answered": n, "problem": text or null}` |
+| `idea questions --slug S --request` | Post the QUEUE message. | `{"slug", "seq": n}` |
+| `idea answer --slug S --answers-file F` | `F` is JSON `{"answers": [{"id", "option": key or null, "text": string or null}], "note": string or null}`: 1 to 200 answers, each for an open question, each with an option of that question or a text (1 to 2000 characters) or both; `note` at most 4000. Under the registry lock: write each answer into `questions.json` (`status` `answered`, `answer` `{"option", "text", "at"}`), `git add questions.json`, commit `answers: round <n>` (author: the repository's configured identity), post the REVIEW message, set `stage` `review` and `round` + 1. A failure to post leaves the file committed and says so; a second run with the same file posts and does not answer twice. | `{"slug", "round": n, "answered": n, "commit": sha, "seq": n}` |
+| `idea plan --slug S` | Allowed in stage `idea`, `clarifications` or `review` with a valid queue. Each open question becomes `assumed` (`answer.option` = the recommended option, or null) and is committed (`assumptions: plan`); post the PLAN message; set `stage` `plan`. With `blockingOpen` > 0 it needs `--force` and says how many blocking questions it will assume. | `{"slug", "assumed": n, "seq": n}` |
+| `idea approve --slug S` | Allowed when `process.action` is `approve`. Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. | `{"slug", "commit": sha, "seq": n}` |
+
+**Stage messages** (`<pm>` = the lead's handle; exact text, `<...>` filled in; a message
+over 8000 characters is cut in the answer list with a line `(N more: see questions.json)`).
+
+IDEA:
+```
+[Planning process: stage Idea]
+The operator's idea, in their own words:
+
+<kickoff text>
+
+@<pm>: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask each member once, by @mention, for the questions that must be answered before a plan can be written: questions only, at most 5 each, one reply each. 4. Write the question queue to questions.json: blocking questions first, at most 12 open. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
+```
+
+REVIEW:
+```
+[Planning process: stage Review, round <n>]
+The operator answered <m> questions. The answers are in questions.json (commit <sha>):
+
+<id> <question text, first 80 characters>: (<key>) <option text> | "<answer text>"
+...
+Note from the operator: <note>
+
+@<pm>: 1. Record the decisions in the plan files. 2. Open one review: @mention only the members whose area an answer touches, and name the answers. Each member replies once; members may answer each other once. 3. Close the review: update the plan files; add a question to questions.json only when a plan cannot be written without its answer (blocking), at most 8 new; every other open point becomes an assumption with your choice, in open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what changed, then every open question in full under the questions heading. Do not start another review.
+```
+(The note line is left out with no note. An answer with no option shows only the text.)
+
+PLAN:
+```
+[Planning process: stage Plan]
+The operator asked for the plan. <k> open questions were closed as assumptions (questions.json, status "assumed").
+
+@<pm>: 1. Finish the spec package and docs/specs/repositories.json from the decisions. List every assumption under "Assumptions to approve" in spec.md. 2. Ask each member once, by @mention, for objections that block the plan: one reply each, no new features. 3. Fix them, set the spec status to review, render spec.html and post the digest in at most 300 words: goals, the repositories with their features, the assumptions, what is out of scope. End with: "Approve the plan on the Projects page, or tell me what to change."
+```
+
+APPROVED:
+```
+[Planning process: stage Approved]
+The operator approved the plan at commit <sha>. @<pm>: set the spec status to approved, commit, and confirm in one line. No other member replies.
+```
+
+QUEUE:
+```
+[Planning process: question queue]
+@<pm>: write every open question for the operator to questions.json in the format of the skill's Team mode, blocking questions first, commit, and confirm with the count in one line. No other member replies.
+```
+
+**A quiet team** (carried by the notes, each `SOUL.md` and the skill; the room's own limit
+of 3 rounds and 10 replies for each operator message bounds a review):
+
+- A member speaks only when the lead @mentions it in a review, or another member
+  @mentions it. One reply for each review, at most 200 words.
+- A member's reply holds only: a conflict with an operator answer; a risk that changes the
+  plan; a question for the operator, proposed to the lead with options. No agreement, no
+  restating, no detail below the level of a plan.
+- The lead never presses for more rounds. A point that is not settled in one review goes
+  to `open-questions.md` as an assumption with the lead's choice, or to the queue when
+  blocking.
+
+Notes template (12.3): the three "Questions for the operator ..." lines are replaced by:
+
+```
+Process: Idea, then Clarifications and Review in turns, then Plan. A message that starts
+with "[Planning process: ...]" starts a stage and says what to do; do that and no more.
+The lead keeps the operator's question queue in questions.json; the operator answers on
+the Projects page. In the room the lead ends a closing message with every open question in
+full under the heading `## @user Questions for you (N)`. There is no clarify tool.
+Members: speak only when @mentioned, once for each review, at most 200 words: a conflict
+with an answer, a risk that changes the plan, or a question for the operator. Nothing else.
+```
+
+**Routes** (12.5 rules): `GET /ideas/{slug}/questions` → `idea questions`;
+`POST /ideas/{slug}/questions/request` → `idea questions --request`;
+`POST /ideas/{slug}/answers` (body: the answers object; passed in a temporary file as the
+kickoff is) → `idea answer`; `POST /ideas/{slug}/plan` (body `{"force": bool}`) → `idea
+plan`; `POST /ideas/{slug}/approve` → `idea approve`. "the team is still working" is
+status 409.
+
+**The page** (in an idea's row, replacing the state wording of 12.5):
+
+- A stepper of the six stages with the current one marked, the round number beside
+  Clarifications and Review, and one sentence for what happens now: "The team is working."
+  / "5 questions for you (3 must be answered before a plan)." / "No open question: the
+  plan can be written." / "The plan is ready for your approval." / "Approved. Creating the
+  projects is not built yet."
+- `action` `answer`: a **Questions** form: the open questions grouped by subject, blocking
+  first and marked "needed for the plan". For each: the text, the `why` line, the options
+  as radio controls with "Recommended" and its reason on the recommended one (nothing is
+  selected at first), and a text field ("Your own answer or a comment"). Controls: "Choose
+  all recommended" (selects the recommended option of each unanswered question that has
+  one), a "Note to the team" field, and "Send answers" (enabled with at least one answer;
+  it sends only the answered questions; the others stay open). After a success: "Sent. The
+  team reviews your answers now." and the row's state reloads.
+- `action` `plan`, or `canPlan`: a control "Write the plan now". With blocking questions
+  open it is not shown; with other questions open it says that they become assumptions
+  with the recommended choice, and asks first.
+- `action` `approve`: the folder path of `docs/specs/spec.html` with a copy control, and
+  "Approve the plan" (asks first).
+- `action` `publish`: `queueProblem` and a control "Ask the lead for the question queue".
+- Every control is disabled while its request runs; each error is text beside it.
+
+Tests: `tests/test_ideas.py` (queue validation: each rule; `process` for each line of the
+derived state; each command's steps, refusals, the exact message texts, the 8000 limit, a
+rerun of `answer` after a failed post, the commit in the planning folder);
+`tests/test_idea_routes.py` (each route's argv, file handling, statuses);
+`tests/test_projects_plugin.py` and the stub-SDK driver (the stepper sentence for each
+case, the form: grouping, order, nothing selected at first, choose all recommended, the
+request body, partial answers; the plan and approve controls with their questions; the
+publish control); `tests/test_planning_guard.py` (`questions.json` at the folder root is
+writable, `docs/questions.json` and `questions.js` are not).
