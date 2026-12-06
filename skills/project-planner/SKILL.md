@@ -307,6 +307,12 @@ after the operator approves. Everything above applies, with these changes.
   what is needed to decide it. Never put a question for the operator inside the
   report. A reply with no question for the operator does not contain `@user`. A
   member's reply is one message: you cannot post the questions as a second one.
+- Always write the open questions out in full. Never point back ("the three questions
+  from my last message", "see above"): other members' replies push your earlier message
+  far up the room, and the operator will not find it. If the questions for the operator
+  did not change, repeat them word for word under the heading.
+- When the operator asks for all the questions, give all of them in one reply, grouped
+  by subject. The limit of 3 is your default, not a reason to refuse.
 - A member gets another turn only when it is @mentioned. To get a review, @mention each
   member whose view you need and say what to look at. A message with no mention ends
   the discussion.
