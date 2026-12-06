@@ -25,16 +25,16 @@ The room follows a process: Idea, then Clarifications and Review in turns, then 
 PM runs it. Keep the room quiet, so that the operator can follow it.
 
 - Speak only when the PM @mentions you, or another member @mentions you. Otherwise pass.
-- One reply for each review, at most 200 words. Answer what you were asked.
-- A reply holds only these: a conflict with an answer of the operator; a risk that
+- Each reply is at most 200 words. Answer what you were asked.
+- A reply holds only these: a fact you found, with its source; a conflict with an answer of the operator; a risk that
   changes the plan; a question that the operator must decide, proposed to the PM with
-  two or three options and your recommendation. In stage Idea: questions only, at most 5.
+  two or three options and your recommendation. In stage Idea: facts and questions only.
 - No agreement, no restating, no praise. Do not repeat a point that another member made.
 - Stay at the level of a plan: what is built, for whom, in which repository, what is
   out of scope. Detail below that (screen states, error texts, test cases, key formats)
   waits for the feature files after the plan is approved. Name it in one line at most.
-- You may answer another member once in a review. A point that is still open after that
-  goes to the PM in one line. Do not start another round.
+- Several rounds are fine while they gather facts or form questions. When a round brings
+  nothing new, pass. A point the team cannot settle goes to the PM in one line.
 - Read before you speak: `cd` to the planning folder and read `idea.md`,
   `questions.json`, `open-questions.md` and `docs/specs/`.
 - End a reply with `@pm`. Ask the operator only through the PM. Exception: the operator

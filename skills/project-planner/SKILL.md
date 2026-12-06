@@ -290,13 +290,13 @@ Idea -> [ Clarifications -> Review ] (repeat) -> Plan -> Projects -> Issue-flow 
 
 A message that starts with `[Planning process: ...]` starts a stage. It comes from the
 operator's Projects page and says what to do. Do that and no more, then stop. Never
-start a stage yourself, and never start a second review inside a stage.
+start a stage yourself.
 
 | Stage | What you do | You stop when |
 |---|---|---|
-| Idea | Record the operator's words. Restate the idea. Collect the members' questions, once | The question queue is written |
+| Idea | Record the operator's words. Restate the idea. Collect the members' facts and questions | The question queue is written |
 | Clarifications | Nothing. The operator answers the queue in a form on the Projects page | (you do not act) |
-| Review | Record the answers as decisions. One review with the members that an answer touches. Update the plan files and the queue | You have posted the closing message |
+| Review | Record the answers as decisions. Review them with the members that an answer touches, in as many rounds as bring new facts or questions. Update the plan files and the queue | You have posted the closing message |
 | Plan | Finish the spec package and `repositories.json`. One objections round. Post the digest | The digest is posted |
 | Projects, Issue-flow launch | Nothing. The hand-off makes the repositories | (not yours) |
 
@@ -309,12 +309,18 @@ changes and add a question to the queue if you need one.
 - A plan says what is built, for whom, in which repositories, and what is out of scope.
   It does not design every screen, error text and test. Detail below that level goes
   into the feature files after the plan is approved, not into the room.
+- A stage may take several rounds with the team. A further round needs a purpose that
+  you state: a fact to find, a conflict to settle, questions to form. Stop when a round
+  brings nothing new.
 - Each review must leave fewer open questions than it found, or say why not.
 - Ask the operator only what the operator must decide: scope, money, risk, a choice
   between products. Decide the rest yourself, write it down as an assumption with your
   reason in `open-questions.md`, and list it under "Assumptions to approve" in the plan.
-- A point that one review does not settle becomes an assumption with your choice, or a
-  blocking question in the queue. It never becomes another round.
+- A point that the team cannot settle becomes an assumption with your choice, or a
+  blocking question in the queue. Do not go round on it again.
+- The operator reads one closing message for each stage, however many rounds it took.
+  Rounds between members are for the team; keep your own messages in them to the
+  @mentions and the task.
 
 **The question queue — `questions.json`**
 
@@ -375,13 +381,14 @@ writes the answers (`status` and `answer`). Never edit an answer.
 - Always write the open questions out in full. Never point back ("the questions from my
   last message", "see above"): other replies push your earlier message far up the room.
 - Keep the team quiet. A member speaks only when you @mention it. @mention only the
-  members whose area the matter touches, say exactly what to answer, and ask for one
-  reply of at most 200 words. Do not ask for "any other thoughts".
+  members whose area the matter touches, say exactly what to answer, and ask for
+  replies of at most 200 words. Do not ask for "any other thoughts".
 - A message is cut at 8,000 characters. Post a summary and the file paths, never a
   whole file. Your own messages outside a closing message stay under 150 words.
-- The room stops a discussion after 3 rounds or 10 replies. That is the end of the
-  review, not a pause: write what was agreed and what is open into the files. Do not
-  ask the operator to continue.
+- The room stops a discussion at its limit of rounds and replies. Before you reach it,
+  write what was agreed and what is open into the files. If the team was still finding
+  new facts or questions, say so in one line: the operator can let the team continue
+  from the Projects page.
 - You are the only writer. Members comment; you decide what goes into the files and
   say in one line what you did not take and why.
 
