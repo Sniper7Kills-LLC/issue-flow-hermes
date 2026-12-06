@@ -1,4 +1,4 @@
-"""Tests for `projects.py idea ...` (contract sections 12.1, 12.3 and 12.7).
+"""Tests for `projects.py idea ...` (contract sections 12.1, 12.3, 12.7 and 12.8).
 
 Every run uses a temporary Hermes home, a temporary HOME, the fake `hermes` of tests/fixtures/projects/
 (its `gateway tickets --serve` gives the ticket), the fake gateway of tests/test_room_client.py with a room
@@ -10,6 +10,7 @@ import datetime
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +42,17 @@ NOTIFY_CHANNEL, NOTIFY_USER = "123456789012345678", "223456789012345678"
 BASE_TIME = 1796498168.0
 
 
+def idea_message(kickoff, pm="pm"):
+    """The IDEA message of contract 12.8, written out here and not taken from the script."""
+    return (f"[Planning process: stage Idea]\nThe operator's idea, in their own words:\n\n{kickoff}\n\n@{pm}: "
+            + "1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the members, by "
+            "@mention, for the questions that must be answered before a plan can be written. They may gather "
+            "facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions "
+            "and facts only, no design. 4. Write the question queue to questions.json: blocking questions first, "
+            "at most 12 open. 5. Close with one short message: the restated idea, then every open question in "
+            "full under the questions heading. Do not write a spec yet.")
+
+
 def iso(seq):
     return datetime.datetime.fromtimestamp(BASE_TIME + seq, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -56,10 +68,11 @@ class RoomTable:
         self.seatable = list(seatable)
         self.page = 100
         self.fail, self.lost, self.after = {}, {}, {}
+        self.continued = []
         self.status = {"running": True, "working": False, "blocked": False, "counts": {}, "pending_actions": [],
                        "member_activity": [], "last_error": None, "max_rounds": 3}
-        for method in ("capabilities", "create", "context", "send", "state", "log", "disband", "list"):
-            gateway.table[f"groups.{method}"] = self.wrap(f"groups.{method}", getattr(self, method))
+        for method in ("capabilities", "create", "context", "send", "state", "log", "disband", "list", "continue"):
+            gateway.table[f"groups.{method}"] = self.wrap(f"groups.{method}", getattr(self, method + "_" if method == "continue" else method))
 
     def wrap(self, name, function):
         def handler(params):
@@ -140,6 +153,16 @@ class RoomTable:
         del self.rooms[params["room_id"]]
         return {"tombstone": {"room_id": params["room_id"]}}
 
+    def continue_(self, params):
+        """groups.continue {room_id, discussion_event_id}: the call is recorded; an unknown discussion is an error."""
+        room = self.room(params)
+        assert sorted(params) == ["discussion_event_id", "room_id"], params
+        known = [e["payload"].get("discussion_event_id") for e in room["events"] if e["kind"] == "room.activity"]
+        if params["discussion_event_id"] not in known:
+            raise GatewayError(4002, "unknown discussion")
+        self.continued.append(dict(params))
+        return {"discussion": {"discussion_event_id": params["discussion_event_id"], "budgets": 1}}
+
     # -- helpers for the tests --
     def member_says(self, room_id, member, text, thread="main"):
         room = self.rooms[room_id]
@@ -155,7 +178,7 @@ class RoomTable:
     def activity(self, room_id, status, reason):
         room = self.rooms[room_id]
         self.append(room, f"dactivity:{len(room['events'])}", "room.activity", {"id": "driver", "kind": "system"},
-                    {"status": status, "reason_code": reason})
+                    {"status": status, "reason_code": reason, "discussion_event_id": f"discussion-{len(room['events'])}"})
 
     def kinds(self, room_id):
         return [e["kind"] for e in self.rooms[room_id]["events"]]
@@ -244,7 +267,7 @@ class AddTests(Base):
                          {"slug": "inventory", "client": "acme", "name": "Inventory system", "path": str(folder),
                           "room": "ifp-idea-acme-inventory", "roomName": "acme / Inventory system planning",
                           "members": ["if-pm", "if-product", "if-architect"],
-                          "status": "planning", "projects": []})
+                          "status": "planning", "stage": "idea", "round": 0, "projects": []})
         self.assertRegex(entry["createdAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(self.read_registry()["ideas"], [entry])
         self.assertEqual([c["slug"] for c in self.read_registry()["clients"]], ["acme"])
@@ -278,7 +301,7 @@ class AddTests(Base):
         self.assertLessEqual(len(context["purpose"]), 500)
         self.assertRegex(context["event_id"], r"^ifp-[0-9a-f]{32}$")
         send = self.gateway.requests[4]["params"]
-        self.assertEqual(send["payload"], {"thread_id": "main", "text": "We need stock tracking."})
+        self.assertEqual(send["payload"], {"thread_id": "main", "text": idea_message("We need stock tracking.")})
         self.assertRegex(send["event_id"], r"^ifp-[0-9a-f]{32}$")
         self.assertEqual(self.rooms.kinds(entry["room"]), ["room.context_set", "message.user"])
 
@@ -292,7 +315,8 @@ class AddTests(Base):
     def test_kickoff_file(self):
         (self.tmp / "k.txt").write_text("From a file.\nSecond line.\n")
         self.add("inventory", "acme", "--kickoff-file", str(self.tmp / "k.txt"))
-        self.assertEqual(self.gateway.requests[-1]["params"]["payload"]["text"], "From a file.\nSecond line.")
+        self.assertEqual(self.gateway.requests[-1]["params"]["payload"]["text"],
+                         idea_message("From a file.\nSecond line."))
 
     def test_member_handles_and_display_names(self):
         self.add("inventory", "acme", "--members", "if-pm,if-ux,if-qa,if-custom,plain")
@@ -679,7 +703,7 @@ class SayLogRemoveTests(Base):
         out = self.ok("idea", "log", "--slug", "inventory")
         self.assertEqual(out["latestSeq"], 6)
         self.assertEqual([(m["seq"], m["from"], m["text"]) for m in out["messages"]],
-                         [(2, "user", "Go."), (3, "if-pm", "One."), (5, "if-product", "Two."), (6, "user", "Three.")])
+                         [(2, "user", idea_message("Go.")), (3, "if-pm", "One."), (5, "if-product", "Two."), (6, "user", "Three.")])
         self.assertEqual(out["messages"][1]["at"], iso(3))
         self.assertEqual(out["slug"], "inventory")
         logs = [r["params"]["since_seq"] for r in self.gateway.requests[before:] if r["method"] == "groups.log"]
@@ -751,8 +775,634 @@ class SayLogRemoveTests(Base):
                             for c in calls), calls)
 
 
-if __name__ == "__main__":
-    unittest.main()
+# ---- contract 12.8: the planning process ------------------------------------------------------
+
+def question(qid, subject="Tenancy", text="Who is the first buyer?", blocking=False, options=None, **extra):
+    q = {"id": qid, "subject": subject, "text": text, "why": "It decides the design.", "blocking": blocking,
+         "options": [{"key": "a", "text": "An MSP with several customers", "recommended": True, "because": "One design"},
+                     {"key": "b", "text": "A single business"}] if options is None else options,
+         "status": "open"}
+    q.update(extra)
+    return q
+
+
+def answered(qid, option="a", text=None, **extra):
+    return question(qid, status="answered", answer={"option": option, "text": text, "at": "2026-12-06T10:00:00Z"}, **extra)
+
+
+REVIEW_TAIL = ("@pm: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members whose "
+               "area an answer touches, and name the answers. The team may take several rounds while a round gathers "
+               "facts or produces questions for the operator: say what each further round is for, and stop when a "
+               "round brings nothing new. 3. Close the review: update the plan files; add a question to "
+               "questions.json only when a plan cannot be written without its answer (blocking), at most 8 new; "
+               "every other open point becomes an assumption with your choice, in open-questions.md. 4. Post one "
+               "closing message of at most 200 words: what was decided, what changed, then every open question in "
+               "full under the questions heading.")
+PLAN_TEXT = ("[Planning process: stage Plan]\nThe operator asked for the plan. {k} open questions were closed as "
+             "assumptions (questions.json, status \"assumed\").\n\n@pm: 1. Finish the spec package and "
+             "docs/specs/repositories.json from the decisions. List every assumption under \"Assumptions to approve\" in "
+             "spec.md. 2. Ask each member once, by @mention, for objections that block the plan: one reply each, no new "
+             "features. 3. Fix them, set the spec status to review, render spec.html and post the digest in at most 300 "
+             "words: goals, the repositories with their features, the assumptions, what is out of scope. End with: "
+             "\"Approve the plan on the Projects page, or tell me what to change.\"")
+APPROVED_TEXT = ("[Planning process: stage Approved]\nThe operator approved the plan at commit {sha}. @pm: set the spec "
+                 "status to approved, commit, and confirm in one line. No other member replies.")
+QUEUE_TEXT = ("[Planning process: question queue]\n@pm: write every open question for the operator to questions.json in "
+              "the format of the skill's Team mode, blocking questions first, commit, and confirm with the count in one "
+              "line. No other member replies.")
+
+
+class ProcessBase(Base):
+    def setUp(self):
+        super().setUp()
+        self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.")
+        self.room = self.room_id()
+        self.dir = self.folder()
+
+    def queue(self, *questions, commit=True, raw=None):
+        text = raw if raw is not None else json.dumps({"version": 1, "questions": list(questions)}, indent=2) + "\n"
+        (self.dir / "questions.json").write_text(text)
+        if commit:
+            self.git("add", "questions.json", cwd=self.dir)
+            self.git("commit", "-q", "-m", "queue", cwd=self.dir)
+
+    def spec(self, status="review", repositories=True):
+        specs = self.dir / "docs" / "specs"
+        specs.mkdir(parents=True, exist_ok=True)
+        (specs / "spec.md").write_text(f"---\nname: X\nstatus: {status}\n---\n# X\n")
+        if repositories:
+            (specs / "repositories.json").write_text(json.dumps({"repositories": [{"name": "api"}]}))
+        self.git("add", "docs", cwd=self.dir)
+        self.git("commit", "-q", "-m", "spec", cwd=self.dir)
+
+    def stage(self, **fields):
+        data = self.read_registry()
+        data["ideas"][0].update(fields)
+        self.registry.write_text(json.dumps(data))
+
+    def process(self):
+        return self.ok("idea", "show", "--slug", "inventory")["process"]
+
+    def entry(self):
+        return self.read_registry()["ideas"][0]
+
+    def answers(self, *items, note=None, name="answers.json"):
+        path = self.tmp / name
+        path.write_text(json.dumps({"answers": list(items), "note": note}))
+        return str(path)
+
+    def last_message(self):
+        return self.rooms.rooms[self.room]["events"][-1]
+
+    def commits(self):
+        return self.git("log", "--format=%s", cwd=self.dir).splitlines()
+
+
+class QueueValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load("projects_queue_check", SCRIPT)
+
+    def check(self, *questions, version=1, raw=None):
+        return self.module.parse_queue(raw if raw is not None else json.dumps({"version": version, "questions": list(questions)}))
+
+    def bad(self, text, *questions, **kw):
+        data, problem = self.check(*questions, **kw)
+        self.assertIsNone(data)
+        self.assertIn(text, problem)
+
+    def test_a_valid_queue_with_unknown_keys_is_kept(self):
+        q = question("Q12", blocking=True, extra="kept")
+        q["options"][0]["more"] = 1
+        data, problem = self.check(q, answered("Q3"), question("Q4", options=[]), dict(question("Q5"), status="withdrawn", answer={}))
+        self.assertIsNone(problem)
+        self.assertEqual(data["questions"][0]["extra"], "kept")
+        self.assertEqual(data["questions"][0]["options"][0]["more"], 1)
+
+    def test_the_file_level_rules(self):
+        self.bad("not valid JSON", raw="{nope")
+        self.bad("not a JSON object", raw="[]")
+        self.bad("version", version=2)
+        self.bad("version", raw=json.dumps({"version": True, "questions": []}))
+        self.bad("questions must be a list", raw=json.dumps({"version": 1}))
+        self.check(*[question(f"Q{n}") for n in range(1, 201)])
+        data, _ = self.check(*[question(f"Q{n}") for n in range(1, 201)])
+        self.assertEqual(len(data["questions"]), 200)
+        self.bad("at most 200", *[question(f"Q{n}") for n in range(1, 202)])
+        self.bad("is not an object", "text")
+
+    def test_id_rules(self):
+        for ok in ("Q0", "Q1234"):
+            self.assertIsNotNone(self.check(question(ok))[0])
+        for bad in ("Q", "Q12345", "q1", "Q1a", "X1", "Q1\n", 5, None):
+            with self.subTest(id=bad):
+                self.bad("id", question(bad))
+        self.bad("used twice", question("Q1"), question("Q1"))
+
+    def test_text_subject_why_blocking_rules(self):
+        self.assertIsNotNone(self.check(question("Q1", text="t" * 400, subject="s" * 40, why="w" * 300))[0])
+        self.assertIsNotNone(self.check(question("Q1", why=""))[0])
+        self.bad("text", question("Q1", text=""))
+        self.bad("text", question("Q1", text="t" * 401))
+        self.bad("text", question("Q1", text=5))
+        self.bad("subject", question("Q1", subject=""))
+        self.bad("subject", question("Q1", subject="s" * 41))
+        self.bad("why", question("Q1", why="w" * 301))
+        self.bad("why", question("Q1", why=3))
+        self.bad("blocking", question("Q1", blocking="yes"))
+        self.bad("blocking", {k: v for k, v in question("Q1").items() if k != "blocking"})
+
+    def test_option_rules(self):
+        opts = lambda n: [{"key": "abcdefg"[i], "text": "t"} for i in range(n)]
+        self.assertIsNotNone(self.check(question("Q1", options=opts(6)))[0])
+        self.bad("at most 6", question("Q1", options=opts(7)))
+        self.bad("options", question("Q1", options="a"))
+        self.bad("not an object", question("Q1", options=["a"]))
+        for key in ("A", "ab", "", "1", None):
+            with self.subTest(key=key):
+                self.bad("option key", question("Q1", options=[{"key": key, "text": "t"}]))
+        self.bad("twice", question("Q1", options=[{"key": "a", "text": "t"}, {"key": "a", "text": "u"}]))
+        self.bad("option a needs text", question("Q1", options=[{"key": "a", "text": ""}]))
+        self.bad("option a needs text", question("Q1", options=[{"key": "a", "text": "t" * 301}]))
+        self.assertIsNotNone(self.check(question("Q1", options=[{"key": "a", "text": "t" * 300, "because": "b" * 300}]))[0])
+        self.bad("because", question("Q1", options=[{"key": "a", "text": "t", "because": "b" * 301}]))
+        self.bad("recommended", question("Q1", options=[{"key": "a", "text": "t", "recommended": "yes"}]))
+        self.bad("more than one recommended", question("Q1", options=[{"key": "a", "text": "t", "recommended": True},
+                                                                      {"key": "b", "text": "t", "recommended": True}]))
+
+    def test_status_and_answer_rules(self):
+        self.bad("status", question("Q1", status="done"))
+        self.bad("needs an answer object", question("Q1", status="answered"))
+        self.bad("needs an answer object", question("Q1", status="assumed", answer="x"))
+        self.assertIsNotNone(self.check(question("Q1", status="open"))[0])
+
+
+class ProcessTests(ProcessBase):
+    def test_no_file_is_publish(self):
+        self.assertEqual(self.process(), {"stage": "idea", "round": 0, "waitingOn": "you", "action": "publish",
+                                          "openQuestions": 0, "blockingOpen": 0,
+                                          "queueProblem": "there is no questions.json in the planning folder"})
+
+    def test_an_invalid_file_is_publish_with_the_reason_and_is_never_repaired(self):
+        self.queue(raw="{broken")
+        process = self.process()
+        self.assertEqual(process["action"], "publish")
+        self.assertIn("not valid JSON", process["queueProblem"])
+        self.assertEqual((self.dir / "questions.json").read_text(), "{broken")
+        self.queue(question("Q1", subject=""))
+        self.assertIn("Q1 needs subject", self.process()["queueProblem"])
+
+    def test_open_questions_are_clarifications_and_answer(self):
+        self.stage(stage="review", round=2)
+        self.queue(question("Q1", blocking=True), question("Q2", blocking=True), question("Q3"), answered("Q4"))
+        self.assertEqual(self.process(), {"stage": "clarifications", "round": 2, "waitingOn": "you", "action": "answer",
+                                          "openQuestions": 3, "blockingOpen": 2, "queueProblem": None})
+
+    def test_no_blocking_question_open_can_plan(self):
+        self.queue(question("Q1"))
+        process = self.process()
+        self.assertEqual((process["action"], process["blockingOpen"], process["canPlan"]), ("answer", 0, True))
+
+    def test_no_open_question_is_review_and_plan(self):
+        self.queue(answered("Q1"), question("Q2", status="withdrawn", answer={}))
+        self.assertEqual(self.process(), {"stage": "review", "round": 0, "waitingOn": "you", "action": "plan",
+                                          "openQuestions": 0, "blockingOpen": 0, "queueProblem": None})
+
+    def test_a_working_room_waits_for_the_team_with_the_stored_stage(self):
+        self.queue(question("Q1"))
+        self.stage(stage="review", round=3)
+        self.rooms.status["working"] = True
+        process = self.process()
+        self.assertEqual((process["stage"], process["round"], process["waitingOn"], process["action"]),
+                         ("review", 3, "team", "wait"))
+
+    def test_the_working_file_wins_over_the_commit_and_the_commit_is_the_fallback(self):
+        self.queue(question("Q1"))
+        self.queue(answered("Q1"), commit=False)            # newer on disk, not committed
+        self.assertEqual(self.process()["action"], "plan")
+        (self.dir / "questions.json").unlink()               # the committed file is read again
+        self.assertEqual(self.process()["action"], "answer")
+
+    def test_plan_stage(self):
+        self.stage(stage="plan")
+        self.assertEqual((self.process()["action"], self.process()["waitingOn"]), ("none", "nobody"))
+        self.spec("review", repositories=False)
+        self.assertEqual(self.process()["action"], "none")
+        self.spec("draft")
+        self.assertEqual(self.process()["action"], "none")
+        self.spec("review")
+        process = self.process()
+        self.assertEqual((process["stage"], process["waitingOn"], process["action"]), ("plan", "you", "approve"))
+
+    def test_approved_stage(self):
+        self.stage(stage="approved", status="approved")
+        process = self.process()
+        self.assertEqual((process["stage"], process["waitingOn"], process["action"]), ("approved", "you", "hand-off"))
+
+    def test_unreadable_room_keeps_stage_and_round_and_the_warning(self):
+        self.stage(stage="review", round=4)
+        del self.rooms.rooms[self.room]
+        out = self.ok("idea", "show", "--slug", "inventory")
+        self.assertIn("warning", out)
+        self.assertEqual((out["process"]["stage"], out["process"]["round"], out["process"]["action"]), ("review", 4, "none"))
+
+    def test_an_entry_without_stage_and_round_reads_as_idea_and_0(self):
+        data = self.read_registry()
+        del data["ideas"][0]["stage"], data["ideas"][0]["round"]
+        self.registry.write_text(json.dumps(data))
+        self.assertEqual(self.process()["stage"], "idea")
+        self.assertEqual(self.process()["round"], 0)
+
+
+class QuestionsTests(ProcessBase):
+    def test_paused_is_added_when_the_last_activity_after_the_operator_is_bounded_and_nothing_else_changes(self):
+        self.queue(question("Q1", blocking=True))
+        plain = self.process()
+        self.assertNotIn("paused", plain)
+        self.rooms.member_says(self.room, "if-pm", "Working.")
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        process = self.process()
+        self.assertIs(process.pop("paused"), True)
+        self.assertEqual(process, plain)                                  # stage, action and counts as before
+        self.assertIs(self.ok("idea", "questions", "--slug", "inventory")["process"]["paused"], True)
+        # each stage keeps its action
+        self.stage(stage="approved")
+        self.assertEqual({k: self.process()[k] for k in ("action", "paused")}, {"action": "hand-off", "paused": True})
+        self.stage(stage="review")
+        # working: not paused, the team is waited for
+        self.rooms.status["working"] = True
+        process = self.process()
+        self.assertEqual((process["action"], "paused" in process), ("wait", False))
+        self.rooms.status["working"] = False
+        # settled activity, or an operator message after the bounded one: not paused
+        self.rooms.user_says(self.room, "Continue.")
+        self.assertNotIn("paused", self.process())
+        self.rooms.activity(self.room, "settled", "silent_round")
+        self.assertNotIn("paused", self.process())
+
+    def test_paused_is_absent_when_the_room_cannot_be_read(self):
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        del self.rooms.rooms[self.room]
+        self.assertNotIn("paused", self.process())
+
+    def test_open_questions_blocking_first_then_by_number(self):
+        self.queue(question("Q12"), question("Q2", blocking=True), question("Q10", blocking=True), question("Q3"),
+                   answered("Q1"), answered("Q4"), question("Q5", status="assumed", answer={"option": None}))
+        out = self.ok("idea", "questions", "--slug", "inventory")
+        self.assertEqual([q["id"] for q in out["questions"]], ["Q2", "Q10", "Q3", "Q12"])
+        self.assertEqual((out["slug"], out["answered"], out["problem"]), ("inventory", 2, None))
+        self.assertEqual(out["process"]["action"], "answer")
+        self.assertEqual(out["questions"][0]["options"][0]["recommended"], True)
+
+    def test_a_problem_is_reported(self):
+        out = self.ok("idea", "questions", "--slug", "inventory")
+        self.assertEqual((out["questions"], out["answered"], out["process"]["action"]),
+                         ([], 0, "publish"))
+        self.assertIn("no questions.json", out["problem"])
+
+    def test_reading_while_the_team_works_is_allowed_and_says_wait(self):
+        self.queue(question("Q1"))
+        self.rooms.status["working"] = True
+        self.assertEqual(self.ok("idea", "questions", "--slug", "inventory")["process"]["action"], "wait")
+
+    def test_unknown_slug(self):
+        self.fails("idea", "questions", "--slug", "nope", text="no idea with slug")
+
+    def test_request_posts_the_queue_message_and_every_request_is_a_message(self):
+        out = self.ok("idea", "questions", "--slug", "inventory", "--request")
+        self.assertEqual(out, {"slug": "inventory", "seq": 3})
+        event = self.last_message()
+        self.assertEqual((event["kind"], event["payload"]), ("message.user", {"thread_id": "main", "text": QUEUE_TEXT}))
+        self.assertEqual(self.ok("idea", "questions", "--slug", "inventory", "--request")["seq"], 4)
+        self.assertEqual(self.entry().get("stage"), "idea")
+
+    def test_request_refuses_while_the_team_works(self):
+        self.rooms.status["working"] = True
+        self.fails("idea", "questions", "--slug", "inventory", "--request", text="the team is still working")
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+
+
+class AnswerTests(ProcessBase):
+    def setUp(self):
+        super().setUp()
+        self.queue(question("Q1", blocking=True, text="Who is the first buyer?"), question("Q2", subject="Billing", text="Invoice how?",
+                   options=[{"key": "a", "text": "Monthly"}, {"key": "b", "text": "Yearly"}]), question("Q3"))
+
+    def review(self, number, sha, lines, note=None):
+        return (f"[Planning process: stage Review, round {number}]\nThe operator answered {len(lines)} questions. The answers "
+                f"are in questions.json (commit {sha}):\n\n" + "\n".join(lines) + "\n"
+                + (f"Note from the operator: {note}\n" if note else "") + "\n" + REVIEW_TAIL)
+
+    def test_answer_steps_and_the_exact_message(self):
+        before = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        path = self.answers({"id": "Q1", "option": "a", "text": None}, {"id": "Q2", "option": "b", "text": "Only for big accounts."},
+                            {"id": "Q3", "option": None, "text": "Not\nsure."}, note="Thanks.")
+        out = self.ok("idea", "answer", "--slug", "inventory", "--answers-file", path)
+        sha = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.assertNotEqual(sha, before)
+        self.assertEqual(out, {"slug": "inventory", "round": 1, "answered": 3, "commit": sha, "seq": 3})
+        self.assertEqual(self.commits()[0], "answers: round 1")
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+        self.assertEqual(self.git("log", "-1", "--format=%an <%ae>", cwd=self.dir).strip(), "T <t@example.com>")
+        self.assertEqual(self.git("show", "--stat", "--format=", "HEAD", cwd=self.dir).split()[0], "questions.json")
+        stored = {q["id"]: q for q in json.loads((self.dir / "questions.json").read_text())["questions"]}
+        self.assertEqual({k: (v["status"], v["answer"]["option"], v["answer"]["text"]) for k, v in stored.items()},
+                         {"Q1": ("answered", "a", None), "Q2": ("answered", "b", "Only for big accounts."),
+                          "Q3": ("answered", None, "Not\nsure.")})
+        self.assertRegex(stored["Q1"]["answer"]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(stored["Q1"]["why"], "It decides the design.")
+        lines = ['Q1 Who is the first buyer?: (a) An MSP with several customers',
+                 'Q2 Invoice how?: (b) Yearly | "Only for big accounts."',
+                 'Q3 Who is the first buyer?: "Not sure."']
+        event = self.last_message()
+        self.assertEqual(event["payload"], {"thread_id": "main", "text": self.review(1, sha, lines, "Thanks.")})
+        self.assertEqual(self.entry()["stage"], "review")
+        self.assertEqual(self.entry()["round"], 1)
+        self.assertEqual(self.process()["action"], "plan")
+
+    def test_partial_answers_leave_the_others_open_and_a_second_round_counts(self):
+        out = self.ok("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q2", "option": "a", "text": None}))
+        self.assertEqual((out["round"], out["answered"]), (1, 1))
+        text = self.last_message()["payload"]["text"]
+        self.assertIn("answered 1 questions", text)
+        self.assertNotIn("Note from the operator", text)
+        self.assertEqual(self.process()["openQuestions"], 2)
+        out = self.ok("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q1", "option": "b", "text": None}, name="b.json"))
+        self.assertEqual(out["round"], 2)
+        self.assertEqual(self.commits()[:2], ["answers: round 2", "answers: round 1"])
+        self.assertTrue(self.last_message()["payload"]["text"].startswith("[Planning process: stage Review, round 2]\n"))
+
+    def test_a_failed_post_leaves_the_file_committed_and_a_second_run_posts_without_answering_twice(self):
+        path = self.answers({"id": "Q1", "option": "a", "text": None}, {"id": "Q3", "option": None, "text": "x"}, note="n")
+        self.rooms.fail["groups.send"] = 1
+        err = self.fails("idea", "answer", "--slug", "inventory", "--answers-file", path, text=["committed", "run the same command again"])
+        self.assertEqual(self.commits()[0], "answers: round 1")
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+        self.assertEqual(self.entry()["stage"], "idea")
+        out = self.ok("idea", "answer", "--slug", "inventory", "--answers-file", path)
+        self.assertEqual(self.commits().count("answers: round 1"), 1)
+        self.assertEqual((out["round"], out["answered"]), (1, 2))
+        self.assertEqual(out["commit"], self.git("rev-parse", "HEAD", cwd=self.dir).strip())
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 2)
+        self.assertEqual(self.entry()["round"], 1)
+        # submitted a third time: nothing is open any more
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", path, text="nothing to answer")
+        self.assertEqual(self.entry()["round"], 1)
+
+    def test_a_lost_reply_is_one_message(self):
+        path = self.answers({"id": "Q1", "option": "a", "text": None})
+        self.rooms.lost["groups.send"] = 1
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", path, text="committed")
+        self.ok("idea", "answer", "--slug", "inventory", "--answers-file", path)
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 2)       # the kickoff and one review
+
+    def test_the_message_is_cut_at_8000_characters_in_the_answer_list(self):
+        many = [question(f"Q{n}", text="t" * 400, options=[]) for n in range(1, 11)]
+        self.queue(*many)
+        items = [{"id": q["id"], "option": None, "text": "a" * 2000} for q in many]
+        note = "n" * 4000
+        out = self.ok("idea", "answer", "--slug", "inventory", "--answers-file", self.answers(*items, note=note))
+        text = self.last_message()["payload"]["text"]
+        self.assertLessEqual(len(text), 8000)
+        self.assertEqual(out["answered"], 10)
+        shown = [l for l in text.splitlines() if re.match(r"^Q\d+ ", l)]
+        self.assertTrue(0 < len(shown) < 10)
+        self.assertIn(f"({10 - len(shown)} more: see questions.json)\nNote from the operator: {note}\n\n@pm:", text)
+        self.assertIn("answered 10 questions", text)
+        # the file holds all of them
+        stored = json.loads((self.dir / "questions.json").read_text())["questions"]
+        self.assertEqual([q["status"] for q in stored], ["answered"] * 10)
+
+    def test_a_long_question_text_is_cut_at_80_characters(self):
+        self.queue(question("Q1", text="x" * 79 + "yz" + "w" * 10, options=[]))
+        self.ok("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q1", "option": None, "text": "T"}))
+        self.assertIn('\nQ1 ' + "x" * 79 + 'y: "T"\n', self.last_message()["payload"]["text"])
+
+    def test_refusals_change_nothing(self):
+        head = self.git("rev-parse", "HEAD", cwd=self.dir)
+        good = {"id": "Q1", "option": "a", "text": None}
+        cases = [
+            ({"id": "Q9", "option": "a", "text": None}, "not a question"),
+            ({"id": "Q1", "option": "z", "text": None}, "no option"),
+            ({"id": "Q1", "option": None, "text": None}, "needs an option"),
+            ({"id": "Q1", "option": None, "text": "  "}, "needs an option"),
+            ({"id": "Q1", "option": None, "text": "x" * 2001}, "2000"),
+            ({"id": "q1", "option": "a", "text": None}, "id"),
+        ]
+        for item, text in cases:
+            with self.subTest(item=item):
+                self.fails("idea", "answer", "--slug", "inventory", "--answers-file", self.answers(item), text=text)
+        (self.tmp / "bad.json").write_text("{nope")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", str(self.tmp / "bad.json"), text="not valid")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", str(self.tmp / "missing.json"), text="not valid")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", self.answers(), text="1 to 200")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", self.answers(*[{"id": f"Q{n}", "option": "a", "text": None} for n in range(1, 202)]), text="1 to 200")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", self.answers(good, good), text="twice")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", self.answers(good, note="n" * 4001), text="4000")
+        self.fails("idea", "answer", "--slug", "nope", "--answers-file", self.answers(good), text="no idea with slug")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.dir), head)
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+        self.assertEqual(self.entry()["round"], 0)
+
+    def test_refuses_while_the_team_works_and_for_a_broken_queue_and_other_stages(self):
+        good = self.answers({"id": "Q1", "option": "a", "text": None})
+        self.rooms.status["working"] = True
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", good, text="the team is still working")
+        self.rooms.status["working"] = False
+        self.queue(raw="{broken")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", good, text="question queue has a problem")
+        self.queue(question("Q1"))
+        self.stage(stage="plan")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", good, text="stage 'plan'")
+        self.stage(stage="review", status="approved")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", good, text="not 'planning'")
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+
+    def test_a_question_answered_otherwise_or_assumed_is_not_open(self):
+        self.queue(answered("Q1", option="b"), question("Q2", status="assumed", answer={"option": None, "text": None}))
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q1", "option": "a", "text": None}), text="Q1 is not open")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q2", "option": "a", "text": None}), text="Q2 is not open")
+
+    def test_unreadable_room_refuses(self):
+        del self.rooms.rooms[self.room]
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q1", "option": "a", "text": None}),
+                   text="could not be read")
+
+
+class PlanTests(ProcessBase):
+    def test_plan_assumes_every_open_question_commits_and_posts(self):
+        self.queue(question("Q1"), question("Q2", options=[{"key": "a", "text": "x"}, {"key": "b", "text": "y"}]), answered("Q3"))
+        out = self.ok("idea", "plan", "--slug", "inventory")
+        self.assertEqual(out, {"slug": "inventory", "assumed": 2, "seq": 3})
+        self.assertEqual(self.commits()[0], "assumptions: plan")
+        stored = {q["id"]: q for q in json.loads((self.dir / "questions.json").read_text())["questions"]}
+        self.assertEqual((stored["Q1"]["status"], stored["Q1"]["answer"]["option"], stored["Q1"]["answer"]["text"]), ("assumed", "a", None))
+        self.assertEqual((stored["Q2"]["status"], stored["Q2"]["answer"]["option"]), ("assumed", None))
+        self.assertEqual(stored["Q3"]["status"], "answered")
+        self.assertEqual(self.last_message()["payload"], {"thread_id": "main", "text": PLAN_TEXT.format(k=2)})
+        self.assertEqual((self.entry()["stage"], self.entry()["round"], self.entry()["status"]), ("plan", 0, "planning"))
+        self.assertEqual(self.process()["stage"], "plan")
+
+    def test_plan_with_no_open_question_makes_no_commit(self):
+        self.queue(answered("Q1"))
+        head = self.git("rev-parse", "HEAD", cwd=self.dir)
+        self.assertEqual(self.ok("idea", "plan", "--slug", "inventory")["assumed"], 0)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.dir), head)
+        self.assertIn("0 open questions were closed", self.last_message()["payload"]["text"])
+
+    def test_blocking_questions_need_force(self):
+        self.queue(question("Q1", blocking=True), question("Q2", blocking=True), question("Q3"))
+        head = self.git("rev-parse", "HEAD", cwd=self.dir)
+        self.fails("idea", "plan", "--slug", "inventory", text=["2 blocking", "--force"])
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.dir), head)
+        self.assertEqual(self.entry()["stage"], "idea")
+        self.assertEqual(self.ok("idea", "plan", "--slug", "inventory", "--force")["assumed"], 3)
+
+    def test_refusals(self):
+        self.fails("idea", "plan", "--slug", "inventory", text="question queue has a problem")        # no file
+        self.queue(question("Q1"))
+        self.rooms.status["working"] = True
+        self.fails("idea", "plan", "--slug", "inventory", text="the team is still working")
+        self.rooms.status["working"] = False
+        self.stage(stage="plan")
+        self.fails("idea", "plan", "--slug", "inventory", text="stage 'plan'")
+        self.stage(stage="approved")
+        self.fails("idea", "plan", "--slug", "inventory", text="stage 'approved'")
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+
+    def test_a_failed_post_is_said_and_a_rerun_finishes(self):
+        self.queue(question("Q1"))
+        self.rooms.fail["groups.send"] = 1
+        self.fails("idea", "plan", "--slug", "inventory", text=["committed", "again"])
+        self.assertEqual(self.entry()["stage"], "idea")
+        out = self.ok("idea", "plan", "--slug", "inventory")
+        self.assertEqual(self.entry()["stage"], "plan")
+        self.assertEqual(self.commits().count("assumptions: plan"), 1)
+        self.assertEqual(out["assumed"], 0)
+
+
+class ApproveTests(ProcessBase):
+    def test_approve_posts_and_records_the_commit(self):
+        self.stage(stage="plan")
+        self.spec("review")
+        head = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        out = self.ok("idea", "approve", "--slug", "inventory")
+        self.assertEqual(out, {"slug": "inventory", "commit": head, "seq": 3})
+        self.assertEqual(self.last_message()["payload"], {"thread_id": "main", "text": APPROVED_TEXT.format(sha=head)})
+        self.assertEqual({k: self.entry()[k] for k in ("stage", "status", "approvedCommit")},
+                         {"stage": "approved", "status": "approved", "approvedCommit": head})
+        self.assertEqual(self.process()["action"], "hand-off")
+        self.fails("idea", "approve", "--slug", "inventory", text="not 'planning'")      # not twice
+
+    def test_not_ready_and_working_are_refused(self):
+        self.fails("idea", "approve", "--slug", "inventory", text="not ready for approval")
+        self.stage(stage="plan")
+        self.fails("idea", "approve", "--slug", "inventory", text="not ready for approval")
+        self.spec("draft")
+        self.fails("idea", "approve", "--slug", "inventory", text="not ready for approval")
+        self.spec("review")
+        self.rooms.status["working"] = True
+        self.fails("idea", "approve", "--slug", "inventory", text="the team is still working")
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+        self.assertNotIn("approvedCommit", self.entry())
+
+    def test_a_failed_post_changes_nothing(self):
+        self.stage(stage="plan")
+        self.spec("review")
+        self.rooms.fail["groups.send"] = 1
+        self.fails("idea", "approve", "--slug", "inventory", text="groups.send")
+        self.assertEqual((self.entry()["stage"], self.entry()["status"]), ("plan", "planning"))
+        self.ok("idea", "approve", "--slug", "inventory")
+
+
+class ContinueTests(ProcessBase):
+    def test_continue_calls_the_gateway_with_the_discussion_of_the_last_bounded_activity(self):
+        self.rooms.member_says(self.room, "if-pm", "One.")
+        self.rooms.activity(self.room, "settled", "silent_round")             # an earlier discussion
+        self.rooms.user_says(self.room, "More.")
+        self.rooms.member_says(self.room, "if-pm", "Two.")
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        wanted = self.rooms.rooms[self.room]["events"][-1]["payload"]["discussion_event_id"]
+        before = len(self.gateway.requests)
+        self.assertEqual(self.ok("idea", "continue", "--slug", "inventory"), {"slug": "inventory", "continued": True})
+        self.assertEqual(self.rooms.continued, [{"room_id": self.room, "discussion_event_id": wanted}])
+        self.assertEqual(self.methods()[before:], ["groups.state", "groups.log", "groups.continue"])
+        self.assertEqual(self.gateway.requests[-1]["params"], {"room_id": self.room, "discussion_event_id": wanted})
+
+    def test_the_later_of_two_bounded_activities_is_used(self):
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        self.rooms.activity(self.room, "bounded", "max_messages")
+        self.ok("idea", "continue", "--slug", "inventory")
+        self.assertEqual(self.rooms.continued[0]["discussion_event_id"],
+                         self.rooms.rooms[self.room]["events"][-1]["payload"]["discussion_event_id"])
+
+    def test_refused_when_the_state_does_not_hold(self):
+        calls = lambda: [m for m in self.methods() if m == "groups.continue"]
+        self.fails("idea", "continue", "--slug", "inventory", text="has not stopped")            # no activity at all
+        self.rooms.activity(self.room, "settled", "silent_round")
+        self.fails("idea", "continue", "--slug", "inventory", text="has not stopped")            # settled
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        self.rooms.user_says(self.room, "Continue.")
+        self.fails("idea", "continue", "--slug", "inventory", text="has not stopped")            # answered since
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        self.rooms.status["working"] = True
+        self.fails("idea", "continue", "--slug", "inventory", text="the team is still working")
+        self.assertEqual(calls(), [])
+        self.rooms.status["working"] = False
+        self.fails("idea", "continue", "--slug", "nope", text="no idea with slug")
+        del self.rooms.rooms[self.room]
+        self.fails("idea", "continue", "--slug", "inventory", text="could not be read")
+        self.assertEqual(calls(), [])
+
+    def test_an_activity_event_without_a_discussion_id_is_refused(self):
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        del self.rooms.rooms[self.room]["events"][-1]["payload"]["discussion_event_id"]
+        self.fails("idea", "continue", "--slug", "inventory", text="no discussion_event_id")
+        self.assertEqual(self.rooms.continued, [])
+
+    def test_a_gateway_refusal_is_an_error_line(self):
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        self.rooms.fail["groups.continue"] = 1
+        self.fails("idea", "continue", "--slug", "inventory", text="groups.continue")
+        self.assertEqual(self.ok("idea", "continue", "--slug", "inventory")["continued"], True)
+
+
+class NotesProcessTests(Base):
+    def test_the_notes_carry_the_process_lines_in_place_of_the_old_question_lines(self):
+        self.add("inventory", "acme")
+        notes = self.gateway.requests[3]["params"]["notes"]
+        self.assertIn("planning folder. Approval of the plan is the operator's explicit word.", notes)
+        self.assertIn("nothing new.\nProcess: Idea, then Clarifications and Review in turns, then Plan. A message that starts\n"
+                      "with \"[Planning process: ...]\" starts a stage and says what to do; do that and no more.\n"
+                      "The lead keeps the operator's question queue in questions.json; the operator answers on\n"
+                      "the Projects page. In the room the lead ends a closing message with every open question in\n"
+                      "full under the heading `## @user Questions for you (N)`. There is no clarify tool.\n"
+                      "Members: speak only when @mentioned, at most 200 words each time: a fact with its source,\n"
+                      "a conflict with an answer, a risk that changes the plan, or a question for the operator.\n"
+                      "Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
+                      "The lead keeps idea.md", notes)
+        self.assertNotIn("go through @pm", notes)
+        self.assertNotIn("at most 3, each with choices", notes)
+        self.assertLessEqual(len(notes.encode()), 4096)
+
+    def test_the_notes_fit_with_a_long_folder_path(self):
+        module = load("projects_notes_size", SCRIPT)
+        notes = module.idea_context("é" * 80, "a" * 41, Path("/" + "d" * 300), "if-pm")["notes"]
+        self.assertLessEqual(len(notes.encode()), 4096)
+
+
+class AddStageTests(Base):
+    def test_add_without_a_kickoff_sets_stage_and_round_and_posts_nothing(self):
+        entry = self.add("inventory", "acme")["idea"]
+        self.assertEqual((entry["stage"], entry["round"]), ("idea", 0))
+        self.assertNotIn("groups.send", self.methods())
+
+    def test_the_idea_message_names_the_lead_of_the_room(self):
+        (self.home / "profiles" / "if-lead").mkdir()
+        self.ok("settings", "set", "--key", "pmProfile", "--value", "if-lead")
+        self.rooms.seatable.append("if-lead")
+        self.add("inventory", "acme", "--kickoff", "Words.")
+        self.assertEqual(self.gateway.requests[-1]["params"]["payload"]["text"], idea_message("Words.", "lead"))
 
 
 class NotifyTests(Base):
@@ -978,3 +1628,7 @@ class NotifyTests(Base):
                       "is written into the plan as a\nrequirement; building starts after the hand-off. A guard "
                       "blocks everything else.\nTo get an answer", notes)
         self.assertLessEqual(len(notes.encode()), 4096)
+
+
+if __name__ == "__main__":
+    unittest.main()

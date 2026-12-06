@@ -25,7 +25,9 @@
     projects.py [--hermes-home DIR] idea add --client C --slug S [--name N] [--members P,P,...]
                     [--kickoff TEXT | --kickoff-file F] | list [--client C] [--state] | show --slug S
                     | say --slug S (--text T | --text-file F) | log --slug S [--since N]
-                    | remove --slug S [--disband]
+                    | remove --slug S [--disband] | notify [--slug S] [--dry-run] | context --slug S
+                    | questions --slug S [--request] | answer --slug S --answers-file F
+                    | plan --slug S [--force] | approve --slug S | continue --slug S
 
 Files under `<hermes home>/issue-flow/` (home: --hermes-home, else $HERMES_HOME, else ~/.hermes):
 `projects.json` (registry and clients) and `settings.json`. Both are local to the machine; writes are
@@ -2493,9 +2495,14 @@ IDEA_NOTES = (
     "To get an answer from a member, @mention it: a member gets another turn only when it is\n"
     "@mentioned. End a finding or a question for the lead with @{pm}. Pass when you have\n"
     "nothing new.\n"
-    "Questions for the operator go through @{pm}. The lead puts them last in its reply,\n"
-    "under the heading `## @user Questions for you (N)`, numbered, at most 3, each with choices\n"
-    "and a recommendation; nothing comes after them. There is no clarify tool.\n"
+    "Process: Idea, then Clarifications and Review in turns, then Plan. A message that starts\n"
+    "with \"[Planning process: ...]\" starts a stage and says what to do; do that and no more.\n"
+    "The lead keeps the operator's question queue in questions.json; the operator answers on\n"
+    "the Projects page. In the room the lead ends a closing message with every open question in\n"
+    "full under the heading `## @user Questions for you (N)`. There is no clarify tool.\n"
+    "Members: speak only when @mentioned, at most 200 words each time: a fact with its source,\n"
+    "a conflict with an answer, a risk that changes the plan, or a question for the operator.\n"
+    "Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
     "The lead keeps idea.md (the operator's own words) and the list of open questions in the\n"
     "planning folder. Approval of the plan is the operator's explicit word."
 )
@@ -2663,9 +2670,10 @@ def cmd_idea_add(home, args):
         created["room"] = not (made.get("room") or {}).get("idempotent")
         idea_set_context(home, room_id, context)
         if kickoff is not None:
+            message = stage_idea_message(kickoff, idea_member(pm)["handle"])
             sent = room_call(home, "groups.send", {
-                "room_id": room_id, "event_id": idea_event_id(room_id, "send", IDEA_THREAD, kickoff),
-                "payload": {"thread_id": IDEA_THREAD, "text": kickoff}})
+                "room_id": room_id, "event_id": idea_event_id(room_id, "send", IDEA_THREAD, message),
+                "payload": {"thread_id": IDEA_THREAD, "text": message}})
             created["kickoff"] = not (sent.get("event") or {}).get("idempotent")
         with registry_lock(home):
             data = load_registry(home)
@@ -2675,7 +2683,8 @@ def cmd_idea_add(home, args):
             ensure_client(data, client_slug)
             entry = {"slug": slug, "client": client_slug, "name": name, "path": str(folder), "room": room_id,
                      "roomName": room_name,
-                     "members": members, "status": "planning", "projects": [], "createdAt": now()}
+                     "members": members, "status": "planning", "stage": "idea", "round": 0,
+                     "projects": [], "createdAt": now()}
             ideas.append(entry)
             write_json_atomic(registry_path(home), data)
     except ProjectsError as error:
@@ -2789,7 +2798,10 @@ def cmd_idea_list(home, args):
 def cmd_idea_show(home, args):
     entry = dict(find_idea(load_registry(home), args.slug))
     state, warning = idea_state(home, entry)
-    out = {"idea": entry, "state": state}
+    room = state["room"]
+    out = {"idea": entry, "state": state,
+           "process": idea_process(entry, None if room is None else room["working"],
+                                   paused=room is not None and room["lastActivity"] == "bounded")}
     if warning:
         out["warning"] = warning
     return out
@@ -2966,6 +2978,458 @@ def cmd_idea_context(home, args):
     return {"slug": entry["slug"], "changed": idea_set_context(home, entry["room"], context)}
 
 
+# ---- the planning process: stages, the question queue (contract 12.8) -------------------------
+
+IDEA_STAGES = ("idea", "clarifications", "review", "plan", "approved")
+QUEUE_FILE = "questions.json"
+QUEUE_ID = re.compile(r"Q[0-9]{1,4}")
+QUEUE_STATUSES = ("open", "answered", "assumed", "withdrawn")
+STAGE_IDEA_MESSAGE = (
+    "[Planning process: stage Idea]\n"
+    "The operator's idea, in their own words:\n\n"
+    "{kickoff}\n\n"
+    "@{pm}: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the "
+    "members, by @mention, for the questions that must be answered before a plan can be written. "
+    "They may gather facts first, and you may ask follow-up rounds while a round brings new facts or "
+    "questions: questions and facts only, no design. 4. Write the question queue to questions.json: "
+    "blocking questions first, at most 12 open. 5. Close with one short message: the restated idea, "
+    "then every open question in full under the questions heading. Do not write a spec yet.")
+STAGE_REVIEW_HEAD = ("[Planning process: stage Review, round {round}]\n"
+                     "The operator answered {count} questions. The answers are in questions.json (commit {sha}):\n\n")
+STAGE_REVIEW_TAIL = (
+    "\n"
+    "@{pm}: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members "
+    "whose area an answer touches, and name the answers. The team may take several rounds while a "
+    "round gathers facts or produces questions for the operator: say what each further round is for, "
+    "and stop when a round brings nothing new. 3. Close the review: update the plan files; add a "
+    "question to questions.json only when a plan cannot be written without its answer (blocking), at "
+    "most 8 new; every other open point becomes an assumption with your choice, in "
+    "open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what "
+    "changed, then every open question in full under the questions heading.")
+STAGE_PLAN_MESSAGE = (
+    "[Planning process: stage Plan]\n"
+    "The operator asked for the plan. {count} open questions were closed as assumptions (questions.json, status "
+    "\"assumed\").\n\n"
+    "@{pm}: 1. Finish the spec package and docs/specs/repositories.json from the decisions. List every assumption "
+    "under \"Assumptions to approve\" in spec.md. 2. Ask each member once, by @mention, for objections that block the "
+    "plan: one reply each, no new features. 3. Fix them, set the spec status to review, render spec.html and post the "
+    "digest in at most 300 words: goals, the repositories with their features, the assumptions, what is out of scope. "
+    "End with: \"Approve the plan on the Projects page, or tell me what to change.\"")
+STAGE_APPROVED_MESSAGE = ("[Planning process: stage Approved]\n"
+                          "The operator approved the plan at commit {sha}. @{pm}: set the spec status to approved, "
+                          "commit, and confirm in one line. No other member replies.")
+STAGE_QUEUE_MESSAGE = ("[Planning process: question queue]\n"
+                       "@{pm}: write every open question for the operator to questions.json in the format of the "
+                       "skill's Team mode, blocking questions first, commit, and confirm with the count in one line. "
+                       "No other member replies.")
+
+
+def stage_idea_message(kickoff, pm):
+    return STAGE_IDEA_MESSAGE.format(kickoff=kickoff, pm=pm)
+
+
+def stage_review_message(round_number, answered, sha, note, pm):
+    """The REVIEW message. `answered`: [(question, answer)] in the order of the answers. Over 8000 characters the
+    answer list is cut and a line `(N more: see questions.json)` closes it."""
+    def one_line(text):
+        return re.sub(r"\s*\n\s*", " ", text).strip()
+
+    lines = []
+    for question, answer in answered:
+        parts = []
+        option = next((o for o in question.get("options") or [] if o.get("key") == answer.get("option")), None)
+        if answer.get("option") is not None:
+            parts.append(f"({answer['option']}) {option['text'] if option else ''}")
+        if answer.get("text") is not None:
+            parts.append('"' + one_line(answer["text"]) + '"')
+        lines.append(f"{question['id']} {one_line(question['text'])[:80]}: " + " | ".join(parts))
+    head = STAGE_REVIEW_HEAD.format(round=round_number, count=len(answered), sha=sha)
+    tail = (f"Note from the operator: {note}\n" if note else "") + STAGE_REVIEW_TAIL.format(pm=pm)
+
+    def build(shown):
+        body = "\n".join(lines[:shown] + ([f"({len(lines) - shown} more: see questions.json)"] if shown < len(lines) else []))
+        return head + body + ("\n" if body else "") + tail
+
+    shown = len(lines)
+    while shown > 0 and len(build(shown)) > IDEA_TEXT_MAX:
+        shown -= 1
+    return build(shown)
+
+
+def parse_queue(text):
+    """(data, None) for a valid question queue, else (None, the first problem found). Never repairs."""
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        return None, f"questions.json is not valid JSON: {error}"
+    if not isinstance(data, dict):
+        return None, "questions.json is not a JSON object"
+    if data.get("version") != 1 or isinstance(data.get("version"), bool):
+        return None, "questions.json: version must be 1"
+    questions = data.get("questions")
+    if not isinstance(questions, list):
+        return None, "questions.json: questions must be a list"
+    if len(questions) > 200:
+        return None, f"questions.json: at most 200 questions, not {len(questions)}"
+
+    def string(value, low, high):
+        return isinstance(value, str) and low <= len(value) <= high
+
+    seen = set()
+    for n, q in enumerate(questions, 1):
+        if not isinstance(q, dict):
+            return None, f"questions.json: question {n} is not an object"
+        qid = q.get("id")
+        if not isinstance(qid, str) or not QUEUE_ID.fullmatch(qid):
+            return None, f"questions.json: question {n} has an id that is not Q and 1 to 4 digits"
+        if qid in seen:
+            return None, f"questions.json: the id {qid} is used twice"
+        seen.add(qid)
+        for key, low, high in (("text", 1, 400), ("subject", 1, 40)):
+            if not string(q.get(key), low, high):
+                return None, f"questions.json: {qid} needs {key}: {low} to {high} characters"
+        if "why" in q and not string(q["why"], 0, 300):
+            return None, f"questions.json: {qid} why must be at most 300 characters"
+        if not isinstance(q.get("blocking"), bool):
+            return None, f"questions.json: {qid} blocking must be true or false"
+        options = q.get("options", [])
+        if not isinstance(options, list) or len(options) > 6:
+            return None, f"questions.json: {qid} options must be a list of at most 6"
+        keys, recommended = set(), 0
+        for o in options:
+            if not isinstance(o, dict):
+                return None, f"questions.json: {qid} has an option that is not an object"
+            key = o.get("key")
+            if not isinstance(key, str) or not re.fullmatch(r"[a-z]", key):
+                return None, f"questions.json: {qid} has an option key that is not one lower-case letter"
+            if key in keys:
+                return None, f"questions.json: {qid} uses the option key {key} twice"
+            keys.add(key)
+            if not string(o.get("text"), 1, 300):
+                return None, f"questions.json: {qid} option {key} needs text: 1 to 300 characters"
+            if "recommended" in o and not isinstance(o["recommended"], bool):
+                return None, f"questions.json: {qid} option {key}: recommended must be true or false"
+            recommended += 1 if o.get("recommended") else 0
+            if "because" in o and not string(o["because"], 0, 300):
+                return None, f"questions.json: {qid} option {key}: because must be at most 300 characters"
+        if recommended > 1:
+            return None, f"questions.json: {qid} has more than one recommended option"
+        if q.get("status") not in QUEUE_STATUSES:
+            return None, f"questions.json: {qid} status must be one of {', '.join(QUEUE_STATUSES)}"
+        if q["status"] in ("answered", "assumed") and not isinstance(q.get("answer"), dict):
+            return None, f"questions.json: {qid} is {q['status']} and needs an answer object"
+    return data, None
+
+
+def idea_queue(entry):
+    """(data, problem): the question queue of the planning folder. The working file when it exists (it is the
+    newer one when it differs from the commit), else the committed file."""
+    folder = Path(entry.get("path") or "")
+    path = folder / QUEUE_FILE
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = None
+    except (OSError, UnicodeDecodeError) as error:
+        return None, f"questions.json cannot be read: {error}"
+    if text is None and folder.is_dir() and is_git_repo(folder):
+        shown = run([git_bin(), "-C", str(folder), "show", f"HEAD:{QUEUE_FILE}"], check=False)
+        text = shown.stdout if shown.returncode == 0 else None
+    if text is None:
+        return None, "there is no questions.json in the planning folder"
+    return parse_queue(text)
+
+
+def queue_open(data):
+    """The open questions: blocking first, then by number."""
+    found = [q for q in (data or {}).get("questions", []) if q.get("status") == "open"]
+    return sorted(found, key=lambda q: (not q["blocking"], int(q["id"][1:])))
+
+
+def idea_stage_of(entry):
+    stage = entry.get("stage")
+    return stage if stage in IDEA_STAGES else "idea"
+
+
+def idea_round_of(entry):
+    value = entry.get("round")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def idea_process(entry, working, queue=None, paused=False):
+    """The derived state of the planning process. `working`: True or False, None when the room cannot be read.
+    `paused`: the last room.activity after the last operator message is `bounded`; it adds `paused` and changes
+    nothing else."""
+    stored = idea_stage_of(entry)
+    data, problem = queue if queue is not None else idea_queue(entry)
+    opened = queue_open(data)
+    blocking = sum(1 for q in opened if q["blocking"])
+    out = {"stage": stored, "round": idea_round_of(entry), "waitingOn": "nobody", "action": "none",
+           "openQuestions": len(opened), "blockingOpen": blocking, "queueProblem": problem}
+    if working is None:
+        return out
+    if working:
+        out.update(waitingOn="team", action="wait")
+    elif stored in ("idea", "clarifications", "review"):
+        out["waitingOn"] = "you"
+        if problem:
+            out["action"] = "publish"
+        elif opened:
+            out.update(stage="clarifications", action="answer")
+            if not blocking:
+                out["canPlan"] = True
+        else:
+            out.update(stage="review", action="plan")
+    elif stored == "plan":
+        view = idea_folder_view(entry)
+        if view["specStatus"] == "review" and view["repositories"] is not None:
+            out.update(waitingOn="you", action="approve")
+    else:
+        out.update(waitingOn="you", action="hand-off")
+    if paused and working is False:
+        out["paused"] = True
+    return out
+
+
+def idea_working(home, entry):
+    """(working, warning): one groups.state call. working None when the room cannot be read."""
+    rooms = room_client()
+    try:
+        state = rooms.call(home, "groups.state", {"room_id": entry.get("room")})
+    except rooms.RoomError as error:
+        warning = f"idea {entry.get('slug')}: the planning room could not be read: {error}"
+        if error.reason == "permission_denied":
+            warning += " (the gateway does not know this room, or this connection may not read it)"
+        return None, warning
+    status = state.get("driver_status") if isinstance(state.get("driver_status"), dict) else {}
+    return bool(status.get("working")), None
+
+
+def idea_gate(home, entry, stages=None):
+    """Refuse unless the idea is being planned, in one of `stages`, and the team is idle."""
+    if entry.get("status") != "planning":
+        raise ProjectsError(f"idea {entry.get('slug')!r} is {entry.get('status')!r}, not 'planning'")
+    if stages is not None and idea_stage_of(entry) not in stages:
+        raise ProjectsError(f"idea {entry.get('slug')!r} is in stage {idea_stage_of(entry)!r}, "
+                            f"not {' or '.join(repr(s) for s in stages)}")
+    working, warning = idea_working(home, entry)
+    if working is None:
+        raise ProjectsError(warning)
+    if working:
+        raise ProjectsError("the team is still working")
+
+
+def idea_head(folder):
+    return run([git_bin(), "-C", str(folder), "rev-parse", "HEAD"]).stdout.strip()
+
+
+def idea_commit_file(folder, message):
+    """Commit questions.json alone. The new HEAD, or None when there was nothing to commit."""
+    run([git_bin(), "-C", str(folder), "add", "--", QUEUE_FILE])
+    if run([git_bin(), "-C", str(folder), "diff", "--cached", "--quiet", "--", QUEUE_FILE], check=False).returncode == 0:
+        return None
+    run([git_bin(), "-C", str(folder), "commit", "-q", "-m", message, "--", QUEUE_FILE])
+    return idea_head(folder)
+
+
+def idea_send(home, entry, event_id, text):
+    sent = room_call(home, "groups.send", {"room_id": entry["room"], "event_id": event_id,
+                                           "payload": {"thread_id": IDEA_THREAD, "text": text}})
+    seq = (sent.get("event") or {}).get("seq")
+    if not isinstance(seq, int) or isinstance(seq, bool):
+        raise ProjectsError("groups.send: the gateway's reply has no event number")
+    return seq
+
+
+def idea_lead(home):
+    return idea_member(load_settings(home)[1]["pmProfile"])["handle"]
+
+
+def idea_store(home, slug, **fields):
+    """Write fields of one idea entry. Call it inside registry_lock only."""
+    data = load_registry(home)
+    for stored in ideas_of(data):
+        if stored.get("slug") == slug:
+            stored.update(fields)
+    write_json_atomic(registry_path(home), data)
+
+
+def idea_valid_queue(entry):
+    data, problem = idea_queue(entry)
+    if problem:
+        raise ProjectsError(f"the question queue has a problem: {problem}")
+    return data
+
+
+def cmd_idea_questions(home, args):
+    entry = dict(find_idea(load_registry(home), args.slug))
+    pm = idea_lead(home)
+    if args.request:
+        idea_gate(home, entry)
+        # random event id: asking again for the same queue is a new request, not a repeat
+        seq = idea_send(home, entry, "ifp-" + uuid.uuid4().hex, STAGE_QUEUE_MESSAGE.format(pm=pm))
+        return {"slug": entry["slug"], "seq": seq}
+    room, _, warning = idea_room_read(home, entry)     # the whole room: `paused` needs the log
+    data, problem = idea_queue(entry)
+    process = idea_process(entry, None if room is None else room["working"], (data, problem),
+                           paused=room is not None and room["lastActivity"] == "bounded")
+    out = {"slug": entry["slug"], "process": process,
+           "questions": queue_open(data),
+           "answered": sum(1 for q in (data or {}).get("questions", []) if q.get("status") == "answered"),
+           "problem": problem}
+    if warning:
+        out["warning"] = warning
+    return out
+
+
+def cmd_idea_continue(home, args):
+    """Give a discussion that stopped at its limit one more budget (groups.continue)."""
+    entry = dict(find_idea(load_registry(home), args.slug))
+    room, events, warning = idea_room_read(home, entry)
+    if room is None:
+        raise ProjectsError(warning)
+    if room["working"]:
+        raise ProjectsError("the team is still working")
+    users = [n for n, e in enumerate(events) if e.get("kind") == "message.user"]
+    after = events[users[-1] + 1:] if users else events
+    activity = [e for e in after if e.get("kind") == "room.activity"]
+    last = activity[-1] if activity else None
+    if last is None or (last.get("payload") or {}).get("status") != "bounded":
+        raise ProjectsError("the team has not stopped at its discussion limit: nothing to continue")
+    discussion = (last.get("payload") or {}).get("discussion_event_id")
+    if not isinstance(discussion, str) or not discussion:
+        raise ProjectsError("the room's last activity event has no discussion_event_id: nothing to continue")
+    room_call(home, "groups.continue", {"room_id": entry["room"], "discussion_event_id": discussion})
+    return {"slug": entry["slug"], "continued": True}
+
+
+def read_answers(path):
+    """The validated answers file: ([{id, option, text}], note or None)."""
+    try:
+        body = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ProjectsError(f"the answers file {path} is not valid: {error}")
+    if not isinstance(body, dict) or not isinstance(body.get("answers"), list) or not 1 <= len(body["answers"]) <= 200:
+        raise ProjectsError("the answers file is not valid: {\"answers\": [...]} with 1 to 200 answers")
+    answers, seen = [], set()
+    for item in body["answers"]:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not QUEUE_ID.fullmatch(item["id"]):
+            raise ProjectsError("the answers file is not valid: each answer needs an id like Q12")
+        if item["id"] in seen:
+            raise ProjectsError(f"the answers file is not valid: {item['id']} is answered twice")
+        seen.add(item["id"])
+        option, text = item.get("option"), item.get("text")
+        if option is not None and not (isinstance(option, str) and re.fullmatch(r"[a-z]", option)):
+            raise ProjectsError(f"the answers file is not valid: {item['id']} option must be one letter or null")
+        if text is not None:
+            if not isinstance(text, str) or len(text.strip()) > 2000:
+                raise ProjectsError(f"{item['id']} text must be 1 to 2000 characters")
+            text = text.strip() or None
+        if option is None and text is None:
+            raise ProjectsError(f"{item['id']} needs an option or a text: the answer must be 1 to 2000 characters")
+        answers.append({"id": item["id"], "option": option, "text": text})
+    note = body.get("note")
+    if note is not None:
+        if not isinstance(note, str) or len(note.strip()) > 4000:
+            raise ProjectsError("note must be 1 to 4000 characters")
+        note = note.strip() or None
+    return answers, note
+
+
+def cmd_idea_answer(home, args):
+    answers, note = read_answers(args.answers_file)
+    pm = idea_lead(home)
+    with registry_lock(home):
+        entry = dict(find_idea(load_registry(home), args.slug))
+        idea_gate(home, entry, ("idea", "clarifications", "review"))
+        folder = Path(entry["path"])
+        data = idea_valid_queue(entry)
+        by_id = {q["id"]: q for q in data["questions"]}
+        pending, recorded = [], []
+        for answer in answers:
+            question = by_id.get(answer["id"])
+            if question is None:
+                raise ProjectsError(f"{answer['id']} is not a question of questions.json")
+            if answer["option"] is not None and answer["option"] not in [o["key"] for o in question.get("options") or []]:
+                raise ProjectsError(f"{answer['id']} has no option {answer['option']!r}")
+            if question["status"] == "open":
+                pending.append(answer)
+            elif (question["status"] == "answered" and question["answer"].get("option") == answer["option"]
+                  and question["answer"].get("text") == answer["text"]):
+                recorded.append(answer)         # written by an earlier run of this same command
+            else:
+                raise ProjectsError(f"{answer['id']} is not open: it is {question['status']}")
+        number = idea_round_of(entry) + 1
+        subject = f"answers: round {number}"
+        if pending:
+            at = now()
+            for answer in pending:
+                by_id[answer["id"]].update(status="answered",
+                                           answer={"option": answer["option"], "text": answer["text"], "at": at})
+            write_json_atomic(folder / QUEUE_FILE, data)
+            sha = idea_commit_file(folder, subject)
+            if sha is None:
+                sha = idea_head(folder)
+        else:
+            found = run([git_bin(), "-C", str(folder), "log", "--format=%H%x09%s", "--fixed-strings",
+                         f"--grep={subject}", "-n", "50", "--", QUEUE_FILE], check=False).stdout.splitlines()
+            sha = next((line.split("\t")[0] for line in found if line.split("\t", 1)[-1] == subject), None)
+            if sha is None:
+                raise ProjectsError("no question of the answers file is open: nothing to answer")
+        message = stage_review_message(number, [(by_id[a["id"]], by_id[a["id"]]["answer"]) for a in answers], sha, note, pm)
+        try:
+            seq = idea_send(home, entry, idea_event_id(entry["room"], "review", message), message)
+        except ProjectsError as error:
+            raise ProjectsError(f"{error}; the answers are committed in {folder} (commit {sha}) but the message to the "
+                                "room was not posted: run the same command again")
+        idea_store(home, entry["slug"], stage="review", round=number)
+    return {"slug": entry["slug"], "round": number, "answered": len(answers), "commit": sha, "seq": seq}
+
+
+def cmd_idea_plan(home, args):
+    pm = idea_lead(home)
+    with registry_lock(home):
+        entry = dict(find_idea(load_registry(home), args.slug))
+        idea_gate(home, entry, ("idea", "clarifications", "review"))
+        folder = Path(entry["path"])
+        data = idea_valid_queue(entry)
+        opened = queue_open(data)
+        blocking = sum(1 for q in opened if q["blocking"])
+        if blocking and not args.force:
+            raise ProjectsError(f"{blocking} blocking question(s) are still open: --force assumes them as well")
+        if opened:
+            at = now()
+            for question in opened:
+                best = next((o["key"] for o in question.get("options") or [] if o.get("recommended")), None)
+                question.update(status="assumed", answer={"option": best, "text": None, "at": at})
+            write_json_atomic(folder / QUEUE_FILE, data)
+            idea_commit_file(folder, "assumptions: plan")
+        message = STAGE_PLAN_MESSAGE.format(count=len(opened), pm=pm)
+        try:
+            seq = idea_send(home, entry, idea_event_id(entry["room"], "plan", str(idea_round_of(entry)), message), message)
+        except ProjectsError as error:
+            raise ProjectsError(f"{error}; the assumptions are committed in {folder} but the message to the room was "
+                                "not posted: run the same command again")
+        idea_store(home, entry["slug"], stage="plan")
+    return {"slug": entry["slug"], "assumed": len(opened), "seq": seq}
+
+
+def cmd_idea_approve(home, args):
+    pm = idea_lead(home)
+    with registry_lock(home):
+        entry = dict(find_idea(load_registry(home), args.slug))
+        idea_gate(home, entry)
+        process = idea_process(entry, False)
+        if process["action"] != "approve":
+            raise ProjectsError(f"the plan is not ready for approval: stage {process['stage']}, nothing to approve "
+                                "(it needs docs/specs/spec.md with status review and a valid repositories.json)")
+        sha = idea_head(Path(entry["path"]))
+        message = STAGE_APPROVED_MESSAGE.format(sha=sha, pm=pm)
+        seq = idea_send(home, entry, idea_event_id(entry["room"], "approved", message), message)
+        idea_store(home, entry["slug"], stage="approved", status="approved", approvedCommit=sha)
+    return {"slug": entry["slug"], "commit": sha, "seq": seq}
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         print(f"projects.py: {message}", file=sys.stderr)
@@ -3076,6 +3540,19 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true")
     p = command("context", g)
     p.add_argument("--slug", required=True)
+    p = command("questions", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--request", action="store_true")
+    p = command("answer", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--answers-file", required=True)
+    p = command("plan", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--force", action="store_true")
+    p = command("approve", g)
+    p.add_argument("--slug", required=True)
+    p = command("continue", g)
+    p.add_argument("--slug", required=True)
 
     g = group("spec")
     p = command("show", g)
@@ -3106,7 +3583,10 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("spec", "comment-remove"): cmd_spec_comment_remove,
             ("idea", "add"): cmd_idea_add, ("idea", "list"): cmd_idea_list, ("idea", "show"): cmd_idea_show,
             ("idea", "say"): cmd_idea_say, ("idea", "log"): cmd_idea_log, ("idea", "remove"): cmd_idea_remove,
-            ("idea", "notify"): cmd_idea_notify, ("idea", "context"): cmd_idea_context}
+            ("idea", "notify"): cmd_idea_notify, ("idea", "context"): cmd_idea_context,
+            ("idea", "questions"): cmd_idea_questions, ("idea", "answer"): cmd_idea_answer,
+            ("idea", "plan"): cmd_idea_plan, ("idea", "approve"): cmd_idea_approve,
+            ("idea", "continue"): cmd_idea_continue}
 
 
 def main(argv=None):

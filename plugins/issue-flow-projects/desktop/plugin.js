@@ -231,6 +231,298 @@ function planWording(folder) {
   return text
 }
 
+// ---- the planning process (contract 12.8): stages, the sentence, the question form -----------
+
+const STAGES = ['Idea', 'Clarifications', 'Review', 'Plan', 'Projects', 'Issue-flow launch']
+const STAGE_INDEX = { idea: 0, clarifications: 1, review: 2, plan: 3, approved: 4 } // `approved`: the hand-off, the stage Projects
+const ANSWER_MAX = 2000
+const NOTE_MAX = 4000
+const SPEC_HTML = '/docs/specs/spec.html'
+
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many)
+
+// The one sentence for what happens now, from `process` (and whether the room could be read).
+function processSentence(process, room) {
+  if (process.action === 'wait' || process.waitingOn === 'team') return 'The team is working.'
+  if (process.action === 'answer') {
+    const open = Number(process.openQuestions) || 0
+    const blocking = Number(process.blockingOpen) || 0
+    return plural(open, 'question', 'questions') + ' for you (' + (blocking > 0 ? blocking + ' must be answered before a plan' : 'none must be answered before a plan') + ').'
+  }
+  if (process.action === 'plan') return 'No open question: the plan can be written.'
+  if (process.action === 'approve') return 'The plan is ready for your approval.'
+  if (process.action === 'hand-off' || process.stage === 'approved') return 'Approved. Creating the projects is not built yet.'
+  if (process.action === 'publish') return 'The lead has not written the question queue yet.'
+  if (!room) return 'The room could not be read, so the next step is not known.'
+  if (process.stage === 'plan') return 'The plan is not ready: tell the lead in the room what is missing.'
+  return 'Nothing to do on this page now.'
+}
+
+function Stepper({ process }) {
+  const now = STAGE_INDEX[process.stage]
+  const round = Number(process.round) || 0
+  return h(
+    'ol',
+    { 'aria-label': 'Planning stages', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', margin: 0, padding: 0, listStyle: 'none' } },
+    ...STAGES.map((name, i) =>
+      h(
+        'li',
+        {
+          key: name,
+          'aria-current': i === now ? 'step' : undefined,
+          style: { padding: '2px 8px', border: '1px solid ' + (i === now ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'), borderRadius: '999px', fontWeight: i === now ? 600 : 400, color: i === now ? 'inherit' : 'var(--ui-text-tertiary)' }
+        },
+        span(null, name),
+        round > 0 && (i === 1 || i === 2) ? span(S.quiet, ' round ' + round) : null
+      )
+    )
+  )
+}
+
+// What the operator has given for one question.
+const given = a => !!a && (a.option !== null || a.text.trim() !== '')
+const noAnswer = { option: null, text: '' }
+
+// The open questions as a form (contract 12.8): grouped by subject in the order given (blocking first), radio options with the
+// recommended one marked, a text field each, "Choose all recommended", a note, "Send answers" (only the answered ones).
+function QuestionsForm({ idea, api, locked, onSent }) {
+  const { call } = api
+  const slug = idea.slug
+  const [load, setLoad] = useState({ state: 'loading', questions: [], problem: '', error: '' })
+  const [answers, setAnswers] = useState({})
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState(false)
+  const [error, setError] = useState('')
+  const alive = useRef(true)
+  const asked = useRef(0)
+
+  function reload() {
+    const mine = ++asked.current
+    setLoad(old => ({ ...old, state: 'loading', error: '' }))
+    call('GET', '/ideas/' + encodeURIComponent(slug) + '/questions', undefined, LOOKUP_MS).then(
+      data => {
+        if (!alive.current || mine !== asked.current) return
+        setLoad({ state: 'done', questions: Array.isArray(data && data.questions) ? data.questions : [], problem: (data && data.problem) || '', error: '' })
+      },
+      err => {
+        if (alive.current && mine === asked.current) setLoad(old => ({ ...old, state: 'failed', error: messageOf(err, LOOKUP_MS) }))
+      }
+    )
+  }
+  useEffect(() => {
+    alive.current = true
+    reload()
+    return () => { alive.current = false }
+  }, [slug])
+
+  const questions = load.questions
+  const answerOf = id => answers[id] || noAnswer
+  const setAnswer = (id, patch) => setAnswers(old => ({ ...old, [id]: { ...(old[id] || noAnswer), ...patch } }))
+  const chosen = questions.filter(q => given(answerOf(q.id)))
+  const recommendedOf = q => (q.options || []).find(o => o.recommended)
+  const fillable = questions.filter(q => !given(answerOf(q.id)) && recommendedOf(q))
+  const tooLong = questions.filter(q => Array.from(answerOf(q.id).text.trim()).length > ANSWER_MAX).map(q => q.id)
+  const noteTooLong = Array.from(note.trim()).length > NOTE_MAX
+  const disabled = busy || sent || locked
+
+  function chooseRecommended() {
+    setAnswers(old => {
+      const next = { ...old }
+      questions.forEach(q => {
+        const rec = recommendedOf(q)
+        if (rec && !given(old[q.id])) next[q.id] = { ...(old[q.id] || noAnswer), option: rec.key }
+      })
+      return next
+    })
+  }
+  function send() {
+    if (disabled || !chosen.length || tooLong.length || noteTooLong) return
+    const body = {
+      answers: chosen.map(q => { const a = answerOf(q.id); return { id: q.id, option: a.option, text: a.text.trim() || null } }),
+      note: note.trim() || null
+    }
+    setBusy(true)
+    setError('')
+    call('POST', '/ideas/' + encodeURIComponent(slug) + '/answers', body, LOOKUP_MS).then(
+      () => {
+        if (!alive.current) return
+        setBusy(false)
+        setSent(true)
+        onSent('Sent. The team reviews your answers now.')
+      },
+      err => {
+        if (!alive.current) return
+        setBusy(false)
+        setError(messageOf(err, LOOKUP_MS)) // the answers stay as typed
+      }
+    )
+  }
+
+  const groups = []
+  questions.forEach(q => {
+    const subject = q.subject || 'Other'
+    let g = groups.find(x => x.subject === subject)
+    if (!g) { g = { subject, items: [] }; groups.push(g) }
+    g.items.push(q)
+  })
+  const field = (q, a) => {
+    const base = 'ifp-q-' + slug + '-' + q.id
+    return div(
+      { display: 'flex', flexDirection: 'column', gap: '4px', padding: '6px 0', borderTop: '1px solid var(--ui-stroke-secondary)' },
+      div(S.row, span(S.title, q.id), span(null, q.text), q.blocking ? span(S.chip, 'needed for the plan') : null),
+      q.why ? span(S.quiet, q.why) : null,
+      h(
+        'fieldset',
+        { style: { border: 0, margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '2px' }, disabled },
+        h('legend', { style: S.quiet }, 'Options for ' + q.id),
+        ...(q.options || []).map(o =>
+          h('label', { key: o.key, htmlFor: base + '-' + o.key, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '6px' } },
+            h('input', { id: base + '-' + o.key, type: 'radio', name: base, value: o.key, checked: a.option === o.key, disabled, onChange: () => setAnswer(q.id, { option: o.key }) }),
+            span(null, o.key + ') ' + o.text),
+            o.recommended ? span(S.chip, 'Recommended') : null,
+            o.recommended && o.because ? span(S.quiet, o.because) : null
+          )
+        )
+      ),
+      h('label', { htmlFor: base + '-text', style: S.quiet }, 'Your own answer or a comment'),
+      h('textarea', { id: base + '-text', style: { ...S.input, width: '100%', minHeight: '40px' }, value: a.text, disabled, onChange: e => setAnswer(q.id, { text: e.target.value }) }),
+      tooLong.includes(q.id) ? span(S.problem, 'At most ' + ANSWER_MAX + ' characters.') : null,
+      a.option !== null || a.text !== '' ? div(S.row, sbtn('Clear this answer', () => setAnswer(q.id, { option: null, text: '' }), disabled)) : null
+    )
+  }
+  return div(
+    S.box,
+    span(S.title, 'Questions'),
+    load.state === 'loading' && !questions.length ? span(S.quiet, 'Loading the questions…') : null,
+    load.state === 'failed' ? h(ErrorBox, { text: load.error }) : null,
+    load.problem ? h(ErrorBox, { text: load.problem }) : null,
+    load.state === 'done' && !questions.length && !load.problem ? span(S.quiet, 'No open question.') : null,
+    ...groups.map(g => div(S.group, span(S.title, g.subject), ...g.items.map(q => field(q, answerOf(q.id))))),
+    questions.length
+      ? div(
+          { display: 'flex', flexDirection: 'column', gap: '8px' },
+          div(S.row, sbtn('Choose all recommended', chooseRecommended, disabled || !fillable.length)),
+          div(
+            S.field,
+            h('label', { htmlFor: 'ifp-q-' + slug + '-note' }, 'Note to the team'),
+            h('textarea', { id: 'ifp-q-' + slug + '-note', style: { ...S.input, width: '100%', minHeight: '40px' }, value: note, disabled, onChange: e => setNote(e.target.value) }),
+            noteTooLong ? span(S.problem, 'At most ' + NOTE_MAX + ' characters.') : null
+          ),
+          div(S.row, btn('Send answers', send, disabled || !chosen.length || tooLong.length > 0 || noteTooLong), span(S.quiet, chosen.length + ' of ' + questions.length + ' answered; the others stay open.')),
+          busy ? span(S.quiet, 'Sending…') : null,
+          h(ErrorBox, { text: error })
+        )
+      : null,
+    div(S.row, sbtn('Reload the questions', reload, load.state === 'loading' || disabled))
+  )
+}
+
+// The stepper, the sentence and the controls of the stage (contract 12.8). `locked`: the row's state is being read.
+function ProcessPanel({ idea, process, room, api, locked, onDone }) {
+  const { call } = api
+  const [ask, setAsk] = useState('') // '', 'plan', 'approve': the confirm-first controls
+  const [acting, setActing] = useState('') // the request in flight: 'plan', 'approve', 'queue', 'continue'
+  const [err, setErr] = useState({ where: '', text: '' })
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+  const [copying, setCopying] = useState(false)
+  const [copied, setCopied] = useState('')
+
+  // `send` makes the one request (a literal path at each call site); `done` is the note after a success.
+  function run(where, send, done) {
+    setActing(where)
+    setErr({ where: '', text: '' })
+    send().then(
+      () => {
+        if (!alive.current) return
+        setActing('')
+        setAsk('')
+        onDone(done)
+      },
+      e => {
+        if (!alive.current) return
+        setActing('')
+        setErr({ where, text: messageOf(e, LOOKUP_MS) })
+      }
+    )
+  }
+  function copySpec(text) {
+    setCopying(true)
+    api.copy(text).then(ok => {
+      if (!alive.current) return
+      setCopying(false)
+      setCopied(ok ? 'Copied.' : 'Could not copy. Select the text and copy it by hand.')
+    })
+  }
+
+  const open = Number(process.openQuestions) || 0
+  const blocking = Number(process.blockingOpen) || 0
+  const off = locked || !!acting
+  const canPlan = (process.action === 'plan' || process.canPlan === true) && blocking === 0
+  const planRequest = () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/plan', { force: false }, LOOKUP_MS)
+  const errorFor = where => (err.where === where ? h(ErrorBox, { text: err.text }) : null)
+  const specPath = String(idea.path || '').replace(/\/+$/, '') + SPEC_HTML
+  return div(
+    { display: 'flex', flexDirection: 'column', gap: '8px' },
+    h(Stepper, { process }),
+    span(null, processSentence(process, room) + (process.paused ? ' The team stopped at its discussion limit.' : '')),
+    process.paused
+      ? div(
+          S.row,
+          sbtn('Let the team continue', () => run('continue', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/continue', undefined, LOOKUP_MS), 'Sent. The team continues its discussion.'), off),
+          acting === 'continue' ? span(S.quiet, 'Sending…') : null,
+          errorFor('continue')
+        )
+      : null,
+    process.action === 'answer'
+      ? h(QuestionsForm, { key: [idea.slug, process.round, open, blocking].join(':'), idea, api, locked: off, onSent: text => onDone(text) })
+      : null,
+    process.action === 'publish'
+      ? div(
+          S.box,
+          process.queueProblem ? span(null, process.queueProblem) : null,
+          div(S.row, sbtn('Ask the lead for the question queue', () => run('queue', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/questions/request', undefined, LOOKUP_MS), 'Asked. The lead writes the question queue in the room.'), off)),
+          acting === 'queue' ? span(S.quiet, 'Asking…') : null,
+          errorFor('queue')
+        )
+      : null,
+    canPlan
+      ? div(
+          S.box,
+          ask === 'plan'
+            ? div(
+                { display: 'flex', flexDirection: 'column', gap: '8px' },
+                span(null, plural(open, 'open question becomes an assumption', 'open questions become assumptions') + ' with the recommended choice. Write the plan now?'),
+                div(S.row, btn('Yes, write the plan now', () => run('plan', planRequest, 'Sent. The team writes the plan now.'), off), sbtn('Cancel', () => { setAsk(''); setErr({ where: '', text: '' }) }, off))
+              )
+            : div(S.row, btn('Write the plan now', open > 0 ? () => { setErr({ where: '', text: '' }); setAsk('plan') } : () => run('plan', planRequest, 'Sent. The team writes the plan now.'), off)),
+          acting === 'plan' ? span(S.quiet, 'Sending…') : null,
+          errorFor('plan')
+        )
+      : null,
+    process.action === 'approve'
+      ? div(
+          S.box,
+          div(null, span(S.quiet, 'Spec page: '), span(S.mono, specPath)),
+          ask === 'approve'
+            ? div(
+                { display: 'flex', flexDirection: 'column', gap: '8px' },
+                span(null, 'Approve the plan as it stands now? The lead then marks the spec approved.'),
+                div(S.row, btn('Yes, approve the plan', () => run('approve', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/approve', undefined, LOOKUP_MS), 'Approved. The lead confirms in the room.'), off), sbtn('Cancel', () => { setAsk(''); setErr({ where: '', text: '' }) }, off))
+              )
+            : div(S.row, sbtn('Copy the spec path', () => copySpec(specPath), copying), btn('Approve the plan', () => { setErr({ where: '', text: '' }); setAsk('approve') }, off)),
+          acting === 'approve' ? span(S.quiet, 'Approving…') : null,
+          copied ? span(S.quiet, copied) : null,
+          errorFor('approve')
+        )
+      : null
+  )
+}
+
 // ---- small components ------------------------------------------------------------------------
 
 function Field({ id, label, value, onChange, placeholder, hint, problem, disabled }) {
@@ -717,18 +1009,21 @@ function IdeaRow({ idea, clients, api, onChanged }) {
   const loading = info.state === 'loading'
   const room = state && state.room
   const folder = state && state.folder
-  let status
-  if (loading) status = span(S.quiet, 'Team and plan: loading…')
-  else if (info.state === 'failed') status = null
-  else {
-    status = div(
-      null,
-      room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.')),
-      span(null, ' · '),
-      span(null, span(S.quiet, 'Plan: '), planWording(folder)),
-      info.warning ? div(S.quiet, info.warning) : null
-    )
-  }
+  const process = info.data && info.data.process && typeof info.data.process === 'object' ? info.data.process : null
+  // The stage panel stays while a state read runs or has failed, locked, so a half-filled form is not lost.
+  const panel = locked => h(ProcessPanel, { idea, process, room, api, locked, onDone: text => { setNote(text); load() } })
+  // With `process` (contract 12.8) the stepper and its sentence say what the room does; an older backend gives none: then the
+  // present wording stays and no stage control is shown. The panel keeps its place (and so a half-filled form) while a state
+  // read runs or has failed; it is locked then.
+  const done = info.state === 'done'
+  const status = div(
+    null,
+    loading ? span(S.quiet, 'Team and plan: loading…') : null,
+    process ? panel(!done) : null,
+    done && !process ? span(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.')), ' · ') : null,
+    done ? span(null, span(S.quiet, 'Plan: '), planWording(folder)) : null,
+    done && info.warning ? div(S.quiet, info.warning) : null
+  )
   return div(
     S.line,
     div(S.row, span(S.title, idea.name || idea.slug), span(S.quiet, 'client ' + idea.client), span(S.quiet, 'status ' + show(idea.status))),
