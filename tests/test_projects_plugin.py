@@ -838,7 +838,10 @@ class RouterLayer(PluginBase):
                 ("POST", "/projects/{slug}/spec/comments"), ("DELETE", "/projects/{slug}/spec/comments/{comment_id}")}
         self.assertTrue(first_version <= found, "the routes of the first version are all still there")
         pm = {("GET", "/projects/{slug}/pm-session")}
-        ideas = {("GET", "/ideas"), ("GET", "/ideas/{slug}"), ("POST", "/ideas"), ("DELETE", "/ideas/{slug}")}
+        ideas = {("GET", "/ideas"), ("GET", "/ideas/{slug}"), ("POST", "/ideas"), ("DELETE", "/ideas/{slug}"),
+                 ("GET", "/ideas/{slug}/questions"), ("POST", "/ideas/{slug}/questions/request"),
+                 ("POST", "/ideas/{slug}/answers"), ("POST", "/ideas/{slug}/plan"),
+                 ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue")}
         self.assertEqual(found, first_version | added | spec | pm | ideas)
 
     def test_full_round_trip_over_http(self):
@@ -1317,7 +1320,10 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/github/owners"), ("GET", "/projects/{}/spec"),
                                 ("GET", "/projects/{}/spec/page"), ("POST", "/projects/{}/spec/comments"),
                                 ("DELETE", "/projects/{}/spec/comments/{}"), ("GET", "/projects/{}/pm-session"),
-                                ("GET", "/ideas"), ("GET", "/ideas/{}"), ("POST", "/ideas"), ("DELETE", "/ideas/{}")})
+                                ("GET", "/ideas"), ("GET", "/ideas/{}"), ("POST", "/ideas"), ("DELETE", "/ideas/{}"),
+                                ("GET", "/ideas/{}/questions"), ("POST", "/ideas/{}/questions/request"),
+                                ("POST", "/ideas/{}/answers"), ("POST", "/ideas/{}/plan"), ("POST", "/ideas/{}/approve"),
+                                ("POST", "/ideas/{}/continue")})
         self.assertEqual(len(re.findall(r"ctx\.rest\(", self.js)), 1, "one door to the backend")
         self.assertNotRegex(self.js, r"""['"`]/api/plugins""", "ctx.rest paths are relative to the plugin's namespace")
         self.assertNotIn("..", "".join(t for _, t in calls))
@@ -1365,6 +1371,9 @@ class DesktopHalf(unittest.TestCase):
         self.check_idea_submit()
         self.check_idea_rows()
         self.check_idea_remove()
+        self.check_idea_process()
+        self.check_idea_questions()
+        self.check_idea_plan_approve_publish()
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
 
@@ -1601,6 +1610,117 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["withDisband"], [["DELETE", "/ideas/one?disband=true", None, 130000]])
         self.assertEqual(t["reload"], ["/ideas"], "the list reloads after a remove")
         self.assertEqual(t["after"], {"one": False, "two": True})
+
+    def check_idea_process(self):
+        """Contract 12.8: the six stages, the current one marked, the sentence for each case, the old backend."""
+        t = self.sc["ideaProcess"]
+        stages = ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"]
+        sentences = {"wait": "The team is working.", "answer": "5 questions for you (3 must be answered before a plan).",
+                     "answerNoBlock": "1 question for you (none must be answered before a plan).",
+                     "plan": "No open question: the plan can be written.", "approve": "The plan is ready for your approval.",
+                     "handoff": "Approved. Creating the projects is not built yet.",
+                     "publish": "The lead has not written the question queue yet. questions.json is not valid JSON.",
+                     "stuck": "The plan is not ready: tell the lead in the room what is missing."}
+        current = {"wait": 2, "answer": 1, "answerNoBlock": 1, "plan": 2, "approve": 3, "handoff": 4, "publish": 0, "stuck": 3}
+        for case, row in t["rows"].items():
+            self.assertEqual(row["steps"], stages, case)
+            self.assertEqual(row["current"], [current[case]], f"{case}: exactly one stage is marked (aria-current)")
+            self.assertIn(sentences[case], row["sentence"], case)
+        self.assertEqual(t["rows"]["wait"]["flat"][1:3], ["Clarifications round 2", "Review round 2"], "the round is beside both stages")
+        self.assertEqual(t["rows"]["publish"]["flat"][1:3], ["Clarifications", "Review"], "round 0: no number")
+        self.assertEqual(t["noControlWhenWorking"], ["Refresh", "Copy the path", "Remove idea"], "no stage control while the team works")
+        self.assertEqual(t["questionCalls"], ["/ideas/sanswer/questions", "/ideas/sanswernoblock/questions"], "only an `answer` row loads the questions")
+        o = t["older"]
+        self.assertIn("Team: idle · Plan: no spec yet", o["text"], "no `process`: the present wording")
+        self.assertEqual((o["lists"], o["controls"]), (0, [False] * 4), "and no stepper, no stage control")
+        self.assertEqual([c for c in o["calls"] if "questions" in c or "answers" in c], [])
+
+    def check_idea_questions(self):
+        t = self.sc["ideaQuestions"]
+        self.assertEqual(t["request"], [["GET", "/ideas/inv/questions", None, 130000]])
+        self.assertTrue(t["loadingText"])
+        self.assertEqual(t["order"], ["Q12", "Q13", "Q14", "Q20"], "the order of the response")
+        self.assertEqual(t["subjects"], ["Tenancy", "Billing"], "grouped by subject, in order of first appearance")
+        self.assertIn("Tenancy Q12 Who is the first buyer? needed for the plan It decides whether tenants nest under an MSP.", t["text"])
+        self.assertEqual((t["needed"], t["recommended"]), (2, 2), "marked on blocking and on recommended ones only")
+        self.assertIn("a) An MSP with several customers Recommended One design covers both", t["text"])
+        self.assertNotIn("A single business Recommended", t["text"])
+        self.assertEqual([r[2] for r in t["radios"]], [False] * 6, "nothing is selected at first")
+        self.assertTrue(all(not r[3] for r in t["radios"]))
+        self.assertEqual({r[1] for r in t["radios"] if r[0].startswith("ifp-q-inv-Q12")}, {"ifp-q-inv-Q12"}, "one radio group for each question")
+        self.assertEqual(len({r[0] for r in t["radios"]}), 6)
+        by_for = dict(t["labels"])
+        for rid, _, _, _ in t["radios"]:
+            self.assertIn(rid, by_for, "every radio has a clickable label")
+        self.assertEqual(by_for["ifp-q-inv-Q12-text"], "Your own answer or a comment")
+        self.assertEqual(by_for["ifp-q-inv-note"], "Note to the team")
+        self.assertEqual(t["legends"], [f"Options for Q{n}" for n in (12, 13, 14, 20)], "each group has a legend")
+        self.assertEqual([x[0] for x in t["textareas"]], ["ifp-q-inv-Q12-text", "ifp-q-inv-Q13-text", "ifp-q-inv-Q14-text", "ifp-q-inv-Q20-text", "ifp-q-inv-note"])
+        self.assertTrue(t["sendDisabled0"], "Send answers needs at least one answer")
+        self.assertEqual(t["sendKind"], "Button")
+        self.assertTrue(t["sendEnabled"] and t["count"])
+        self.assertEqual(t["afterAll"], ["ifp-q-inv-Q12-a", "ifp-q-inv-Q20-a"],
+                         "choose all recommended: fills Q12, keeps the answered Q20 (a, not its recommended b), nothing for Q13/Q14")
+        self.assertTrue(t["chooseDisabledAfter"], "nothing left to choose")
+        sent = {"answers": [{"id": "Q12", "option": "a", "text": None}, {"id": "Q13", "option": None, "text": "Yes, 14 days"},
+                            {"id": "Q20", "option": "a", "text": None}], "note": "Please be quick."}
+        self.assertEqual(t["body"], [["POST", "/ideas/inv/answers", sent, 130000]], "only the answered questions, text trimmed")
+        self.assertEqual(t["busy"], {"send": True, "choose": True, "radios": True, "text": True})
+        self.assertIn("is disable", t["second"], "a second click is refused: the control is disabled")
+        f = t["fail"]
+        self.assertTrue(f["text"] and f["enabled"] and f["noSent"], "the 409 is text beside the form")
+        self.assertEqual((f["kept"], f["textKept"], f["noteKept"]), (["ifp-q-inv-Q12-a", "ifp-q-inv-Q20-a"], "  Yes, 14 days  ", "  Please be quick.  "),
+                         "the form keeps its state when the request fails")
+        self.assertEqual(t["body2"], [["POST", "/ideas/inv/answers", {"answers": sent["answers"][:2], "note": None}, 130000]],
+                         "a cleared answer is not sent; a blank note is null")
+        self.assertTrue(t["sent"])
+        self.assertEqual(t["reload"], [["GET", "/ideas/inv", 130000]], "the row's state reloads")
+        self.assertEqual(t["after"], {"form": False, "sentKept": True, "sentence": True})
+        u = self.sc["ideaQuestions2"]
+        self.assertEqual((u["long"], u["emoji"]), ({"text": True, "send": True}, {"text": False, "send": False}), "2000 characters as the script counts them")
+        self.assertEqual(u["note"], {"text": True, "send": True})
+        self.assertEqual(u["optionOnly"], [["POST", "/ideas/inv/answers", {"answers": [{"id": "Q14", "option": "b", "text": None}], "note": None}, 130000]])
+        self.assertEqual(u["reloadAsk"], [["GET", "/ideas/inv/questions", None, 130000]])
+        self.assertEqual(u["afterReload"]["radios"], ["ifp-q-inv-Q14-b"], "an answer to a question that is still open is kept")
+        self.assertEqual(u["afterReload"]["ids"], ["ifp-q-inv-Q14-text", "ifp-q-inv-Q20-text", "ifp-q-inv-Q13-text", "ifp-q-inv-note"])
+        v = self.sc["ideaQuestions3"]
+        self.assertTrue(v["problem"] and v["noSend"], "a queue problem is text; nothing to send")
+        self.assertTrue(v["fails"] and v["noSend2"] and v["reloadBtn"], "a failed read is text with a way to ask again")
+
+    def check_idea_plan_approve_publish(self):
+        p = self.sc["ideaPlan"]
+        self.assertTrue(p["noAsk"])
+        self.assertEqual(p["direct"], [["POST", "/ideas/inv/plan", {"force": False}, 130000]], "no open question: no question, never force")
+        self.assertTrue(p["busy"] and p["error"] and p["enabled"], "disabled while it runs; the error is text; usable again")
+        self.assertEqual(p["reload"], ["/ideas/inv"])
+        self.assertTrue(p["sent"] and p["formAlso"], "with a plan possible and questions open, the form stays too")
+        self.assertEqual(p["asked"], {"calls": 0, "text": True}, "other questions open: asks first, saying they become assumptions")
+        self.assertEqual(p["cancelled"], {"calls": 0, "button": True})
+        self.assertEqual(p["confirmed"], [["POST", "/ideas/inv/plan", {"force": False}, 130000]])
+        self.assertTrue(p["errorAfterConfirm"])
+        self.assertTrue(p["blockedHidden"] and p["blockedHiddenEvenIfCan"], "blocking questions open: no control")
+        a = self.sc["ideaApprove"]
+        self.assertIn("Spec page: /data/acme/_planning/inv/docs/specs/spec.html", a["text"])
+        self.assertEqual(a["kinds"], ["Button", "button"])
+        self.assertEqual(a["clip"], ["/data/acme/_planning/inv/docs/specs/spec.html"])
+        self.assertEqual(a["asked"], {"calls": 0, "confirm": True}, "asks first")
+        self.assertEqual(a["cancelled"], {"calls": 0, "button": True})
+        self.assertEqual(a["post"], [["POST", "/ideas/inv/approve", None, 130000]], "no body")
+        self.assertTrue(a["busy"] and a["error"] and a["stillAsking"])
+        self.assertEqual(a["reload"], ["/ideas/inv"])
+        self.assertTrue(a["sent"])
+        self.assertEqual(a["after"], {"sentence": True, "button": False})
+        q = self.sc["ideaPublish"]
+        self.assertIn("questions.json does not exist yet.", q["text"])
+        self.assertEqual(q["post"], [["POST", "/ideas/inv/questions/request", None, 130000]])
+        self.assertTrue(q["busy"] and q["error"] and q["enabled"] and q["sent"])
+        self.assertEqual(q["reload"], ["/ideas/inv"])
+        c = self.sc["ideaContinue"]
+        self.assertTrue(c["sentence"] and c["planAlso"], "paused: the sentence, and the stage's own control stays")
+        self.assertEqual(c["post"], [["POST", "/ideas/inv/continue", None, 130000]], "no body")
+        self.assertTrue(c["busy"] and c["error"] and c["enabled"] and c["sent"])
+        self.assertEqual(c["reload"], ["/ideas/inv"])
+        self.assertTrue(c["absent"], "not paused: no control, no sentence")
 
     def test_the_idea_rules_are_the_ones_of_the_contract(self):
         for words in ("Plan an idea with the team", "Start planning", "Describe your idea", "also disband the room", "is kept."):

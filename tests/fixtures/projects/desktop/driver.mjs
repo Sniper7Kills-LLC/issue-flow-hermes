@@ -1148,6 +1148,213 @@ async function ideasLoaded(list, answers = {}, opts = {}) {
   }
 }
 
+// ---- the planning process (contract 12.8): stepper, sentence, question form, plan, approve, queue ----
+{
+  const proc = (extra = {}) => ({ stage: 'clarifications', round: 1, waitingOn: 'you', action: 'answer', openQuestions: 5, blockingOpen: 3, queueProblem: null, ...extra })
+  const entry = (i, process, room = roomState()) => ({ idea: i, state: { folder: FOLDER_NONE, room }, ...(process === undefined ? {} : { process }) })
+  const rowOf = slug => { const rows = findAll('div', x => x.props.style && x.props.style.borderBottom && textOf(x).includes('Planning folder') && textOf(x).includes(slug[0].toUpperCase() + slug.slice(1) + ' system')); return rows[rows.length - 1] }
+  const inRow = (row, tag, pred = () => true) => { const o = []; walk(row, n => { if (n.tag === tag && pred(n)) o.push(n) }); return o }
+  const flat = node => textOf(node).replace(/\s+/g, ' ')
+  const Q = [
+    { id: 'Q12', subject: 'Tenancy', text: 'Who is the first buyer?', why: 'It decides whether tenants nest under an MSP.', blocking: true,
+      options: [{ key: 'a', text: 'An MSP with several customers', recommended: true, because: 'One design covers both' }, { key: 'b', text: 'A single business' }], status: 'open' },
+    { id: 'Q14', subject: 'Billing', text: 'Which currency?', why: '', blocking: true, options: [{ key: 'a', text: 'USD' }, { key: 'b', text: 'EUR' }], status: 'open' },
+    { id: 'Q13', subject: 'Tenancy', text: 'Is there a trial?', why: 'Pricing.', blocking: false, options: [], status: 'open' },
+    { id: 'Q20', subject: 'Billing', text: 'Invoice language?', why: 'Legal.', blocking: false,
+      options: [{ key: 'a', text: 'English' }, { key: 'b', text: 'Local', recommended: true, because: 'Customers read it' }], status: 'open' }
+  ]
+  const questionsReply = (slug, questions = Q, extra = {}) => ({ slug, process: proc({ openQuestions: questions.length }), questions, answered: 0, problem: null, ...extra })
+
+  // the stepper and its sentence for each case
+  {
+    const t = {}
+    const cases = {
+      wait: proc({ stage: 'review', round: 2, waitingOn: 'team', action: 'wait' }),
+      answer: proc(),
+      answerNoBlock: proc({ openQuestions: 1, blockingOpen: 0, canPlan: true }),
+      plan: proc({ stage: 'review', openQuestions: 0, blockingOpen: 0, action: 'plan' }),
+      approve: proc({ stage: 'plan', round: 2, openQuestions: 0, blockingOpen: 0, action: 'approve' }),
+      handoff: proc({ stage: 'approved', round: 2, action: 'hand-off', openQuestions: 0, blockingOpen: 0 }),
+      publish: proc({ stage: 'idea', round: 0, action: 'publish', openQuestions: 0, blockingOpen: 0, queueProblem: 'questions.json is not valid JSON.' }),
+      stuck: proc({ stage: 'plan', waitingOn: 'nobody', action: 'none', openQuestions: 0, blockingOpen: 0 })
+    }
+    const slugs = Object.keys(cases)
+    const list = slugs.map(k => idea('s' + k.toLowerCase(), 'acme'))
+    const h = await ideasLoaded(list, Object.fromEntries(list.map((i, n) => [i.slug, entry(i, cases[slugs[n]])])))
+    t.rows = {}
+    slugs.forEach((k, n) => {
+      const row = rowOf(list[n].slug)
+      const lis = inRow(row, 'li')
+      t.rows[k] = { sentence: flat(row), steps: lis.map(l => textOf(l.kids[0]).trim()), current: lis.map((l, i) => [l.props['aria-current'], i]).filter(x => x[0] === 'step').map(x => x[1]), flat: lis.map(flat) }
+    })
+    t.noControlWhenWorking = inRow(rowOf(list[0].slug), 'button').map(b => textOf(b).trim())
+    t.questionCalls = summary(h).filter(c => c[1].endsWith('/questions')).map(c => c[1])
+    // no process: the present wording, no stepper, no stage control
+    const old = idea('older', 'acme')
+    const h2 = await ideasLoaded([old], { older: { idea: old, state: { folder: FOLDER_NONE, room: roomState() } } })
+    t.older = { text: flat(rowOf('older')), lists: findAll('ol').length, controls: ['Write the plan now', 'Approve the plan', 'Ask the lead for the question queue', 'Send answers'].map(hasButton), calls: summary(h2).map(c => c[1]).filter(p => p !== '/clients/full') }
+    out.scenarios.ideaProcess = t
+  }
+
+  // the form: grouping, order, nothing selected, choose all recommended, the body, a failure, a success
+  {
+    const t = {}
+    const i = idea('inv', 'acme')
+    const h = await ideasLoaded([i], { inv: entry(i, proc({ openQuestions: 4, blockingOpen: 2 })) })
+    t.request = summary(h).filter(c => c[1].endsWith('/questions'))
+    t.loadingText = pageText().includes('Loading the questions')
+    await reply(h, '/ideas/inv/questions', questionsReply('inv'))
+    t.text = pageText()
+    const formBox = () => findAll('div', x => x.props.style && x.props.style.padding === '12px' && textOf(x).trim().startsWith('Questions')).pop()
+    t.ids = []; walk(tree, x => { if (x.props && typeof x.props.id === 'string' && x.props.id.startsWith('ifp-q-inv-')) t.ids.push([x.tag, x.props.id, x.props.type || null]) })
+    t.order = findAll('span', x => /^Q\d+$/.test(textOf(x).trim())).map(x => textOf(x).trim())
+    t.subjects = findAll('span', x => ['Tenancy', 'Billing'].includes(textOf(x).trim()) && x.props.style && x.props.style.fontWeight === 600).map(x => textOf(x).trim())
+    t.needed = findAll('span', x => textOf(x).trim() === 'needed for the plan').length
+    t.recommended = findAll('span', x => textOf(x).trim() === 'Recommended').length
+    t.radios = findAll('input', x => x.props.type === 'radio').map(x => [x.props.id, x.props.name, x.props.checked, !!x.props.disabled])
+    t.labels = findAll('label', x => x.props.htmlFor && x.props.htmlFor.startsWith('ifp-q-inv-')).map(x => [x.props.htmlFor, flat(x)])
+    t.legends = findAll('legend').map(flat)
+    t.textareas = findAll('textarea').map(x => [x.props.id, x.props.value])
+    t.sendDisabled0 = buttonDisabled('Send answers')
+    t.sendKind = kindOf('Send answers')
+    // a text-only answer, then one option, then choose all recommended (keeps what is answered)
+    await type('ifp-q-inv-Q13-text', '  Yes, 14 days  ')
+    t.sendEnabled = !buttonDisabled('Send answers')
+    t.count = pageText().includes('1 of 4 answered')
+    await choose('ifp-q-inv-Q20-a')
+    await click('Choose all recommended')
+    t.afterAll = findAll('input', x => x.props.type === 'radio').filter(x => x.props.checked).map(x => x.props.id)
+    t.chooseDisabledAfter = buttonDisabled('Choose all recommended')
+    await type('ifp-q-inv-note', '  Please be quick.  ')
+    let m = h.calls.length
+    await click('Send answers'); t.body = summary(h, m)
+    t.busy = { send: buttonDisabled('Send answers'), choose: buttonDisabled('Choose all recommended'), radios: findAll('input', x => x.props.type === 'radio').every(x => x.props.disabled), text: pageText().includes('Sending…') }
+    t.second = await click('Send answers').then(() => 'clicked', e => String(e.message).slice(0, 30))
+    await fail(h, '/ideas/inv/answers', new Error('409: {"detail":"projects.py: the team is still working"}'))
+    t.fail = { text: pageText().includes('the team is still working'), kept: findAll('input', x => x.props.type === 'radio').filter(x => x.props.checked).map(x => x.props.id), textKept: val('ifp-q-inv-Q13-text'), noteKept: val('ifp-q-inv-note'), enabled: !buttonDisabled('Send answers'), noSent: !pageText().includes('Sent.') }
+    // a failed request leaves the radio group usable; clear one answer, send again without a note
+    await click('Clear this answer', 2); // Q13 is the second of Tenancy: order Q12, Q13, Q14, Q20 -> answered Q12, Q13, Q20 -> clear buttons for Q12, Q13, Q20
+    await type('ifp-q-inv-note', '   ')
+    m = h.calls.length; await click('Send answers'); t.body2 = summary(h, m)
+    await reply(h, '/ideas/inv/answers', { slug: 'inv', round: 2, answered: 2, commit: 'abc', seq: 12 })
+    t.sent = pageText().includes('Sent. The team reviews your answers now.')
+    t.reload = summary(h, m + 1).map(c => [c[0], c[1], c[3]])
+    await reply(h, '/ideas/inv', entry(i, proc({ stage: 'review', round: 2, waitingOn: 'team', action: 'wait' })))
+    t.after = { form: has('ifp-q-inv-note'), sentKept: pageText().includes('Sent. The team reviews your answers now.'), sentence: pageText().includes('The team is working.') }
+    out.scenarios.ideaQuestions = t
+  }
+  // a form with only text answers and an over-long one; an empty queue with a problem
+  {
+    const t = {}
+    const i = idea('inv', 'acme')
+    const h = await ideasLoaded([i], { inv: entry(i, proc({ openQuestions: 4, blockingOpen: 2 })) })
+    await reply(h, '/ideas/inv/questions', questionsReply('inv'))
+    await type('ifp-q-inv-Q12-text', 'x'.repeat(2001)); t.long = { text: pageText().includes('At most 2000 characters.'), send: buttonDisabled('Send answers') }
+    await type('ifp-q-inv-Q12-text', '😀'.repeat(2000)); t.emoji = { text: pageText().includes('At most 2000 characters.'), send: buttonDisabled('Send answers') }
+    await type('ifp-q-inv-Q12-text', ''); await type('ifp-q-inv-note', 'n'.repeat(4001)); await choose('ifp-q-inv-Q14-b'); t.note = { text: pageText().includes('At most 4000 characters.'), send: buttonDisabled('Send answers') }
+    await type('ifp-q-inv-note', ''); const m = h.calls.length
+    await click('Send answers'); t.optionOnly = summary(h, m)
+    await fail(h, '/ideas/inv/answers', new Error('500: {"detail":"x"}'))
+    // Reload the questions asks again and keeps the answers of the questions that are still open
+    const n = h.calls.length
+    await click('Reload the questions'); t.reloadAsk = summary(h, n)
+    await reply(h, '/ideas/inv/questions', questionsReply('inv', Q.slice(1)))
+    t.afterReload = { radios: findAll('input', x => x.props.type === 'radio').filter(x => x.props.checked).map(x => x.props.id), ids: findAll('textarea').map(x => x.props.id) }
+    out.scenarios.ideaQuestions2 = t
+  }
+  {
+    const t = {}
+    const i = idea('inv', 'acme')
+    const h = await ideasLoaded([i], { inv: entry(i, proc()) })
+    await reply(h, '/ideas/inv/questions', questionsReply('inv', [], { problem: 'questions.json: question Q3 has no text' }))
+    t.problem = pageText().includes('questions.json: question Q3 has no text'); t.noSend = !hasButton('Send answers')
+    const h2 = await ideasLoaded([i], { inv: entry(i, proc()) })
+    await fail(h2, '/ideas/inv/questions', new Error('404: {"detail":"Not Found"}'))
+    t.fails = pageText().includes('Not Found'); t.noSend2 = !hasButton('Send answers'); t.reloadBtn = hasButton('Reload the questions')
+    out.scenarios.ideaQuestions3 = t
+  }
+
+  // Write the plan now
+  {
+    const t = {}
+    const i = idea('inv', 'acme')
+    // no open question: no question, one request, {force: false}
+    let h = await ideasLoaded([i], { inv: entry(i, proc({ stage: 'review', openQuestions: 0, blockingOpen: 0, action: 'plan' })) })
+    t.noAsk = hasButton('Write the plan now'); let m = h.calls.length
+    await click('Write the plan now'); t.direct = summary(h, m)
+    t.busy = buttonDisabled('Write the plan now')
+    await fail(h, '/ideas/inv/plan', new Error('409: {"detail":"projects.py: the team is still working"}'))
+    t.error = pageText().includes('the team is still working'); t.enabled = !buttonDisabled('Write the plan now')
+    m = h.calls.length; await click('Write the plan now'); await reply(h, '/ideas/inv/plan', { slug: 'inv', assumed: 0, seq: 3 })
+    t.reload = summary(h, m + 1).map(c => c[1]); t.sent = pageText().includes('Sent. The team writes the plan now.')
+    // other questions open, none blocking: asks first
+    h = await ideasLoaded([i], { inv: entry(i, proc({ openQuestions: 2, blockingOpen: 0, canPlan: true })) })
+    await reply(h, '/ideas/inv/questions', questionsReply('inv', Q.slice(2)))
+    t.formAlso = has('ifp-q-inv-note')
+    m = h.calls.length; await click('Write the plan now'); t.asked = { calls: h.calls.length - m, text: pageText().includes('2 open questions become assumptions with the recommended choice') }
+    await click('Cancel'); t.cancelled = { calls: h.calls.length - m, button: hasButton('Write the plan now') }
+    await click('Write the plan now'); m = h.calls.length; await click('Yes, write the plan now'); t.confirmed = summary(h, m)
+    await fail(h, '/ideas/inv/plan', new Error('500: {"detail":"boom"}')); t.errorAfterConfirm = pageText().includes('boom') && hasButton('Yes, write the plan now')
+    // blocking open: no control
+    h = await ideasLoaded([i], { inv: entry(i, proc({ openQuestions: 3, blockingOpen: 1 })) })
+    t.blockedHidden = !hasButton('Write the plan now')
+    h = await ideasLoaded([i], { inv: entry(i, proc({ openQuestions: 3, blockingOpen: 1, canPlan: true })) })
+    t.blockedHiddenEvenIfCan = !hasButton('Write the plan now')
+    out.scenarios.ideaPlan = t
+  }
+  // Approve the plan
+  {
+    const t = {}
+    const i = idea('inv', 'acme')
+    const h = await ideasLoaded([i], { inv: entry(i, proc({ stage: 'plan', openQuestions: 0, blockingOpen: 0, action: 'approve' })) })
+    t.text = pageText(); t.kinds = [kindOf('Approve the plan'), kindOf('Copy the spec path')]
+    await click('Copy the spec path'); t.clip = h.clipboard.slice()
+    let m = h.calls.length
+    await click('Approve the plan'); t.asked = { calls: h.calls.length - m, confirm: hasButton('Yes, approve the plan') }
+    await click('Cancel'); t.cancelled = { calls: h.calls.length - m, button: hasButton('Approve the plan') }
+    await click('Approve the plan'); await click('Yes, approve the plan'); t.post = summary(h, m)
+    t.busy = buttonDisabled('Yes, approve the plan') && buttonDisabled('Cancel')
+    await fail(h, '/ideas/inv/approve', new Error('409: {"detail":"projects.py: the team is still working"}'))
+    t.error = pageText().includes('the team is still working'); t.stillAsking = hasButton('Yes, approve the plan')
+    m = h.calls.length; await click('Yes, approve the plan'); await reply(h, '/ideas/inv/approve', { slug: 'inv', commit: 'abc', seq: 4 })
+    t.reload = summary(h, m + 1).map(c => c[1]); t.sent = pageText().includes('Approved.')
+    await reply(h, '/ideas/inv', entry(i, proc({ stage: 'approved', openQuestions: 0, blockingOpen: 0, action: 'hand-off' })))
+    t.after = { sentence: pageText().includes('Approved. Creating the projects is not built yet.'), button: hasButton('Approve the plan') }
+    out.scenarios.ideaApprove = t
+  }
+  // publish
+  {
+    const t = {}
+    const i = idea('inv', 'acme')
+    const h = await ideasLoaded([i], { inv: entry(i, proc({ stage: 'idea', round: 0, openQuestions: 0, blockingOpen: 0, action: 'publish', queueProblem: 'questions.json does not exist yet.' })) })
+    t.text = pageText(); let m = h.calls.length
+    await click('Ask the lead for the question queue'); t.post = summary(h, m)
+    t.busy = buttonDisabled('Ask the lead for the question queue')
+    await fail(h, '/ideas/inv/questions/request', new Error('409: {"detail":"projects.py: the team is still working"}'))
+    t.error = pageText().includes('the team is still working'); t.enabled = !buttonDisabled('Ask the lead for the question queue')
+    m = h.calls.length; await click('Ask the lead for the question queue'); await reply(h, '/ideas/inv/questions/request', { slug: 'inv', seq: 5 })
+    t.reload = summary(h, m + 1).map(c => c[1]); t.sent = pageText().includes('Asked.')
+    out.scenarios.ideaPublish = t
+  }
+  // paused at the discussion limit: the continue control, beside the stage's own controls
+  {
+    const t = {}
+    const i = idea('inv', 'acme')
+    const h = await ideasLoaded([i], { inv: entry(i, proc({ stage: 'review', round: 2, openQuestions: 0, blockingOpen: 0, action: 'plan', paused: true })) })
+    t.sentence = pageText().includes('The team stopped at its discussion limit.'); t.planAlso = hasButton('Write the plan now')
+    let m = h.calls.length
+    await click('Let the team continue'); t.post = summary(h, m)
+    t.busy = buttonDisabled('Let the team continue')
+    await fail(h, '/ideas/inv/continue', new Error('409: {"detail":"projects.py: the team is still working"}'))
+    t.error = pageText().includes('the team is still working'); t.enabled = !buttonDisabled('Let the team continue')
+    m = h.calls.length; await click('Let the team continue'); await reply(h, '/ideas/inv/continue', { slug: 'inv', continued: true })
+    t.reload = summary(h, m + 1).map(c => c[1]); t.sent = pageText().includes('The team continues its discussion.')
+    out.scenarios.ideaContinue = t
+    const h2 = await ideasLoaded([i], { inv: entry(i, proc({ stage: 'review', round: 2, openQuestions: 0, blockingOpen: 0, action: 'plan' })) })
+    out.scenarios.ideaContinue.absent = !hasButton('Let the team continue') && !pageText().includes('discussion limit')
+  }
+}
+
 out.hostTouched = [...globalThis.__hostTouched].sort()
 out.ctxTouched = [...globalThis.__ctxTouched].sort()
 console.log(JSON.stringify(out))

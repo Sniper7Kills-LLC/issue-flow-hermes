@@ -12,7 +12,9 @@ One more route (contract 11.8): GET /projects/{slug}/pm-session maps to `project
 project, read-only from the PM profile's state.db, or null).
 
 Four routes (contract 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /ideas/{slug}) map to
-`projects.py idea list|show|add|remove`.
+`projects.py idea list|show|add|remove`. Five more (contract 12.8: GET /ideas/{slug}/questions, POST /ideas/{slug}/questions/request,
+POST /ideas/{slug}/answers, POST /ideas/{slug}/plan, POST /ideas/{slug}/approve, POST /ideas/{slug}/continue) map to
+`idea questions [--request]|answer|plan|approve|continue`.
 
 The route logic is in plain functions (`list_projects`, `add_project`, ...) that raise
 `PluginError`; the FastAPI `router` at the bottom is a thin layer over them. The handlers are
@@ -102,9 +104,13 @@ def status_for(message):
         return 409
     if "already exists" in message or "already uses" in message or "is still used" in message:
         return 409
+    if re.search(r"the team is still working|the question queue has a problem|is not ready for approval|"
+                 r"blocking question\(s\) are still open|is in stage|is not open:|no question of the answers file|"
+                 r"not 'planning'|has not stopped at its discussion limit|has no discussion_event_id", message):
+        return 409
     if re.search(r"is not valid|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
                  r"each --key|not both|goes with --|has no letter or digit|is not a category|repository (name|owner)|"
-                 r"members must|a planning room has|must be 1 to",
+                 r"members must|a planning room has|must be 1 to|is not a question of|has no option|needs an option",
                  message):
         return 400
     if re.search(r"planning folder .* is not empty|exists and is not a folder", message):
@@ -113,6 +119,8 @@ def status_for(message):
         return 403
     if "rate limiting" in message:
         return 429
+    if "the planning room could not be read" in message:
+        return 502
     if re.search(r"no Discord bot token|gh is not installed|not installed at|no profile directory under|"
                  r"the gateway does not serve", message):
         return 503
@@ -481,6 +489,79 @@ def delete_idea(slug, disband=False):
     return projects_cli(args, QUICK_TIMEOUT)
 
 
+IDEA_ANSWERS_MAX = 200
+QUESTION_ID = re.compile(r"^Q[0-9]{1,4}$")
+OPTION_KEY = re.compile(r"^[a-z]$")
+
+
+def get_idea_questions(slug):
+    return projects_cli(["idea", "questions", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
+
+
+def request_idea_questions(slug):
+    return projects_cli(["idea", "questions", "--slug", need_name(slug, "slug"), "--request"], IDEA_ADD_TIMEOUT)
+
+
+def check_answers(body):
+    """The answers object of 12.8, checked before any script runs (the script checks it again, against the queue)."""
+    body = need_body(body)
+    answers = body.get("answers")
+    if not isinstance(answers, list) or not 1 <= len(answers) <= IDEA_ANSWERS_MAX:
+        raise PluginError(400, f"answers is not valid: a list of 1 to {IDEA_ANSWERS_MAX} answers")
+    for item in answers:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not QUESTION_ID.match(item["id"]):
+            raise PluginError(400, "answers is not valid: each answer needs an id like Q12")
+        option, text = item.get("option"), item.get("text")
+        if option is not None and (not isinstance(option, str) or not OPTION_KEY.match(option)):
+            raise PluginError(400, f"answers is not valid: the option of {item['id']} is one lower-case letter or null")
+        if text is not None and (not isinstance(text, str) or TEXT_CONTROL.search(text) or len(text.strip()) > 2000):
+            raise PluginError(400, f"answers is not valid: the text of {item['id']} is at most 2000 characters")
+        if option is None and not (isinstance(text, str) and text.strip()):
+            raise PluginError(400, f"answers is not valid: {item['id']} needs an option or a text")
+    ids = [item["id"] for item in answers]
+    if len(set(ids)) != len(ids):
+        raise PluginError(400, "answers is not valid: a question is answered twice")
+    note = body.get("note")
+    if note is not None and (not isinstance(note, str) or TEXT_CONTROL.search(note) or len(note.strip()) > 4000):
+        raise PluginError(400, "note is not valid: at most 4000 characters")
+    return {"answers": [{"id": i["id"], "option": i.get("option"), "text": i.get("text")} for i in answers],
+            "note": note}
+
+
+def post_idea_answers(slug, body):
+    slug = need_name(slug, "slug")
+    checked = check_answers(body)
+    # The answers go to the script in a file that only this process can read, as the kickoff does.
+    handle, path = tempfile.mkstemp(prefix="ifp-answers-", suffix=".json")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump(checked, out, ensure_ascii=False)
+        return projects_cli(["idea", "answer", "--slug", slug, f"--answers-file={path}"], IDEA_ADD_TIMEOUT)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def plan_idea(slug, body=None):
+    slug = need_name(slug, "slug")
+    force = False
+    if body is not None:
+        force = need_body(body).get("force", False)
+        if not isinstance(force, bool):
+            raise PluginError(400, "force is not valid: true or false")
+    return projects_cli(["idea", "plan", "--slug", slug, *(["--force"] if force else [])], IDEA_ADD_TIMEOUT)
+
+
+def approve_idea(slug):
+    return projects_cli(["idea", "approve", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
+
+
+def continue_idea(slug):
+    return projects_cli(["idea", "continue", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
+
+
 def list_clients():
     projects = list_projects(cards=False)["projects"]
     return {"clients": sorted({p.get("client") for p in projects if p.get("client")})}
@@ -561,6 +642,30 @@ else:
     @router.delete("/ideas/{slug}")
     def route_idea_delete(slug: str, disband: bool = False):
         return _call(delete_idea, slug, disband)
+
+    @router.get("/ideas/{slug}/questions")
+    def route_idea_questions(slug: str):
+        return _call(get_idea_questions, slug)
+
+    @router.post("/ideas/{slug}/questions/request")
+    def route_idea_questions_request(slug: str):
+        return _call(request_idea_questions, slug)
+
+    @router.post("/ideas/{slug}/answers")
+    def route_idea_answers(slug: str, body: dict):
+        return _call(post_idea_answers, slug, body)
+
+    @router.post("/ideas/{slug}/plan")
+    def route_idea_plan(slug: str, body: dict = None):
+        return _call(plan_idea, slug, body)
+
+    @router.post("/ideas/{slug}/approve")
+    def route_idea_approve(slug: str):
+        return _call(approve_idea, slug)
+
+    @router.post("/ideas/{slug}/continue")
+    def route_idea_continue(slug: str):
+        return _call(continue_idea, slug)
 
     @router.get("/projects/{slug}")
     def route_get(slug: str):

@@ -796,3 +796,9 @@ path = "tests/test_planning_guard.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "tests/test_idea_routes.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
