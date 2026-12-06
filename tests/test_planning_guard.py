@@ -239,12 +239,12 @@ class Tools(Base):
 
 # --------------------------------------------------------------------------- 4. the file rule
 
-ALLOWED_FILES = ["idea.md", "open-questions.md", "docs/specs/spec.md", "docs/specs/repositories.json",
+ALLOWED_FILES = ["idea.md", "open-questions.md", "questions.json", "docs/specs/spec.md", "docs/specs/repositories.json",
                  "docs/specs/mockups/home.html", "docs/specs/mockups/style.css", "docs/specs/diagram.svg",
                  "docs/specs/a.png", "docs/specs/a.jpg", "docs/specs/a.jpeg", "docs/specs/a.gif",
                  "docs/specs/a.webp", "docs/specs/A.PNG", "docs/specs/features/x/deep.md",
                  "docs/specs/render-spec.py", "docs/specs/assets/mermaid.min.js"]
-REFUSED_FILES = ["README.md", "notes.md", "package.json", "index.html", "src/app.js", "docs/readme.md",
+REFUSED_FILES = ["README.md", "notes.md", "package.json", "docs/questions.json", "questions.js", "index.html", "src/app.js", "docs/readme.md",
                  "docs/specs/app.js", "docs/specs/run.sh", "docs/specs/main.py", "docs/specs/other.py",
                  "docs/specs/assets/app.js", "docs/specs/mockups/app.ts", "docs/specs/Makefile",
                  "docs/specs/x.html.js", "docs/specs/assets/mermaid.js", "docs/render-spec.py",
