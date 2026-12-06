@@ -268,8 +268,9 @@ after the operator approves. Everything above applies, with these changes.
 - The room writes the plan: `idea.md`, `open-questions.md` and `docs/specs/`. Nothing else.
 - No code, no working prototype, no proof of concept, no scaffold, no repository, no
   package install, no deploy. Not in the planning folder and not anywhere else.
-- A mockup is static HTML and CSS with no script. It shows a layout. It does not
-  calculate, store or fetch anything. Show a number in a mockup as an example value,
+- A mockup is a rough sketch: static HTML and CSS with no script, boxes and labels,
+  enough to show the point. It is not a design to build against, so do not polish it.
+  It does not calculate, store or fetch anything. Show a number as an example value,
   and put the rule that produces it in the spec.
 - Do not make a mockup before `spec.md` has a first draft. The spec comes first.
 - When the operator asks to build, to try or to see something working, do not build it.
@@ -285,8 +286,26 @@ after the operator approves. Everything above applies, with these changes.
 
 - Every turn starts in another directory. Run `cd <planning folder>` first. Write only
   in that folder, and commit each change there (`git add -A && git commit`).
-- There is no `clarify` tool. Ask the operator in your reply with `@user`, at most 3
-  questions in one reply, each with the choices you see and the one you recommend.
+- There is no `clarify` tool. Ask the operator in your reply. The room shows `@user` as
+  plain text and nothing else draws the operator's eye, so the questions go **first**,
+  before any report, in this form:
+
+  ```
+  @user **Your answer is needed: 2 questions**
+
+  1. **<the question in one sentence>**
+     - (a) <choice> **Recommended**, because <reason>.
+     - (b) <choice>
+  2. ...
+
+  ---
+  <the report: what changed, what was agreed, file paths>
+  ```
+
+  At most 3 questions in one reply. The operator must be able to answer from that
+  block alone ("1a, 2b"), so each question carries what is needed to decide it. Never
+  put a question for the operator inside or after the report. A reply with no question
+  for the operator does not contain `@user`.
 - A member gets another turn only when it is @mentioned. To get a review, @mention each
   member whose view you need and say what to look at. A message with no mention ends
   the discussion.
