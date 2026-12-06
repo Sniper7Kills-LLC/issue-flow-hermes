@@ -885,3 +885,147 @@ kickoff file's content and its removal on success and on failure, each 400, the 
 value) and the page cases in the style of the existing page tests (registration is
 unchanged, the request paths and bodies of the form, the slug rule, the state wording for
 each of the five cases, remove with and without disband).
+
+### 12.6 Planning only: the planning guard
+
+Why (run live, 2026-12-05): in the first operator test the lead wrote a working calculator
+page into `docs/specs/mockups/` instead of the spec. A planning room writes the plan. It
+never builds: no code, no working prototype, no scaffold, no repository, no install, no
+deploy. Three layers say so: the room notes (12.3), the lead's `SOUL.md` and the skill's
+"Team mode", and this guard, which is the only one that does not depend on a model.
+
+The other members are read-only already (12.4). The guard is for the lead, the one writer.
+
+`hooks/planning-guard.py`, a `pre_tool_call` shell hook on the PM profile (wire format as
+`hooks/readonly-guard.py`: stdin JSON `{hook_event_name, tool_name, tool_input, session_id,
+cwd, profile, extra}`; allow = exit 0 and no output; block = `{"action":"block","message"}`
+on stdout and exit 2). Standard library only.
+
+1. **Is this a room turn?** Open `<profile home>/state.db` read-only (`sqlite3`,
+   `file:<path>?mode=ro`, busy timeout 2 seconds) and read `source` of the `sessions` row
+   whose `id` is the payload's `session_id` (run live: a room turn's session has `source`
+   `bot_room`). The profile home is the directory above the script's `hooks/` directory.
+   - `source` is `bot_room`: the rules below apply.
+   - Another source, no row, no `session_id`, or no `state.db`: exit 0 at once. The PM's
+     work outside a room is not this guard's business.
+   - The database cannot be read after 3 tries 0.3 seconds apart: block, and say so.
+2. **Tools.** `execute_code`, `skill_manage`, `delegate_task` and `cronjob` are blocked.
+   Tools the hook is not registered for are not checked.
+3. **Planning folders.** The `path` of each entry of `ideas` in
+   `<Hermes home>/issue-flow/projects.json` (the Hermes home is two levels above a profile
+   home under `profiles/`) whose `status` is not `handed-off`, resolved. No registry or no
+   such idea: every write is blocked.
+4. **The file rule.** A write target must be inside a planning folder and its path relative
+   to that folder must be one of: `idea.md`; `open-questions.md`; a file under `docs/specs/`
+   whose suffix is `.md`, `.json`, `.html`, `.css`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`
+   or `.webp`; `docs/specs/render-spec.py`; `docs/specs/assets/mermaid.min.js`. Directories
+   on the way to such a file may be made. Nothing under `.git/` is written directly. The
+   scratch roots of the read-only guard (`$TMPDIR`, `/tmp`, `/var/tmp`) stay writable.
+5. **The content rule**, for `write_file` (`content`) and `patch` (`new_string`, and the
+   added lines of a `patch` body) when the target's suffix is `.html` or `.svg`: the text
+   must not contain `<script` , `javascript:` or an inline event handler attribute
+   (`\son[a-z]+\s*=`), case-insensitive. A mockup is static HTML and CSS.
+6. **`terminal`.** The command is analysed by the engine of `readonly-guard.py` (loaded
+   from the script's own directory; a missing engine blocks) with these differences:
+   - a write target is allowed where rule 4 allows it, or under a scratch root;
+   - git: the read-only list, and also `add`, `commit`, `mv`, `rm`, `restore` and `init`
+     when the repository the command works on (the working directory, or `-C <dir>`) is a
+     planning folder; never `push`, `remote`, `config`, `clone`, `submodule`, `worktree` or
+     any other state change;
+   - blocked whatever their arguments: `npm`, `npx`, `pnpm`, `yarn`, `bun`, `deno`, `node`,
+     `pip`, `pip3`, `pipx`, `uv`, `uvx`, `poetry`, `pipenv`, `cargo`, `go`, `make`, `cmake`,
+     `docker`, `podman`, `composer`, `gem`, `bundle`, `dotnet`, `mvn`, `gradle`,
+     `terraform`, `cdk`, `sls`, `serverless`, `amplify`, `aws`, `sam`, `vercel`, `netlify`,
+     `wrangler`, `flyctl`;
+   - `python`/`python3` runs only `docs/specs/render-spec.py` of a planning folder (by a
+     path that resolves to it); every other use, inline code included, is blocked.
+   Everything the engine blocks for a read-only role stays blocked (forge writes, the
+   `hermes` CLI, curl with a body, ...).
+7. **The message** of a block: `issue-flow planning guard: <reason>. A planning room writes
+   the plan only (idea.md, open-questions.md, docs/specs/). It never builds: no code, no
+   working prototype, no scaffold, no repository, no install, no deploy. Describe the
+   behaviour in the spec; a mockup is static HTML and CSS with no script. Building starts
+   after the hand-off.`
+8. Any input the script cannot parse and any internal error in a room turn blocks.
+
+The engine gets the smallest extension points this needs (for example a method that
+decides whether a write target is allowed, and a set of extra git sub-commands with their
+condition). The read-only guard's behaviour does not change: `tests/test_readonly_guard.py`
+passes unchanged.
+
+Best effort, not a sandbox, as the read-only guard: it does not see what
+`render-spec.py` does, and the content rule does not see text written by a shell command.
+
+`install.sh`: for the PM role, install `hooks/readonly-guard.py` (the engine) and
+`hooks/planning-guard.py` into `<pm profile>/hooks/` (replaced whole, mode 755, unchanged
+when identical) and register one `pre_tool_call` entry: matcher
+`terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob`, command
+`python3 <pm profile>/hooks/planning-guard.py`, timeout 10, `fail_closed: true`; other
+entries of the profile's `hooks.pre_tool_call` are kept. `--uninstall` removes the entry
+and both files. The PM's SUMMARY line reports it (`guard=planning:<state>,<registered>`),
+`--dry-run` changes nothing, a second run changes nothing, and the closing notes say that
+the hook needs consent as the read-only guard does.
+
+Tests (`tests/test_planning_guard.py`, payloads on stdin against a temporary Hermes home
+with a `state.db` built by the test and a registry): not a room turn (each of the four
+cases) allows a write anywhere; unreadable database blocks; each blocked tool; each line of
+the file rule, allowed and refused, by `write_file`, by `patch` and by shell redirection,
+`cp`, `mv`, `tee`, `mkdir`; a path that leaves the folder through `..` or a symlink; the
+content rule (each of the three patterns, each of the three text sources, a `.md` with
+`<script` in a code sample is allowed); git allowed and refused cases, in and outside a
+planning folder; each blocked command, bare and behind `env`, `sudo`, `sh -c` and `&&`;
+`python3` cases; a `handed-off` idea's folder is not writable; the message text; and the
+calls a real planning turn makes pass: `cd <folder> && git add -A && git commit -m x`,
+`mkdir -p docs/specs/features`, `python3 docs/specs/render-spec.py`.
+`tests/test_install.py`: the install, registration, idempotency, dry run and uninstall.
+
+### 12.7 Telling the operator that the room waits
+
+Why (run live and read in source): a member's `@user` is shown in the room as a mention,
+but for a gateway room the Webapp marks "needs you" only for a pending approval
+(`apps/desktop/src/plugins/hermes-bots/canonical-group-workspace.tsx:649`). Nothing tells
+the operator that a question is waiting. So a script does.
+
+Settings (11.1 rules): `ideas.notifyChannel` (default `null`; a Discord channel id; `null`
+means no notification) and `ideas.notifyUser` (default `null`; a Discord user id that the
+message mentions). Both validate as the channel id of 10.2. Both appear on the settings
+page with the other keys.
+
+Registry: an idea entry gains `notifiedSeq` (integer, absent = 0).
+
+| Command | Steps | stdout JSON |
+|---|---|---|
+| `idea notify [--slug S] [--dry-run]` | For each idea with status `planning` (or the one named): read its state as `idea show` does. It **needs the operator** when the room is not working and one of: `waitingForOperator`; `pendingActions` > 0; `lastActivity` is `bounded`. When it does and `latestSeq` > `notifiedSeq`: post one Discord message to `ideas.notifyChannel` (`POST /channels/{id}/messages` through the existing Discord helper, `allowed_mentions` naming only `ideas.notifyUser`), then write `notifiedSeq = latestSeq` (registry lock). A room that cannot be read is skipped with its warning. `ideas.notifyChannel` `null`: exit 0, `{"notified": [], "checked": 0, "off": true}`, no gateway call. A Discord failure for one idea does not stop the others; it is listed in `failed` and the exit status is 1 at the end. `--dry-run` posts nothing and writes nothing. | `{"notified": [slugs], "checked": n, "skipped": [{"slug", "warning"}], "failed": [{"slug", "error"}]}` |
+| `idea context --slug S` | Compute purpose and notes as `idea add` does; when the room's context differs, set it (`groups.context`). For rooms made before a change of the notes template. | `{"slug", "changed": bool}` |
+
+Message text (at most 1900 characters; the excerpt is cut with `…` to fit):
+
+```
+<@USER> **<room name>**: <reason>
+> <the last member message after the last operator message, first 600 characters, each line quoted>
+Open Webapp > Bots > <room name>
+```
+
+`<@USER> ` is left out with no `ideas.notifyUser`. Reason: "the planning team is waiting
+for your answer", "a command is waiting for your approval", or "the discussion is paused at
+its limit: say Continue". With no member message the quote line is left out.
+
+Notes template (12.3) gains, after the "One writer" lines:
+
+```
+Planning only: this room writes the plan and never builds. No code, no working prototype,
+no scaffold, no repository, no install, no deploy. A mockup is static HTML and CSS with no
+script. A wish to build or to see something working is written into the plan as a
+requirement; building starts after the hand-off. A guard blocks everything else.
+```
+
+Tests (`tests/test_ideas.py`): notify for each of the three reasons and for a working, an
+idle and an unreadable room; one message for one waiting state however often it runs; a
+new message after the operator answered and the room waits again; channel `null`; no user;
+the excerpt limits and the 1900 limit; `allowed_mentions`; a Discord failure for one of two
+ideas; dry run; `idea context` changed and unchanged; the new notes text and its size.
+The settings page case in `tests/test_projects_plugin.py`.
+
+Scheduling is not part of `install.sh`: the host runs `idea notify` every two minutes (a
+Hermes cron job with `--no-agent`, or any scheduler). One run costs two gateway
+connections for each planning idea (about 9 seconds of CPU each on the build machine).
