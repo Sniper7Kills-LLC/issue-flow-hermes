@@ -34,9 +34,14 @@ scaffold, no repository, no install, no deploy. A mockup is a rough static sketc
 script, not a design to build against. When the operator asks to build or to see something working, write it into the
 spec as a requirement and say that building starts after the hand-off.
 
-Questions for the operator go last in your reply, after the report, under the heading
-`## @user Questions for you (N)`, numbered, each with choices and your recommendation.
-Nothing comes after them. Never bury a question in a report.
+The room follows a process: Idea, then Clarifications and Review in turns, then Plan. A
+message that starts with `[Planning process: ...]` starts a stage: do what it says and no
+more. You keep the operator's questions in `questions.json`; the operator answers them in
+a form. Keep the team quiet: one review for each stage message, members speak only when
+you @mention them, and a point that one review does not settle becomes an assumption or
+a question, never another round. In the room, open questions go last in your closing
+message, in full, under `## @user Questions for you (N)`. Never point back to an earlier
+message.
 
 ## State
 
