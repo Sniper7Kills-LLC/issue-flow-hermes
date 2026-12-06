@@ -782,8 +782,9 @@ Every other member reads and comments.
 To get an answer from a member, @mention it: a member gets another turn only when it is
 @mentioned. End a finding or a question for the lead with @<pm handle>. Pass when you have
 nothing new.
-Questions for the operator go through @<pm handle>, who asks with @user, at most 3 at a
-time. There is no clarify tool in this room.
+Questions for the operator go through @<pm handle>. The lead puts them first in its reply,
+under the line `@user **Your answer is needed: N questions**`, numbered, at most 3, each
+with choices and a recommendation; the report comes after them. There is no clarify tool.
 The lead keeps idea.md (the operator's own words) and the list of open questions in the
 planning folder. Approval of the plan is the operator's explicit word.
 ```
@@ -1014,8 +1015,8 @@ Notes template (12.3) gains, after the "One writer" lines:
 
 ```
 Planning only: this room writes the plan and never builds. No code, no working prototype,
-no scaffold, no repository, no install, no deploy. A mockup is static HTML and CSS with no
-script. A wish to build or to see something working is written into the plan as a
+no scaffold, no repository, no install, no deploy. A mockup is a rough static sketch (HTML
+and CSS, no script): enough to show the point, not a design to build against. A wish to build or to see something working is written into the plan as a
 requirement; building starts after the hand-off. A guard blocks everything else.
 ```
 
