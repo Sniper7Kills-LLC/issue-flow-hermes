@@ -32,7 +32,9 @@ ROLE_SKILLS["if-pm"] = PM_SKILLS
 PLANNING = ("if-product", "if-architect", "if-ux", "if-qa")        # contract 12.4: SOUL.md, guard, no skill
 ALL_ROLES = tuple(ROLES) + PLANNING                                 # install.sh's ROLES, in its order
 GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING
-UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED)
+PM = "if-pm"                                                        # contract 12.6: the planning guard
+UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED and r != PM)
+PLANNING_MATCHER = "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
 CARD_ROLES = tuple(r for r in ALL_ROLES if r != "if-pm")           # get the default model on creation
 SKILL_CARD_ROLES = tuple(r for r in ROLES if r != "if-pm")         # card roles that carry one skill
 NEW_ROLES = ("if-auditor", "if-explorer", "if-scribe")
@@ -479,6 +481,9 @@ class FreshInstall(InstallBase):
             self.assertTrue(os.access(guard, os.X_OK), role)
         for role in UNGUARDED:
             self.assertFalse((self.profile(role) / "hooks").exists(), role)
+        # the PM: the planning guard and its engine (contract 12.6)
+        self.assertEqual(sorted(p.name for p in (self.profile(PM) / "hooks").iterdir()),
+                         ["planning-guard.py", "readonly-guard.py"])
         # the planning roles: SOUL.md and the guard, and no skill
         for role in PLANNING:
             self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
@@ -489,7 +494,7 @@ class FreshInstall(InstallBase):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
         sets = [c for c in self.calls() if " config set " in c]
-        self.assertEqual(len(sets), len(GUARDED), self.calls())
+        self.assertEqual(len(sets), len(GUARDED) + 1, self.calls())   # + the PM's planning guard
         for role in GUARDED:
             mine = [c for c in sets if c.startswith("HERMES_HOME=%s " % self.profile(role))]
             self.assertEqual(len(mine), 1, (role, sets))
@@ -509,7 +514,7 @@ class FreshInstall(InstallBase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(cfg.read_text(), "hooks:\n  pre_tool_call:\n    - command: other.sh\n")
         # the other guarded roles, which had no hooks of their own, are registered through the CLI
-        sets = [c for c in self.calls() if " config set " in c]
+        sets = [c for c in self.calls() if " config set " in c and not c.startswith("HERMES_HOME=%s " % self.profile(PM))]
         self.assertEqual(len(sets), len(GUARDED) - 1, sets)
         for role in GUARDED:
             self.assertEqual(any("HERMES_HOME=%s " % self.profile(role) in c for c in sets), role != "if-checker")
@@ -525,7 +530,7 @@ class FreshInstall(InstallBase):
         for role in ALL_ROLES:
             self.assertEqual(len([l for l in lines if l.startswith("SUMMARY %s:" % role)]), 1)
         self.assertIn("skill=installed", lines[0])
-        self.assertIn("guard=-", lines[0])
+        self.assertIn("guard=planning:installed,registered", lines[0])
         for role in GUARDED:
             self.assertIn("registered", [l for l in lines if role in l][0])
         for role in UNGUARDED:
@@ -769,7 +774,7 @@ class AllRoles(InstallBase):
                              (self.repo / "profiles" / role / "SOUL.md").read_bytes(), role)
             for ref in SHARED:
                 self.assertTrue((self.installed(role) / "references" / ref).is_file(), (role, ref))
-            self.assertEqual((self.profile(role) / "hooks" / "readonly-guard.py").exists(), role in GUARDED, role)
+            self.assertEqual((self.profile(role) / "hooks" / "readonly-guard.py").exists(), role in GUARDED or role == PM, role)
         self.assertEqual((self.profile("if-verifier") / "SOUL.md").read_text(), PLACEHOLDER_SOUL)
         self.assertEqual(sorted(p.name for p in (self.home / "profiles").iterdir()), sorted(ALL_ROLES))
         lines = {l.split(":")[0].split()[1]: l for l in r.stdout.splitlines() if l.startswith("SUMMARY ")}
@@ -1202,11 +1207,12 @@ class NewRoles(InstallBase):
         self.make_profiles()
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr)
-        have = sorted(role for role in ALL_ROLES if (self.profile(role) / "hooks" / "readonly-guard.py").exists())
+        have = sorted(role for role in ALL_ROLES if (self.profile(role) / "hooks" / "readonly-guard.py").exists()
+                      and role != PM)     # the PM has the file as the planning guard's engine
         self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer", *PLANNING]))
-        sets = [c for c in self.calls() if " config set " in c]
+        sets = [c for c in self.calls() if " config set " in c and "readonly-guard.py" in c]
         self.assertEqual(sorted(Path(c.split()[0].split("=", 1)[1]).name for c in sets), have)
-        for role in ("if-scribe", "if-worker", "if-pm"):
+        for role in ("if-scribe", "if-worker"):
             self.assertFalse((self.profile(role) / "config.yaml").exists(), role)
 
     def test_uninstall_removes_all_eight_guards_and_every_skill(self):
@@ -1557,6 +1563,203 @@ class RoomClientInstall(InstallBase):
         self.make_profiles()
         self.run_install()
         self.assertFalse(self.dst.exists())
+
+
+class PlanningGuardInstall(InstallBase):
+    """Contract 12.6: the planning guard and its engine on the PM profile, one merged hook entry."""
+
+    def hooks(self):
+        return self.profile(PM) / "hooks"
+
+    def entry(self):
+        return {"matcher": PLANNING_MATCHER, "command": "python3 %s" % (self.hooks() / "planning-guard.py"),
+                "timeout": 10, "fail_closed": True}
+
+    def pm_list(self):
+        """hooks.pre_tool_call of the PM as the fake CLI reads it back."""
+        r = subprocess.run([str(FAKE), "config", "get", "--json", "hooks.pre_tool_call"], capture_output=True,
+                           text=True, env=dict(self.env, HERMES_HOME=str(self.profile(PM))))
+        return json.loads(r.stdout) if r.returncode == 0 else None
+
+    def pm_calls(self):
+        return [c for c in self.calls() if c.startswith("HERMES_HOME=%s " % self.profile(PM)) and " config " in c]
+
+    def summary(self, r):
+        return [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % PM)][0]
+
+    def test_fresh_install_copies_both_files_755_and_registers_one_entry(self):
+        self.make_profiles()
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        for name in ("planning-guard.py", "readonly-guard.py"):
+            f = self.hooks() / name
+            self.assertEqual(f.read_bytes(), (self.repo / "hooks" / name).read_bytes(), name)
+            self.assertEqual(oct(f.stat().st_mode & 0o777), "0o755", name)
+        self.assertEqual(self.pm_list(), [self.entry()])
+        sets = [c for c in self.pm_calls() if " config set " in c]
+        self.assertEqual(len(sets), 1, self.pm_calls())
+        self.assertIn("hooks.pre_tool_call", sets[0])
+        self.assertIn("guard=planning:installed,registered", self.summary(r))
+        # no other profile gets the planning guard
+        for role in ALL_ROLES:
+            if role != PM:
+                self.assertFalse((self.profile(role) / "hooks" / "planning-guard.py").exists(), role)
+                cfg = self.profile(role) / "config.yaml"
+                self.assertNotIn("planning-guard", cfg.read_text() if cfg.exists() else "", role)
+
+    def test_other_entries_of_the_pm_are_kept(self):
+        self.make_profiles()
+        other = {"matcher": "terminal", "command": "/usr/local/bin/audit.sh", "timeout": 5}
+        (self.profile(PM) / "config.yaml").write_text("model: m\nhooks:\n  pre_tool_call: %s\n" % json.dumps([other]))
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.pm_list(), [other, self.entry()])
+        self.assertIn("model: m", (self.profile(PM) / "config.yaml").read_text())
+        self.assertIn("guard=planning:installed,registered", self.summary(r))
+
+    def test_second_run_changes_nothing_and_calls_nothing(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        before, calls = snapshot(self.home), self.all_calls()
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual([c for c in self.all_calls()[len(calls):] if " config " in c], [])
+        self.assertIn("guard=planning:unchanged,registered", self.summary(r))
+        self.assertEqual(self.pm_list(), [self.entry()])
+
+    def test_a_changed_file_or_mode_is_replaced_and_the_entry_is_not_written_again(self):
+        self.make_profiles()
+        self.run_install()
+        (self.hooks() / "planning-guard.py").write_text("tampered")
+        (self.hooks() / "readonly-guard.py").chmod(0o700)
+        n = len(self.pm_calls())
+        r = self.run_install()
+        self.assertIn("guard=planning:replaced,registered", self.summary(r))
+        for name in ("planning-guard.py", "readonly-guard.py"):
+            self.assertEqual((self.hooks() / name).read_bytes(), (self.repo / "hooks" / name).read_bytes())
+            self.assertEqual(oct((self.hooks() / name).stat().st_mode & 0o777), "0o755")
+        self.assertEqual(len(self.pm_calls()), n)
+
+    def test_dry_run_changes_nothing(self):
+        self.make_profiles()
+        before = snapshot(self.home)
+        r = self.run_install("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(self.all_calls(), [])
+        self.assertIn("guard=planning:installed,would-register", self.summary(r))
+        self.assertIn("[dry-run] if-pm: register planning guard", r.stdout)
+        self.run_install()
+        before = snapshot(self.home)
+        r = self.run_install("--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertIn("guard=planning:unchanged,registered", self.summary(r))
+
+    def test_a_failing_read_is_reported_and_the_run_goes_on(self):
+        self.make_profiles()
+        r = self.run_install(env={"FAKE_GET_FAIL": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("guard=planning:installed,NOT-registered", self.summary(r))
+        self.assertIn("if-pm: ACTION NEEDED: add the planning guard to hooks.pre_tool_call", r.stdout)
+        self.assertIn(PLANNING_MATCHER, r.stdout)
+        self.assertEqual([c for c in self.pm_calls() if " config set " in c], [])
+        self.assertTrue((self.hooks() / "planning-guard.py").is_file())
+        self.assertIn("tools=set", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY if-qa:")][0])
+
+    def test_a_write_that_does_not_read_back_is_not_registered(self):
+        self.make_profiles()
+        r = self.run_install(env={"FAKE_SET_DROPS": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("guard=planning:installed,NOT-registered", self.summary(r))
+        self.assertIn("did not read back", r.stdout)
+
+    def test_uninstall_removes_the_entry_and_both_files_and_keeps_other_entries(self):
+        self.make_profiles()
+        other = {"command": "/usr/local/bin/audit.sh"}
+        (self.profile(PM) / "config.yaml").write_text("hooks:\n  pre_tool_call: %s\n" % json.dumps([other]))
+        self.run_install()
+        self.assertEqual(self.pm_list(), [other, self.entry()])
+        r = self.run_install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.pm_list(), [other])
+        self.assertEqual(list(self.hooks().iterdir()), [])
+        self.assertIn("guard=planning:removed,unregistered", self.summary(r))
+        self.assertNotIn("planning-guard", (self.profile(PM) / "config.yaml").read_text())
+        before = snapshot(self.home)
+        r = self.run_install("--uninstall")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertIn("guard=planning:absent,not-registered", self.summary(r))
+
+    def test_uninstall_alone_leaves_an_empty_list(self):
+        self.make_profiles()
+        self.run_install()
+        self.run_install("--uninstall")
+        self.assertEqual(self.pm_list(), [])
+
+    def test_dry_run_uninstall_changes_nothing(self):
+        self.make_profiles()
+        self.run_install()
+        before, n = snapshot(self.home), len(self.all_calls())
+        r = self.run_install("--uninstall", "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(len(self.all_calls()), n)
+        self.assertIn("guard=planning:removed,would-unregister", self.summary(r))
+
+    def test_uninstall_keeps_the_files_while_the_entry_cannot_be_removed(self):
+        self.make_profiles()
+        self.run_install()
+        r = self.run_install("--uninstall", env={"FAKE_GET_FAIL": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("guard=planning:kept,config-entry-remains", self.summary(r))
+        self.assertIn("if-pm: ACTION NEEDED: remove the planning-guard entry", r.stdout)
+        self.assertTrue((self.hooks() / "planning-guard.py").is_file())
+        self.assertTrue((self.hooks() / "readonly-guard.py").is_file())
+        r = self.run_install("--uninstall")
+        self.assertIn("guard=planning:removed,unregistered", self.summary(r))
+
+    def test_closing_notes_ask_consent_for_the_pm(self):
+        self.make_profiles()
+        r = self.run_install()
+        for cmd in ("config set hooks_auto_accept true", "hooks doctor"):
+            self.assertIn("HERMES_HOME=%s %s %s" % (self.profile(PM), FAKE, cmd), r.stdout)
+        self.assertIn("planning guard needs the same consent as the read-only guard", r.stdout)
+
+    def test_a_missing_source_stops_the_run(self):
+        self.make_profiles()
+        (self.repo / "hooks" / "planning-guard.py").unlink()
+        before = snapshot(self.home)
+        r = self.run_install()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("missing %s" % (self.repo / "hooks" / "planning-guard.py"), r.stderr)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_the_installed_guard_runs_from_the_profile(self):
+        """Profile home and Hermes home come from where install.sh put the script."""
+        import sqlite3
+        self.make_profiles()
+        self.run_install()
+        folder = self.tmp / "plan"
+        (folder / "docs" / "specs").mkdir(parents=True)
+        (self.home / "issue-flow").mkdir()
+        (self.home / "issue-flow" / "projects.json").write_text(json.dumps({"ideas": [{"path": str(folder),
+                                                                                      "status": "planning"}]}))
+        con = sqlite3.connect(self.profile(PM) / "state.db")
+        con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT)")
+        con.execute("INSERT INTO sessions VALUES ('r', 'bot_room'), ('c', 'cli')")
+        con.commit()
+        con.close()
+
+        def run(session, path):
+            payload = {"tool_name": "write_file", "tool_input": {"path": path, "content": "x"},
+                       "session_id": session, "cwd": str(self.tmp)}
+            return subprocess.run(["python3", str(self.hooks() / "planning-guard.py")], input=json.dumps(payload),
+                                  capture_output=True, text=True).returncode
+        self.assertEqual(run("r", str(folder / "docs/specs/spec.md")), 0)
+        self.assertEqual(run("r", str(folder / "src/app.js")), 2)
+        self.assertEqual(run("c", str(folder / "src/app.js")), 0)
+        self.assertEqual(sorted(p.name for p in self.hooks().iterdir()), ["planning-guard.py", "readonly-guard.py"])
 
 
 if __name__ == "__main__":

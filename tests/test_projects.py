@@ -1064,6 +1064,9 @@ class FakeDiscord:
                             made = dict(body, id=str(fake.counter), position=len(chans))
                             chans.append(made)
                             return self.answer(201, made)
+                if method == "POST" and len(parts) == 3 and parts[0] == "channels" and parts[2] == "messages":
+                    fake.counter += 1
+                    return self.answer(200, dict(body or {}, id=str(fake.counter), channel_id=parts[1]))
                 self.answer(404, {"message": "Unknown route", "code": 0})
 
             def do_GET(self):
@@ -1405,7 +1408,8 @@ class DiscordWithAdd(DiscordBase):
 class SettingsCommands(Base):
     DEFAULTS = {"dataDir": "~/src", "pmProfile": "if-pm", "boardPrefix": "if-",
                 "github": {"owner": None, "visibility": "private"},
-                "discord": {"guildId": None, "freeResponse": True}}
+                "discord": {"guildId": None, "freeResponse": True},
+                "ideas": {"notifyChannel": None, "notifyUser": None}}
 
     def settings_file(self):
         return self.home / "issue-flow" / "settings.json"
@@ -1433,13 +1437,25 @@ class SettingsCommands(Base):
         self.assertEqual(out["file"], {})
         self.assertIsNone(out["settings"]["github"]["owner"])
 
+    def test_ideas_notify_settings_set_and_reset(self):
+        out = self.ok("settings", "set", "--key", "ideas.notifyChannel", "--value", CHANNEL,
+                      "--key", "ideas.notifyUser", "--value", CHANNEL2)
+        self.assertEqual(out["settings"]["ideas"], {"notifyChannel": CHANNEL, "notifyUser": CHANNEL2})
+        self.assertEqual(out["file"], {"ideas": {"notifyChannel": CHANNEL, "notifyUser": CHANNEL2}})
+        out = self.ok("settings", "set", "--key", "ideas.notifyChannel", "--value", "null")
+        self.assertEqual(out["file"], {"ideas": {"notifyUser": CHANNEL2}})
+        out = self.ok("settings", "set", "--key", "ideas.notifyUser", "--value", "null")
+        self.assertEqual(out["file"], {})
+        self.assertEqual(out["settings"]["ideas"], {"notifyChannel": None, "notifyUser": None})
+
     def test_a_tilde_is_stored_as_typed(self):
         self.ok("settings", "set", "--key", "dataDir", "--value", "~/x")
         self.assertEqual(json.loads(self.settings_file().read_text())["dataDir"], "~/x")
 
     def test_unknown_key_and_bad_values_are_errors_and_change_nothing(self):
         self.fails("settings", "set", "--key", "nope", "--value", "1", text="unknown setting")
-        for key, value in (("pmProfile", "Bad Name"), ("boardPrefix", "-x"), ("boardPrefix", "p" * 30),
+        for key, value in (("pmProfile", "Bad Name"), ("boardPrefix", "-x"), ("ideas.notifyChannel", "12"),
+                           ("ideas.notifyUser", "<@123456789012345678>"), ("boardPrefix", "p" * 30),
                            ("github.owner", "a b"), ("github.visibility", "secret"), ("discord.guildId", "12"),
                            ("discord.freeResponse", "maybe"), ("dataDir", "a\nb"), ("dataDir", "")):
             self.fails("settings", "set", "--key", key, f"--value={value}", text=key.split(".")[-1])

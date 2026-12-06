@@ -2,7 +2,8 @@
 # install.sh — install the issue-flow Hermes port into the eleven role profiles.
 #
 #   if-pm       seven skills: issue-flow-pm, spec-to-issues, spec-update, project-planner,
-#               project-inherit, project-review, repo-mirror  + SOUL.md
+#               project-inherit, project-review, repo-mirror  + SOUL.md + the planning guard
+#               (hooks/planning-guard.py and its engine hooks/readonly-guard.py, contract 12.6)
 #   if-worker   skill issue-flow-worker    + SOUL.md
 #   if-checker  skill issue-flow-checker   + SOUL.md + the read-only guard (hooks/readonly-guard.py)
 #   if-verifier skill issue-flow-verifier  + SOUL.md + the read-only guard
@@ -44,7 +45,7 @@
 #                      card-role profile, nothing changed. A profile that already exists is
 #                      never given a model.
 # Needs: bash, coreutils, python3; the hermes CLI only for --create-profiles, for registering
-# the guard and for the per-role toolsets (`hermes tools list|disable|enable`, platform cli).
+# the guards (`hermes config get|set`) and for the per-role toolsets (`hermes tools ...`, platform cli).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,6 +54,9 @@ HERMES_BIN="${ISSUE_FLOW_HERMES_BIN:-hermes}"
 SHARED_REFS=(forge.md ste.md external-apis.md finding-policy.md)
 GUARD_NAME=readonly-guard.py
 GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage'
+PM_ROLE=if-pm                     # the lead of a planning room: gets the planning guard
+PLANNING_GUARD_NAME=planning-guard.py
+PLANNING_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob'
 ROLES=(if-pm if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa)
 GUARDED_ROLES=(if-checker if-verifier if-auditor if-explorer if-product if-architect if-ux if-qa)   # read-only roles: they get the guard
 CARD_ROLES=(if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa)   # get the default model on creation
@@ -81,7 +85,7 @@ declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifie
 
 CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0 DASHBOARD=0
 
-usage() { sed -n '2,47p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,48p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
@@ -142,6 +146,7 @@ check_sources() {
   done
   [ -f "$REPO/skills/issue-flow-pm/scripts/gitea-ci-watch.sh" ] || die "missing gitea-ci-watch.sh"
   [ -f "$REPO/hooks/$GUARD_NAME" ] || die "missing $REPO/hooks/$GUARD_NAME"
+  [ -f "$REPO/hooks/$PLANNING_GUARD_NAME" ] || die "missing $REPO/hooks/$PLANNING_GUARD_NAME"
 }
 
 # Do two directory trees hold the same files, contents and exec bits? exit 0 when equal.
@@ -328,6 +333,160 @@ install_guard() { # profile (a guarded role)
   fi
 }
 
+# ---- the planning guard (contract 12.6): the PM profile only --------------------------------
+# Two files in <pm>/hooks/ (the guard and its engine), replaced whole, mode 755, unchanged when
+# identical; one hooks.pre_tool_call entry. The entry is merged into the profile's list read with
+# `hermes config get --json` (other entries are kept), written with `hermes config set` and read
+# back. A second run finds the entry in config.yaml and calls nothing.
+planning_json() { # command -> the entry as JSON
+  python3 -c '
+import json, sys
+print(json.dumps({"matcher": sys.argv[1], "command": sys.argv[2], "timeout": 10, "fail_closed": True}))
+' "$PLANNING_MATCHER" "$1"
+}
+
+# hooks.pre_tool_call of a profile as a JSON list on stdout ("[]" when not set); fails otherwise.
+read_pre_tool_call() { # profile-dir
+  local out rc=0
+  out="$(HERMES_HOME="$1" "$HERMES_BIN" config get --json hooks.pre_tool_call 2>&1)" || rc=$?
+  python3 - "$rc" "$out" <<'PY'
+import json, sys
+rc, out = int(sys.argv[1]), sys.argv[2]
+if rc != 0:
+    if "not set" in out:
+        print("[]")
+        sys.exit(0)
+    sys.exit(1)
+try:
+    value = json.loads(out)
+except ValueError:
+    sys.exit(1)
+if value is None:
+    value = []
+if not isinstance(value, list):
+    sys.exit(1)
+print(json.dumps(value))
+PY
+}
+
+# $1 current list, $2 entry JSON or "" -> the list without planning-guard entries, plus the entry.
+planning_merge() {
+  python3 - "$1" "$2" "$PLANNING_GUARD_NAME" <<'PY'
+import json, sys
+cur, entry, name = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+keep = [e for e in cur if not (isinstance(e, dict) and name in str(e.get("command", "")))]
+if entry:
+    keep.append(json.loads(entry))
+print(json.dumps(keep))
+PY
+}
+
+same_json() { python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]) == json.loads(sys.argv[2]) else 1)' "$1" "$2"; }
+
+print_planning_manual() { # profile command
+  cat <<EOF
+$1: ACTION NEEDED: add the planning guard to hooks.pre_tool_call in $(profile_dir "$1")/config.yaml, keeping the other entries:
+    hooks:
+      pre_tool_call:
+        - matcher: "$PLANNING_MATCHER"
+          command: "$2"
+          timeout: 10
+          fail_closed: true
+EOF
+}
+
+hook_file_state() { # src dst -> installed|replaced|unchanged
+  if [ -f "$2" ] && cmp -s "$1" "$2" && [ "$(stat -c %a "$2")" = 755 ]; then echo unchanged
+  elif [ -e "$2" ] || [ -L "$2" ]; then echo replaced
+  else echo installed
+  fi
+}
+
+install_planning_guard() { # profile (the PM)
+  local p="$1" pd f src dst st state="" words=() cmd cfg cur merged back
+  pd="$(profile_dir "$p")"
+  for f in "$PLANNING_GUARD_NAME" "$GUARD_NAME"; do
+    src="$REPO/hooks/$f"; dst="$pd/hooks/$f"
+    st="$(hook_file_state "$src" "$dst")"
+    words+=("$st")
+    if [ "$st" = unchanged ]; then
+      say "$p: planning guard file $f unchanged"
+    else
+      say "$p: $st planning guard file -> $dst"
+      if [ "$DRY" = 0 ]; then
+        mkdir -p "$pd/hooks"
+        cp "$src" "$dst.new.$$"
+        chmod 755 "$dst.new.$$"
+        mv -f "$dst.new.$$" "$dst"
+      fi
+    fi
+  done
+  if [ "${words[0]}" = unchanged ] && [ "${words[1]}" = unchanged ]; then state=unchanged
+  elif [ "${words[0]}" = installed ] && [ "${words[1]}" = installed ]; then state=installed
+  else state=replaced
+  fi
+  cmd="$(guard_command "$pd/hooks/$PLANNING_GUARD_NAME")"
+  cfg="$pd/config.yaml"
+  if [ -f "$cfg" ] && grep -qF "$PLANNING_GUARD_NAME" "$cfg"; then
+    say "$p: planning guard already registered in config.yaml"
+    S_GUARD[$p]="planning:$state,registered"
+    return
+  fi
+  if [ "$DRY" = 1 ]; then
+    say "$p: register planning guard: read hooks.pre_tool_call, add {matcher: $PLANNING_MATCHER, command: $cmd, timeout: 10, fail_closed: true}, keep the other entries, HERMES_HOME=$pd $HERMES_BIN config set hooks.pre_tool_call <list>"
+    S_GUARD[$p]="planning:$state,would-register"
+    return
+  fi
+  if cur="$(read_pre_tool_call "$pd")" \
+     && merged="$(planning_merge "$cur" "$(planning_json "$cmd")")" \
+     && HERMES_HOME="$pd" "$HERMES_BIN" config set hooks.pre_tool_call "$merged" >/dev/null \
+     && back="$(read_pre_tool_call "$pd")" && same_json "$merged" "$back"; then
+    say "$p: planning guard registered (hooks.pre_tool_call has $(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$merged") entries)"
+    S_GUARD[$p]="planning:$state,registered"
+  else
+    echo "$p: registering the planning guard through 'hermes config get/set' failed or did not read back."
+    print_planning_manual "$p" "$cmd"
+    S_GUARD[$p]="planning:$state,NOT-registered"
+  fi
+}
+
+uninstall_planning_guard() { # profile (the PM); sets PLAN_GD for the summary
+  # The entry goes first: when it cannot be removed, the files stay, because an entry with
+  # fail_closed: true whose script is gone blocks every matched tool call of the PM.
+  local p="$1" pd f files=absent entry="" cur merged back
+  pd="$(profile_dir "$p")"
+  if [ -f "$pd/config.yaml" ] && grep -qF "$PLANNING_GUARD_NAME" "$pd/config.yaml"; then
+    if [ "$DRY" = 1 ]; then
+      say "$p: remove the planning guard entry from hooks.pre_tool_call (the other entries stay)"
+      entry=would-unregister
+    elif cur="$(read_pre_tool_call "$pd")" && merged="$(planning_merge "$cur" "")" \
+         && HERMES_HOME="$pd" "$HERMES_BIN" config set hooks.pre_tool_call "$merged" >/dev/null \
+         && back="$(read_pre_tool_call "$pd")" && same_json "$merged" "$back"; then
+      say "$p: planning guard entry removed from hooks.pre_tool_call"
+      entry=unregistered
+    else
+      echo "$p: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call in $pd/config.yaml," \
+           "then run --uninstall again. The guard files are kept until then: with fail_closed: true an" \
+           "entry whose script is gone blocks every matched tool call of this profile."
+      entry=config-entry-remains
+    fi
+  else
+    entry=not-registered
+  fi
+  for f in "$PLANNING_GUARD_NAME" "$GUARD_NAME"; do
+    if [ -e "$pd/hooks/$f" ] || [ -L "$pd/hooks/$f" ]; then
+      if [ "$entry" = config-entry-remains ]; then
+        files=kept
+        continue
+      fi
+      say "$p: remove planning guard file $pd/hooks/$f"
+      [ "$DRY" = 1 ] || rm -f "$pd/hooks/$f"
+      files=removed
+    fi
+  done
+  PLAN_GD="planning:$files,$entry"
+}
+
 # Print "enabled NAME" / "disabled NAME" lines from `hermes tools list` of a profile; fail if the
 # command fails.
 tools_state() { # profile
@@ -440,6 +599,10 @@ uninstall_profile() { # profile
   [ "$removed" -gt 0 ] && sk=removed
   skl="$(IFS=,; echo "${names[*]:-}")"
   if [ "${#names[@]}" = 0 ]; then sk=-; skl=-; fi
+  if [ "$p" = "$PM_ROLE" ]; then
+    uninstall_planning_guard "$p"
+    gd="$PLAN_GD"
+  fi
   if guarded "$p"; then
     gd=absent
     if [ -e "$pd/hooks/$GUARD_NAME" ]; then
@@ -614,6 +777,7 @@ for p in "${ROLES[@]}"; do
   install_skill "$p"
   install_soul "$p" "${CREATED_NOW[$p]}"
   if guarded "$p"; then install_guard "$p"; fi
+  if [ "$p" = "$PM_ROLE" ]; then install_planning_guard "$p"; fi
   install_tools "$p"
   if [ "${CREATED_NOW[$p]}" = 1 ]; then install_model "$p"; fi
 done
@@ -626,11 +790,13 @@ cat <<EOF
 
 After install, by hand:
   1. A shell hook runs only after consent. Approve it once for each guarded profile
-     (if-checker, if-verifier, if-auditor, if-explorer, if-product, if-architect, if-ux, if-qa), or the guard is silently skipped:
-     set auto-accept for each profile
-$(for r in "${GUARDED_ROLES[@]}"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN config set hooks_auto_accept true"; done)
+     (if-checker, if-verifier, if-auditor, if-explorer, if-product, if-architect, if-ux, if-qa), and
+     for if-pm, whose planning guard needs the same consent as the read-only guard, or the guard is
+     silently skipped: set auto-accept for each profile
+$(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN config set hooks_auto_accept true"; done)
      then verify with
-$(for r in "${GUARDED_ROLES[@]}"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN hooks doctor"; done)
+$(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN hooks doctor"; done)
+     The planning guard checks only the PM's planning-room turns; outside a room it lets everything pass.
   2. Set each profile's model and credentials (blank profiles copy the active profile's keys; a
      profile created by this run got ISSUE_FLOW_MODEL_STANDARD, or an ACTION line above).
   3. Load the skills in running sessions with /reload-skills, or start new sessions.

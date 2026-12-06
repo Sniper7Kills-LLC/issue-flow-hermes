@@ -4,7 +4,14 @@
 # Supports only what install.sh calls:
 #   profile create NAME [options]   makes $HERMES_HOME/profiles/NAME (fails when FAKE_CREATE_FAIL is set)
 #   config set KEY VALUE            appends "KEY: VALUE" to $HERMES_HOME/config.yaml (for KEY
-#                                   hooks.pre_tool_call, a hooks: block; FAKE_CONFIG_FAIL set: exit 1)
+#                                   hooks.pre_tool_call, a hooks: block that replaces the file's
+#                                   top-level hooks: block, as the real CLI replaces the whole list;
+#                                   FAKE_CONFIG_FAIL set: exit 1)
+#   config get --json KEY           the last value written for KEY (hooks.pre_tool_call: the JSON on
+#                                   the "  pre_tool_call: " line of the hooks: block) as JSON;
+#                                   "KEY: not set" and exit 1 when absent. FAKE_GET_FAIL set: exit 1.
+#                                   FAKE_SET_DROPS set: `config set hooks.pre_tool_call` writes
+#                                   nothing and exits 0 (a write that does not read back).
 #   tools list [--platform P]       prints the toolset state in the real `hermes tools list` format,
 #                                   read from $HERMES_HOME/fake-tools (lines "name enabled|disabled");
 #                                   a fresh profile has the defaults below (not written by `list`)
@@ -21,10 +28,57 @@ case "${1:-} ${2:-}" in
   "config set")
     [ -z "${FAKE_CONFIG_FAIL:-}" ] || { echo "fake hermes: config set failed" >&2; exit 1; }
     if [ "$3" = hooks.pre_tool_call ]; then
-      printf 'hooks:\n  pre_tool_call: %s\n' "$4" >> "${HERMES_HOME:?}/config.yaml"
+      [ -z "${FAKE_SET_DROPS:-}" ] || exit 0
+      python3 - "${HERMES_HOME:?}/config.yaml" "$4" <<'PY'
+import os, sys
+path, value = sys.argv[1:3]
+lines = open(path).read().splitlines() if os.path.exists(path) else []
+out, skip = [], False
+for line in lines:
+    if line == "hooks:":
+        skip = True
+        continue
+    if skip and (line.startswith(" ") or not line):
+        continue
+    skip = False
+    out.append(line)
+out += ["hooks:", "  pre_tool_call: " + value]
+with open(path, "w") as fh:
+    fh.write("\n".join(out) + "\n")
+PY
     else
       printf '%s: %s\n' "$3" "$4" >> "${HERMES_HOME:?}/config.yaml"
     fi
+    ;;
+  "config get")
+    [ -z "${FAKE_GET_FAIL:-}" ] || { echo "fake hermes: config get failed" >&2; exit 1; }
+    key="${@: -1}"
+    python3 - "${HERMES_HOME:?}/config.yaml" "$key" <<'PY'
+import json, os, sys
+path, key = sys.argv[1:3]
+lines = open(path).read().splitlines() if os.path.exists(path) else []
+found = None
+if key == "hooks.pre_tool_call":
+    in_hooks = False
+    for line in lines:
+        if line == "hooks:":
+            in_hooks = True
+        elif in_hooks and line.startswith("  pre_tool_call: "):
+            found = line[len("  pre_tool_call: "):]
+        elif not line.startswith(" "):
+            in_hooks = False
+else:
+    for line in lines:
+        if line.startswith(key + ": "):
+            found = line[len(key) + 2:]
+if found is None:
+    print("%s: not set" % key, file=sys.stderr)
+    sys.exit(1)
+try:
+    print(json.dumps(json.loads(found)))
+except ValueError:
+    print(json.dumps(found))
+PY
     ;;
   "tools list"|"tools disable"|"tools enable")
     [ "$2" = list ] || [ -z "${FAKE_TOOLS_FAIL:-}" ] || { echo "fake hermes: tools failed" >&2; exit 1; }
