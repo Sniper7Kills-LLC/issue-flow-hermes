@@ -1098,7 +1098,7 @@ disk (the working file); an invalid file is reported, never repaired.
 - Stored stage `approved`: `action` `hand-off`, `waitingOn` `you`.
 - The room cannot be read: `process` still gives the stored `stage` and `round`, with
   `action` `none` and the warning of 12.3.
-A discussion that ended at the room's limit (`bounded`) is a normal end of a review.
+A discussion that ended at the room's limit (`bounded`) does not change the derived stage or action; it adds `paused` (below).
 
 **Commands** (each refuses while the room is working: exit 1, "the team is still working").
 
@@ -1121,7 +1121,7 @@ The operator's idea, in their own words:
 
 <kickoff text>
 
-@<pm>: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask each member once, by @mention, for the questions that must be answered before a plan can be written: questions only, at most 5 each, one reply each. 4. Write the question queue to questions.json: blocking questions first, at most 12 open. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
+@<pm>: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the members, by @mention, for the questions that must be answered before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions and facts only, no design. 4. Write the question queue to questions.json: blocking questions first, at most 12 open. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
 ```
 
 REVIEW:
@@ -1133,7 +1133,7 @@ The operator answered <m> questions. The answers are in questions.json (commit <
 ...
 Note from the operator: <note>
 
-@<pm>: 1. Record the decisions in the plan files. 2. Open one review: @mention only the members whose area an answer touches, and name the answers. Each member replies once; members may answer each other once. 3. Close the review: update the plan files; add a question to questions.json only when a plan cannot be written without its answer (blocking), at most 8 new; every other open point becomes an assumption with your choice, in open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what changed, then every open question in full under the questions heading. Do not start another review.
+@<pm>: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members whose area an answer touches, and name the answers. The team may take several rounds while a round gathers facts or produces questions for the operator: say what each further round is for, and stop when a round brings nothing new. 3. Close the review: update the plan files; add a question to questions.json only when a plan cannot be written without its answer (blocking), at most 8 new; every other open point becomes an assumption with your choice, in open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what changed, then every open question in full under the questions heading.
 ```
 (The note line is left out with no note. An answer with no option shows only the text.)
 
@@ -1160,14 +1160,28 @@ QUEUE:
 **A quiet team** (carried by the notes, each `SOUL.md` and the skill; the room's own limit
 of 3 rounds and 10 replies for each operator message bounds a review):
 
-- A member speaks only when the lead @mentions it in a review, or another member
-  @mentions it. One reply for each review, at most 200 words.
-- A member's reply holds only: a conflict with an operator answer; a risk that changes the
-  plan; a question for the operator, proposed to the lead with options. No agreement, no
-  restating, no detail below the level of a plan.
-- The lead never presses for more rounds. A point that is not settled in one review goes
-  to `open-questions.md` as an assumption with the lead's choice, or to the queue when
-  blocking.
+- A member speaks only when the lead @mentions it, or another member @mentions it. Each
+  reply is at most 200 words.
+- A member's reply holds only: a fact it found (with its source); a conflict with an
+  operator answer; a risk that changes the plan; a question for the operator, proposed to
+  the lead with options. No agreement, no restating, no detail below the level of a plan.
+- A stage may take several rounds while a round gathers facts or produces questions. The
+  lead says what each further round is for and ends the stage when a round brings nothing
+  new. What is still open then goes to `open-questions.md` as an assumption with the
+  lead's choice, or to the queue when blocking.
+- The operator sees one closing message for each stage, however many rounds it took.
+
+The room stops a discussion at its limit (`hosted_rooms.discussion` of the gateway's
+config: `max_rounds` and `max_messages`, 3 and 10 by default, host-wide). For planning rooms
+the host should set 9 and 30. A discussion that stops at the limit can get one more budget
+(`groups.continue {room_id, discussion_event_id}`, read in source; the gateway allows 5).
+
+`idea continue --slug S`: allowed when the last `room.activity` after the last operator
+message is `bounded` and the room is not working; calls `groups.continue` with that event's
+`discussion_event_id`; stdout `{"slug", "continued": true}`. Route `POST
+/ideas/{slug}/continue`. `process` gains `"paused": true` in that state (other fields as
+derived above). The page then adds to its sentence "The team stopped at its discussion
+limit." and shows a control "Let the team continue" beside the stage's own controls.
 
 Notes template (12.3): the three "Questions for the operator ..." lines are replaced by:
 
@@ -1177,8 +1191,9 @@ with "[Planning process: ...]" starts a stage and says what to do; do that and n
 The lead keeps the operator's question queue in questions.json; the operator answers on
 the Projects page. In the room the lead ends a closing message with every open question in
 full under the heading `## @user Questions for you (N)`. There is no clarify tool.
-Members: speak only when @mentioned, once for each review, at most 200 words: a conflict
-with an answer, a risk that changes the plan, or a question for the operator. Nothing else.
+Members: speak only when @mentioned, at most 200 words each time: a fact with its source,
+a conflict with an answer, a risk that changes the plan, or a question for the operator.
+Several rounds are fine while they bring new facts or questions; then the lead closes.
 ```
 
 **Routes** (12.5 rules): `GET /ideas/{slug}/questions` → `idea questions`;
