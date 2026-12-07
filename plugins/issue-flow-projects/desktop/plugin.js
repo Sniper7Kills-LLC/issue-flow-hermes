@@ -71,6 +71,9 @@ const S = {
   chip: { display: 'inline-block', marginRight: '4px', padding: '0 6px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '999px', fontSize: '0.75rem' }
 }
 
+// Text for a screen reader only.
+const HIDDEN = { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
+
 // Plain elements: h(type, props, ...children). `key` goes to jsx's third argument.
 function h(type, props, ...kids) {
   const { key, ...rest } = props || {}
@@ -270,9 +273,11 @@ function Stepper({ process }) {
         {
           key: name,
           'aria-current': i === now ? 'step' : undefined,
-          style: { padding: '2px 8px', border: '1px solid ' + (i === now ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'), borderRadius: '999px', fontWeight: i === now ? 600 : 400, color: i === now ? 'inherit' : 'var(--ui-text-tertiary)' }
+          style: { padding: '2px 8px', border: '1px solid ' + (i === now ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'), borderRadius: '999px', fontWeight: i === now ? 600 : 400, color: i > now ? 'var(--ui-text-tertiary)' : 'inherit' }
         },
         span(null, name),
+        i < now ? h('span', { 'aria-hidden': 'true' }, ' \u2713') : null,
+        i < now ? h('span', { style: HIDDEN }, ' (done)') : null,
         round > 0 && (i === 1 || i === 2) ? span(S.quiet, ' round ' + round) : null
       )
     )
@@ -375,13 +380,13 @@ function QuestionsForm({ idea, api, locked, onSent }) {
       h(
         'fieldset',
         { style: { border: 0, margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '2px' }, disabled },
-        h('legend', { style: S.quiet }, 'Options for ' + q.id),
+        h('legend', { style: HIDDEN }, 'Options for ' + q.id),
         ...(q.options || []).map(o =>
-          h('label', { key: o.key, htmlFor: base + '-' + o.key, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '6px' } },
+          h('label', { key: o.key, htmlFor: base + '-' + o.key, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 6px', padding: '2px 0', cursor: 'pointer' } },
             h('input', { id: base + '-' + o.key, type: 'radio', name: base, value: o.key, checked: a.option === o.key, disabled, onChange: () => setAnswer(q.id, { option: o.key }) }),
             span(null, o.key + ') ' + o.text),
             o.recommended ? span(S.chip, 'Recommended') : null,
-            o.recommended && o.because ? span(S.quiet, o.because) : null
+            o.recommended && o.because ? span({ ...S.quiet, flexBasis: '100%', paddingLeft: '22px' }, o.because) : null
           )
         )
       ),
@@ -398,13 +403,13 @@ function QuestionsForm({ idea, api, locked, onSent }) {
     load.state === 'failed' ? h(ErrorBox, { text: load.error }) : null,
     load.problem ? h(ErrorBox, { text: load.problem }) : null,
     load.state === 'done' && !questions.length && !load.problem ? span(S.quiet, 'No open question.') : null,
-    ...groups.map(g => div(S.group, span(S.title, g.subject), ...g.items.map(q => field(q, answerOf(q.id))))),
+    questions.length ? div(S.row, sbtn('Choose all recommended', chooseRecommended, disabled || !fillable.length), span(S.quiet, 'You can change any of them before you send.')) : null,
+    ...groups.map(g => div({ ...S.group, alignItems: 'stretch' }, span(S.title, g.subject), ...g.items.map(q => field(q, answerOf(q.id))))),
     questions.length
       ? div(
           { display: 'flex', flexDirection: 'column', gap: '8px' },
-          div(S.row, sbtn('Choose all recommended', chooseRecommended, disabled || !fillable.length)),
           div(
-            S.field,
+            { ...S.field, flex: '0 0 auto', alignItems: 'stretch' },
             h('label', { htmlFor: 'ifp-q-' + slug + '-note' }, 'Note to the team'),
             h('textarea', { id: 'ifp-q-' + slug + '-note', style: { ...S.input, width: '100%', minHeight: '40px' }, value: note, disabled, onChange: e => setNote(e.target.value) }),
             noteTooLong ? span(S.problem, 'At most ' + NOTE_MAX + ' characters.') : null
@@ -467,7 +472,7 @@ function ProcessPanel({ idea, process, room, api, locked, onDone }) {
   const errorFor = where => (err.where === where ? h(ErrorBox, { text: err.text }) : null)
   const specPath = String(idea.path || '').replace(/\/+$/, '') + SPEC_HTML
   return div(
-    { display: 'flex', flexDirection: 'column', gap: '8px' },
+    { display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '860px' },
     h(Stepper, { process }),
     span(null, processSentence(process, room) + (process.paused ? ' The team stopped at its discussion limit.' : '')),
     process.paused
@@ -1025,7 +1030,7 @@ function IdeaRow({ idea, clients, api, onChanged }) {
     done && info.warning ? div(S.quiet, info.warning) : null
   )
   return div(
-    S.line,
+    { display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 0', borderBottom: '1px solid var(--ui-stroke-secondary)' },
     div(S.row, span(S.title, idea.name || idea.slug), span(S.quiet, 'client ' + idea.client), span(S.quiet, 'status ' + show(idea.status))),
     div(null, span(S.quiet, 'Room in Bots: '), roomNameOf(idea, clients)),
     div(null, span(S.quiet, 'Members: '), (idea.members || []).map(m => '@' + handleOf(m)).join(' ') || '-'),

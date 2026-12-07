@@ -1626,7 +1626,7 @@ class DesktopHalf(unittest.TestCase):
             self.assertEqual(row["steps"], stages, case)
             self.assertEqual(row["current"], [current[case]], f"{case}: exactly one stage is marked (aria-current)")
             self.assertIn(sentences[case], row["sentence"], case)
-        self.assertEqual(t["rows"]["wait"]["flat"][1:3], ["Clarifications round 2", "Review round 2"], "the round is beside both stages")
+        self.assertEqual(t["rows"]["wait"]["flat"][1:3], ["Clarifications \u2713 (done) round 2", "Review round 2"], "the round is beside both stages; a stage before the current one is marked done")
         self.assertEqual(t["rows"]["publish"]["flat"][1:3], ["Clarifications", "Review"], "round 0: no number")
         self.assertEqual(t["noControlWhenWorking"], ["Refresh", "Copy the path", "Remove idea"], "no stage control while the team works")
         self.assertEqual(t["questionCalls"], ["/ideas/sanswer/questions", "/ideas/sanswernoblock/questions"], "only an `answer` row loads the questions")
