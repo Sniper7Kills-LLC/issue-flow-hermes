@@ -1244,7 +1244,7 @@ projects and clients in one long scroll; the queue limits (12 open, 8 new) made 
 questions back. The stage message texts of 12.8 are changed in place for the last point (IDEA
 step 4, REVIEW step 3): the constants in `projects.py` follow them character for character.
 
-**The interview.** One agent, the PM profile (`pmProfile`), talks with the operator alone in
+**The interview.** One agent, the profile `if-interviewer` (12.10), talks with the operator alone in
 an ordinary conversation, where the `clarify` tool exists. It asks, the operator elaborates,
 it follows up, and it writes the result to `idea.md`. The team starts afterwards and reads it.
 The interview is part of stage Idea on the stepper.
@@ -1269,7 +1269,7 @@ Registry: `stage` gains the value `interview`.
 `idea show` (and `idea add --interview`) gain, in stage `interview` only:
 
 ```json
-"interview": {"profile": "if-pm", "prompt": "<the INTERVIEW prompt>", "ideaFile": true, "brief": false}
+"interview": {"profile": "if-interviewer", "prompt": "<the INTERVIEW prompt>", "ideaFile": true, "brief": false}
 ```
 
 `ideaFile`: `idea.md` exists and is not only white space. `brief`: it has a line that is
@@ -1284,7 +1284,6 @@ INTERVIEW prompt (the text the page puts into a new conversation; the operator s
 
 ```
 [Planning interview: <idea name>]
-Load the skill project-planner and follow its section "Interview: before the team".
 Planning folder: <path>
 Interview me about this idea. Write what I say and the brief to idea.md in that folder. Do not plan, do not write a spec, do not build.
 ```
@@ -1346,3 +1345,50 @@ failed post; each refused command in stage `interview`; the changed IDEA and REV
 `/start`); the page tests (tabs: which parts show on each, the kept view; the list row for
 each `action`; the idea view; the interview controls with their two questions; the form's
 two modes and request bodies).
+
+### 12.10 Two more roles: the interviewer and a second architect
+
+Why (operator, 2026-12-06): the interview must not run on the PM's model, and the room gets
+a second architect on another model family for an independent view.
+
+| Profile | Handle, display name | Model on creation | Tools | Guard |
+|---|---|---|---|---|
+| `if-interviewer` | (not a room member) | `ISSUE_FLOW_MODEL_STANDARD`, as the card roles | The row of `if-product`, except that `clarify` stays on | The planning guard in interview mode (below) |
+| `if-architect-2` | `architect-2`, "Architect 2" | provider `ISSUE_FLOW_ARCHITECT_2_PROVIDER` (default `openai-codex`), model `ISSUE_FLOW_ARCHITECT_2_MODEL` (default `gpt-6.2-sol`) | The row of `if-architect` | The read-only guard, as `if-architect` |
+
+Both: `SOUL.md` from `profiles/<name>/`, no skill, a description line in `install.sh`, and
+every list of roles in `install.sh` and its help text. A model is set only on a profile that
+this run creates (the present rule). For `if-architect-2` the installer runs, with the
+profile's home: `hermes config set model.default <model>` and `hermes config set
+model.provider <provider>` (run live: `config set model <provider>/<model>` leaves the
+provider unchanged, so it is not used). The SUMMARY line shows `model=<provider>/<model>`.
+
+`projects.py`: `IDEA_HANDLES` gains `"if-architect-2": ("architect-2", "Architect 2")`;
+`IDEA_OPTIONAL` becomes `("if-product", "if-architect", "if-architect-2")`; the constant
+`INTERVIEW_PROFILE = "if-interviewer"` gives `interview.profile`. `idea add --interview` is
+refused when `<home>/profiles/if-interviewer` is not a directory, with the "no profile
+directory under ..." error of 12.3. The interviewer is never a member of the room.
+
+The page: `ROLES` gains, after Architect, `{ key: 'architect2', label: 'Architect 2',
+profile: 'if-architect-2', on: true, concern: 'A second view of the architecture, from
+another model: where it differs from the architect, and what both missed.' }`.
+
+**The planning guard in interview mode.** `hooks/planning-guard.py --interview` (the flag
+is part of the registered hook command of `if-interviewer`): the rules of a room turn apply
+to every session of the profile, whatever its `source` (no `state.db` read), with one
+difference: the only writable plan file is `idea.md` at the root of a planning folder
+(`docs/specs/**`, `questions.json` and `open-questions.md` are refused), and `git add` /
+`git commit` there are allowed as in a room turn. The block message names the interview:
+"issue-flow planning guard: %s. An interview writes idea.md only. It never plans and never
+builds." Without the flag the guard behaves as before, byte for byte in its messages.
+The installer registers it for `if-interviewer` in the way it registers the planning guard
+for the PM (file copy of the guard and its engine, the `hooks.pre_tool_call` entry, the
+ACTION lines, uninstall); SUMMARY shows `guard=interview:<state>,registered`.
+
+Tests: `tests/test_install.py` (both profiles: creation, SOUL, tools with `clarify` on for
+the interviewer, the two `config set` calls and their values from the environment, the
+guard entry with the flag, an idempotent second run, uninstall, dry run);
+`tests/test_planning_guard.py` (interview mode: `idea.md` writable in a planning folder; each
+other plan file refused; a build command refused; active for a session of any source and
+with no `state.db`; the message; the mode without the flag unchanged); `tests/test_ideas.py`
+(the handle, the default members, `interview.profile`, the refusal without the profile).

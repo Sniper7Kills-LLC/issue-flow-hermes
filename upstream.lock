@@ -802,3 +802,15 @@ path = "tests/test_idea_routes.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-architect-2/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-interviewer/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
