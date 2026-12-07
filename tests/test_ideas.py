@@ -48,8 +48,9 @@ def idea_message(kickoff, pm="pm"):
             + "1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the members, by "
             "@mention, for the questions that must be answered before a plan can be written. They may gather "
             "facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions "
-            "and facts only, no design. 4. Write the question queue to questions.json: blocking questions first, "
-            "at most 12 open. 5. Close with one short message: the restated idea, then every open question in "
+            "and facts only, no design. 4. Write the question queue to questions.json: every question the operator "
+            "must decide, grouped by subject, blocking questions first. There is no limit on the count: the operator "
+            "answers them in a form. 5. Close with one short message: the restated idea, then every open question in "
             "full under the questions heading. Do not write a spec yet.")
 
 
@@ -63,7 +64,7 @@ class RoomTable:
     fail[method] = n: the next n calls answer an error and do nothing. lost[method] = n: the next n calls do
     their work and then answer an error (a reply that never arrived). after[method]: called after the work."""
 
-    def __init__(self, gateway, seatable=("if-pm", "if-product", "if-architect", "if-ux", "if-qa", "if-custom", "plain")):
+    def __init__(self, gateway, seatable=("if-pm", "if-product", "if-architect", "if-architect-2", "if-ux", "if-qa", "if-custom", "plain")):
         self.rooms = {}
         self.seatable = list(seatable)
         self.page = 100
@@ -190,7 +191,8 @@ class Base(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="ideas-test-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.home = self.tmp / "hermes-home"
-        for profile in ("if-pm", "if-product", "if-architect", "if-ux", "if-qa", "if-custom", "plain"):
+        for profile in ("if-pm", "if-product", "if-architect", "if-architect-2", "if-interviewer", "if-ux", "if-qa", "if-custom",
+                        "plain"):
             (self.home / "profiles" / profile).mkdir(parents=True)
         self.data = self.tmp / "data"
         (self.home / "issue-flow").mkdir()
@@ -266,7 +268,7 @@ class AddTests(Base):
         self.assertEqual({k: v for k, v in entry.items() if k != "createdAt"},
                          {"slug": "inventory", "client": "acme", "name": "Inventory system", "path": str(folder),
                           "room": "ifp-idea-acme-inventory", "roomName": "acme / Inventory system planning",
-                          "members": ["if-pm", "if-product", "if-architect"],
+                          "members": ["if-pm", "if-product", "if-architect", "if-architect-2"],
                           "status": "planning", "stage": "idea", "round": 0, "projects": []})
         self.assertRegex(entry["createdAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(self.read_registry()["ideas"], [entry])
@@ -287,7 +289,9 @@ class AddTests(Base):
             {"member_id": "if-pm", "profile": "if-pm", "handle": "pm", "display_name": "PM"},
             {"member_id": "if-product", "profile": "if-product", "handle": "product", "display_name": "Product"},
             {"member_id": "if-architect", "profile": "if-architect", "handle": "architect",
-             "display_name": "Architect"}])
+             "display_name": "Architect"},
+            {"member_id": "if-architect-2", "profile": "if-architect-2", "handle": "architect-2",
+             "display_name": "Architect 2"}])
         context = self.gateway.requests[3]["params"]
         self.assertEqual(context["routing"], "lead")
         self.assertEqual(context["lead_member_id"], "if-pm")
@@ -332,7 +336,7 @@ class AddTests(Base):
         self.rooms.seatable.append("if-lead")
         self.add("inventory", "acme")
         self.assertEqual([m["member_id"] for m in self.gateway.requests[1]["params"]["members"]],
-                         ["if-lead", "if-product", "if-architect"])
+                         ["if-lead", "if-product", "if-architect", "if-architect-2"])
         context = self.gateway.requests[3]["params"]
         self.assertEqual(context["lead_member_id"], "if-lead")
         self.assertIn("only @lead writes files", context["notes"])
@@ -436,11 +440,11 @@ class AddTests(Base):
     def test_refuses_profiles_the_gateway_does_not_serve(self):
         self.rooms.seatable = ["if-pm"]
         err = self.fails("idea", "add", "--client", "acme", "--slug", "inventory",
-                         text=["if-product", "if-architect", "does not serve", str(self.folder())])
+                         text=["if-product", "if-architect", "if-architect-2", "does not serve", str(self.folder())])
         self.assertNotIn("if-pm,", err)
         self.assertEqual(self.methods(), ["groups.capabilities"])
         self.assertFalse(self.registry.exists() and self.read_registry().get("ideas"))
-        self.rooms.seatable = ["if-pm", "if-product", "if-architect"]     # a rerun finishes the job
+        self.rooms.seatable = ["if-pm", "if-product", "if-architect", "if-architect-2"]     # a rerun finishes the job
         self.assertFalse(self.add()["created"]["folder"])
 
     def test_notes_over_4096_bytes_are_refused(self):
@@ -793,9 +797,10 @@ def answered(qid, option="a", text=None, **extra):
 REVIEW_TAIL = ("@pm: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members whose "
                "area an answer touches, and name the answers. The team may take several rounds while a round gathers "
                "facts or produces questions for the operator: say what each further round is for, and stop when a "
-               "round brings nothing new. 3. Close the review: update the plan files; add a question to "
-               "questions.json only when a plan cannot be written without its answer (blocking), at most 8 new; "
-               "every other open point becomes an assumption with your choice, in open-questions.md. 4. Post one "
+               "round brings nothing new. 3. Close the review: update the plan files; add to questions.json each new "
+               "question that the operator must decide, as many as the answers raise, and mark as blocking only those "
+               "without which a plan cannot be written; a point the team can decide itself becomes an assumption with "
+               "your choice, in open-questions.md. 4. Post one "
                "closing message of at most 200 words: what was decided, what changed, then every open question in "
                "full under the questions heading.")
 PLAN_TEXT = ("[Planning process: stage Plan]\nThe operator asked for the plan. {k} open questions were closed as "
@@ -1403,6 +1408,293 @@ class AddStageTests(Base):
         self.rooms.seatable.append("if-lead")
         self.add("inventory", "acme", "--kickoff", "Words.")
         self.assertEqual(self.gateway.requests[-1]["params"]["payload"]["text"], idea_message("Words.", "lead"))
+
+
+BRIEF_TEXT = (
+    "[Planning process: stage Idea]\nThe operator was interviewed about the idea. The operator's words and the brief "
+    "are in idea.md (commit {sha}).\n\n@pm: 1. Read idea.md. Do not rewrite it. 2. Restate the idea in three "
+    "sentences. 3. Ask the members, by @mention, to read idea.md and to give the questions that must be answered "
+    "before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings "
+    "new facts or questions: questions and facts only, no design. Do not ask again what idea.md answers. 4. Write the "
+    "question queue to questions.json: every question the operator must decide, grouped by subject, blocking "
+    "questions first. There is no limit on the count: the operator answers them in a form. 5. Close with one short "
+    "message: the restated idea, then every open question in full under the questions heading. Do not write a spec "
+    "yet.")
+INTERVIEW_TEXT = (
+    "[Planning interview: {name}]\nPlanning folder: {path}\nInterview me about this idea. Write what I say and the "
+    "brief to idea.md in that folder. Do not plan, do not write a spec, do not build.")
+NOT_STARTED = "the team has not started: finish the interview and start the team"
+
+
+class InterviewAddTests(Base):
+    def test_add_with_a_kickoff_writes_idea_md_commits_and_posts_nothing(self):
+        out = self.add("inventory", "acme", "--name", "Inventory system", "--interview", "--kickoff", "A stock system.")
+        folder = self.folder()
+        today = datetime.date.today().isoformat()
+        self.assertEqual((out["idea"]["stage"], out["idea"]["round"]), ("interview", 0))
+        self.assertEqual(self.read_registry()["ideas"][0]["stage"], "interview")
+        self.assertEqual(out["created"], {"folder": True, "room": True, "kickoff": False})
+        self.assertEqual((folder / "idea.md").read_text(),
+                         f"# Inventory system\n\n## The operator's first words ({today})\n\nA stock system.\n")
+        self.assertEqual(self.git("log", "--format=%s", cwd=folder).splitlines(), ["idea: first words", "idea: start"])
+        self.assertEqual(self.git("status", "--porcelain", cwd=folder), "")
+        self.assertEqual(self.methods(), ["groups.capabilities", "groups.create", "groups.state", "groups.context"])
+        self.assertEqual(self.rooms.kinds(self.room_id()).count("message.user"), 0)
+        self.assertEqual(out["interview"], {"profile": "if-interviewer", "ideaFile": True, "brief": False,
+                                            "prompt": INTERVIEW_TEXT.format(name="Inventory system", path=folder)})
+
+    def test_add_without_a_kickoff_is_valid_and_keeps_the_start_commit_only(self):
+        out = self.add("inventory", "acme", "--interview")
+        folder = self.folder()
+        self.assertEqual(out["idea"]["stage"], "interview")
+        self.assertEqual(self.git("log", "--format=%s", cwd=folder).splitlines(), ["idea: start"])
+        self.assertEqual((folder / "idea.md").read_text(), "# inventory\n\nClient: acme\n\n## The operator's words\n\n")
+        self.assertNotIn("groups.send", self.methods())
+        self.assertEqual(out["interview"]["prompt"], INTERVIEW_TEXT.format(name="inventory", path=folder))
+
+    def test_the_kickoff_file_and_the_kickoff_limits_apply(self):
+        (self.tmp / "k.txt").write_text("  From a file.  \n")
+        self.add("inventory", "acme", "--interview", "--kickoff-file", str(self.tmp / "k.txt"))
+        self.assertIn("\n\nFrom a file.\n", (self.folder() / "idea.md").read_text())
+        self.fails("idea", "add", "--client", "acme", "--slug", "other", "--interview", "--kickoff", "x" * 8001,
+                   text="kickoff")
+
+    def test_a_rerun_after_a_failure_leaves_one_first_words_commit_one_room_and_one_entry(self):
+        self.rooms.fail["groups.context"] = 1
+        self.fails("idea", "add", "--client", "acme", "--slug", "inventory", "--interview", "--kickoff", "Words.",
+                   text="run the same command again")
+        self.assertFalse(self.registry.exists() and self.read_registry().get("ideas"))
+        out = self.add("inventory", "acme", "--interview", "--kickoff", "Words.")
+        folder = self.folder()
+        self.assertEqual(self.git("log", "--format=%s", cwd=folder).splitlines(), ["idea: first words", "idea: start"])
+        self.assertEqual((folder / "idea.md").read_text().count("Words."), 1)
+        self.assertEqual(len(self.rooms.rooms), 1)
+        self.assertEqual(len(self.read_registry()["ideas"]), 1)
+        self.assertEqual(out["idea"]["stage"], "interview")
+        self.assertEqual(self.rooms.kinds(self.room_id()).count("message.user"), 0)
+
+
+class InterviewerProfileTests(Base):
+    def test_the_interviewer_profile_is_required_for_the_interview_only(self):
+        shutil.rmtree(self.home / "profiles" / "if-interviewer")
+        self.add("plain-one", "acme")                                    # no interview: not needed
+        before = len(self.gateway.requests)
+        err = self.fails("idea", "add", "--client", "acme", "--slug", "inventory", "--interview",
+                         text=["no profile directory under", "if-interviewer", "install.sh"])
+        self.assertNotIn("if-product", err)
+        self.assertEqual(len(self.gateway.requests), before)
+        self.assertFalse(self.folder().exists())
+        (self.home / "profiles" / "if-interviewer").mkdir()
+        self.assertEqual(self.add("inventory", "acme", "--interview")["idea"]["stage"], "interview")
+
+    def test_the_interviewer_is_not_a_member_and_is_not_checked_against_the_gateway(self):
+        self.assertNotIn("if-interviewer", self.rooms.seatable)
+        out = self.add("inventory", "acme", "--interview")
+        self.assertNotIn("if-interviewer", out["idea"]["members"])
+        self.assertEqual([m["member_id"] for m in self.gateway.requests[1]["params"]["members"]],
+                         ["if-pm", "if-product", "if-architect", "if-architect-2"])
+        self.assertEqual(out["interview"]["profile"], "if-interviewer")
+
+    def test_the_interview_profile_does_not_follow_the_pm_profile_setting(self):
+        (self.home / "profiles" / "if-lead").mkdir()
+        self.ok("settings", "set", "--key", "pmProfile", "--value", "if-lead")
+        self.rooms.seatable.append("if-lead")
+        self.add("inventory", "acme", "--interview")
+        self.assertEqual(self.ok("idea", "show", "--slug", "inventory")["interview"]["profile"], "if-interviewer")
+        self.assertEqual(load("projects_interviewer", SCRIPT).INTERVIEW_PROFILE, "if-interviewer")
+
+    def test_the_second_architect_is_a_default_member_with_its_handle(self):
+        module = load("projects_second_architect", SCRIPT)
+        self.assertEqual(module.IDEA_OPTIONAL, ("if-product", "if-architect", "if-architect-2"))
+        self.assertEqual(module.IDEA_HANDLES["if-architect-2"], ("architect-2", "Architect 2"))
+        self.assertEqual(module.idea_member("if-architect-2"), {"member_id": "if-architect-2", "profile": "if-architect-2",
+                                                                "handle": "architect-2", "display_name": "Architect 2"})
+        self.add("inventory", "acme", "--members", "if-pm,if-architect-2")
+        self.assertEqual([(m["handle"], m["display_name"]) for m in self.gateway.requests[1]["params"]["members"]],
+                         [("pm", "PM"), ("architect-2", "Architect 2")])
+
+
+class InterviewShowTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.add("inventory", "acme", "--name", "Inventory system", "--interview")
+        self.dir = self.folder()
+
+    def show(self):
+        return self.ok("idea", "show", "--slug", "inventory")
+
+    def test_process_and_interview_object(self):
+        out = self.show()
+        self.assertEqual(out["process"], {"stage": "interview", "round": 0, "waitingOn": "you", "action": "interview",
+                                          "openQuestions": 0, "blockingOpen": 0, "queueProblem": None})
+        self.assertEqual(out["interview"], {"profile": "if-interviewer", "ideaFile": False, "brief": False,
+                                            "prompt": INTERVIEW_TEXT.format(name="Inventory system", path=self.dir)})
+
+    def test_the_process_does_not_depend_on_the_room(self):
+        self.rooms.status["working"] = True
+        self.assertEqual(self.show()["process"]["action"], "interview")
+        self.rooms.activity(self.room_id(), "bounded", "max_rounds")
+        self.rooms.status["working"] = False
+        self.assertNotIn("paused", self.show()["process"])
+        del self.rooms.rooms[self.room_id()]
+        out = self.show()
+        self.assertIn("warning", out)
+        self.assertEqual((out["process"]["action"], out["interview"]["profile"]), ("interview", "if-interviewer"))
+
+    def test_the_bare_header_is_not_an_idea_and_start_is_refused(self):
+        self.assertFalse(self.show()["interview"]["ideaFile"], "idea add wrote only the header")
+        self.fails("idea", "start", "--slug", "inventory", text="idea.md is empty")
+        with (self.dir / "idea.md").open("a") as handle:
+            handle.write("We count stock.\n")
+        self.assertTrue(self.show()["interview"]["ideaFile"])
+        self.ok("idea", "start", "--slug", "inventory")
+
+    def test_idea_file_and_brief_flags(self):
+        (self.dir / "idea.md").write_text(" \n\n")
+        self.assertEqual({k: self.show()["interview"][k] for k in ("ideaFile", "brief")}, {"ideaFile": False, "brief": False})
+        (self.dir / "idea.md").write_text("# X\n\nwords\n\n## Brief\nthe brief\n")
+        self.assertEqual({k: self.show()["interview"][k] for k in ("ideaFile", "brief")}, {"ideaFile": True, "brief": True})
+        (self.dir / "idea.md").write_text("# X\n\n### Brief\n## Briefing\n")
+        self.assertFalse(self.show()["interview"]["brief"])
+        (self.dir / "idea.md").unlink()
+        self.assertEqual({k: self.show()["interview"][k] for k in ("ideaFile", "brief")}, {"ideaFile": False, "brief": False})
+
+    def test_other_stages_have_no_interview_object(self):
+        self.ok("idea", "add", "--client", "acme", "--slug", "plain", "--kickoff", "Go.")
+        self.assertNotIn("interview", self.ok("idea", "show", "--slug", "plain"))
+
+
+class InterviewStartTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.add("inventory", "acme", "--name", "Inventory system", "--interview", "--kickoff", "A stock system.")
+        self.dir, self.room = self.folder(), self.room_id()
+
+    def start(self):
+        return self.ok("idea", "start", "--slug", "inventory")
+
+    def entry(self):
+        return self.read_registry()["ideas"][0]
+
+    def test_start_posts_the_exact_brief_message_and_sets_the_stage(self):
+        (self.dir / "idea.md").write_text("# Inventory system\n\nWords.\n\n## Brief\nA brief.\n")      # not committed
+        out = self.start()
+        sha = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.assertEqual(self.git("log", "-1", "--format=%s", cwd=self.dir).strip(), "idea: brief")
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+        self.assertEqual(out, {"slug": "inventory", "commit": sha, "seq": out["seq"]})
+        event = self.rooms.rooms[self.room]["events"][-1]
+        self.assertEqual(event["payload"]["text"], BRIEF_TEXT.format(sha=sha))
+        self.assertEqual(event["seq"], out["seq"])
+        self.assertEqual((self.entry()["stage"], self.entry()["round"]), ("idea", 0))
+        self.assertEqual(self.ok("idea", "show", "--slug", "inventory")["process"]["action"], "publish")
+        self.assertNotIn("interview", self.ok("idea", "show", "--slug", "inventory"))
+
+    def test_a_committed_idea_md_is_not_committed_again(self):
+        before = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        out = self.start()
+        self.assertEqual(out["commit"], before)
+        self.assertEqual(self.git("log", "--format=%s", cwd=self.dir).splitlines(), ["idea: first words", "idea: start"])
+        self.assertEqual(self.rooms.rooms[self.room]["events"][-1]["payload"]["text"], BRIEF_TEXT.format(sha=before))
+
+    def test_the_lead_handle_follows_the_pm_profile(self):
+        (self.home / "profiles" / "if-lead").mkdir()
+        self.rooms.seatable.append("if-lead")
+        self.ok("settings", "set", "--key", "pmProfile", "--value", "if-lead")
+        self.start()
+        self.assertIn("\n\n@lead: 1. Read idea.md.", self.rooms.rooms[self.room]["events"][-1]["payload"]["text"])
+
+    def test_refused_outside_the_interview(self):
+        self.start()
+        self.fails("idea", "start", "--slug", "inventory", text="is in stage 'idea'")
+        self.fails("idea", "start", "--slug", "nope", text="no idea with slug")
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+
+    def test_refused_while_the_room_is_working(self):
+        self.rooms.status["working"] = True
+        self.fails("idea", "start", "--slug", "inventory", text="the team is still working")
+        self.assertEqual(self.entry()["stage"], "interview")
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 0)
+
+    def test_refused_when_the_room_cannot_be_read(self):
+        del self.rooms.rooms[self.room]
+        self.fails("idea", "start", "--slug", "inventory", text="could not be read")
+        self.assertEqual(self.entry()["stage"], "interview")
+
+    def test_refused_when_idea_md_is_absent_or_blank(self):
+        for content in (None, "", "  \n\n"):
+            with self.subTest(content=content):
+                if content is None:
+                    (self.dir / "idea.md").unlink()
+                else:
+                    (self.dir / "idea.md").write_text(content)
+                self.fails("idea", "start", "--slug", "inventory",
+                           text="idea.md is empty: hold the interview first, or write the idea into it")
+                self.assertEqual(self.entry()["stage"], "interview")
+        self.assertNotIn("groups.send", self.methods())
+
+    def test_a_failed_post_keeps_the_stage_and_a_rerun_posts_once(self):
+        (self.dir / "idea.md").write_text("# Inventory system\n\nMore words.\n")
+        self.rooms.fail["groups.send"] = 1
+        err = self.fails("idea", "start", "--slug", "inventory", text=["idea.md is committed", "run the same command again"])
+        self.assertEqual(self.entry()["stage"], "interview")
+        self.assertEqual(self.git("log", "-1", "--format=%s", cwd=self.dir).strip(), "idea: brief")
+        out = self.start()
+        self.assertEqual(self.entry()["stage"], "idea")
+        self.assertEqual(self.git("log", "--format=%s", cwd=self.dir).splitlines().count("idea: brief"), 1)
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+        self.assertEqual(self.rooms.rooms[self.room]["events"][-1]["seq"], out["seq"])
+
+    def test_a_lost_reply_is_one_message_after_the_rerun(self):
+        self.rooms.lost["groups.send"] = 1
+        self.fails("idea", "start", "--slug", "inventory", text="run the same command again")
+        self.start()
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+
+
+class InterviewRefusalTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.add("inventory", "acme", "--interview")
+        (self.tmp / "answers.json").write_text(json.dumps({"answers": [{"id": "Q1", "option": "a", "text": None}]}))
+
+    def test_every_team_command_is_refused_in_stage_interview(self):
+        before = len(self.gateway.requests)
+        for args in (("questions",), ("questions", "--request"), ("answer", "--answers-file", str(self.tmp / "answers.json")),
+                     ("plan",), ("plan", "--force"), ("approve",), ("continue",)):
+            with self.subTest(args=args):
+                self.fails("idea", args[0], "--slug", "inventory", *args[1:], text=NOT_STARTED)
+        self.assertEqual(len(self.gateway.requests), before, "a refusal makes no gateway call")
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.folder()), "")
+        self.assertEqual(self.read_registry()["ideas"][0]["stage"], "interview")
+
+    def test_refused_even_while_the_room_is_working(self):
+        self.rooms.status["working"] = True
+        self.fails("idea", "plan", "--slug", "inventory", text=NOT_STARTED)
+
+    def test_the_stage_commands_work_after_start(self):
+        with (self.folder() / "idea.md").open("a") as handle:
+            handle.write("A stock system.\n")
+        self.ok("idea", "start", "--slug", "inventory")
+        self.assertEqual(self.ok("idea", "questions", "--slug", "inventory")["process"]["action"], "publish")
+        self.ok("idea", "questions", "--slug", "inventory", "--request")
+
+
+class StageTextTests(unittest.TestCase):
+    def test_the_constants_equal_the_contract_text(self):
+        doc = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        module = load("projects_stage_texts", SCRIPT)
+
+        def block(anchor):
+            at = doc.index("```\n", doc.index(anchor)) + 4
+            return doc[at:doc.index("\n```", at)]
+
+        self.assertEqual(module.STAGE_IDEA_MESSAGE.format(kickoff="<kickoff text>", pm="<pm>"), block("\nIDEA:\n"))
+        review = block("\nREVIEW:\n")
+        self.assertEqual(module.STAGE_REVIEW_TAIL.format(pm="<pm>"), review[review.index("\n@<pm>"):])
+        self.assertEqual(module.STAGE_BRIEF_MESSAGE.format(sha="<sha>", pm="<pm>"), block("IDEA-BRIEF message:"))
+        self.assertEqual(module.INTERVIEW_PROMPT.format(name="<idea name>", path="<path>"),
+                         block("INTERVIEW prompt (the text"))
 
 
 class NotifyTests(Base):

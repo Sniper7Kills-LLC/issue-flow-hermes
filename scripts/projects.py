@@ -2477,8 +2477,10 @@ IDEA_THREAD = "main"
 IDEA_TEXT_MAX = 8000
 IDEA_NOTES_MAX = 4096
 IDEA_HANDLES = {"if-pm": ("pm", "PM"), "if-product": ("product", "Product"),
-                "if-architect": ("architect", "Architect"), "if-ux": ("ux", "UX"), "if-qa": ("qa", "QA")}
-IDEA_OPTIONAL = ("if-product", "if-architect")
+                "if-architect": ("architect", "Architect"),
+                "if-architect-2": ("architect-2", "Architect 2"), "if-ux": ("ux", "UX"), "if-qa": ("qa", "QA")}
+IDEA_OPTIONAL = ("if-product", "if-architect", "if-architect-2")
+INTERVIEW_PROFILE = "if-interviewer"
 IDEA_NOTES = (
     "Idea: {name} (client {client}). Planning folder: {path}\n"
     "Every turn: run `cd {path}` first. A turn starts in another directory.\n"
@@ -2600,6 +2602,31 @@ def idea_commit(folder):
     run([git_bin(), "-C", str(folder), "commit", "-q", "-m", "idea: start"])
 
 
+def idea_commit_idea_md(folder, message):
+    """Commit idea.md alone. The new HEAD, or None when there was nothing to commit (not an error)."""
+    run([git_bin(), "-C", str(folder), "add", "--", "idea.md"])
+    if run([git_bin(), "-C", str(folder), "diff", "--cached", "--quiet", "--", "idea.md"], check=False).returncode == 0:
+        return None
+    run([git_bin(), "-C", str(folder), "commit", "-q", "-m", message, "--", "idea.md"])
+    return run([git_bin(), "-C", str(folder), "rev-parse", "HEAD"]).stdout.strip()
+
+
+def idea_first_words(folder, name, client, kickoff):
+    """`idea add --interview` with a kickoff: the kickoff goes into idea.md (contract 12.9) and is committed as
+    `idea: first words`. Safe to repeat: an idea.md that holds the kickoff already is left alone."""
+    path = folder / "idea.md"
+    text = path.read_text(encoding="utf-8")
+    if kickoff in text:
+        return
+    section = f"## The operator's first words ({datetime.date.today().isoformat()})\n\n{kickoff}\n"
+    if text.strip() == IDEA_MD.format(name=name, client=client).strip():
+        text = f"# {name}\n\n" + section
+    else:
+        text = text.rstrip("\n") + "\n\n" + section
+    path.write_text(text, encoding="utf-8")
+    idea_commit_idea_md(folder, "idea: first words")
+
+
 def idea_folder(folder, name, client):
     """Step 3. True when the folder was created by this run."""
     if folder.exists() and not folder.is_dir():
@@ -2642,12 +2669,14 @@ def cmd_idea_add(home, args):
     pm = settings["pmProfile"]
     members = idea_members(args.members, pm)
     kickoff = idea_text(args.kickoff, args.kickoff_file, "kickoff", "kickoff")
+    interview = bool(args.interview)
     with registry_lock(home):
         data = load_registry(home)
         if any(i.get("slug") == slug for i in ideas_of(data)):
             raise ProjectsError(f"idea {slug!r} already exists")
         client = ensure_client(data, client_slug)
-    missing = [m for m in members if not (home / "profiles" / m).is_dir()]
+    missing = [m for m in members + ([INTERVIEW_PROFILE] if interview and INTERVIEW_PROFILE not in members else [])
+               if not (home / "profiles" / m).is_dir()]
     if missing:
         raise ProjectsError(f"no profile directory under {home / 'profiles'} for {', '.join(missing)}: "
                             "create the profiles with install.sh --create-profiles")
@@ -2659,6 +2688,11 @@ def cmd_idea_add(home, args):
     created = {"folder": False, "room": False, "kickoff": False}
     created["folder"] = idea_folder(folder, name, client_slug)
     try:
+        if interview and kickoff is not None:
+            try:
+                idea_first_words(folder, name, client_slug, kickoff)
+            except (OSError, UnicodeDecodeError, ProjectsError) as error:
+                raise ProjectsError(str(error))
         caps = room_call(home, "groups.capabilities", {})
         seatable = caps.get("seatable_profiles") if isinstance(caps.get("seatable_profiles"), list) else []
         unserved = [m for m in members if m not in seatable]
@@ -2669,7 +2703,7 @@ def cmd_idea_add(home, args):
                                                  "members": [idea_member(m) for m in members]})
         created["room"] = not (made.get("room") or {}).get("idempotent")
         idea_set_context(home, room_id, context)
-        if kickoff is not None:
+        if kickoff is not None and not interview:
             message = stage_idea_message(kickoff, idea_member(pm)["handle"])
             sent = room_call(home, "groups.send", {
                 "room_id": room_id, "event_id": idea_event_id(room_id, "send", IDEA_THREAD, message),
@@ -2683,13 +2717,17 @@ def cmd_idea_add(home, args):
             ensure_client(data, client_slug)
             entry = {"slug": slug, "client": client_slug, "name": name, "path": str(folder), "room": room_id,
                      "roomName": room_name,
-                     "members": members, "status": "planning", "stage": "idea", "round": 0,
+                     "members": members, "status": "planning", "stage": "interview" if interview else "idea",
+                     "round": 0,
                      "projects": [], "createdAt": now()}
             ideas.append(entry)
             write_json_atomic(registry_path(home), data)
     except ProjectsError as error:
         raise ProjectsError(f"{error}; the planning folder {folder} is in place, run the same command again")
-    return {"idea": entry, "created": created, "open": f"Webapp > Bots > {room_name}"}
+    out = {"idea": entry, "created": created, "open": f"Webapp > Bots > {room_name}"}
+    if interview:
+        out["interview"] = idea_interview(home, entry)
+    return out
 
 
 def iso_time(value):
@@ -2802,6 +2840,8 @@ def cmd_idea_show(home, args):
     out = {"idea": entry, "state": state,
            "process": idea_process(entry, None if room is None else room["working"],
                                    paused=room is not None and room["lastActivity"] == "bounded")}
+    if idea_stage_of(entry) == "interview":
+        out["interview"] = idea_interview(home, entry)
     if warning:
         out["warning"] = warning
     return out
@@ -2980,7 +3020,7 @@ def cmd_idea_context(home, args):
 
 # ---- the planning process: stages, the question queue (contract 12.8) -------------------------
 
-IDEA_STAGES = ("idea", "clarifications", "review", "plan", "approved")
+IDEA_STAGES = ("interview", "idea", "clarifications", "review", "plan", "approved")
 QUEUE_FILE = "questions.json"
 QUEUE_ID = re.compile(r"Q[0-9]{1,4}")
 QUEUE_STATUSES = ("open", "answered", "assumed", "withdrawn")
@@ -2992,8 +3032,9 @@ STAGE_IDEA_MESSAGE = (
     "members, by @mention, for the questions that must be answered before a plan can be written. "
     "They may gather facts first, and you may ask follow-up rounds while a round brings new facts or "
     "questions: questions and facts only, no design. 4. Write the question queue to questions.json: "
-    "blocking questions first, at most 12 open. 5. Close with one short message: the restated idea, "
-    "then every open question in full under the questions heading. Do not write a spec yet.")
+    "every question the operator must decide, grouped by subject, blocking questions first. There is no "
+    "limit on the count: the operator answers them in a form. 5. Close with one short message: the "
+    "restated idea, then every open question in full under the questions heading. Do not write a spec yet.")
 STAGE_REVIEW_HEAD = ("[Planning process: stage Review, round {round}]\n"
                      "The operator answered {count} questions. The answers are in questions.json (commit {sha}):\n\n")
 STAGE_REVIEW_TAIL = (
@@ -3001,11 +3042,29 @@ STAGE_REVIEW_TAIL = (
     "@{pm}: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members "
     "whose area an answer touches, and name the answers. The team may take several rounds while a "
     "round gathers facts or produces questions for the operator: say what each further round is for, "
-    "and stop when a round brings nothing new. 3. Close the review: update the plan files; add a "
-    "question to questions.json only when a plan cannot be written without its answer (blocking), at "
-    "most 8 new; every other open point becomes an assumption with your choice, in "
-    "open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what "
+    "and stop when a round brings nothing new. 3. Close the review: update the plan files; add to "
+    "questions.json each new question that the operator must decide, as many as the answers raise, and "
+    "mark as blocking only those without which a plan cannot be written; a point the team can decide "
+    "itself becomes an assumption with your choice, in open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what "
     "changed, then every open question in full under the questions heading.")
+STAGE_BRIEF_MESSAGE = (
+    "[Planning process: stage Idea]\n"
+    "The operator was interviewed about the idea. The operator's words and the brief are in idea.md "
+    "(commit {sha}).\n\n"
+    "@{pm}: 1. Read idea.md. Do not rewrite it. 2. Restate the idea in three sentences. 3. Ask the "
+    "members, by @mention, to read idea.md and to give the questions that must be answered before a plan "
+    "can be written. They may gather facts first, and you may ask follow-up rounds while a round brings "
+    "new facts or questions: questions and facts only, no design. Do not ask again what idea.md answers. "
+    "4. Write the question queue to questions.json: every question the operator must decide, grouped by "
+    "subject, blocking questions first. There is no limit on the count: the operator answers them in a "
+    "form. 5. Close with one short message: the restated idea, then every open question in full under "
+    "the questions heading. Do not write a spec yet.")
+INTERVIEW_PROMPT = (
+    "[Planning interview: {name}]\n"
+    "Planning folder: {path}\n"
+    "Interview me about this idea. Write what I say and the brief to idea.md in that folder. "
+    "Do not plan, do not write a spec, do not build.")
+INTERVIEW_REFUSAL = "the team has not started: finish the interview and start the team"
 STAGE_PLAN_MESSAGE = (
     "[Planning process: stage Plan]\n"
     "The operator asked for the plan. {count} open questions were closed as assumptions (questions.json, status "
@@ -3161,6 +3220,9 @@ def idea_process(entry, working, queue=None, paused=False):
     `paused`: the last room.activity after the last operator message is `bounded`; it adds `paused` and changes
     nothing else."""
     stored = idea_stage_of(entry)
+    if stored == "interview":           # the room is not read, there is no queue yet, nothing is paused
+        return {"stage": "interview", "round": 0, "waitingOn": "you", "action": "interview",
+                "openQuestions": 0, "blockingOpen": 0, "queueProblem": None}
     data, problem = queue if queue is not None else idea_queue(entry)
     opened = queue_open(data)
     blocking = sum(1 for q in opened if q["blocking"])
@@ -3209,6 +3271,8 @@ def idea_gate(home, entry, stages=None):
     """Refuse unless the idea is being planned, in one of `stages`, and the team is idle."""
     if entry.get("status") != "planning":
         raise ProjectsError(f"idea {entry.get('slug')!r} is {entry.get('status')!r}, not 'planning'")
+    if idea_stage_of(entry) == "interview" and not (stages and "interview" in stages):
+        raise ProjectsError(INTERVIEW_REFUSAL)
     if stages is not None and idea_stage_of(entry) not in stages:
         raise ProjectsError(f"idea {entry.get('slug')!r} is in stage {idea_stage_of(entry)!r}, "
                             f"not {' or '.join(repr(s) for s in stages)}")
@@ -3217,6 +3281,23 @@ def idea_gate(home, entry, stages=None):
         raise ProjectsError(warning)
     if working:
         raise ProjectsError("the team is still working")
+
+
+def idea_has_words(entry, text):
+    """idea.md holds more than the header that `idea add` writes (contract 12.9: `ideaFile`)."""
+    bare = IDEA_MD.format(name=entry.get("name"), client=entry.get("client")).strip()
+    return bool(text.strip()) and text.strip() != bare
+
+
+def idea_interview(home, entry):
+    """The `interview` object of `idea show` (contract 12.9), for stage interview."""
+    try:
+        text = (Path(entry.get("path") or "") / "idea.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    return {"profile": INTERVIEW_PROFILE,
+            "prompt": INTERVIEW_PROMPT.format(name=entry.get("name"), path=entry.get("path")),
+            "ideaFile": idea_has_words(entry, text), "brief": any(line.rstrip() == "## Brief" for line in text.splitlines())}
 
 
 def idea_head(folder):
@@ -3261,8 +3342,34 @@ def idea_valid_queue(entry):
     return data
 
 
+def cmd_idea_start(home, args):
+    """End the interview: commit idea.md, post the IDEA-BRIEF message, stage `idea` (contract 12.9)."""
+    pm = idea_lead(home)
+    with registry_lock(home):
+        entry = dict(find_idea(load_registry(home), args.slug))
+        idea_gate(home, entry, ("interview",))
+        folder = Path(entry["path"])
+        try:
+            empty = not idea_has_words(entry, (folder / "idea.md").read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            empty = True
+        if empty:
+            raise ProjectsError("idea.md is empty: hold the interview first, or write the idea into it")
+        sha = idea_commit_idea_md(folder, "idea: brief") or idea_head(folder)
+        message = STAGE_BRIEF_MESSAGE.format(sha=sha, pm=pm)
+        try:
+            seq = idea_send(home, entry, idea_event_id(entry["room"], "brief", message), message)
+        except ProjectsError as error:
+            raise ProjectsError(f"{error}; idea.md is committed in {folder} (commit {sha}) but the message to the "
+                                "room was not posted: run the same command again")
+        idea_store(home, entry["slug"], stage="idea")
+    return {"slug": entry["slug"], "commit": sha, "seq": seq}
+
+
 def cmd_idea_questions(home, args):
     entry = dict(find_idea(load_registry(home), args.slug))
+    if idea_stage_of(entry) == "interview":
+        raise ProjectsError(INTERVIEW_REFUSAL)
     pm = idea_lead(home)
     if args.request:
         idea_gate(home, entry)
@@ -3285,6 +3392,8 @@ def cmd_idea_questions(home, args):
 def cmd_idea_continue(home, args):
     """Give a discussion that stopped at its limit one more budget (groups.continue)."""
     entry = dict(find_idea(load_registry(home), args.slug))
+    if idea_stage_of(entry) == "interview":
+        raise ProjectsError(INTERVIEW_REFUSAL)
     room, events, warning = idea_room_read(home, entry)
     if room is None:
         raise ProjectsError(warning)
@@ -3520,6 +3629,7 @@ def build_parser():
     p.add_argument("--members")
     p.add_argument("--kickoff")
     p.add_argument("--kickoff-file")
+    p.add_argument("--interview", action="store_true")
     p = command("list", g)
     p.add_argument("--client")
     p.add_argument("--state", action="store_true")
@@ -3552,6 +3662,8 @@ def build_parser():
     p = command("approve", g)
     p.add_argument("--slug", required=True)
     p = command("continue", g)
+    p.add_argument("--slug", required=True)
+    p = command("start", g)
     p.add_argument("--slug", required=True)
 
     g = group("spec")
@@ -3586,7 +3698,8 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("idea", "notify"): cmd_idea_notify, ("idea", "context"): cmd_idea_context,
             ("idea", "questions"): cmd_idea_questions, ("idea", "answer"): cmd_idea_answer,
             ("idea", "plan"): cmd_idea_plan, ("idea", "approve"): cmd_idea_approve,
-            ("idea", "continue"): cmd_idea_continue}
+            ("idea", "continue"): cmd_idea_continue,
+            ("idea", "start"): cmd_idea_start}
 
 
 def main(argv=None):

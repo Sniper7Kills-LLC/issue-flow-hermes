@@ -106,7 +106,8 @@ def status_for(message):
         return 409
     if re.search(r"the team is still working|the question queue has a problem|is not ready for approval|"
                  r"blocking question\(s\) are still open|is in stage|is not open:|no question of the answers file|"
-                 r"not 'planning'|has not stopped at its discussion limit|has no discussion_event_id", message):
+                 r"not 'planning'|has not stopped at its discussion limit|has no discussion_event_id|"
+                 r"the team has not started|idea\.md is empty", message):
         return 409
     if re.search(r"is not valid|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
                  r"each --key|not both|goes with --|has no letter or digit|is not a category|repository (name|owner)|"
@@ -465,10 +466,21 @@ def add_idea(body):
         if len(set(members)) != len(members):
             raise PluginError(400, "members is not valid: a profile is named twice")
         args.append("--members=" + ",".join(members))
+    interview = body.get("interview", False)
+    if interview is None:
+        interview = False
+    if not isinstance(interview, bool):
+        raise PluginError(400, "interview is not valid: true or false")
     kickoff = body.get("kickoff")
-    if not isinstance(kickoff, str) or TEXT_CONTROL.search(kickoff) or not kickoff.strip() \
+    if interview and (kickoff is None or (isinstance(kickoff, str) and not kickoff.strip())):
+        kickoff = None                      # with the interview the kickoff is optional; an empty one is absent
+    elif not isinstance(kickoff, str) or TEXT_CONTROL.search(kickoff) or not kickoff.strip() \
             or len(kickoff.strip()) > IDEA_KICKOFF_MAX:
         raise PluginError(400, f"kickoff is not valid: 1 to {IDEA_KICKOFF_MAX} characters, no control characters")
+    if interview:
+        args.append("--interview")
+    if kickoff is None:
+        return projects_cli(args, IDEA_ADD_TIMEOUT)
     # The text goes to the script in a file that only this process can read, never on the command line.
     handle, path = tempfile.mkstemp(prefix="ifp-kickoff-", suffix=".txt")
     try:
@@ -556,6 +568,10 @@ def plan_idea(slug, body=None):
 
 def approve_idea(slug):
     return projects_cli(["idea", "approve", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
+
+
+def start_idea(slug):
+    return projects_cli(["idea", "start", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
 
 
 def continue_idea(slug):
@@ -662,6 +678,10 @@ else:
     @router.post("/ideas/{slug}/approve")
     def route_idea_approve(slug: str):
         return _call(approve_idea, slug)
+
+    @router.post("/ideas/{slug}/start")
+    def route_idea_start(slug: str):
+        return _call(start_idea, slug)
 
     @router.post("/ideas/{slug}/continue")
     def route_idea_continue(slug: str):
