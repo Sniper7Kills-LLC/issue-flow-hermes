@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — install the issue-flow Hermes port into the eleven role profiles.
+# install.sh — install the issue-flow Hermes port into the thirteen role profiles.
 #
 #   if-pm       seven skills: issue-flow-pm, spec-to-issues, spec-update, project-planner,
 #               project-inherit, project-review, repo-mirror  + SOUL.md + the planning guard
@@ -13,6 +13,12 @@
 #   if-product, if-architect, if-ux, if-qa   planning-room roles (contract 12.4): SOUL.md + the
 #               read-only guard + the toolsets of if-checker, and NO skill (none installed, none
 #               removed). They get the default model like a card role when this run creates them.
+#   if-architect-2  a second architect on another model family (contract 12.10): as if-architect
+#               (SOUL.md, read-only guard, toolsets, no skill). When this run creates it, it gets
+#               provider ISSUE_FLOW_ARCHITECT_2_PROVIDER and model ISSUE_FLOW_ARCHITECT_2_MODEL.
+#   if-interviewer  the interview before a planning room (contract 12.10): SOUL.md + the toolsets of
+#               if-product with clarify on + the planning guard in interview mode (hooks/planning-guard.py
+#               --interview: it writes idea.md only) and NO skill. It gets the default model when created.
 #
 # Target: $HERMES_HOME when set, else ~/.hermes. Profiles live in <target>/profiles/<name>/.
 # Skills go to <profile>/skills/<skill>/ (Hermes finds a skill by directory name or frontmatter
@@ -44,6 +50,10 @@
 #                      (`hermes config set model <value>`). Unset: one ACTION line per created
 #                      card-role profile, nothing changed. A profile that already exists is
 #                      never given a model.
+#   ISSUE_FLOW_ARCHITECT_2_PROVIDER  provider of if-architect-2 when this run creates it (default
+#                      openai-codex): `hermes config set model.provider <value>`.
+#   ISSUE_FLOW_ARCHITECT_2_MODEL     its model (default gpt-6.2-sol): `hermes config set model.default
+#                      <value>`. (`config set model <provider>/<model>` leaves the provider alone.)
 # Needs: bash, coreutils, python3; the hermes CLI only for --create-profiles, for registering
 # the guards (`hermes config get|set`) and for the per-role toolsets (`hermes tools ...`, platform cli).
 set -euo pipefail
@@ -57,10 +67,15 @@ GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage'
 PM_ROLE=if-pm                     # the lead of a planning room: gets the planning guard
 PLANNING_GUARD_NAME=planning-guard.py
 PLANNING_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob'
-ROLES=(if-pm if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa)
-GUARDED_ROLES=(if-checker if-verifier if-auditor if-explorer if-product if-architect if-ux if-qa)   # read-only roles: they get the guard
-CARD_ROLES=(if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa)   # get the default model on creation
+INTERVIEW_ROLE=if-interviewer     # the interview before a planning room: gets the planning guard in interview mode
+INTERVIEW_FLAG=--interview
+ARCHITECT2_ROLE=if-architect-2    # another model family: provider and model of its own
+ROLES=(if-pm if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa if-interviewer if-architect-2)
+GUARDED_ROLES=(if-checker if-verifier if-auditor if-explorer if-product if-architect if-ux if-qa if-architect-2)   # read-only roles: they get the guard
+CARD_ROLES=(if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa if-interviewer)   # get the default model on creation
 MODEL_STANDARD="${ISSUE_FLOW_MODEL_STANDARD:-}"
+ARCHITECT2_PROVIDER="${ISSUE_FLOW_ARCHITECT_2_PROVIDER:-openai-codex}"
+ARCHITECT2_MODEL="${ISSUE_FLOW_ARCHITECT_2_MODEL:-gpt-6.2-sol}"
 
 # Toolsets per role. Platform `cli` is what Kanban card runs use (plus `kanban`, added at launch).
 # Hermes toolset names; see `hermes tools list`. A role's other toolsets are left as they are.
@@ -78,14 +93,17 @@ declare -A TOOLS_OFF=(
   [if-architect]="${RO_OFF[*]} delegation code_execution browser"
   [if-ux]="${RO_OFF[*]} delegation code_execution browser"
   [if-qa]="${RO_OFF[*]} delegation code_execution browser"
+  [if-architect-2]="${RO_OFF[*]} delegation code_execution browser"
+  [if-interviewer]="${RO_OFF[*]/clarify} delegation code_execution browser"   # as if-product, clarify stays on
 )
 declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifier]="browser"
                      [if-auditor]="" [if-explorer]="browser" [if-scribe]=""
-                     [if-product]="" [if-architect]="" [if-ux]="" [if-qa]="")
+                     [if-product]="" [if-architect]="" [if-ux]="" [if-qa]=""
+                     [if-architect-2]="" [if-interviewer]="clarify")
 
 CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0 DASHBOARD=0
 
-usage() { sed -n '2,48p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR > 1 { if (/^#/) { sub(/^# ?/, ""); print } else exit }' "${BASH_SOURCE[0]}"; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
@@ -110,7 +128,7 @@ skills_for() { # profile -> its skill names, space separated
     if-auditor) echo issue-flow-auditor ;;
     if-explorer) echo issue-flow-explorer ;;
     if-scribe) echo issue-flow-scribe ;;
-    if-product|if-architect|if-ux|if-qa) ;;   # planning roles: no skill
+    if-product|if-architect|if-ux|if-qa|if-architect-2|if-interviewer) ;;   # planning roles: no skill
   esac
 }
 card_role() { local r; for r in "${CARD_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
@@ -128,6 +146,8 @@ description_for() {
     if-architect) echo "issue-flow architect: stack, data model, interfaces and repository layout in a planning room; read-only." ;;
     if-ux) echo "issue-flow UX planner: flows, screens and states in a planning room; read-only." ;;
     if-qa) echo "issue-flow QA planner: testability and acceptance criteria in a planning room; read-only." ;;
+    if-interviewer) echo "issue-flow interviewer: talks an idea through with the operator before the planning room and writes idea.md; writes nothing else." ;;
+    if-architect-2) echo "issue-flow second architect: an independent view of the architecture from another model in a planning room; read-only." ;;
   esac
 }
 profile_dir() { echo "$HERMES_ROOT/profiles/$1"; }
@@ -383,9 +403,18 @@ PY
 
 same_json() { python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]) == json.loads(sys.argv[2]) else 1)' "$1" "$2"; }
 
-print_planning_manual() { # profile command
+# Is the guard entry in config.yaml? The interviewer's needs the flag on the line of the command.
+planning_registered() { # config mode
+  if [ "$2" = interview ]; then
+    grep -F "$PLANNING_GUARD_NAME" "$1" | grep -qF -- "$INTERVIEW_FLAG"
+  else
+    grep -qF "$PLANNING_GUARD_NAME" "$1"
+  fi
+}
+
+print_planning_manual() { # profile command [label]
   cat <<EOF
-$1: ACTION NEEDED: add the planning guard to hooks.pre_tool_call in $(profile_dir "$1")/config.yaml, keeping the other entries:
+$1: ACTION NEEDED: add the ${3:-planning guard} to hooks.pre_tool_call in $(profile_dir "$1")/config.yaml, keeping the other entries:
     hooks:
       pre_tool_call:
         - matcher: "$PLANNING_MATCHER"
@@ -402,17 +431,18 @@ hook_file_state() { # src dst -> installed|replaced|unchanged
   fi
 }
 
-install_planning_guard() { # profile (the PM)
-  local p="$1" pd f src dst st state="" words=() cmd cfg cur merged back
+install_planning_guard() { # profile (the PM, or the interviewer with mode interview)
+  local p="$1" mode="${2:-planning}" pd f src dst st state="" words=() cmd cfg cur merged back label="planning guard" flag=""
+  if [ "$mode" = interview ]; then label="interview guard"; flag=" $INTERVIEW_FLAG"; fi
   pd="$(profile_dir "$p")"
   for f in "$PLANNING_GUARD_NAME" "$GUARD_NAME"; do
     src="$REPO/hooks/$f"; dst="$pd/hooks/$f"
     st="$(hook_file_state "$src" "$dst")"
     words+=("$st")
     if [ "$st" = unchanged ]; then
-      say "$p: planning guard file $f unchanged"
+      say "$p: $label file $f unchanged"
     else
-      say "$p: $st planning guard file -> $dst"
+      say "$p: $st $label file -> $dst"
       if [ "$DRY" = 0 ]; then
         mkdir -p "$pd/hooks"
         cp "$src" "$dst.new.$$"
@@ -425,35 +455,35 @@ install_planning_guard() { # profile (the PM)
   elif [ "${words[0]}" = installed ] && [ "${words[1]}" = installed ]; then state=installed
   else state=replaced
   fi
-  cmd="$(guard_command "$pd/hooks/$PLANNING_GUARD_NAME")"
+  cmd="$(guard_command "$pd/hooks/$PLANNING_GUARD_NAME")$flag"
   cfg="$pd/config.yaml"
-  if [ -f "$cfg" ] && grep -qF "$PLANNING_GUARD_NAME" "$cfg"; then
-    say "$p: planning guard already registered in config.yaml"
-    S_GUARD[$p]="planning:$state,registered"
+  if [ -f "$cfg" ] && planning_registered "$cfg" "$mode"; then
+    say "$p: $label already registered in config.yaml"
+    S_GUARD[$p]="$mode:$state,registered"
     return
   fi
   if [ "$DRY" = 1 ]; then
-    say "$p: register planning guard: read hooks.pre_tool_call, add {matcher: $PLANNING_MATCHER, command: $cmd, timeout: 10, fail_closed: true}, keep the other entries, HERMES_HOME=$pd $HERMES_BIN config set hooks.pre_tool_call <list>"
-    S_GUARD[$p]="planning:$state,would-register"
+    say "$p: register $label: read hooks.pre_tool_call, add {matcher: $PLANNING_MATCHER, command: $cmd, timeout: 10, fail_closed: true}, keep the other entries, HERMES_HOME=$pd $HERMES_BIN config set hooks.pre_tool_call <list>"
+    S_GUARD[$p]="$mode:$state,would-register"
     return
   fi
   if cur="$(read_pre_tool_call "$pd")" \
      && merged="$(planning_merge "$cur" "$(planning_json "$cmd")")" \
      && HERMES_HOME="$pd" "$HERMES_BIN" config set hooks.pre_tool_call "$merged" >/dev/null \
      && back="$(read_pre_tool_call "$pd")" && same_json "$merged" "$back"; then
-    say "$p: planning guard registered (hooks.pre_tool_call has $(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$merged") entries)"
-    S_GUARD[$p]="planning:$state,registered"
+    say "$p: $label registered (hooks.pre_tool_call has $(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$merged") entries)"
+    S_GUARD[$p]="$mode:$state,registered"
   else
-    echo "$p: registering the planning guard through 'hermes config get/set' failed or did not read back."
-    print_planning_manual "$p" "$cmd"
-    S_GUARD[$p]="planning:$state,NOT-registered"
+    echo "$p: registering the $label through 'hermes config get/set' failed or did not read back."
+    print_planning_manual "$p" "$cmd" "$label"
+    S_GUARD[$p]="$mode:$state,NOT-registered"
   fi
 }
 
-uninstall_planning_guard() { # profile (the PM); sets PLAN_GD for the summary
+uninstall_planning_guard() { # profile (the PM, or the interviewer: mode interview); sets PLAN_GD for the summary
   # The entry goes first: when it cannot be removed, the files stay, because an entry with
   # fail_closed: true whose script is gone blocks every matched tool call of the PM.
-  local p="$1" pd f files=absent entry="" cur merged back
+  local p="$1" mode="${2:-planning}" pd f files=absent entry="" cur merged back
   pd="$(profile_dir "$p")"
   if [ -f "$pd/config.yaml" ] && grep -qF "$PLANNING_GUARD_NAME" "$pd/config.yaml"; then
     if [ "$DRY" = 1 ]; then
@@ -484,7 +514,7 @@ uninstall_planning_guard() { # profile (the PM); sets PLAN_GD for the summary
       files=removed
     fi
   done
-  PLAN_GD="planning:$files,$entry"
+  PLAN_GD="$mode:$files,$entry"
 }
 
 # Print "enabled NAME" / "disabled NAME" lines from `hermes tools list` of a profile; fail if the
@@ -545,9 +575,26 @@ install_tools() { # profile
 
 # Default model for a profile this run created (a new profile inherits the active profile's model,
 # the top tier). Never called for a profile that already existed.
+install_model_architect2() { # profile: provider and model of their own, two calls (contract 12.10)
+  local p="$1" pd both="$ARCHITECT2_PROVIDER/$ARCHITECT2_MODEL"
+  pd="$(profile_dir "$p")"
+  if [ "$DRY" = 1 ]; then
+    say "$p: set model: HERMES_HOME=$pd $HERMES_BIN config set model.default $ARCHITECT2_MODEL; HERMES_HOME=$pd $HERMES_BIN config set model.provider $ARCHITECT2_PROVIDER"
+    S_MODEL[$p]="would-set:$both"
+  elif HERMES_HOME="$pd" "$HERMES_BIN" config set model.default "$ARCHITECT2_MODEL" >/dev/null \
+       && HERMES_HOME="$pd" "$HERMES_BIN" config set model.provider "$ARCHITECT2_PROVIDER" >/dev/null; then
+    say "$p: model set to $both"
+    S_MODEL[$p]="$both"
+  else
+    echo "$p: ACTION NEEDED: setting the model failed. Run: $HERMES_BIN -p $p config set model.default $ARCHITECT2_MODEL && $HERMES_BIN -p $p config set model.provider $ARCHITECT2_PROVIDER"
+    S_MODEL[$p]="FAILED:$both"
+  fi
+}
+
 install_model() { # profile
   local p="$1" pd
   pd="$(profile_dir "$p")"
+  if [ "$p" = "$ARCHITECT2_ROLE" ]; then install_model_architect2 "$p"; return; fi
   card_role "$p" || { S_MODEL[$p]=-; return; }
   if [ -z "$MODEL_STANDARD" ]; then
     echo "$p: ACTION NEEDED: new profile inherits the active profile's model. Set a card-role model: $HERMES_BIN -p $p config set model <model>   (or set ISSUE_FLOW_MODEL_STANDARD and re-create)"
@@ -601,6 +648,10 @@ uninstall_profile() { # profile
   if [ "${#names[@]}" = 0 ]; then sk=-; skl=-; fi
   if [ "$p" = "$PM_ROLE" ]; then
     uninstall_planning_guard "$p"
+    gd="$PLAN_GD"
+  fi
+  if [ "$p" = "$INTERVIEW_ROLE" ]; then
+    uninstall_planning_guard "$p" interview
     gd="$PLAN_GD"
   fi
   if guarded "$p"; then
@@ -778,6 +829,7 @@ for p in "${ROLES[@]}"; do
   install_soul "$p" "${CREATED_NOW[$p]}"
   if guarded "$p"; then install_guard "$p"; fi
   if [ "$p" = "$PM_ROLE" ]; then install_planning_guard "$p"; fi
+  if [ "$p" = "$INTERVIEW_ROLE" ]; then install_planning_guard "$p" interview; fi
   install_tools "$p"
   if [ "${CREATED_NOW[$p]}" = 1 ]; then install_model "$p"; fi
 done
@@ -790,17 +842,22 @@ cat <<EOF
 
 After install, by hand:
   1. A shell hook runs only after consent. Approve it once for each guarded profile
-     (if-checker, if-verifier, if-auditor, if-explorer, if-product, if-architect, if-ux, if-qa), and
-     for if-pm, whose planning guard needs the same consent as the read-only guard, or the guard is
-     silently skipped: set auto-accept for each profile
-$(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN config set hooks_auto_accept true"; done)
+     (if-checker, if-verifier, if-auditor, if-explorer, if-product, if-architect, if-ux, if-qa,
+     if-architect-2), for if-pm, whose planning guard needs the same consent as the read-only guard,
+     and for if-interviewer (that guard in interview mode), or the guard is silently skipped: set
+     auto-accept for each profile
+$(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE" "$INTERVIEW_ROLE"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN config set hooks_auto_accept true"; done)
      then verify with
-$(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN hooks doctor"; done)
+$(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE" "$INTERVIEW_ROLE"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN hooks doctor"; done)
      The planning guard checks only the PM's planning-room turns; outside a room it lets everything pass.
+     The interview guard (if-interviewer) checks every session of that profile: it writes idea.md only.
   2. Set each profile's model and credentials (blank profiles copy the active profile's keys; a
-     profile created by this run got ISSUE_FLOW_MODEL_STANDARD, or an ACTION line above).
+     profile created by this run got ISSUE_FLOW_MODEL_STANDARD, or an ACTION line above;
+     if-architect-2 got ISSUE_FLOW_ARCHITECT_2_PROVIDER/ISSUE_FLOW_ARCHITECT_2_MODEL, and its provider
+     needs credentials of its own).
   3. Load the skills in running sessions with /reload-skills, or start new sessions.
   4. A running gateway serves a new profile only after its next profile rescan or a restart.
-     A planning room needs if-product, if-architect, if-ux and if-qa served: rescan or restart
-     the gateway after creating them. The planning roles have no skill.
+     A planning room needs if-product, if-architect, if-ux, if-qa and, when used, if-architect-2
+     served: rescan or restart the gateway after creating them. The interview (if-interviewer) is an
+     ordinary conversation and needs that profile served too. The planning roles have no skill.
 EOF
