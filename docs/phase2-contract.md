@@ -1121,7 +1121,7 @@ The operator's idea, in their own words:
 
 <kickoff text>
 
-@<pm>: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the members, by @mention, for the questions that must be answered before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions and facts only, no design. 4. Write the question queue to questions.json: blocking questions first, at most 12 open. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
+@<pm>: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the members, by @mention, for the questions that must be answered before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions and facts only, no design. 4. Write the question queue to questions.json: every question the operator must decide, grouped by subject, blocking questions first. There is no limit on the count: the operator answers them in a form. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
 ```
 
 REVIEW:
@@ -1133,7 +1133,7 @@ The operator answered <m> questions. The answers are in questions.json (commit <
 ...
 Note from the operator: <note>
 
-@<pm>: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members whose area an answer touches, and name the answers. The team may take several rounds while a round gathers facts or produces questions for the operator: say what each further round is for, and stop when a round brings nothing new. 3. Close the review: update the plan files; add a question to questions.json only when a plan cannot be written without its answer (blocking), at most 8 new; every other open point becomes an assumption with your choice, in open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what changed, then every open question in full under the questions heading.
+@<pm>: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members whose area an answer touches, and name the answers. The team may take several rounds while a round gathers facts or produces questions for the operator: say what each further round is for, and stop when a round brings nothing new. 3. Close the review: update the plan files; add to questions.json each new question that the operator must decide, as many as the answers raise, and mark as blocking only those without which a plan cannot be written; a point the team can decide itself becomes an assumption with your choice, in open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what changed, then every open question in full under the questions heading.
 ```
 (The note line is left out with no note. An answer with no option shows only the text.)
 
@@ -1235,3 +1235,114 @@ case, the form: grouping, order, nothing selected at first, choose all recommend
 request body, partial answers; the plan and approve controls with their questions; the
 publish control); `tests/test_planning_guard.py` (`questions.json` at the folder root is
 writable, `docs/questions.json` and `questions.js` are not).
+
+### 12.9 An interview before the team, no limit on questions, three pages
+
+Why (operator, 2026-12-06): a large idea did not fit a kickoff text and the operator expected
+to elaborate while answering questions, which the room did not give; the page held ideas,
+projects and clients in one long scroll; the queue limits (12 open, 8 new) made the lead hold
+questions back. The stage message texts of 12.8 are changed in place for the last point (IDEA
+step 4, REVIEW step 3): the constants in `projects.py` follow them character for character.
+
+**The interview.** One agent, the PM profile (`pmProfile`), talks with the operator alone in
+an ordinary conversation, where the `clarify` tool exists. It asks, the operator elaborates,
+it follows up, and it writes the result to `idea.md`. The team starts afterwards and reads it.
+The interview is part of stage Idea on the stepper.
+
+Registry: `stage` gains the value `interview`.
+
+| Command | Steps | stdout JSON |
+|---|---|---|
+| `idea add ... --interview [--kickoff ... \| --kickoff-file ...]` | As 12.3 (folder, room, context, registry) but no message is posted. With a kickoff: write it to `idea.md` in the form below, `git add idea.md`, commit `idea: first words`. Sets `stage` `interview`, `round` 0. `--interview` without a kickoff is valid. | as 12.3, plus `"interview": {...}` as in `idea show` |
+| `idea start --slug S` | Allowed in stage `interview` only, and refused while the room is working. Refused when `idea.md` is absent or holds only white space: "idea.md is empty: hold the interview first, or write the idea into it". Commit any uncommitted `idea.md` (`idea: brief`; nothing to commit is not an error). Post the IDEA-BRIEF message; set `stage` `idea`. A failed post leaves the stage; a rerun posts. | `{"slug", "commit": sha, "seq": n}` |
+
+`idea.md` written by `idea add --interview` with a kickoff (the date is the local date):
+
+```
+# <idea name>
+
+## The operator's first words (<YYYY-MM-DD>)
+
+<kickoff text>
+```
+
+`idea show` (and `idea add --interview`) gain, in stage `interview` only:
+
+```json
+"interview": {"profile": "if-pm", "prompt": "<the INTERVIEW prompt>", "ideaFile": true, "brief": false}
+```
+
+`ideaFile`: `idea.md` exists and is not only white space. `brief`: it has a line that is
+exactly `## Brief`. `process` in stage `interview` (the room is not read for it; no
+`paused`): `{"stage": "interview", "round": 0, "waitingOn": "you", "action": "interview",
+"openQuestions": 0, "blockingOpen": 0, "queueProblem": null}`.
+`idea questions`, `idea answer`, `idea plan`, `idea approve`, `idea continue` and `idea
+questions --request` are refused in stage `interview`: "the team has not started: finish the
+interview and start the team" (status 409 on the routes).
+
+INTERVIEW prompt (the text the page puts into a new conversation; the operator sends it):
+
+```
+[Planning interview: <idea name>]
+Load the skill project-planner and follow its section "Interview: before the team".
+Planning folder: <path>
+Interview me about this idea. Write what I say and the brief to idea.md in that folder. Do not plan, do not write a spec, do not build.
+```
+
+IDEA-BRIEF message:
+
+```
+[Planning process: stage Idea]
+The operator was interviewed about the idea. The operator's words and the brief are in idea.md (commit <sha>).
+
+@<pm>: 1. Read idea.md. Do not rewrite it. 2. Restate the idea in three sentences. 3. Ask the members, by @mention, to read idea.md and to give the questions that must be answered before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions and facts only, no design. Do not ask again what idea.md answers. 4. Write the question queue to questions.json: every question the operator must decide, grouped by subject, blocking questions first. There is no limit on the count: the operator answers them in a form. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
+```
+
+Routes: `POST /ideas` body gains `interview` (boolean, default false); with it `kickoff` is
+optional (absent, null or 0 to 8000 characters; an empty one counts as absent) and the argv
+gains `--interview`. `POST /ideas/{slug}/start` → `idea start` (12.8 route rules).
+
+**The page: one sidebar entry, three tabs.** One route (`/issue-flow-projects`) and one
+sidebar entry stay. The page has a tab bar: **Ideas**, **Projects**, **Clients**. The tab
+and the open idea are kept for the life of the app page (a module-level value), so that
+leaving for a conversation and coming back shows the same view. First view: Ideas.
+
+- **Ideas tab, list view.** "Plan an idea with the team" (opens the form, below) and
+  Refresh. One compact row for each idea: name, client, the current stage name with the
+  round, the sentence of 12.8, and one control "Open" (label "Answer N questions" when
+  `action` is `answer`, "Open the interview" when `interview`). No stepper, no form and
+  no remove control in the list.
+- **Ideas tab, idea view** (one idea; "All ideas" goes back). Heading: the idea name. Then
+  the stepper, the sentence, the stage's controls of 12.8 with the Questions form
+  (`action` `answer`), then a quiet block: room name, members, planning folder with "Copy
+  the path", Refresh, Remove idea. The questions are this view: no modal.
+- **Stage `interview` in the idea view.** Stepper: Idea is current. Sentence: "One agent
+  interviews you about the idea. Start the team when the brief is written." Controls:
+  "Open the interview in a new chat" (uses the page's existing new-chat function with
+  `interview.profile` and `interview.prompt`; where the app cannot open a chat, and always
+  beside it, "Copy the interview text"); a line "The interview saves to idea.md as it goes.
+  To continue it later, open its conversation under Sessions, or start a new one: it reads
+  what is saved."; and "Start the team" (disabled when `ideaFile` is false, with the reason
+  beside it; when `brief` is false it asks first: "The interview has not written a brief
+  yet. Start the team with what is in idea.md?"). Success: "Started. The team reads idea.md
+  and collects its questions." and the row's state reloads.
+- **The form "Plan an idea with the team"** gains a first choice (two radio controls):
+  "Interview me first" (selected at first; hint: "One agent asks you about the idea and you
+  answer at length. Best for a large idea.") and "Start the team now" (hint: "The team
+  starts from the text below."). With the interview the idea text is optional and its
+  label is "First words (optional)"; the submit control is "Create and open the idea".
+  After a success with the interview the page shows that idea's view.
+- **Projects tab:** "Add project", Refresh, the client tables with all their present
+  controls and panels. **Clients tab:** the clients panel and a line that says where the
+  settings are (Settings > Plugins > Projects). Nothing else changes in these two.
+- Data loads as now (one load for the page); a tab change starts no request except the
+  per-idea state reads of the Ideas tab, which run only while that tab shows.
+
+Tests: `tests/test_ideas.py` (`add --interview` with and without a kickoff: no message,
+`idea.md`, the commit, the stage; `interview` and `process` in `idea show`; `start`: each
+refusal, the exact IDEA-BRIEF text, the commit of an uncommitted `idea.md`, a rerun after a
+failed post; each refused command in stage `interview`; the changed IDEA and REVIEW texts);
+`tests/test_idea_routes.py` (`interview` in `POST /ideas`: argv, optional kickoff, each 400;
+`/start`); the page tests (tabs: which parts show on each, the kept view; the list row for
+each `action`; the idea view; the interview controls with their two questions; the form's
+two modes and request bodies).
