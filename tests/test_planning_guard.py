@@ -874,6 +874,136 @@ class Wire(Base):
         self.assertEqual(pg.hermes_home_of(str(self.hermes)), str(self.hermes))
 
 
+class InterviewMode(Base):
+    """`--interview` (contract 12.10): the rules of a room turn for every session; idea.md only."""
+
+    def iev(self, tool, session="cli-1", cwd=None, **tool_input):
+        return pg.evaluate(self.payload(tool, session, cwd, **tool_input), environ=self.env,
+                           roots=[str(self.scratch)], profile_home=str(self.profile), interview=True)
+
+    def iterm(self, command, cwd=None, session="cli-1"):
+        return self.iev("terminal", session=session, cwd=cwd, command=self.sub(command))
+
+    def test_idea_md_is_writable_in_a_planning_folder(self):
+        self.assertIsNone(self.iev("write_file", path=str(self.F / "idea.md"), content="# x\n"))
+        self.assertIsNone(self.iev("patch", path=str(self.F / "idea.md"), old_string="a", new_string="b"))
+        for cmd in ("echo x > F/idea.md", "tee F/idea.md", "cp S/a F/idea.md"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.iterm(cmd))
+
+    def test_every_other_plan_file_is_refused(self):
+        for rel in ("docs/specs/spec.md", "docs/specs/mockups/a.html", "docs/specs/render-spec.py",
+                    "docs/specs/assets/mermaid.min.js", "questions.json", "open-questions.md",
+                    "sub/idea.md", "src/app.js", ".git/config"):
+            with self.subTest(rel=rel):
+                self.assertIsNotNone(self.iev("write_file", path=str(self.F / rel), content="x"))
+                self.assertIsNotNone(self.iev("patch", path=str(self.F / rel), old_string="a", new_string="b"))
+                self.assertIsNotNone(self.iterm("echo x > F/%s" % rel))
+        # the same files are allowed in a room turn, so the difference is the mode
+        self.assertIsNone(self.ev("write_file", path=str(self.F / "docs/specs/spec.md"), content="x"))
+        self.assertIsNotNone(self.iterm("mkdir -p F/docs/specs/features"))
+        self.assertIsNotNone(self.iev("write_file", path=str(self.H / "idea.md"), content="x"))   # handed off
+        self.assertIsNotNone(self.iev("write_file", path=str(self.O / "idea.md"), content="x"))   # not a planning folder
+        self.assertIsNotNone(self.iev("write_file", path=str(self.F / "docs/../src/x"), content="x"))
+
+    def test_git_add_and_commit_only(self):
+        self.assertIsNone(self.iterm("cd F && git add idea.md && git commit -m x"))
+        self.assertIsNone(self.iterm("git add -A", cwd=self.F))
+        self.assertIsNotNone(self.iterm("cd O && git add -A"))
+        for cmd in ("git mv idea.md b.md", "git rm idea.md", "git restore idea.md", "git init", "git push"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(self.iterm("cd F && " + cmd))
+        self.assertIsNone(self.term("cd F && git mv docs/specs/spec.md docs/specs/b.md"))   # a room turn allows it
+
+    def test_build_commands_and_python_are_refused(self):
+        for cmd in ("npm install", "env make", "sudo docker ps", "sh -c 'cargo build'", "ls && node x.js",
+                    "python3 F/docs/specs/render-spec.py", "python3 -c 'print(1)'"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(self.iterm(cmd))
+        self.assertIsNone(self.term("python3 F/docs/specs/render-spec.py"))
+
+    def test_blocked_tools_stay_blocked(self):
+        for tool in ("execute_code", "skill_manage", "delegate_task", "cronjob"):
+            with self.subTest(tool=tool):
+                self.assertIn(tool, self.iev(tool, code="x"))
+
+    def test_active_for_every_source_and_with_no_state_db(self):
+        for sid in ("room-1", "cli-1", "tg-1", "no-such-session", None, ""):
+            with self.subTest(session=sid):
+                self.assertIsNotNone(self.iev("terminal", session=sid, command="npm install"))
+                self.assertIsNone(self.iev("write_file", session=sid, path=str(self.F / "idea.md"), content="x"))
+        self.db.unlink()
+        self.assertIsNotNone(self.iterm("npm install"))
+        self.assertIsNotNone(self.iev("write_file", path=str(self.F / "docs/specs/a.md"), content="x"))
+        self.assertIsNone(self.iev("write_file", path=str(self.F / "idea.md"), content="x"))
+
+    def test_an_unreadable_database_does_not_matter(self):
+        self.db.write_bytes(b"not a database")
+        self.assertIsNone(self.iev("write_file", path=str(self.F / "idea.md"), content="x"))
+
+    def test_no_registry_blocks_every_write(self):
+        (self.hermes / "issue-flow" / "projects.json").unlink()
+        self.assertIsNotNone(self.iev("write_file", path=str(self.F / "idea.md"), content="x"))
+
+    def test_the_flag_is_off_by_default(self):
+        self.assertIsNone(self.ev("write_file", session="cli-1", path="/etc/x", content="x"))
+        self.assertIsNone(self.ev("terminal", session="cli-1", command="npm install"))
+
+    def test_the_message_text_exactly(self):
+        self.assertEqual(pg.INTERVIEW_MESSAGE % "R",
+                         "issue-flow planning guard: R. An interview writes idea.md only. It never plans "
+                         "and never builds.")
+
+
+class InterviewWire(Base):
+    def setUp(self):
+        super().setUp()
+        for src in (PG, RO):
+            shutil.copy2(src, self.profile / "hooks" / src.name)
+        self.script = self.profile / "hooks" / "planning-guard.py"
+
+    def run_hook(self, payload):
+        return subprocess.run([sys.executable, str(self.script)], input=json.dumps(payload),
+                              capture_output=True, text=True, cwd=str(self.home), timeout=30)
+
+    def run_interview(self, payload, raw=None):
+        return subprocess.run([sys.executable, str(self.script), "--interview"],
+                              input=raw if raw is not None else json.dumps(payload),
+                              capture_output=True, text=True, cwd=str(self.home), timeout=30)
+
+    def test_allow_and_block_with_the_interview_message(self):
+        r = self.run_interview(self.payload("write_file", session="cli-1", path=str(self.F / "idea.md"), content="x"))
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        r = self.run_interview(self.payload("write_file", session="cli-1", path=str(self.F / "docs/specs/a.md"), content="x"))
+        self.assertEqual(r.returncode, 2)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["action"], "block")
+        self.assertTrue(out["message"].startswith("issue-flow planning guard: "), out["message"])
+        self.assertTrue(out["message"].endswith(". An interview writes idea.md only. It never plans and never builds."),
+                        out["message"])
+        self.assertNotIn("planning room", out["message"])
+
+    def test_without_the_flag_the_message_is_the_room_message(self):
+        r = self.run_hook(self.payload("terminal", command="npm install"))
+        self.assertTrue(json.loads(r.stdout)["message"].endswith(". " + TAIL))
+
+    def test_fails_closed(self):
+        for raw in ("", "not json", "[1]"):
+            with self.subTest(raw=raw):
+                r = self.run_interview(None, raw=raw)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("An interview writes idea.md only", json.loads(r.stdout)["message"])
+        (self.profile / "hooks" / "readonly-guard.py").unlink()
+        r = self.run_interview(self.payload("terminal", session="cli-1", command="ls"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("readonly-guard.py is missing", json.loads(r.stdout)["message"])
+
+    def test_no_state_db_needed(self):
+        self.db.unlink()
+        r = self.run_interview(self.payload("terminal", session="cli-1", command="npm install"))
+        self.assertEqual(r.returncode, 2)
+
+
 class EngineExtensionPoints(unittest.TestCase):
     """The read-only guard's extension points do nothing on their own."""
 

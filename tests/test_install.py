@@ -30,12 +30,15 @@ PM_SKILLS = ["issue-flow-pm", "spec-to-issues", "spec-update", "project-planner"
 ROLE_SKILLS = {r: [s] for r, s in ROLES.items()}
 ROLE_SKILLS["if-pm"] = PM_SKILLS
 PLANNING = ("if-product", "if-architect", "if-ux", "if-qa")        # contract 12.4: SOUL.md, guard, no skill
-ALL_ROLES = tuple(ROLES) + PLANNING                                 # install.sh's ROLES, in its order
-GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING
+INTERVIEWER = "if-interviewer"                                      # contract 12.10: interview guard, clarify on
+ARCHITECT2 = "if-architect-2"                                       # contract 12.10: own provider and model
+ALL_ROLES = tuple(ROLES) + PLANNING + (INTERVIEWER, ARCHITECT2)     # install.sh's ROLES, in its order
+GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING + (ARCHITECT2,)
+NO_SKILL = PLANNING + (INTERVIEWER, ARCHITECT2)                     # roles with a SOUL.md and no skill
 PM = "if-pm"                                                        # contract 12.6: the planning guard
-UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED and r != PM)
+UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED and r not in (PM, INTERVIEWER))
 PLANNING_MATCHER = "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
-CARD_ROLES = tuple(r for r in ALL_ROLES if r != "if-pm")           # get the default model on creation
+CARD_ROLES = tuple(r for r in ALL_ROLES if r not in ("if-pm", ARCHITECT2))   # get ISSUE_FLOW_MODEL_STANDARD on creation
 SKILL_CARD_ROLES = tuple(r for r in ROLES if r != "if-pm")         # card roles that carry one skill
 NEW_ROLES = ("if-auditor", "if-explorer", "if-scribe")
 SHARED = ["forge.md", "ste.md", "external-apis.md", "finding-policy.md"]
@@ -77,7 +80,7 @@ def build_repo(dest):
             (dest / "profiles" / role / "SOUL.md").write_text("placeholder %s soul\n" % role)
     # the planning roles have a SOUL.md and no skill; a SOUL.md not written yet gets a placeholder in
     # this copy only (TestPlanningSources checks the real repository)
-    for role in PLANNING:
+    for role in PLANNING + (INTERVIEWER, ARCHITECT2):
         if not (dest / "profiles" / role / "SOUL.md").is_file():
             (dest / "profiles" / role).mkdir(parents=True, exist_ok=True)
             (dest / "profiles" / role / "SOUL.md").write_text("placeholder %s soul\n" % role)
@@ -494,7 +497,7 @@ class FreshInstall(InstallBase):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
         sets = [c for c in self.calls() if " config set " in c]
-        self.assertEqual(len(sets), len(GUARDED) + 1, self.calls())   # + the PM's planning guard
+        self.assertEqual(len(sets), len(GUARDED) + 2, self.calls())   # + the PM's planning guard, the interviewer's interview guard
         for role in GUARDED:
             mine = [c for c in sets if c.startswith("HERMES_HOME=%s " % self.profile(role))]
             self.assertEqual(len(mine), 1, (role, sets))
@@ -515,7 +518,7 @@ class FreshInstall(InstallBase):
         self.assertEqual(cfg.read_text(), "hooks:\n  pre_tool_call:\n    - command: other.sh\n")
         # the other guarded roles, which had no hooks of their own, are registered through the CLI
         sets = [c for c in self.calls() if " config set " in c and not c.startswith("HERMES_HOME=%s " % self.profile(PM))]
-        self.assertEqual(len(sets), len(GUARDED) - 1, sets)
+        self.assertEqual(len(sets), len(GUARDED), sets)   # GUARDED - if-checker + the interviewer
         for role in GUARDED:
             self.assertEqual(any("HERMES_HOME=%s " % self.profile(role) in c for c in sets), role != "if-checker")
         self.assertIn("ACTION NEEDED", r.stdout)
@@ -573,7 +576,7 @@ class Idempotent(InstallBase):
         self.assertEqual(self.calls(), calls_before)
         self.assertNotIn("installed skill", r.stdout)
         for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
-            self.assertIn("skill=-" if any(l.startswith("SUMMARY %s:" % p) for p in PLANNING) else "skill=unchanged", l)
+            self.assertIn("skill=-" if any(l.startswith("SUMMARY %s:" % p) for p in NO_SKILL) else "skill=unchanged", l)
             self.assertIn("soul=unchanged", l)
 
     def test_second_run_with_create_flag_creates_nothing_more(self):
@@ -608,8 +611,8 @@ class Profiles(InstallBase):
         r = self.run_install("--create-profiles")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         creates = [c for c in self.calls() if " profile create " in c]
-        self.assertEqual(len(creates), 9, creates)  # all but if-worker and if-checker were missing
-        for c, role in zip(creates, ("if-pm", "if-verifier", "if-auditor", "if-explorer", "if-scribe") + PLANNING):
+        self.assertEqual(len(creates), 11, creates)  # all but if-worker and if-checker were missing
+        for c, role in zip(creates, ("if-pm", "if-verifier", "if-auditor", "if-explorer", "if-scribe") + PLANNING + (INTERVIEWER, ARCHITECT2)):
             self.assertIn("profile create %s " % role, c)
         for c in creates:
             self.assertIn("--no-alias", c)
@@ -1208,8 +1211,8 @@ class NewRoles(InstallBase):
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr)
         have = sorted(role for role in ALL_ROLES if (self.profile(role) / "hooks" / "readonly-guard.py").exists()
-                      and role != PM)     # the PM has the file as the planning guard's engine
-        self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer", *PLANNING]))
+                      and role not in (PM, INTERVIEWER))     # those two have the file as the planning guard's engine
+        self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer", *PLANNING, ARCHITECT2]))
         sets = [c for c in self.calls() if " config set " in c and "readonly-guard.py" in c]
         self.assertEqual(sorted(Path(c.split()[0].split("=", 1)[1]).name for c in sets), have)
         for role in ("if-scribe", "if-worker"):
@@ -1247,7 +1250,7 @@ class NewRoles(InstallBase):
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.calls(), [c for c in self.all_calls()[:n] if " tools list" not in c])
         for l in [l for l in r.stdout.splitlines() if l.startswith("SUMMARY")]:
-            if not any(l.startswith("SUMMARY %s:" % p) for p in PLANNING):
+            if not any(l.startswith("SUMMARY %s:" % p) for p in NO_SKILL):
                 self.assertIn("skill=unchanged", l)
             self.assertIn("tools=unchanged", l)
 
@@ -1291,7 +1294,7 @@ class ModelStep(InstallBase):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "m1"})
         self.assertEqual(r.returncode, 0, r.stderr)
         got = sorted(Path(c.split()[0].split("=", 1)[1]).name for c in self.model_calls())
-        self.assertEqual(got, sorted(["if-auditor", "if-explorer", "if-scribe", "if-verifier", *PLANNING]))
+        self.assertEqual(got, sorted(["if-auditor", "if-explorer", "if-scribe", "if-verifier", *PLANNING, INTERVIEWER]))   # not if-architect-2: its model is model.default/provider
         for role in ("if-worker", "if-checker"):
             self.assertIn("model=-", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
         # without the variable: ACTION lines only for the created ones
@@ -1602,7 +1605,7 @@ class PlanningGuardInstall(InstallBase):
         self.assertIn("guard=planning:installed,registered", self.summary(r))
         # no other profile gets the planning guard
         for role in ALL_ROLES:
-            if role != PM:
+            if role not in (PM, INTERVIEWER):
                 self.assertFalse((self.profile(role) / "hooks" / "planning-guard.py").exists(), role)
                 cfg = self.profile(role) / "config.yaml"
                 self.assertNotIn("planning-guard", cfg.read_text() if cfg.exists() else "", role)
@@ -1760,6 +1763,298 @@ class PlanningGuardInstall(InstallBase):
         self.assertEqual(run("r", str(folder / "src/app.js")), 2)
         self.assertEqual(run("c", str(folder / "src/app.js")), 0)
         self.assertEqual(sorted(p.name for p in self.hooks().iterdir()), ["planning-guard.py", "readonly-guard.py"])
+
+
+class InterviewerAndArchitect2(InstallBase):
+    """Contract 12.10: if-interviewer (interview guard, clarify on) and if-architect-2 (own provider/model)."""
+
+    NEW = (INTERVIEWER, ARCHITECT2)
+    DESCRIPTIONS = {
+        INTERVIEWER: "issue-flow interviewer: talks an idea through with the operator before the planning room and writes idea.md; writes nothing else.",
+        ARCHITECT2: "issue-flow second architect: an independent view of the architecture from another model in a planning room; read-only.",
+    }
+
+    def hooks(self, role=INTERVIEWER):
+        return self.profile(role) / "hooks"
+
+    def command(self):
+        return "python3 %s --interview" % (self.hooks() / "planning-guard.py")
+
+    def entry(self):
+        return {"matcher": PLANNING_MATCHER, "command": self.command(), "timeout": 10, "fail_closed": True}
+
+    def listed(self, role):
+        r = subprocess.run([str(FAKE), "config", "get", "--json", "hooks.pre_tool_call"], capture_output=True,
+                           text=True, env=dict(self.env, HERMES_HOME=str(self.profile(role))))
+        return json.loads(r.stdout) if r.returncode == 0 else None
+
+    def summary(self, r, role):
+        return [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0]
+
+    def role_calls(self, role):
+        return [c for c in self.calls() if c.startswith("HERMES_HOME=%s " % self.profile(role)) and " config " in c]
+
+    def model_calls(self, role):
+        return [c for c in self.role_calls(role) if " config set model" in c]
+
+    # ---- sources, SOUL, no skill
+    def test_the_real_repository_has_a_soul_for_each(self):
+        for role in self.NEW:
+            self.assertTrue((ROOT / "profiles" / role / "SOUL.md").read_text().strip(), role)
+
+    def test_a_missing_soul_stops_the_run_before_any_change(self):
+        self.make_profiles()
+        for role in self.NEW:
+            src = self.repo / "profiles" / role / "SOUL.md"
+            saved = src.read_bytes()
+            src.unlink()
+            try:
+                before = snapshot(self.home)
+                r = self.run_install()
+                self.assertNotEqual(r.returncode, 0, role)
+                self.assertIn("missing %s" % src, r.stderr)
+                self.assertEqual(snapshot(self.home), before)
+                self.assertEqual(self.calls(), [])
+            finally:
+                src.write_bytes(saved)
+
+    def test_creation_soul_description_and_no_skill(self):
+        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        for role in self.NEW:
+            creates = [c for c in self.calls() if " profile create %s " % role in c]
+            self.assertEqual(len(creates), 1, role)
+            self.assertIn(self.DESCRIPTIONS[role], creates[0])
+            self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
+                             (self.repo / "profiles" / role / "SOUL.md").read_bytes(), role)
+            self.assertEqual(list((self.profile(role) / "skills").iterdir()), [], role)
+            line = self.summary(r, role)
+            self.assertIn("skill=- skills=- soul=installed", line)
+            self.assertIn("profile=created", line)
+            self.assertIn("tools=set", line)
+
+    def test_a_non_empty_soul_is_kept_without_force(self):
+        self.make_profiles()
+        for role in self.NEW:
+            (self.profile(role) / "SOUL.md").write_text("mine\n")
+        r = self.run_install()
+        for role in self.NEW:
+            self.assertEqual((self.profile(role) / "SOUL.md").read_text(), "mine\n")
+            self.assertIn("soul=kept", self.summary(r, role))
+        r = self.run_install("--force-soul")
+        for role in self.NEW:
+            self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
+                             (self.repo / "profiles" / role / "SOUL.md").read_bytes())
+
+    # ---- toolsets
+    def test_interviewer_has_the_toolsets_of_if_product_with_clarify_on(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        want = dict(self.tool_state("if-product"), clarify="enabled")
+        self.assertEqual(self.tool_state(INTERVIEWER), want)
+        self.assertEqual(self.tool_state("if-product")["clarify"], "disabled")
+        self.assertEqual(self.tool_state(INTERVIEWER)["web"], "enabled")
+        self.assertEqual(self.tool_state(INTERVIEWER)["browser"], "disabled")
+
+    def test_architect_2_has_the_toolsets_of_if_architect(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertEqual(self.tool_state(ARCHITECT2), self.tool_state("if-architect"))
+        self.assertEqual(self.tool_state(ARCHITECT2)["clarify"], "disabled")
+
+    # ---- guards
+    def test_interviewer_gets_the_guard_files_and_one_entry_with_the_flag(self):
+        self.make_profiles()
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        for name in ("planning-guard.py", "readonly-guard.py"):
+            f = self.hooks() / name
+            self.assertEqual(f.read_bytes(), (self.repo / "hooks" / name).read_bytes(), name)
+            self.assertEqual(oct(f.stat().st_mode & 0o777), "0o755", name)
+        self.assertEqual(self.listed(INTERVIEWER), [self.entry()])
+        self.assertEqual(self.entry()["command"], "python3 %s/profiles/if-interviewer/hooks/planning-guard.py --interview"
+                         % self.home)
+        sets = [c for c in self.role_calls(INTERVIEWER) if " config set hooks.pre_tool_call" in c]
+        self.assertEqual(len(sets), 1)
+        self.assertIn("guard=interview:installed,registered", self.summary(r, INTERVIEWER))
+        self.assertNotIn("readonly-guard", (self.profile(INTERVIEWER) / "config.yaml").read_text())
+
+    def test_the_pm_command_has_no_flag_and_architect_2_has_the_read_only_guard(self):
+        self.make_profiles()
+        r = self.run_install()
+        self.assertEqual(self.listed(PM)[0]["command"], "python3 %s" % (self.profile(PM) / "hooks" / "planning-guard.py"))
+        cfg = (self.profile(ARCHITECT2) / "config.yaml").read_text()
+        self.assertIn("readonly-guard.py", cfg)
+        self.assertNotIn("planning-guard", cfg)
+        self.assertFalse((self.hooks(ARCHITECT2) / "planning-guard.py").exists())
+        self.assertTrue((self.hooks(ARCHITECT2) / "readonly-guard.py").is_file())
+        self.assertIn("guard=installed,registered", self.summary(r, ARCHITECT2))
+
+    def test_other_entries_of_the_interviewer_are_kept_and_an_entry_without_the_flag_is_replaced(self):
+        self.make_profiles()
+        other = {"matcher": "terminal", "command": "/usr/local/bin/audit.sh", "timeout": 5}
+        old = {"matcher": PLANNING_MATCHER, "command": "python3 %s" % (self.hooks() / "planning-guard.py"),
+               "timeout": 10, "fail_closed": True}
+        (self.profile(INTERVIEWER) / "config.yaml").write_text(
+            "hooks:\n  pre_tool_call: %s\n" % json.dumps([other, old]))
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.listed(INTERVIEWER), [other, self.entry()])
+        self.assertIn("guard=interview:installed,registered", self.summary(r, INTERVIEWER))
+
+    def test_the_installed_interview_guard_runs_with_its_flag_from_the_profile(self):
+        self.make_profiles()
+        self.run_install()
+        folder = self.tmp / "plan"
+        (folder / "docs" / "specs").mkdir(parents=True)
+        (self.home / "issue-flow").mkdir()
+        (self.home / "issue-flow" / "projects.json").write_text(
+            json.dumps({"ideas": [{"path": str(folder), "status": "interview"}]}))
+        cmd = self.entry()["command"].split()
+
+        def run(path):
+            payload = {"tool_name": "write_file", "tool_input": {"path": path, "content": "x"},
+                       "session_id": "any", "cwd": str(self.tmp)}
+            return subprocess.run(cmd, input=json.dumps(payload), capture_output=True, text=True)
+        self.assertEqual(run(str(folder / "idea.md")).returncode, 0)
+        r = run(str(folder / "docs/specs/spec.md"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("An interview writes idea.md only", r.stdout)
+        self.assertEqual(sorted(p.name for p in self.hooks().iterdir()), ["planning-guard.py", "readonly-guard.py"])
+
+    # ---- model and provider
+    def test_architect_2_gets_two_config_set_calls_with_the_defaults(self):
+        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        home = self.profile(ARCHITECT2)
+        self.assertEqual(self.model_calls(ARCHITECT2), ["HERMES_HOME=%s config set model.default gpt-6.2-sol" % home,
+                                                        "HERMES_HOME=%s config set model.provider openai-codex" % home])
+        cfg = (home / "config.yaml").read_text()
+        self.assertIn("model.default: gpt-6.2-sol", cfg)
+        self.assertIn("model.provider: openai-codex", cfg)
+        self.assertNotIn("std-m", cfg)
+        self.assertIn("model=openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+        self.assertFalse([c for c in self.calls() if " config set model " in c and str(home) in c])
+
+    def test_architect_2_values_come_from_the_environment(self):
+        env = {"ISSUE_FLOW_ARCHITECT_2_PROVIDER": "prov-x", "ISSUE_FLOW_ARCHITECT_2_MODEL": "mod-y"}
+        r = self.run_install("--create-profiles", env=env)    # no ISSUE_FLOW_MODEL_STANDARD: still set
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        home = self.profile(ARCHITECT2)
+        self.assertEqual(self.model_calls(ARCHITECT2), ["HERMES_HOME=%s config set model.default mod-y" % home,
+                                                        "HERMES_HOME=%s config set model.provider prov-x" % home])
+        self.assertIn("model=prov-x/mod-y", self.summary(r, ARCHITECT2))
+        self.assertNotIn("%s: ACTION NEEDED: new profile" % ARCHITECT2, r.stdout)
+
+    def test_an_empty_variable_means_the_default(self):
+        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_ARCHITECT_2_PROVIDER": "", "ISSUE_FLOW_ARCHITECT_2_MODEL": ""})
+        self.assertIn("model=openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+
+    def test_interviewer_gets_the_standard_model_like_a_card_role(self):
+        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
+        self.assertEqual(self.model_calls(INTERVIEWER), ["HERMES_HOME=%s config set model std-m" % self.profile(INTERVIEWER)])
+        self.assertIn("model=set", self.summary(r, INTERVIEWER))
+
+    def test_without_the_standard_variable_the_interviewer_gets_an_action_line(self):
+        r = self.run_install("--create-profiles")
+        self.assertEqual(len([l for l in r.stdout.splitlines()
+                              if l.startswith(INTERVIEWER + ": ACTION NEEDED: new profile")]), 1)
+        self.assertEqual(self.model_calls(INTERVIEWER), [])
+
+    def test_an_existing_profile_gets_no_model_and_no_provider(self):
+        self.make_profiles()
+        r = self.run_install(env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
+        for role in self.NEW:
+            self.assertEqual(self.model_calls(role), [], role)
+            self.assertIn("model=-", self.summary(r, role))
+
+    def test_a_failing_config_set_is_reported_with_both_commands(self):
+        r = self.run_install("--create-profiles", env={"FAKE_CONFIG_FAIL": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("model=FAILED:openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+        self.assertIn("%s: ACTION NEEDED: setting the model failed" % ARCHITECT2, r.stdout)
+        self.assertIn("config set model.default gpt-6.2-sol", r.stdout)
+        self.assertIn("config set model.provider openai-codex", r.stdout)
+
+    # ---- idempotency, dry run, uninstall, texts
+    def test_a_second_run_changes_nothing_and_sets_nothing(self):
+        env = {"ISSUE_FLOW_MODEL_STANDARD": "std-m"}
+        self.assertEqual(self.run_install("--create-profiles", env=env).returncode, 0)
+        before, n = snapshot(self.home), len(self.all_calls())
+        r = self.run_install("--create-profiles", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual([c for c in self.all_calls()[n:] if " config " in c], [])
+        self.assertIn("guard=interview:unchanged,registered", self.summary(r, INTERVIEWER))
+        self.assertIn("guard=unchanged,registered", self.summary(r, ARCHITECT2))
+        self.assertIn("model=-", self.summary(r, ARCHITECT2))
+        self.assertIn("tools=unchanged", self.summary(r, INTERVIEWER))
+
+    def test_dry_run_changes_nothing_and_reports_both_steps(self):
+        r = self.run_install("--dry-run", "--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(list(self.home.rglob("*")), [])
+        self.assertEqual(self.all_calls(), [])
+        for role in self.NEW:
+            self.assertIn("[dry-run] %s: create profile" % role, r.stdout)
+            self.assertIn("[dry-run] %s: installed SOUL.md" % role, r.stdout)
+        self.assertIn("[dry-run] if-interviewer: register interview guard", r.stdout)
+        self.assertIn("--interview", [l for l in r.stdout.splitlines() if "register interview guard" in l][0])
+        self.assertIn("guard=interview:installed,would-register", self.summary(r, INTERVIEWER))
+        self.assertIn("[dry-run] if-architect-2: set model: HERMES_HOME=%s %s config set model.default gpt-6.2-sol;"
+                      % (self.profile(ARCHITECT2), FAKE), r.stdout)
+        self.assertIn("config set model.provider openai-codex", r.stdout)
+        self.assertIn("model=would-set:openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+        self.make_profiles()
+        before = snapshot(self.home)
+        self.assertEqual(self.run_install("--dry-run").returncode, 0)
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_uninstall_removes_the_interview_entry_and_files_and_keeps_the_rest(self):
+        self.make_profiles()
+        other = {"command": "/usr/local/bin/audit.sh"}
+        (self.profile(INTERVIEWER) / "config.yaml").write_text("hooks:\n  pre_tool_call: %s\n" % json.dumps([other]))
+        self.run_install()
+        self.assertEqual(self.listed(INTERVIEWER), [other, self.entry()])
+        r = self.run_install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.listed(INTERVIEWER), [other])
+        self.assertEqual(list(self.hooks().iterdir()), [])
+        self.assertTrue((self.profile(INTERVIEWER) / "SOUL.md").is_file())
+        self.assertIn("guard=interview:removed,unregistered", self.summary(r, INTERVIEWER))
+        self.assertFalse((self.hooks(ARCHITECT2) / "readonly-guard.py").exists())
+        self.assertIn("guard=removed,config-entry-remains", self.summary(r, ARCHITECT2))
+        before = snapshot(self.home)
+        r = self.run_install("--uninstall")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertIn("guard=interview:absent,not-registered", self.summary(r, INTERVIEWER))
+
+    def test_uninstall_dry_run_and_absent_profiles(self):
+        r = self.run_install("--uninstall")
+        for role in self.NEW:
+            self.assertIn("SUMMARY %s: profile=absent" % role, r.stdout)
+        self.make_profiles()
+        self.run_install()
+        before, n = snapshot(self.home), len(self.all_calls())
+        r = self.run_install("--uninstall", "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(len(self.all_calls()), n)
+        self.assertIn("guard=interview:removed,would-unregister", self.summary(r, INTERVIEWER))
+
+    def test_help_and_closing_notes_name_both_roles(self):
+        out = self.run_install("--help").stdout
+        for text in (INTERVIEWER, ARCHITECT2, "ISSUE_FLOW_ARCHITECT_2_PROVIDER", "ISSUE_FLOW_ARCHITECT_2_MODEL",
+                     "--interview", "thirteen"):
+            self.assertIn(text, out)
+        self.assertIn("the hermes CLI only for --create-profiles", out)
+        self.assertNotIn("set -euo", out)
+        self.make_profiles()
+        r = self.run_install()
+        for role in self.NEW:
+            for cmd in ("config set hooks_auto_accept true", "hooks doctor"):
+                self.assertIn("HERMES_HOME=%s %s %s" % (self.profile(role), FAKE, cmd), r.stdout, (role, cmd))
+        self.assertIn("if-architect-2", r.stdout.split("A running gateway")[1])
+        self.assertIn("interview", r.stdout.split("A running gateway")[1])
 
 
 if __name__ == "__main__":

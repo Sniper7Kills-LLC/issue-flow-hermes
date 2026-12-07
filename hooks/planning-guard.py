@@ -22,6 +22,12 @@ hooks/readonly-guard.py:
    with the planning differences: git add/commit/mv/rm/restore/init in a planning folder; build,
    install and deploy tools blocked whatever their arguments; python only for render-spec.py.
 Standard library only. Best effort, not a sandbox (see the contract).
+
+`--interview` (contract 12.10, the profile if-interviewer): the rules above apply to every session
+of the profile whatever its source (no state.db read), with one difference: the only writable plan
+file is idea.md at the root of a planning folder, no directory may be made, python runs nothing, and
+of the git extras only add and commit are allowed. The block message names the interview. A failure
+to run the guard blocks in this mode as well. Without the flag nothing here changes.
 """
 
 import importlib.util
@@ -78,6 +84,11 @@ MESSAGE = ("issue-flow planning guard: %s. A planning room writes the plan only 
            "open-questions.md, docs/specs/). It never builds: no code, no working prototype, no "
            "scaffold, no repository, no install, no deploy. Describe the behaviour in the spec; a "
            "mockup is static HTML and CSS with no script. Building starts after the hand-off.")
+INTERVIEW_FLAG = "--interview"
+INTERVIEW_PLAN_FILES = {"idea.md"}
+INTERVIEW_GIT = {"add", "commit"}
+INTERVIEW_MESSAGE = ("issue-flow planning guard: %s. An interview writes idea.md only. It never plans and "
+                     "never builds.")
 
 
 class DbError(Exception):
@@ -211,8 +222,9 @@ def make_guard_class(E):
     POSITIONALS = {"timeout": 1, "taskset": 1, "chrt": 1}
 
     class PlanningGuard(E.Guard):
-        def __init__(self, cwd, scratch_roots, environ, folders):
+        def __init__(self, cwd, scratch_roots, environ, folders, interview=False):
             E.Guard.__init__(self, cwd, scratch_roots, None, environ)
+            self.interview = interview
             self.folders = sorted(folders, key=len, reverse=True)   # innermost folder decides
 
         # ------------------------------------------------------------ rule 4: write targets
@@ -234,6 +246,19 @@ def make_guard_class(E):
             rel = "." if p == f else posixpath.relpath(p, f)
             if ".git" in rel.split("/"):
                 return "%s: %s is under .git/ (git writes there itself; nothing else does)" % (what, p)
+            if self.interview:
+                if directory:
+                    return "%s: an interview makes no directory (%s)" % (what, rel)
+                if os.path.isdir(p):
+                    return "%s: %s is a directory; name the file" % (what, p)
+                if rel not in INTERVIEW_PLAN_FILES:
+                    return "%s: %s may not be written (an interview writes idea.md only)" % (what, rel)
+                try:
+                    if os.path.isfile(p) and os.stat(p).st_nlink > 1:
+                        return "%s: %s has other hard links outside this path" % (what, p)
+                except OSError:
+                    pass
+                return None
             if directory:
                 if rel in (".", "docs", "docs/specs") or rel.startswith("docs/specs/"):
                     return None
@@ -425,6 +450,8 @@ def make_guard_class(E):
                 raise E.Block("%s can rename a command; not in a planning room" % cmd)
             if cmd == "find" and any(a in ("-execdir", "-okdir") for a in argt):
                 raise E.Block("find -execdir runs a command in directories this guard cannot follow")
+            if self.interview and PYTHON.match(cmd):
+                raise E.Block("%s is blocked in an interview: it runs nothing" % cmd)
             if PYTHON.match(cmd):
                 self.check_python(cmd, args, st)
             if cmd in ("cp", "mv", "ln", "install", "rsync"):
@@ -483,6 +510,8 @@ def make_guard_class(E):
         def git_allows(self, global_opts, sub, rest, st):
             if sub not in GIT_EXTRA:
                 return False
+            if self.interview and sub not in INTERVIEW_GIT:
+                raise E.Block("git %s is not allowed in an interview (only add and commit in a planning folder)" % sub)
             for k in GIT_ENV_KEYS:
                 if self.environ.get(k):
                     raise E.Block("git %s: %s is set in the environment" % (sub, k))
@@ -568,7 +597,7 @@ def added_lines(body):
     return [line[1:] for line in body.splitlines() if line.startswith("+") and not line.startswith("+++")]
 
 
-def room_rules(payload, environ, roots, profile_home):
+def room_rules(payload, environ, roots, profile_home, interview=False):
     tool = payload.get("tool_name")
     if not isinstance(tool, str) or not tool:
         return "hook input has no tool_name"
@@ -590,7 +619,7 @@ def room_rules(payload, environ, roots, profile_home):
     if tool == "terminal" and isinstance(wd, str) and wd:
         start = E.real(wd) if wd.startswith("/") else (E.real(posixpath.join(cwd, wd)) if cwd else None)
     rts = E.scratch_roots(environ) if roots is None else list(roots)
-    g = make_guard_class(E)(start, rts, environ, folders)
+    g = make_guard_class(E)(start, rts, environ, folders, interview)
     try:
         if tool in ("write_file", "patch"):
             paths = E.patch_paths(args)
@@ -634,12 +663,17 @@ def room_rules(payload, environ, roots, profile_home):
         return "command too deeply nested to inspect"
 
 
-def evaluate(payload, environ=None, roots=None, profile_home=None):
-    """None to allow, else the block reason."""
+def evaluate(payload, environ=None, roots=None, profile_home=None, interview=False):
+    """None to allow, else the block reason. interview: every session is checked (contract 12.10)."""
     environ = os.environ if environ is None else environ
     profile_home = PROFILE_HOME if profile_home is None else profile_home
     if not isinstance(payload, dict):
         return "hook input is not a JSON object"
+    if interview:
+        try:
+            return room_rules(payload, environ, roots, profile_home, True)
+        except Exception as exc:  # fail closed
+            return "guard error (%s: %s)" % (type(exc).__name__, exc)
     sid = payload.get("session_id")
     if not isinstance(sid, str) or not sid:
         return None
@@ -658,16 +692,22 @@ def evaluate(payload, environ=None, roots=None, profile_home=None):
         return "guard error (%s: %s)" % (type(exc).__name__, exc)
 
 
-def main():
+def main(argv=None):
+    interview = INTERVIEW_FLAG in (sys.argv[1:] if argv is None else argv)
     try:
         payload = json.loads(sys.stdin.read())
     except Exception as exc:
         reason = "unreadable hook input (%s)" % type(exc).__name__
     else:
-        reason = evaluate(payload)
+        try:
+            reason = evaluate(payload, interview=interview)
+        except Exception as exc:  # interview mode fails closed on any error
+            if not interview:
+                raise
+            reason = "guard error (%s: %s)" % (type(exc).__name__, exc)
     if reason is None:
         return 0
-    message = MESSAGE % reason
+    message = (INTERVIEW_MESSAGE if interview else MESSAGE) % reason
     sys.stdout.write(json.dumps({"action": "block", "message": message}) + "\n")
     sys.stderr.write(message + "\n")
     return BLOCK_EXIT
