@@ -1254,7 +1254,7 @@ Registry: `stage` gains the value `interview`.
 | Command | Steps | stdout JSON |
 |---|---|---|
 | `idea add ... --interview [--kickoff ... \| --kickoff-file ...]` | As 12.3 (folder, room, context, registry) but no message is posted. With a kickoff: write it to `idea.md` in the form below, `git add idea.md`, commit `idea: first words`. Sets `stage` `interview`, `round` 0. `--interview` without a kickoff is valid. | as 12.3, plus `"interview": {...}` as in `idea show` |
-| `idea start --slug S` | Allowed in stage `interview` only, and refused while the room is working. Refused when `idea.md` is absent or holds only white space: "idea.md is empty: hold the interview first, or write the idea into it". Commit any uncommitted `idea.md` (`idea: brief`; nothing to commit is not an error). Post the IDEA-BRIEF message; set `stage` `idea`. A failed post leaves the stage; a rerun posts. | `{"slug", "commit": sha, "seq": n}` |
+| `idea start --slug S` | Allowed in stage `interview` only, and refused while the room is working. Refused when `ideaFile` (below) is false: "idea.md is empty: hold the interview first, or write the idea into it". Commit any uncommitted `idea.md` (`idea: brief`; nothing to commit is not an error). Post the IDEA-BRIEF message; set `stage` `idea`. A failed post leaves the stage; a rerun posts. | `{"slug", "commit": sha, "seq": n}` |
 
 `idea.md` written by `idea add --interview` with a kickoff (the date is the local date):
 
@@ -1272,7 +1272,7 @@ Registry: `stage` gains the value `interview`.
 "interview": {"profile": "if-interviewer", "prompt": "<the INTERVIEW prompt>", "ideaFile": true, "brief": false}
 ```
 
-`ideaFile`: `idea.md` exists and is not only white space. `brief`: it has a line that is
+`ideaFile`: `idea.md` exists and holds more than white space and the header that `idea add` writes. `brief`: it has a line that is
 exactly `## Brief`. `process` in stage `interview` (the room is not read for it; no
 `paused`): `{"stage": "interview", "round": 0, "waitingOn": "you", "action": "interview",
 "openQuestions": 0, "blockingOpen": 0, "queueProblem": null}`.

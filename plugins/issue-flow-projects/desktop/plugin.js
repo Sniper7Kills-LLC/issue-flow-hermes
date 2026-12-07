@@ -2,7 +2,7 @@
 // registry. One ESM file, no build step, no JSX, no external resource. Imports only what a disk
 // plugin may import: @hermes/plugin-sdk, react, react/jsx-runtime.
 //
-// One page "Projects" with a sidebar nav entry, a "Plan an idea with the team" form and an "Ideas" section (contract 12.5), and one settings page (Settings > Plugins); a project with a spec has a "Spec" control that shows the rendered spec read-only in the kit's SandboxedFrame, with a comment panel (SpecView below). All
+// One page "Projects" with a sidebar nav entry and three tabs (Ideas, Projects, Clients; contract 12.9), with the "Plan an idea with the team" form and the ideas (contract 12.5, 12.8, 12.9), and one settings page (Settings > Plugins); a project with a spec has a "Spec" control that shows the rendered spec read-only in the kit's SandboxedFrame, with a comment panel (SpecView below). All
 // data goes through ctx.rest (the one function `call` below) to the routes of dashboard/plugin_api.py
 // (mounted at /api/plugins/issue-flow-projects/); nothing else is called. The page shows the registry
 // first (fast) and the card counts afterwards (one `hermes` call per board, seconds to half a
@@ -68,6 +68,10 @@ const S = {
   frame: { width: '100%', height: '100%', border: 0 },
   comment: { display: 'flex', flexDirection: 'column', gap: '2px', padding: '6px 8px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '4px' },
   text: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+  tabs: { display: 'flex', flexWrap: 'wrap', flexShrink: 0, gap: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' },
+  tab: { padding: '6px 14px', border: 0, borderBottom: '2px solid transparent', background: 'transparent', color: 'var(--ui-text-secondary)', font: 'inherit', cursor: 'pointer' },
+  tabOn: { padding: '6px 14px', border: 0, borderBottom: '2px solid var(--ui-accent)', background: 'transparent', color: 'inherit', font: 'inherit', fontWeight: 600, cursor: 'pointer' },
+  panel: { display: 'flex', flexDirection: 'column', flexShrink: 0, gap: '16px' },
   chip: { display: 'inline-block', marginRight: '4px', padding: '0 6px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '999px', fontSize: '0.75rem' }
 }
 
@@ -178,6 +182,7 @@ const ROLES = [
   { key: 'pm', label: 'PM', profile: null, fixed: true, on: true, concern: 'Leads the room, writes the spec files and asks you the questions.' },
   { key: 'product', label: 'Product', profile: 'if-product', on: true, concern: 'Who the users are, what the product must do and what comes first.' },
   { key: 'architect', label: 'Architect', profile: 'if-architect', on: true, concern: 'How it is built: the repositories, their borders and what they need from each other.' },
+  { key: 'architect2', label: 'Architect 2', profile: 'if-architect-2', on: true, concern: 'A second view of the architecture, from another model: where it differs from the architect, and what both missed.' },
   { key: 'ux', label: 'UX', profile: 'if-ux', on: false, concern: 'How people use it: flows, screens and wording.' },
   { key: 'qa', label: 'QA', profile: 'if-qa', on: false, concern: 'How each feature is checked: acceptance criteria and risks.' }
 ]
@@ -190,15 +195,22 @@ function slugOf(name) {
 // The members of the request, or undefined when the team is the default one (the script then uses its own pmProfile).
 function membersOf(checked, pmProfile) {
   const chosen = ROLES.filter(r => r.fixed || checked[r.key])
-  if (chosen.length === 3 && chosen.every(r => r.fixed || r.on)) return undefined
+  if (chosen.length === ROLES.filter(r => r.fixed || r.on).length && chosen.every(r => r.fixed || r.on)) return undefined
   return chosen.map(r => r.profile || pmProfile)
 }
+
+// The two ways to start (contract 12.9).
+const MODES = [
+  { key: 'interview', label: 'Interview me first', hint: 'One agent asks you about the idea and you answer at length. Best for a large idea.' },
+  { key: 'team', label: 'Start the team now', hint: 'The team starts from the text below.' }
+]
 
 const IDEA_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufeff]/
 const ideaChars = text => Array.from(text.trim()).length // characters as the script counts them, not UTF-16 units
 
-function kickoffProblem(text) {
-  if (!text.trim()) return 'Describe the idea: the team starts from this text.'
+// `required`: the text of "Start the team now"; the first words of an interview are optional.
+function kickoffProblem(text, required = true) {
+  if (!text.trim()) return required ? 'Describe the idea: the team starts from this text.' : ''
   if (ideaChars(text) > KICKOFF_MAX) return 'At most ' + KICKOFF_MAX + ' characters.'
   if (IDEA_CONTROL.test(text)) return 'The text has a control character.'
   return ''
@@ -237,7 +249,7 @@ function planWording(folder) {
 // ---- the planning process (contract 12.8): stages, the sentence, the question form -----------
 
 const STAGES = ['Idea', 'Clarifications', 'Review', 'Plan', 'Projects', 'Issue-flow launch']
-const STAGE_INDEX = { idea: 0, clarifications: 1, review: 2, plan: 3, approved: 4 } // `approved`: the hand-off, the stage Projects
+const STAGE_INDEX = { interview: 0, idea: 0, clarifications: 1, review: 2, plan: 3, approved: 4 } // `approved`: the hand-off, the stage Projects
 const ANSWER_MAX = 2000
 const NOTE_MAX = 4000
 const SPEC_HTML = '/docs/specs/spec.html'
@@ -246,6 +258,7 @@ const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many)
 
 // The one sentence for what happens now, from `process` (and whether the room could be read).
 function processSentence(process, room) {
+  if (process.action === 'interview') return 'One agent interviews you about the idea. Start the team when the brief is written.'
   if (process.action === 'wait' || process.waitingOn === 'team') return 'The team is working.'
   if (process.action === 'answer') {
     const open = Number(process.openQuestions) || 0
@@ -259,6 +272,16 @@ function processSentence(process, room) {
   if (!room) return 'The room could not be read, so the next step is not known.'
   if (process.stage === 'plan') return 'The plan is not ready: tell the lead in the room what is missing.'
   return 'Nothing to do on this page now.'
+}
+
+// The sentence with the pause note (contract 12.8).
+const sentenceOf = (process, room) => processSentence(process, room) + (process.paused ? ' The team stopped at its discussion limit.' : '')
+
+// "Review, round 2": the stage now, with the round beside Clarifications and Review (the stepper's rule).
+function stageLabel(process) {
+  const now = STAGE_INDEX[process.stage]
+  const round = Number(process.round) || 0
+  return (STAGES[now] || String(process.stage)) + (round > 0 && (now === 1 || now === 2) ? ', round ' + round : '')
 }
 
 function Stepper({ process }) {
@@ -424,10 +447,11 @@ function QuestionsForm({ idea, api, locked, onSent }) {
 }
 
 // The stepper, the sentence and the controls of the stage (contract 12.8). `locked`: the row's state is being read.
-function ProcessPanel({ idea, process, room, api, locked, onDone }) {
+function ProcessPanel({ idea, process, room, interview, api, locked, onDone }) {
   const { call } = api
-  const [ask, setAsk] = useState('') // '', 'plan', 'approve': the confirm-first controls
-  const [acting, setActing] = useState('') // the request in flight: 'plan', 'approve', 'queue', 'continue'
+  const [ask, setAsk] = useState('') // '', 'plan', 'approve', 'start': the confirm-first controls
+  const [acting, setActing] = useState('') // the request in flight: 'plan', 'approve', 'queue', 'continue', 'start'
+  const [chat, setChat] = useState({ busy: false, note: '' }) // "Open the interview in a new chat"
   const [err, setErr] = useState({ where: '', text: '' })
   const alive = useRef(true)
   useEffect(() => {
@@ -455,7 +479,7 @@ function ProcessPanel({ idea, process, room, api, locked, onDone }) {
       }
     )
   }
-  function copySpec(text) {
+  function copyText(text) {
     setCopying(true)
     api.copy(text).then(ok => {
       if (!alive.current) return
@@ -463,6 +487,18 @@ function ProcessPanel({ idea, process, room, api, locked, onDone }) {
       setCopied(ok ? 'Copied.' : 'Could not copy. Select the text and copy it by hand.')
     })
   }
+
+  // The interview text goes into a new chat's input; the operator reads it and sends it. The page sends nothing.
+  function openInterview() {
+    setChat({ busy: true, note: '' })
+    api.openChat(interview.prompt, interview.profile).then(result => {
+      if (alive.current) setChat({ busy: false, note: result.message })
+    })
+  }
+  const hasFile = !!(interview && interview.ideaFile)
+  const hasBrief = !!(interview && interview.brief)
+  const startRequest = () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/start', undefined, LOOKUP_MS)
+  const startNow = () => run('start', startRequest, 'Started. The team reads idea.md and collects its questions.')
 
   const open = Number(process.openQuestions) || 0
   const blocking = Number(process.blockingOpen) || 0
@@ -474,13 +510,41 @@ function ProcessPanel({ idea, process, room, api, locked, onDone }) {
   return div(
     { display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '860px' },
     h(Stepper, { process }),
-    span(null, processSentence(process, room) + (process.paused ? ' The team stopped at its discussion limit.' : '')),
+    span(null, sentenceOf(process, room)),
     process.paused
       ? div(
           S.row,
           sbtn('Let the team continue', () => run('continue', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/continue', undefined, LOOKUP_MS), 'Sent. The team continues its discussion.'), off),
           acting === 'continue' ? span(S.quiet, 'Sending…') : null,
           errorFor('continue')
+        )
+      : null,
+    process.action === 'interview'
+      ? div(
+          S.box,
+          interview
+            ? div(
+                S.row,
+                api.canOpenChat ? sbtn('Open the interview in a new chat', openInterview, chat.busy) : null,
+                sbtn('Copy the interview text', () => copyText(interview.prompt), copying)
+              )
+            : span(S.quiet, 'The interview text is not available from this backend.'),
+          chat.note ? span(S.quiet, chat.note) : null,
+          copied ? span(S.quiet, copied) : null,
+          span(S.quiet, 'The interview saves to idea.md as it goes. To continue it later, open its conversation under Sessions, or start a new one: it reads what is saved.'),
+          ask === 'start'
+            ? div(
+                { display: 'flex', flexDirection: 'column', gap: '8px' },
+                span(null, 'The interview has not written a brief yet. Start the team with what is in idea.md?'),
+                div(S.row, btn('Yes, start the team', startNow, off), sbtn('Cancel', () => { setAsk(''); setErr({ where: '', text: '' }) }, off))
+              )
+            : div(
+                S.row,
+                btn('Start the team', hasBrief ? startNow : () => { setErr({ where: '', text: '' }); setAsk('start') }, off || !hasFile),
+                !hasFile ? span(S.quiet, 'idea.md is empty: hold the interview first, or write the idea into it.') : null
+              ),
+          acting === 'start' ? span(S.quiet, 'Starting…') : null,
+          errorFor('start')
         )
       : null,
     process.action === 'answer'
@@ -519,7 +583,7 @@ function ProcessPanel({ idea, process, room, api, locked, onDone }) {
                 span(null, 'Approve the plan as it stands now? The lead then marks the spec approved.'),
                 div(S.row, btn('Yes, approve the plan', () => run('approve', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/approve', undefined, LOOKUP_MS), 'Approved. The lead confirms in the room.'), off), sbtn('Cancel', () => { setAsk(''); setErr({ where: '', text: '' }) }, off))
               )
-            : div(S.row, sbtn('Copy the spec path', () => copySpec(specPath), copying), btn('Approve the plan', () => { setErr({ where: '', text: '' }); setAsk('approve') }, off)),
+            : div(S.row, sbtn('Copy the spec path', () => copyText(specPath), copying), btn('Approve the plan', () => { setErr({ where: '', text: '' }); setAsk('approve') }, off)),
           acting === 'approve' ? span(S.quiet, 'Approving…') : null,
           copied ? span(S.quiet, copied) : null,
           errorFor('approve')
@@ -849,10 +913,11 @@ function AddForm({ api, clients, settings, onAdded, onCancel }) {
 
 // ---- ideas (contract 12.5) -------------------------------------------------------------------
 
-// "Plan an idea with the team": one request, `POST /ideas`, which makes the folder and the room and posts the text.
+// "Plan an idea with the team": one request, `POST /ideas`, which makes the folder and the room. With the interview (the first
+// choice, selected at first) no message is posted and the text is optional; with "Start the team now" the text is posted.
 function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
   const { call } = api
-  const [form, setForm] = useState({ client: '', newClient: '', name: '', slug: '', slugTouched: false, roles: { pm: true, product: true, architect: true, ux: false, qa: false }, text: '' })
+  const [form, setForm] = useState({ mode: 'interview', client: '', newClient: '', name: '', slug: '', slugTouched: false, roles: { pm: true, product: true, architect: true, architect2: true, ux: false, qa: false }, text: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [tried, setTried] = useState(false)
@@ -874,7 +939,8 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
   else if (IDEA_CONTROL.test(form.name)) problems.name = 'The name has a control character.'
   if (!slug) problems.slug = 'Give the idea a slug.'
   else if (!NAME.test(slug)) problems.slug = 'Slug: lowercase letters, digits and -, at most 41 characters.'
-  const text = kickoffProblem(form.text)
+  const interview = form.mode === 'interview'
+  const text = kickoffProblem(form.text, !interview)
   if (text) problems.text = text
   const typed = { client: clientSlug, name: form.name, slug, text: form.text }
   const shown = key => (tried || (typed[key] || '') !== '') && problems[key]
@@ -889,7 +955,8 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
     if (form.name.trim()) body.name = form.name.trim()
     const members = membersOf(form.roles, pmProfile)
     if (members) body.members = members
-    body.kickoff = form.text.trim()
+    body.interview = interview
+    body.kickoff = interview ? form.text.trim() || null : form.text.trim()
     setBusy(true)
     setError('')
     call('POST', '/ideas', body, LIST_MS).then(
@@ -912,6 +979,18 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
     S.box,
     span(S.title, 'Plan an idea with the team'),
     span(S.quiet, 'A planning room is a group chat of the team. It turns your idea into a spec and a repository layout; the repositories are made afterwards.'),
+    Group(
+      'How to begin',
+      ...MODES.map(m =>
+        div(
+          { display: 'flex', flexDirection: 'column', gap: '0' },
+          h('label', { htmlFor: 'ifp-idea-mode-' + m.key, style: S.row },
+            h('input', { id: 'ifp-idea-mode-' + m.key, type: 'radio', name: 'ifp-idea-mode', value: m.key, checked: form.mode === m.key, disabled: busy, onChange: () => set('mode')(m.key) }),
+            m.label),
+          span(S.quiet, m.hint)
+        )
+      )
+    ),
     Group(
       'Idea',
       div(
@@ -938,10 +1017,10 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
     ),
     div(
       S.field,
-      h('label', { htmlFor: 'ifp-idea-text', style: S.title }, 'Describe your idea'),
+      h('label', { htmlFor: 'ifp-idea-text', style: S.title }, interview ? 'First words (optional)' : 'Describe your idea'),
       h('textarea', {
         id: 'ifp-idea-text', style: { ...S.input, width: '100%', minHeight: '140px' }, value: form.text, disabled: busy,
-        placeholder: 'A rough description is enough. The team asks its questions in the room.',
+        placeholder: interview ? 'Optional: what you already know. The interviewer asks the rest.' : 'A rough description is enough. The team asks its questions in the room.',
         onChange: e => set('text')(e.target.value)
       }),
       shown('text') ? span(S.problem, shown('text')) : null,
@@ -949,20 +1028,15 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
     ),
     h(ErrorBox, { text: error }),
     busy ? span(S.quiet, 'The room is being created. This takes up to half a minute.') : null,
-    div(S.row, btn('Start planning', submit, busy), sbtn('Cancel', onCancel, busy))
+    div(S.row, btn(interview ? 'Create and open the idea' : 'Start planning', submit, busy), sbtn('Cancel', onCancel, busy))
   )
 }
 
-// One idea: its entry at once, its state (GET /ideas/{slug}: slow) when it has come. Nothing polls.
-function IdeaRow({ idea, clients, api, onChanged }) {
+// The state of one idea (GET /ideas/{slug}: slow). One read when the row or the view shows, and again for each Refresh (`stamp`
+// of the list's Refresh, or `load` of a view); `active`: the Ideas tab shows. Nothing polls.
+function useIdeaState(idea, api, active, stamp) {
   const { call } = api
   const [info, setInfo] = useState({ state: 'loading', data: null, warning: '', error: '' })
-  const [mode, setMode] = useState('') // '', 'remove'
-  const [disband, setDisband] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [note, setNote] = useState('')
-  const [copying, setCopying] = useState(false)
   const alive = useRef(true)
   const asked = useRef(0)
 
@@ -980,9 +1054,51 @@ function IdeaRow({ idea, clients, api, onChanged }) {
   }
   useEffect(() => {
     alive.current = true
-    load()
+    if (active) load()
     return () => { alive.current = false }
-  }, [idea.slug])
+  }, [idea.slug, stamp, active])
+  return [info, load]
+}
+
+const processOf = info => (info.data && info.data.process && typeof info.data.process === 'object' ? info.data.process : null)
+
+// One compact row of the list (contract 12.9): name, client, stage with round, the sentence, one control. No stepper, no form.
+function IdeaListRow({ idea, api, active, stamp, onOpen }) {
+  const [info] = useIdeaState(idea, api, active, stamp)
+  const state = info.data && info.data.state
+  const room = state && state.room
+  const process = processOf(info)
+  const done = info.state === 'done'
+  const label = process && process.action === 'answer' ? 'Answer ' + plural(Number(process.openQuestions) || 0, 'question', 'questions')
+    : process && process.action === 'interview' ? 'Open the interview' : 'Open'
+  return h(
+    'div',
+    { 'data-ifp-idea-row': idea.slug, style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '8px 0', borderBottom: '1px solid var(--ui-stroke-secondary)' } },
+    div(S.row, span(S.title, idea.name || idea.slug), span(S.quiet, 'client ' + idea.client), process ? span(S.chip, stageLabel(process)) : null),
+    info.state === 'loading' && !process ? span(S.quiet, 'loading…') : null,
+    process ? span(null, sentenceOf(process, room)) : null,
+    done && !process ? span(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
+    done && !process && info.warning ? div(S.quiet, info.warning) : null,
+    info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
+    div(S.row, sbtn(label, onOpen))
+  )
+}
+
+// One idea in full (contract 12.9): heading, stepper, sentence, the stage's controls, then a quiet block.
+function IdeaView({ idea, clients, api, active, onBack, onChanged }) {
+  const { call } = api
+  const [info, load] = useIdeaState(idea, api, active, 0)
+  const [mode, setMode] = useState('') // '', 'remove'
+  const [disband, setDisband] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const [copying, setCopying] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
 
   function remove() {
     setBusy(true)
@@ -1014,60 +1130,70 @@ function IdeaRow({ idea, clients, api, onChanged }) {
   const loading = info.state === 'loading'
   const room = state && state.room
   const folder = state && state.folder
-  const process = info.data && info.data.process && typeof info.data.process === 'object' ? info.data.process : null
-  // The stage panel stays while a state read runs or has failed, locked, so a half-filled form is not lost.
-  const panel = locked => h(ProcessPanel, { idea, process, room, api, locked, onDone: text => { setNote(text); load() } })
-  // With `process` (contract 12.8) the stepper and its sentence say what the room does; an older backend gives none: then the
-  // present wording stays and no stage control is shown. The panel keeps its place (and so a half-filled form) while a state
-  // read runs or has failed; it is locked then.
+  const process = processOf(info)
+  const interview = info.data && info.data.interview && typeof info.data.interview === 'object' ? info.data.interview : null
+  // The stage panel stays while a state read runs or has failed, locked, so a half-filled form is not lost. An older backend
+  // gives no `process`: then the present wording stays and no stage control is shown.
+  const panel = locked => h(ProcessPanel, { idea, process, room, interview, api, locked, onDone: text => { setNote(text); load() } })
   const done = info.state === 'done'
-  const status = div(
-    null,
+  const interviewing = !!process && process.action === 'interview'
+  return div(
+    { display: 'flex', flexDirection: 'column', gap: '10px' },
+    div(S.row, sbtn('All ideas', onBack), h('h2', { style: { margin: 0, fontSize: '1.125rem', fontWeight: 600 } }, idea.name || idea.slug), span(S.quiet, 'client ' + idea.client)),
     loading ? span(S.quiet, 'Team and plan: loading…') : null,
     process ? panel(!done) : null,
-    done && !process ? span(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.')), ' · ') : null,
-    done ? span(null, span(S.quiet, 'Plan: '), planWording(folder)) : null,
-    done && info.warning ? div(S.quiet, info.warning) : null
-  )
-  return div(
-    { display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 0', borderBottom: '1px solid var(--ui-stroke-secondary)' },
-    div(S.row, span(S.title, idea.name || idea.slug), span(S.quiet, 'client ' + idea.client), span(S.quiet, 'status ' + show(idea.status))),
-    div(null, span(S.quiet, 'Room in Bots: '), roomNameOf(idea, clients)),
-    div(null, span(S.quiet, 'Members: '), (idea.members || []).map(m => '@' + handleOf(m)).join(' ') || '-'),
-    status,
+    done && !process ? div(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
-    div(null, span(S.quiet, 'Planning folder: '), span(S.mono, show(idea.path))),
-    mode === 'remove'
-      ? div(
-          S.box,
-          span(null, 'Remove the idea ' + idea.slug + ' from the registry? The planning folder ' + show(idea.path) + ' is kept.'),
-          h('label', { style: S.row },
-            h('input', { type: 'checkbox', checked: disband, disabled: busy, onChange: e => setDisband(e.target.checked) }),
-            'also disband the room'),
-          div(S.row, dbtn('Confirm remove idea', remove, busy), sbtn('Cancel', () => { setMode(''); setError('') }, busy)),
-          busy ? span(S.quiet, 'Removing…') : null
-        )
-      : div(
-          S.row,
-          sbtn(loading ? 'Loading' : 'Refresh', load, loading || busy),
-          sbtn('Copy the path', () => copy(idea.path), copying || !idea.path),
-          dbtn('Remove idea', () => { setDisband(false); setError(''); setMode('remove') }, busy)
-        ),
     note ? span(S.quiet, note) : null,
-    h(ErrorBox, { text: error })
+    div(
+      S.box,
+      div(null, span(S.quiet, 'Room in Bots: '), roomNameOf(idea, clients)),
+      div(null, span(S.quiet, 'Members: '), (idea.members || []).map(m => '@' + handleOf(m)).join(' ') || '-'),
+      done && !interviewing ? div(null, span(S.quiet, 'Plan: '), planWording(folder)) : null,
+      done && info.warning ? div(S.quiet, info.warning) : null,
+      div(null, span(S.quiet, 'Planning folder: '), span(S.mono, show(idea.path))),
+      mode === 'remove'
+        ? div(
+            S.box,
+            span(null, 'Remove the idea ' + idea.slug + ' from the registry? The planning folder ' + show(idea.path) + ' is kept.'),
+            h('label', { style: S.row },
+              h('input', { type: 'checkbox', checked: disband, disabled: busy, onChange: e => setDisband(e.target.checked) }),
+              'also disband the room'),
+            div(S.row, dbtn('Confirm remove idea', remove, busy), sbtn('Cancel', () => { setMode(''); setError('') }, busy)),
+            busy ? span(S.quiet, 'Removing…') : null
+          )
+        : div(
+            S.row,
+            sbtn(loading ? 'Loading' : 'Refresh', load, loading || busy),
+            sbtn('Copy the path', () => copy(idea.path), copying || !idea.path),
+            dbtn('Remove idea', () => { setDisband(false); setError(''); setMode('remove') }, busy)
+          ),
+      h(ErrorBox, { text: error })
+    )
   )
 }
 
-// The "Ideas" section: shown when there is an idea, an error or the form is open.
-function IdeasPanel({ ideas, error, loading, clients, settings, formOpen, api, onStarted, onCloseForm, onChanged }) {
-  if (!formOpen && !error && !(ideas && ideas.length)) return null
+// The list view of the Ideas tab: the buttons, the form, one compact row for each idea.
+function IdeasList({ ideas, error, loading, clients, settings, formOpen, notice, api, active, stamp, onPlan, onRefresh, onStarted, onCloseForm, onOpen }) {
   return div(
-    S.box,
-    span(S.title, 'Ideas'),
-    h(ErrorBox, { text: error }),
-    loading && !ideas ? span(S.quiet, 'Loading the ideas…') : null,
+    S.panel,
+    div(
+      S.box,
+      span(S.title, 'Ideas'),
+      div(
+        S.row,
+        btn('Plan an idea with the team', onPlan),
+        sbtn(loading ? 'Loading' : 'Refresh', onRefresh, loading),
+        span(S.quiet, 'A planning room is a group chat of the team. Each idea shows what it waits for.')
+      ),
+      h(ErrorBox, { text: error }),
+      loading && !ideas ? span(S.quiet, 'Loading the ideas…') : null
+    ),
+    notice,
     formOpen ? h(IdeaForm, { api, clients, settings, onStarted, onCancel: onCloseForm }) : null,
-    ideas && ideas.length ? div(null, ...ideas.map(i => h(IdeaRow, { key: i.slug, idea: i, clients, api, onChanged }))) : null
+    ideas && ideas.length
+      ? div(S.box, ...ideas.map(i => h(IdeaListRow, { key: i.slug, idea: i, api, active, stamp, onOpen: () => onOpen(i.slug) })))
+      : ideas && !loading && !error && !formOpen ? span(S.quiet, 'No idea yet. Use Plan an idea with the team.') : null
   )
 }
 
@@ -1853,8 +1979,18 @@ function SettingsPage({ api }) {
 
 // ---- the page --------------------------------------------------------------------------------
 
+// The tab and the open idea, for the life of the app page: leaving for a conversation and coming back shows the same view.
+// register() starts them again (a new app page).
+const VIEW = { tab: 'ideas', idea: '' }
+const TABS = [{ key: 'ideas', label: 'Ideas' }, { key: 'projects', label: 'Projects' }, { key: 'clients', label: 'Clients' }]
+
 function ProjectsPage({ api }) {
   const { call } = api
+  const [tab, setTabState] = useState(VIEW.tab)
+  const [openSlug, setOpenSlug] = useState(VIEW.idea) // the idea of the idea view; '' is the list
+  const [ideasStamp, setIdeasStamp] = useState(0) // the list's Refresh: each row reads its state again
+  const setTab = key => { VIEW.tab = key; setTabState(key) }
+  const openIdea = slug => { VIEW.idea = slug; setOpenSlug(slug) }
   const [projects, setProjects] = useState(null)
   const [clients, setClients] = useState(null)
   const [settings, setSettings] = useState(null)
@@ -1964,66 +2100,110 @@ function ProjectsPage({ api }) {
   const names = Object.keys(groups).sort()
   const pmProfile = (settings && settings.pmProfile) || 'if-pm'
 
+  // The idea view of an idea that is not in the list (any more) gives way to the list, once the list has been read.
+  const openEntry = openSlug && ideas ? ideas.find(i => i.slug === openSlug) : null
+  const lostIdea = !!openSlug && !openEntry && !ideasLoading
+  useEffect(() => {
+    if (lostIdea) openIdea('')
+  }, [lostIdea])
+  const ideasActive = tab === 'ideas'
+  const panel = (key, ...kids) => h('div', { key, id: 'ifp-panel-' + key, role: 'tabpanel', 'aria-labelledby': 'ifp-tab-' + key, style: tab === key ? S.panel : { ...S.panel, display: 'none' } }, ...kids)
+
   return div(
     S.root,
-    div(
-      S.box,
-      span(S.title, 'Projects'),
-      div(
-        S.row,
-        sbtn(loading ? 'Loading' : 'Refresh', load, loading),
-        btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding)),
-        btn('Plan an idea with the team', () => setPlanning(!planning)),
-        span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board and can take up to a minute.')
-      ),
-      loading && projects === null ? span(S.quiet, 'Loading the registry…') : null,
-      h(ErrorBox, { text: error }),
-      h(ErrorBox, { text: settingsError })
+    h(
+      'div',
+      { role: 'tablist', 'aria-label': 'Projects', style: S.tabs },
+      ...TABS.map(t =>
+        h('button', { key: t.key, id: 'ifp-tab-' + t.key, type: 'button', role: 'tab', 'aria-selected': tab === t.key, 'aria-controls': 'ifp-panel-' + t.key, style: tab === t.key ? S.tabOn : S.tab, onClick: () => setTab(t.key) }, t.label)
+      )
     ),
-    added
-      ? div(
-          S.box,
-          div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), sbtn('Close', () => setAdded(null))),
-          added.gateway ? span(S.quiet, 'A new Discord route applies after the gateway is restarted (' + added.gateway + ').') : null,
-          added.warnings.map((w, i) => h('div', { key: i, style: S.quiet }, w))
-        )
-      : null,
-    adding
-      ? h(AddForm, {
-          api, clients: clients || [], settings,
-          onAdded: (result, fresh) => {
-            setAdding(false)
-            const gateway = result && result.gateway && result.gateway.command
-            setAdded({ slug: result.project.slug, fresh, gateway: gateway || '', warnings: (result && result.warnings) || [] })
-            load()
-          },
-          onCancel: () => setAdding(false)
-        })
-      : null,
-    planned
-      ? div(
-          S.box,
-          div(S.row, span(S.title, 'The team has started on the idea ' + planned.name + '.'), sbtn('Close', () => setPlanned(null))),
-          span(null, 'Open Bots in the sidebar and choose the room ' + planned.room + ' to answer its questions.')
-        )
-      : null,
-    h(IdeasPanel, {
-      ideas, error: ideasError, loading: ideasLoading, clients: clients || [], settings, formOpen: planning, api,
-      onStarted: (result, body) => {
-        setPlanning(false)
-        const idea = (result && result.idea) || {}
-        const opened = result && typeof result.open === 'string' && result.open.startsWith(OPEN_PREFIX) ? result.open.slice(OPEN_PREFIX.length) : (result && result.open) || roomNameOf({ client: body.client, name: body.name || body.slug, slug: body.slug }, clients)
-        setPlanned({ name: idea.name || body.name || body.slug, room: opened })
-        loadIdeas()
-      },
-      onCloseForm: () => setPlanning(false),
-      onChanged: loadIdeas
-    }),
-    projects !== null && !names.length
-      ? span(S.quiet, 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
-      : null,
-    ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
-    h(ClientsPanel, { clients, settings, categories: channelInfo.categories, error: clientsError, api, onChanged: load })
+    // The panels stay mounted (the ones that are not shown are hidden), so a tab change starts no request and keeps what was typed.
+    // The state reads of the ideas run only while the Ideas tab shows (`active`).
+    panel(
+      'ideas',
+      openEntry
+        ? h(IdeaView, {
+            key: openEntry.slug, idea: openEntry, clients: clients || [], api, active: ideasActive,
+            onBack: () => openIdea(''),
+            onChanged: () => { const gone = openEntry.slug; openIdea(''); setIdeas(old => (old ? old.filter(i => i.slug !== gone) : old)); loadIdeas() }
+          })
+        : openSlug && ideasLoading
+          ? span(S.quiet, 'Loading the idea…')
+          : h(IdeasList, {
+              ideas, error: ideasError, loading: ideasLoading, clients: clients || [], settings, formOpen: planning, api, active: ideasActive, stamp: ideasStamp,
+              notice: planned
+                ? div(
+                    S.box,
+                    div(S.row, span(S.title, 'The team has started on the idea ' + planned.name + '.'), sbtn('Close', () => setPlanned(null))),
+                    span(null, 'Open Bots in the sidebar and choose the room ' + planned.room + ' to answer its questions.')
+                  )
+                : null,
+              onPlan: () => setPlanning(!planning),
+              onRefresh: () => { setIdeasStamp(n => n + 1); loadIdeas() },
+              onStarted: (result, body) => {
+                setPlanning(false)
+                const idea = (result && result.idea) || {}
+                if (body.interview) {
+                  // The interview: the idea's view, at once. The entry is in the answer; the list reloads beside it.
+                  if (idea.slug) setIdeas(old => [...(old || []).filter(i => i.slug !== idea.slug), idea])
+                  openIdea(idea.slug || body.slug)
+                  loadIdeas()
+                  return
+                }
+                const opened = result && typeof result.open === 'string' && result.open.startsWith(OPEN_PREFIX) ? result.open.slice(OPEN_PREFIX.length) : (result && result.open) || roomNameOf({ client: body.client, name: body.name || body.slug, slug: body.slug }, clients)
+                setPlanned({ name: idea.name || body.name || body.slug, room: opened })
+                loadIdeas()
+              },
+              onCloseForm: () => setPlanning(false),
+              onOpen: slug => { setPlanning(false); openIdea(slug) }
+            })
+    ),
+    panel(
+      'projects',
+      div(
+        S.box,
+        span(S.title, 'Projects'),
+        div(
+          S.row,
+          sbtn(loading ? 'Loading' : 'Refresh', load, loading),
+          btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding)),
+          span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board and can take up to a minute.')
+        ),
+        loading && projects === null ? span(S.quiet, 'Loading the registry…') : null,
+        h(ErrorBox, { text: error }),
+        h(ErrorBox, { text: settingsError })
+      ),
+      added
+        ? div(
+            S.box,
+            div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), sbtn('Close', () => setAdded(null))),
+            added.gateway ? span(S.quiet, 'A new Discord route applies after the gateway is restarted (' + added.gateway + ').') : null,
+            added.warnings.map((w, i) => h('div', { key: i, style: S.quiet }, w))
+          )
+        : null,
+      adding
+        ? h(AddForm, {
+            api, clients: clients || [], settings,
+            onAdded: (result, fresh) => {
+              setAdding(false)
+              const gateway = result && result.gateway && result.gateway.command
+              setAdded({ slug: result.project.slug, fresh, gateway: gateway || '', warnings: (result && result.warnings) || [] })
+              load()
+            },
+            onCancel: () => setAdding(false)
+          })
+        : null,
+      projects !== null && !names.length
+        ? span(S.quiet, 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
+        : null,
+      ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile, freshSlug: added && added.fresh ? added.slug : '', onChanged: load }))
+    ),
+    panel(
+      'clients',
+      h(ClientsPanel, { clients, settings, categories: channelInfo.categories, error: clientsError, api, onChanged: load }),
+      span(S.quiet, 'The defaults for new projects (data directory, GitHub owner, PM profile, Discord) are in Settings > Plugins > Projects.')
+    )
   )
 }
 
@@ -2031,6 +2211,8 @@ export default {
   id: ID,
   name: 'Projects',
   register(ctx) {
+    VIEW.tab = 'ideas'
+    VIEW.idea = ''
     // Every request goes through here. A throw or a rejection ends as a rejected promise that the
     // page turns into text; nothing leaves the plugin as an exception.
     const call = (method, path, body, timeoutMs) => {

@@ -45,6 +45,10 @@ FAKE_SCRIPT = textwrap.dedent("""
     argv = sys.argv[1:]
     entry = {"argv": argv}
     for arg in argv:
+        if arg.startswith("--kickoff-file="):
+            path = arg.split("=", 1)[1]
+            entry["kickoffPath"] = path
+            entry["kickoff"] = open(path, encoding="utf-8").read()
         if arg.startswith("--answers-file="):
             path = arg.split("=", 1)[1]
             entry["answersPath"] = path
@@ -258,6 +262,87 @@ class PlanAndApproveRoutes(Fake):
             self.assertEqual((err.status, err.detail), (409, message))
 
 
+class InterviewRoutes(Fake):
+    BASE = {"client": "acme", "slug": "inv"}
+
+    def test_interview_with_a_kickoff_adds_the_flag_and_the_file(self):
+        seen = self.timeouts()
+        self.assertEqual(self.api.add_idea({**self.BASE, "interview": True, "kickoff": "First words."}), {"ok": True})
+        [run] = self.runs()
+        self.assertEqual(self.tail(run), ["idea", "add", "--client", "acme", "--slug", "inv", "--interview",
+                                          f"--kickoff-file={run['kickoffPath']}"])
+        self.assertEqual(run["kickoff"], "First words.")
+        self.assertFalse(Path(run["kickoffPath"]).exists(), "removed afterwards")
+        self.assertEqual(seen, [self.api.IDEA_ADD_TIMEOUT])
+
+    def test_the_kickoff_is_optional_with_the_interview(self):
+        for extra in ({}, {"kickoff": None}, {"kickoff": ""}, {"kickoff": "  \n\t "}):
+            with self.subTest(extra=extra):
+                self.api.add_idea({**self.BASE, "interview": True, **extra})
+        runs = self.runs()
+        self.assertEqual(len(runs), 4)
+        for run in runs:
+            self.assertEqual(self.tail(run), ["idea", "add", "--client", "acme", "--slug", "inv", "--interview"])
+            self.assertNotIn("kickoffPath", run)
+
+    def test_interview_false_or_null_is_the_old_behaviour(self):
+        self.api.add_idea({**self.BASE, "interview": False, "kickoff": "x"})
+        self.api.add_idea({**self.BASE, "interview": None, "kickoff": "x"})
+        for run in self.runs():
+            self.assertNotIn("--interview", run["argv"])
+        self.log.unlink()
+        for body in ({**self.BASE, "interview": False}, {**self.BASE, "interview": None, "kickoff": ""}):
+            self.fails_with(400, self.api.add_idea, body)
+
+    def test_interview_keeps_the_other_fields(self):
+        self.api.add_idea({**self.BASE, "interview": True, "name": "Stock", "members": ["if-pm", "if-ux"]})
+        self.assertEqual(self.tail(self.runs()[0]), ["idea", "add", "--client", "acme", "--slug", "inv", "--name=Stock",
+                                                     "--members=if-pm,if-ux", "--interview"])
+
+    def test_every_invalid_body_is_a_400_before_any_process(self):
+        for extra in ({"interview": "yes"}, {"interview": 1}, {"interview": [True]}, {"interview": True, "kickoff": "k" * 8001},
+                      {"interview": True, "kickoff": 5}, {"interview": True, "kickoff": ["x"]},
+                      {"interview": True, "kickoff": "bad\x00byte"}, {"interview": True, "slug": "Bad"},
+                      {"interview": True, "client": None}, {"interview": True, "members": ["if-pm"]},
+                      {"interview": True, "name": "n" * 81}):
+            with self.subTest(extra=str(extra)[:50]):
+                self.fails_with(400, self.api.add_idea, {**self.BASE, "kickoff": "ok", **extra})
+
+    def test_the_kickoff_file_is_removed_when_the_script_fails(self):
+        with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": "projects.py: idea 'inv' already exists"}):
+            err = self.error(self.api.add_idea, {**self.BASE, "interview": True, "kickoff": "x"})
+        self.assertEqual(err.status, 409)
+        self.assertFalse(Path(self.runs()[0]["kickoffPath"]).exists())
+
+    def test_start_is_one_call_with_the_long_timeout(self):
+        seen = self.timeouts()
+        self.assertEqual(self.api.start_idea("inv"), {"ok": True})
+        self.assertEqual([self.tail(r) for r in self.runs()], [["idea", "start", "--slug", "inv"]])
+        self.assertEqual(seen, [self.api.IDEA_ADD_TIMEOUT])
+        self.log.unlink()
+        for slug in ("Bad", "", None, "a b", "../x", 5):
+            with self.subTest(slug=slug):
+                self.fails_with(400, self.api.start_idea, slug)
+
+    def test_start_and_refusal_errors_map_to_statuses(self):
+        cases = [("projects.py: the team has not started: finish the interview and start the team", 409),
+                 ("projects.py: idea 'inv' is in stage 'idea', not 'interview'", 409),
+                 ("projects.py: the team is still working", 409),
+                 ("projects.py: idea.md is empty: hold the interview first, or write the idea into it", 409),
+                 ("projects.py: no idea with slug 'inv'", 404)]
+        for message, status in cases:
+            with self.subTest(message=message), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": message}):
+                err = self.error(self.api.start_idea, "inv")
+                self.assertEqual(err.detail, message)
+                if status:
+                    self.assertEqual(err.status, status)
+        for call in (self.api.get_idea_questions, self.api.request_idea_questions, self.api.approve_idea,
+                     self.api.continue_idea, lambda slug: self.api.plan_idea(slug, None),
+                     lambda slug: self.api.post_idea_answers(slug, GOOD)):
+            with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": cases[0][0]}):
+                self.assertEqual(self.error(call, "inv").status, 409)
+
+
 @unittest.skipUnless(router_available(), "fastapi or httpx is not importable in this interpreter: "
                      "the FastAPI router layer is not exercised (the route functions are, above)")
 class RouterLayer(Fake):
@@ -292,6 +377,19 @@ class RouterLayer(Fake):
                                                            ["idea", "continue"]])
         self.assertEqual(json.loads(runs[2]["answers"]), GOOD)
         self.assertEqual(["--force" in r["argv"] for r in runs[3:5]], [False, True])
+
+    def test_the_start_route_and_the_interview_body(self):
+        c, b = self.client, self.base
+        found = {(m, r.path) for r in self.api.router.routes for m in r.methods}
+        self.assertIn(("POST", "/ideas/{slug}/start"), found)
+        self.assertEqual(c.post(f"{b}/inv/start").json(), {"ok": True})
+        r = c.post(b, json={"client": "acme", "slug": "inv", "interview": True})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(c.post(b, json={"client": "acme", "slug": "inv", "interview": "yes"}).status_code, 400)
+        self.assertEqual(c.post(b, json={"client": "acme", "slug": "inv"}).status_code, 400)
+        runs = self.runs()
+        self.assertEqual([self.tail(r) for r in runs], [["idea", "start", "--slug", "inv"],
+                                                        ["idea", "add", "--client", "acme", "--slug", "inv", "--interview"]])
 
     def test_statuses_and_details(self):
         c, b = self.client, self.base
