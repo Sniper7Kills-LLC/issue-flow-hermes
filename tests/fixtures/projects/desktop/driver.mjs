@@ -1020,9 +1020,9 @@ async function ideasLoaded(list, answers = {}) {
   for (const i of list) if (i.slug in answers) await reply(h, '/ideas/' + i.slug, answers[i.slug])
   return h
 }
-// the row's control (the last button of the row), then the view's own state read
+// the row's control (the first button of the row; the quiet Remove is the last), then the view's own state read
 async function openIdeaView(h, slug, answer) {
-  const bs = inRow(rowEl(slug), 'button'); bs[bs.length - 1].props.onClick(); render(); await settle()
+  const bs = inRow(rowEl(slug), 'button'); bs[0].props.onClick(); render(); await settle()
   if (answer) await reply(h, '/ideas/' + slug, answer)
 }
 async function viewLoaded(i, entry) {
@@ -1099,7 +1099,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await type('ifp-idea-client', 'acme'); await type('ifp-idea-name', '  Inventory system '); await type('ifp-idea-text', '  A system for stock.\nTwo lines.  ')
     const m = h.calls.length
     await click('Start planning'); t.post = summary(h, m)
-    t.busy = { text: pageText().includes('The room is being created. This takes up to half a minute.'), button: buttonDisabled('Start planning'), cancel: buttonDisabled('Cancel'), fields: byId('ifp-idea-text').props.disabled, modes: byId('ifp-idea-mode-team').props.disabled }
+    t.busy = { text: pageText().includes('The room is being created. This takes a few seconds.'), button: buttonDisabled('Start planning'), cancel: buttonDisabled('Cancel'), fields: byId('ifp-idea-text').props.disabled, modes: byId('ifp-idea-mode-team').props.disabled }
     t.second = await click('Start planning').then(() => 'clicked', e => String(e.message).slice(0, 40))
     await reply(h, '/ideas', { idea: idea('inventory', 'acme', { name: 'Inventory system' }), created: { folder: true, room: true, kickoff: true }, open: 'Webapp > Bots > Acme Corp / Inventory system planning' })
     t.after = pageText(); t.formClosed = !has('ifp-idea-text')
@@ -1120,7 +1120,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await type('ifp-idea-client', 'acme'); await type('ifp-idea-name', 'Big idea')
     let m = h.calls.length
     await click('Create and open the idea'); t.noText = summary(h, m)
-    t.busy = { text: pageText().includes('The room is being created. This takes up to half a minute.'), button: buttonDisabled('Create and open the idea') }
+    t.busy = { text: pageText().includes('The room is being created. This takes a few seconds.'), button: buttonDisabled('Create and open the idea') }
     await fail(h, '/ideas', new Error('503: {"detail":"no profile directory under /h/profiles for if-interviewer"}'))
     t.error = pageText().includes('no profile directory under /h/profiles for if-interviewer'); t.stillForm = has('ifp-idea-text'); t.noView = !hasButton('All ideas')
     await type('ifp-idea-text', '  Many words.\nTwo lines.  ')
@@ -1213,7 +1213,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     for (const i of list) {
       const hh = await ideasLoaded([i], { [i.slug]: answers[i.slug] })
       let m = hh.calls.length
-      const bs = inRow(rowEl(i.slug), 'button'); bs[bs.length - 1].props.onClick(); render(); await settle()
+      const bs = inRow(rowEl(i.slug), 'button'); bs[0].props.onClick(); render(); await settle()
       t.views[i.slug] = { read: summary(hh, m).map(c => [c[0], c[1], c[3]]), loading: pageText().includes('Team and plan: loading…'), heading: findAll('h2').map(x => textOf(x).trim()), noRow: !rowEl(i.slug) }
       await reply(hh, '/ideas/' + i.slug, answers[i.slug])
       t.views[i.slug].text = pageText(); t.views[i.slug].buttons = visibleButtons(); t.views[i.slug].kinds = [kindOf('All ideas'), kindOf('Remove idea'), kindOf('Copy the path'), kindOf('Refresh')]
@@ -1245,6 +1245,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     t.disband = box().map(b => b.props.checked)
     await click('Cancel', 0); t.afterCancel = pageText().includes('Confirm remove idea'); t.callsAfterCancel = h.calls.length - n
     await click('Remove idea', 0); t.disbandReset = box().map(b => b.props.checked)
+    box()[0].props.onChange({ target: { checked: false } }); render()
     await click('Confirm remove idea', 0); t.plain = summary(h, n)
     t.busy = buttonDisabled('Confirm remove idea', 0) && buttonDisabled('Cancel', 0)
     await fail(h, '/ideas/one', new Error('500: {"detail":"groups.disband: boom"}'))
@@ -1259,6 +1260,74 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await reply(h, '/ideas', { ideas: [list[1]] })
     t.after = { one: pageText().includes('One system'), two: pageText().includes('Two system') }
     out.scenarios.ideaRemove = t
+  }
+  // restart and wake (contract 12.11.10): the heading row, the confirm box, the two stage panels, the list row, Remove from the list
+  {
+    const t = {}
+    const proc = (extra = {}) => ({ stage: 'review', round: 1, waitingOn: 'you', action: 'restart', openQuestions: 0, blockingOpen: 0, queueProblem: null, ...extra })
+    const i = idea('inv', 'acme', { roomName: 'Acme / Inventory planning' })
+    const gone = { idea: i, state: { folder: FOLDER_NONE, room: null, roomGone: true }, process: proc() }
+    const woke = { idea: i, state: { folder: FOLDER_NONE, roomGone: false, room: roomState({ unwoken: ['product', 'architect'] }) }, process: proc({ action: 'wake' }) }
+    const plain = { idea: i, state: { folder: FOLDER_NONE, roomGone: false, room: roomState({ unwoken: [] }) }, process: proc({ action: 'wait', waitingOn: 'team' }) }
+    // the heading row and the confirm box
+    {
+      const h = await viewLoaded(i, plain)
+      t.heading = visibleButtons()
+      t.kinds = [kindOf('Restart the room'), kindOf('Remove idea')]
+      let n = h.calls.length
+      await click('Restart the room'); t.confirm = pageText(); t.confirmButtons = [hasButton('Confirm restart'), hasButton('Cancel')]; t.callsAfterClick = h.calls.length - n
+      await click('Cancel'); t.afterCancel = pageText().includes('Confirm restart'); t.callsAfterCancel = h.calls.length - n
+      await click('Restart the room'); await click('Confirm restart'); t.request = summary(h, n)
+      t.busy = buttonDisabled('Confirm restart') && buttonDisabled('Cancel')
+      await fail(h, '/ideas/inv/restart', new Error('500: {"detail":"groups.disband: boom"}'))
+      t.error = pageText().includes('groups.disband: boom'); t.stillAsking = hasButton('Confirm restart')
+      n = h.calls.length
+      await click('Confirm restart')
+      await reply(h, '/ideas/inv/restart', { slug: 'inv', room: 'ifp-idea-acme-inv-r2', stage: 'interview' })
+      t.note = pageText().includes('A new room is ready. Start the team when you are ready.'); t.closed = !hasButton('Confirm restart')
+      t.reload = summary(h, n + 1)
+    }
+    // the room is gone: the stage panel
+    {
+      const h = await viewLoaded(i, gone)
+      t.gone = { text: pageText(), buttons: visibleButtons(), steps: findAll('ol').length }
+      let n = h.calls.length
+      await click('Restart the room', 1); t.goneConfirm = pageText().includes('Disband the room Acme / Inventory planning and create a new room with the same members?'); t.goneCalls = h.calls.length - n
+    }
+    // the lead named members that the room did not wake
+    {
+      const h = await viewLoaded(i, woke)
+      t.wake = { text: pageText(), buttons: visibleButtons() }
+      const n = h.calls.length
+      await click('Wake the team'); t.wakeRequest = summary(h, n); t.wakeBusy = buttonDisabled('Wake the team')
+      await fail(h, '/ideas/inv/wake', new Error('409: {"detail":"the planning room is working"}')); t.wakeError = pageText().includes('the planning room is working')
+      const m = h.calls.length
+      await click('Wake the team')
+      await reply(h, '/ideas/inv/wake', { slug: 'inv', woken: ['product', 'architect'], seq: 11 })
+      t.wakeNote = pageText().includes('Sent. The named members answer now.'); t.wakeReload = summary(h, m + 1)
+    }
+    // the list row: the control opens the view and does not act; Remove opens the view with the remove box
+    {
+      const j = idea('two', 'acme'), k = idea('three', 'acme')
+      const answers = { inv: woke, two: { ...gone, idea: j }, three: { ...plain, idea: k } }
+      const h = await ideasLoaded([i, j, k], answers)
+      t.rows = Object.fromEntries(['inv', 'two', 'three'].map(slug => [slug, [inRow(rowEl(slug), 'button').map(b => textOf(b).trim()), flat(rowEl(slug))]]))
+      let n = h.calls.length
+      const bs = inRow(rowEl('two'), 'button'); bs[0].props.onClick(); render(); await settle()
+      t.rowOpens = { view: hasButton('All ideas'), heading: findAll('h2').map(x => textOf(x).trim()), posts: summary(h, n).filter(c => c[0] === 'POST').length, remove: pageText().includes('Confirm remove idea') }
+      await reply(h, '/ideas/two', answers.two)
+      await click('All ideas')
+      n = h.calls.length
+      const rs = inRow(rowEl('inv'), 'button'); rs[0].props.onClick(); render(); await settle()
+      t.wakeRowOpens = { view: hasButton('All ideas'), posts: summary(h, n).filter(c => c[0] === 'POST').length }
+      await reply(h, '/ideas/inv', answers.inv)
+      await click('All ideas')
+      const ms = inRow(rowEl('three'), 'button'); ms[1].props.onClick(); render(); await settle()
+      await reply(h, '/ideas/three', answers.three)
+      const box = findAll('input', x => x.props.type === 'checkbox' && x.props.checked !== undefined && !x.props.id)
+      t.removeFromList = { view: hasButton('All ideas'), confirm: hasButton('Confirm remove idea'), disband: box.map(b => b.props.checked), calls: summary(h, n).filter(c => c[0] !== 'GET').length }
+    }
+    out.scenarios.ideaRestartWake = t
   }
   // the tabs
   {

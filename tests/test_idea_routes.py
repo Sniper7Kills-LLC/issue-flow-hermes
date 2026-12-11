@@ -7,6 +7,8 @@
     POST /ideas/{slug}/approve -> projects.py idea approve --slug S
     POST /ideas/{slug}/continue            -> projects.py idea continue --slug S
 
+The ticket server of contract 12.11.9 and the routes POST /ideas/{slug}/restart and /wake have their classes at the end.
+
 Like the idea cases of tests/test_projects_plugin.py (class IdeaRoutes), the plugin is pointed at a stand-in for
 projects.py that records its argument list and the content of the answers file while it runs. Nothing touches the
 real Hermes home, the gateway or the network.
@@ -18,6 +20,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -54,6 +57,9 @@ FAKE_SCRIPT = textwrap.dedent("""
             entry["answersPath"] = path
             entry["answers"] = open(path, encoding="utf-8").read()
             entry["mode"] = os.stat(path).st_mode & 0o777
+    if "--ticket-stdin" in argv:
+        entry["stdin"] = sys.stdin.readline()
+    entry["env"] = {k: v for k, v in os.environ.items() if "tkt-" in v}
     with open(os.environ["FAKE_IDEA_LOG"], "a") as handle:
         handle.write(json.dumps(entry) + "\\n")
     if os.environ.get("FAKE_IDEA_FAIL"):
@@ -359,7 +365,8 @@ class RouterLayer(Fake):
         found = {(m, r.path) for r in self.api.router.routes for m in r.methods}
         self.assertTrue({("GET", "/ideas/{slug}/questions"), ("POST", "/ideas/{slug}/questions/request"),
                          ("POST", "/ideas/{slug}/answers"), ("POST", "/ideas/{slug}/plan"),
-                         ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue")} <= found)
+                         ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue"),
+                         ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake")} <= found)
 
     def test_over_http(self):
         c, b = self.client, self.base
@@ -407,6 +414,297 @@ class RouterLayer(Fake):
                 self.assertEqual((r.status_code, r.json()["detail"]), (409, "projects.py: the team is still working"))
         with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": "projects.py: no idea with slug 'inv'"}):
             self.assertEqual(c.get(f"{b}/inv/questions").status_code, 404)
+
+
+# ---- contract 12.11.9: the ticket server, the ticket on stdin, the two routes ------------------
+
+FAKE_HERMES = textwrap.dedent("""\
+    #!%(python)s
+    import json, os, sys, time
+    argv = sys.argv[1:]
+    log = os.environ["FAKE_TICKET_LOG"]
+    def note(entry):
+        with open(log, "a") as handle:
+            handle.write(json.dumps(entry) + "\\n")
+    if argv != ["gateway", "tickets", "--serve"]:
+        sys.exit(9)
+    starts = sum(1 for line in open(log) if json.loads(line)["event"] == "start") if os.path.exists(log) else 0
+    note({"event": "start", "pid": os.getpid(), "home": os.environ.get("HERMES_HOME")})
+    mode = os.environ.get("FAKE_TICKET_MODE", "ok")
+    if mode == "die-first" and starts == 0:
+        sys.stdin.readline()
+        sys.exit(1)                      # the first child ends without an answer
+    if mode == "hang":
+        sys.stdin.readline()
+        time.sleep(60)
+    hello = False
+    count = 0
+    for raw in sys.stdin:                # ends when the backend closes the pipe
+        request = json.loads(raw)
+        note({"event": "request", "id": request["id"], "purpose": request.get("purpose")})
+        if mode == "refuse":
+            print(json.dumps({"id": request["id"], "ok": False, "error": {"code": "forbidden"}}), flush=True)
+            continue
+        if mode == "error":
+            print(json.dumps({"type": "error", "error": {"code": "no_gateway"}}), flush=True)
+            sys.exit(1)
+        if not hello and mode != "nohello":
+            print(json.dumps({"type": "hello", "protocol": 1, "endpoint": {"api_origin": "http://127.0.0.1:9999"}}), flush=True)
+            hello = True
+        count += 1
+        print("not json at all", flush=True)
+        print(json.dumps({"id": request["id"], "ok": True, "ticket": "tkt-%%d-%%d" %% (os.getpid(), count), "expires_in": 30}), flush=True)
+    note({"event": "end", "pid": os.getpid()})
+""")
+
+
+class TicketServerBase(Fake):
+    def setUp(self):
+        super().setUp()
+        self.hermes = self.tmp / "fake-hermes"
+        self.hermes.write_text(FAKE_HERMES % {"python": sys.executable})
+        self.hermes.chmod(0o755)
+        self.ticket_log = self.tmp / "tickets.log"
+        patcher = mock.patch.dict(os.environ, {"ISSUE_FLOW_HERMES_BIN": str(self.hermes), "FAKE_TICKET_LOG": str(self.ticket_log)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("FAKE_TICKET_MODE", None)
+
+    def server(self, mode="ok", wait=None):
+        os.environ["FAKE_TICKET_MODE"] = mode
+        server = self.api.TicketServer(wait) if wait is not None else self.api.TicketServer()
+        self.addCleanup(server.close)
+        return server
+
+    def events(self, name=None):
+        if not self.ticket_log.exists():
+            return []
+        found = [json.loads(line) for line in self.ticket_log.read_text().splitlines()]
+        return [e for e in found if name is None or e["event"] == name]
+
+    def wait_for(self, check, seconds=5):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if check():
+                return True
+            time.sleep(0.02)
+        return check()
+
+
+class TicketServer(TicketServerBase):
+    def test_one_child_serves_many_calls(self):
+        server = self.server()
+        taken = [server.take() for _ in range(3)]
+        self.assertTrue(all(t and t["origin"] == "http://127.0.0.1:9999" for t in taken), taken)
+        self.assertEqual(len({t["ticket"] for t in taken}), 3, "a new ticket for each call")
+        self.assertEqual(len(self.events("start")), 1, "one child")
+        self.assertEqual([e["id"] for e in self.events("request")], [1, 2, 3], "a new id for each request")
+        self.assertEqual({e["purpose"] for e in self.events("request")}, {"interactive"})
+        self.assertEqual(self.events("start")[0]["home"], str(self.home), "the environment of room_client.get_ticket")
+
+    def test_the_child_ends_when_the_pipe_closes_and_close_is_safe_to_repeat(self):
+        server = self.server()
+        self.assertIsNotNone(server.take())
+        pid = self.events("start")[0]["pid"]
+        server.close()
+        server.close()
+        self.assertTrue(self.wait_for(lambda: self.events("end")), "the child saw the end of its stdin")
+        with self.assertRaises(OSError):
+            os.kill(pid, 0)          # no longer there (waited for)
+        self.assertIsNotNone(server.take(), "a new child after close")
+        self.assertEqual(len(self.events("start")), 2)
+
+    def test_a_dead_child_is_replaced(self):
+        server = self.server()
+        self.assertIsNotNone(server.take())
+        server.child.kill()
+        server.child.wait()
+        again = server.take()
+        self.assertIsNotNone(again)
+        self.assertEqual(len(self.events("start")), 2)
+        self.assertEqual(again["origin"], "http://127.0.0.1:9999", "the new child's hello gives the origin")
+
+    def test_a_child_that_dies_during_the_wait_gives_none_and_the_next_call_starts_a_new_one(self):
+        server = self.server("die-first")
+        started = time.monotonic()
+        self.assertIsNone(server.take())
+        self.assertLess(time.monotonic() - started, 5, "the end of the output is seen at once, not after the wait")
+        self.assertIsNone(server.child)
+        self.assertIsNotNone(server.take())
+        self.assertEqual(len(self.events("start")), 2)
+
+    def test_a_missing_answer_ends_the_child_after_the_wait(self):
+        server = self.server("hang", wait=0.4)
+        started = time.monotonic()
+        self.assertIsNone(server.take())
+        self.assertTrue(0.3 < time.monotonic() - started < 5)
+        self.assertIsNone(server.child, "the child is ended")
+        pid = self.events("start")[0]["pid"]
+        with self.assertRaises(OSError):
+            os.kill(pid, 0)
+
+    def test_the_wait_is_ten_seconds(self):
+        self.assertEqual(self.api.TICKET_WAIT, 10)
+        self.assertEqual(self.api.TicketServer().wait, 10)
+
+    def test_a_refusal_an_error_line_and_a_missing_hello_give_none(self):
+        for mode in ("refuse", "error", "nohello"):
+            with self.subTest(mode=mode):
+                server = self.server(mode, wait=2)
+                self.assertIsNone(server.take())
+                self.assertIsNone(server.child)
+
+    def test_a_missing_hermes_gives_none_without_an_error(self):
+        os.environ["ISSUE_FLOW_HERMES_BIN"] = str(self.tmp / "no-such-hermes")
+        server = self.server()
+        self.assertIsNone(server.take())
+        self.assertIsNone(server.take(), "and again: every call tries to start one")
+        self.assertEqual(self.events(), [])
+
+    def test_calls_in_parallel_are_answered_one_after_the_other(self):
+        import threading
+        server = self.server()
+        found = []
+        threads = [threading.Thread(target=lambda: found.append(server.take())) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(20)
+        self.assertEqual(len({t["ticket"] for t in found if t}), 4)
+        self.assertEqual(len(self.events("start")), 1)
+
+
+class TicketOnStdin(TicketServerBase):
+    def with_server(self, mode="ok"):
+        server = self.server(mode)
+        patcher = mock.patch.object(self.api, "TICKETS", server)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return server
+
+    def test_an_idea_command_gets_the_ticket_on_stdin_only(self):
+        server = self.with_server()
+        self.assertEqual(self.api.get_idea("inventory"), {"ok": True})
+        (run,) = self.runs()
+        self.assertEqual(run["argv"], ["--hermes-home", str(self.home), "--ticket-stdin", "idea", "show", "--slug", "inventory"])
+        line = json.loads(run["stdin"])
+        self.assertEqual(set(line), {"origin", "ticket"})
+        self.assertEqual(line["origin"], "http://127.0.0.1:9999")
+        self.assertTrue(line["ticket"].startswith("tkt-"))
+        self.assertTrue(run["stdin"].endswith("\n") and run["stdin"].count("\n") == 1, "one line")
+        self.assertNotIn(line["ticket"], json.dumps(run["argv"]), "never on the command line")
+        self.assertEqual(run["env"], {}, "never in the environment")
+        self.assertEqual(len(self.events("request")), 1)
+        server.close()
+
+    def test_every_idea_command_but_list_asks_for_a_ticket(self):
+        self.with_server()
+        self.api.list_ideas()
+        self.assertEqual(self.events(), [], "idea list asks for no ticket")
+        self.api.get_idea("a"); self.api.delete_idea("a", True); self.api.get_idea_questions("a"); self.api.request_idea_questions("a")
+        self.api.plan_idea("a"); self.api.approve_idea("a"); self.api.start_idea("a"); self.api.continue_idea("a")
+        self.api.restart_idea("a"); self.api.wake_idea("a")
+        self.api.post_idea_answers("a", GOOD)
+        self.api.add_idea({"client": "acme", "slug": "a", "kickoff": "Hi"})
+        runs = self.runs()
+        self.assertEqual(len(runs), 13)
+        for run in runs[1:]:
+            self.assertIn("--ticket-stdin", run["argv"], run["argv"])
+            self.assertIn("ticket", json.loads(run["stdin"]))
+        self.assertNotIn("--ticket-stdin", runs[0]["argv"])
+        self.assertNotIn("stdin", runs[0])
+        self.assertEqual(len(self.events("start")), 1, "one child for all of them")
+        self.assertEqual(len(self.events("request")), 12)
+
+    def test_other_commands_ask_for_no_ticket(self):
+        self.with_server()
+        self.api.get_settings()
+        self.api.list_projects(cards=False)
+        self.assertEqual(self.events(), [])
+        self.assertEqual([run["argv"][2:] for run in self.runs()], [["settings", "get"], ["list"]])
+
+    def test_without_a_ticket_the_call_is_as_before(self):
+        self.with_server("refuse")
+        self.api.get_idea("inventory")
+        (run,) = self.runs()
+        self.assertEqual(run["argv"], ["--hermes-home", str(self.home), "idea", "show", "--slug", "inventory"])
+        self.assertNotIn("stdin", run)
+
+    def test_a_missing_hermes_runs_the_script_without_a_ticket(self):
+        os.environ["ISSUE_FLOW_HERMES_BIN"] = str(self.tmp / "no-such-hermes")
+        self.with_server()
+        self.assertEqual(self.api.restart_idea("inventory"), {"ok": True})
+        self.assertNotIn("--ticket-stdin", self.runs()[0]["argv"])
+
+    def test_no_ticket_in_an_error_or_a_log(self):
+        self.with_server()
+        os.environ["FAKE_IDEA_FAIL"] = "idea inventory: the planning room could not be read: gateway down"
+        with self.assertLogs(level="DEBUG") as logs, self.assertRaises(self.api.PluginError) as caught:
+            import logging
+            logging.getLogger().debug("probe")
+            self.api.wake_idea("inventory")
+        ticket = json.loads(self.runs()[0]["stdin"])["ticket"]
+        self.assertNotIn(ticket, caught.exception.detail)
+        self.assertNotIn(ticket, str(caught.exception))
+        self.assertNotIn(ticket, "\n".join(logs.output))
+        self.assertEqual(caught.exception.status, 502)
+        source = Path(self.api.__file__).read_text(encoding="utf-8")
+        self.assertNotRegex(source, r"\b(print|logging|logger)\b[^\n]*ticket", "the plugin never prints or logs a ticket")
+
+    def test_a_script_that_times_out_leaks_no_ticket(self):
+        self.with_server()
+        with mock.patch.object(self.api.subprocess, "run", side_effect=subprocess.TimeoutExpired(["x"], 1)):
+            err = self.error(self.api.restart_idea, "inventory")
+        self.assertEqual(err.status, 504)
+        self.assertNotIn("tkt-", err.detail)
+
+
+class RestartAndWakeRoutes(Fake):
+    def test_restart_is_one_long_call(self):
+        seen = self.timeouts()
+        self.assertEqual(self.api.restart_idea("inventory"), {"ok": True})
+        self.assertEqual([self.tail(r) for r in self.runs()], [["idea", "restart", "--slug", "inventory"]])
+        self.assertEqual(seen, [self.api.IDEA_ADD_TIMEOUT], "the timeout of the add route")
+
+    def test_wake_is_one_long_call(self):
+        seen = self.timeouts()
+        self.assertEqual(self.api.wake_idea("inventory"), {"ok": True})
+        self.assertEqual([self.tail(r) for r in self.runs()], [["idea", "wake", "--slug", "inventory"]])
+        self.assertEqual(seen, [self.api.IDEA_ADD_TIMEOUT])
+
+    def test_bad_slugs_are_400_before_any_process(self):
+        for slug in ("Bad", "a b", "x" * 42, "", "../x", None, 5):
+            with self.subTest(slug=slug):
+                self.fails_with(400, self.api.restart_idea, slug)
+                self.fails_with(400, self.api.wake_idea, slug)
+
+    def test_the_script_line_and_a_status(self):
+        for message, status in (("no idea with slug 'x'", 404), ("no member waits to be woken", 409),
+                                ("idea x is in stage 'interview': the team has not started", 409),
+                                ("the team is still working", 409), ("idea x is not 'planning'", 409),
+                                ("the planning room could not be read: gateway down", 502),
+                                ("no free room id after ifp-idea-acme-x-r9", 500)):
+            with self.subTest(message=message):
+                os.environ["FAKE_IDEA_FAIL"] = message
+                for function in (self.api.restart_idea, self.api.wake_idea):
+                    err = self.error(function, "x")
+                    self.assertEqual((err.status, err.detail), (status, message))
+
+    @unittest.skipUnless(router_available(), "fastapi or httpx is not importable in this interpreter")
+    def test_over_http(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        app.include_router(self.api.router, prefix="/api/plugins/issue-flow-projects")
+        client = TestClient(app)
+        base = "/api/plugins/issue-flow-projects/ideas"
+        self.assertEqual(client.post(f"{base}/inv/restart").json(), {"ok": True})
+        self.assertEqual(client.post(f"{base}/inv/wake").json(), {"ok": True})
+        self.assertEqual(client.post(f"{base}/Bad/wake").status_code, 400)
+        os.environ["FAKE_IDEA_FAIL"] = "no member waits to be woken"
+        r = client.post(f"{base}/inv/wake")
+        self.assertEqual((r.status_code, r.json()["detail"]), (409, "no member waits to be woken"))
+        self.assertEqual([self.tail(r)[:2] for r in self.runs()], [["idea", "restart"], ["idea", "wake"], ["idea", "wake"]])
 
 
 if __name__ == "__main__":

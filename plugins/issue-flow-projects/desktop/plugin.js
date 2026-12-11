@@ -258,6 +258,11 @@ const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many)
 
 // The one sentence for what happens now, from `process` (and whether the room could be read).
 function processSentence(process, room) {
+  if (process.action === 'restart') return 'The planning room is gone (disbanded, or deleted in Bots). Restart the room to continue; the planning folder is intact.'
+  if (process.action === 'wake') {
+    const named = ((room && room.unwoken) || []).map(m => '@' + String(m).replace(/^@/, '')).join(', ')
+    return 'The lead named ' + named + ' but the room did not wake them: a handle followed by ":" or "." is not a mention.'
+  }
   if (process.action === 'interview') return 'One agent interviews you about the idea. Start the team when the brief is written.'
   if (process.action === 'wait' || process.waitingOn === 'team') return 'The team is working.'
   if (process.action === 'answer') {
@@ -447,7 +452,7 @@ function QuestionsForm({ idea, api, locked, onSent }) {
 }
 
 // The stepper, the sentence and the controls of the stage (contract 12.8). `locked`: the row's state is being read.
-function ProcessPanel({ idea, process, room, interview, api, locked, onDone }) {
+function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onRestart }) {
   const { call } = api
   const [ask, setAsk] = useState('') // '', 'plan', 'approve', 'start': the confirm-first controls
   const [acting, setActing] = useState('') // the request in flight: 'plan', 'approve', 'queue', 'continue', 'start'
@@ -511,12 +516,23 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone }) {
     { display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '860px' },
     h(Stepper, { process }),
     span(null, sentenceOf(process, room)),
-    process.paused
+    process.paused && process.action !== 'restart' && process.action !== 'wake'
       ? div(
           S.row,
           sbtn('Let the team continue', () => run('continue', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/continue', undefined, LOOKUP_MS), 'Sent. The team continues its discussion.'), off),
           acting === 'continue' ? span(S.quiet, 'Sending…') : null,
           errorFor('continue')
+        )
+      : null,
+    process.action === 'restart'
+      ? div(S.row, btn('Restart the room', onRestart, off))
+      : null,
+    process.action === 'wake'
+      ? div(
+          S.box,
+          div(S.row, btn('Wake the team', () => run('wake', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/wake', undefined, LIST_MS), 'Sent. The named members answer now.'), off)),
+          acting === 'wake' ? span(S.quiet, 'Sending…') : null,
+          errorFor('wake')
         )
       : null,
     process.action === 'interview'
@@ -1027,7 +1043,7 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
       span(count > KICKOFF_MAX ? S.problem : S.quiet, count + ' / ' + KICKOFF_MAX + ' characters')
     ),
     h(ErrorBox, { text: error }),
-    busy ? span(S.quiet, 'The room is being created. This takes up to half a minute.') : null,
+    busy ? span(S.quiet, 'The room is being created. This takes a few seconds.') : null,
     div(S.row, btn(interview ? 'Create and open the idea' : 'Start planning', submit, busy), sbtn('Cancel', onCancel, busy))
   )
 }
@@ -1070,7 +1086,9 @@ function IdeaListRow({ idea, api, active, stamp, onOpen }) {
   const process = processOf(info)
   const done = info.state === 'done'
   const label = process && process.action === 'answer' ? 'Answer ' + plural(Number(process.openQuestions) || 0, 'question', 'questions')
-    : process && process.action === 'interview' ? 'Open the interview' : 'Open'
+    : process && process.action === 'interview' ? 'Open the interview'
+    : process && process.action === 'restart' ? 'Restart the room'
+    : process && process.action === 'wake' ? 'Wake the team' : 'Open'
   return h(
     'div',
     { 'data-ifp-idea-row': idea.slug, style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '8px 0', borderBottom: '1px solid var(--ui-stroke-secondary)' } },
@@ -1080,16 +1098,16 @@ function IdeaListRow({ idea, api, active, stamp, onOpen }) {
     done && !process ? span(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     done && !process && info.warning ? div(S.quiet, info.warning) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
-    div(S.row, sbtn(label, onOpen))
+    div(S.row, sbtn(label, () => onOpen('')), sbtn('Remove', () => onOpen('remove')))
   )
 }
 
 // One idea in full (contract 12.9): heading, stepper, sentence, the stage's controls, then a quiet block.
-function IdeaView({ idea, clients, api, active, onBack, onChanged }) {
+function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) {
   const { call } = api
   const [info, load] = useIdeaState(idea, api, active, 0)
-  const [mode, setMode] = useState('') // '', 'remove'
-  const [disband, setDisband] = useState(false)
+  const [mode, setMode] = useState(startMode === 'remove' ? 'remove' : '') // '', 'remove', 'restart'
+  const [disband, setDisband] = useState(true) // "also disband the room" is checked at first
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
@@ -1117,6 +1135,24 @@ function IdeaView({ idea, clients, api, active, onBack, onChanged }) {
       }
     )
   }
+  function restart() {
+    setBusy(true)
+    setError('')
+    call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/restart', undefined, LIST_MS).then(
+      () => {
+        if (!alive.current) return
+        setBusy(false)
+        setMode('')
+        setNote('A new room is ready. Start the team when you are ready.')
+        load()
+      },
+      err => {
+        if (!alive.current) return
+        setBusy(false)
+        setError(messageOf(err, LIST_MS))
+      }
+    )
+  }
   function copy(text) {
     setCopying(true)
     api.copy(text).then(ok => {
@@ -1134,12 +1170,19 @@ function IdeaView({ idea, clients, api, active, onBack, onChanged }) {
   const interview = info.data && info.data.interview && typeof info.data.interview === 'object' ? info.data.interview : null
   // The stage panel stays while a state read runs or has failed, locked, so a half-filled form is not lost. An older backend
   // gives no `process`: then the present wording stays and no stage control is shown.
-  const panel = locked => h(ProcessPanel, { idea, process, room, interview, api, locked, onDone: text => { setNote(text); load() } })
+  const panel = locked => h(ProcessPanel, { idea, process, room, interview, api, locked, onDone: text => { setNote(text); load() }, onRestart: () => { setError(''); setMode('restart') } })
   const done = info.state === 'done'
   const interviewing = !!process && process.action === 'interview'
   return div(
     { display: 'flex', flexDirection: 'column', gap: '10px' },
-    div(S.row, sbtn('All ideas', onBack), h('h2', { style: { margin: 0, fontSize: '1.125rem', fontWeight: 600 } }, idea.name || idea.slug), span(S.quiet, 'client ' + idea.client)),
+    div(
+      S.row,
+      sbtn('All ideas', onBack),
+      h('h2', { style: { margin: 0, fontSize: '1.125rem', fontWeight: 600 } }, idea.name || idea.slug),
+      span(S.quiet, 'client ' + idea.client),
+      sbtn('Restart the room', () => { setError(''); setMode('restart') }, busy || mode !== ''),
+      dbtn('Remove idea', () => { setDisband(true); setError(''); setMode('remove') }, busy || mode !== '')
+    ),
     loading ? span(S.quiet, 'Team and plan: loading…') : null,
     process ? panel(!done) : null,
     done && !process ? div(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
@@ -1152,6 +1195,14 @@ function IdeaView({ idea, clients, api, active, onBack, onChanged }) {
       done && !interviewing ? div(null, span(S.quiet, 'Plan: '), planWording(folder)) : null,
       done && info.warning ? div(S.quiet, info.warning) : null,
       div(null, span(S.quiet, 'Planning folder: '), span(S.mono, show(idea.path))),
+      mode === 'restart'
+        ? div(
+            S.box,
+            span(null, 'Disband the room ' + roomNameOf(idea, clients) + ' and create a new room with the same members? The room\'s messages are lost. The planning folder ' + show(idea.path) + ' is kept. Afterwards: Start the team.'),
+            div(S.row, dbtn('Confirm restart', restart, busy), sbtn('Cancel', () => { setMode(''); setError('') }, busy)),
+            busy ? span(S.quiet, 'Restarting…') : null
+          )
+        : null,
       mode === 'remove'
         ? div(
             S.box,
@@ -1165,8 +1216,7 @@ function IdeaView({ idea, clients, api, active, onBack, onChanged }) {
         : div(
             S.row,
             sbtn(loading ? 'Loading' : 'Refresh', load, loading || busy),
-            sbtn('Copy the path', () => copy(idea.path), copying || !idea.path),
-            dbtn('Remove idea', () => { setDisband(false); setError(''); setMode('remove') }, busy)
+            sbtn('Copy the path', () => copy(idea.path), copying || !idea.path)
           ),
       h(ErrorBox, { text: error })
     )
@@ -1192,7 +1242,7 @@ function IdeasList({ ideas, error, loading, clients, settings, formOpen, notice,
     notice,
     formOpen ? h(IdeaForm, { api, clients, settings, onStarted, onCancel: onCloseForm }) : null,
     ideas && ideas.length
-      ? div(S.box, ...ideas.map(i => h(IdeaListRow, { key: i.slug, idea: i, api, active, stamp, onOpen: () => onOpen(i.slug) })))
+      ? div(S.box, ...ideas.map(i => h(IdeaListRow, { key: i.slug, idea: i, api, active, stamp, onOpen: mode => onOpen(i.slug, mode) })))
       : ideas && !loading && !error && !formOpen ? span(S.quiet, 'No idea yet. Use Plan an idea with the team.') : null
   )
 }
@@ -1990,7 +2040,8 @@ function ProjectsPage({ api }) {
   const [openSlug, setOpenSlug] = useState(VIEW.idea) // the idea of the idea view; '' is the list
   const [ideasStamp, setIdeasStamp] = useState(0) // the list's Refresh: each row reads its state again
   const setTab = key => { VIEW.tab = key; setTabState(key) }
-  const openIdea = slug => { VIEW.idea = slug; setOpenSlug(slug) }
+  const [openMode, setOpenMode] = useState('') // 'remove': the idea view opens with the remove box open (the list row's Remove)
+  const openIdea = (slug, mode) => { VIEW.idea = slug; setOpenMode(mode || ''); setOpenSlug(slug) }
   const [projects, setProjects] = useState(null)
   const [clients, setClients] = useState(null)
   const [settings, setSettings] = useState(null)
@@ -2124,7 +2175,7 @@ function ProjectsPage({ api }) {
       'ideas',
       openEntry
         ? h(IdeaView, {
-            key: openEntry.slug, idea: openEntry, clients: clients || [], api, active: ideasActive,
+            key: openEntry.slug, idea: openEntry, clients: clients || [], api, active: ideasActive, startMode: openMode,
             onBack: () => openIdea(''),
             onChanged: () => { const gone = openEntry.slug; openIdea(''); setIdeas(old => (old ? old.filter(i => i.slug !== gone) : old)); loadIdeas() }
           })
@@ -2156,7 +2207,7 @@ function ProjectsPage({ api }) {
                 loadIdeas()
               },
               onCloseForm: () => setPlanning(false),
-              onOpen: slug => { setPlanning(false); openIdea(slug) }
+              onOpen: (slug, mode) => { setPlanning(false); openIdea(slug, mode) }
             })
     ),
     panel(
