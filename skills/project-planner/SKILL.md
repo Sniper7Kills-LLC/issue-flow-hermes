@@ -385,6 +385,9 @@ writes the answers (`status` and `answer`). Never edit an answer.
 - Keep the team quiet. A member speaks only when you @mention it. @mention only the
   members whose area the matter touches, say exactly what to answer, and ask for
   replies of at most 200 words. Do not ask for "any other thoughts".
+- A handle wakes a member only when a space, a comma or the end of the line follows it:
+  write "@product please", never "@product:" or "@product.". After you name the members,
+  the room wakes them; when it does not, the page offers Wake the team.
 - A message is cut at 8,000 characters. Post a summary and the file paths, never a
   whole file. Your own messages outside a closing message stay under 150 words.
 - The room stops a discussion at its limit of rounds and replies. Before you reach it,

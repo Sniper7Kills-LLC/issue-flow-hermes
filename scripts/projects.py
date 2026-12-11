@@ -2470,8 +2470,8 @@ def cmd_remove(home, args):
 
 # ---- ideas and planning rooms (contract 12) --------------------------------------------------
 # An idea is a registry entry, a planning folder (a git repository holding idea.md and, later, the spec
-# package) and a Hermes group chat room. Every gateway call goes through scripts/room_client.py, one
-# ticket and one connection each. Every step of `idea add` is safe to repeat.
+# package) and a Hermes group chat room. Every gateway call goes through scripts/room_client.py, over one
+# Session (one connection) for the whole run (contract 12.11.3). Every step of `idea add` is safe to repeat.
 
 IDEA_THREAD = "main"
 IDEA_TEXT_MAX = 8000
@@ -2495,8 +2495,9 @@ IDEA_NOTES = (
     "and CSS, no script): enough to show the point, not a design to build against. A wish to build or to see something working is written into the plan as a\n"
     "requirement; building starts after the hand-off. A guard blocks everything else.\n"
     "To get an answer from a member, @mention it: a member gets another turn only when it is\n"
-    "@mentioned. End a finding or a question for the lead with @{pm}. Pass when you have\n"
-    "nothing new.\n"
+    "@mentioned. A handle wakes a member only when a space, a comma or the end of the line follows\n"
+    "it: write \"@product please\", never \"@product:\" or \"@product.\". End a finding or a question\n"
+    "for the lead with a last line that holds only `@{pm}`. Pass when you have nothing new.\n"
     "Process: Idea, then Clarifications and Review in turns, then Plan. A message that starts\n"
     "with \"[Planning process: ...]\" starts a stage and says what to do; do that and no more.\n"
     "The lead keeps the operator's question queue in questions.json; the operator answers on\n"
@@ -2504,7 +2505,8 @@ IDEA_NOTES = (
     "full under the heading `## @user Questions for you (N)`. There is no clarify tool.\n"
     "Members: speak only when @mentioned, at most 200 words each time: a fact with its source,\n"
     "a conflict with an answer, a risk that changes the plan, or a question for the operator.\n"
-    "Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
+    "A member may question another member by @mention where their areas meet; the lead closes the\n"
+    "exchange. Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
     "The lead keeps idea.md (the operator's own words) and the list of open questions in the\n"
     "planning folder. Approval of the plan is the operator's explicit word."
 )
@@ -2527,12 +2529,101 @@ def room_client():
     return module
 
 
+_SESSION = None         # the one Session of this run, opened at the first gateway call (contract 12.11.3)
+_TICKET = None          # (api_origin, ticket) read from stdin with --ticket-stdin, or None; never printed
+
+
+def room_session(home):
+    global _SESSION
+    if _SESSION is None:
+        _SESSION = room_client().Session(home, ticket=_TICKET)
+    return _SESSION
+
+
+def room_close():
+    global _SESSION
+    session, _SESSION = _SESSION, None
+    if session is not None:
+        session.close()
+
+
+def read_ticket_line(stream):
+    """The first line of `stream` as (origin, ticket), or None for a missing, empty or malformed line (no message)."""
+    try:
+        value = json.loads(stream.readline())
+    except (ValueError, OSError):
+        return None
+    origin = value.get("origin") if isinstance(value, dict) else None
+    ticket = value.get("ticket") if isinstance(value, dict) else None
+    return (origin, ticket) if isinstance(origin, str) and origin and isinstance(ticket, str) and ticket else None
+
+
+def room_rpc(home, method, params):
+    """One call on the run's session; a RoomError is raised as it is."""
+    return room_session(home).call(method, params)
+
+
 def room_call(home, method, params):
     rooms = room_client()
     try:
-        return rooms.call(home, method, params)
+        return room_rpc(home, method, params)
     except rooms.RoomError as error:
         raise ProjectsError(f"{method}: {error}")
+
+
+def room_list(home):
+    """Every room of groups.list, all pages. Raises RoomError."""
+    rooms_found, params = [], {}
+    for _ in range(1000):
+        page = room_rpc(home, "groups.list", params)
+        rooms_found.extend(r for r in page.get("rooms") or [] if isinstance(r, dict))
+        following = page.get("next_offset")
+        if isinstance(following, bool) or not isinstance(following, int) or following <= (params.get("offset") or 0):
+            break
+        params = {"offset": following}
+    return rooms_found
+
+
+def room_is_listed(home, room_id):
+    """True or False from groups.list, or None when the list cannot be read."""
+    rooms = room_client()
+    try:
+        return any(r.get("room_id") == room_id for r in room_list(home))
+    except rooms.RoomError:
+        return None
+
+
+IDEA_ROOM_TRIES = 8
+
+
+def idea_room_id(client, slug, number):
+    return f"ifp-idea-{client}-{slug}" + (f"-r{number}" if number > 1 else "")
+
+
+def idea_seq_of(entry):
+    value = entry.get("roomSeq")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 1
+
+
+def create_idea_room(home, client, slug, name, members, first):
+    """(room id, N, created) of the first free room id from sequence `first` (contract 12.11.4). An id that
+    `groups.create` answers with 4001 and that `groups.list` does not list is retired for good: the next N."""
+    rooms = room_client()
+    room_id = None
+    for number in range(first, first + IDEA_ROOM_TRIES):
+        room_id = idea_room_id(client, slug, number)
+        try:
+            made = room_rpc(home, "groups.create", {"room_id": room_id, "name": name,
+                                                    "members": [idea_member(m) for m in members]})
+        except rooms.RoomError as error:
+            if error.code != 4001:
+                raise ProjectsError(f"groups.create: {error}")
+            listed = room_is_listed(home, room_id)
+            if listed is not False:
+                raise ProjectsError(f"groups.create: {error}")
+            continue
+        return room_id, number, not (made.get("room") or {}).get("idempotent")
+    raise ProjectsError(f"no free room id after {room_id}")
 
 
 def ideas_of(data):
@@ -2682,7 +2773,6 @@ def cmd_idea_add(home, args):
                             "create the profiles with install.sh --create-profiles")
     folder = absolute(str(Path(client.get("dataDir") or settings["dataDir"]) / client_slug / "_planning" / slug))
     check_path_text(folder)
-    room_id = f"ifp-idea-{client_slug}-{slug}"
     room_name = f"{client['name']} / {name} planning"
     context = idea_context(name, client_slug, folder, pm)
     created = {"folder": False, "room": False, "kickoff": False}
@@ -2699,9 +2789,7 @@ def cmd_idea_add(home, args):
         if unserved:
             raise ProjectsError(f"the gateway does not serve the profile(s) {', '.join(unserved)}: a running gateway "
                                 "serves a new profile after its next profile rescan or a restart")
-        made = room_call(home, "groups.create", {"room_id": room_id, "name": room_name,
-                                                 "members": [idea_member(m) for m in members]})
-        created["room"] = not (made.get("room") or {}).get("idempotent")
+        room_id, room_seq, created["room"] = create_idea_room(home, client_slug, slug, room_name, members, 1)
         idea_set_context(home, room_id, context)
         if kickoff is not None and not interview:
             message = stage_idea_message(kickoff, idea_member(pm)["handle"])
@@ -2716,7 +2804,7 @@ def cmd_idea_add(home, args):
                 raise ProjectsError(f"idea {slug!r} already exists")
             ensure_client(data, client_slug)
             entry = {"slug": slug, "client": client_slug, "name": name, "path": str(folder), "room": room_id,
-                     "roomName": room_name,
+                     "roomSeq": room_seq, "roomName": room_name,
                      "members": members, "status": "planning", "stage": "interview" if interview else "idea",
                      "round": 0,
                      "projects": [], "createdAt": now()}
@@ -2743,7 +2831,7 @@ def room_events(rooms, home, room_id, since=0):
     """(events oldest first, latest_seq): every page of groups.log after `since`. Raises RoomError."""
     events, latest = [], since
     for _ in range(100000):
-        page = rooms.call(home, "groups.log", {"room_id": room_id, "since_seq": since})
+        page = room_rpc(home, "groups.log", {"room_id": room_id, "since_seq": since})
         got = [e for e in page.get("events") or [] if isinstance(e, dict)]
         events.extend(got)
         if isinstance(page.get("latest_seq"), int):
@@ -2761,7 +2849,36 @@ def event_text(event):
     return text if isinstance(text, str) else ""
 
 
-def idea_room_view(state, events, latest):
+MENTION = re.compile(r"@([A-Za-z0-9][A-Za-z0-9._:-]*)")
+
+
+def idea_unwoken(entry, events, working, activity):
+    """Handles, in member order, that the last member message after the last operator message named in a way the
+    room does not wake (contract 12.11.5): `@product:` for the member `product`. [] unless the room is not
+    working and its last activity after the last operator message is `settled`."""
+    if working or activity != "settled":
+        return []
+    users = [n for n, e in enumerate(events) if e.get("kind") == "message.user"]
+    after = events[users[-1] + 1:] if users else events
+    spoken = [n for n, e in enumerate(after) if e.get("kind") == "message.member"]
+    if not spoken:
+        return []
+    last = after[spoken[-1]]
+    profiles = [m for m in entry.get("members") or [] if isinstance(m, str)]
+    handles = {idea_member(m)["handle"].casefold(): m for m in profiles}
+    author = (last.get("actor") or {}).get("id") or (last.get("payload") or {}).get("member_id")
+    found = set()
+    for match in MENTION.finditer(event_text(last)):
+        text = match.group(1)
+        trimmed = text.rstrip("._:-").casefold()
+        if text.casefold() not in handles and trimmed in handles:
+            found.add(handles[trimmed])
+    posted = {(e.get("actor") or {}).get("id") or (e.get("payload") or {}).get("member_id")
+              for e in after[spoken[-1] + 1:] if e.get("kind") == "message.member"}
+    return [idea_member(m)["handle"] for m in profiles if m in found and m != author and m not in posted]
+
+
+def idea_room_view(state, events, latest, entry=None):
     status = state.get("driver_status") if isinstance(state.get("driver_status"), dict) else {}
     working = bool(status.get("working"))
     pending = status.get("pending_actions")
@@ -2770,12 +2887,14 @@ def idea_room_view(state, events, latest):
     after = events[users[-1] + 1:] if users else events
     activity = [(e.get("payload") or {}).get("status") for e in after if e.get("kind") == "room.activity"]
     members = [e for e in after if e.get("kind") == "message.member"]
+    last_activity = activity[-1] if activity and activity[-1] in ("settled", "bounded") else None
     return {"working": working, "blocked": bool(status.get("blocked")),
             "pendingActions": len(pending) if isinstance(pending, list) else 0, "latestSeq": latest,
             "messages": len(messages),
-            "lastActivity": activity[-1] if activity and activity[-1] in ("settled", "bounded") else None,
+            "lastActivity": last_activity,
             "waitingForOperator": not working and bool(members) and "@user" in event_text(members[-1]),
-            "lastMessageAt": iso_time(messages[-1].get("created_at")) if messages else None}
+            "lastMessageAt": iso_time(messages[-1].get("created_at")) if messages else None,
+            "unwoken": idea_unwoken(entry or {}, events, working, last_activity)}
 
 
 def idea_folder_view(entry):
@@ -2799,24 +2918,35 @@ def idea_folder_view(entry):
             "repositories": count}
 
 
-def idea_room_read(home, entry):
-    """(room view or None, events, warning or None). A room that cannot be read: view None."""
+def idea_room_read_full(home, entry, probe=False):
+    """(room view or None, events, warning or None, gone). A room that cannot be read: view None. With `probe`, a
+    failed groups.state is followed by groups.list on the same session: the room is gone exactly when that call
+    succeeds and does not list the id (contract 12.11.4); a gone room has no warning."""
     rooms = room_client()
     try:
-        state = rooms.call(home, "groups.state", {"room_id": entry.get("room")})
+        state = room_rpc(home, "groups.state", {"room_id": entry.get("room")})
         events, latest = room_events(rooms, home, entry.get("room"))
-        return idea_room_view(state, events, latest), events, None
+        return idea_room_view(state, events, latest, entry), events, None, False
     except rooms.RoomError as error:
+        if probe and entry.get("room") and room_is_listed(home, entry.get("room")) is False:
+            return None, [], None, True
         warning = f"idea {entry.get('slug')}: the planning room could not be read: {error}"
         if error.reason == "permission_denied":
             warning += " (the gateway does not know this room, or this connection may not read it)"
-        return None, [], warning
+        return None, [], warning, False
+
+
+def idea_room_read(home, entry):
+    """(room view or None, events, warning or None). A room that cannot be read: view None."""
+    room, events, warning, _ = idea_room_read_full(home, entry)
+    return room, events, warning
 
 
 def idea_state(home, entry):
-    """(state, warning or None). A gateway that cannot be reached, or does not know the room: room null."""
-    room, _, warning = idea_room_read(home, entry)
-    return {"folder": idea_folder_view(entry), "room": room}, warning
+    """(state, warning or None). A gateway that cannot be reached, or does not know the room: room null.
+    `state.roomGone`: the gateway lists no such room (contract 12.11.4)."""
+    room, _, warning, gone = idea_room_read_full(home, entry, probe=True)
+    return {"folder": idea_folder_view(entry), "room": room, "roomGone": gone}, warning
 
 
 def cmd_idea_list(home, args):
@@ -2837,9 +2967,14 @@ def cmd_idea_show(home, args):
     entry = dict(find_idea(load_registry(home), args.slug))
     state, warning = idea_state(home, entry)
     room = state["room"]
-    out = {"idea": entry, "state": state,
-           "process": idea_process(entry, None if room is None else room["working"],
-                                   paused=room is not None and room["lastActivity"] == "bounded")}
+    process = idea_process(entry, None if room is None else room["working"],
+                           paused=room is not None and room["lastActivity"] == "bounded")
+    if state["roomGone"]:
+        process.update(waitingOn="you", action="restart")
+    elif room is not None and room["unwoken"] and idea_stage_of(entry) in ("idea", "clarifications", "review", "plan"):
+        process.update(waitingOn="you", action="wake")
+        process.pop("canPlan", None)
+    out = {"idea": entry, "state": state, "process": process}
     if idea_stage_of(entry) == "interview":
         out["interview"] = idea_interview(home, entry)
     if warning:
@@ -2882,24 +3017,25 @@ def cmd_idea_log(home, args):
     return {"slug": entry["slug"], "messages": messages, "latestSeq": latest}
 
 
+def idea_disband(home, room_id):
+    """`groups.disband`. True when it succeeded; False when it failed and `groups.list` does not list the room (gone,
+    which is not an error: the gateway answers `permission_denied` for a room it does not know, run live).
+    A listed room, or a list that cannot be read, is an error."""
+    rooms = room_client()
+    try:
+        room_rpc(home, "groups.disband", {"room_id": room_id})
+        return True
+    except rooms.RoomError as error:
+        if room_is_listed(home, room_id) is not False:
+            raise ProjectsError(f"groups.disband: {error}")
+        return False
+
+
 def cmd_idea_remove(home, args):
     entry = find_idea(load_registry(home), args.slug)
     disbanded = False
     if args.disband:
-        rooms = room_client()
-        try:
-            rooms.call(home, "groups.disband", {"room_id": entry["room"]})
-            disbanded = True
-        except rooms.RoomError as error:
-            # The gateway answers `permission_denied` for a room it does not know (run live), so ask it
-            # for its rooms: a room that is not listed is gone, and that is not an error.
-            try:
-                listed = rooms.call(home, "groups.list", {}).get("rooms")
-            except rooms.RoomError:
-                listed = None
-            if not isinstance(listed, list) or any(isinstance(r, dict) and r.get("room_id") == entry["room"]
-                                                   for r in listed):
-                raise ProjectsError(f"groups.disband: {error}")
+        disbanded = idea_disband(home, entry["room"])
     with registry_lock(home):
         data = load_registry(home)
         ideas = ideas_of(data)
@@ -2919,6 +3055,7 @@ class PartialFailure(ProjectsError):
 NOTIFY_MESSAGE_MAX = 1900
 NOTIFY_EXCERPT_MAX = 600
 NOTIFY_REASONS = {"waiting": "the planning team is waiting for your answer",
+                  "unwoken": 'the lead named members that the room did not wake: use "Wake the team" on the Projects page',
                   "pending": "a command is waiting for your approval",
                   "bounded": "the discussion is paused at its limit: say Continue"}
 
@@ -2929,6 +3066,8 @@ def idea_needs_operator(room):
         return None
     if room["waitingForOperator"]:
         return "waiting"
+    if room.get("unwoken"):
+        return "unwoken"
     if room["pendingActions"] > 0:
         return "pending"
     if room["lastActivity"] == "bounded":
@@ -3028,10 +3167,11 @@ STAGE_IDEA_MESSAGE = (
     "[Planning process: stage Idea]\n"
     "The operator's idea, in their own words:\n\n"
     "{kickoff}\n\n"
-    "@{pm}: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the "
+    "@{pm} do this: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the "
     "members, by @mention, for the questions that must be answered before a plan can be written. "
     "They may gather facts first, and you may ask follow-up rounds while a round brings new facts or "
-    "questions: questions and facts only, no design. 4. Write the question queue to questions.json: "
+    "questions: questions and facts only, no design. The members may question each other by @mention where their "
+    "areas meet. 4. Write the question queue to questions.json: "
     "every question the operator must decide, grouped by subject, blocking questions first. There is no "
     "limit on the count: the operator answers them in a form. 5. Close with one short message: the "
     "restated idea, then every open question in full under the questions heading. Do not write a spec yet.")
@@ -3039,7 +3179,7 @@ STAGE_REVIEW_HEAD = ("[Planning process: stage Review, round {round}]\n"
                      "The operator answered {count} questions. The answers are in questions.json (commit {sha}):\n\n")
 STAGE_REVIEW_TAIL = (
     "\n"
-    "@{pm}: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members "
+    "@{pm} do this: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members "
     "whose area an answer touches, and name the answers. The team may take several rounds while a "
     "round gathers facts or produces questions for the operator: say what each further round is for, "
     "and stop when a round brings nothing new. 3. Close the review: update the plan files; add to "
@@ -3051,10 +3191,11 @@ STAGE_BRIEF_MESSAGE = (
     "[Planning process: stage Idea]\n"
     "The operator was interviewed about the idea. The operator's words and the brief are in idea.md "
     "(commit {sha}).\n\n"
-    "@{pm}: 1. Read idea.md. Do not rewrite it. 2. Restate the idea in three sentences. 3. Ask the "
+    "@{pm} do this: 1. Read idea.md. Do not rewrite it. 2. Restate the idea in three sentences. 3. Ask the "
     "members, by @mention, to read idea.md and to give the questions that must be answered before a plan "
     "can be written. They may gather facts first, and you may ask follow-up rounds while a round brings "
-    "new facts or questions: questions and facts only, no design. Do not ask again what idea.md answers. "
+    "new facts or questions: questions and facts only, no design. The members may question each other by "
+    "@mention where their areas meet. Do not ask again what idea.md answers. "
     "4. Write the question queue to questions.json: every question the operator must decide, grouped by "
     "subject, blocking questions first. There is no limit on the count: the operator answers them in a "
     "form. 5. Close with one short message: the restated idea, then every open question in full under "
@@ -3064,21 +3205,28 @@ INTERVIEW_PROMPT = (
     "Planning folder: {path}\n"
     "Interview me about this idea. Write what I say and the brief to idea.md in that folder. "
     "Do not plan, do not write a spec, do not build.")
+STAGE_WAKE_MESSAGE = (
+    "[Planning process: wake]\n"
+    "{handles} the lead named you in the message above and the room did not wake you. Answer that message now, "
+    "and end your reply as the room notes say.")
+RESTART_PARAGRAPH = (
+    "\nThis room replaces an earlier room. The planning folder holds the earlier work (questions.json, docs/specs). "
+    "Read it first, keep what is still right, and do not ask the operator again what is answered there.")
 INTERVIEW_REFUSAL = "the team has not started: finish the interview and start the team"
 STAGE_PLAN_MESSAGE = (
     "[Planning process: stage Plan]\n"
     "The operator asked for the plan. {count} open questions were closed as assumptions (questions.json, status "
     "\"assumed\").\n\n"
-    "@{pm}: 1. Finish the spec package and docs/specs/repositories.json from the decisions. List every assumption "
+    "@{pm} do this: 1. Finish the spec package and docs/specs/repositories.json from the decisions. List every assumption "
     "under \"Assumptions to approve\" in spec.md. 2. Ask each member once, by @mention, for objections that block the "
     "plan: one reply each, no new features. 3. Fix them, set the spec status to review, render spec.html and post the "
     "digest in at most 300 words: goals, the repositories with their features, the assumptions, what is out of scope. "
     "End with: \"Approve the plan on the Projects page, or tell me what to change.\"")
 STAGE_APPROVED_MESSAGE = ("[Planning process: stage Approved]\n"
-                          "The operator approved the plan at commit {sha}. @{pm}: set the spec status to approved, "
+                          "The operator approved the plan at commit {sha}. @{pm} do this: set the spec status to approved, "
                           "commit, and confirm in one line. No other member replies.")
 STAGE_QUEUE_MESSAGE = ("[Planning process: question queue]\n"
-                       "@{pm}: write every open question for the operator to questions.json in the format of the "
+                       "@{pm} do this: write every open question for the operator to questions.json in the format of the "
                        "skill's Team mode, blocking questions first, commit, and confirm with the count in one line. "
                        "No other member replies.")
 
@@ -3257,7 +3405,7 @@ def idea_working(home, entry):
     """(working, warning): one groups.state call. working None when the room cannot be read."""
     rooms = room_client()
     try:
-        state = rooms.call(home, "groups.state", {"room_id": entry.get("room")})
+        state = room_rpc(home, "groups.state", {"room_id": entry.get("room")})
     except rooms.RoomError as error:
         warning = f"idea {entry.get('slug')}: the planning room could not be read: {error}"
         if error.reason == "permission_denied":
@@ -3357,6 +3505,8 @@ def cmd_idea_start(home, args):
             raise ProjectsError("idea.md is empty: hold the interview first, or write the idea into it")
         sha = idea_commit_idea_md(folder, "idea: brief") or idea_head(folder)
         message = STAGE_BRIEF_MESSAGE.format(sha=sha, pm=pm)
+        if (folder / QUEUE_FILE).exists() or (folder / "docs" / "specs" / "spec.md").exists():
+            message += RESTART_PARAGRAPH        # a restarted room: the folder holds the earlier work (12.11.7)
         try:
             seq = idea_send(home, entry, idea_event_id(entry["room"], "brief", message), message)
         except ProjectsError as error:
@@ -3364,6 +3514,57 @@ def cmd_idea_start(home, args):
                                 "room was not posted: run the same command again")
         idea_store(home, entry["slug"], stage="idea")
     return {"slug": entry["slug"], "commit": sha, "seq": seq}
+
+
+def cmd_idea_wake(home, args):
+    """Wake the members that the lead named in a way the room does not wake (contract 12.11.6)."""
+    entry = dict(find_idea(load_registry(home), args.slug))
+    idea_gate(home, entry)
+    room, _, warning = idea_room_read(home, entry)
+    if room is None:
+        raise ProjectsError(warning)
+    if room["working"]:
+        raise ProjectsError("the team is still working")
+    woken = room["unwoken"]
+    if not woken:
+        raise ProjectsError("no member waits to be woken")
+    message = STAGE_WAKE_MESSAGE.format(handles=" ".join(f"@{h}" for h in woken))
+    seq = idea_send(home, entry, idea_event_id(entry["room"], "wake", str(room["latestSeq"])), message)
+    return {"slug": entry["slug"], "woken": woken, "seq": seq}
+
+
+def cmd_idea_restart(home, args):
+    """Replace the room, keep the idea (contract 12.11.7). The planning folder is never touched."""
+    entry = dict(find_idea(load_registry(home), args.slug))
+    if entry.get("status") != "planning":
+        raise ProjectsError(f"idea {entry.get('slug')!r} is {entry.get('status')!r}, not 'planning'")
+    members = [m for m in entry.get("members") or [] if isinstance(m, str)]
+    room_name = entry.get("roomName")
+    if not members or not isinstance(room_name, str) or not room_name:
+        raise ProjectsError(f"idea {entry.get('slug')!r} has no members or no roomName in the registry")
+    pm = load_settings(home)[1]["pmProfile"]
+    disbanded = idea_disband(home, entry["room"])
+    caps = room_call(home, "groups.capabilities", {})
+    seatable = caps.get("seatable_profiles") if isinstance(caps.get("seatable_profiles"), list) else []
+    unserved = [m for m in members if m not in seatable]
+    if unserved:
+        raise ProjectsError(f"the gateway does not serve the profile(s) {', '.join(unserved)}: a running gateway "
+                            "serves a new profile after its next profile rescan or a restart")
+    room_id, room_seq, created = create_idea_room(home, entry["client"], entry["slug"], room_name, members,
+                                                  idea_seq_of(entry) + 1)
+    idea_set_context(home, room_id, idea_context(entry.get("name") or entry["slug"], entry.get("client"),
+                                                 entry.get("path"), pm))
+    with registry_lock(home):
+        data = load_registry(home)
+        for stored in ideas_of(data):
+            if stored.get("slug") == entry["slug"]:
+                stored.update(room=room_id, roomSeq=room_seq, stage="interview", round=0)
+                stored.pop("notifiedSeq", None)
+                entry = dict(stored)
+        write_json_atomic(registry_path(home), data)
+    return {"slug": entry["slug"], "room": room_id, "roomName": room_name, "roomSeq": room_seq,
+            "disbanded": disbanded, "created": created, "stage": "interview",
+            "interview": idea_interview(home, entry)}
 
 
 def cmd_idea_questions(home, args):
@@ -3548,11 +3749,14 @@ class Parser(argparse.ArgumentParser):
 def build_parser():
     parser = Parser(prog="projects.py", description=__doc__.splitlines()[0])
     parser.add_argument("--hermes-home", help="default $HERMES_HOME or ~/.hermes")
+    parser.add_argument("--ticket-stdin", action="store_true",
+                        help='read {"origin", "ticket"} from the first line of stdin: a gateway ticket from the caller')
     sub = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
 
     def command(name, parent=None):
         p = (parent or sub).add_parser(name)
         p.add_argument("--hermes-home", default=argparse.SUPPRESS)
+        p.add_argument("--ticket-stdin", action="store_true", default=argparse.SUPPRESS)
         return p
 
     def group(name):
@@ -3665,6 +3869,10 @@ def build_parser():
     p.add_argument("--slug", required=True)
     p = command("start", g)
     p.add_argument("--slug", required=True)
+    p = command("wake", g)
+    p.add_argument("--slug", required=True)
+    p = command("restart", g)
+    p.add_argument("--slug", required=True)
 
     g = group("spec")
     p = command("show", g)
@@ -3699,20 +3907,27 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("idea", "questions"): cmd_idea_questions, ("idea", "answer"): cmd_idea_answer,
             ("idea", "plan"): cmd_idea_plan, ("idea", "approve"): cmd_idea_approve,
             ("idea", "continue"): cmd_idea_continue,
-            ("idea", "start"): cmd_idea_start}
+            ("idea", "start"): cmd_idea_start, ("idea", "wake"): cmd_idea_wake, ("idea", "restart"): cmd_idea_restart}
 
 
 def main(argv=None):
-    global _HOME
+    global _HOME, _TICKET
     args = build_parser().parse_args(argv)
+    _TICKET = read_ticket_line(sys.stdin) if getattr(args, "ticket_stdin", False) else None
     try:
         _HOME = hermes_home(args.hermes_home)
         out = COMMANDS[(args.command, getattr(args, "action", None))](hermes_home(args.hermes_home), args)
     except ProjectsError as error:
+        room_close()
         if isinstance(error, PartialFailure):
             print(json.dumps(error.out))
         print(f"projects.py: {error}".replace("\n", " "), file=sys.stderr)
         sys.exit(1)
+    except BaseException:
+        room_close()
+        raise
+    room_close()
+    _TICKET = None
     print(json.dumps(out))
 
 

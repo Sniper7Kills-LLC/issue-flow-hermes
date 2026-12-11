@@ -44,11 +44,11 @@ BASE_TIME = 1796498168.0
 
 def idea_message(kickoff, pm="pm"):
     """The IDEA message of contract 12.8, written out here and not taken from the script."""
-    return (f"[Planning process: stage Idea]\nThe operator's idea, in their own words:\n\n{kickoff}\n\n@{pm}: "
+    return (f"[Planning process: stage Idea]\nThe operator's idea, in their own words:\n\n{kickoff}\n\n@{pm} do this: "
             + "1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the members, by "
             "@mention, for the questions that must be answered before a plan can be written. They may gather "
             "facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions "
-            "and facts only, no design. 4. Write the question queue to questions.json: every question the operator "
+            "and facts only, no design. The members may question each other by @mention where their areas meet. 4. Write the question queue to questions.json: every question the operator "
             "must decide, grouped by subject, blocking questions first. There is no limit on the count: the operator "
             "answers them in a form. 5. Close with one short message: the restated idea, then every open question in "
             "full under the questions heading. Do not write a spec yet.")
@@ -66,9 +66,12 @@ class RoomTable:
 
     def __init__(self, gateway, seatable=("if-pm", "if-product", "if-architect", "if-architect-2", "if-ux", "if-qa", "if-custom", "plain")):
         self.rooms = {}
+        self.retired = set()        # disbanded rooms: state, log and create answer 4001 invalid_params (run live, 12.11.1)
+        self.list_page = None       # groups.list page size (None: one page); the next page starts at `offset`
         self.seatable = list(seatable)
         self.page = 100
         self.fail, self.lost, self.after = {}, {}, {}
+        self.raise_next = {}        # method -> [GatewayError, ...]: the next calls answer these errors and do nothing
         self.continued = []
         self.status = {"running": True, "working": False, "blocked": False, "counts": {}, "pending_actions": [],
                        "member_activity": [], "last_error": None, "max_rounds": 3}
@@ -80,6 +83,8 @@ class RoomTable:
             if self.fail.get(name, 0) > 0:
                 self.fail[name] -= 1
                 raise GatewayError(5000, "injected failure")
+            if self.raise_next.get(name):
+                raise self.raise_next[name].pop(0)
             result = function(params)
             if name in self.after:
                 self.after[name]()
@@ -91,6 +96,8 @@ class RoomTable:
 
     def room(self, params):
         found = self.rooms.get(params.get("room_id"))
+        if found is None and params.get("room_id") in self.retired:
+            raise GatewayError(4001, "invalid_params", "invalid_params")
         if found is None:
             raise GatewayError(4001, "permission_denied", "permission_denied")   # as the real gateway (run live)
         return found
@@ -107,12 +114,19 @@ class RoomTable:
 
     # -- the methods --
     def list(self, params):
-        return {"rooms": [dict(found["room"]) for found in self.rooms.values()]}
+        everything = [dict(found["room"]) for found in self.rooms.values()]
+        start = params.get("offset") or 0
+        if not self.list_page:
+            return {"rooms": everything, "next_offset": None}
+        page = everything[start:start + self.list_page]
+        return {"rooms": page, "next_offset": start + self.list_page if start + self.list_page < len(everything) else None}
 
     def capabilities(self, params):
         return {"driver": True, "seatable_profiles": self.seatable, "methods": []}
 
     def create(self, params):
+        if params["room_id"] in self.retired:
+            raise GatewayError(4001, "invalid_params", "invalid_params")
         found = self.rooms.get(params["room_id"])
         if found:
             return {"room": dict(found["room"], idempotent=True)}
@@ -150,8 +164,11 @@ class RoomTable:
                 "latest_seq": len(room["events"]), "has_more": len(later) > len(page)}
 
     def disband(self, params):
+        if params.get("room_id") in self.retired:
+            return {"tombstone": {"room_id": params["room_id"]}, "idempotent": True}
         self.room(params)
         del self.rooms[params["room_id"]]
+        self.retired.add(params["room_id"])
         return {"tombstone": {"room_id": params["room_id"]}}
 
     def continue_(self, params):
@@ -217,11 +234,13 @@ class Base(unittest.TestCase):
         return subprocess.run(["git", *args], cwd=str(cwd), env=self.env, check=True, capture_output=True,
                               text=True).stdout
 
-    def cli(self, *args, env=None):
+    def cli(self, *args, env=None, stdin=None, before=()):
+        """`before`: global options placed before the command (`--ticket-stdin`); `stdin`: text for the script."""
         e = dict(self.env)
         e.update(env or {})
-        return subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(self.home), *args],
-                              capture_output=True, text=True, env=e, cwd=str(self.tmp), stdin=subprocess.DEVNULL)
+        return subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(self.home), *before, *args],
+                              capture_output=True, text=True, env=e, cwd=str(self.tmp),
+                              stdin=subprocess.DEVNULL if stdin is None else None, input=stdin)
 
     def ok(self, *args, **kw):
         r = self.cli(*args, **kw)
@@ -267,7 +286,8 @@ class AddTests(Base):
         self.assertEqual(out["open"], "Webapp > Bots > acme / Inventory system planning")
         self.assertEqual({k: v for k, v in entry.items() if k != "createdAt"},
                          {"slug": "inventory", "client": "acme", "name": "Inventory system", "path": str(folder),
-                          "room": "ifp-idea-acme-inventory", "roomName": "acme / Inventory system planning",
+                          "room": "ifp-idea-acme-inventory", "roomSeq": 1,
+                          "roomName": "acme / Inventory system planning",
                           "members": ["if-pm", "if-product", "if-architect", "if-architect-2"],
                           "status": "planning", "stage": "idea", "round": 0, "projects": []})
         self.assertRegex(entry["createdAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
@@ -300,7 +320,7 @@ class AddTests(Base):
         self.assertTrue(context["notes"].startswith(
             f"Idea: Inventory system (client acme). Planning folder: {folder}\nEvery turn: run `cd {folder}` first."))
         self.assertIn("only @pm writes files", context["notes"])
-        self.assertIn("End a finding or a question for the lead with @pm.", context["notes"])
+        self.assertIn("End a finding or a question\nfor the lead with a last line that holds only `@pm`.", context["notes"])
         self.assertLessEqual(len(context["notes"].encode()), 4096)
         self.assertLessEqual(len(context["purpose"]), 500)
         self.assertRegex(context["event_id"], r"^ifp-[0-9a-f]{32}$")
@@ -555,7 +575,8 @@ class ShowTests(Base):
                          {"exists": True, "spec": False, "specStatus": None, "repositories": None})
         self.assertEqual(out["state"]["room"], {
             "working": False, "blocked": False, "pendingActions": 0, "latestSeq": 2, "messages": 1,
-            "lastActivity": None, "waitingForOperator": False, "lastMessageAt": iso(2)})
+            "lastActivity": None, "waitingForOperator": False, "lastMessageAt": iso(2), "unwoken": []})
+        self.assertIs(out["state"]["roomGone"], False)
 
     def test_settled_room(self):
         self.rooms.member_says(self.room, "if-pm", "Done. @user nothing more.")      # before the last user message
@@ -639,7 +660,9 @@ class ShowTests(Base):
         del self.rooms.rooms[self.room]
         out = self.show()
         self.assertIsNone(out["state"]["room"])
-        self.assertIn("does not know this room", out["warning"])
+        self.assertIs(out["state"]["roomGone"], True)          # groups.list does not list it: gone, no warning
+        self.assertNotIn("warning", out)
+        self.assertEqual((out["process"]["waitingOn"], out["process"]["action"]), ("you", "restart"))
 
     def test_unknown_slug(self):
         self.fails("idea", "show", "--slug", "nope", text="no idea")
@@ -658,7 +681,11 @@ class ShowTests(Base):
         del self.rooms.rooms[self.room_id("other", "beta")]
         out = self.ok("idea", "list", "--state")
         self.assertIsNone(out["ideas"][1]["state"]["room"])
-        self.assertIn("other", out["warning"])
+        self.assertEqual([i["state"]["roomGone"] for i in out["ideas"]], [False, True])
+        self.assertNotIn("warning", out)               # a gone room is not a warning
+        self.gateway.stop()
+        out = self.ok("idea", "list", "--state")
+        self.assertIn("other", out["warning"])         # an unreachable gateway is
 
 
 class SayLogRemoveTests(Base):
@@ -794,7 +821,7 @@ def answered(qid, option="a", text=None, **extra):
     return question(qid, status="answered", answer={"option": option, "text": text, "at": "2026-12-06T10:00:00Z"}, **extra)
 
 
-REVIEW_TAIL = ("@pm: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members whose "
+REVIEW_TAIL = ("@pm do this: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members whose "
                "area an answer touches, and name the answers. The team may take several rounds while a round gathers "
                "facts or produces questions for the operator: say what each further round is for, and stop when a "
                "round brings nothing new. 3. Close the review: update the plan files; add to questions.json each new "
@@ -804,15 +831,15 @@ REVIEW_TAIL = ("@pm: 1. Record the decisions in the plan files. 2. Open the revi
                "closing message of at most 200 words: what was decided, what changed, then every open question in "
                "full under the questions heading.")
 PLAN_TEXT = ("[Planning process: stage Plan]\nThe operator asked for the plan. {k} open questions were closed as "
-             "assumptions (questions.json, status \"assumed\").\n\n@pm: 1. Finish the spec package and "
+             "assumptions (questions.json, status \"assumed\").\n\n@pm do this: 1. Finish the spec package and "
              "docs/specs/repositories.json from the decisions. List every assumption under \"Assumptions to approve\" in "
              "spec.md. 2. Ask each member once, by @mention, for objections that block the plan: one reply each, no new "
              "features. 3. Fix them, set the spec status to review, render spec.html and post the digest in at most 300 "
              "words: goals, the repositories with their features, the assumptions, what is out of scope. End with: "
              "\"Approve the plan on the Projects page, or tell me what to change.\"")
-APPROVED_TEXT = ("[Planning process: stage Approved]\nThe operator approved the plan at commit {sha}. @pm: set the spec "
+APPROVED_TEXT = ("[Planning process: stage Approved]\nThe operator approved the plan at commit {sha}. @pm do this: set the spec "
                  "status to approved, commit, and confirm in one line. No other member replies.")
-QUEUE_TEXT = ("[Planning process: question queue]\n@pm: write every open question for the operator to questions.json in "
+QUEUE_TEXT = ("[Planning process: question queue]\n@pm do this: write every open question for the operator to questions.json in "
               "the format of the skill's Team mode, blocking questions first, commit, and confirm with the count in one "
               "line. No other member replies.")
 
@@ -1006,10 +1033,11 @@ class ProcessTests(ProcessBase):
 
     def test_unreadable_room_keeps_stage_and_round_and_the_warning(self):
         self.stage(stage="review", round=4)
-        del self.rooms.rooms[self.room]
+        self.gateway.stop()
         out = self.ok("idea", "show", "--slug", "inventory")
         self.assertIn("warning", out)
         self.assertEqual((out["process"]["stage"], out["process"]["round"], out["process"]["action"]), ("review", 4, "none"))
+        self.assertIs(out["state"]["roomGone"], False)
 
     def test_an_entry_without_stage_and_round_reads_as_idea_and_0(self):
         data = self.read_registry()
@@ -1172,7 +1200,7 @@ class AnswerTests(ProcessBase):
         self.assertEqual(out["answered"], 10)
         shown = [l for l in text.splitlines() if re.match(r"^Q\d+ ", l)]
         self.assertTrue(0 < len(shown) < 10)
-        self.assertIn(f"({10 - len(shown)} more: see questions.json)\nNote from the operator: {note}\n\n@pm:", text)
+        self.assertIn(f"({10 - len(shown)} more: see questions.json)\nNote from the operator: {note}\n\n@pm do this:", text)
         self.assertIn("answered 10 questions", text)
         # the file holds all of them
         stored = json.loads((self.dir / "questions.json").read_text())["questions"]
@@ -1384,7 +1412,8 @@ class NotesProcessTests(Base):
                       "full under the heading `## @user Questions for you (N)`. There is no clarify tool.\n"
                       "Members: speak only when @mentioned, at most 200 words each time: a fact with its source,\n"
                       "a conflict with an answer, a risk that changes the plan, or a question for the operator.\n"
-                      "Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
+                      "A member may question another member by @mention where their areas meet; the lead closes the\n"
+                      "exchange. Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
                       "The lead keeps idea.md", notes)
         self.assertNotIn("go through @pm", notes)
         self.assertNotIn("at most 3, each with choices", notes)
@@ -1412,10 +1441,10 @@ class AddStageTests(Base):
 
 BRIEF_TEXT = (
     "[Planning process: stage Idea]\nThe operator was interviewed about the idea. The operator's words and the brief "
-    "are in idea.md (commit {sha}).\n\n@pm: 1. Read idea.md. Do not rewrite it. 2. Restate the idea in three "
+    "are in idea.md (commit {sha}).\n\n@pm do this: 1. Read idea.md. Do not rewrite it. 2. Restate the idea in three "
     "sentences. 3. Ask the members, by @mention, to read idea.md and to give the questions that must be answered "
     "before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings "
-    "new facts or questions: questions and facts only, no design. Do not ask again what idea.md answers. 4. Write the "
+    "new facts or questions: questions and facts only, no design. The members may question each other by @mention where their areas meet. Do not ask again what idea.md answers. 4. Write the "
     "question queue to questions.json: every question the operator must decide, grouped by subject, blocking "
     "questions first. There is no limit on the count: the operator answers them in a form. 5. Close with one short "
     "message: the restated idea, then every open question in full under the questions heading. Do not write a spec "
@@ -1536,7 +1565,7 @@ class InterviewShowTests(Base):
         self.rooms.activity(self.room_id(), "bounded", "max_rounds")
         self.rooms.status["working"] = False
         self.assertNotIn("paused", self.show()["process"])
-        del self.rooms.rooms[self.room_id()]
+        self.gateway.stop()
         out = self.show()
         self.assertIn("warning", out)
         self.assertEqual((out["process"]["action"], out["interview"]["profile"]), ("interview", "if-interviewer"))
@@ -1602,7 +1631,7 @@ class InterviewStartTests(Base):
         self.rooms.seatable.append("if-lead")
         self.ok("settings", "set", "--key", "pmProfile", "--value", "if-lead")
         self.start()
-        self.assertIn("\n\n@lead: 1. Read idea.md.", self.rooms.rooms[self.room]["events"][-1]["payload"]["text"])
+        self.assertIn("\n\n@lead do this: 1. Read idea.md.", self.rooms.rooms[self.room]["events"][-1]["payload"]["text"])
 
     def test_refused_outside_the_interview(self):
         self.start()
@@ -1689,10 +1718,15 @@ class StageTextTests(unittest.TestCase):
             at = doc.index("```\n", doc.index(anchor)) + 4
             return doc[at:doc.index("\n```", at)]
 
-        self.assertEqual(module.STAGE_IDEA_MESSAGE.format(kickoff="<kickoff text>", pm="<pm>"), block("\nIDEA:\n"))
-        review = block("\nREVIEW:\n")
+        def changed(text):
+            """The blocks of 12.8 and 12.9 hold the texts with the changes of 12.11.8 already."""
+            return text
+
+        self.assertEqual(module.STAGE_IDEA_MESSAGE.format(kickoff="<kickoff text>", pm="<pm>"),
+                         changed(block("\nIDEA:\n")))
+        review = changed(block("\nREVIEW:\n"))
         self.assertEqual(module.STAGE_REVIEW_TAIL.format(pm="<pm>"), review[review.index("\n@<pm>"):])
-        self.assertEqual(module.STAGE_BRIEF_MESSAGE.format(sha="<sha>", pm="<pm>"), block("IDEA-BRIEF message:"))
+        self.assertEqual(module.STAGE_BRIEF_MESSAGE.format(sha="<sha>", pm="<pm>"), changed(block("IDEA-BRIEF message:")))
         self.assertEqual(module.INTERVIEW_PROMPT.format(name="<idea name>", path="<path>"),
                          block("INTERVIEW prompt (the text"))
 
@@ -1920,6 +1954,701 @@ class NotifyTests(Base):
                       "is written into the plan as a\nrequirement; building starts after the hand-off. A guard "
                       "blocks everything else.\nTo get an answer", notes)
         self.assertLessEqual(len(notes.encode()), 4096)
+
+# ---- contract 12.11: one connection for each run, room ids, wake, restart --------------------------------------
+
+WAKE_TEXT = ("[Planning process: wake]\n{handles} the lead named you in the message above and the room did not wake you. "
+             "Answer that message now, and end your reply as the room notes say.")
+RESTART_PARAGRAPH = ("\nThis room replaces an earlier room. The planning folder holds the earlier work (questions.json, "
+                     "docs/specs). Read it first, keep what is still right, and do not ask the operator again what is "
+                     "answered there.")
+NOTES_TEXT = (
+    "Idea: Inventory system (client acme). Planning folder: {path}\n"
+    "Every turn: run `cd {path}` first. A turn starts in another directory.\n"
+    "Deliverable: the spec package in docs/specs/ of that folder, and docs/specs/repositories.json\n"
+    "(one entry for each repository the plan needs: name, purpose, the feature files it owns,\n"
+    "what it needs from the other repositories). One repository or several: decide it from the\n"
+    "idea, and give the reason.\n"
+    "One writer: only @pm writes files, in that folder only, and commits each change.\n"
+    "Every other member reads and comments.\n"
+    "Planning only: this room writes the plan and never builds. No code, no working prototype,\n"
+    "no scaffold, no repository, no install, no deploy. A mockup is a rough static sketch (HTML\n"
+    "and CSS, no script): enough to show the point, not a design to build against. A wish to build or to see something working is written into the plan as a\n"
+    "requirement; building starts after the hand-off. A guard blocks everything else.\n"
+    "To get an answer from a member, @mention it: a member gets another turn only when it is\n"
+    "@mentioned. A handle wakes a member only when a space, a comma or the end of the line follows\n"
+    "it: write \"@product please\", never \"@product:\" or \"@product.\". End a finding or a question\n"
+    "for the lead with a last line that holds only `@pm`. Pass when you have nothing new.\n"
+    "Process: Idea, then Clarifications and Review in turns, then Plan. A message that starts\n"
+    "with \"[Planning process: ...]\" starts a stage and says what to do; do that and no more.\n"
+    "The lead keeps the operator's question queue in questions.json; the operator answers on\n"
+    "the Projects page. In the room the lead ends a closing message with every open question in\n"
+    "full under the heading `## @user Questions for you (N)`. There is no clarify tool.\n"
+    "Members: speak only when @mentioned, at most 200 words each time: a fact with its source,\n"
+    "a conflict with an answer, a risk that changes the plan, or a question for the operator.\n"
+    "A member may question another member by @mention where their areas meet; the lead closes the\n"
+    "exchange. Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
+    "The lead keeps idea.md (the operator's own words) and the list of open questions in the\n"
+    "planning folder. Approval of the plan is the operator's explicit word.")
+
+
+class NotesTextTests(Base):
+    def test_the_notes_text_whole(self):
+        self.add("inventory", "acme", "--name", "Inventory system")
+        self.assertEqual(self.gateway.requests[3]["params"]["notes"], NOTES_TEXT.format(path=self.folder()))
+
+    def test_the_notes_fit_a_120_character_folder_path(self):
+        module = load("projects_notes_120", SCRIPT)
+        folder = Path("/" + "d" * 119)
+        self.assertEqual(len(str(folder)), 120)
+        notes = module.idea_context("é" * 80, "a" * 41, folder, "if-pm")["notes"]
+        self.assertLessEqual(len(notes.encode()), 4096)
+        self.assertLess(len(notes.encode()), 3000)       # nothing had to be shortened
+
+
+class TicketRunTests(Base):
+    """12.11.3: one Session for a run, and a ticket from the caller."""
+    GIVEN = "given-ticket-SECRET-222"
+
+    def cli_runs(self):
+        return len(self.log.read_text().splitlines()) if self.log.exists() else 0
+
+    def ticket_line(self, text=None):
+        return text if text is not None else json.dumps({"origin": self.gateway.origin, "ticket": self.GIVEN}) + "\n"
+
+    def test_one_ticket_and_one_connection_for_a_whole_add(self):
+        self.add("inventory", "acme", "--kickoff", "Go.")
+        self.assertEqual(self.cli_runs(), 1)
+        self.assertEqual(len(self.gateway.upgrades), 1)
+        self.assertEqual(self.methods(), ["groups.capabilities", "groups.create", "groups.state", "groups.context",
+                                          "groups.send"])
+
+    def test_one_ticket_and_one_connection_for_show_with_a_log_over_two_pages(self):
+        self.add("inventory", "acme", "--kickoff", "Go.")
+        for n in range(4):
+            self.rooms.member_says(self.room_id(), "if-pm", f"m{n}")
+        self.rooms.page = 2
+        before_runs, before_ups = self.cli_runs(), len(self.gateway.upgrades)
+        self.ok("idea", "show", "--slug", "inventory")
+        self.assertEqual((self.cli_runs() - before_runs, len(self.gateway.upgrades) - before_ups), (1, 1))
+        self.assertGreaterEqual(self.methods().count("groups.log"), 3)
+
+    def test_a_command_without_a_gateway_call_opens_nothing(self):
+        self.add("inventory", "acme")
+        runs, ups = self.cli_runs(), len(self.gateway.upgrades)
+        self.ok("idea", "list")
+        self.ok("list")
+        self.assertEqual((self.cli_runs(), len(self.gateway.upgrades)), (runs, ups))
+        self.ok("idea", "list", "--state")
+        self.assertEqual((self.cli_runs(), len(self.gateway.upgrades)), (runs + 1, ups + 1))
+
+    def test_ticket_stdin_is_used_and_no_cli_runs(self):
+        self.add("inventory", "acme")
+        self.gateway.accepted.add(self.GIVEN)
+        runs = self.cli_runs()
+        r = self.cli("idea", "show", "--slug", "inventory", before=("--ticket-stdin",), stdin=self.ticket_line())
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        self.assertIsNotNone(json.loads(r.stdout)["state"]["room"])
+        self.assertEqual(self.cli_runs(), runs)
+        self.assertEqual(self.gateway.upgrades[-1]["headers"]["sec-websocket-protocol"],
+                         f"hermes-gateway-v1, hermes-gateway-ticket.{self.GIVEN}")
+        for text in (r.stdout, r.stderr, self.log.read_text() if self.log.exists() else ""):
+            self.assertNotIn(self.GIVEN, text)
+
+    def test_ticket_stdin_after_the_command_words_works_too(self):
+        self.add("inventory", "acme")
+        self.gateway.accepted.add(self.GIVEN)
+        runs = self.cli_runs()
+        r = self.cli("idea", "show", "--slug", "inventory", "--ticket-stdin", stdin=self.ticket_line())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.cli_runs(), runs)
+
+    def test_a_malformed_ticket_line_is_ignored_without_a_message(self):
+        self.add("inventory", "acme")
+        runs = self.cli_runs()
+        lines = ["", "\n", "not json\n", "[1]\n", '{"origin": "x"}\n', '{"ticket": "x"}\n',
+                 '{"origin": 5, "ticket": "t"}\n', '{"origin": "", "ticket": "t"}\n', '{"origin": "x", "ticket": ""}\n']
+        for text in lines:
+            with self.subTest(text=text):
+                r = self.cli("idea", "show", "--slug", "inventory", before=("--ticket-stdin",), stdin=text)
+                self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+                self.assertIsNotNone(json.loads(r.stdout)["state"]["room"])
+        self.assertEqual(self.cli_runs() - runs, len(lines))      # each took its own ticket from the CLI
+
+    def test_without_the_option_stdin_is_not_read(self):
+        self.add("inventory", "acme")
+        self.gateway.accepted.add(self.GIVEN)
+        runs = self.cli_runs()
+        r = self.cli("idea", "show", "--slug", "inventory", stdin=self.ticket_line())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.cli_runs(), runs + 1)
+
+    def test_a_refused_ticket_from_the_caller_falls_back_to_the_cli(self):
+        self.add("inventory", "acme")
+        runs = self.cli_runs()
+        r = self.cli("idea", "show", "--slug", "inventory", before=("--ticket-stdin",), stdin=self.ticket_line())
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        self.assertIsNotNone(json.loads(r.stdout)["state"]["room"])
+        self.assertEqual(self.cli_runs(), runs + 1)
+        self.assertNotIn(self.GIVEN, r.stdout)
+
+    def test_a_ticket_from_the_caller_serves_a_whole_add(self):
+        self.gateway.accepted.add(self.GIVEN)
+        r = self.cli("idea", "add", "--client", "acme", "--slug", "inventory", "--kickoff", "Go.",
+                     before=("--ticket-stdin",), stdin=self.ticket_line())
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        self.assertEqual(self.cli_runs(), 0)
+        self.assertEqual(len(self.gateway.upgrades), 1)
+
+
+class RoomSequenceTests(Base):
+    def test_ids_of_the_sequence(self):
+        module = load("projects_room_ids", SCRIPT)
+        self.assertEqual([module.idea_room_id("acme", "inv", n) for n in (1, 2, 3)],
+                         ["ifp-idea-acme-inv", "ifp-idea-acme-inv-r2", "ifp-idea-acme-inv-r3"])
+        self.assertEqual([module.idea_seq_of(e) for e in ({}, {"roomSeq": 0}, {"roomSeq": "2"}, {"roomSeq": True},
+                                                          {"roomSeq": 3})], [1, 1, 1, 1, 3])
+
+    def test_add_stores_room_seq_1(self):
+        self.assertEqual(self.add()["idea"]["roomSeq"], 1)
+        self.assertEqual(self.read_registry()["ideas"][0]["roomSeq"], 1)
+
+    def test_add_after_a_retired_id_takes_the_next_one(self):
+        self.rooms.retired.add(self.room_id())
+        out = self.add("inventory", "acme", "--kickoff", "Go.")
+        entry = out["idea"]
+        self.assertEqual((entry["room"], entry["roomSeq"]), ("ifp-idea-acme-inventory-r2", 2))
+        self.assertTrue(out["created"]["room"])
+        self.assertEqual(self.methods()[:5], ["groups.capabilities", "groups.create", "groups.list", "groups.create",
+                                             "groups.state"])
+        self.assertEqual(list(self.rooms.rooms), ["ifp-idea-acme-inventory-r2"])
+        self.assertEqual(self.rooms.rooms["ifp-idea-acme-inventory-r2"]["room"]["name"], "acme / inventory planning")
+        self.assertEqual(self.read_registry()["ideas"][0]["room"], "ifp-idea-acme-inventory-r2")
+        self.assertEqual(self.rooms.kinds("ifp-idea-acme-inventory-r2"), ["room.context_set", "message.user"])
+        # a rerun finds the same room and the entry
+        self.assertEqual(self.ok("idea", "show", "--slug", "inventory")["state"]["room"]["latestSeq"], 2)
+
+    def test_eight_retired_ids_fail(self):
+        module = load("projects_room_ids2", SCRIPT)
+        self.rooms.retired.update(module.idea_room_id("acme", "inventory", n) for n in range(1, 9))
+        err = self.fails("idea", "add", "--client", "acme", "--slug", "inventory",
+                         text=["no free room id after ifp-idea-acme-inventory-r8", str(self.folder())])
+        self.assertEqual(self.methods().count("groups.create"), 8)
+        self.assertEqual(self.methods().count("groups.list"), 8)
+        self.assertNotIn("ideas", self.read_registry() if self.registry.exists() else {})
+        self.assertTrue((self.folder() / "idea.md").is_file())
+        self.rooms.retired.discard("ifp-idea-acme-inventory-r5")
+        self.assertEqual(self.add()["idea"]["room"], "ifp-idea-acme-inventory-r5")      # a rerun goes on from 1
+
+    def test_a_4001_for_a_listed_room_fails_with_the_error(self):
+        self.rooms.raise_next["groups.create"] = [GatewayError(4001, "invalid_params", "invalid_params")]
+        self.rooms.rooms[self.room_id()] = {"room": {"room_id": self.room_id(), "name": "x", "members": []},
+                                            "context": {}, "events": []}
+        self.fails("idea", "add", "--client", "acme", "--slug", "inventory", text=["groups.create", "invalid_params"])
+        self.assertEqual(self.methods().count("groups.create"), 1)
+
+    def test_any_other_error_fails_without_a_list(self):
+        self.rooms.fail["groups.create"] = 1
+        self.fails("idea", "add", "--client", "acme", "--slug", "inventory", text=["groups.create", "injected failure"])
+        self.assertNotIn("groups.list", self.methods())
+
+    def test_a_list_that_cannot_be_read_fails_with_the_create_error(self):
+        self.rooms.retired.add(self.room_id())
+        self.rooms.fail["groups.list"] = 1
+        self.fails("idea", "add", "--client", "acme", "--slug", "inventory", text=["groups.create", "invalid_params"])
+        self.assertEqual(self.methods().count("groups.create"), 1)
+
+    def test_the_list_is_read_on_every_page(self):
+        self.rooms.list_page = 1
+        for n in range(3):
+            self.rooms.rooms[f"other-{n}"] = {"room": {"room_id": f"other-{n}", "name": "o", "members": []},
+                                              "context": {}, "events": []}
+        self.rooms.retired.add(self.room_id())
+        self.add()
+        # the retired id is not on any of the 3 pages: the next id is taken
+        self.assertEqual(self.read_registry()["ideas"][0]["roomSeq"], 2)
+        self.assertEqual(self.methods().count("groups.list"), 3)
+        listed = [r["params"] for r in self.gateway.requests if r["method"] == "groups.list"]
+        self.assertEqual(listed, [{}, {"offset": 1}, {"offset": 2}])
+
+
+class RoomGoneTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.")
+        self.room = self.room_id()
+
+    def show(self):
+        return self.ok("idea", "show", "--slug", "inventory")
+
+    def test_a_room_that_is_not_listed_is_gone(self):
+        del self.rooms.rooms[self.room]
+        out = self.show()
+        self.assertEqual((out["state"]["room"], out["state"]["roomGone"]), (None, True))
+        self.assertNotIn("warning", out)
+        self.assertEqual(self.methods()[-2:], ["groups.state", "groups.list"])
+        self.assertEqual(out["process"], {"stage": "idea", "round": 0, "waitingOn": "you", "action": "restart",
+                                          "openQuestions": 0, "blockingOpen": 0,
+                                          "queueProblem": "there is no questions.json in the planning folder"})
+
+    def test_a_disbanded_room_is_gone(self):
+        self.rooms.disband({"room_id": self.room})
+        out = self.show()
+        self.assertEqual((out["state"]["roomGone"], out["process"]["action"]), (True, "restart"))
+
+    def test_gone_is_decided_by_the_list_and_not_by_an_error_text(self):
+        # the same error text as a gone room, but the list holds the room: not gone, a warning
+        self.rooms.raise_next["groups.state"] = [GatewayError(4001, "permission_denied", "permission_denied")]
+        out = self.show()
+        self.assertIs(out["state"]["roomGone"], False)
+        self.assertIn("could not be read", out["warning"])
+        self.assertNotEqual(out["process"]["action"], "restart")
+        # an error text that says nothing about a missing room, and a list without the room: gone
+        del self.rooms.rooms[self.room]
+        self.rooms.raise_next["groups.state"] = [GatewayError(5000, "boom")]
+        out = self.show()
+        self.assertIs(out["state"]["roomGone"], True)
+        self.assertNotIn("warning", out)
+
+    def test_a_list_that_cannot_be_read_is_not_gone(self):
+        del self.rooms.rooms[self.room]
+        self.rooms.fail["groups.list"] = 1
+        out = self.show()
+        self.assertIs(out["state"]["roomGone"], False)
+        self.assertIn("could not be read", out["warning"])
+        self.assertEqual(out["process"]["action"], "none")
+
+    def test_the_room_is_looked_for_on_every_page_of_the_list(self):
+        for n in range(3):
+            self.rooms.rooms[f"other-{n}"] = {"room": {"room_id": f"other-{n}", "name": "o", "members": []},
+                                              "context": {}, "events": []}
+        self.rooms.list_page = 1
+        self.rooms.rooms = {**{k: v for k, v in self.rooms.rooms.items() if k != self.room},
+                            self.room: self.rooms.rooms[self.room]}               # the room is on the last page
+        self.rooms.raise_next["groups.state"] = [GatewayError(5000, "boom")]
+        out = self.show()
+        self.assertIs(out["state"]["roomGone"], False)
+        self.assertEqual(self.methods().count("groups.list"), 4)
+
+    def test_gone_in_every_stage_and_the_stage_is_kept(self):
+        for stage in ("interview", "idea", "clarifications", "review", "plan", "approved"):
+            with self.subTest(stage=stage):
+                data = self.read_registry()
+                data["ideas"][0].update(stage=stage, round=3)
+                self.registry.write_text(json.dumps(data))
+                self.rooms.rooms.pop(self.room, None)
+                out = self.show()
+                self.assertTrue(out["state"]["roomGone"])
+                self.assertEqual((out["process"]["stage"], out["process"]["round"], out["process"]["waitingOn"],
+                                  out["process"]["action"]), (stage, 0 if stage == "interview" else 3, "you", "restart"))
+                self.assertEqual("interview" in out, stage == "interview")
+
+    def test_list_state_gives_the_same_state(self):
+        del self.rooms.rooms[self.room]
+        out = self.ok("idea", "list", "--state")
+        self.assertEqual(out["ideas"][0]["state"]["roomGone"], True)
+        self.assertIsNone(out["ideas"][0]["state"]["room"])
+        self.assertNotIn("warning", out)
+
+    def test_notify_skips_a_gone_room_with_its_warning_as_before(self):
+        del self.rooms.rooms[self.room]
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN)
+        self.ok("settings", "set", "--key", "ideas.notifyChannel", "--value", NOTIFY_CHANNEL)
+        out = self.ok("idea", "notify", "--dry-run")
+        self.assertEqual([i["slug"] for i in out["skipped"]], ["inventory"])
+        self.assertIn("does not know this room", out["skipped"][0]["warning"])
+        self.assertNotIn("groups.list", self.methods())
+
+
+class UnwokenTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.")
+        self.room = self.room_id()
+
+    def lead(self, text, settle=True):
+        self.rooms.member_says(self.room, "if-pm", text)
+        if settle:
+            self.rooms.activity(self.room, "settled", "silent_round")
+
+    def show(self):
+        return self.ok("idea", "show", "--slug", "inventory")
+
+    def unwoken(self):
+        return self.show()["state"]["room"]["unwoken"]
+
+    def test_each_trailing_character(self):
+        for tail in (":", ".", "-", "_", "::", ".-", "._:-"):
+            with self.subTest(tail=tail):
+                self.setUp_room()
+                self.lead(f"Asking @product{tail} what do you think?")
+                self.assertEqual(self.unwoken(), ["product"])
+
+    def setUp_room(self):
+        self.rooms.rooms[self.room]["events"][:] = self.rooms.rooms[self.room]["events"][:2]
+
+    def test_a_real_mention_is_not_unwoken(self):
+        for text in ("@product please look", "@product, please", "(@product)", "ask @product", "@product\nnext line",
+                     "@PRODUCT please", "@all: everyone", "@everyone. all", "no mention at all", "mail a@product.com",
+                     "@productx: other word", "@product.x"):
+            with self.subTest(text=text):
+                self.setUp_room()
+                self.lead(text)
+                self.assertEqual(self.unwoken(), [], text)
+
+    def test_case_is_folded_and_the_list_follows_the_member_order(self):
+        self.lead("@Architect-2: a. @PRODUCT. b. @architect_ c. @product: again. @pm: self. @ux: not a member.")
+        self.assertEqual(self.unwoken(), ["product", "architect", "architect-2"])
+
+    def test_the_author_is_not_unwoken(self):
+        self.rooms.member_says(self.room, "if-product", "Note to self @product: and to @pm: too")
+        self.rooms.activity(self.room, "settled", "silent_round")
+        self.assertEqual(self.unwoken(), ["pm"])
+
+    def test_a_member_that_posted_afterwards_is_not_unwoken(self):
+        self.lead("@product: look", settle=False)
+        self.rooms.member_says(self.room, "if-product", "I looked anyway.")
+        self.rooms.activity(self.room, "settled", "silent_round")
+        self.assertEqual(self.unwoken(), [])
+        self.rooms.member_says(self.room, "if-pm", "@architect: and you")
+        self.rooms.activity(self.room, "settled", "silent_round")
+        self.assertEqual(self.unwoken(), ["architect"])
+
+    def test_only_the_last_member_message_counts(self):
+        self.lead("@product: look", settle=False)
+        self.lead("Thanks.")
+        self.assertEqual(self.unwoken(), [])
+
+    def test_only_after_the_last_operator_message(self):
+        self.lead("@product: look")
+        self.rooms.user_says(self.room, "Go on.")
+        self.rooms.activity(self.room, "settled", "silent_round")
+        self.assertEqual(self.unwoken(), [])
+
+    def test_empty_while_the_room_works_or_is_not_settled(self):
+        self.lead("@product: look")
+        self.assertEqual(self.unwoken(), ["product"])
+        self.rooms.status["working"] = True
+        self.assertEqual(self.unwoken(), [])
+        self.rooms.status["working"] = False
+        self.rooms.activity(self.room, "bounded", "max_rounds")
+        self.assertEqual(self.unwoken(), [])
+        data = self.rooms.rooms[self.room]["events"]
+        data.pop()                                              # no activity at all: not settled
+        data.pop()
+        self.lead("@product: look", settle=False)
+        self.assertEqual(self.unwoken(), [])
+
+    def stage(self, **fields):
+        data = self.read_registry()
+        data["ideas"][0].update(fields)
+        self.registry.write_text(json.dumps(data))
+
+    def test_the_process_asks_for_a_wake_in_four_stages(self):
+        self.lead("@product: look")
+        questions = json.dumps({"version": 1, "questions": [
+            {"id": "Q1", "subject": "S", "text": "T?", "blocking": False, "options": [], "status": "open"}]})
+        (self.folder() / "questions.json").write_text(questions)
+        for stage in ("idea", "clarifications", "review", "plan"):
+            with self.subTest(stage=stage):
+                self.stage(stage=stage)
+                process = self.show()["process"]
+                self.assertEqual((process["waitingOn"], process["action"]), ("you", "wake"))
+                self.assertNotIn("canPlan", process)
+                self.assertEqual(process["openQuestions"], 1)
+        for stage in ("approved", "interview"):
+            with self.subTest(stage=stage):
+                self.stage(stage=stage)
+                self.assertNotEqual(self.show()["process"]["action"], "wake")
+        self.stage(stage="idea")
+        (self.folder() / "questions.json").unlink()
+        self.assertEqual(self.show()["process"]["action"], "wake")        # it replaces `publish`
+        self.rooms.status["working"] = True
+        self.assertEqual(self.show()["process"]["action"], "wait")
+
+    def test_wake_replaces_approve_and_plan(self):
+        self.stage(stage="plan")
+        specs = self.folder() / "docs" / "specs"
+        specs.mkdir(parents=True)
+        (specs / "spec.md").write_text("---\nstatus: review\n---\n# X\n")
+        (specs / "repositories.json").write_text(json.dumps({"repositories": [{"name": "api"}]}))
+        self.lead("Done.")
+        self.assertEqual(self.show()["process"]["action"], "approve")
+        self.lead("@product: one more")
+        self.assertEqual(self.show()["process"]["action"], "wake")
+
+    def test_list_state_has_the_same_unwoken(self):
+        self.lead("@product: look")
+        out = self.ok("idea", "list", "--state")
+        self.assertEqual(out["ideas"][0]["state"]["room"]["unwoken"], ["product"])
+
+
+class UnwokenNotifyTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.discord = FakeDiscord()
+        self.addCleanup(self.discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+        self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.")
+        self.room = self.room_id()
+        self.ok("settings", "set", "--key", "ideas.notifyChannel", "--value", NOTIFY_CHANNEL)
+
+    def test_notify_names_the_unwoken_reason(self):
+        self.rooms.member_says(self.room, "if-pm", "@product: please look")
+        self.rooms.activity(self.room, "settled", "silent_round")
+        out = self.ok("idea", "notify")
+        self.assertEqual(out["notified"], ["inventory"])
+        (post,) = [r for r in self.discord.requests if r["method"] == "POST"]
+        self.assertEqual(post["body"]["content"], (
+            "**acme / Inventory system planning**: the lead named members that the room did not wake: use "
+            "\"Wake the team\" on the Projects page\n> @product: please look\n"
+            "Open Webapp > Bots > acme / Inventory system planning"))
+
+    def test_waiting_comes_before_unwoken_and_unwoken_before_pending(self):
+        module = load("projects_reasons", SCRIPT)
+        room = {"working": False, "waitingForOperator": True, "unwoken": ["product"], "pendingActions": 1,
+                "lastActivity": "settled"}
+        self.assertEqual(module.idea_needs_operator(room), "waiting")
+        room["waitingForOperator"] = False
+        self.assertEqual(module.idea_needs_operator(room), "unwoken")
+        room["unwoken"] = []
+        self.assertEqual(module.idea_needs_operator(room), "pending")
+        self.assertIsNone(module.idea_needs_operator(dict(room, pendingActions=0)))
+        self.assertIsNone(module.idea_needs_operator(dict(room, unwoken=["product"], working=True)))
+
+
+class WakeTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.")
+        self.room = self.room_id()
+
+    def lead(self, text):
+        self.rooms.member_says(self.room, "if-pm", text)
+        self.rooms.activity(self.room, "settled", "silent_round")
+
+    def wake(self):
+        return self.ok("idea", "wake", "--slug", "inventory")
+
+    def sends(self):
+        return [r for r in self.gateway.requests if r["method"] == "groups.send"]
+
+    def test_wake_posts_the_exact_text(self):
+        self.lead("@architect: and @product. what do you think? @pm: end")
+        before = len(self.sends())
+        out = self.wake()
+        self.assertEqual(out, {"slug": "inventory", "woken": ["product", "architect"], "seq": out["seq"]})
+        event = self.rooms.rooms[self.room]["events"][-1]
+        self.assertEqual(event["seq"], out["seq"])
+        self.assertEqual(event["kind"], "message.user")
+        self.assertEqual(event["payload"], {"thread_id": "main",
+                                            "text": WAKE_TEXT.format(handles="@product @architect")})
+        self.assertEqual(len(self.sends()), before + 1)
+        # no other handle: the lead would get a turn beside the members
+        self.assertEqual(re.findall(r"@[A-Za-z0-9._:-]+", event["payload"]["text"]), ["@product", "@architect"])
+
+    def test_the_event_id_comes_from_the_room_the_word_wake_and_the_latest_seq(self):
+        self.lead("@product: look")
+        latest = len(self.rooms.rooms[self.room]["events"])
+        self.wake()
+        module = load("projects_wake_id", SCRIPT)
+        self.assertEqual(self.sends()[-1]["params"]["event_id"], module.idea_event_id(self.room, "wake", str(latest)))
+
+    def test_a_repeat_with_the_same_latest_seq_is_the_same_event(self):
+        self.lead("@product: look")
+        self.wake()
+        first = self.sends()[-1]["params"]["event_id"]
+        self.rooms.rooms[self.room]["events"].pop()                 # the room as it was before the message
+        self.wake()
+        self.assertEqual(self.sends()[-1]["params"]["event_id"], first)
+
+    def test_a_lost_reply_is_one_message(self):
+        self.lead("@product: look")
+        self.rooms.lost["groups.send"] = 1
+        self.fails("idea", "wake", "--slug", "inventory", text="groups.send")
+        users = self.rooms.kinds(self.room).count("message.user")
+        # the message arrived: the operator side is newer than the lead's message, so nobody is left to wake
+        self.fails("idea", "wake", "--slug", "inventory", text="no member waits to be woken")
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), users)
+
+    def test_refusals(self):
+        self.fails("idea", "wake", "--slug", "inventory", text="no member waits to be woken")
+        self.lead("@product: look")
+        self.rooms.status["working"] = True
+        self.fails("idea", "wake", "--slug", "inventory", text="the team is still working")
+        self.rooms.status["working"] = False
+        self.fails("idea", "wake", "--slug", "nope", text="no idea with slug")
+        for stage in ("interview",):
+            data = self.read_registry()
+            data["ideas"][0]["stage"] = stage
+            self.registry.write_text(json.dumps(data))
+            self.fails("idea", "wake", "--slug", "inventory", text=NOT_STARTED)
+        data = self.read_registry()
+        data["ideas"][0].update(stage="idea", status="approved")
+        self.registry.write_text(json.dumps(data))
+        self.fails("idea", "wake", "--slug", "inventory", text="not 'planning'")
+        data["ideas"][0]["status"] = "planning"
+        self.registry.write_text(json.dumps(data))
+        del self.rooms.rooms[self.room]
+        self.fails("idea", "wake", "--slug", "inventory", text="could not be read")
+        self.assertEqual(self.sends().__len__(), 1)                 # only the kickoff was ever sent
+
+    def test_wake_makes_every_call_on_one_connection(self):
+        self.lead("@product: look")
+        before = len(self.gateway.upgrades)
+        self.wake()
+        self.assertEqual(len(self.gateway.upgrades) - before, 1)
+
+
+class RestartTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.")
+        self.room = self.room_id()
+        self.new = self.room_id() + "-r2"
+
+    def restart(self):
+        return self.ok("idea", "restart", "--slug", "inventory")
+
+    def entry(self):
+        return self.read_registry()["ideas"][0]
+
+    def stage(self, **fields):
+        data = self.read_registry()
+        data["ideas"][0].update(fields)
+        self.registry.write_text(json.dumps(data))
+
+    def test_every_step_and_the_output(self):
+        self.stage(stage="review", round=3, notifiedSeq=9)
+        folder_before = self.git("status", "--porcelain", "-uall", cwd=self.folder()), self.git("rev-parse", "HEAD", cwd=self.folder())
+        before = len(self.gateway.requests)
+        upgrades = len(self.gateway.upgrades)
+        out = self.restart()
+        self.assertEqual(out, {"slug": "inventory", "room": self.new, "roomName": "acme / Inventory system planning",
+                               "roomSeq": 2, "disbanded": True, "created": True, "stage": "interview",
+                               "interview": {"profile": "if-interviewer", "ideaFile": False, "brief": False,
+                                             "prompt": INTERVIEW_TEXT.format(name="Inventory system", path=self.folder())}})
+        self.assertEqual([r["method"] for r in self.gateway.requests[before:]],
+                         ["groups.disband", "groups.capabilities", "groups.create", "groups.state", "groups.context"])
+        self.assertEqual(len(self.gateway.upgrades) - upgrades, 1)
+        disband, _, create, _, context = (r["params"] for r in self.gateway.requests[before:])
+        self.assertEqual(disband, {"room_id": self.room})
+        self.assertEqual((create["room_id"], create["name"]), (self.new, "acme / Inventory system planning"))
+        self.assertEqual([m["profile"] for m in create["members"]], ["if-pm", "if-product", "if-architect", "if-architect-2"])
+        self.assertEqual(context["room_id"], self.new)
+        self.assertEqual(context["notes"], NOTES_TEXT.format(path=self.folder()))
+        self.assertEqual((context["routing"], context["lead_member_id"]), ("lead", "if-pm"))
+        self.assertEqual(list(self.rooms.rooms), [self.new])
+        self.assertEqual(self.rooms.kinds(self.new), ["room.context_set"])          # no message is sent
+        entry = self.entry()
+        self.assertEqual((entry["room"], entry["roomSeq"], entry["stage"], entry["round"]), (self.new, 2, "interview", 0))
+        self.assertNotIn("notifiedSeq", entry)
+        self.assertEqual((entry["status"], entry["roomName"], entry["name"]), ("planning", "acme / Inventory system planning",
+                                                                               "Inventory system"))
+        self.assertEqual(folder_before, (self.git("status", "--porcelain", "-uall", cwd=self.folder()),
+                                         self.git("rev-parse", "HEAD", cwd=self.folder())))
+
+    def test_every_stage_and_while_the_team_works(self):
+        for n, stage in enumerate(("interview", "idea", "clarifications", "review", "plan"), 2):
+            with self.subTest(stage=stage):
+                self.stage(stage=stage, round=4)
+                self.rooms.status["working"] = stage == "review"
+                out = self.restart()
+                self.assertEqual((out["roomSeq"], out["stage"]), (n, "interview"))
+                self.assertEqual(self.entry()["round"], 0)
+                self.assertEqual(list(self.rooms.rooms), [self.room_id() + f"-r{n}"])
+
+    def test_refused_unless_planning(self):
+        for status in ("approved", "handed-off"):
+            self.stage(status=status)
+            self.fails("idea", "restart", "--slug", "inventory", text=f"not 'planning'")
+        self.fails("idea", "restart", "--slug", "nope", text="no idea with slug")
+        self.assertNotIn("groups.disband", self.methods())
+
+    def test_a_gone_room_is_not_an_error(self):
+        del self.rooms.rooms[self.room]
+        out = self.restart()
+        self.assertEqual((out["disbanded"], out["created"], out["roomSeq"]), (False, True, 2))
+        self.assertEqual(self.methods().count("groups.list"), 1)
+
+    def test_a_disband_that_fails_for_a_listed_room_stops_the_run(self):
+        self.rooms.fail["groups.disband"] = 1
+        self.fails("idea", "restart", "--slug", "inventory", text=["groups.disband", "injected failure"])
+        self.assertEqual(self.entry()["room"], self.room)
+        self.assertEqual(self.methods().count("groups.create"), 1)          # the one of `idea add`
+        self.rooms.fail["groups.disband"] = 1
+        self.rooms.fail["groups.list"] = 1                         # a list that cannot be read is an error too
+        self.fails("idea", "restart", "--slug", "inventory", text="groups.disband")
+        self.assertEqual(self.entry()["roomSeq"], 1)
+
+    def test_a_member_the_gateway_does_not_serve(self):
+        self.rooms.seatable.remove("if-architect")
+        self.fails("idea", "restart", "--slug", "inventory",
+                   text=["the gateway does not serve the profile(s) if-architect", "profile rescan or a restart"])
+        self.assertEqual(self.entry()["room"], self.room)
+        self.assertEqual(self.methods().count("groups.create"), 1)
+
+    def test_a_rerun_after_a_stop_before_the_registry_is_written(self):
+        self.rooms.fail["groups.context"] = 1
+        self.fails("idea", "restart", "--slug", "inventory", text="groups.context")
+        entry = self.entry()
+        self.assertEqual((entry["room"], entry["roomSeq"], entry["stage"]), (self.room, 1, "idea"))
+        self.assertEqual(list(self.rooms.rooms), [self.new])           # the old room is gone, the new one exists
+        out = self.restart()
+        self.assertEqual((out["room"], out["roomSeq"], out["created"], out["disbanded"]), (self.new, 2, False, True))
+        self.assertEqual(list(self.rooms.rooms), [self.new])
+        self.assertEqual(self.rooms.kinds(self.new), ["room.context_set"])      # one context event
+        self.assertEqual((self.entry()["room"], self.entry()["stage"]), (self.new, "interview"))
+
+    def test_a_rerun_after_a_stop_at_the_capabilities(self):
+        self.rooms.fail["groups.capabilities"] = 1
+        self.fails("idea", "restart", "--slug", "inventory", text="groups.capabilities")
+        self.assertEqual(list(self.rooms.rooms), [])
+        out = self.restart()
+        self.assertEqual((out["disbanded"], out["created"], out["roomSeq"]), (True, True, 2))
+
+    def test_a_missing_room_seq_reads_as_1_and_a_retired_next_id_is_skipped(self):
+        data = self.read_registry()
+        del data["ideas"][0]["roomSeq"]
+        self.registry.write_text(json.dumps(data))
+        self.rooms.retired.add(self.new)
+        out = self.restart()
+        self.assertEqual((out["room"], out["roomSeq"]), (self.room_id() + "-r3", 3))
+
+    def test_two_restarts(self):
+        self.restart()
+        self.assertEqual(self.restart()["room"], self.room_id() + "-r3")
+
+    def test_the_planning_folder_is_never_touched(self):
+        (self.folder() / "questions.json").write_text("{}")
+        (self.folder() / "scratch.txt").write_text("x")
+        self.restart()
+        self.assertEqual(self.git("status", "--porcelain", "-uall", cwd=self.folder()).splitlines(),
+                         ["?? questions.json", "?? scratch.txt"])
+        self.assertEqual((self.folder() / "scratch.txt").read_text(), "x")
+
+    def test_start_after_a_restart_appends_the_paragraph(self):
+        sha_text = lambda sha: BRIEF_TEXT.format(sha=sha)
+        for files, expected in ((("questions.json",), True), (("docs/specs/spec.md",), True),
+                                (("docs/specs/repositories.json",), False), ((), False)):
+            with self.subTest(files=files):
+                if self.entry()["roomSeq"] > 1 or self.entry()["stage"] != "interview":
+                    self.restart()
+                for old in (self.folder() / "questions.json", self.folder() / "docs" / "specs" / "spec.md",
+                            self.folder() / "docs" / "specs" / "repositories.json"):
+                    if old.exists():
+                        old.unlink()
+                for name in files:
+                    path = self.folder() / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("x")
+                with (self.folder() / "idea.md").open("a") as handle:
+                    handle.write("Words.\n")
+                out = self.ok("idea", "start", "--slug", "inventory")
+                room = self.entry()["room"]
+                text = self.rooms.rooms[room]["events"][-1]["payload"]["text"]
+                self.assertEqual(text, sha_text(out["commit"]) + (RESTART_PARAGRAPH if expected else ""))
+                self.assertEqual(self.entry()["stage"], "idea")
 
 
 if __name__ == "__main__":
