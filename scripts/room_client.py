@@ -1,11 +1,13 @@
-"""Gateway room client (contract section 12.2): one WebSocket JSON-RPC call to the Hermes gateway.
+"""Gateway room client (contract sections 12.2 and 12.11.2): WebSocket JSON-RPC calls to the Hermes gateway.
 
-    call(home, method, params, timeout=30.0) -> dict      # the JSON-RPC result
+    Session(home, timeout=30.0, ticket=None)    # .call(method, params) -> dict, .close(); a context manager
+    call(home, method, params, timeout=30.0) -> dict      # one Session, one call
 
-Importable module, no command line, standard library only. One call is one ticket from
+Importable module, no command line, standard library only. A session takes one ticket from
 `hermes gateway tickets --serve` (executable from $ISSUE_FLOW_HERMES_BIN, environment
-HERMES_HOME=<home>) and one connection to `<api_origin>/api/ws`. The ticket is a credential: it is
-never printed, logged, written or put in an error message. Every failure is a RoomError.
+HERMES_HOME=<home>) or from its caller, and holds one connection to `<api_origin>/api/ws` that carries
+any number of calls. The ticket is a credential: it is never printed, logged, written or put in an
+error message. Every failure is a RoomError.
 """
 import base64
 import hashlib
@@ -32,6 +34,10 @@ class RoomError(Exception):
         super().__init__(message)
         self.code = code
         self.reason = reason
+
+
+class ConnectionLost(RoomError):
+    """The open connection failed (closed, or an OS error on a send or a read): a Session dials again once."""
 
 
 def hermes_bin():
@@ -111,9 +117,9 @@ class Connection:
         except (socket.timeout, TimeoutError):
             raise RoomError("gateway call timed out")
         except OSError as error:
-            raise RoomError(f"gateway connection failed: {error.strerror or type(error).__name__}")
+            raise ConnectionLost(f"gateway connection failed: {error.strerror or type(error).__name__}")
         if not chunk:
-            raise RoomError("gateway closed the connection")
+            raise ConnectionLost("gateway closed the connection")
         self.buffer += chunk
 
     def read(self, count):
@@ -137,7 +143,7 @@ class Connection:
         except (socket.timeout, TimeoutError):
             raise RoomError("gateway call timed out")
         except OSError as error:
-            raise RoomError(f"gateway connection failed: {error.strerror or type(error).__name__}")
+            raise ConnectionLost(f"gateway connection failed: {error.strerror or type(error).__name__}")
 
     def send_frame(self, opcode, payload=b""):
         """One final frame, masked (a client must mask)."""
@@ -176,7 +182,7 @@ class Connection:
         while True:
             fin, opcode, payload = self.read_frame()
             if opcode == 0x8:
-                raise RoomError("gateway closed the connection before the reply")
+                raise ConnectionLost("gateway closed the connection before the reply")
             if opcode == 0x9:
                 self.send_frame(0xA, payload[:125])
                 continue
@@ -265,34 +271,117 @@ def dial(origin, ticket, deadline):
     return conn
 
 
-# ---- steps 3 to 5: one request, one reply ---------------------------------------------------
+# ---- steps 3 to 5: requests and replies ------------------------------------------------------
 
-def call(home, method, params, timeout=30.0):
-    """The JSON-RPC result of `method`; a RoomError for every failure."""
-    deadline = time.monotonic() + timeout
-    origin, ticket = get_ticket(home, timeout)
-    conn = dial(origin, ticket, deadline)
-    secret, ticket = ticket, None
-    try:
-        request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+class Session:
+    """Calls on one connection (contract 12.11.2). The connection is dialled at the first call. `ticket` is
+    (api_origin, ticket) from the caller or None; it is used for the first dial only (a ticket is single-use),
+    and when that dial fails one ticket from the CLI is taken instead. A connection that fails inside a call is
+    dialled again with a new CLI ticket and the call is repeated once; a JSON-RPC error answer never is."""
+
+    def __init__(self, home, timeout=30.0, ticket=None):
+        self.home = home
+        self.timeout = timeout
+        self._given = ticket if (isinstance(ticket, (tuple, list)) and len(ticket) == 2
+                                 and all(isinstance(part, str) and part for part in ticket)) else None
+        self._conn = None
+        self._secret = None
+        self._next_id = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def __repr__(self):
+        return f"Session(home={str(self.home)!r})"
+
+    def close(self):
+        conn, self._conn, self._secret = self._conn, None, None
+        if conn is not None:
+            conn.close()
+
+    def _remaining(self, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RoomError("gateway call timed out")
+        return remaining
+
+    def _dial(self, origin, ticket, deadline):
+        try:
+            return dial(origin, ticket, deadline)
+        except ConnectionLost as error:          # a failed upgrade is a failed dial, not a lost connection
+            raise RoomError(str(error))
+
+    def _connect(self, deadline, fresh):
+        """The open connection, dialled when there is none. `fresh`: take a ticket from the CLI."""
+        if self._conn is not None:
+            self._conn.deadline = deadline
+            return self._conn
+        given, self._given = (None, None) if fresh else (self._given, None)
+        conn = secret = None
+        if given is not None:
+            try:
+                conn = self._dial(given[0], given[1], deadline)
+                secret = given[1]
+            except RoomError:
+                conn = None                      # the given ticket failed: one CLI ticket, below
+        if conn is None:
+            origin, ticket = get_ticket(self.home, self._remaining(deadline))
+            conn = self._dial(origin, ticket, deadline)
+            secret = ticket
+        self._conn, self._secret = conn, secret
+        return conn
+
+    def _request(self, conn, method, params):
+        self._next_id += 1
+        ident = self._next_id
+        request = {"jsonrpc": "2.0", "id": ident, "method": method, "params": params}
         conn.send_frame(0x1, json.dumps(request, separators=(",", ":")).encode("utf-8"))
         while True:
             try:
                 frame = json.loads(conn.read_message().decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 continue
-            if isinstance(frame, dict) and frame.get("id") == 1 and ("result" in frame or "error" in frame):
+            if isinstance(frame, dict) and frame.get("id") == ident and ("result" in frame or "error" in frame):
+                return frame
+
+    def call(self, method, params):
+        """The JSON-RPC result of `method`; a RoomError for every failure."""
+        deadline = time.monotonic() + self.timeout
+        frame = None
+        for attempt in (0, 1):
+            conn = self._connect(deadline, fresh=attempt == 1)
+            try:
+                frame = self._request(conn, method, params)
                 break
+            except ConnectionLost:
+                self.close()
+                if attempt == 1:
+                    raise
+            except BaseException:
+                self.close()                     # a timeout or a broken stream: the connection is not reusable
+                raise
+        secret = self._secret
         error = frame.get("error")
         if error is not None:
             if not isinstance(error, dict):
-                raise RoomError(str(error).replace(secret, "***")[:300])
+                raise RoomError(self._scrub(str(error), secret)[:300])
             data = error.get("data")
             reason = data.get("reason") if isinstance(data, dict) else None
-            raise RoomError(str(error.get("message") or "gateway error").replace(secret, "***")[:300],
-                            code=error.get("code"),
-                            reason=reason if isinstance(reason, str) else None)
+            raise RoomError(self._scrub(str(error.get("message") or "gateway error"), secret)[:300],
+                            code=error.get("code"), reason=reason if isinstance(reason, str) else None)
         result = frame.get("result")
         return result if isinstance(result, dict) else {}
-    finally:
-        conn.close()
+
+    @staticmethod
+    def _scrub(text, secret):
+        return text.replace(secret, "***") if secret else text
+
+
+def call(home, method, params, timeout=30.0):
+    """The JSON-RPC result of `method`; a RoomError for every failure. One Session, one call."""
+    with Session(home, timeout=timeout) as session:
+        return session.call(method, params)

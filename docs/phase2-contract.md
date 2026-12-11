@@ -1121,7 +1121,7 @@ The operator's idea, in their own words:
 
 <kickoff text>
 
-@<pm>: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the members, by @mention, for the questions that must be answered before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions and facts only, no design. 4. Write the question queue to questions.json: every question the operator must decide, grouped by subject, blocking questions first. There is no limit on the count: the operator answers them in a form. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
+@<pm> do this: 1. Add these words to idea.md. 2. Restate the idea in three sentences. 3. Ask the members, by @mention, for the questions that must be answered before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions and facts only, no design. The members may question each other by @mention where their areas meet. 4. Write the question queue to questions.json: every question the operator must decide, grouped by subject, blocking questions first. There is no limit on the count: the operator answers them in a form. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
 ```
 
 REVIEW:
@@ -1133,7 +1133,7 @@ The operator answered <m> questions. The answers are in questions.json (commit <
 ...
 Note from the operator: <note>
 
-@<pm>: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members whose area an answer touches, and name the answers. The team may take several rounds while a round gathers facts or produces questions for the operator: say what each further round is for, and stop when a round brings nothing new. 3. Close the review: update the plan files; add to questions.json each new question that the operator must decide, as many as the answers raise, and mark as blocking only those without which a plan cannot be written; a point the team can decide itself becomes an assumption with your choice, in open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what changed, then every open question in full under the questions heading.
+@<pm> do this: 1. Record the decisions in the plan files. 2. Open the review: @mention only the members whose area an answer touches, and name the answers. The team may take several rounds while a round gathers facts or produces questions for the operator: say what each further round is for, and stop when a round brings nothing new. 3. Close the review: update the plan files; add to questions.json each new question that the operator must decide, as many as the answers raise, and mark as blocking only those without which a plan cannot be written; a point the team can decide itself becomes an assumption with your choice, in open-questions.md. 4. Post one closing message of at most 200 words: what was decided, what changed, then every open question in full under the questions heading.
 ```
 (The note line is left out with no note. An answer with no option shows only the text.)
 
@@ -1142,19 +1142,19 @@ PLAN:
 [Planning process: stage Plan]
 The operator asked for the plan. <k> open questions were closed as assumptions (questions.json, status "assumed").
 
-@<pm>: 1. Finish the spec package and docs/specs/repositories.json from the decisions. List every assumption under "Assumptions to approve" in spec.md. 2. Ask each member once, by @mention, for objections that block the plan: one reply each, no new features. 3. Fix them, set the spec status to review, render spec.html and post the digest in at most 300 words: goals, the repositories with their features, the assumptions, what is out of scope. End with: "Approve the plan on the Projects page, or tell me what to change."
+@<pm> do this: 1. Finish the spec package and docs/specs/repositories.json from the decisions. List every assumption under "Assumptions to approve" in spec.md. 2. Ask each member once, by @mention, for objections that block the plan: one reply each, no new features. 3. Fix them, set the spec status to review, render spec.html and post the digest in at most 300 words: goals, the repositories with their features, the assumptions, what is out of scope. End with: "Approve the plan on the Projects page, or tell me what to change."
 ```
 
 APPROVED:
 ```
 [Planning process: stage Approved]
-The operator approved the plan at commit <sha>. @<pm>: set the spec status to approved, commit, and confirm in one line. No other member replies.
+The operator approved the plan at commit <sha>. @<pm> do this: set the spec status to approved, commit, and confirm in one line. No other member replies.
 ```
 
 QUEUE:
 ```
 [Planning process: question queue]
-@<pm>: write every open question for the operator to questions.json in the format of the skill's Team mode, blocking questions first, commit, and confirm with the count in one line. No other member replies.
+@<pm> do this: write every open question for the operator to questions.json in the format of the skill's Team mode, blocking questions first, commit, and confirm with the count in one line. No other member replies.
 ```
 
 **A quiet team** (carried by the notes, each `SOUL.md` and the skill; the room's own limit
@@ -1294,7 +1294,7 @@ IDEA-BRIEF message:
 [Planning process: stage Idea]
 The operator was interviewed about the idea. The operator's words and the brief are in idea.md (commit <sha>).
 
-@<pm>: 1. Read idea.md. Do not rewrite it. 2. Restate the idea in three sentences. 3. Ask the members, by @mention, to read idea.md and to give the questions that must be answered before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions and facts only, no design. Do not ask again what idea.md answers. 4. Write the question queue to questions.json: every question the operator must decide, grouped by subject, blocking questions first. There is no limit on the count: the operator answers them in a form. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
+@<pm> do this: 1. Read idea.md. Do not rewrite it. 2. Restate the idea in three sentences. 3. Ask the members, by @mention, to read idea.md and to give the questions that must be answered before a plan can be written. They may gather facts first, and you may ask follow-up rounds while a round brings new facts or questions: questions and facts only, no design. The members may question each other by @mention where their areas meet. Do not ask again what idea.md answers. 4. Write the question queue to questions.json: every question the operator must decide, grouped by subject, blocking questions first. There is no limit on the count: the operator answers them in a form. 5. Close with one short message: the restated idea, then every open question in full under the questions heading. Do not write a spec yet.
 ```
 
 Routes: `POST /ideas` body gains `interview` (boolean, default false); with it `kickoff` is
@@ -1555,8 +1555,8 @@ This room replaces an earlier room. The planning folder holds the earlier work (
   and report what was shortened.
 - `skills/project-planner/SKILL.md`, Team mode: the same handle rule, and "after you name
   the members, the room wakes them; when it does not, the page offers Wake the team".
-- `idea context --sync` (12.6) delivers the new notes to open rooms; nothing else changes
-  there.
+- `idea context --slug S` (12.6) delivers the new notes to a room made before this change;
+  `idea restart` sets them on the new room.
 
 #### 12.11.9 Plugin backend
 

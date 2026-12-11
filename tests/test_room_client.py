@@ -99,7 +99,12 @@ class _Handler(socketserver.BaseRequestHandler):
             protocols = [p.strip() for p in headers.get("sec-websocket-protocol", "").split(",")]
             good = (lines[0].startswith("GET /api/ws ") and headers.get("upgrade", "").lower() == "websocket"
                     and headers.get("sec-websocket-version") == "13"
-                    and protocols == ["hermes-gateway-v1", f"hermes-gateway-ticket.{gateway.ticket}"])
+                    and len(protocols) == 2 and protocols[0] == "hermes-gateway-v1")
+            given = next((p[len("hermes-gateway-ticket."):] for p in protocols if p.startswith("hermes-gateway-ticket.")), None)
+            if given is None or (given != gateway.ticket and given not in gateway.accepted):
+                good = False
+            if given in gateway.refused:
+                good = False
             if gateway.upgrade_status != 101 or not good:
                 status = gateway.upgrade_status if gateway.upgrade_status != 101 else 401
                 self.request.sendall(f"HTTP/1.1 {status} No\r\nContent-Length: 0\r\n\r\n".encode())
@@ -110,16 +115,24 @@ class _Handler(socketserver.BaseRequestHandler):
             self.request.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                                   f"Sec-WebSocket-Accept: {accept}\r\n"
                                   "Sec-WebSocket-Protocol: hermes-gateway-v1\r\n\r\n").encode())
-            opcode, payload, masked = self.frame()
-            gateway.masked.append(masked)
-            request = json.loads(payload.decode("utf-8"))
-            gateway.requests.append(request)
-            gateway.respond(self, request)
-            while True:                       # until the client closes; record what it sends
+            while True:                       # any number of calls; every other frame is recorded
                 opcode, payload, masked = self.frame()
-                gateway.later.append(opcode)
-                if opcode == 8:
-                    break
+                if opcode != 1:
+                    gateway.later.append(opcode)
+                    if opcode == 8:
+                        break
+                    continue
+                gateway.masked.append(masked)
+                request = json.loads(payload.decode("utf-8"))
+                gateway.requests.append(request)
+                if gateway.drops > 0:         # a connection that dies inside a call: no reply, socket closed
+                    gateway.drops -= 1
+                    try:
+                        self.request.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    return
+                gateway.respond(self, request)
         except (EOFError, OSError, ValueError):
             pass
 
@@ -132,7 +145,9 @@ class _Handler(socketserver.BaseRequestHandler):
 
 class FakeGateway:
     """The gateway of the tests: `table` maps a method to a function(params) -> result (it raises
-    GatewayError for an error reply). `respond` may be replaced to write any frames."""
+    GatewayError for an error reply). `respond` may be replaced to write any frames. One connection answers any
+    number of requests. `accepted`: more valid tickets. `refused`: tickets answered 401 at the upgrade. `drops`: the next n requests get no
+    answer and their connection is closed."""
 
     def __init__(self, ticket=TICKET):
         self.ticket = ticket
@@ -140,6 +155,9 @@ class FakeGateway:
         self.requests, self.masked, self.upgrades, self.later = [], [], [], []
         self.upgrade_status = 101
         self.wrong_accept = False
+        self.drops = 0                        # the next n requests are not answered and their connection is closed
+        self.accepted = set()                 # more tickets this gateway accepts (the caller's own ticket)
+        self.refused = set()                  # tickets this gateway refuses at the upgrade (status 401)
         self.lock = threading.Lock()
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Handler)
         self.server.daemon_threads = True
@@ -407,6 +425,168 @@ class TicketTests(Base):
             with self.assertRaises(self.rc.RoomError) as caught:
                 self.rc.call(self.home, "m", {}, timeout=0.5)
         self.assertIn("timeout", str(caught.exception))
+
+
+class SessionTests(Base):
+    """Contract 12.11.2: one connection and one ticket for any number of calls."""
+
+    GIVEN = "given-ticket-SECRET-111"
+
+    def cli_runs(self):
+        return len(self.log.read_text().splitlines()) if self.log.exists() else 0
+
+    def test_several_calls_one_connection_one_ticket(self):
+        self.gateway.table["m"] = lambda params: {"n": params["n"]}
+        with self.rc.Session(self.home) as session:
+            self.assertEqual([session.call("m", {"n": n})["n"] for n in (1, 2, 3)], [1, 2, 3])
+        self.assertEqual(self.cli_runs(), 1)
+        self.assertEqual(len(self.gateway.upgrades), 1)
+        self.assertEqual([r["id"] for r in self.gateway.requests], [1, 2, 3])
+        self.assertEqual(self.gateway.masked, [True] * 3)
+
+    def test_the_session_dials_at_its_first_call(self):
+        session = self.rc.Session(self.home)
+        self.assertEqual((self.cli_runs(), len(self.gateway.upgrades)), (0, 0))
+        session.close()
+        session.close()                                  # safe to repeat, and nothing was dialled
+        self.assertEqual((self.cli_runs(), len(self.gateway.upgrades)), (0, 0))
+
+    def test_close_sends_a_close_frame_once_and_is_safe_to_repeat(self):
+        self.gateway.table["m"] = lambda params: {}
+        session = self.rc.Session(self.home)
+        session.call("m", {})
+        session.close()
+        session.close()
+        deadline = __import__("time").time() + 3
+        while not self.gateway.later and __import__("time").time() < deadline:
+            __import__("time").sleep(0.02)
+        self.assertEqual(self.gateway.later, [8])
+
+    def test_a_given_ticket_is_used_and_no_cli_runs(self):
+        self.gateway.accepted.add(self.GIVEN)
+        self.gateway.table["m"] = lambda params: {"ok": 1}
+        with self.rc.Session(self.home, ticket=(self.gateway.origin, self.GIVEN)) as session:
+            self.assertEqual(session.call("m", {}), {"ok": 1})
+            self.assertEqual(session.call("m", {}), {"ok": 1})
+        self.assertEqual(self.cli_runs(), 0)
+        self.assertEqual(len(self.gateway.upgrades), 1)
+        self.assertEqual(self.gateway.upgrades[0]["headers"]["sec-websocket-protocol"],
+                         f"hermes-gateway-v1, hermes-gateway-ticket.{self.GIVEN}")
+
+    def test_a_refused_given_ticket_falls_back_to_the_cli_once(self):
+        self.gateway.refused.add(self.GIVEN)
+        self.gateway.accepted.add(self.GIVEN)
+        self.gateway.table["m"] = lambda params: {"ok": 1}
+        with self.rc.Session(self.home, ticket=(self.gateway.origin, self.GIVEN)) as session:
+            self.assertEqual(session.call("m", {}), {"ok": 1})
+            self.assertEqual(session.call("m", {}), {"ok": 1})
+        self.assertEqual(self.cli_runs(), 1)
+        self.assertEqual(len(self.gateway.upgrades), 2)
+
+    def test_a_given_ticket_that_fails_twice_is_one_error_without_the_ticket(self):
+        self.gateway.refused.update({self.GIVEN, TICKET})
+        with self.assertRaises(self.rc.RoomError) as caught:
+            with self.rc.Session(self.home, ticket=(self.gateway.origin, self.GIVEN)) as session:
+                session.call("m", {})
+        self.assertIn("401", str(caught.exception))
+        self.assertEqual(self.cli_runs(), 1)
+        for text in (str(caught.exception), repr(caught.exception), self.log.read_text()):
+            self.assertNotIn(self.GIVEN, text)
+            self.assertNotIn(TICKET, text)
+
+    def test_a_malformed_given_ticket_is_ignored(self):
+        self.gateway.table["m"] = lambda params: {"ok": 1}
+        for bad in ("text", ("only-one",), (1, 2), ("", "x"), (self.gateway.origin, "")):
+            with self.subTest(bad=bad), self.rc.Session(self.home, ticket=bad) as session:
+                self.assertEqual(session.call("m", {}), {"ok": 1})
+        self.assertEqual(self.cli_runs(), 5)
+
+    def test_a_connection_that_drops_in_a_call_is_dialled_again_and_the_call_repeated_once(self):
+        self.gateway.table["m"] = lambda params: {"n": params["n"]}
+        with self.rc.Session(self.home) as session:
+            self.assertEqual(session.call("m", {"n": 1}), {"n": 1})
+            self.gateway.drops = 1
+            self.assertEqual(session.call("m", {"n": 2}), {"n": 2})
+            self.assertEqual(session.call("m", {"n": 3}), {"n": 3})
+        self.assertEqual(self.cli_runs(), 2)                    # a new CLI ticket for the second dial
+        self.assertEqual(len(self.gateway.upgrades), 2)
+        self.assertEqual([r["params"]["n"] for r in self.gateway.requests], [1, 2, 2, 3])
+
+    def test_a_second_drop_in_the_same_call_is_an_error(self):
+        self.gateway.table["m"] = lambda params: {}
+        self.gateway.drops = 2
+        with self.assertRaises(self.rc.RoomError):
+            with self.rc.Session(self.home) as session:
+                session.call("m", {})
+        self.assertEqual(len(self.gateway.requests), 2)         # repeated once, not more
+
+    def test_a_close_frame_inside_a_call_is_dialled_again(self):
+        sent = []
+
+        def respond(conn, request):
+            if not sent:
+                sent.append(1)
+                conn.send(server_frame(8, struct.pack(">H", 1001)))
+                return
+            self.reply(conn, request, {"after": "redial"})
+        self.gateway.respond = respond
+        with self.rc.Session(self.home) as session:
+            self.assertEqual(session.call("m", {}), {"after": "redial"})
+        self.assertEqual(self.cli_runs(), 2)
+
+    def test_an_error_answer_is_not_repeated(self):
+        def refuse(params):
+            raise GatewayError(4001, "invalid_params", "invalid_params")
+        self.gateway.table["m"] = refuse
+        self.gateway.table["ok"] = lambda params: {"fine": True}
+        with self.rc.Session(self.home) as session:
+            with self.assertRaises(self.rc.RoomError) as caught:
+                session.call("m", {})
+            self.assertEqual((caught.exception.code, caught.exception.reason), (4001, "invalid_params"))
+            self.assertEqual(session.call("ok", {}), {"fine": True})   # the connection is still open
+        self.assertEqual([r["method"] for r in self.gateway.requests], ["m", "ok"])
+        self.assertEqual((self.cli_runs(), len(self.gateway.upgrades)), (1, 1))
+
+    def test_a_frame_with_another_id_is_skipped(self):
+        def respond(conn, request):
+            conn.send_json({"jsonrpc": "2.0", "id": request["id"] - 1, "result": {"old": True}})
+            conn.send_json({"jsonrpc": "2.0", "id": request["id"] + 5, "result": {"new": True}})
+            self.reply(conn, request, {"mine": request["id"]})
+        self.gateway.respond = respond
+        with self.rc.Session(self.home) as session:
+            self.assertEqual(session.call("m", {}), {"mine": 1})
+            self.assertEqual(session.call("m", {}), {"mine": 2})
+
+    def test_the_timeout_bounds_each_call_and_the_session_recovers(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        slow = []
+
+        def respond(conn, request):
+            if not slow:
+                slow.append(1)
+                release.wait(5)
+                return
+            self.reply(conn, request, {"ok": 1})
+        self.gateway.respond = respond
+        with self.rc.Session(self.home, timeout=0.5) as session:
+            with self.assertRaises(self.rc.RoomError) as caught:
+                session.call("m", {})
+            self.assertIn("timed out", str(caught.exception))
+            release.set()
+            self.assertEqual(session.call("m", {}), {"ok": 1})
+
+    def test_the_error_message_hides_the_ticket(self):
+        self.gateway.accepted.add(self.GIVEN)
+
+        def refuse(params):
+            raise GatewayError(1, f"echo {self.GIVEN}")
+        self.gateway.table["m"] = refuse
+        with self.rc.Session(self.home, ticket=(self.gateway.origin, self.GIVEN)) as session:
+            with self.assertRaises(self.rc.RoomError) as caught:
+                session.call("m", {})
+        self.assertNotIn(self.GIVEN, str(caught.exception))
+        self.assertNotIn(self.GIVEN, repr(session))
 
 
 class SecretTests(Base):
