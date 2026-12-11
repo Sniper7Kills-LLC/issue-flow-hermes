@@ -139,3 +139,12 @@ Open:
 
 Use the cheapest model that fits each task. Scripts and runbooks: standard tier. The PM
 skill port: strong tier.
+
+## Issue #3 (2026-12-10): mentions that wake, room restart, one connection for each run
+
+Contract 12.11, branch `fix/3-room-restart-mentions-speed` (on top of `feature/2-idea-room`, not pushed).
+Built and installed on the build machine; suite 1168 tests OK. Verified against the live gateway
+read-only only: `idea show` reports the disbanded `rbs` room as gone, the unwoken rule flags the three
+members on the real `rbs` log, a warm idea read through the ticket server takes 0.3 s.
+Not yet run live: `idea restart`, `idea wake`, the page controls, a team round with the new texts.
+The new routes (`/ideas/{slug}/restart`, `/wake`) and the ticket server load at the next gateway start.
