@@ -1392,3 +1392,219 @@ guard entry with the flag, an idempotent second run, uninstall, dry run);
 other plan file refused; a build command refused; active for a session of any source and
 with no `state.db`; the message; the mode without the flag unchanged); `tests/test_ideas.py`
 (the handle, the default members, `interview.profile`, the refusal without the profile).
+
+### 12.11 Mentions that wake, a room restart, one connection for each run (issue #3)
+
+Why: issue #3. Facts marked "run live" were run on the build machine on 2026-12-10 (Hermes
+at `2e0157dd`). The rules of sections 1, 10.2 and 12 apply. A behaviour not written here is
+reported, not invented.
+
+#### 12.11.1 Facts (run live)
+
+- The gateway's mention pattern is `@([A-Za-z0-9][A-Za-z0-9._:-]*)`. The matched text must
+  equal a member handle (case-folded), or `all` or `everyone`. So `@product:`, `@product.`
+  and `@product-` name nobody; `@product,`, `@product)`, `@product` + space and `@product`
+  at the end of the text name the member.
+- A user message that names no member goes to the lead's routing turn first (routing
+  `lead`). A user message that names members goes to those members at once, with no routing
+  turn, and each must reply.
+- After the first round, a member gets a turn only when a member message names it and it
+  has not posted since. A round in which nobody is named ends the discussion:
+  `room.activity` with `status` `settled`.
+- `groups.state` and `groups.log` for a disbanded room answer code 4001 with the message
+  `invalid_params` (a room the gateway never knew answers `permission_denied`).
+  `groups.create` with the id of a disbanded room answers 4001 `invalid_params`: the id is
+  retired for good. `groups.disband` for a disbanded room succeeds (`tombstone`,
+  `idempotent: true`). `groups.list` gives `{"rooms": [...], "next_offset": null}` and does
+  not list a disbanded room.
+- One `hermes gateway tickets --serve` start takes 3.6 to 3.8 seconds. The same process
+  answers each further stdin line `{"id":N,"purpose":"interactive"}` with a new ticket in
+  about 3 milliseconds; it prints the `hello` line once, before the first answer. One
+  JSON-RPC call on an open connection takes about 0.02 seconds. One connection carries any
+  number of calls.
+
+#### 12.11.2 `room_client.py`: a session
+
+```
+class Session                                  # also a context manager; close() is safe to repeat
+    Session(home, timeout=30.0, ticket=None)   # ticket: (api_origin, ticket) or None
+    .call(method, params) -> dict              # the JSON-RPC result; RoomError as before
+    .close()
+call(home, method, params, timeout=30.0)       # unchanged for callers: one Session, one call
+```
+
+- The session dials at its first `call`, not before. With `ticket` it dials with that
+  ticket; when that dial fails it takes a ticket through the CLI (`get_ticket`) once and
+  dials again. Without `ticket` it uses `get_ticket`.
+- Request ids count up from 1. A frame with another id is skipped.
+- `timeout` bounds each `call` from its start (the dial included when the call dials).
+- When the connection fails during a call (the socket closes, a send or a read raises an
+  OS error) the session dials once more with a new CLI ticket and repeats that call once.
+  Every method the scripts use is safe to repeat (`event_id` is the retry key of a send).
+  A JSON-RPC error answer is never repeated.
+- A ticket is never printed, logged or put in an exception text (as now).
+
+#### 12.11.3 `projects.py`: one connection for each run, and a ticket from the caller
+
+- Every gateway call of one `projects.py` run goes through one `Session`, opened at the
+  first call and closed before the process ends. A command that makes no gateway call
+  opens none.
+- New global option `--ticket-stdin`: the first line of stdin is
+  `{"origin": "<api_origin>", "ticket": "<ticket>"}`. The script gives it to the session.
+  A missing, empty or malformed line is ignored without a message (the session then takes
+  its own ticket). The line is never echoed. Without the option stdin is not read.
+
+#### 12.11.4 Room ids and the registry
+
+- An idea entry gains `"roomSeq"`: an integer, 1 when absent. The room id of sequence 1 is
+  `ifp-idea-<client>-<slug>` (as now); of sequence N > 1 it is
+  `ifp-idea-<client>-<slug>-r<N>`.
+- `create_idea_room(session, client, slug, name, members, first)`: for N = `first`,
+  `first`+1, ... at most 8 attempts: `groups.create` with the id of N. Success: return
+  (room id, N, created) where created is false for `idempotent: true`. A RoomError with code
+  4001: call `groups.list` (every page); when the id is listed, fail with the error; when
+  it is not listed, the id is retired: try the next N. Any other error fails. After 8
+  retired ids fail with `no free room id after <id of the last N>`.
+- `idea add` uses it with `first` 1 and stores `roomSeq` with the entry.
+- Room gone: after a RoomError on `groups.state`, the script calls `groups.list` (every
+  page) on the same session. The room is gone exactly when that call succeeds and the id is
+  not listed. Never decide it from an error text.
+
+#### 12.11.5 `idea show`: `roomGone`, `unwoken`, two new actions
+
+`idea show` reads the room in every stage, the stage `interview` included.
+
+- `state.roomGone`: `true` when the room is gone (12.11.4), else `false`. When it is true
+  `state.room` is `null`, there is no `warning` for the room, and `process` is the process
+  of the stored stage with `waitingOn` `"you"` and `action` `"restart"`.
+- `state.room.unwoken`: a list of handles, in member order, `[]` when none. Take the last
+  member message after the last operator message. In its text find each match of the
+  gateway's pattern (12.11.1) whose matched text is not a member handle but becomes one when
+  its trailing `.`, `_`, `:` and `-` characters are removed (compare case-folded). A member
+  found that way, other than the author, that has posted no message after it is unwoken.
+  The list is `[]` unless the room is not working and its last `room.activity` after the
+  last operator message is `settled`.
+- When `unwoken` is not empty and the stored stage is `idea`, `clarifications`, `review` or
+  `plan`: `process.waitingOn` is `"you"` and `process.action` is `"wake"` (it replaces
+  `publish`, `answer`, `plan` and `approve`; `canPlan` is not set).
+- `idea list --state` gives the same `state` object. `idea_needs_operator` gains the
+  reason `unwoken` (checked after `waiting`), with the notify text
+  `the lead named members that the room did not wake: use "Wake the team" on the Projects page`.
+
+#### 12.11.6 `idea wake --slug S`
+
+1. The entry; status `planning`, stage not `interview` (else the refusals of `idea_gate`);
+   the room must be readable and not working.
+2. Compute `unwoken` (12.11.5). Empty: fail with `no member waits to be woken`.
+3. Send the message below, event id from the room id, `"wake"` and the room's `latest_seq`.
+4. Stdout: `{"slug": S, "woken": ["product", ...], "seq": N}`.
+
+```
+[Planning process: wake]
+@product @architect the lead named you in the message above and the room did not wake you. Answer that message now, and end your reply as the room notes say.
+```
+
+The body starts with the unwoken handles, each as `@handle`, joined by one space. The
+message holds no other handle: a wake message that named the lead would give the lead a
+turn beside the members (12.11.1), before their answers exist.
+
+#### 12.11.7 `idea restart --slug S`
+
+Replaces the room and keeps the idea. Allowed in every stage and while the team works
+(disband stops the room). Refused unless the status is `planning`.
+
+1. `groups.disband` for the stored room id. An error is treated as in `idea remove`
+   (a room that `groups.list` does not list is gone: not an error).
+2. `groups.capabilities`: every member must be in `seatable_profiles` (the refusal text of
+   `idea add`).
+3. `create_idea_room` with `first` = stored `roomSeq` + 1. The room name is the stored
+   `roomName`; the members are the stored members.
+4. Set the context (`idea_context` with the stored name, client and path, the present
+   notes text).
+5. Registry, under the lock: `room`, `roomSeq`, `stage: "interview"`, `round: 0`, and the
+   marker that `idea notify` stores is removed. No message is sent.
+6. Stdout: `{"slug": S, "room": "<new id>", "roomName": ..., "roomSeq": N, "disbanded":
+   true|false, "created": true|false, "stage": "interview", "interview": {...}}`
+   (`interview` as in `idea show`).
+
+A run that stopped part-way is run again with the same command: step 1 tolerates the gone
+room and step 3 finds the room of the same N (`idempotent`), because `roomSeq` is written
+only in step 5. The planning folder is never touched.
+
+`idea start` after a restart: when the planning folder holds `questions.json` or
+`docs/specs/spec.md`, the script appends this paragraph to the IDEA-BRIEF message:
+
+```
+
+This room replaces an earlier room. The planning folder holds the earlier work (questions.json, docs/specs). Read it first, keep what is still right, and do not ask the operator again what is answered there.
+```
+
+#### 12.11.8 Message and notes texts
+
+- In every stage message the exact text `@{pm}: ` becomes `@{pm} do this: `.
+- IDEA-BRIEF and IDEA (kickoff) step 3 gain, after the sentence that ends `no design.`:
+  ` The members may question each other by @mention where their areas meet.`
+- In `IDEA_NOTES` the sentence `End a finding or a question for the lead with @{pm}.`
+  becomes: `End a finding or a question for the lead with a last line that holds only`
+  `` `@{pm}` ``. Add after the sentence `a member gets another turn only when it is
+  @mentioned.` this rule: `A handle wakes a member only when a space, a comma or the end
+  of the line follows it: write "@product please", never "@product:" or "@product.".` Add
+  to the `Members:` sentences: `A member may question another member by @mention where
+  their areas meet; the lead closes the exchange.` The notes limit (4096 bytes) holds;
+  shorten other wording of the notes only when a 120-character folder path would not fit,
+  and report what was shortened.
+- `skills/project-planner/SKILL.md`, Team mode: the same handle rule, and "after you name
+  the members, the room wakes them; when it does not, the page offers Wake the team".
+- `idea context --sync` (12.6) delivers the new notes to open rooms; nothing else changes
+  there.
+
+#### 12.11.9 Plugin backend
+
+- A ticket server in `plugin_api.py`: one child process `[hermes, "gateway", "tickets",
+  "--serve"]` (executable and environment as `room_client.get_ticket`), started at the
+  first need and kept. `take()` returns `{"origin", "ticket"}` or `None`; it holds a lock,
+  writes one request line with a new id, and waits at most 10 seconds for the answer line
+  with that id (the `hello` line gives the origin). On any failure (start, timeout, end of
+  output, `ok` not true) it ends the child, returns `None`, and the next `take()` starts a
+  new child. The child's stdin closes when the backend process ends. A ticket is never
+  logged or put in an error detail.
+- `projects_cli` for every `idea ...` command except `idea list` passes `--ticket-stdin`
+  and the JSON line on stdin when `take()` gave a ticket; otherwise the call is as now.
+- New routes: `POST /ideas/{slug}/restart` (`idea restart`), `POST /ideas/{slug}/wake`
+  (`idea wake`); both with the timeout of the add route; errors as the other idea routes.
+
+#### 12.11.10 The page (desktop half)
+
+- Idea view, heading row: after the name and the client, `Restart the room` and
+  `Remove idea`. The quiet block keeps Refresh and Copy the path only.
+- `Restart the room` opens a confirm box: `Disband the room <roomName> and create a new
+  room with the same members? The room's messages are lost. The planning folder <path>
+  is kept. Afterwards: Start the team.` with `Confirm restart` and `Cancel`. Success: the
+  note `A new room is ready. Start the team when you are ready.` and a state reload.
+- `Remove idea`: `also disband the room` is checked by default.
+- `process.action` `restart` (the room is gone): the stage panel shows `The planning room
+  is gone (disbanded, or deleted in Bots). Restart the room to continue; the planning
+  folder is intact.` and the button `Restart the room`. No other stage control shows.
+- `process.action` `wake`: the stage panel shows `The lead named <@a, @b> but the room did
+  not wake them: a handle followed by ":" or "." is not a mention.` and the button
+  `Wake the team` (`POST .../wake`; success note `Sent. The named members answer now.`).
+- List row: the control is `Restart the room` for action `restart` and `Wake the team` for
+  action `wake`; both open the idea view (they do not act from the list). Each row gains a
+  quiet `Remove` control that opens the idea view with the remove box open.
+- The wait text of the add form becomes `The room is being created. This takes a few
+  seconds.`
+
+#### 12.11.11 Tests
+
+`tests/test_room_client.py`: several calls on one connection and one ticket; a given ticket
+is used and no CLI runs; a refused given ticket falls back to the CLI once; a connection
+that drops in a call is dialled again and the call repeated once; an error answer is not
+repeated. `tests/test_ideas.py`: one ticket for a whole `idea add` and `idea show`;
+`--ticket-stdin` (used, malformed, absent); the room id sequence (add after a retired id,
+8 retired ids); `roomGone` from the list and not from an error text; `unwoken` for each
+trailing character, for a real mention, for a member that posted afterwards, while the room
+works; `idea wake` (text whole, refusal, repeat-safe); `idea restart` (each step, each
+stage, a rerun after a stop before step 5, the appended paragraph at `idea start`); every
+stage message text whole. `tests/test_idea_routes.py` and `tests/test_projects_plugin.py`:
+the ticket server (one child for many calls, a dead child replaced, the fallback without a
+ticket, no ticket in a log or an error), the two routes, the page texts and controls above.
