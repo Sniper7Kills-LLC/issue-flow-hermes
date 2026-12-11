@@ -11,6 +11,10 @@ DELETE .../spec/comments/{id}) map to `projects.py spec show|page|comment|commen
 One more route (contract 11.8): GET /projects/{slug}/pm-session maps to `projects.py pm-session` (the PM's conversation of the
 project, read-only from the PM profile's state.db, or null).
 
+Two more (contract 12.11: POST /ideas/{slug}/restart, POST /ideas/{slug}/wake) map to `idea restart|wake`. Every `idea` command
+but `idea list` gets a gateway ticket from one kept `hermes gateway tickets --serve` child (class TicketServer) and receives it
+as one JSON line on stdin with --ticket-stdin: a ticket is never on a command line, in the environment, in a log or in an error.
+
 Four routes (contract 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /ideas/{slug}) map to
 `projects.py idea list|show|add|remove`. Five more (contract 12.8: GET /ideas/{slug}/questions, POST /ideas/{slug}/questions/request,
 POST /ideas/{slug}/answers, POST /ideas/{slug}/plan, POST /ideas/{slug}/approve, POST /ideas/{slug}/continue) map to
@@ -25,13 +29,17 @@ Home: $ISSUE_FLOW_HERMES_HOME, else the home this plugin is installed in
 $ISSUE_FLOW_PROJECTS_SCRIPT overrides the path of projects.py.
 """
 
+import atexit
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
@@ -42,6 +50,7 @@ LIST_TIMEOUT = 180       # `list --cards` starts `hermes` once for each board
 SCRIPT_TIMEOUT = 600     # add may clone a repository
 USAGE_TIMEOUT = 600
 IDEA_ADD_TIMEOUT = 180   # idea add makes five gateway connections
+TICKET_WAIT = 10         # seconds to wait for one answer line of the ticket server (contract 12.11.9)
 IDEA_KICKOFF_MAX = 8000
 QUICK_TIMEOUT = 120      # settings, clients, one Discord or GitHub lookup
 COMMENT_PAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -107,7 +116,7 @@ def status_for(message):
     if re.search(r"the team is still working|the question queue has a problem|is not ready for approval|"
                  r"blocking question\(s\) are still open|is in stage|is not open:|no question of the answers file|"
                  r"not 'planning'|has not stopped at its discussion limit|has no discussion_event_id|"
-                 r"the team has not started|idea\.md is empty", message):
+                 r"the team has not started|idea\.md is empty|no member waits to be woken", message):
         return 409
     if re.search(r"is not valid|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
                  r"each --key|not both|goes with --|has no letter or digit|is not a category|repository (name|owner)|"
@@ -130,13 +139,14 @@ def status_for(message):
     return 500
 
 
-def run_script(script, args, timeout, label="projects.py"):
+def run_script(script, args, timeout, label="projects.py", stdin_text=None):
+    """`stdin_text`: one line for the script's stdin (the ticket line); without it stdin is /dev/null."""
     if not script.is_file():
         raise PluginError(503, f"{label} is not installed at {script}; run install.sh --dashboard-plugin")
     argv = [sys.executable or "python3", str(script), *args]
+    feed = {"input": stdin_text} if stdin_text is not None else {"stdin": subprocess.DEVNULL}
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
-                                stdin=subprocess.DEVNULL, env=child_env())
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=child_env(), **feed)
     except subprocess.TimeoutExpired:
         raise PluginError(504, f"{label} did not finish in {timeout} seconds")
     except OSError as error:
@@ -151,9 +161,126 @@ def run_script(script, args, timeout, label="projects.py"):
         raise PluginError(500, f"{label} printed output that is not JSON")
 
 
+# ---- the ticket server (contract 12.11.9) --------------------------------------------------
+
+class TicketServer:
+    """One kept child `hermes gateway tickets --serve`. `take()` gives {"origin", "ticket"} or None; on any failure the child
+    is ended and the next `take()` starts a new one. The ticket is a credential: it is only returned, never logged."""
+
+    def __init__(self, wait=TICKET_WAIT):
+        self.wait = wait
+        self.lock = threading.Lock()
+        self.child = None
+        self.lines = None
+        self.origin = None
+        self.counter = 0
+
+    def _start(self):
+        env = child_env()
+        env["HERMES_HOME"] = str(hermes_home())
+        argv = [env.get("ISSUE_FLOW_HERMES_BIN") or "hermes", "gateway", "tickets", "--serve"]
+        # its own stdin pipe: the child ends when this process ends (the pipe closes)
+        child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 text=True, env=env)
+        lines = queue.Queue()
+
+        def read():
+            try:
+                for line in child.stdout:
+                    lines.put(line)
+            except (OSError, ValueError):
+                pass
+            lines.put(None)         # end of output
+
+        threading.Thread(target=read, daemon=True, name="ifp-ticket-reader").start()
+        self.child, self.lines, self.origin = child, lines, None
+        atexit.register(self.close)
+
+    def close(self):
+        """End the child (safe to repeat)."""
+        child, self.child, self.lines, self.origin = self.child, None, None, None
+        if child is None:
+            return
+        for stream in (child.stdin,):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        try:
+            child.wait(timeout=0.5)         # it ends by itself when its stdin closes
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
+            child.terminate()
+            child.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                child.kill()
+                child.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        try:
+            child.stdout.close()
+        except (OSError, ValueError):
+            pass
+
+    def take(self):
+        with self.lock:
+            try:
+                return self._take()
+            except Exception:       # any failure: no ticket, and no detail that could hold one
+                self.close()
+                return None
+
+    def _take(self):
+        if self.child is not None and self.child.poll() is not None:
+            self.close()
+        if self.child is None:
+            self._start()
+        self.counter += 1
+        number = self.counter
+        self.child.stdin.write(json.dumps({"id": number, "purpose": "interactive"}) + "\n")
+        self.child.stdin.flush()
+        deadline = time.monotonic() + self.wait
+        while True:
+            try:
+                line = self.lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise TimeoutError("no answer")
+            if line is None:
+                raise EOFError("end of output")
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "hello":
+                endpoint = item.get("endpoint")
+                origin = endpoint.get("api_origin") if isinstance(endpoint, dict) else None
+                if isinstance(origin, str) and origin:
+                    self.origin = origin
+            elif item.get("type") == "error":
+                raise RuntimeError("error line")
+            elif item.get("id") == number:
+                ticket = item.get("ticket")
+                if item.get("ok") is not True or not isinstance(ticket, str) or not ticket or not self.origin:
+                    raise RuntimeError("refused")
+                return {"origin": self.origin, "ticket": ticket}
+
+
+TICKETS = TicketServer()
+
+
 def projects_cli(args, timeout=SCRIPT_TIMEOUT):
     home = hermes_home()
-    return run_script(projects_script(home), ["--hermes-home", str(home), *args], timeout)
+    head, feed = ["--hermes-home", str(home)], None
+    if len(args) > 1 and args[0] == "idea" and args[1] != "list":
+        ticket = TICKETS.take()
+        if ticket is not None:
+            head.append("--ticket-stdin")
+            feed = json.dumps({"origin": ticket["origin"], "ticket": ticket["ticket"]}) + "\n"
+    return run_script(projects_script(home), [*head, *args], timeout, stdin_text=feed)
 
 
 # ---- validation ----------------------------------------------------------------------------
@@ -578,6 +705,14 @@ def continue_idea(slug):
     return projects_cli(["idea", "continue", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
 
 
+def restart_idea(slug):
+    return projects_cli(["idea", "restart", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
+
+
+def wake_idea(slug):
+    return projects_cli(["idea", "wake", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
+
+
 def list_clients():
     projects = list_projects(cards=False)["projects"]
     return {"clients": sorted({p.get("client") for p in projects if p.get("client")})}
@@ -686,6 +821,14 @@ else:
     @router.post("/ideas/{slug}/continue")
     def route_idea_continue(slug: str):
         return _call(continue_idea, slug)
+
+    @router.post("/ideas/{slug}/restart")
+    def route_idea_restart(slug: str):
+        return _call(restart_idea, slug)
+
+    @router.post("/ideas/{slug}/wake")
+    def route_idea_wake(slug: str):
+        return _call(wake_idea, slug)
 
     @router.get("/projects/{slug}")
     def route_get(slug: str):

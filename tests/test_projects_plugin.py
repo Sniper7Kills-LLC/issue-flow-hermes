@@ -66,6 +66,10 @@ class PluginBase(Base):
         for name in ("DISCORD_BOT_TOKEN", "ISSUE_FLOW_DISCORD_API", "GITHUB_TOKEN", "GH_TOKEN"):
             os.environ.pop(name, None)      # a test never uses a real credential or reaches the real services
         self.api = load_api()
+        # No test starts a ticket server by accident: the scripts run without a ticket (the ticket server has its own tests).
+        patcher = mock.patch.object(self.api.TICKETS, "take", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def error(self, function, *args, **kwargs):
         with self.assertRaises(self.api.PluginError) as caught:
@@ -842,7 +846,7 @@ class RouterLayer(PluginBase):
                  ("GET", "/ideas/{slug}/questions"), ("POST", "/ideas/{slug}/questions/request"),
                  ("POST", "/ideas/{slug}/answers"), ("POST", "/ideas/{slug}/plan"),
                  ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue"),
-                 ("POST", "/ideas/{slug}/start")}
+                 ("POST", "/ideas/{slug}/start"), ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake")}
         self.assertEqual(found, first_version | added | spec | pm | ideas)
 
     def test_full_round_trip_over_http(self):
@@ -1324,7 +1328,8 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/ideas"), ("GET", "/ideas/{}"), ("POST", "/ideas"), ("DELETE", "/ideas/{}"),
                                 ("GET", "/ideas/{}/questions"), ("POST", "/ideas/{}/questions/request"),
                                 ("POST", "/ideas/{}/answers"), ("POST", "/ideas/{}/plan"), ("POST", "/ideas/{}/approve"),
-                                ("POST", "/ideas/{}/continue"), ("POST", "/ideas/{}/start")})
+                                ("POST", "/ideas/{}/continue"), ("POST", "/ideas/{}/start"),
+                                ("POST", "/ideas/{}/restart"), ("POST", "/ideas/{}/wake")})
         self.assertEqual(len(re.findall(r"ctx\.rest\(", self.js)), 1, "one door to the backend")
         self.assertNotRegex(self.js, r"""['"`]/api/plugins""", "ctx.rest paths are relative to the plugin's namespace")
         self.assertNotIn("..", "".join(t for _, t in calls))
@@ -1378,6 +1383,7 @@ class DesktopHalf(unittest.TestCase):
         self.check_tabs()
         self.check_idea_view()
         self.check_interview()
+        self.check_idea_restart_wake()
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
 
@@ -1607,7 +1613,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("idea six: the planning room could not be read: gateway down", r["six"])
         self.assertIn("One system client acme", r["one"], "name and client")
         for slug, buttons in t["rowButtons"].items():
-            self.assertEqual(buttons, ["Open"], f"{slug}: one control")
+            self.assertEqual(buttons, ["Open", "Remove"], f"{slug}: one control and the quiet Remove")
         self.assertEqual(t["noList"], {"ol": 0, "remove": False, "form": False, "copy": False}, "no stepper, no form, no remove control in the list")
         self.assertEqual(t["refreshCount"], 1, "one Refresh in the list view")
         self.assertEqual(t["refresh"], [["GET", "/ideas"]] + [["GET", "/ideas/" + s] for s in ("one", "two", "three", "four", "five", "six")],
@@ -1618,7 +1624,43 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("projects.py did not finish in 120 seconds", t["stateFails"], "a failed read is text beside its row")
         self.assertIn("One system", t["stateFails"])
         self.assertNotIn("loading", t["stateFails"])
-        self.assertEqual(t["failedOpen"], ["Open"], "the row can still be opened")
+        self.assertEqual(t["failedOpen"], ["Open", "Remove"], "the row can still be opened")
+
+    def check_idea_restart_wake(self):
+        """Contract 12.11.10: Restart the room, the two stage panels, the list row controls, Remove from the list."""
+        t = self.sc["ideaRestartWake"]
+        self.assertEqual(t["heading"][:3], ["All ideas", "Restart the room", "Remove idea"], "the heading row: after the name and the client")
+        self.assertEqual(t["heading"][3:], ["Refresh", "Copy the path"], "the quiet block keeps Refresh and Copy the path only")
+        self.assertEqual(t["kinds"], ["button", "button"])
+        self.assertIn("Disband the room Acme / Inventory planning and create a new room with the same members? "
+                      "The room's messages are lost. The planning folder /data/acme/_planning/inv is kept. Afterwards: Start the team.", t["confirm"])
+        self.assertEqual(t["confirmButtons"], [True, True])
+        self.assertEqual((t["callsAfterClick"], t["afterCancel"], t["callsAfterCancel"]), (0, False, 0), "asks first")
+        self.assertEqual(t["request"], [["POST", "/ideas/inv/restart", None, 200000]])
+        self.assertTrue(t["busy"] and t["error"] and t["stillAsking"], "one request in flight; a failure is text and the question stays")
+        self.assertTrue(t["note"], "the note after a success")
+        self.assertTrue(t["closed"])
+        self.assertEqual(t["reload"], [["GET", "/ideas/inv", None, 130000]], "a state reload")
+        gone = "The planning room is gone (disbanded, or deleted in Bots). Restart the room to continue; the planning folder is intact."
+        self.assertIn(gone, t["gone"]["text"])
+        self.assertEqual(t["gone"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Restart the room", "Refresh", "Copy the path"],
+                         "the stage panel's button; no other stage control")
+        self.assertTrue(t["goneConfirm"] and t["goneCalls"] == 0, "the panel's button opens the confirm box")
+        named = "The lead named @product, @architect but the room did not wake them: a handle followed by \":\" or \".\" is not a mention."
+        self.assertIn(named, t["wake"]["text"])
+        self.assertEqual(t["wake"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Wake the team", "Refresh", "Copy the path"])
+        self.assertEqual(t["wakeRequest"], [["POST", "/ideas/inv/wake", None, 200000]])
+        self.assertTrue(t["wakeBusy"] and t["wakeError"])
+        self.assertTrue(t["wakeNote"], "Sent. The named members answer now.")
+        self.assertEqual(t["wakeReload"], [["GET", "/ideas/inv", None, 130000]])
+        self.assertEqual([t["rows"]["inv"][0], t["rows"]["two"][0], t["rows"]["three"][0]],
+                         [["Wake the team", "Remove"], ["Restart the room", "Remove"], ["Open", "Remove"]])
+        self.assertIn(gone, t["rows"]["two"][1])
+        self.assertIn(named, t["rows"]["inv"][1])
+        self.assertEqual(t["rowOpens"], {"view": True, "heading": ["Two system"], "posts": 0, "remove": False}, "the row control opens the view and acts on nothing")
+        self.assertEqual(t["wakeRowOpens"], {"view": True, "posts": 0})
+        self.assertEqual(t["removeFromList"], {"view": True, "confirm": True, "disband": [True], "calls": 0},
+                         "Remove opens the view with the remove box open, the room check box checked")
 
     def check_idea_view(self):
         """Contract 12.9: the idea view (an older backend: no stepper): quiet block, plan, refresh, copy, back."""
@@ -1629,7 +1671,7 @@ class DesktopHalf(unittest.TestCase):
             self.assertTrue(v[slug]["loading"] and v[slug]["noRow"])
             self.assertEqual(v[slug]["kinds"], ["button"] * 4)
             self.assertEqual(v[slug]["noStepper"], 0)
-            self.assertEqual(v[slug]["buttons"], ["All ideas", "Refresh", "Copy the path", "Remove idea"])
+            self.assertEqual(v[slug]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Refresh", "Copy the path"])
         self.assertEqual(v["two"]["heading"], ["Two system"])
         self.assertIn("Team: waiting for your answer in the room", v["two"]["text"])
         self.assertIn("Plan: spec draft, 1 repository", v["two"]["text"])
@@ -1655,10 +1697,10 @@ class DesktopHalf(unittest.TestCase):
         t = self.sc["ideaRemove"]
         self.assertIn("The planning folder /data/acme/_planning/one is kept.", t["confirm"])
         self.assertIn("also disband the room", t["confirm"])
-        self.assertEqual((t["callsAfterClick"], t["disband"]), (0, [False]), "asks first; the room is not disbanded by default")
+        self.assertEqual((t["callsAfterClick"], t["disband"]), (0, [True]), "asks first; the room is disbanded by default (12.11.10)")
         self.assertFalse(t["afterCancel"])
         self.assertEqual(t["callsAfterCancel"], 0)
-        self.assertEqual(t["disbandReset"], [False])
+        self.assertEqual(t["disbandReset"], [True])
         self.assertEqual(t["plain"], [["DELETE", "/ideas/one", None, 130000]], "without disband: no query")
         self.assertTrue(t["busy"], "one request in flight")
         self.assertTrue(t["error"] and t["viewStays"] and t["stillAsking"], "a failure is text, the view stays, the question stays")
@@ -1687,7 +1729,7 @@ class DesktopHalf(unittest.TestCase):
         for case, row in t["rows"].items():
             self.assertIn(sentences[case].replace(" questions.json is not valid JSON.", ""), row["row"], f"{case}: the sentence is in the list row (the queue problem is for the view)")
             self.assertEqual(row["rowChip"], [chips[case]], f"{case}: the stage name with the round")
-            self.assertEqual(row["rowButtons"], [opens.get(case, "Open")], f"{case}: one control")
+            self.assertEqual(row["rowButtons"], [opens.get(case, "Open"), "Remove"], f"{case}: one control and the quiet Remove")
             self.assertEqual((row["listOl"], row["listQuestionCalls"]), (0, 0), f"{case}: no stepper and no question in the list")
             v = row["view"]
             self.assertEqual(v["steps"], stages, case)
@@ -1697,7 +1739,7 @@ class DesktopHalf(unittest.TestCase):
                              "only an `answer` view loads the questions")
         self.assertEqual(t["rows"]["wait"]["view"]["flat"][1:3], ["Clarifications \u2713 (done) round 2", "Review round 2"], "the round is beside both stages; a stage before the current one is marked done")
         self.assertEqual(t["rows"]["publish"]["view"]["flat"][1:3], ["Clarifications", "Review"], "round 0: no number")
-        self.assertEqual(t["rows"]["wait"]["view"]["buttons"], ["All ideas", "Refresh", "Copy the path", "Remove idea"], "no stage control while the team works")
+        self.assertEqual(t["rows"]["wait"]["view"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Refresh", "Copy the path"], "no stage control while the team works")
         o = t["older"]
         self.assertIn("Team: idle", o["listText"], "no `process`: the present wording")
         self.assertIn("Team: idle", o["text"])
@@ -1746,7 +1788,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(prompt.startswith("[Planning interview: Inv system]\n"), "the text is the one of the backend, unchanged")
         self.assertIn("One agent interviews you about the idea. Start the team when the brief is written.", t["text"])
         self.assertIn("The interview saves to idea.md as it goes. To continue it later, open its conversation under Sessions, or start a new one: it reads what is saved.", t["text"])
-        self.assertEqual(t["buttons"], ["All ideas", "Open the interview in a new chat", "Copy the interview text", "Start the team", "Refresh", "Copy the path", "Remove idea"])
+        self.assertEqual(t["buttons"], ["All ideas", "Restart the room", "Remove idea", "Open the interview in a new chat", "Copy the interview text", "Start the team", "Refresh", "Copy the path"])
         self.assertEqual(t["kinds"], ["button", "button", "Button"])
         self.assertEqual(t["stepper"], {"steps": ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"], "current": [0]}, "Idea is current")
         self.assertTrue(t["noQuestions"] and t["noPlanLine"])
@@ -1761,7 +1803,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["noChat"], {"open": False, "copy": True, "clip": [prompt]}, "where the app cannot open a chat only the copy control")
         self.assertTrue(t["copyFails"])
         self.assertEqual(t["noFile"], {"disabled": True, "reason": True}, "no idea.md: Start the team is disabled, with the reason")
-        self.assertEqual(t["noInterviewObject"]["buttons"], ["All ideas", "Start the team", "Refresh", "Copy the path", "Remove idea"])
+        self.assertEqual(t["noInterviewObject"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Start the team", "Refresh", "Copy the path"])
         self.assertTrue(t["noInterviewObject"]["disabled"] and t["noInterviewObject"]["text"])
         # with a brief: no question
         self.assertTrue(t["briefEnabled"] and t["noReason"])
