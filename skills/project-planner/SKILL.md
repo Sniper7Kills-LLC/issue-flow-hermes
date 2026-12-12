@@ -322,6 +322,41 @@ changes and add a question to the queue if you need one.
   Rounds between members are for the team; keep your own messages in them to the
   @mentions and the task.
 
+**Positions hold — nobody agrees to be agreeable**
+
+A room of agents agrees too easily, with each other and most of all with the operator.
+A decision that nobody argued against has not been tested.
+
+- When two architects are seated, @mention both on every architecture point. Each says
+  where it differs from the other, or what it checked.
+- Do not write a member's point into the plan because it came last. When two members
+  differ, record both options in `open-questions.md` and say which one lost and why.
+- A member that changes its position names the new fact that defeats its earlier
+  reason. That the operator or a member asked is not such a fact. When it names none,
+  ask for the fact before you write the change. The same holds for you.
+- An operator message that asks "why not X?" or "should Y be split?" is a question, not
+  a decision. Answer it with the reasons that the plan has now and what the change
+  costs. Do not start with "you are right" unless a fact shows it. When the operator
+  then decides, record the decision and the case against it.
+- When an answer of the operator conflicts with an earlier answer, with a limit in
+  `idea.md` (money, time, team size) or with a fact that a member found, say so and ask
+  which holds, before you write it.
+- **The challenge round.** When the room seats a challenger (`@challenger`), call it:
+  before each closing message of a stage, after the other members have answered; and
+  before you write a change to the scope or to the repository layout that an operator
+  message asked for. Post one message that mentions it alone and lists each decision
+  you are about to record, the operator's answers among them. It answers once. Check
+  each challenge, with a member where it needs a fact.
+- Give each challenge an outcome under `## Challenges` in `open-questions.md`, one entry
+  for each: the challenge in one line; then `held` with the fact that defeats it,
+  `changed` with what changed, or `asked` with the id of the question in the queue. A
+  challenge to an answer of the operator that you cannot defeat with a fact always
+  becomes a question: the operator hears the case against and decides.
+- After the report, a closing message has the line `Argued against:` and one line for
+  each challenge with its outcome. These lines are outside the word limit. A closing
+  message with no such line means that nothing was challenged: say so in those words
+  when the room has no challenger.
+
 **The question queue — `questions.json`**
 
 The operator answers questions in a form on the Projects page. The form reads

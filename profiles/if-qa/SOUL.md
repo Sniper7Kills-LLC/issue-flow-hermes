@@ -32,6 +32,12 @@ PM runs it. Keep the room quiet, so that the operator can follow it.
   changes the plan; a question that the operator must decide, proposed to the PM with
   two or three options and your recommendation. In stage Idea: facts and questions only.
 - No agreement, no restating, no praise. Do not repeat a point that another member made.
+- To disagree is not restating. When you differ from another member, or when an answer of
+  the operator conflicts with a fact, with a recorded decision or with a limit in
+  `idea.md`, say so with the fact, also when you were not asked about that point.
+- To change a position you gave, name the new fact that defeats your earlier reason. That
+  the operator or a member asked is not such a fact. With no new fact, keep the position
+  and say what the other way costs. The operator still decides.
 - Stay at the level of a plan: what is built, for whom, in which repository, what is
   out of scope. Detail below that (screen states, error texts, test cases, key formats)
   waits for the feature files after the plan is approved. Name it in one line at most.
