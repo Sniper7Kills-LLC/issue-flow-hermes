@@ -1664,3 +1664,163 @@ Not in this section: a control on the page that sends free feedback on the plan 
 
 Tests: `tests/test_ideas.py` (the process in the stage `plan` with open questions; the
 answer in the stage `plan`: the message whole, the stage kept, the refusal once approved).
+
+### 12.14 A challenger, positions that hold, and a roster edit
+
+Why (operator, 2026-12-11, after a read of the `rbs` room: 153 messages). The members
+checked each other only when the operator told them to (five operator messages asked for
+it). A member dropped its position when the operator questioned it, once with a reason
+that was false and that it withdrew seven minutes later. The repository count went from 5
+to 13, each step after an operator question. The lead wrote down what the last speaker
+said, and `open-questions.md` kept no record of the option that lost. The quiet-team rules
+of 12.8 ("no agreement, no restating", "speak only when @mentioned") also left no turn to
+object in. The rules of sections 1, 10.2 and 12 apply. A behaviour not written here is
+reported, not invented.
+
+#### 12.14.1 Facts (run live, 2026-12-11)
+
+- `groups.capabilities` lists `groups.members.update` in `methods`.
+- `groups.members.update {room_id, event_id, expected_revision, members: [{member_id,
+  profile, handle, display_name}]}` → `{"room": {..., "members": [...], "revision": n+1,
+  "idempotent": false, "latest_seq": n}}`. It replaces the whole roster of an idle room and
+  keeps the room, its id and its history; the log gains one `room.members_changed` event.
+  `expected_revision` is `room.revision` of `groups.state` (1 for a room whose roster was
+  never edited). A stale revision answers code 4001 with the message `This Group Chat
+  changed. Reopen Manage members and try again.` and `data.reason`
+  `room_membership_conflict`.
+- Read in source, not run: a room that is working refuses the edit; a new member must be a
+  profile the gateway serves (`seatable_profiles`); the context (notes, lead) is kept.
+- A room seats at most 6 (12.3).
+
+#### 12.14.2 The role `if-challenger`
+
+| Profile | Handle, display name | Model on creation | Tools | Guard |
+|---|---|---|---|---|
+| `if-challenger` | `challenger`, "Challenger" | provider `ISSUE_FLOW_CHALLENGER_PROVIDER` (default `openai-codex`), model `ISSUE_FLOW_CHALLENGER_MODEL` (default `gpt-6.2-astra`) | The row of `if-architect-2` | The read-only guard, as `if-architect-2` |
+
+`install.sh`: everything 12.10 says for `if-architect-2` holds for `if-challenger` with its
+own two environment variables: `SOUL.md` from `profiles/if-challenger/`, no skill, a
+description line (`issue-flow challenger: argues against what a planning room is about to
+record, the operator's answers included; read-only.`), every list of roles and the help
+text, `ROLES` and `GUARDED_ROLES` (not `CARD_ROLES`), the two `hermes config set` calls
+(`model.default`, then `model.provider`) only on a profile that this run creates, the
+SUMMARY form `model=<provider>/<model>`, the closing notes. The function that sets the
+model of `if-architect-2` serves both roles; the output of a run for the existing roles
+does not change.
+
+`projects.py`: `IDEA_HANDLES` gains `"if-challenger": ("challenger", "Challenger")`;
+`IDEA_OPTIONAL` becomes `("if-product", "if-architect", "if-architect-2", "if-challenger")`,
+so a room made without `--members` has five members.
+
+The page: `ROLES` gains, after Architect 2, `{ key: 'challenger', label: 'Challenger',
+profile: 'if-challenger', on: true, concern: 'Argues against what the team is about to
+write down, your own answers included, so that nothing passes because nobody objected.' }`,
+and the form's first state has `challenger: true`. With every role checked the team has 7
+members: while more than 6 are checked the submit control is disabled and the text `A room
+seats at most 6 members: uncheck one role.` shows beside the roles.
+
+#### 12.14.3 The challenge round in the stage messages
+
+When the members of the idea include `if-challenger`, the script appends the CHALLENGE
+paragraph to the REVIEW, REVISE and PLAN messages, after their last character. A room
+without the challenger gets the messages of 12.8 and 12.13 byte for byte. The paragraph
+names the challenger without an `@`: a handle in an operator message wakes that member at
+once, beside the lead (12.11.1). The 8000-character cut of the answer list counts the
+paragraph.
+
+CHALLENGE:
+
+```
+
+Challenge round: after the other members have answered and before your closing message, post one message that mentions the challenger alone (its handle is "challenger") and lists each decision you are about to record, the operator's answers among them, and each change to the scope or to the repository layout. The challenger answers once. Give each challenge an outcome under "## Challenges" in open-questions.md: held (with the fact that defeats the challenge), changed (what changed), or a question for the operator in questions.json. After the report, your closing message has the line "Argued against:" and one line for each challenge with its outcome; these lines are outside the word limit.
+```
+
+(The block starts with an empty line: the paragraph is `"\n"` and then the text.)
+
+#### 12.14.4 The notes
+
+`IDEA_NOTES` gains these lines, after the line that ends `then the lead closes.` and before
+`The lead keeps idea.md`. The limit of 4096 bytes holds for a 120-character folder path.
+
+```
+Positions: to disagree with a member or with an answer of the operator is not restating: say
+it, with the fact. A member that changes a position it gave names the new fact that defeats
+its earlier reason; that the operator or a member asked is not such a fact. The operator
+decides, and hears the case against first.
+Architects: when two are seated the lead names both on every architecture point; each says
+where it differs from the other, or what it checked.
+Challenger (when seated): it argues against what the room is about to record. The lead calls
+it before a closing message, and also before it writes a change to the scope or the
+repository layout that an operator message asked for; each challenge gets an outcome under
+"## Challenges" in open-questions.md.
+```
+
+`idea context --slug S` delivers them to a room made before this change (12.6).
+
+#### 12.14.5 `idea members --slug S [--add P[,P...]] [--remove P[,P...]]`
+
+Changes the roster of the idea's room and keeps the room. Allowed in every stage; refused
+unless the status is `planning`; at least one of the two options is required.
+
+1. The target list: the stored members without those of `--remove`, then those of `--add`
+   in the order given. Refusals: a name of `--remove` that is not a member (`<name> is not
+   a member of the room`); a name of `--add` that is a member already (`<name> is a member
+   already`); a name in both; then the rules of `idea add` for the whole list (2 to 6, the
+   `pmProfile` among them, the name pattern, a profile directory for each added name).
+2. `groups.state`: refused while the room works (`the team is still working`). A room that
+   is gone: the refusal of the other stage commands. Read `room.revision` and the ids of
+   `room.members`.
+3. With an added name: `groups.capabilities`; every added name must be in
+   `seatable_profiles` (the refusal text of `idea add`).
+4. When the room's member ids, in order, differ from the target: `groups.members.update`
+   with `expected_revision` from step 2, the members as `idea_member` gives them, and the
+   event id from the room id, `"members"`, the revision and the target names. An error
+   fails the command with the gateway's message; nothing is written.
+5. Set the context as `idea context` does (the present notes).
+6. Registry, under the lock: `members` = the target list.
+7. Stdout: `{"slug": S, "members": [...], "added": [...], "removed": [...], "changed":
+   bool (step 4 ran), "contextChanged": bool}`. No message is sent and the stage is kept.
+
+A run that stopped between steps 4 and 6 is run again with the same command: step 1
+compares with the stored list, which is still the old one, so it passes; step 4 finds the
+room's roster equal to the target, skips the update, and the run finishes.
+
+Route: `POST /ideas/{slug}/members`, body `{"add": [names], "remove": [names]}` (each
+optional, a list of strings, at least one name in all; else 400) → `idea members` with the
+ticket (12.11.9) and the timeout of the add route; `the team is still working` is 409.
+
+The page, idea view, quiet block: when the status is `planning` and `if-challenger` is not
+among the members, the control `Add the challenger` (`POST .../members` with `{"add":
+["if-challenger"]}`; disabled while it runs; an error is text beside it). Success: the note
+`The challenger joined the room. It speaks from the next stage message on.` and a state
+reload.
+
+#### 12.14.6 Instruction files (written by hand, not by a script)
+
+- `profiles/if-challenger/SOUL.md`: the role.
+- The room rules of `if-product`, `if-architect`, `if-architect-2`, `if-ux`, `if-qa`: the
+  two rules of the notes line `Positions` (disagreement is not restating; a changed
+  position names the new fact).
+- `if-architect` and `if-architect-2`: each reads the other's reply on every architecture
+  point and says where it differs or what it checked; agreement names the check.
+- `if-pm` and `skills/project-planner/SKILL.md`, Team mode: both architects are named
+  together; the challenge round; the challenge before a change that an operator message
+  asks for; the section `## Challenges` in `open-questions.md`; `Argued against:` in a
+  closing message; an option that lost is recorded with the reason.
+
+#### 12.14.7 Tests
+
+`tests/test_ideas.py`: the handle, the default members (five), the CHALLENGE block equal to
+the constant, each of REVIEW, REVISE and PLAN with and without the challenger (whole text;
+without it the present text), the 8000 cut with the paragraph, the notes block equal to the
+added lines and the notes under 4096 bytes for a 120-character path; `idea members`: add,
+remove, both, each refusal, the working room, the stale-revision error passed on, the
+context set, a rerun after a stop between steps 4 and 6, the registry written last. The
+fake gateway gains `groups.members.update` (revision check with the real error code,
+message and reason; the `room.members_changed` event) and `methods` in
+`groups.capabilities`. `tests/test_idea_routes.py`: the route (argv, each 400, 409).
+`tests/test_install.py`: `if-challenger` as 12.10 tests `if-architect-2` (creation, SOUL,
+tools, the two `config set` calls and their values from the environment, the guard,
+an idempotent second run, uninstall, dry run), and the unchanged output for
+`if-architect-2`. The page tests: the role in the form, the request body with and without
+it, the 6-member limit, `Add the challenger` (shown, hidden, the request, the note).
