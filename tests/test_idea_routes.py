@@ -136,7 +136,7 @@ class QuestionRoutes(Fake):
         cases = [("projects.py: no idea with slug 'inventory'", 404),
                  ("projects.py: the team is still working", 409),
                  ("projects.py: the question queue has a problem: questions.json is not valid JSON: x", 409),
-                 ("projects.py: idea 'inventory' is in stage 'plan', not 'idea' or 'clarifications' or 'review'", 409),
+                 ("projects.py: idea 'inventory' is in stage 'approved', not 'idea' or 'clarifications' or 'review' or 'plan'", 409),
                  ("projects.py: Q1 is not open: it is answered", 409),
                  ("projects.py: no question of the answers file is open: nothing to answer", 409),
                  ("projects.py: 2 blocking question(s) are still open: --force assumes them as well", 409),
@@ -366,7 +366,10 @@ class RouterLayer(Fake):
         self.assertTrue({("GET", "/ideas/{slug}/questions"), ("POST", "/ideas/{slug}/questions/request"),
                          ("POST", "/ideas/{slug}/answers"), ("POST", "/ideas/{slug}/plan"),
                          ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue"),
-                         ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake")} <= found)
+                         ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake"),
+                         ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
+                         ("POST", "/ideas/{slug}/spec/comments"),
+                         ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")} <= found)
 
     def test_over_http(self):
         c, b = self.client, self.base
@@ -657,6 +660,32 @@ class TicketOnStdin(TicketServerBase):
             err = self.error(self.api.restart_idea, "inventory")
         self.assertEqual(err.status, 504)
         self.assertNotIn("tkt-", err.detail)
+
+
+class IdeaSpecRoutes(Fake):
+    """Contract 12.12: the spec routes of an idea are the `spec` commands with `--idea`, and take no ticket."""
+
+    def test_each_route_is_one_spec_call_with_the_flag(self):
+        self.api.get_spec("inventory", True)
+        self.api.get_spec_page("inventory", "html/feature-a.html", True)
+        self.api.add_spec_comment("inventory", {"page": "index", "text": "Too big."}, True)
+        self.api.delete_spec_comment("inventory", "c-0123456789", True)
+        self.assertEqual([self.tail(r) for r in self.runs()], [
+            ["spec", "show", "--slug", "inventory", "--idea"],
+            ["spec", "page", "--slug", "inventory", "--idea", "--path=html/feature-a.html"],
+            ["spec", "comment", "--slug", "inventory", "--idea", "--page", "index", "--text=Too big."],
+            ["spec", "comment-remove", "--slug", "inventory", "--idea", "--id", "c-0123456789"]])
+
+    def test_without_the_flag_the_calls_are_as_before(self):
+        self.api.get_spec("inventory")
+        self.api.get_spec_page("inventory", "spec.html")
+        self.assertEqual([self.tail(r) for r in self.runs()], [["spec", "show", "--slug", "inventory"],
+                                                               ["spec", "page", "--slug", "inventory", "--path=spec.html"]])
+
+    def test_bad_input_is_a_400_before_any_process(self):
+        self.fails_with(400, self.api.get_spec, "Bad", True)
+        self.fails_with(400, self.api.get_spec_page, "inventory", "", True)
+        self.assertEqual(self.runs(), [])
 
 
 class RestartAndWakeRoutes(Fake):

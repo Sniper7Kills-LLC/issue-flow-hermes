@@ -527,24 +527,29 @@ def get_pm_session(slug):
 
 # ---- spec review (contract 11.7): the four routes map to `projects.py spec ...` ------------
 
-def get_spec(slug):
-    return projects_cli(["spec", "show", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
+def spec_of(idea):
+    """`--idea` reads the package of an idea's planning folder (contract 12.12)."""
+    return ["--idea"] if idea else []
 
 
-def get_spec_page(slug, path):
+def get_spec(slug, idea=False):
+    return projects_cli(["spec", "show", "--slug", need_name(slug, "slug"), *spec_of(idea)], QUICK_TIMEOUT)
+
+
+def get_spec_page(slug, path, idea=False):
     if not isinstance(path, str) or not path or len(path) > 400 or CONTROL.search(path):
         raise PluginError(400, f"path {path!r} is not valid")
-    return projects_cli(["spec", "page", "--slug", need_name(slug, "slug"), f"--path={path}"], QUICK_TIMEOUT)
+    return projects_cli(["spec", "page", "--slug", need_name(slug, "slug"), *spec_of(idea), f"--path={path}"], QUICK_TIMEOUT)
 
 
-def add_spec_comment(slug, body):
+def add_spec_comment(slug, body, idea=False):
     body = need_body(body)
     unknown = set(body) - {"page", "section", "text", "author"}
     if unknown:
         raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
     slug = need_name(slug, "slug")
     page = need_name(body.get("page"), "page", COMMENT_PAGE)
-    args = ["spec", "comment", "--slug", slug, "--page", page]
+    args = ["spec", "comment", "--slug", slug, *spec_of(idea), "--page", page]
     section = body.get("section")
     if section not in (None, ""):
         args += ["--section", need_name(section, "section", COMMENT_SECTION)]
@@ -560,8 +565,8 @@ def add_spec_comment(slug, body):
     return projects_cli(args, QUICK_TIMEOUT)
 
 
-def delete_spec_comment(slug, comment_id):
-    return projects_cli(["spec", "comment-remove", "--slug", need_name(slug, "slug"), "--id",
+def delete_spec_comment(slug, comment_id, idea=False):
+    return projects_cli(["spec", "comment-remove", "--slug", need_name(slug, "slug"), *spec_of(idea), "--id",
                          need_name(comment_id, "comment id", COMMENT_ID)], QUICK_TIMEOUT)
 
 
@@ -845,6 +850,22 @@ else:
     @router.delete("/projects/{slug}")
     def route_delete(slug: str, archive_board: bool = False):
         return _call(delete_project, slug, archive_board)
+
+    @router.get("/ideas/{slug}/spec")
+    def route_idea_spec(slug: str):
+        return _call(get_spec, slug, True)
+
+    @router.get("/ideas/{slug}/spec/page")
+    def route_idea_spec_page(slug: str, path: str):
+        return _call(get_spec_page, slug, path, True)
+
+    @router.post("/ideas/{slug}/spec/comments")
+    def route_idea_spec_comment(slug: str, body: dict):
+        return _call(add_spec_comment, slug, body, True)
+
+    @router.delete("/ideas/{slug}/spec/comments/{comment_id}")
+    def route_idea_spec_comment_delete(slug: str, comment_id: str):
+        return _call(delete_spec_comment, slug, comment_id, True)
 
     @router.get("/projects/{slug}/usage")
     def route_usage(slug: str):

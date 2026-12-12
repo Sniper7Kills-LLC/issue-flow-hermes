@@ -1823,8 +1823,17 @@ def _spec_dir(entry):
 
 # -- commands ----------------------------------------------------------------------------------
 
-def spec_entry(home, slug):
-    return find(load_registry(home), slug)
+def spec_entry(home, slug, idea=False):
+    """The registry entry whose `path` holds docs/specs: a project, or with `idea` an idea (its planning folder;
+    contract 12.12). `specKey` names its comments in the spec comments file; an idea slug may equal a project slug."""
+    data = load_registry(home)
+    if idea:
+        return dict(find_idea(data, check_name(slug, "slug")), specKey=f"idea:{slug}", specKind="idea")
+    return find(data, slug)
+
+
+def spec_key(entry):
+    return entry.get("specKey") or entry["slug"]
 
 
 def spec_state(home, entry):
@@ -1841,7 +1850,7 @@ def spec_state(home, entry):
     try:
         _, text = spec_review_text(entry)
         if text is not None:
-            owned = load_owned(home, strict=False).get(entry["slug"], {})
+            owned = load_owned(home, strict=False).get(spec_key(entry), {})
             comments = [comment_view(c, owned) for c in comment_ids(parse_review(text))]
     except ProjectsError as problem:
         error = str(problem)
@@ -1853,7 +1862,7 @@ def spec_state(home, entry):
 
 
 def cmd_spec_show(home, args):
-    return spec_state(home, spec_entry(home, args.slug))
+    return spec_state(home, spec_entry(home, args.slug, args.idea))
 
 
 # The page: one rendered file as a document that stands alone.
@@ -2068,7 +2077,7 @@ def spec_document(text, doc_path, read_asset):
 
 
 def cmd_spec_page(home, args):
-    entry = spec_entry(home, args.slug)
+    entry = spec_entry(home, args.slug, args.idea)
     parts = spec_parts(args.path)
     rel = "/".join(parts)
     if not rel.endswith(".html"):
@@ -2102,14 +2111,14 @@ def spec_block(page, section, date, text):
 
 
 def cmd_spec_comment(home, args):
-    entry = spec_entry(home, args.slug)
+    entry = spec_entry(home, args.slug, args.idea)
     text = spec_comment_text(args.text)
     author = args.author
     if author is not None and (not author.strip() or len(author) > 80 or ODD_CHARS.search(author) or "\n" in author):
         raise ProjectsError("author is not valid: a line of text, at most 80 characters")
     package = spec_load(entry)
     if package is None:
-        raise SpecMissing(f"project {entry['slug']!r} has no docs/specs/spec.md")
+        raise SpecMissing(f"{entry.get('specKind') or 'project'} {entry['slug']!r} has no docs/specs/spec.md")
     page = next((p for p in package["pages"] if p["id"] == args.page), None)
     if page is None or not SPEC_PAGE_ID.match(args.page or ""):
         ids = ", ".join(p["id"] for p in package["pages"] if p["id"] and SPEC_PAGE_ID.match(p["id"]))
@@ -2131,7 +2140,7 @@ def cmd_spec_comment(home, args):
         added = probe[-1]
         if (added["page"], added["section"], added["body"], added["status"]) != (args.page, section, text, "open"):
             raise ProjectsError(f"the comment would not read back from {SPEC_REVIEW}; nothing was written")
-        mine = owned.setdefault(entry["slug"], {})
+        mine = owned.setdefault(spec_key(entry), {})
         mine[added["id"]] = {"author": author.strip() if author else None, "added": now()}
         save_owned(home, owned)
         try:
@@ -2139,7 +2148,7 @@ def cmd_spec_comment(home, args):
         except BaseException:
             mine.pop(added["id"], None)
             if not mine:
-                owned.pop(entry["slug"], None)
+                owned.pop(spec_key(entry), None)
             save_owned(home, owned)
             raise
         comments = [comment_view(c, mine) for c in probe]
@@ -2147,13 +2156,13 @@ def cmd_spec_comment(home, args):
 
 
 def cmd_spec_comment_remove(home, args):
-    entry = spec_entry(home, args.slug)
+    entry = spec_entry(home, args.slug, args.idea)
     if not re.match(r"^c-[0-9a-f]{10}(-[0-9]+)?$", args.id or ""):
         raise ProjectsError(f"comment id {args.id!r} is not valid")
     with registry_lock(home):
         old, text = spec_review_text(entry)
         owned = load_owned(home, strict=True)
-        mine = owned.get(entry["slug"], {})
+        mine = owned.get(spec_key(entry), {})
         comments = comment_ids(parse_review(text)) if text is not None else []
         target = next((c for c in comments if c["id"] == args.id), None)
         if target is None:
@@ -2166,7 +2175,7 @@ def cmd_spec_comment_remove(home, args):
         spec_write(entry, SPEC_REVIEW, new, old)
         mine.pop(args.id, None)
         if not mine:
-            owned.pop(entry["slug"], None)
+            owned.pop(spec_key(entry), None)
         save_owned(home, owned)
         left = [c for c in comments if c is not target]
     return {"removed": args.id, "open": sum(c["status"] != "resolved" for c in left)}
@@ -3213,6 +3222,18 @@ RESTART_PARAGRAPH = (
     "\nThis room replaces an earlier room. The planning folder holds the earlier work (questions.json, docs/specs). "
     "Read it first, keep what is still right, and do not ask the operator again what is answered there.")
 INTERVIEW_REFUSAL = "the team has not started: finish the interview and start the team"
+STAGE_REVISE_HEAD = ("[Planning process: stage Plan, revision round {round}]\n"
+                     "The operator answered {count} questions about the plan. The answers are in questions.json "
+                     "(commit {sha}):\n\n")
+STAGE_REVISE_TAIL = (
+    "\n"
+    "@{pm} do this: 1. Record the decisions and revise the spec package and docs/specs/repositories.json. 2. Ask by "
+    "@mention only the members whose area an answer touches, for objections that block the plan: one reply each. "
+    "3. Add to questions.json each new question that the operator must decide, and commit; a point the team can "
+    "decide itself becomes an assumption under \"Assumptions to approve\" in spec.md. 4. While a question is open, "
+    "leave the spec status at draft and post every open question in full. When none is open, set the spec status to "
+    "review, render spec.html and post what changed in at most 200 words. "
+    "End with: \"Approve the plan on the Projects page, or tell me what to change.\"")
 STAGE_PLAN_MESSAGE = (
     "[Planning process: stage Plan]\n"
     "The operator asked for the plan. {count} open questions were closed as assumptions (questions.json, status "
@@ -3235,8 +3256,9 @@ def stage_idea_message(kickoff, pm):
     return STAGE_IDEA_MESSAGE.format(kickoff=kickoff, pm=pm)
 
 
-def stage_review_message(round_number, answered, sha, note, pm):
-    """The REVIEW message. `answered`: [(question, answer)] in the order of the answers. Over 8000 characters the
+def stage_review_message(round_number, answered, sha, note, pm, revise=False):
+    """The REVIEW message, or with `revise` the plan revision message (contract 12.13). `answered`: [(question,
+    answer)] in the order of the answers. Over 8000 characters the
     answer list is cut and a line `(N more: see questions.json)` closes it."""
     def one_line(text):
         return re.sub(r"\s*\n\s*", " ", text).strip()
@@ -3250,8 +3272,8 @@ def stage_review_message(round_number, answered, sha, note, pm):
         if answer.get("text") is not None:
             parts.append('"' + one_line(answer["text"]) + '"')
         lines.append(f"{question['id']} {one_line(question['text'])[:80]}: " + " | ".join(parts))
-    head = STAGE_REVIEW_HEAD.format(round=round_number, count=len(answered), sha=sha)
-    tail = (f"Note from the operator: {note}\n" if note else "") + STAGE_REVIEW_TAIL.format(pm=pm)
+    head = (STAGE_REVISE_HEAD if revise else STAGE_REVIEW_HEAD).format(round=round_number, count=len(answered), sha=sha)
+    tail = (f"Note from the operator: {note}\n" if note else "") + (STAGE_REVISE_TAIL if revise else STAGE_REVIEW_TAIL).format(pm=pm)
 
     def build(shown):
         body = "\n".join(lines[:shown] + ([f"({len(lines) - shown} more: see questions.json)"] if shown < len(lines) else []))
@@ -3392,7 +3414,9 @@ def idea_process(entry, working, queue=None, paused=False):
             out.update(stage="review", action="plan")
     elif stored == "plan":
         view = idea_folder_view(entry)
-        if view["specStatus"] == "review" and view["repositories"] is not None:
+        if opened and not problem:          # the plan raised questions (contract 12.13): answer them, the stage stays
+            out.update(waitingOn="you", action="answer")
+        elif view["specStatus"] == "review" and view["repositories"] is not None:
             out.update(waitingOn="you", action="approve")
     else:
         out.update(waitingOn="you", action="hand-off")
@@ -3651,7 +3675,8 @@ def cmd_idea_answer(home, args):
     pm = idea_lead(home)
     with registry_lock(home):
         entry = dict(find_idea(load_registry(home), args.slug))
-        idea_gate(home, entry, ("idea", "clarifications", "review"))
+        idea_gate(home, entry, ("idea", "clarifications", "review", "plan"))
+        revise = idea_stage_of(entry) == "plan"         # questions the plan raised (contract 12.13)
         folder = Path(entry["path"])
         data = idea_valid_queue(entry)
         by_id = {q["id"]: q for q in data["questions"]}
@@ -3686,13 +3711,14 @@ def cmd_idea_answer(home, args):
             sha = next((line.split("\t")[0] for line in found if line.split("\t", 1)[-1] == subject), None)
             if sha is None:
                 raise ProjectsError("no question of the answers file is open: nothing to answer")
-        message = stage_review_message(number, [(by_id[a["id"]], by_id[a["id"]]["answer"]) for a in answers], sha, note, pm)
+        message = stage_review_message(number, [(by_id[a["id"]], by_id[a["id"]]["answer"]) for a in answers], sha, note, pm,
+                                       revise=revise)
         try:
             seq = idea_send(home, entry, idea_event_id(entry["room"], "review", message), message)
         except ProjectsError as error:
             raise ProjectsError(f"{error}; the answers are committed in {folder} (commit {sha}) but the message to the "
                                 "room was not posted: run the same command again")
-        idea_store(home, entry["slug"], stage="review", round=number)
+        idea_store(home, entry["slug"], stage="plan" if revise else "review", round=number)
     return {"slug": entry["slug"], "round": number, "answered": len(answers), "commit": sha, "seq": seq}
 
 
@@ -3877,17 +3903,21 @@ def build_parser():
     g = group("spec")
     p = command("show", g)
     p.add_argument("--slug", required=True)
+    p.add_argument("--idea", action="store_true")
     p = command("page", g)
     p.add_argument("--slug", required=True)
+    p.add_argument("--idea", action="store_true")
     p.add_argument("--path", required=True)
     p = command("comment", g)
     p.add_argument("--slug", required=True)
+    p.add_argument("--idea", action="store_true")
     p.add_argument("--page", required=True)
     p.add_argument("--section")
     p.add_argument("--text", required=True)
     p.add_argument("--author")
     p = command("comment-remove", g)
     p.add_argument("--slug", required=True)
+    p.add_argument("--idea", action="store_true")
     p.add_argument("--id", required=True)
     return parser
 

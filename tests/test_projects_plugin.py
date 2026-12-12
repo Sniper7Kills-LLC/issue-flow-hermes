@@ -846,7 +846,9 @@ class RouterLayer(PluginBase):
                  ("GET", "/ideas/{slug}/questions"), ("POST", "/ideas/{slug}/questions/request"),
                  ("POST", "/ideas/{slug}/answers"), ("POST", "/ideas/{slug}/plan"),
                  ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue"),
-                 ("POST", "/ideas/{slug}/start"), ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake")}
+                 ("POST", "/ideas/{slug}/start"), ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake"),
+                 ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
+                 ("POST", "/ideas/{slug}/spec/comments"), ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")}
         self.assertEqual(found, first_version | added | spec | pm | ideas)
 
     def test_full_round_trip_over_http(self):
@@ -1329,7 +1331,9 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/ideas/{}/questions"), ("POST", "/ideas/{}/questions/request"),
                                 ("POST", "/ideas/{}/answers"), ("POST", "/ideas/{}/plan"), ("POST", "/ideas/{}/approve"),
                                 ("POST", "/ideas/{}/continue"), ("POST", "/ideas/{}/start"),
-                                ("POST", "/ideas/{}/restart"), ("POST", "/ideas/{}/wake")})
+                                ("POST", "/ideas/{}/restart"), ("POST", "/ideas/{}/wake"),
+                                ("GET", "/ideas/{}/spec"), ("GET", "/ideas/{}/spec/page"),
+                                ("POST", "/ideas/{}/spec/comments"), ("DELETE", "/ideas/{}/spec/comments/{}")})
         self.assertEqual(len(re.findall(r"ctx\.rest\(", self.js)), 1, "one door to the backend")
         self.assertNotRegex(self.js, r"""['"`]/api/plugins""", "ctx.rest paths are relative to the plugin's namespace")
         self.assertNotIn("..", "".join(t for _, t in calls))
@@ -1671,7 +1675,9 @@ class DesktopHalf(unittest.TestCase):
             self.assertTrue(v[slug]["loading"] and v[slug]["noRow"])
             self.assertEqual(v[slug]["kinds"], ["button"] * 4)
             self.assertEqual(v[slug]["noStepper"], 0)
-            self.assertEqual(v[slug]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Refresh", "Copy the path"])
+            plan = ["Read the plan"] if "Plan: spec" in v[slug]["text"] else []     # contract 12.12: only with a spec
+            self.assertEqual(v[slug]["buttons"], ["All ideas", *plan, "Restart the room", "Remove idea", "Refresh", "Copy the path"])
+        self.assertIn("Read the plan", v["two"]["buttons"])
         self.assertEqual(v["two"]["heading"], ["Two system"])
         self.assertIn("Team: waiting for your answer in the room", v["two"]["text"])
         self.assertIn("Plan: spec draft, 1 repository", v["two"]["text"])
