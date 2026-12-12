@@ -367,6 +367,7 @@ class RouterLayer(Fake):
                          ("POST", "/ideas/{slug}/answers"), ("POST", "/ideas/{slug}/plan"),
                          ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue"),
                          ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake"),
+                         ("POST", "/ideas/{slug}/members"),
                          ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
                          ("POST", "/ideas/{slug}/spec/comments"),
                          ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")} <= found)
@@ -619,6 +620,15 @@ class TicketOnStdin(TicketServerBase):
         self.assertEqual(len(self.events("start")), 1, "one child for all of them")
         self.assertEqual(len(self.events("request")), 12)
 
+    def test_the_members_route_gets_the_ticket_on_stdin_only(self):
+        self.with_server()
+        self.assertEqual(self.api.members_idea("inventory", {"add": ["if-challenger"]}), {"ok": True})
+        (run,) = self.runs()
+        self.assertEqual(run["argv"], ["--hermes-home", str(self.home), "--ticket-stdin", "idea", "members", "--slug",
+                                       "inventory", "--add=if-challenger"])
+        self.assertEqual(set(json.loads(run["stdin"])), {"origin", "ticket"})
+        self.assertEqual(run["env"], {})
+
     def test_other_commands_ask_for_no_ticket(self):
         self.with_server()
         self.api.get_settings()
@@ -734,6 +744,68 @@ class RestartAndWakeRoutes(Fake):
         r = client.post(f"{base}/inv/wake")
         self.assertEqual((r.status_code, r.json()["detail"]), (409, "no member waits to be woken"))
         self.assertEqual([self.tail(r)[:2] for r in self.runs()], [["idea", "restart"], ["idea", "wake"], ["idea", "wake"]])
+
+
+class MembersRoute(Fake):
+    """Contract 12.14.5: POST /ideas/{slug}/members is `idea members`, with the ticket and the add timeout."""
+
+    def test_the_argument_lists(self):
+        seen = self.timeouts()
+        self.api.members_idea("inventory", {"add": ["if-challenger"]})
+        self.api.members_idea("inventory", {"remove": ["if-architect-2", "if-ux"]})
+        self.api.members_idea("inventory", {"add": ["if-ux", "if-qa"], "remove": ["if-product"]})
+        self.api.members_idea("inventory", {"add": [], "remove": ["if-qa"]})
+        self.api.members_idea("inventory", {"add": None, "remove": ["if-ux"]})
+        self.assertEqual([self.tail(r) for r in self.runs()], [
+            ["idea", "members", "--slug", "inventory", "--add=if-challenger"],
+            ["idea", "members", "--slug", "inventory", "--remove=if-architect-2,if-ux"],
+            ["idea", "members", "--slug", "inventory", "--add=if-ux,if-qa", "--remove=if-product"],
+            ["idea", "members", "--slug", "inventory", "--remove=if-qa"],
+            ["idea", "members", "--slug", "inventory", "--remove=if-ux"]])
+        self.assertEqual(seen, [self.api.IDEA_ADD_TIMEOUT] * 5, "the timeout of the add route")
+
+    def test_each_400_before_any_process(self):
+        for slug in ("Bad", "a b", "x" * 42, "", "../x", None, 5):
+            with self.subTest(slug=slug):
+                self.fails_with(400, self.api.members_idea, slug, {"add": ["if-ux"]})
+        for body in (None, [], "add", 5, {}, {"add": []}, {"remove": []}, {"add": [], "remove": []},
+                     {"add": None, "remove": None}, {"other": ["if-ux"]},
+                     {"add": "if-ux"}, {"add": {"a": 1}}, {"remove": 5}, {"add": [5]}, {"add": [None]},
+                     {"add": ["if-ux", "Bad name"]}, {"remove": ["a,b"]}, {"add": ["../x"]}, {"add": [""]},
+                     {"add": ["if-ux"], "remove": "if-qa"}):
+            with self.subTest(body=body):
+                self.fails_with(400, self.api.members_idea, "inventory", body)
+        self.assertEqual(self.runs(), [])
+
+    def test_the_script_line_and_a_status(self):
+        for message, status in (("no idea with slug 'x'", 404), ("the team is still working", 409),
+                                ("idea x is not 'planning'", 409),
+                                ("a planning room has 2 to 6 members, not 7", 400),
+                                ("members must not repeat a profile", 400),
+                                ("the gateway does not serve the profile(s) if-challenger: rescan", 503),
+                                ("the planning room could not be read: gateway down", 502)):
+            with self.subTest(message=message):
+                os.environ["FAKE_IDEA_FAIL"] = message
+                err = self.error(self.api.members_idea, "x", {"add": ["if-challenger"]})
+                self.assertEqual((err.status, err.detail), (status, message))
+
+    @unittest.skipUnless(router_available(), "fastapi or httpx is not importable in this interpreter")
+    def test_over_http(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        app.include_router(self.api.router, prefix="/api/plugins/issue-flow-projects")
+        client = TestClient(app)
+        url = "/api/plugins/issue-flow-projects/ideas"
+        self.assertEqual(client.post(f"{url}/inv/members", json={"add": ["if-challenger"]}).json(), {"ok": True})
+        self.assertEqual(client.post(f"{url}/inv/members", json={}).status_code, 400)
+        self.assertEqual(client.post(f"{url}/Bad/members", json={"add": ["if-ux"]}).status_code, 400)
+        os.environ["FAKE_IDEA_FAIL"] = "the team is still working"
+        r = client.post(f"{url}/inv/members", json={"add": ["if-challenger"]})
+        self.assertEqual((r.status_code, r.json()["detail"]), (409, "the team is still working"))
+        self.assertEqual([self.tail(r) for r in self.runs()], [
+            ["idea", "members", "--slug", "inv", "--add=if-challenger"],
+            ["idea", "members", "--slug", "inv", "--add=if-challenger"]])
 
 
 if __name__ == "__main__":

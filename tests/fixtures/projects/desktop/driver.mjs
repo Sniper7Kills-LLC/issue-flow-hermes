@@ -1057,7 +1057,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     s.modes = ['interview', 'team'].map(k => [byId('ifp-idea-mode-' + k).props.type, byId('ifp-idea-mode-' + k).props.name, byId('ifp-idea-mode-' + k).props.checked])
     s.interviewView = { label: pageText().includes('First words (optional)'), submit: hasButton('Create and open the idea'), noStart: !hasButton('Start planning'), hint: pageText().includes('One agent asks you about the idea and you answer at length. Best for a large idea.'), noDescribe: !pageText().includes('Describe your idea') }
     s.clientOptions = options('ifp-idea-client').map(o => o.value)
-    s.roles = ['pm', 'product', 'architect', 'architect2', 'ux', 'qa'].map(k => [k, byId('ifp-idea-role-' + k).props.checked, !!byId('ifp-idea-role-' + k).props.disabled])
+    s.roles = ['pm', 'product', 'architect', 'architect2', 'challenger', 'ux', 'qa'].map(k => [k, byId('ifp-idea-role-' + k).props.checked, !!byId('ifp-idea-role-' + k).props.disabled])
     // interview mode: the text is optional, nothing but the client is missing
     await click('Create and open the idea'); s.interviewEmpty = pageText()
     await choose('ifp-idea-mode-team')
@@ -1138,15 +1138,20 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await loaded(undefined, undefined, { ...SETTINGS, pmProfile: 'boss' }); await reply(h, '/ideas', { ideas: [] })
     await click('Plan an idea with the team'); await choose('ifp-idea-mode-team')
     await type('ifp-idea-client', 'acme'); await type('ifp-idea-slug', 'inv'); await type('ifp-idea-text', 'x')
-    t.defaults = ['pm', 'product', 'architect', 'architect2', 'ux', 'qa'].map(k => byId('ifp-idea-role-' + k).props.checked)
+    t.defaults = ['pm', 'product', 'architect', 'architect2', 'challenger', 'ux', 'qa'].map(k => byId('ifp-idea-role-' + k).props.checked)
     let m = h.calls.length; await click('Start planning'); t.defaultTeam0 = summary(h, m)
     await fail(h, '/ideas', new Error('500: {"detail":"x"}'))
+    // every role checked: 7 members, a room seats 6: the text shows and the submit control is disabled
     await check('ifp-idea-role-ux', true); await check('ifp-idea-role-qa', true)
+    t.limitText = pageText().includes('A room seats at most 6 members: uncheck one role.'); t.limitDisabled = buttonDisabled('Start planning')
+    m = h.calls.length; try { await click('Start planning') } catch (e) { t.limitRefused = String(e.message) } t.limitCalls = h.calls.length - m
+    await check('ifp-idea-role-challenger', false)
+    t.sixText = !pageText().includes('A room seats at most'); t.sixDisabled = buttonDisabled('Start planning')
     t.pmLocked = byId('ifp-idea-role-pm').props.disabled
     m = h.calls.length; await click('Start planning'); t.all = summary(h, m)
     await fail(h, '/ideas', new Error('503: {"detail":"the gateway does not serve the profile(s) if-ux"}'))
     t.error = pageText(); t.stillOpen = has('ifp-idea-text'); t.textKept = val('ifp-idea-text'); t.enabledAgain = !buttonDisabled('Start planning'); t.noNotice = !pageText().includes('has started on the idea')
-    await check('ifp-idea-role-ux', false); await check('ifp-idea-role-qa', false)
+    await check('ifp-idea-role-challenger', true); await check('ifp-idea-role-ux', false); await check('ifp-idea-role-qa', false)
     m = h.calls.length; await click('Start planning'); t.defaultTeam = summary(h, m)
     await fail(h, '/ideas', new Error('500: {"detail":"x"}'))
     await check('ifp-idea-role-product', false)
@@ -1155,6 +1160,10 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await check('ifp-idea-role-product', true); await check('ifp-idea-role-architect2', false)
     m = h.calls.length; await click('Start planning'); t.noArchitect2 = summary(h, m)
     await fail(h, '/ideas', new Error('500: {"detail":"x"}'))
+    await check('ifp-idea-role-architect2', true); await check('ifp-idea-role-challenger', false)
+    m = h.calls.length; await click('Start planning'); t.noChallenger = summary(h, m)
+    await fail(h, '/ideas', new Error('500: {"detail":"x"}'))
+    await check('ifp-idea-role-challenger', true)
     // a new client is named in the body; the idea add makes it, so the page makes none
     await type('ifp-idea-client', '__new__'); await type('ifp-idea-new-client', 'Bad Client'); t.newClientProblem = pageText().includes('Client: lowercase letters')
     await type('ifp-idea-new-client', 'fresh')
@@ -1328,6 +1337,38 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       t.removeFromList = { view: hasButton('All ideas'), confirm: hasButton('Confirm remove idea'), disband: box.map(b => b.props.checked), calls: summary(h, n).filter(c => c[0] !== 'GET').length }
     }
     out.scenarios.ideaRestartWake = t
+  }
+  // 'Add the challenger' (contract 12.14.5): shown for a planning idea without it, hidden otherwise, the request, the note, the reload
+  {
+    const t = {}
+    const proc = { stage: 'review', round: 1, waitingOn: 'team', action: 'wait', openQuestions: 0, blockingOpen: 0, queueProblem: null }
+    const entry = i => ({ idea: i, state: { folder: FOLDER_NONE, roomGone: false, room: roomState() }, process: proc })
+    const without = idea('inv', 'acme')
+    const withIt = idea('inv', 'acme', { members: ['if-pm', 'if-product', 'if-architect', 'if-challenger'] })
+    const approved = idea('inv', 'acme', { status: 'approved' })
+    {
+      const h = await viewLoaded(without, entry(without))
+      t.shown = hasButton('Add the challenger'); t.kind = kindOf('Add the challenger'); t.members = pageText().includes('Members: @pm @product @architect')
+      t.noRequestOnOpen = summary(h).filter(c => c[0] === 'POST').length
+      const n = h.calls.length
+      await click('Add the challenger'); t.request = summary(h, n)
+      t.busy = buttonDisabled('Add the challenger'); t.noNoteYet = !pageText().includes('The challenger joined the room.')
+      await fail(h, '/ideas/inv/members', new Error('409: {"detail":"the team is still working"}'))
+      t.error = pageText().includes('the team is still working'); t.enabledAgain = !buttonDisabled('Add the challenger'); t.stillShown = hasButton('Add the challenger')
+      const m = h.calls.length
+      await click('Add the challenger')
+      await reply(h, '/ideas/inv/members', { slug: 'inv', members: withIt.members, added: ['if-challenger'], removed: [], changed: true, contextChanged: true })
+      t.note = pageText().includes('The challenger joined the room. It speaks from the next stage message on.')
+      t.reload = summary(h, m + 1).map(c => [c[0], c[1]])
+      t.errorGone = !pageText().includes('the team is still working')
+      await reply(h, '/ideas/inv', entry(withIt))
+      t.hiddenAfter = !hasButton('Add the challenger'); t.membersAfter = pageText().includes('@challenger')
+    }
+    {
+      await viewLoaded(withIt, entry(withIt)); t.hiddenWith = !hasButton('Add the challenger')
+      await viewLoaded(approved, entry(approved)); t.hiddenApproved = !hasButton('Add the challenger')
+    }
+    out.scenarios.ideaChallenger = t
   }
   // the tabs
   {

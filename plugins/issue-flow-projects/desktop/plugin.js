@@ -183,9 +183,13 @@ const ROLES = [
   { key: 'product', label: 'Product', profile: 'if-product', on: true, concern: 'Who the users are, what the product must do and what comes first.' },
   { key: 'architect', label: 'Architect', profile: 'if-architect', on: true, concern: 'How it is built: the repositories, their borders and what they need from each other.' },
   { key: 'architect2', label: 'Architect 2', profile: 'if-architect-2', on: true, concern: 'A second view of the architecture, from another model: where it differs from the architect, and what both missed.' },
+  { key: 'challenger', label: 'Challenger', profile: 'if-challenger', on: true, concern: 'Argues against what the team is about to write down, your own answers included, so that nothing passes because nobody objected.' },
   { key: 'ux', label: 'UX', profile: 'if-ux', on: false, concern: 'How people use it: flows, screens and wording.' },
   { key: 'qa', label: 'QA', profile: 'if-qa', on: false, concern: 'How each feature is checked: acceptance criteria and risks.' }
 ]
+
+// A room seats at most this many members (contract 12.3, 12.14.2).
+const ROOM_MAX = 6
 
 // The slug that a working name gives: lower case, each run of other characters one '-', trimmed, at most 41.
 function slugOf(name) {
@@ -933,7 +937,7 @@ function AddForm({ api, clients, settings, onAdded, onCancel }) {
 // choice, selected at first) no message is posted and the text is optional; with "Start the team now" the text is posted.
 function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
   const { call } = api
-  const [form, setForm] = useState({ mode: 'interview', client: '', newClient: '', name: '', slug: '', slugTouched: false, roles: { pm: true, product: true, architect: true, architect2: true, ux: false, qa: false }, text: '' })
+  const [form, setForm] = useState({ mode: 'interview', client: '', newClient: '', name: '', slug: '', slugTouched: false, roles: { pm: true, product: true, architect: true, architect2: true, challenger: true, ux: false, qa: false }, text: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [tried, setTried] = useState(false)
@@ -956,6 +960,8 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
   if (!slug) problems.slug = 'Give the idea a slug.'
   else if (!NAME.test(slug)) problems.slug = 'Slug: lowercase letters, digits and -, at most 41 characters.'
   const interview = form.mode === 'interview'
+  const teamSize = ROLES.filter(r => r.fixed || form.roles[r.key]).length
+  const tooMany = teamSize > ROOM_MAX
   const text = kickoffProblem(form.text, !interview)
   if (text) problems.text = text
   const typed = { client: clientSlug, name: form.name, slug, text: form.text }
@@ -963,7 +969,7 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
 
   function submit() {
     setTried(true)
-    if (busy || Object.keys(problems).length) {
+    if (busy || tooMany || Object.keys(problems).length) {
       setError('')
       return
     }
@@ -1029,7 +1035,8 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
             r.label + (r.fixed ? ' (always in the room)' : '')),
           span(S.quiet, r.concern)
         )
-      )
+      ),
+      tooMany ? span(S.problem, 'A room seats at most ' + ROOM_MAX + ' members: uncheck one role.') : null
     ),
     div(
       S.field,
@@ -1044,7 +1051,7 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
     ),
     h(ErrorBox, { text: error }),
     busy ? span(S.quiet, 'The room is being created. This takes a few seconds.') : null,
-    div(S.row, btn(interview ? 'Create and open the idea' : 'Start planning', submit, busy), sbtn('Cancel', onCancel, busy))
+    div(S.row, btn(interview ? 'Create and open the idea' : 'Start planning', submit, busy || tooMany), sbtn('Cancel', onCancel, busy))
   )
 }
 
@@ -1112,6 +1119,8 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [copying, setCopying] = useState(false)
+  const [adding, setAdding] = useState(false) // the request of 'Add the challenger' runs
+  const [addError, setAddError] = useState('')
   const [planOpen, setPlanOpen] = useState(false) // the plan (docs/specs of the planning folder) is shown
   const alive = useRef(true)
   useEffect(() => {
@@ -1154,6 +1163,23 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
       }
     )
   }
+  function addChallenger() {
+    setAdding(true)
+    setAddError('')
+    call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/members', { add: ['if-challenger'] }, LIST_MS).then(
+      () => {
+        if (!alive.current) return
+        setAdding(false)
+        setNote('The challenger joined the room. It speaks from the next stage message on.')
+        load()
+      },
+      err => {
+        if (!alive.current) return
+        setAdding(false)
+        setAddError(messageOf(err, LIST_MS))
+      }
+    )
+  }
   function copy(text) {
     setCopying(true)
     api.copy(text).then(ok => {
@@ -1174,6 +1200,9 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
   const panel = locked => h(ProcessPanel, { idea, process, room, interview, api, locked, onDone: text => { setNote(text); load() }, onRestart: () => { setError(''); setMode('restart') } })
   const done = info.state === 'done'
   const interviewing = !!process && process.action === 'interview'
+  const entry = info.data && info.data.idea && typeof info.data.idea === 'object' ? info.data.idea : idea // the fresher entry, once read
+  const members = Array.isArray(entry.members) ? entry.members : idea.members || []
+  const canAdd = entry.status === 'planning' && !members.includes('if-challenger')
   return div(
     { display: 'flex', flexDirection: 'column', gap: '10px' },
     div(
@@ -1194,7 +1223,10 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
     div(
       S.box,
       div(null, span(S.quiet, 'Room in Bots: '), roomNameOf(idea, clients)),
-      div(null, span(S.quiet, 'Members: '), (idea.members || []).map(m => '@' + handleOf(m)).join(' ') || '-'),
+      div(null, span(S.quiet, 'Members: '), members.map(m => '@' + handleOf(m)).join(' ') || '-'),
+      canAdd
+        ? div(S.row, sbtn('Add the challenger', addChallenger, adding || busy), adding ? span(S.quiet, 'Adding…') : null, addError ? span(S.problem, addError) : null)
+        : null,
       done && !interviewing ? div(null, span(S.quiet, 'Plan: '), planWording(folder)) : null,
       done && info.warning ? div(S.quiet, info.warning) : null,
       div(null, span(S.quiet, 'Planning folder: '), span(S.mono, show(idea.path))),
