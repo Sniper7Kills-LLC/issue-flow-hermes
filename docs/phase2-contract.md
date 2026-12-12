@@ -1608,3 +1608,59 @@ stage, a rerun after a stop before step 5, the appended paragraph at `idea start
 stage message text whole. `tests/test_idea_routes.py` and `tests/test_projects_plugin.py`:
 the ticket server (one child for many calls, a dead child replaced, the fallback without a
 ticket, no ticket in a log or an error), the two routes, the page texts and controls above.
+
+### 12.12 Reading the plan of an idea on the page
+
+Why: in the stage Plan the page showed only the path of `spec.html`. An operator in the
+Webapp cannot open a file of the host, so the plan could not be read before "Approve the
+plan". The spec view of 11.7 already shows such a package; an idea's planning folder holds
+the same package (`<planning folder>/docs/specs`).
+
+- The four `spec` commands of 11.7 gain the flag `--idea`: `--slug` then names an idea and
+  the package is the one of its planning folder. Every rule of 11.7 holds (confinement, the
+  self-contained page, `review-comments.md` as the only file written). The comments this
+  tool added are kept under the key `idea:<slug>` in the spec comments file, because an idea
+  slug may equal a project slug. The refusal for a missing spec says `idea '<slug>' has no
+  docs/specs/spec.md`.
+- Routes, each the matching `spec` command with `--idea`: `GET /ideas/{slug}/spec`,
+  `GET /ideas/{slug}/spec/page?path=P`, `POST /ideas/{slug}/spec/comments`,
+  `DELETE /ideas/{slug}/spec/comments/{comment_id}`. They make no gateway call and take no
+  ticket.
+- The page: the heading row of the idea view shows `Read the plan` when `state.folder.spec`
+  is true. It opens the spec view of 11.7 for the idea, titled `Plan of <slug>`. The text
+  for the lead is the one of 11.7; where to give it reads `Give it to the lead in the
+  planning room: Bots > <roomName>.`. The controls that open a PM conversation do not show.
+
+Tests: `tests/test_projects.py` (`SpecOfAnIdea`), `tests/test_idea_routes.py`
+(`IdeaSpecRoutes`, the mounted routes).
+
+### 12.13 Questions after the plan
+
+Why: the operator read the plan and gave feedback in the room; the lead revised the plan,
+set the spec status back to `draft` and added open questions to `questions.json`. The page
+showed nothing to do: in the stage `plan` only the approval was known, and `idea answer`
+refused the stage.
+
+- `process`, stored stage `plan`, the team idle: when `questions.json` is valid and holds an
+  open question, `waitingOn` is `"you"` and `action` is `"answer"` (before `approve`, whatever
+  the spec status; `stage` stays `"plan"`; `canPlan` is not set). Otherwise as in 12.8.
+- `idea answer` is allowed in the stage `plan`. Its steps are those of 12.8, with two
+  differences: the message is the REVISE message below (the answer lines and the note line as
+  in REVIEW), and the stored stage stays `plan` (`round` counts up as before).
+- The page needs no change: it shows the Questions form for the action `answer` in any stage.
+
+REVISE:
+
+```
+[Planning process: stage Plan, revision round <N>]
+The operator answered <K> questions about the plan. The answers are in questions.json (commit <sha>):
+
+<answer lines>
+@<pm> do this: 1. Record the decisions and revise the spec package and docs/specs/repositories.json. 2. Ask by @mention only the members whose area an answer touches, for objections that block the plan: one reply each. 3. Add to questions.json each new question that the operator must decide, and commit; a point the team can decide itself becomes an assumption under "Assumptions to approve" in spec.md. 4. While a question is open, leave the spec status at draft and post every open question in full. When none is open, set the spec status to review, render spec.html and post what changed in at most 200 words. End with: "Approve the plan on the Projects page, or tell me what to change."
+```
+
+Not in this section: a control on the page that sends free feedback on the plan to the room
+(the operator writes it in the room, in Bots).
+
+Tests: `tests/test_ideas.py` (the process in the stage `plan` with open questions; the
+answer in the stage `plan`: the message whole, the stage kept, the refusal once approved).

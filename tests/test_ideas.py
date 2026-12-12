@@ -1026,6 +1026,18 @@ class ProcessTests(ProcessBase):
         process = self.process()
         self.assertEqual((process["stage"], process["waitingOn"], process["action"]), ("plan", "you", "approve"))
 
+    def test_plan_stage_with_open_questions_asks_for_answers(self):
+        """Contract 12.13: the plan raised questions; they come before the approval and the stage stays."""
+        self.stage(stage="plan", round=3)
+        self.spec("review")
+        self.queue(question("Q1", blocking=True), question("Q2"))
+        process = self.process()
+        self.assertEqual((process["stage"], process["waitingOn"], process["action"], process["openQuestions"]),
+                         ("plan", "you", "answer", 2))
+        self.assertNotIn("canPlan", process)
+        self.rooms.status["working"] = True
+        self.assertEqual(self.process()["action"], "wait")
+
     def test_approved_stage(self):
         self.stage(stage="approved", status="approved")
         process = self.process()
@@ -1125,6 +1137,31 @@ class AnswerTests(ProcessBase):
         return (f"[Planning process: stage Review, round {number}]\nThe operator answered {len(lines)} questions. The answers "
                 f"are in questions.json (commit {sha}):\n\n" + "\n".join(lines) + "\n"
                 + (f"Note from the operator: {note}\n" if note else "") + "\n" + REVIEW_TAIL)
+
+    def test_answers_in_the_stage_plan_ask_for_a_revision_and_keep_the_stage(self):
+        """Contract 12.13."""
+        self.stage(stage="plan", round=4)
+        path = self.answers({"id": "Q1", "option": "a", "text": None}, note="Keep it small.")
+        out = self.ok("idea", "answer", "--slug", "inventory", "--answers-file", path)
+        sha = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.assertEqual((out["round"], out["answered"], out["commit"]), (5, 1, sha))
+        self.assertEqual((self.entry()["stage"], self.entry()["round"]), ("plan", 5))
+        text = self.last_message()["payload"]["text"]
+        self.assertEqual(text, "[Planning process: stage Plan, revision round 5]\nThe operator answered 1 questions about the "
+                         f"plan. The answers are in questions.json (commit {sha}):\n\n"
+                         "Q1 Who is the first buyer?: (a) An MSP with several customers\n"
+                         "Note from the operator: Keep it small.\n\n"
+                         "@pm do this: 1. Record the decisions and revise the spec package and docs/specs/repositories.json. "
+                         "2. Ask by @mention only the members whose area an answer touches, for objections that block the "
+                         "plan: one reply each. 3. Add to questions.json each new question that the operator must decide, "
+                         "and commit; a point the team can decide itself becomes an assumption under \"Assumptions to "
+                         "approve\" in spec.md. 4. While a question is open, leave the spec status at draft and post every "
+                         "open question in full. When none is open, set the spec status to review, render spec.html and "
+                         "post what changed in at most 200 words. End with: \"Approve the plan on the Projects page, or "
+                         "tell me what to change.\"")
+        self.assertEqual(re.findall(r"@[A-Za-z0-9][A-Za-z0-9._:-]*", text), ["@pm", "@mention"], "the lead alone is named")
+        self.stage(stage="approved", status="approved")
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q2", "option": "a", "text": None}))
 
     def test_answer_steps_and_the_exact_message(self):
         before = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
@@ -1245,8 +1282,8 @@ class AnswerTests(ProcessBase):
         self.queue(raw="{broken")
         self.fails("idea", "answer", "--slug", "inventory", "--answers-file", good, text="question queue has a problem")
         self.queue(question("Q1"))
-        self.stage(stage="plan")
-        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", good, text="stage 'plan'")
+        self.stage(stage="approved")            # the stage plan takes answers since contract 12.13
+        self.fails("idea", "answer", "--slug", "inventory", "--answers-file", good, text="stage 'approved'")
         self.stage(stage="review", status="approved")
         self.fails("idea", "answer", "--slug", "inventory", "--answers-file", good, text="not 'planning'")
         self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)

@@ -1112,6 +1112,7 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [copying, setCopying] = useState(false)
+  const [planOpen, setPlanOpen] = useState(false) // the plan (docs/specs of the planning folder) is shown
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -1180,6 +1181,7 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
       sbtn('All ideas', onBack),
       h('h2', { style: { margin: 0, fontSize: '1.125rem', fontWeight: 600 } }, idea.name || idea.slug),
       span(S.quiet, 'client ' + idea.client),
+      folder && folder.spec ? sbtn('Read the plan', () => setPlanOpen(true), planOpen) : null,
       sbtn('Restart the room', () => { setError(''); setMode('restart') }, busy || mode !== ''),
       dbtn('Remove idea', () => { setDisband(true); setError(''); setMode('remove') }, busy || mode !== '')
     ),
@@ -1188,6 +1190,7 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
     done && !process ? div(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
     note ? span(S.quiet, note) : null,
+    planOpen ? h(SpecView, { project: idea, idea: true, api, session: null, onReloadSession: load, onClose: () => setPlanOpen(false) }) : null,
     div(
       S.box,
       div(null, span(S.quiet, 'Room in Bots: '), roomNameOf(idea, clients)),
@@ -1371,8 +1374,9 @@ const KIND_TITLES = { index: 'Index', feature: 'Features', page: 'Pages', mockup
 // The page list, the rendered page in the frame, the comments of that page, and the text to give the PM.
 // The frame gets the page as a data: URL. A link inside the page posts {type: 'ifp-spec-nav', path} to its parent;
 // only a message whose source is this frame's window, with that type and a path that is in the page list, navigates.
-function SpecView({ project, api, pmProfile, session, onReloadSession, onClose }) {
+function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onClose }) {
   const { call } = api
+  // An idea's plan is the same package in its planning folder (contract 12.12): the same view over the idea routes.
   const [opened, openPm] = usePmOpen(api, session)
   const slug = project.slug
   const [show, setShow] = useState({ state: 'loading', data: null, error: '' })
@@ -1396,7 +1400,10 @@ function SpecView({ project, api, pmProfile, session, onReloadSession, onClose }
     if (asking.current.page) return
     asking.current.page = true
     setDoc(old => ({ ...old, state: 'loading', error: '', note: '' }))
-    call('GET', '/projects/' + encodeURIComponent(slug) + '/spec/page?path=' + encodeURIComponent(path), undefined, LOOKUP_MS).then(
+    ;(idea
+      ? call('GET', '/ideas/' + encodeURIComponent(slug) + '/spec/page?path=' + encodeURIComponent(path), undefined, LOOKUP_MS)
+      : call('GET', '/projects/' + encodeURIComponent(slug) + '/spec/page?path=' + encodeURIComponent(path), undefined, LOOKUP_MS)
+    ).then(
       result => {
         asking.current.page = false
         if (!alive.current) return
@@ -1420,7 +1427,10 @@ function SpecView({ project, api, pmProfile, session, onReloadSession, onClose }
     if (asking.current.show) return
     asking.current.show = true
     setShow(old => ({ ...old, state: 'loading', error: '' }))
-    call('GET', '/projects/' + encodeURIComponent(slug) + '/spec', undefined, LOOKUP_MS).then(
+    ;(idea
+      ? call('GET', '/ideas/' + encodeURIComponent(slug) + '/spec', undefined, LOOKUP_MS)
+      : call('GET', '/projects/' + encodeURIComponent(slug) + '/spec', undefined, LOOKUP_MS)
+    ).then(
       data => {
         asking.current.show = false
         if (!alive.current) return
@@ -1487,7 +1497,10 @@ function SpecView({ project, api, pmProfile, session, onReloadSession, onClose }
     setError('')
     const body = { page: current.id, text: form.text.trim() }
     if (form.section) body.section = form.section
-    call('POST', '/projects/' + encodeURIComponent(slug) + '/spec/comments', body, LOOKUP_MS).then(
+    ;(idea
+      ? call('POST', '/ideas/' + encodeURIComponent(slug) + '/spec/comments', body, LOOKUP_MS)
+      : call('POST', '/projects/' + encodeURIComponent(slug) + '/spec/comments', body, LOOKUP_MS)
+    ).then(
       result => {
         asking.current.comment = false
         if (!alive.current) return
@@ -1509,7 +1522,10 @@ function SpecView({ project, api, pmProfile, session, onReloadSession, onClose }
     asking.current.comment = true
     setBusy('remove:' + id)
     setError('')
-    call('DELETE', '/projects/' + encodeURIComponent(slug) + '/spec/comments/' + encodeURIComponent(id), undefined, LOOKUP_MS).then(
+    ;(idea
+      ? call('DELETE', '/ideas/' + encodeURIComponent(slug) + '/spec/comments/' + encodeURIComponent(id), undefined, LOOKUP_MS)
+      : call('DELETE', '/projects/' + encodeURIComponent(slug) + '/spec/comments/' + encodeURIComponent(id), undefined, LOOKUP_MS)
+    ).then(
       result => {
         asking.current.comment = false
         if (!alive.current) return
@@ -1537,7 +1553,9 @@ function SpecView({ project, api, pmProfile, session, onReloadSession, onClose }
   const data = show.data
   const loadingShow = show.state === 'loading'
   const working = busy !== ''
-  const where = project.discordChannel
+  const where = idea
+    ? 'Give it to the lead in the planning room: Bots > ' + (project.roomName || project.room || slug) + '.'
+    : project.discordChannel
     ? 'Give it to the PM in the Discord channel of this project.'
     : 'Give it to the PM in a chat: cd ' + project.path + ' && hermes -p ' + (pmProfile || 'if-pm')
   const kinds = ['index', 'feature', 'page', 'mockup'].filter(k => pages.some(p => p.kind === k))
@@ -1556,13 +1574,13 @@ function SpecView({ project, api, pmProfile, session, onReloadSession, onClose }
     S.box,
     div(
       S.row,
-      span(S.title, 'Spec of ' + slug + (data && data.status ? ' (' + data.status + ')' : '')),
+      span(S.title, (idea ? 'Plan of ' : 'Spec of ') + slug + (data && data.status ? ' (' + data.status + ')' : '')),
       sbtn(loadingShow ? 'Loading' : 'Reload', () => { loadShow(); if (onReloadSession) onReloadSession() }, loadingShow || working),
       sbtn('Close', onClose)
     ),
     loadingShow && !data ? span(S.quiet, 'Loading the spec…') : null,
     h(ErrorBox, { text: show.error }),
-    data && !data.exists ? span(S.quiet, 'This project has no docs/specs/spec.md yet. The PM writes it in the planning step.') : null,
+    data && !data.exists ? span(S.quiet, idea ? 'This idea has no docs/specs/spec.md yet. The lead writes it in the stage Plan.' : 'This project has no docs/specs/spec.md yet. The PM writes it in the planning step.') : null,
     ...notices.map((n, i) => h('div', { key: 'n' + i, style: S.quiet }, n)),
     data && data.exists
       ? div(
@@ -1613,7 +1631,7 @@ function SpecView({ project, api, pmProfile, session, onReloadSession, onClose }
                   { ...S.field, flex: '1 1 320px' },
                   h('label', { htmlFor: 'ifp-spec-text' }, 'Comment'),
                   h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: form.text, disabled: working, onChange: e => setForm(old => ({ ...old, text: e.target.value })) }),
-                  problem ? span(S.problem, problem) : span(S.quiet, 'Written to docs/specs/review-comments.md; the PM reads it on the next round.')
+                  problem ? span(S.problem, problem) : span(S.quiet, 'Written to docs/specs/review-comments.md; the ' + (idea ? 'lead' : 'PM') + ' reads it on the next round.')
                 )
               )
             : null,

@@ -2891,6 +2891,47 @@ class SpecPageDocument(SpecBase):
         self.assertTrue(out.endswith('<script src="s.js">'), "an unclosed script is left as it is")
 
 
+
+class SpecOfAnIdea(SpecBase):
+    """Contract 12.12: `--idea` reads and comments the package of an idea's planning folder."""
+
+    def setUp(self):
+        super().setUp()
+        data = json.loads(self.registry.read_text())
+        data["ideas"] = [{"slug": "widgets", "client": "acme", "name": "Widgets", "path": str(self.repo),
+                          "room": "ifp-idea-acme-widgets", "members": ["if-pm"], "status": "planning", "stage": "plan"}]
+        data["projects"][0]["path"] = str(self.tmp / "elsewhere")       # same slug, another folder with no spec
+        self.registry.write_text(json.dumps(data))
+
+    def test_show_and_page_read_the_planning_folder(self):
+        shown = self.ok("spec", "show", "--slug", "widgets", "--idea")
+        self.assertTrue(shown["exists"] and shown["rendered"])
+        self.assertEqual(shown["pages"][0]["path"], "spec.html")
+        self.assertFalse(self.ok("spec", "show", "--slug", "widgets")["exists"], "the project of the same slug is not the idea")
+        page = self.ok("spec", "page", "--slug", "widgets", "--idea", "--path", "spec.html")
+        self.assertEqual(page["path"], "spec.html")
+        self.assertIn("<html", page["html"])
+        self.fails("spec", "show", "--slug", "ghost", "--idea", text="no idea with slug 'ghost'")
+        self.fails("spec", "page", "--slug", "widgets", "--idea", "--path", "../../x.html")
+
+    def test_comments_are_kept_apart_from_the_project_of_the_same_slug(self):
+        c = self.ok("spec", "comment", "--slug", "widgets", "--idea", "--page", "index", "--text=Too big.")["comment"]
+        self.assertTrue(c["removable"])
+        self.assertIn("Too big.", self.review().read_text())
+        owned = json.loads((self.home / "issue-flow" / "spec-comments.json").read_text())["projects"]
+        self.assertEqual(list(owned), ["idea:widgets"])
+        self.assertEqual(self.ok("spec", "show", "--slug", "widgets", "--idea")["open"], 1)
+        self.assertEqual(self.ok("spec", "comment-remove", "--slug", "widgets", "--idea", "--id", c["id"]),
+                         {"removed": c["id"], "open": 0})
+        self.assertNotIn("idea:widgets", json.loads((self.home / "issue-flow" / "spec-comments.json").read_text())["projects"])
+
+    def test_an_idea_without_a_spec_says_idea(self):
+        shutil.rmtree(self.specs)
+        self.assertFalse(self.ok("spec", "show", "--slug", "widgets", "--idea")["exists"])
+        self.fails("spec", "comment", "--slug", "widgets", "--idea", "--page", "index", "--text=x",
+                   text="idea 'widgets' has no docs/specs/spec.md")
+
+
 class SpecComments(SpecBase):
     OLD = (b"# Notes\r\n\r\n<!-- keep -->\r\n## [index] overview\r\nstatus: resolved\r\ndate: 2026-01-01\r\n"
            b"Old \xc3\xa9 text\r\n\r\n## Free form heading\r\nbody without status\r\n\r\n## [odd]\r\ndate: 2026-02-02\r\nx\r\n")
