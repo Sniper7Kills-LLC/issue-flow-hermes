@@ -846,7 +846,7 @@ class RouterLayer(PluginBase):
                  ("GET", "/ideas/{slug}/questions"), ("POST", "/ideas/{slug}/questions/request"),
                  ("POST", "/ideas/{slug}/answers"), ("POST", "/ideas/{slug}/plan"),
                  ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue"),
-                 ("POST", "/ideas/{slug}/start"), ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake"),
+                 ("POST", "/ideas/{slug}/start"), ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake"), ("POST", "/ideas/{slug}/members"),
                  ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
                  ("POST", "/ideas/{slug}/spec/comments"), ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")}
         self.assertEqual(found, first_version | added | spec | pm | ideas)
@@ -1331,7 +1331,7 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/ideas/{}/questions"), ("POST", "/ideas/{}/questions/request"),
                                 ("POST", "/ideas/{}/answers"), ("POST", "/ideas/{}/plan"), ("POST", "/ideas/{}/approve"),
                                 ("POST", "/ideas/{}/continue"), ("POST", "/ideas/{}/start"),
-                                ("POST", "/ideas/{}/restart"), ("POST", "/ideas/{}/wake"),
+                                ("POST", "/ideas/{}/restart"), ("POST", "/ideas/{}/wake"), ("POST", "/ideas/{}/members"),
                                 ("GET", "/ideas/{}/spec"), ("GET", "/ideas/{}/spec/page"),
                                 ("POST", "/ideas/{}/spec/comments"), ("DELETE", "/ideas/{}/spec/comments/{}")})
         self.assertEqual(len(re.findall(r"ctx\.rest\(", self.js)), 1, "one door to the backend")
@@ -1388,6 +1388,7 @@ class DesktopHalf(unittest.TestCase):
         self.check_idea_view()
         self.check_interview()
         self.check_idea_restart_wake()
+        self.check_idea_challenger()
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
 
@@ -1516,6 +1517,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(f["order"], [True] * 6, "mode, client, name, slug, team, text")
         self.assertEqual(f["ids"], ["ifp-idea-mode-interview", "ifp-idea-mode-team", "ifp-idea-client", "ifp-idea-name", "ifp-idea-slug",
                                     "ifp-idea-role-pm", "ifp-idea-role-product", "ifp-idea-role-architect", "ifp-idea-role-architect2",
+                                    "ifp-idea-role-challenger",
                                     "ifp-idea-role-ux", "ifp-idea-role-qa", "ifp-idea-text"],
                          "the fields come in the order of the contract, the choice of the start first")
         self.assertEqual(f["modes"], [["radio", "ifp-idea-mode", True], ["radio", "ifp-idea-mode", False]],
@@ -1527,10 +1529,11 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(all(v.values()), v)
         self.assertEqual(f["clientOptions"], ["", "acme", "empty", "zeta", "__new__"], "the choice of Add project")
         self.assertEqual(f["roles"], [["pm", True, True], ["product", True, False], ["architect", True, False], ["architect2", True, False],
-                                      ["ux", False, False], ["qa", False, False]],
-                         "PM fixed and checked; Product, Architect, Architect 2 checked; UX, QA not")
-        for words in ("PM", "Product", "Architect", "Architect 2", "UX", "QA", "Leads the room", "Who the users are", "How it is built",
+                                      ["challenger", True, False], ["ux", False, False], ["qa", False, False]],
+                         "PM fixed and checked; Product, Architect, Architect 2, Challenger checked; UX, QA not")
+        for words in ("PM", "Product", "Architect", "Architect 2", "Challenger", "UX", "QA", "Leads the room", "Who the users are", "How it is built",
                       "A second view of the architecture, from another model: where it differs from the architect, and what both missed.",
+                      "Argues against what the team is about to write down, your own answers included, so that nothing passes because nobody objected.",
                       "How people use it", "How each feature is checked", "Describe your idea", "0 / 8000 characters", "Start planning",
                       "Interview me first", "Start the team now"):
             self.assertIn(words, f["roleText"])
@@ -1577,15 +1580,20 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(i["busy"], {"text": True, "button": True})
         self.assertTrue(i["error"] and i["stillForm"] and i["noView"], "a refusal is text; the form stays")
         self.assertEqual(i["withText"], [["POST", "/ideas", {"client": "acme", "slug": "big-idea", "name": "Big idea",
-                                                            "members": ["if-pm", "if-product", "if-architect", "if-architect-2", "if-ux"],
+                                                            "members": ["if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger", "if-ux"],
                                                             "interview": True, "kickoff": "Many words.\nTwo lines."}, 200000]])
         self.assertEqual(i["view"], {"heading": ["Big idea"], "back": True, "formClosed": True, "noNotice": True, "list": False},
                          "after a success with the interview the page shows that idea's view")
         self.assertEqual(i["reload"], [["GET", "/ideas"], ["GET", "/ideas/big-idea"]], "the list reloads; the view reads its state once")
         u = self.sc["ideaTeams"]
         pm = "boss"
-        self.assertEqual(u["defaults"], [True, True, True, True, False, False])
-        self.assertEqual(u["defaultTeam0"][0][2], {"client": "acme", "slug": "inv", "interview": False, "kickoff": "x"}, "the default team has four members and is not sent")
+        self.assertEqual(u["defaults"], [True, True, True, True, True, False, False])
+        self.assertEqual(u["defaultTeam0"][0][2], {"client": "acme", "slug": "inv", "interview": False, "kickoff": "x"}, "the default team has five members and is not sent")
+        self.assertTrue(u["limitText"], "all 7 roles checked: the text shows beside the roles")
+        self.assertTrue(u["limitDisabled"], "and the submit control is disabled")
+        self.assertIn("is disabled", u["limitRefused"])
+        self.assertEqual(u["limitCalls"], 0, "nothing is sent")
+        self.assertTrue(u["sixText"] and not u["sixDisabled"], "6 members: no text, the control is enabled")
         self.assertTrue(u["pmLocked"])
         self.assertEqual(u["all"], [["POST", "/ideas", {"client": "acme", "slug": "inv", "interview": False,
                                                        "members": [pm, "if-product", "if-architect", "if-architect-2", "if-ux", "if-qa"],
@@ -1594,8 +1602,10 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(u["stillOpen"] and u["noNotice"] and u["enabledAgain"])
         self.assertEqual(u["textKept"], "x", "a failed start keeps what was typed")
         self.assertEqual(u["defaultTeam"], [["POST", "/ideas", {"client": "acme", "slug": "inv", "interview": False, "kickoff": "x"}, 200000]])
-        self.assertEqual(u["noProduct"][0][2]["members"], [pm, "if-architect", "if-architect-2"])
-        self.assertEqual(u["noArchitect2"][0][2]["members"], [pm, "if-product", "if-architect"])
+        self.assertEqual(u["noProduct"][0][2]["members"], [pm, "if-architect", "if-architect-2", "if-challenger"])
+        self.assertEqual(u["noArchitect2"][0][2]["members"], [pm, "if-product", "if-architect", "if-challenger"])
+        self.assertEqual(u["noChallenger"][0][2]["members"], [pm, "if-product", "if-architect", "if-architect-2"],
+                         "without the challenger the team is not the default one: the members are sent")
         self.assertTrue(u["newClientProblem"])
         self.assertEqual(u["newClient"][0][2]["client"], "fresh")
         self.assertEqual(u["clientsPosts"], 0, "the idea add makes the client")
@@ -1630,11 +1640,28 @@ class DesktopHalf(unittest.TestCase):
         self.assertNotIn("loading", t["stateFails"])
         self.assertEqual(t["failedOpen"], ["Open", "Remove"], "the row can still be opened")
 
+    def check_idea_challenger(self):
+        """Contract 12.14.5: the control 'Add the challenger' in the quiet block of the idea view."""
+        t = self.sc["ideaChallenger"]
+        self.assertTrue(t["shown"] and t["members"], "a planning idea without the challenger")
+        self.assertEqual(t["kind"], "button")
+        self.assertEqual(t["noRequestOnOpen"], 0)
+        self.assertEqual(t["request"], [["POST", "/ideas/inv/members", {"add": ["if-challenger"]}, 200000]])
+        self.assertTrue(t["busy"] and t["noNoteYet"], "disabled while it runs")
+        self.assertTrue(t["error"] and t["enabledAgain"] and t["stillShown"], "an error is text beside it; the control comes back")
+        self.assertTrue(t["note"], "The challenger joined the room. It speaks from the next stage message on.")
+        self.assertEqual(t["reload"], [["GET", "/ideas/inv"]], "a state reload")
+        self.assertTrue(t["errorGone"])
+        self.assertTrue(t["hiddenAfter"] and t["membersAfter"], "the reload shows the new member and hides the control")
+        self.assertTrue(t["hiddenWith"], "hidden when the idea has the challenger")
+        self.assertTrue(t["hiddenApproved"], "hidden when the status is not planning")
+
     def check_idea_restart_wake(self):
         """Contract 12.11.10: Restart the room, the two stage panels, the list row controls, Remove from the list."""
         t = self.sc["ideaRestartWake"]
         self.assertEqual(t["heading"][:3], ["All ideas", "Restart the room", "Remove idea"], "the heading row: after the name and the client")
-        self.assertEqual(t["heading"][3:], ["Refresh", "Copy the path"], "the quiet block keeps Refresh and Copy the path only")
+        self.assertEqual(t["heading"][3:], ["Add the challenger", "Refresh", "Copy the path"],
+                         "the quiet block: Add the challenger (the idea has none), Refresh and Copy the path")
         self.assertEqual(t["kinds"], ["button", "button"])
         self.assertIn("Disband the room Acme / Inventory planning and create a new room with the same members? "
                       "The room's messages are lost. The planning folder /data/acme/_planning/inv is kept. Afterwards: Start the team.", t["confirm"])
@@ -1647,12 +1674,12 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["reload"], [["GET", "/ideas/inv", None, 130000]], "a state reload")
         gone = "The planning room is gone (disbanded, or deleted in Bots). Restart the room to continue; the planning folder is intact."
         self.assertIn(gone, t["gone"]["text"])
-        self.assertEqual(t["gone"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Restart the room", "Refresh", "Copy the path"],
+        self.assertEqual(t["gone"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Restart the room", "Add the challenger", "Refresh", "Copy the path"],
                          "the stage panel's button; no other stage control")
         self.assertTrue(t["goneConfirm"] and t["goneCalls"] == 0, "the panel's button opens the confirm box")
         named = "The lead named @product, @architect but the room did not wake them: a handle followed by \":\" or \".\" is not a mention."
         self.assertIn(named, t["wake"]["text"])
-        self.assertEqual(t["wake"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Wake the team", "Refresh", "Copy the path"])
+        self.assertEqual(t["wake"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Wake the team", "Add the challenger", "Refresh", "Copy the path"])
         self.assertEqual(t["wakeRequest"], [["POST", "/ideas/inv/wake", None, 200000]])
         self.assertTrue(t["wakeBusy"] and t["wakeError"])
         self.assertTrue(t["wakeNote"], "Sent. The named members answer now.")
@@ -1676,7 +1703,7 @@ class DesktopHalf(unittest.TestCase):
             self.assertEqual(v[slug]["kinds"], ["button"] * 4)
             self.assertEqual(v[slug]["noStepper"], 0)
             plan = ["Read the plan"] if "Plan: spec" in v[slug]["text"] else []     # contract 12.12: only with a spec
-            self.assertEqual(v[slug]["buttons"], ["All ideas", *plan, "Restart the room", "Remove idea", "Refresh", "Copy the path"])
+            self.assertEqual(v[slug]["buttons"], ["All ideas", *plan, "Restart the room", "Remove idea", "Add the challenger", "Refresh", "Copy the path"])
         self.assertIn("Read the plan", v["two"]["buttons"])
         self.assertEqual(v["two"]["heading"], ["Two system"])
         self.assertIn("Team: waiting for your answer in the room", v["two"]["text"])
@@ -1745,7 +1772,7 @@ class DesktopHalf(unittest.TestCase):
                              "only an `answer` view loads the questions")
         self.assertEqual(t["rows"]["wait"]["view"]["flat"][1:3], ["Clarifications \u2713 (done) round 2", "Review round 2"], "the round is beside both stages; a stage before the current one is marked done")
         self.assertEqual(t["rows"]["publish"]["view"]["flat"][1:3], ["Clarifications", "Review"], "round 0: no number")
-        self.assertEqual(t["rows"]["wait"]["view"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Refresh", "Copy the path"], "no stage control while the team works")
+        self.assertEqual(t["rows"]["wait"]["view"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Add the challenger", "Refresh", "Copy the path"], "no stage control while the team works")
         o = t["older"]
         self.assertIn("Team: idle", o["listText"], "no `process`: the present wording")
         self.assertIn("Team: idle", o["text"])
@@ -1794,7 +1821,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(prompt.startswith("[Planning interview: Inv system]\n"), "the text is the one of the backend, unchanged")
         self.assertIn("One agent interviews you about the idea. Start the team when the brief is written.", t["text"])
         self.assertIn("The interview saves to idea.md as it goes. To continue it later, open its conversation under Sessions, or start a new one: it reads what is saved.", t["text"])
-        self.assertEqual(t["buttons"], ["All ideas", "Restart the room", "Remove idea", "Open the interview in a new chat", "Copy the interview text", "Start the team", "Refresh", "Copy the path"])
+        self.assertEqual(t["buttons"], ["All ideas", "Restart the room", "Remove idea", "Open the interview in a new chat", "Copy the interview text", "Start the team", "Add the challenger", "Refresh", "Copy the path"])
         self.assertEqual(t["kinds"], ["button", "button", "Button"])
         self.assertEqual(t["stepper"], {"steps": ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"], "current": [0]}, "Idea is current")
         self.assertTrue(t["noQuestions"] and t["noPlanLine"])
@@ -1809,7 +1836,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["noChat"], {"open": False, "copy": True, "clip": [prompt]}, "where the app cannot open a chat only the copy control")
         self.assertTrue(t["copyFails"])
         self.assertEqual(t["noFile"], {"disabled": True, "reason": True}, "no idea.md: Start the team is disabled, with the reason")
-        self.assertEqual(t["noInterviewObject"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Start the team", "Refresh", "Copy the path"])
+        self.assertEqual(t["noInterviewObject"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Start the team", "Add the challenger", "Refresh", "Copy the path"])
         self.assertTrue(t["noInterviewObject"]["disabled"] and t["noInterviewObject"]["text"])
         # with a brief: no question
         self.assertTrue(t["briefEnabled"] and t["noReason"])

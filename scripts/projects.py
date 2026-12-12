@@ -2487,8 +2487,10 @@ IDEA_TEXT_MAX = 8000
 IDEA_NOTES_MAX = 4096
 IDEA_HANDLES = {"if-pm": ("pm", "PM"), "if-product": ("product", "Product"),
                 "if-architect": ("architect", "Architect"),
-                "if-architect-2": ("architect-2", "Architect 2"), "if-ux": ("ux", "UX"), "if-qa": ("qa", "QA")}
-IDEA_OPTIONAL = ("if-product", "if-architect", "if-architect-2")
+                "if-architect-2": ("architect-2", "Architect 2"), "if-ux": ("ux", "UX"), "if-qa": ("qa", "QA"),
+                "if-challenger": ("challenger", "Challenger")}
+IDEA_OPTIONAL = ("if-product", "if-architect", "if-architect-2", "if-challenger")
+CHALLENGER = "if-challenger"
 INTERVIEW_PROFILE = "if-interviewer"
 IDEA_NOTES = (
     "Idea: {name} (client {client}). Planning folder: {path}\n"
@@ -2516,6 +2518,16 @@ IDEA_NOTES = (
     "a conflict with an answer, a risk that changes the plan, or a question for the operator.\n"
     "A member may question another member by @mention where their areas meet; the lead closes the\n"
     "exchange. Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
+    "Positions: to disagree with a member or with an answer of the operator is not restating: say\n"
+    "it, with the fact. A member that changes a position it gave names the new fact that defeats\n"
+    "its earlier reason; that the operator or a member asked is not such a fact. The operator\n"
+    "decides, and hears the case against first.\n"
+    "Architects: when two are seated the lead names both on every architecture point; each says\n"
+    "where it differs from the other, or what it checked.\n"
+    "Challenger (when seated): it argues against what the room is about to record. The lead calls\n"
+    "it before a closing message, and also before it writes a change to the scope or the\n"
+    "repository layout that an operator message asked for; each challenge gets an outcome under\n"
+    "\"## Challenges\" in open-questions.md.\n"
     "The lead keeps idea.md (the operator's own words) and the list of open questions in the\n"
     "planning folder. Approval of the plan is the operator's explicit word."
 )
@@ -3159,6 +3171,76 @@ def cmd_idea_notify(home, args):
     return out
 
 
+def idea_name_list(option, what):
+    """The names of `--add` or `--remove` (comma separated), each one checked as a name."""
+    if option is None:
+        return []
+    return [check_name(n.strip(), what) for n in option.split(",")]
+
+
+def cmd_idea_members(home, args):
+    """Change the roster of the idea's room and keep the room (contract 12.14.5)."""
+    if args.add is None and args.remove is None:
+        raise ProjectsError("give --add or --remove")
+    add, remove = idea_name_list(args.add, "member"), idea_name_list(args.remove, "member")
+    entry = dict(find_idea(load_registry(home), args.slug))
+    if entry.get("status") != "planning":
+        raise ProjectsError(f"idea {entry.get('slug')!r} is {entry.get('status')!r}, not 'planning'")
+    stored = [m for m in entry.get("members") or [] if isinstance(m, str)]
+    for name in remove:
+        if name not in stored:
+            raise ProjectsError(f"{name} is not a member of the room")
+    for name in add:
+        if name in stored:
+            raise ProjectsError(f"{name} is a member already")
+    both = [n for n in add if n in remove]
+    if both:
+        raise ProjectsError(f"{both[0]} is in --add and in --remove")
+    pm = load_settings(home)[1]["pmProfile"]
+    target = idea_members(",".join([*(m for m in stored if m not in remove), *add]), pm)
+    missing = [m for m in add if not (home / "profiles" / m).is_dir()]
+    if missing:
+        raise ProjectsError(f"no profile directory under {home / 'profiles'} for {', '.join(missing)}: "
+                            "create the profiles with install.sh --create-profiles")
+    rooms = room_client()
+    try:
+        state = room_rpc(home, "groups.state", {"room_id": entry.get("room")})
+    except rooms.RoomError as error:
+        warning = f"idea {entry.get('slug')}: the planning room could not be read: {error}"
+        if error.reason == "permission_denied":
+            warning += " (the gateway does not know this room, or this connection may not read it)"
+        raise ProjectsError(warning)
+    status = state.get("driver_status") if isinstance(state.get("driver_status"), dict) else {}
+    if status.get("working"):
+        raise ProjectsError("the team is still working")
+    room = state.get("room") if isinstance(state.get("room"), dict) else {}
+    revision = room.get("revision")
+    present = [m.get("member_id") for m in room.get("members") or [] if isinstance(m, dict)]
+    if add:
+        caps = room_call(home, "groups.capabilities", {})
+        seatable = caps.get("seatable_profiles") if isinstance(caps.get("seatable_profiles"), list) else []
+        unserved = [m for m in add if m not in seatable]
+        if unserved:
+            raise ProjectsError(f"the gateway does not serve the profile(s) {', '.join(unserved)}: a running gateway "
+                                "serves a new profile after its next profile rescan or a restart")
+    changed = present != target
+    if changed:
+        room_call(home, "groups.members.update", {
+            "room_id": entry["room"], "expected_revision": revision,
+            "event_id": idea_event_id(entry["room"], "members", str(revision), *target),
+            "members": [idea_member(m) for m in target]})
+    context = idea_context(entry.get("name") or entry["slug"], entry.get("client"), entry.get("path"), pm)
+    context_changed = idea_set_context(home, entry["room"], context)
+    with registry_lock(home):
+        data = load_registry(home)
+        for item in ideas_of(data):
+            if item.get("slug") == entry["slug"]:
+                item["members"] = target
+        write_json_atomic(registry_path(home), data)
+    return {"slug": entry["slug"], "members": target, "added": add, "removed": remove, "changed": changed,
+            "contextChanged": context_changed}
+
+
 def cmd_idea_context(home, args):
     entry = find_idea(load_registry(home), args.slug)
     pm = load_settings(home)[1]["pmProfile"]
@@ -3243,6 +3325,15 @@ STAGE_PLAN_MESSAGE = (
     "plan: one reply each, no new features. 3. Fix them, set the spec status to review, render spec.html and post the "
     "digest in at most 300 words: goals, the repositories with their features, the assumptions, what is out of scope. "
     "End with: \"Approve the plan on the Projects page, or tell me what to change.\"")
+CHALLENGE = (
+    "\n"
+    "Challenge round: after the other members have answered and before your closing message, post one message "
+    "that mentions the challenger alone (its handle is \"challenger\") and lists each decision you are about to "
+    "record, the operator's answers among them, and each change to the scope or to the repository layout. The "
+    "challenger answers once. Give each challenge an outcome under \"## Challenges\" in open-questions.md: held "
+    "(with the fact that defeats the challenge), changed (what changed), or a question for the operator in "
+    "questions.json. After the report, your closing message has the line \"Argued against:\" and one line for each "
+    "challenge with its outcome; these lines are outside the word limit.")
 STAGE_APPROVED_MESSAGE = ("[Planning process: stage Approved]\n"
                           "The operator approved the plan at commit {sha}. @{pm} do this: set the spec status to approved, "
                           "commit, and confirm in one line. No other member replies.")
@@ -3256,7 +3347,7 @@ def stage_idea_message(kickoff, pm):
     return STAGE_IDEA_MESSAGE.format(kickoff=kickoff, pm=pm)
 
 
-def stage_review_message(round_number, answered, sha, note, pm, revise=False):
+def stage_review_message(round_number, answered, sha, note, pm, revise=False, challenger=False):
     """The REVIEW message, or with `revise` the plan revision message (contract 12.13). `answered`: [(question,
     answer)] in the order of the answers. Over 8000 characters the
     answer list is cut and a line `(N more: see questions.json)` closes it."""
@@ -3273,7 +3364,8 @@ def stage_review_message(round_number, answered, sha, note, pm, revise=False):
             parts.append('"' + one_line(answer["text"]) + '"')
         lines.append(f"{question['id']} {one_line(question['text'])[:80]}: " + " | ".join(parts))
     head = (STAGE_REVISE_HEAD if revise else STAGE_REVIEW_HEAD).format(round=round_number, count=len(answered), sha=sha)
-    tail = (f"Note from the operator: {note}\n" if note else "") + (STAGE_REVISE_TAIL if revise else STAGE_REVIEW_TAIL).format(pm=pm)
+    tail = (f"Note from the operator: {note}\n" if note else "") + (STAGE_REVISE_TAIL if revise else STAGE_REVIEW_TAIL).format(pm=pm) \
+        + (CHALLENGE if challenger else "")
 
     def build(shown):
         body = "\n".join(lines[:shown] + ([f"({len(lines) - shown} more: see questions.json)"] if shown < len(lines) else []))
@@ -3712,7 +3804,7 @@ def cmd_idea_answer(home, args):
             if sha is None:
                 raise ProjectsError("no question of the answers file is open: nothing to answer")
         message = stage_review_message(number, [(by_id[a["id"]], by_id[a["id"]]["answer"]) for a in answers], sha, note, pm,
-                                       revise=revise)
+                                       revise=revise, challenger=CHALLENGER in (entry.get("members") or []))
         try:
             seq = idea_send(home, entry, idea_event_id(entry["room"], "review", message), message)
         except ProjectsError as error:
@@ -3740,7 +3832,8 @@ def cmd_idea_plan(home, args):
                 question.update(status="assumed", answer={"option": best, "text": None, "at": at})
             write_json_atomic(folder / QUEUE_FILE, data)
             idea_commit_file(folder, "assumptions: plan")
-        message = STAGE_PLAN_MESSAGE.format(count=len(opened), pm=pm)
+        message = STAGE_PLAN_MESSAGE.format(count=len(opened), pm=pm) \
+            + (CHALLENGE if CHALLENGER in (entry.get("members") or []) else "")
         try:
             seq = idea_send(home, entry, idea_event_id(entry["room"], "plan", str(idea_round_of(entry)), message), message)
         except ProjectsError as error:
@@ -3880,6 +3973,10 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true")
     p = command("context", g)
     p.add_argument("--slug", required=True)
+    p = command("members", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--add")
+    p.add_argument("--remove")
     p = command("questions", g)
     p.add_argument("--slug", required=True)
     p.add_argument("--request", action="store_true")
@@ -3933,7 +4030,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("spec", "comment-remove"): cmd_spec_comment_remove,
             ("idea", "add"): cmd_idea_add, ("idea", "list"): cmd_idea_list, ("idea", "show"): cmd_idea_show,
             ("idea", "say"): cmd_idea_say, ("idea", "log"): cmd_idea_log, ("idea", "remove"): cmd_idea_remove,
-            ("idea", "notify"): cmd_idea_notify, ("idea", "context"): cmd_idea_context,
+            ("idea", "notify"): cmd_idea_notify, ("idea", "context"): cmd_idea_context, ("idea", "members"): cmd_idea_members,
             ("idea", "questions"): cmd_idea_questions, ("idea", "answer"): cmd_idea_answer,
             ("idea", "plan"): cmd_idea_plan, ("idea", "approve"): cmd_idea_approve,
             ("idea", "continue"): cmd_idea_continue,

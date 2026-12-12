@@ -32,13 +32,14 @@ ROLE_SKILLS["if-pm"] = PM_SKILLS
 PLANNING = ("if-product", "if-architect", "if-ux", "if-qa")        # contract 12.4: SOUL.md, guard, no skill
 INTERVIEWER = "if-interviewer"                                      # contract 12.10: interview guard, clarify on
 ARCHITECT2 = "if-architect-2"                                       # contract 12.10: own provider and model
-ALL_ROLES = tuple(ROLES) + PLANNING + (INTERVIEWER, ARCHITECT2)     # install.sh's ROLES, in its order
-GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING + (ARCHITECT2,)
-NO_SKILL = PLANNING + (INTERVIEWER, ARCHITECT2)                     # roles with a SOUL.md and no skill
+CHALLENGER = "if-challenger"                                        # contract 12.14: as if-architect-2, own env variables
+ALL_ROLES = tuple(ROLES) + PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)     # install.sh's ROLES, in its order
+GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING + (ARCHITECT2, CHALLENGER)
+NO_SKILL = PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)                     # roles with a SOUL.md and no skill
 PM = "if-pm"                                                        # contract 12.6: the planning guard
 UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED and r not in (PM, INTERVIEWER))
 PLANNING_MATCHER = "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
-CARD_ROLES = tuple(r for r in ALL_ROLES if r not in ("if-pm", ARCHITECT2))   # get ISSUE_FLOW_MODEL_STANDARD on creation
+CARD_ROLES = tuple(r for r in ALL_ROLES if r not in ("if-pm", ARCHITECT2, CHALLENGER))   # get ISSUE_FLOW_MODEL_STANDARD on creation
 SKILL_CARD_ROLES = tuple(r for r in ROLES if r != "if-pm")         # card roles that carry one skill
 NEW_ROLES = ("if-auditor", "if-explorer", "if-scribe")
 SHARED = ["forge.md", "ste.md", "external-apis.md", "finding-policy.md"]
@@ -80,7 +81,7 @@ def build_repo(dest):
             (dest / "profiles" / role / "SOUL.md").write_text("placeholder %s soul\n" % role)
     # the planning roles have a SOUL.md and no skill; a SOUL.md not written yet gets a placeholder in
     # this copy only (TestPlanningSources checks the real repository)
-    for role in PLANNING + (INTERVIEWER, ARCHITECT2):
+    for role in PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER):
         if not (dest / "profiles" / role / "SOUL.md").is_file():
             (dest / "profiles" / role).mkdir(parents=True, exist_ok=True)
             (dest / "profiles" / role / "SOUL.md").write_text("placeholder %s soul\n" % role)
@@ -611,8 +612,8 @@ class Profiles(InstallBase):
         r = self.run_install("--create-profiles")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         creates = [c for c in self.calls() if " profile create " in c]
-        self.assertEqual(len(creates), 11, creates)  # all but if-worker and if-checker were missing
-        for c, role in zip(creates, ("if-pm", "if-verifier", "if-auditor", "if-explorer", "if-scribe") + PLANNING + (INTERVIEWER, ARCHITECT2)):
+        self.assertEqual(len(creates), 12, creates)  # all but if-worker and if-checker were missing
+        for c, role in zip(creates, ("if-pm", "if-verifier", "if-auditor", "if-explorer", "if-scribe") + PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)):
             self.assertIn("profile create %s " % role, c)
         for c in creates:
             self.assertIn("--no-alias", c)
@@ -1212,7 +1213,7 @@ class NewRoles(InstallBase):
         self.assertEqual(r.returncode, 0, r.stderr)
         have = sorted(role for role in ALL_ROLES if (self.profile(role) / "hooks" / "readonly-guard.py").exists()
                       and role not in (PM, INTERVIEWER))     # those two have the file as the planning guard's engine
-        self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer", *PLANNING, ARCHITECT2]))
+        self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer", *PLANNING, ARCHITECT2, CHALLENGER]))
         sets = [c for c in self.calls() if " config set " in c and "readonly-guard.py" in c]
         self.assertEqual(sorted(Path(c.split()[0].split("=", 1)[1]).name for c in sets), have)
         for role in ("if-scribe", "if-worker"):
@@ -1294,7 +1295,7 @@ class ModelStep(InstallBase):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "m1"})
         self.assertEqual(r.returncode, 0, r.stderr)
         got = sorted(Path(c.split()[0].split("=", 1)[1]).name for c in self.model_calls())
-        self.assertEqual(got, sorted(["if-auditor", "if-explorer", "if-scribe", "if-verifier", *PLANNING, INTERVIEWER]))   # not if-architect-2: its model is model.default/provider
+        self.assertEqual(got, sorted(["if-auditor", "if-explorer", "if-scribe", "if-verifier", *PLANNING, INTERVIEWER]))   # not if-architect-2, if-challenger: their model is model.default/provider
         for role in ("if-worker", "if-checker"):
             self.assertIn("model=-", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
         # without the variable: ACTION lines only for the created ones
@@ -2044,7 +2045,7 @@ class InterviewerAndArchitect2(InstallBase):
     def test_help_and_closing_notes_name_both_roles(self):
         out = self.run_install("--help").stdout
         for text in (INTERVIEWER, ARCHITECT2, "ISSUE_FLOW_ARCHITECT_2_PROVIDER", "ISSUE_FLOW_ARCHITECT_2_MODEL",
-                     "--interview", "thirteen"):
+                     "--interview", "fourteen"):
             self.assertIn(text, out)
         self.assertIn("the hermes CLI only for --create-profiles", out)
         self.assertNotIn("set -euo", out)
@@ -2055,6 +2056,156 @@ class InterviewerAndArchitect2(InstallBase):
                 self.assertIn("HERMES_HOME=%s %s %s" % (self.profile(role), FAKE, cmd), r.stdout, (role, cmd))
         self.assertIn("if-architect-2", r.stdout.split("A running gateway")[1])
         self.assertIn("interview", r.stdout.split("A running gateway")[1])
+
+
+class Challenger(InstallBase):
+    """Contract 12.14.2: if-challenger as if-architect-2, with its own two variables."""
+
+    NEW = (CHALLENGER,)
+    DESCRIPTIONS = {
+        CHALLENGER: "issue-flow challenger: argues against what a planning room is about to record, the operator's answers included; read-only.",
+    }
+
+    def hooks(self, role=CHALLENGER):
+        return self.profile(role) / "hooks"
+
+    def summary(self, r, role):
+        return [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0]
+
+    def model_calls(self, role):
+        return [c for c in self.calls() if c.startswith("HERMES_HOME=%s " % self.profile(role)) and " config set model" in c]
+
+    def test_the_real_repository_has_a_soul(self):
+        self.assertTrue((ROOT / "profiles" / CHALLENGER / "SOUL.md").read_text().strip())
+
+    def test_creation_soul_description_and_no_skill(self):
+        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        creates = [c for c in self.calls() if " profile create %s " % CHALLENGER in c]
+        self.assertEqual(len(creates), 1)
+        self.assertIn(self.DESCRIPTIONS[CHALLENGER], creates[0])
+        self.assertEqual((self.profile(CHALLENGER) / "SOUL.md").read_bytes(),
+                         (self.repo / "profiles" / CHALLENGER / "SOUL.md").read_bytes())
+        self.assertEqual(list((self.profile(CHALLENGER) / "skills").iterdir()), [])
+        line = self.summary(r, CHALLENGER)
+        self.assertIn("skill=- skills=- soul=installed", line)
+        self.assertIn("profile=created", line)
+        self.assertIn("tools=set", line)
+
+    def test_a_missing_soul_stops_the_run_before_any_change(self):
+        self.make_profiles()
+        (self.repo / "profiles" / CHALLENGER / "SOUL.md").unlink()
+        before = snapshot(self.home)
+        r = self.run_install()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("missing %s" % (self.repo / "profiles" / CHALLENGER / "SOUL.md"), r.stderr)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_challenger_has_the_toolsets_of_if_architect_2(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertEqual(self.tool_state(CHALLENGER), self.tool_state(ARCHITECT2))
+        self.assertEqual(self.tool_state(CHALLENGER)["clarify"], "disabled")
+
+    def test_challenger_has_the_read_only_guard_and_not_the_planning_guard(self):
+        self.make_profiles()
+        r = self.run_install()
+        cfg = (self.profile(CHALLENGER) / "config.yaml").read_text()
+        self.assertIn("readonly-guard.py", cfg)
+        self.assertNotIn("planning-guard", cfg)
+        self.assertFalse((self.hooks(CHALLENGER) / "planning-guard.py").exists())
+        self.assertTrue((self.hooks(CHALLENGER) / "readonly-guard.py").is_file())
+        self.assertIn("guard=installed,registered", self.summary(r, CHALLENGER))
+
+    def test_challenger_gets_two_config_set_calls_with_the_defaults(self):
+        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        home = self.profile(CHALLENGER)
+        self.assertEqual(self.model_calls(CHALLENGER), ["HERMES_HOME=%s config set model.default gpt-6.2-astra" % home,
+                                                        "HERMES_HOME=%s config set model.provider openai-codex" % home])
+        cfg = (home / "config.yaml").read_text()
+        self.assertIn("model.default: gpt-6.2-astra", cfg)
+        self.assertIn("model.provider: openai-codex", cfg)
+        self.assertNotIn("std-m", cfg)
+        self.assertIn("model=openai-codex/gpt-6.2-astra", self.summary(r, CHALLENGER))
+        self.assertFalse([c for c in self.calls() if " config set model " in c and str(home) in c])
+
+    def test_challenger_values_come_from_its_own_variables(self):
+        env = {"ISSUE_FLOW_CHALLENGER_PROVIDER": "prov-x", "ISSUE_FLOW_CHALLENGER_MODEL": "mod-y",
+               "ISSUE_FLOW_ARCHITECT_2_PROVIDER": "prov-a", "ISSUE_FLOW_ARCHITECT_2_MODEL": "mod-a"}
+        r = self.run_install("--create-profiles", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        home = self.profile(CHALLENGER)
+        self.assertEqual(self.model_calls(CHALLENGER), ["HERMES_HOME=%s config set model.default mod-y" % home,
+                                                        "HERMES_HOME=%s config set model.provider prov-x" % home])
+        self.assertIn("model=prov-x/mod-y", self.summary(r, CHALLENGER))
+        home2 = self.profile(ARCHITECT2)     # the output for the existing role does not change
+        self.assertEqual(self.model_calls(ARCHITECT2), ["HERMES_HOME=%s config set model.default mod-a" % home2,
+                                                        "HERMES_HOME=%s config set model.provider prov-a" % home2])
+        self.assertIn("model=prov-a/mod-a", self.summary(r, ARCHITECT2))
+
+    def test_the_architect_2_variables_do_not_reach_the_challenger_and_the_reverse(self):
+        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_CHALLENGER_MODEL": "mod-y"})
+        self.assertIn("model=openai-codex/mod-y", self.summary(r, CHALLENGER))
+        self.assertIn("model=openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+
+    def test_an_empty_variable_means_the_default(self):
+        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_CHALLENGER_PROVIDER": "", "ISSUE_FLOW_CHALLENGER_MODEL": ""})
+        self.assertIn("model=openai-codex/gpt-6.2-astra", self.summary(r, CHALLENGER))
+
+    def test_a_failing_config_set_is_reported_with_both_commands(self):
+        r = self.run_install("--create-profiles", env={"FAKE_CONFIG_FAIL": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("model=FAILED:openai-codex/gpt-6.2-astra", self.summary(r, CHALLENGER))
+        self.assertIn("%s: ACTION NEEDED: setting the model failed" % CHALLENGER, r.stdout)
+        self.assertIn("-p if-challenger config set model.default gpt-6.2-astra", r.stdout)
+        self.assertIn("-p if-challenger config set model.provider openai-codex", r.stdout)
+
+    def test_a_second_run_changes_nothing_and_sets_nothing(self):
+        self.assertEqual(self.run_install("--create-profiles").returncode, 0)
+        before, n = snapshot(self.home), len(self.all_calls())
+        r = self.run_install("--create-profiles")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual([c for c in self.all_calls()[n:] if " config " in c], [])
+        self.assertIn("guard=unchanged,registered", self.summary(r, CHALLENGER))
+        self.assertIn("model=-", self.summary(r, CHALLENGER))
+
+    def test_dry_run_changes_nothing_and_reports_both_steps(self):
+        r = self.run_install("--dry-run", "--create-profiles")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(list(self.home.rglob("*")), [])
+        self.assertEqual(self.all_calls(), [])
+        self.assertIn("[dry-run] if-challenger: create profile", r.stdout)
+        self.assertIn("[dry-run] if-challenger: set model: HERMES_HOME=%s %s config set model.default gpt-6.2-astra;"
+                      % (self.profile(CHALLENGER), FAKE), r.stdout)
+        self.assertIn("config set model.provider openai-codex", r.stdout)
+        self.assertIn("model=would-set:openai-codex/gpt-6.2-astra", self.summary(r, CHALLENGER))
+
+    def test_uninstall_removes_the_guard_file_and_keeps_the_soul(self):
+        self.make_profiles()
+        self.run_install()
+        r = self.run_install("--uninstall")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.hooks(CHALLENGER) / "readonly-guard.py").exists())
+        self.assertTrue((self.profile(CHALLENGER) / "SOUL.md").is_file())
+        self.assertIn("guard=removed,config-entry-remains", self.summary(r, CHALLENGER))
+        r = self.run_install("--uninstall")
+        self.assertIn("if-challenger", r.stdout)
+
+    def test_uninstall_of_an_absent_profile(self):
+        self.assertIn("SUMMARY %s: profile=absent" % CHALLENGER, self.run_install("--uninstall").stdout)
+
+    def test_help_and_closing_notes_name_the_challenger(self):
+        out = self.run_install("--help").stdout
+        for text in (CHALLENGER, "ISSUE_FLOW_CHALLENGER_PROVIDER", "ISSUE_FLOW_CHALLENGER_MODEL", "gpt-6.2-astra"):
+            self.assertIn(text, out)
+        self.make_profiles()
+        r = self.run_install()
+        for cmd in ("config set hooks_auto_accept true", "hooks doctor"):
+            self.assertIn("HERMES_HOME=%s %s %s" % (self.profile(CHALLENGER), FAKE, cmd), r.stdout, cmd)
+        self.assertIn("if-challenger", r.stdout.split("A running gateway")[1])
+        self.assertIn("ISSUE_FLOW_CHALLENGER_PROVIDER", r.stdout)
 
 
 if __name__ == "__main__":

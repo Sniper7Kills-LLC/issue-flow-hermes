@@ -11,7 +11,8 @@ DELETE .../spec/comments/{id}) map to `projects.py spec show|page|comment|commen
 One more route (contract 11.8): GET /projects/{slug}/pm-session maps to `projects.py pm-session` (the PM's conversation of the
 project, read-only from the PM profile's state.db, or null).
 
-Two more (contract 12.11: POST /ideas/{slug}/restart, POST /ideas/{slug}/wake) map to `idea restart|wake`. Every `idea` command
+Two more (contract 12.11: POST /ideas/{slug}/restart, POST /ideas/{slug}/wake) map to `idea restart|wake`; POST /ideas/{slug}/members
+(contract 12.14.5, body {"add": [...], "remove": [...]}) maps to `idea members`. Every `idea` command
 but `idea list` gets a gateway ticket from one kept `hermes gateway tickets --serve` child (class TicketServer) and receives it
 as one JSON line on stdin with --ticket-stdin: a ticket is never on a command line, in the environment, in a log or in an error.
 
@@ -718,6 +719,29 @@ def wake_idea(slug):
     return projects_cli(["idea", "wake", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
 
 
+def members_idea(slug, body):
+    """POST /ideas/{slug}/members (contract 12.14.5): `add` and `remove` are lists of profile names, each optional,
+    at least one name in all."""
+    slug = need_name(slug, "slug")
+    body = need_body(body)
+    args = ["idea", "members", "--slug", slug]
+    given = 0
+    for key in ("add", "remove"):
+        names = body.get(key)
+        if names is None:
+            continue
+        if not isinstance(names, list):
+            raise PluginError(400, f"{key} is not valid: a list of profile names")
+        for name in names:
+            need_name(name, key)
+        if names:
+            args.append(f"--{key}=" + ",".join(names))
+        given += len(names)
+    if not given:
+        raise PluginError(400, "add or remove is not valid: name at least one profile")
+    return projects_cli(args, IDEA_ADD_TIMEOUT)
+
+
 def list_clients():
     projects = list_projects(cards=False)["projects"]
     return {"clients": sorted({p.get("client") for p in projects if p.get("client")})}
@@ -834,6 +858,10 @@ else:
     @router.post("/ideas/{slug}/wake")
     def route_idea_wake(slug: str):
         return _call(wake_idea, slug)
+
+    @router.post("/ideas/{slug}/members")
+    def route_idea_members(slug: str, body: dict):
+        return _call(members_idea, slug, body)
 
     @router.get("/projects/{slug}")
     def route_get(slug: str):

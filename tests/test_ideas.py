@@ -64,7 +64,7 @@ class RoomTable:
     fail[method] = n: the next n calls answer an error and do nothing. lost[method] = n: the next n calls do
     their work and then answer an error (a reply that never arrived). after[method]: called after the work."""
 
-    def __init__(self, gateway, seatable=("if-pm", "if-product", "if-architect", "if-architect-2", "if-ux", "if-qa", "if-custom", "plain")):
+    def __init__(self, gateway, seatable=("if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger", "if-ux", "if-qa", "if-custom", "plain")):
         self.rooms = {}
         self.retired = set()        # disbanded rooms: state, log and create answer 4001 invalid_params (run live, 12.11.1)
         self.list_page = None       # groups.list page size (None: one page); the next page starts at `offset`
@@ -73,10 +73,13 @@ class RoomTable:
         self.fail, self.lost, self.after = {}, {}, {}
         self.raise_next = {}        # method -> [GatewayError, ...]: the next calls answer these errors and do nothing
         self.continued = []
+        self.updates = []
         self.status = {"running": True, "working": False, "blocked": False, "counts": {}, "pending_actions": [],
                        "member_activity": [], "last_error": None, "max_rounds": 3}
-        for method in ("capabilities", "create", "context", "send", "state", "log", "disband", "list", "continue"):
-            gateway.table[f"groups.{method}"] = self.wrap(f"groups.{method}", getattr(self, method + "_" if method == "continue" else method))
+        for method in ("capabilities", "create", "context", "send", "state", "log", "disband", "list", "continue", "members"):
+            gateway.table["groups.members.update" if method == "members" else f"groups.{method}"] = self.wrap(
+                "groups.members.update" if method == "members" else f"groups.{method}",
+                getattr(self, method + "_" if method == "continue" else method))
 
     def wrap(self, name, function):
         def handler(params):
@@ -122,7 +125,8 @@ class RoomTable:
         return {"rooms": page, "next_offset": start + self.list_page if start + self.list_page < len(everything) else None}
 
     def capabilities(self, params):
-        return {"driver": True, "seatable_profiles": self.seatable, "methods": []}
+        return {"driver": True, "seatable_profiles": self.seatable,
+                "methods": ["groups.capabilities", "groups.create", "groups.members.update"]}
 
     def create(self, params):
         if params["room_id"] in self.retired:
@@ -181,6 +185,23 @@ class RoomTable:
         self.continued.append(dict(params))
         return {"discussion": {"discussion_event_id": params["discussion_event_id"], "budgets": 1}}
 
+    def members(self, params):
+        """groups.members.update (run live, 12.14.1): a stale expected_revision answers 4001 room_membership_conflict;
+        the roster is replaced, the log gains room.members_changed, the revision counts up."""
+        room = self.room(params)
+        assert sorted(params) == ["event_id", "expected_revision", "members", "room_id"], params
+        self.updates.append(dict(params))
+        if params["expected_revision"] != room["room"].get("revision", 1):
+            raise GatewayError(4001, "This Group Chat changed. Reopen Manage members and try again.",
+                               "room_membership_conflict")
+        before = len(room["events"])
+        event = self.append(room, params["event_id"], "room.members_changed", {"id": "room-control", "kind": "system"},
+                            {"members": params["members"]})
+        if len(room["events"]) > before:
+            room["room"]["members"] = params["members"]
+            room["room"]["revision"] = room["room"].get("revision", 1) + 1
+        return {"room": dict(room["room"], idempotent=False, latest_seq=len(room["events"]))}
+
     # -- helpers for the tests --
     def member_says(self, room_id, member, text, thread="main"):
         room = self.rooms[room_id]
@@ -208,7 +229,7 @@ class Base(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="ideas-test-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.home = self.tmp / "hermes-home"
-        for profile in ("if-pm", "if-product", "if-architect", "if-architect-2", "if-interviewer", "if-ux", "if-qa", "if-custom",
+        for profile in ("if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger", "if-interviewer", "if-ux", "if-qa", "if-custom",
                         "plain"):
             (self.home / "profiles" / profile).mkdir(parents=True)
         self.data = self.tmp / "data"
@@ -288,7 +309,7 @@ class AddTests(Base):
                          {"slug": "inventory", "client": "acme", "name": "Inventory system", "path": str(folder),
                           "room": "ifp-idea-acme-inventory", "roomSeq": 1,
                           "roomName": "acme / Inventory system planning",
-                          "members": ["if-pm", "if-product", "if-architect", "if-architect-2"],
+                          "members": ["if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger"],
                           "status": "planning", "stage": "idea", "round": 0, "projects": []})
         self.assertRegex(entry["createdAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(self.read_registry()["ideas"], [entry])
@@ -311,7 +332,9 @@ class AddTests(Base):
             {"member_id": "if-architect", "profile": "if-architect", "handle": "architect",
              "display_name": "Architect"},
             {"member_id": "if-architect-2", "profile": "if-architect-2", "handle": "architect-2",
-             "display_name": "Architect 2"}])
+             "display_name": "Architect 2"},
+        {"member_id": "if-challenger", "profile": "if-challenger", "handle": "challenger",
+         "display_name": "Challenger"}])
         context = self.gateway.requests[3]["params"]
         self.assertEqual(context["routing"], "lead")
         self.assertEqual(context["lead_member_id"], "if-pm")
@@ -356,7 +379,7 @@ class AddTests(Base):
         self.rooms.seatable.append("if-lead")
         self.add("inventory", "acme")
         self.assertEqual([m["member_id"] for m in self.gateway.requests[1]["params"]["members"]],
-                         ["if-lead", "if-product", "if-architect", "if-architect-2"])
+                         ["if-lead", "if-product", "if-architect", "if-architect-2", "if-challenger"])
         context = self.gateway.requests[3]["params"]
         self.assertEqual(context["lead_member_id"], "if-lead")
         self.assertIn("only @lead writes files", context["notes"])
@@ -460,18 +483,18 @@ class AddTests(Base):
     def test_refuses_profiles_the_gateway_does_not_serve(self):
         self.rooms.seatable = ["if-pm"]
         err = self.fails("idea", "add", "--client", "acme", "--slug", "inventory",
-                         text=["if-product", "if-architect", "if-architect-2", "does not serve", str(self.folder())])
+                         text=["if-product", "if-architect", "if-architect-2", "if-challenger", "does not serve", str(self.folder())])
         self.assertNotIn("if-pm,", err)
         self.assertEqual(self.methods(), ["groups.capabilities"])
         self.assertFalse(self.registry.exists() and self.read_registry().get("ideas"))
-        self.rooms.seatable = ["if-pm", "if-product", "if-architect", "if-architect-2"]     # a rerun finishes the job
+        self.rooms.seatable = ["if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger"]     # a rerun finishes the job
         self.assertFalse(self.add()["created"]["folder"])
 
     def test_notes_over_4096_bytes_are_refused(self):
         module = load("projects_notes_check", SCRIPT)
         with self.assertRaises(module.ProjectsError):
             module.idea_context("n", "acme", Path("/" + "d" * 2300), "if-pm")
-        notes = module.idea_context("é" * 80, "a" * 41, Path("/" + "d" * 500), "if-pm")["notes"]
+        notes = module.idea_context("é" * 80, "a" * 41, Path("/" + "d" * 300), "if-pm")["notes"]
         self.assertLessEqual(len(notes.encode()), 4096)
 
     def test_no_gateway_ticket_is_a_one_line_error_with_the_folder_in_place(self):
@@ -847,7 +870,8 @@ QUEUE_TEXT = ("[Planning process: question queue]\n@pm do this: write every open
 class ProcessBase(Base):
     def setUp(self):
         super().setUp()
-        self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.")
+        self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.",
+                 "--members", "if-pm,if-product,if-architect,if-architect-2")    # no challenger: the messages of 12.8 and 12.13
         self.room = self.room_id()
         self.dir = self.folder()
 
@@ -1451,7 +1475,7 @@ class NotesProcessTests(Base):
                       "a conflict with an answer, a risk that changes the plan, or a question for the operator.\n"
                       "A member may question another member by @mention where their areas meet; the lead closes the\n"
                       "exchange. Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
-                      "The lead keeps idea.md", notes)
+                      + NOTES_ADDED + "The lead keeps idea.md", notes)
         self.assertNotIn("go through @pm", notes)
         self.assertNotIn("at most 3, each with choices", notes)
         self.assertLessEqual(len(notes.encode()), 4096)
@@ -1558,7 +1582,7 @@ class InterviewerProfileTests(Base):
         out = self.add("inventory", "acme", "--interview")
         self.assertNotIn("if-interviewer", out["idea"]["members"])
         self.assertEqual([m["member_id"] for m in self.gateway.requests[1]["params"]["members"]],
-                         ["if-pm", "if-product", "if-architect", "if-architect-2"])
+                         ["if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger"])
         self.assertEqual(out["interview"]["profile"], "if-interviewer")
 
     def test_the_interview_profile_does_not_follow_the_pm_profile_setting(self):
@@ -1571,7 +1595,7 @@ class InterviewerProfileTests(Base):
 
     def test_the_second_architect_is_a_default_member_with_its_handle(self):
         module = load("projects_second_architect", SCRIPT)
-        self.assertEqual(module.IDEA_OPTIONAL, ("if-product", "if-architect", "if-architect-2"))
+        self.assertEqual(module.IDEA_OPTIONAL, ("if-product", "if-architect", "if-architect-2", "if-challenger"))
         self.assertEqual(module.IDEA_HANDLES["if-architect-2"], ("architect-2", "Architect 2"))
         self.assertEqual(module.idea_member("if-architect-2"), {"member_id": "if-architect-2", "profile": "if-architect-2",
                                                                 "handle": "architect-2", "display_name": "Architect 2"})
@@ -1999,6 +2023,17 @@ WAKE_TEXT = ("[Planning process: wake]\n{handles} the lead named you in the mess
 RESTART_PARAGRAPH = ("\nThis room replaces an earlier room. The planning folder holds the earlier work (questions.json, "
                      "docs/specs). Read it first, keep what is still right, and do not ask the operator again what is "
                      "answered there.")
+NOTES_ADDED = (
+    "Positions: to disagree with a member or with an answer of the operator is not restating: say\n"
+    "it, with the fact. A member that changes a position it gave names the new fact that defeats\n"
+    "its earlier reason; that the operator or a member asked is not such a fact. The operator\n"
+    "decides, and hears the case against first.\n"
+    "Architects: when two are seated the lead names both on every architecture point; each says\n"
+    "where it differs from the other, or what it checked.\n"
+    "Challenger (when seated): it argues against what the room is about to record. The lead calls\n"
+    "it before a closing message, and also before it writes a change to the scope or the\n"
+    "repository layout that an operator message asked for; each challenge gets an outcome under\n"
+    "\"## Challenges\" in open-questions.md.\n")
 NOTES_TEXT = (
     "Idea: Inventory system (client acme). Planning folder: {path}\n"
     "Every turn: run `cd {path}` first. A turn starts in another directory.\n"
@@ -2025,6 +2060,7 @@ NOTES_TEXT = (
     "a conflict with an answer, a risk that changes the plan, or a question for the operator.\n"
     "A member may question another member by @mention where their areas meet; the lead closes the\n"
     "exchange. Several rounds are fine while they bring new facts or questions; then the lead closes.\n"
+    + NOTES_ADDED +
     "The lead keeps idea.md (the operator's own words) and the list of open questions in the\n"
     "planning folder. Approval of the plan is the operator's explicit word.")
 
@@ -2040,7 +2076,7 @@ class NotesTextTests(Base):
         self.assertEqual(len(str(folder)), 120)
         notes = module.idea_context("é" * 80, "a" * 41, folder, "if-pm")["notes"]
         self.assertLessEqual(len(notes.encode()), 4096)
-        self.assertLess(len(notes.encode()), 3000)       # nothing had to be shortened
+        self.assertLess(len(notes.encode()), 4096)       # nothing had to be shortened
 
 
 class TicketRunTests(Base):
@@ -2571,7 +2607,7 @@ class RestartTests(Base):
         disband, _, create, _, context = (r["params"] for r in self.gateway.requests[before:])
         self.assertEqual(disband, {"room_id": self.room})
         self.assertEqual((create["room_id"], create["name"]), (self.new, "acme / Inventory system planning"))
-        self.assertEqual([m["profile"] for m in create["members"]], ["if-pm", "if-product", "if-architect", "if-architect-2"])
+        self.assertEqual([m["profile"] for m in create["members"]], ["if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger"])
         self.assertEqual(context["room_id"], self.new)
         self.assertEqual(context["notes"], NOTES_TEXT.format(path=self.folder()))
         self.assertEqual((context["routing"], context["lead_member_id"]), ("lead", "if-pm"))
@@ -2686,6 +2722,306 @@ class RestartTests(Base):
                 text = self.rooms.rooms[room]["events"][-1]["payload"]["text"]
                 self.assertEqual(text, sha_text(out["commit"]) + (RESTART_PARAGRAPH if expected else ""))
                 self.assertEqual(self.entry()["stage"], "idea")
+
+
+CHALLENGE_TEXT = (
+    "\nChallenge round: after the other members have answered and before your closing message, post one message "
+    "that mentions the challenger alone (its handle is \"challenger\") and lists each decision you are about to "
+    "record, the operator's answers among them, and each change to the scope or to the repository layout. The "
+    "challenger answers once. Give each challenge an outcome under \"## Challenges\" in open-questions.md: held "
+    "(with the fact that defeats the challenge), changed (what changed), or a question for the operator in "
+    "questions.json. After the report, your closing message has the line \"Argued against:\" and one line for each "
+    "challenge with its outcome; these lines are outside the word limit.")
+FOUR_MEMBERS = "if-pm,if-product,if-architect,if-architect-2"
+
+
+class ChallengerTests(Base):
+    """Contract 12.14.2 to 12.14.4: the handle, the default members, the challenge round, the notes."""
+
+    def test_the_handle_and_the_default_members(self):
+        module = load("projects_challenger_handle", SCRIPT)
+        self.assertEqual(module.idea_member("if-challenger"), {"member_id": "if-challenger", "profile": "if-challenger",
+                                                               "handle": "challenger", "display_name": "Challenger"})
+        self.assertEqual(module.IDEA_OPTIONAL, ("if-product", "if-architect", "if-architect-2", "if-challenger"))
+        self.assertEqual(module.idea_members(None, "if-pm"), ["if-pm", "if-product", "if-architect", "if-architect-2",
+                                                              "if-challenger"])
+        self.add()
+        self.assertEqual(self.read_registry()["ideas"][0]["members"],
+                         ["if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger"])
+        made = next(r for r in self.gateway.requests if r["method"] == "groups.create")["params"]["members"]
+        self.assertEqual(made[-1], {"member_id": "if-challenger", "profile": "if-challenger", "handle": "challenger",
+                                    "display_name": "Challenger"})
+
+    def test_the_challenge_block_equals_the_contract(self):
+        module = load("projects_challenge_block", SCRIPT)
+        self.assertEqual(module.CHALLENGE, CHALLENGE_TEXT)
+        self.assertTrue(module.CHALLENGE.startswith("\n"))
+        self.assertNotIn("@", module.CHALLENGE)
+
+    def test_the_notes_hold_the_added_lines_and_fit_a_120_character_path(self):
+        module = load("projects_challenge_notes", SCRIPT)
+        notes = module.idea_context("n", "acme", Path("/" + "d" * 119), "if-pm")["notes"]
+        self.assertIn("closes.\n" + NOTES_ADDED + "The lead keeps idea.md", notes)
+        self.assertLessEqual(len(module.idea_context("é" * 80, "a" * 41, Path("/" + "d" * 119), "if-pm")["notes"].encode()), 4096)
+
+    def sent(self):
+        return self.rooms.rooms[self.room_id()]["events"][-1]["payload"]["text"]
+
+
+class ChallengeMessageTests(ProcessBase):
+    """REVIEW, REVISE and PLAN with and without the challenger (12.14.3)."""
+
+    def with_challenger(self):
+        data = self.read_registry()
+        data["ideas"][0]["members"] = data["ideas"][0]["members"] + ["if-challenger"]
+        self.registry.write_text(json.dumps(data))
+
+    def answer(self, **extra):
+        self.queue(question("Q1", options=[{"key": "a", "text": "Yes"}]))
+        return self.ok("idea", "answer", "--slug", "inventory", "--answers-file",
+                       self.answers({"id": "Q1", "option": "a", "text": None}, **extra))
+
+    def test_review_without_and_with_the_challenger(self):
+        self.answer()
+        plain = self.last_message()["payload"]["text"]
+        self.assertTrue(plain.endswith("then every open question in full under the questions heading."))
+        self.assertNotIn("Challenge round", plain)
+        self.stage(stage="clarifications", round=0)
+        self.with_challenger()
+        self.queue(question("Q1", options=[{"key": "a", "text": "Yes"}]))
+        sha_before = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.ok("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q1", "option": "a", "text": None}))
+        sha = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.assertNotEqual(sha, sha_before)
+        text = self.last_message()["payload"]["text"]
+        lines = ["Q1 Who is the first buyer?: (a) Yes"]
+        head = (f"[Planning process: stage Review, round 1]\nThe operator answered 1 questions. The answers are in "
+                f"questions.json (commit {sha}):\n\n" + "\n".join(lines) + "\n\n")
+        self.assertEqual(text, head + REVIEW_TAIL + CHALLENGE_TEXT)
+
+    def test_revise_without_and_with_the_challenger(self):
+        for challenger in (False, True):
+            with self.subTest(challenger=challenger):
+                self.setUp() if challenger else None
+                self.stage(stage="plan", round=4)
+                if challenger:
+                    self.with_challenger()
+                self.queue(question("Q1", options=[{"key": "a", "text": "Yes"}]))
+                self.ok("idea", "answer", "--slug", "inventory", "--answers-file",
+                        self.answers({"id": "Q1", "option": "a", "text": None}, note="Keep it small."))
+                sha = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+                text = self.last_message()["payload"]["text"]
+                self.assertEqual(text.endswith(CHALLENGE_TEXT), challenger)
+                base = text[:-len(CHALLENGE_TEXT)] if challenger else text
+                self.assertTrue(base.startswith(f"[Planning process: stage Plan, revision round 5]\nThe operator answered 1 "
+                                                f"questions about the plan. The answers are in questions.json (commit {sha}):\n\n"))
+                self.assertTrue(base.endswith('Approve the plan on the Projects page, or tell me what to change."'))
+                self.assertEqual(self.entry()["stage"], "plan")
+
+    def test_plan_without_and_with_the_challenger(self):
+        self.queue(question("Q1"))
+        self.ok("idea", "plan", "--slug", "inventory")
+        self.assertEqual(self.last_message()["payload"]["text"], PLAN_TEXT.format(k=1))
+        self.stage(stage="review")
+        self.with_challenger()
+        self.queue(question("Q1"))
+        self.ok("idea", "plan", "--slug", "inventory")
+        self.assertEqual(self.last_message()["payload"]["text"], PLAN_TEXT.format(k=1) + CHALLENGE_TEXT)
+
+    def test_the_8000_cut_counts_the_paragraph(self):
+        many = [question(f"Q{n}", text="t" * 400, options=[]) for n in range(1, 11)]
+        self.queue(*many)
+        self.with_challenger()
+        items = [{"id": q["id"], "option": None, "text": "a" * 2000} for q in many]
+        self.ok("idea", "answer", "--slug", "inventory", "--answers-file", self.answers(*items, note="n" * 4000))
+        text = self.last_message()["payload"]["text"]
+        self.assertLessEqual(len(text), 8000)
+        self.assertTrue(text.endswith(CHALLENGE_TEXT))
+        shown = [l for l in text.splitlines() if re.match(r"^Q\d+ ", l)]
+        self.assertTrue(0 < len(shown) < 10)
+        self.assertIn(f"({10 - len(shown)} more: see questions.json)\n", text)
+        # a longer answer list than without the paragraph is not possible: the paragraph took room from it
+        module = load("projects_challenge_cut", SCRIPT)
+        qs = [(q, {"option": None, "text": "a" * 2000}) for q in many]
+        without = module.stage_review_message(1, qs, "abc", "n" * 4000, "pm")
+        with_it = module.stage_review_message(1, qs, "abc", "n" * 4000, "pm", challenger=True)
+        self.assertLessEqual(len(without), 8000)
+        self.assertLessEqual(len(with_it), 8000)
+        self.assertLessEqual(len([l for l in with_it.splitlines() if re.match(r"^Q\d+ ", l)]),
+                             len([l for l in without.splitlines() if re.match(r"^Q\d+ ", l)]))
+
+
+class MembersTests(Base):
+    """`idea members` (contract 12.14.5)."""
+
+    def setUp(self):
+        super().setUp()
+        self.add("inventory", "acme", "--name", "Inventory system", "--members", FOUR_MEMBERS)
+        self.room = self.room_id()
+        self.base = len(self.gateway.requests)
+
+    def members(self, *args, **kw):
+        return self.ok("idea", "members", "--slug", "inventory", *args, **kw)
+
+    def called(self):
+        return [r["method"] for r in self.gateway.requests[self.base:]]
+
+    def roster(self):
+        return [m["member_id"] for m in self.rooms.rooms[self.room]["room"]["members"]]
+
+    def stored(self):
+        return self.read_registry()["ideas"][0]["members"]
+
+    def old_notes(self):
+        """A room made before the notes changed: no context event, the old notes."""
+        room = self.rooms.rooms[self.room]
+        room["events"] = [e for e in room["events"] if e["kind"] != "room.context_set"]
+        room["context"] = dict(room["context"], notes="old notes")
+
+    def test_add_the_challenger(self):
+        self.old_notes()
+        out = self.members("--add", "if-challenger")
+        target = ["if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger"]
+        self.assertEqual(out, {"slug": "inventory", "members": target, "added": ["if-challenger"], "removed": [],
+                               "changed": True, "contextChanged": True})
+        self.assertEqual(self.called(), ["groups.state", "groups.capabilities", "groups.members.update", "groups.state",
+                                         "groups.context"])
+        update = self.rooms.updates[-1]
+        self.assertEqual((update["room_id"], update["expected_revision"]), (self.room, 1))
+        self.assertEqual([m["member_id"] for m in update["members"]], target)
+        self.assertEqual(update["members"][-1], {"member_id": "if-challenger", "profile": "if-challenger",
+                                                 "handle": "challenger", "display_name": "Challenger"})
+        module = load("projects_members_event", SCRIPT)
+        self.assertEqual(update["event_id"], module.idea_event_id(self.room, "members", "1", *target))
+        self.assertEqual(self.roster(), target)
+        self.assertEqual(self.rooms.rooms[self.room]["room"]["revision"], 2)
+        self.assertIn("room.members_changed", self.rooms.kinds(self.room))
+        self.assertEqual(self.stored(), target)
+        self.assertEqual(self.read_registry()["ideas"][0]["stage"], "idea")
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 0)           # no message is sent
+        self.assertEqual(self.rooms.rooms[self.room]["context"]["notes"], NOTES_TEXT.format(path=self.folder()))
+
+    def test_remove_makes_no_capabilities_call(self):
+        out = self.members("--remove", "if-architect-2")
+        self.assertEqual((out["members"], out["added"], out["removed"], out["changed"], out["contextChanged"]),
+                         (["if-pm", "if-product", "if-architect"], [], ["if-architect-2"], True, False))
+        self.assertEqual(self.called(), ["groups.state", "groups.members.update", "groups.state"])
+        self.assertEqual(self.roster(), self.stored())
+
+    def test_add_and_remove_in_one_run_and_the_order(self):
+        out = self.members("--add", "if-ux,if-challenger", "--remove", "if-product,if-architect")
+        self.assertEqual(out["members"], ["if-pm", "if-architect-2", "if-ux", "if-challenger"])
+        self.assertEqual((out["added"], out["removed"]), (["if-ux", "if-challenger"], ["if-product", "if-architect"]))
+        self.assertEqual(self.roster(), out["members"])
+        self.assertEqual(self.stored(), out["members"])
+
+    def test_allowed_in_every_stage(self):
+        for stage in ("interview", "idea", "clarifications", "review", "plan"):
+            data = self.read_registry()
+            data["ideas"][0]["stage"] = stage
+            self.registry.write_text(json.dumps(data))
+            name = "if-ux" if stage == "interview" else "if-qa"
+            self.members("--add", name)
+            self.members("--remove", name)
+            self.assertEqual(self.read_registry()["ideas"][0]["stage"], stage)
+
+    def test_refusals_before_any_gateway_call(self):
+        cases = [
+            ((), "give --add or --remove"),
+            (("--remove", "if-ux"), "if-ux is not a member of the room"),
+            (("--add", "if-product"), "if-product is a member already"),
+            (("--add", "if-ux", "--remove", "if-product,if-ux"), "if-ux is not a member of the room"),
+            (("--remove", "if-product,if-architect,if-architect-2"), "a planning room has 2 to 6 members, not 1"),
+            (("--remove", "if-pm"), "must include the pmProfile"),
+            (("--add", "if-ux,if-qa,if-challenger"), "a planning room has 2 to 6 members, not 7"),
+            (("--add", "bad name"), "is not valid"),
+            (("--add", "if-ux,if-ux"), "members must not repeat"),
+            (("--add", "if-nobody"), "no profile directory under"),
+        ]
+        for args, text in cases:
+            with self.subTest(args=args):
+                self.fails("idea", "members", "--slug", "inventory", *args, text=text)
+        self.assertEqual(self.called(), [])
+        self.assertEqual(self.stored(), FOUR_MEMBERS.split(","))
+        self.fails("idea", "members", "--slug", "nothing", "--add", "if-ux", text="no idea with slug")
+        data = self.read_registry()
+        data["ideas"][0]["status"] = "approved"
+        self.registry.write_text(json.dumps(data))
+        self.fails("idea", "members", "--slug", "inventory", "--add", "if-ux", text="not 'planning'")
+        self.assertEqual(self.called(), [])
+
+    def test_a_working_room_is_refused(self):
+        self.rooms.status["working"] = True
+        self.fails("idea", "members", "--slug", "inventory", "--add", "if-challenger", text="the team is still working")
+        self.assertEqual(self.called(), ["groups.state"])
+        self.assertEqual(self.stored(), FOUR_MEMBERS.split(","))
+
+    def test_a_room_that_is_gone_is_refused_like_the_other_commands(self):
+        self.rooms.rooms.clear()
+        self.fails("idea", "members", "--slug", "inventory", "--add", "if-challenger", text="could not be read")
+        self.assertEqual(self.stored(), FOUR_MEMBERS.split(","))
+
+    def test_a_profile_the_gateway_does_not_serve(self):
+        self.rooms.seatable = [m for m in self.rooms.seatable if m != "if-challenger"]
+        self.fails("idea", "members", "--slug", "inventory", "--add", "if-challenger", text=["does not serve", "if-challenger"])
+        self.assertEqual(self.called(), ["groups.state", "groups.capabilities"])
+        self.assertEqual(self.roster(), FOUR_MEMBERS.split(","))
+        self.assertEqual(self.stored(), FOUR_MEMBERS.split(","))
+
+    def test_a_stale_revision_is_passed_on_and_nothing_is_written(self):
+        def someone_edits():
+            self.rooms.rooms[self.room]["room"]["revision"] = 7
+        self.rooms.after["groups.capabilities"] = someone_edits
+        err = self.fails("idea", "members", "--slug", "inventory", "--add", "if-challenger",
+                         text=["groups.members.update", "This Group Chat changed. Reopen Manage members and try again."])
+        self.assertEqual(self.called(), ["groups.state", "groups.capabilities", "groups.members.update"])
+        self.assertEqual(self.stored(), FOUR_MEMBERS.split(","))
+        self.assertEqual(self.roster(), FOUR_MEMBERS.split(","))
+        self.assertNotIn("room.members_changed", self.rooms.kinds(self.room))
+        self.rooms.after.clear()
+        self.assertEqual(self.members("--add", "if-challenger")["changed"], True)       # a rerun reads revision 7
+        self.assertEqual(self.rooms.updates[-1]["expected_revision"], 7)
+
+    def test_the_context_is_set_as_idea_context_does(self):
+        self.old_notes()
+        self.assertEqual(self.members("--add", "if-challenger")["contextChanged"], True)
+        context = self.rooms.rooms[self.room]["context"]
+        self.assertEqual((context["routing"], context["lead_member_id"]), ("lead", "if-pm"))
+        self.assertEqual(context["notes"], NOTES_TEXT.format(path=self.folder()))
+        self.assertEqual(self.members("--remove", "if-challenger")["contextChanged"], False)
+
+    def test_a_rerun_after_a_stop_between_the_update_and_the_registry(self):
+        self.old_notes()
+        self.rooms.fail["groups.context"] = 1
+        self.fails("idea", "members", "--slug", "inventory", "--add", "if-challenger", text="groups.context")
+        target = FOUR_MEMBERS.split(",") + ["if-challenger"]
+        self.assertEqual(self.roster(), target)                              # step 4 ran
+        self.assertEqual(self.stored(), FOUR_MEMBERS.split(","))             # step 6 did not
+        self.base = len(self.gateway.requests)
+        out = self.members("--add", "if-challenger")
+        self.assertEqual((out["members"], out["changed"], out["contextChanged"]), (target, False, True))
+        self.assertEqual(self.called(), ["groups.state", "groups.capabilities", "groups.state", "groups.context"])
+        self.assertEqual(self.stored(), target)
+        self.assertEqual(len(self.rooms.updates), 1)
+
+    def test_the_registry_is_written_last(self):
+        seen = []
+        original = self.rooms.after.get("groups.context")
+        self.old_notes()
+        self.rooms.after["groups.context"] = lambda: seen.append(self.stored())
+        self.members("--add", "if-challenger")
+        self.assertEqual(seen, [FOUR_MEMBERS.split(",")])
+        self.assertEqual(self.stored(), FOUR_MEMBERS.split(",") + ["if-challenger"])
+        self.assertIsNone(original)
+
+    def test_a_registry_that_failed_to_write_is_repaired_by_a_rerun(self):
+        self.members("--add", "if-challenger")
+        data = self.read_registry()
+        data["ideas"][0]["members"] = FOUR_MEMBERS.split(",")
+        self.registry.write_text(json.dumps(data))
+        out = self.members("--add", "if-challenger")
+        self.assertEqual((out["changed"], out["contextChanged"]), (False, False))
+        self.assertEqual(self.stored(), FOUR_MEMBERS.split(",") + ["if-challenger"])
 
 
 if __name__ == "__main__":

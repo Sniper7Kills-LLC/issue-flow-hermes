@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — install the issue-flow Hermes port into the thirteen role profiles.
+# install.sh — install the issue-flow Hermes port into the fourteen role profiles.
 #
 #   if-pm       seven skills: issue-flow-pm, spec-to-issues, spec-update, project-planner,
 #               project-inherit, project-review, repo-mirror  + SOUL.md + the planning guard
@@ -16,6 +16,9 @@
 #   if-architect-2  a second architect on another model family (contract 12.10): as if-architect
 #               (SOUL.md, read-only guard, toolsets, no skill). When this run creates it, it gets
 #               provider ISSUE_FLOW_ARCHITECT_2_PROVIDER and model ISSUE_FLOW_ARCHITECT_2_MODEL.
+#   if-challenger   argues against what a planning room is about to record (contract 12.14): as
+#               if-architect-2 (SOUL.md, read-only guard, toolsets, no skill). When this run creates
+#               it, it gets provider ISSUE_FLOW_CHALLENGER_PROVIDER and model ISSUE_FLOW_CHALLENGER_MODEL.
 #   if-interviewer  the interview before a planning room (contract 12.10): SOUL.md + the toolsets of
 #               if-product with clarify on + the planning guard in interview mode (hooks/planning-guard.py
 #               --interview: it writes idea.md only) and NO skill. It gets the default model when created.
@@ -54,6 +57,10 @@
 #                      openai-codex): `hermes config set model.provider <value>`.
 #   ISSUE_FLOW_ARCHITECT_2_MODEL     its model (default gpt-6.2-sol): `hermes config set model.default
 #                      <value>`. (`config set model <provider>/<model>` leaves the provider alone.)
+#   ISSUE_FLOW_CHALLENGER_PROVIDER   provider of if-challenger when this run creates it (default
+#                      openai-codex): `hermes config set model.provider <value>`.
+#   ISSUE_FLOW_CHALLENGER_MODEL      its model (default gpt-6.2-astra): `hermes config set model.default
+#                      <value>`.
 # Needs: bash, coreutils, python3; the hermes CLI only for --create-profiles, for registering
 # the guards (`hermes config get|set`) and for the per-role toolsets (`hermes tools ...`, platform cli).
 set -euo pipefail
@@ -70,12 +77,15 @@ PLANNING_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_t
 INTERVIEW_ROLE=if-interviewer     # the interview before a planning room: gets the planning guard in interview mode
 INTERVIEW_FLAG=--interview
 ARCHITECT2_ROLE=if-architect-2    # another model family: provider and model of its own
-ROLES=(if-pm if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa if-interviewer if-architect-2)
-GUARDED_ROLES=(if-checker if-verifier if-auditor if-explorer if-product if-architect if-ux if-qa if-architect-2)   # read-only roles: they get the guard
+CHALLENGER_ROLE=if-challenger     # same: provider and model of its own (contract 12.14)
+ROLES=(if-pm if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa if-interviewer if-architect-2 if-challenger)
+GUARDED_ROLES=(if-checker if-verifier if-auditor if-explorer if-product if-architect if-ux if-qa if-architect-2 if-challenger)   # read-only roles: they get the guard
 CARD_ROLES=(if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa if-interviewer)   # get the default model on creation
 MODEL_STANDARD="${ISSUE_FLOW_MODEL_STANDARD:-}"
 ARCHITECT2_PROVIDER="${ISSUE_FLOW_ARCHITECT_2_PROVIDER:-openai-codex}"
 ARCHITECT2_MODEL="${ISSUE_FLOW_ARCHITECT_2_MODEL:-gpt-6.2-sol}"
+CHALLENGER_PROVIDER="${ISSUE_FLOW_CHALLENGER_PROVIDER:-openai-codex}"
+CHALLENGER_MODEL="${ISSUE_FLOW_CHALLENGER_MODEL:-gpt-6.2-astra}"
 
 # Toolsets per role. Platform `cli` is what Kanban card runs use (plus `kanban`, added at launch).
 # Hermes toolset names; see `hermes tools list`. A role's other toolsets are left as they are.
@@ -94,12 +104,13 @@ declare -A TOOLS_OFF=(
   [if-ux]="${RO_OFF[*]} delegation code_execution browser"
   [if-qa]="${RO_OFF[*]} delegation code_execution browser"
   [if-architect-2]="${RO_OFF[*]} delegation code_execution browser"
+  [if-challenger]="${RO_OFF[*]} delegation code_execution browser"
   [if-interviewer]="${RO_OFF[*]/clarify} delegation code_execution browser"   # as if-product, clarify stays on
 )
 declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifier]="browser"
                      [if-auditor]="" [if-explorer]="browser" [if-scribe]=""
                      [if-product]="" [if-architect]="" [if-ux]="" [if-qa]=""
-                     [if-architect-2]="" [if-interviewer]="clarify")
+                     [if-architect-2]="" [if-challenger]="" [if-interviewer]="clarify")
 
 CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0 DASHBOARD=0
 
@@ -128,7 +139,7 @@ skills_for() { # profile -> its skill names, space separated
     if-auditor) echo issue-flow-auditor ;;
     if-explorer) echo issue-flow-explorer ;;
     if-scribe) echo issue-flow-scribe ;;
-    if-product|if-architect|if-ux|if-qa|if-architect-2|if-interviewer) ;;   # planning roles: no skill
+    if-product|if-architect|if-ux|if-qa|if-architect-2|if-challenger|if-interviewer) ;;   # planning roles: no skill
   esac
 }
 card_role() { local r; for r in "${CARD_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
@@ -148,6 +159,7 @@ description_for() {
     if-qa) echo "issue-flow QA planner: testability and acceptance criteria in a planning room; read-only." ;;
     if-interviewer) echo "issue-flow interviewer: talks an idea through with the operator before the planning room and writes idea.md; writes nothing else." ;;
     if-architect-2) echo "issue-flow second architect: an independent view of the architecture from another model in a planning room; read-only." ;;
+    if-challenger) echo "issue-flow challenger: argues against what a planning room is about to record, the operator's answers included; read-only." ;;
   esac
 }
 profile_dir() { echo "$HERMES_ROOT/profiles/$1"; }
@@ -575,18 +587,23 @@ install_tools() { # profile
 
 # Default model for a profile this run created (a new profile inherits the active profile's model,
 # the top tier). Never called for a profile that already existed.
-install_model_architect2() { # profile: provider and model of their own, two calls (contract 12.10)
-  local p="$1" pd both="$ARCHITECT2_PROVIDER/$ARCHITECT2_MODEL"
+install_model_own() { # profile: provider and model of their own, two calls (contract 12.10, 12.14)
+  local p="$1" pd prov mod both
+  case "$p" in
+    "$CHALLENGER_ROLE") prov="$CHALLENGER_PROVIDER"; mod="$CHALLENGER_MODEL" ;;
+    *) prov="$ARCHITECT2_PROVIDER"; mod="$ARCHITECT2_MODEL" ;;
+  esac
+  both="$prov/$mod"
   pd="$(profile_dir "$p")"
   if [ "$DRY" = 1 ]; then
-    say "$p: set model: HERMES_HOME=$pd $HERMES_BIN config set model.default $ARCHITECT2_MODEL; HERMES_HOME=$pd $HERMES_BIN config set model.provider $ARCHITECT2_PROVIDER"
+    say "$p: set model: HERMES_HOME=$pd $HERMES_BIN config set model.default $mod; HERMES_HOME=$pd $HERMES_BIN config set model.provider $prov"
     S_MODEL[$p]="would-set:$both"
-  elif HERMES_HOME="$pd" "$HERMES_BIN" config set model.default "$ARCHITECT2_MODEL" >/dev/null \
-       && HERMES_HOME="$pd" "$HERMES_BIN" config set model.provider "$ARCHITECT2_PROVIDER" >/dev/null; then
+  elif HERMES_HOME="$pd" "$HERMES_BIN" config set model.default "$mod" >/dev/null \
+       && HERMES_HOME="$pd" "$HERMES_BIN" config set model.provider "$prov" >/dev/null; then
     say "$p: model set to $both"
     S_MODEL[$p]="$both"
   else
-    echo "$p: ACTION NEEDED: setting the model failed. Run: $HERMES_BIN -p $p config set model.default $ARCHITECT2_MODEL && $HERMES_BIN -p $p config set model.provider $ARCHITECT2_PROVIDER"
+    echo "$p: ACTION NEEDED: setting the model failed. Run: $HERMES_BIN -p $p config set model.default $mod && $HERMES_BIN -p $p config set model.provider $prov"
     S_MODEL[$p]="FAILED:$both"
   fi
 }
@@ -594,7 +611,7 @@ install_model_architect2() { # profile: provider and model of their own, two cal
 install_model() { # profile
   local p="$1" pd
   pd="$(profile_dir "$p")"
-  if [ "$p" = "$ARCHITECT2_ROLE" ]; then install_model_architect2 "$p"; return; fi
+  if [ "$p" = "$ARCHITECT2_ROLE" ] || [ "$p" = "$CHALLENGER_ROLE" ]; then install_model_own "$p"; return; fi
   card_role "$p" || { S_MODEL[$p]=-; return; }
   if [ -z "$MODEL_STANDARD" ]; then
     echo "$p: ACTION NEEDED: new profile inherits the active profile's model. Set a card-role model: $HERMES_BIN -p $p config set model <model>   (or set ISSUE_FLOW_MODEL_STANDARD and re-create)"
@@ -843,7 +860,7 @@ cat <<EOF
 After install, by hand:
   1. A shell hook runs only after consent. Approve it once for each guarded profile
      (if-checker, if-verifier, if-auditor, if-explorer, if-product, if-architect, if-ux, if-qa,
-     if-architect-2), for if-pm, whose planning guard needs the same consent as the read-only guard,
+     if-architect-2, if-challenger), for if-pm, whose planning guard needs the same consent as the read-only guard,
      and for if-interviewer (that guard in interview mode), or the guard is silently skipped: set
      auto-accept for each profile
 $(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE" "$INTERVIEW_ROLE"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN config set hooks_auto_accept true"; done)
@@ -853,11 +870,12 @@ $(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE" "$INTERVIEW_ROLE"; do echo "        
      The interview guard (if-interviewer) checks every session of that profile: it writes idea.md only.
   2. Set each profile's model and credentials (blank profiles copy the active profile's keys; a
      profile created by this run got ISSUE_FLOW_MODEL_STANDARD, or an ACTION line above;
-     if-architect-2 got ISSUE_FLOW_ARCHITECT_2_PROVIDER/ISSUE_FLOW_ARCHITECT_2_MODEL, and its provider
-     needs credentials of its own).
+     if-architect-2 got ISSUE_FLOW_ARCHITECT_2_PROVIDER/ISSUE_FLOW_ARCHITECT_2_MODEL and
+     if-challenger got ISSUE_FLOW_CHALLENGER_PROVIDER/ISSUE_FLOW_CHALLENGER_MODEL; their providers
+     need credentials of their own).
   3. Load the skills in running sessions with /reload-skills, or start new sessions.
   4. A running gateway serves a new profile only after its next profile rescan or a restart.
-     A planning room needs if-product, if-architect, if-ux, if-qa and, when used, if-architect-2
-     served: rescan or restart the gateway after creating them. The interview (if-interviewer) is an
+     A planning room needs if-product, if-architect, if-ux, if-qa and, when used, if-architect-2 and
+     if-challenger served: rescan or restart the gateway after creating them. The interview (if-interviewer) is an
      ordinary conversation and needs that profile served too. The planning roles have no skill.
 EOF
