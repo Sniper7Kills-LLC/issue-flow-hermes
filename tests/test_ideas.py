@@ -956,14 +956,14 @@ class QueueValidationTests(unittest.TestCase):
         self.bad("used twice", question("Q1"), question("Q1"))
 
     def test_text_subject_why_blocking_rules(self):
-        self.assertIsNotNone(self.check(question("Q1", text="t" * 400, subject="s" * 40, why="w" * 300))[0])
+        self.assertIsNotNone(self.check(question("Q1", text="t" * 400, subject="s" * 40, why="w" * 1000))[0])
         self.assertIsNotNone(self.check(question("Q1", why=""))[0])
         self.bad("text", question("Q1", text=""))
         self.bad("text", question("Q1", text="t" * 401))
         self.bad("text", question("Q1", text=5))
         self.bad("subject", question("Q1", subject=""))
         self.bad("subject", question("Q1", subject="s" * 41))
-        self.bad("why", question("Q1", why="w" * 301))
+        self.bad("why must be at most 1000", question("Q1", why="w" * 1001))
         self.bad("why", question("Q1", why=3))
         self.bad("blocking", question("Q1", blocking="yes"))
         self.bad("blocking", {k: v for k, v in question("Q1").items() if k != "blocking"})
@@ -979,9 +979,9 @@ class QueueValidationTests(unittest.TestCase):
                 self.bad("option key", question("Q1", options=[{"key": key, "text": "t"}]))
         self.bad("twice", question("Q1", options=[{"key": "a", "text": "t"}, {"key": "a", "text": "u"}]))
         self.bad("option a needs text", question("Q1", options=[{"key": "a", "text": ""}]))
-        self.bad("option a needs text", question("Q1", options=[{"key": "a", "text": "t" * 301}]))
-        self.assertIsNotNone(self.check(question("Q1", options=[{"key": "a", "text": "t" * 300, "because": "b" * 300}]))[0])
-        self.bad("because", question("Q1", options=[{"key": "a", "text": "t", "because": "b" * 301}]))
+        self.bad("option a needs text: 1 to 1000", question("Q1", options=[{"key": "a", "text": "t" * 1001}]))
+        self.assertIsNotNone(self.check(question("Q1", options=[{"key": "a", "text": "t" * 1000, "because": "b" * 1000}]))[0])
+        self.bad("because must be at most 1000", question("Q1", options=[{"key": "a", "text": "t", "because": "b" * 1001}]))
         self.bad("recommended", question("Q1", options=[{"key": "a", "text": "t", "recommended": "yes"}]))
         self.bad("more than one recommended", question("Q1", options=[{"key": "a", "text": "t", "recommended": True},
                                                                       {"key": "b", "text": "t", "recommended": True}]))
@@ -1061,6 +1061,28 @@ class ProcessTests(ProcessBase):
         self.assertNotIn("canPlan", process)
         self.rooms.status["working"] = True
         self.assertEqual(self.process()["action"], "wait")
+
+    def test_plan_stage_with_a_queue_that_cannot_be_read_says_so(self):
+        """Contract 12.16: one entry that breaks the format hid every open question, and the page showed nothing to do."""
+        self.stage(stage="plan", round=8)
+        self.spec("review")
+        self.queue(answered("Q87", why="w" * 1001), question("Q127", blocking=True), question("Q128"))
+        process = self.process()
+        self.assertEqual((process["stage"], process["waitingOn"], process["action"], process["openQuestions"]),
+                         ("plan", "you", "publish", 0), "before the approval: the plan may have questions")
+        self.assertEqual(process["queueProblem"], "questions.json: Q87 why must be at most 1000 characters")
+        self.rooms.status["working"] = True
+        self.assertEqual(self.process()["action"], "wait")
+        self.rooms.status["working"] = False
+        self.queue(raw="{nope")
+        self.assertEqual(self.process()["action"], "publish")
+        self.queue(answered("Q87", why="w" * 1000), question("Q127", blocking=True), question("Q128"))
+        self.assertEqual((self.process()["action"], self.process()["openQuestions"]), ("answer", 2), "what the lead wrote on 2026-12-24 is read")
+
+    def test_plan_stage_without_a_queue_file_is_as_before(self):
+        self.stage(stage="plan")
+        self.spec("review")
+        self.assertEqual(self.process()["action"], "approve")
 
     def test_approved_stage(self):
         self.stage(stage="approved", status="approved")
@@ -1144,6 +1166,17 @@ class QuestionsTests(ProcessBase):
         self.assertEqual((event["kind"], event["payload"]), ("message.user", {"thread_id": "main", "text": QUEUE_TEXT}))
         self.assertEqual(self.ok("idea", "questions", "--slug", "inventory", "--request")["seq"], 4)
         self.assertEqual(self.entry().get("stage"), "idea")
+
+    def test_request_names_what_is_wrong_with_the_file(self):
+        """Contract 12.16."""
+        self.queue(answered("Q87", why="w" * 1001), question("Q127"))
+        self.ok("idea", "questions", "--slug", "inventory", "--request")
+        self.assertEqual(self.last_message()["payload"]["text"], QUEUE_TEXT + "\nThe file in the planning folder is not valid now: "
+                         "questions.json: Q87 why must be at most 1000 characters. Correct that and every other entry that "
+                         "breaks the format; change no answer.")
+        self.queue(question("Q1"))
+        self.ok("idea", "questions", "--slug", "inventory", "--request")
+        self.assertEqual(self.last_message()["payload"]["text"], QUEUE_TEXT, "a valid file: the request as before")
 
     def test_request_refuses_while_the_team_works(self):
         self.rooms.status["working"] = True

@@ -284,6 +284,7 @@ function processSentence(process, room) {
   if (process.action === 'plan') return 'No open question: the plan can be written.'
   if (process.action === 'approve') return 'The plan is ready for your approval.'
   if (process.action === 'hand-off' || process.stage === 'approved') return 'Approved. Creating the projects is not built yet.'
+  if (process.action === 'publish' && process.stage === 'plan') return 'The question queue cannot be read, so its questions are not shown. Ask the lead to correct it.'
   if (process.action === 'publish') return 'The lead has not written the question queue yet.'
   if (!room) return 'The room could not be read, so the next step is not known.'
   if (process.stage === 'plan') return 'The plan is not ready: tell the lead in the room what is missing.'
