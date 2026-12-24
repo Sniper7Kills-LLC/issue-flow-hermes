@@ -148,3 +148,25 @@ read-only only: `idea show` reports the disbanded `rbs` room as gone, the unwoke
 members on the real `rbs` log, a warm idea read through the ticket server takes 0.3 s.
 Not yet run live: `idea restart`, `idea wake`, the page controls, a team round with the new texts.
 The new routes (`/ideas/{slug}/restart`, `/wake`) and the ticket server load at the next gateway start.
+
+## Hermes 1.1.0 review of the Projects plugin (2026-12-24)
+
+Contract 12.15. Hermes commit `f05d8aa717` (2026-12-10) sends `ctx.rest` to the agent of the
+chat in focus. Seen live in the Webapp: with an `if-pm` chat in focus the Projects page showed
+`Plugin not found` for every request. The page now asks its routes through plugin JSON-RPC
+(`plugin.issue-flow-projects.call` and `.wait`, sent with `host.request`), and uses `ctx.rest`
+only for a backend without those methods. Plugin version 0.2.0.
+
+Checked and unchanged: the SDK names the page imports, `host.newChat`, `host.openSession`,
+`host.composer.setDraft`, `SandboxedFrame`, the ticket hello line, the read routes against
+the live gateway.
+
+Open:
+
+- A secondary profile's plugin host does not start on the build machine (`python3 -P -m
+  hermes_cli.plugin_host_child` ends with `No module named 'ruamel'`: the launcher adds the
+  site-packages of the virtual environment to `sys.path` only in its own process). This is a
+  Hermes fault, not one of the plugin. With RPC the page does not need the plugin host.
+- Profiles `polymarket` and `real-pure-gaming` hold a copy of the plugin from 2026-12-17
+  (profile clone). Not used; remove them.
+- A desktop half of a package starts switched off in each browser (Capabilities > Plugins).

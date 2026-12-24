@@ -25,13 +25,23 @@ The route logic is in plain functions (`list_projects`, `add_project`, ...) that
 `PluginError`; the FastAPI `router` at the bottom is a thin layer over them. The handlers are
 plain `def`, so Hermes runs them in a worker thread, not on its event loop.
 
+Second transport (contract 12.15): the same routes over the gateway's plugin JSON-RPC, for the desktop half.
+Hermes sends `ctx.rest` to the agent of the chat in focus, and that agent serves this backend only when the plugin
+is enabled in its own profile; the registry belongs to the installation, not to an agent. `dispatch(method, path,
+body)` runs a route of `router` without HTTP, and `rpc_call` / `rpc_wait` (registered by `../__init__.py` as
+`plugin.issue-flow-projects.call` and `.wait`) run it in a thread and answer within JOB_WAIT seconds: a plugin RPC
+must be short, and a route may take minutes.
+
 Home: $ISSUE_FLOW_HERMES_HOME, else the home this plugin is installed in
-(`<home>/plugins/<name>/dashboard/plugin_api.py`), else $HERMES_HOME, else ~/.hermes.
-$ISSUE_FLOW_PROJECTS_SCRIPT overrides the path of projects.py.
+(`<home>/plugins/<name>/dashboard/plugin_api.py`), else $HERMES_HOME, else ~/.hermes. A profile home
+(`<root>/profiles/<name>`) that has no `issue-flow/projects.py` gives the root home that has one: there is one
+registry for the installation. $ISSUE_FLOW_PROJECTS_SCRIPT overrides the path of projects.py.
 """
 
 import atexit
+import inspect
 import json
+import logging
 import os
 import queue
 import re
@@ -41,7 +51,9 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 BOARD = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -72,14 +84,26 @@ class PluginError(Exception):
 
 # ---- where things are ----------------------------------------------------------------------
 
+def registry_home(home):
+    """`home`, or the root home when `home` is a profile of it (<root>/profiles/<name>) without the registry
+    script while the root has it: an agent's own copy of the plugin, or a request Hermes runs for another agent,
+    reads the one registry of the installation."""
+    home = Path(home)
+    if (home / "issue-flow" / "projects.py").is_file() or home.parent.name != "profiles":
+        return home
+    root = home.parent.parent
+    return root if (root / "issue-flow" / "projects.py").is_file() else home
+
+
 def hermes_home():
     if os.environ.get("ISSUE_FLOW_HERMES_HOME"):
         return Path(os.environ["ISSUE_FLOW_HERMES_HOME"]).expanduser()
     here = Path(__file__).resolve()
-    if len(here.parents) > 3 and here.parents[2].name == "plugins" and here.parent.name == "dashboard" \
-            and (here.parents[3] / "issue-flow" / "projects.py").is_file():
-        return here.parents[3]      # installed: <home>/plugins/<name>/dashboard/ beside <home>/issue-flow/
-    return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes").expanduser()
+    if len(here.parents) > 3 and here.parents[2].name == "plugins" and here.parent.name == "dashboard":
+        home = registry_home(here.parents[3])
+        if (home / "issue-flow" / "projects.py").is_file():
+            return home             # installed: <home>/plugins/<name>/dashboard/ beside <home>/issue-flow/
+    return registry_home(Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes").expanduser())
 
 
 def projects_script(home):
@@ -918,3 +942,152 @@ else:
     @router.delete("/projects/{slug}/spec/comments/{comment_id}")
     def route_spec_comment_delete(slug: str, comment_id: str):
         return _call(delete_spec_comment, slug, comment_id)
+
+
+# ---- the second transport: plugin JSON-RPC (contract 12.15) ---------------------------------
+
+LOG = logging.getLogger("issue-flow-projects")
+METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+JOB_WAIT = 20            # seconds one RPC waits for its route: a plugin RPC holds a gateway worker
+JOB_KEEP = 900           # seconds a finished answer nobody fetched is kept
+JOB_ID = re.compile(r"^[0-9a-f]{32}$")
+TRUE_WORDS, FALSE_WORDS = ("1", "true", "on", "yes"), ("0", "false", "off", "no")
+_PATTERNS = {}
+
+
+def _pattern(template):
+    """`/projects/{slug}/spec` as a regular expression; a parameter is one path segment."""
+    if template not in _PATTERNS:
+        parts = re.split(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", template)
+        text = "".join(re.escape(part) if index % 2 == 0 else f"(?P<{part}>[^/]+)" for index, part in enumerate(parts))
+        _PATTERNS[template] = re.compile("^" + text + "$")
+    return _PATTERNS[template]
+
+
+def _arguments(endpoint, found, query, body):
+    """The keyword arguments of a route function, as FastAPI gives them: path parameters, `body` (the JSON
+    object), every other parameter from the query string. Raises PluginError(422) for what FastAPI refuses."""
+    out = dict(found)
+    for name, parameter in inspect.signature(endpoint).parameters.items():
+        if name in out:
+            continue
+        required = parameter.default is inspect.Parameter.empty
+        if name == "body":
+            if isinstance(body, dict):
+                out[name] = body
+            elif body is None and not required:
+                out[name] = parameter.default
+            else:
+                raise PluginError(422, "body: a JSON object is required")
+        elif name in query:
+            value = query[name]
+            if parameter.annotation is bool:
+                if value.lower() not in TRUE_WORDS + FALSE_WORDS:
+                    raise PluginError(422, f"{name}: not a boolean")
+                value = value.lower() in TRUE_WORDS
+            out[name] = value
+        elif required:
+            raise PluginError(422, f"{name}: field required")
+    return out
+
+
+def dispatch(method, path, body=None):
+    """Run the route of `router` for `method` and `path` (with its query string) without HTTP. Gives
+    (status, JSON value): 200 and the route's answer, or the status and {"detail": ...} of its error."""
+    if router is None:
+        return 503, {"detail": "fastapi is not installed: the routes are not built"}
+    url = urlsplit(path)
+    query = dict(parse_qsl(url.query, keep_blank_values=True))
+    known = False
+    for route in router.routes:
+        found = _pattern(route.path).match(url.path)
+        if not found:
+            continue
+        known = True
+        if method not in (route.methods or ()):
+            continue
+        try:
+            return 200, route.endpoint(**_arguments(route.endpoint, found.groupdict(), query, body))
+        except PluginError as error:
+            return error.status, {"detail": error.detail}
+        except HTTPException as error:
+            return error.status_code, {"detail": error.detail}
+        except Exception as error:       # the answer of this call only; the detail may hold a path, never a credential
+            LOG.warning("%s %s failed", method, url.path, exc_info=True)
+            return 500, {"detail": f"{type(error).__name__}: the route failed (see the gateway log)"}
+    return (405, {"detail": "Method Not Allowed"}) if known else (404, {"detail": "Not Found"})
+
+
+class Jobs:
+    """Routes that run in their own thread. `start` gives an id; `wait` gives {"done": False, "job": id} while the
+    route runs and {"done": True, "status", "body"} once, then forgets the job."""
+
+    def __init__(self, run=None, keep=JOB_KEEP):
+        self.run = run or dispatch
+        self.keep = keep
+        self.lock = threading.Lock()
+        self.items = {}
+
+    def _forget_old(self, now):
+        for key in [k for k, job in self.items.items() if job["ended"] is not None and now - job["ended"] > self.keep]:
+            del self.items[key]
+
+    def start(self, method, path, body):
+        job = {"done": threading.Event(), "answer": None, "ended": None}
+        key = uuid.uuid4().hex
+
+        def work():
+            try:
+                status, value = self.run(method, path, body)
+                json.dumps(value, allow_nan=False)      # what cannot be sent is this route's error, not a lost answer
+            except Exception as error:
+                status, value = 500, {"detail": f"{type(error).__name__}: the route gave no JSON answer"}
+            job["answer"], job["ended"] = {"done": True, "status": status, "body": value}, time.monotonic()
+            job["done"].set()
+
+        with self.lock:
+            self._forget_old(time.monotonic())
+            self.items[key] = job
+        threading.Thread(target=work, daemon=True, name="ifp-route").start()
+        return key
+
+    def wait(self, key, seconds):
+        with self.lock:
+            job = self.items.get(key)
+        if job is None:
+            return {"done": True, "status": 410,
+                    "body": {"detail": "the answer of this request is gone (the gateway restarted, or it was "
+                                       "fetched already); reload the page to see what it did"}}
+        if not job["done"].wait(max(0.0, min(float(seconds), JOB_WAIT))):
+            return {"done": False, "job": key}
+        with self.lock:
+            self.items.pop(key, None)
+        return job["answer"]
+
+
+JOBS = Jobs()
+
+
+def _seconds(params):
+    value = params.get("wait", JOB_WAIT)
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else JOB_WAIT
+
+
+def rpc_call(params, **_context):
+    """`plugin.issue-flow-projects.call` {method, path, body?, wait?}: start the route, wait at most JOB_WAIT
+    seconds. A request that is not valid is answered as a 400 of the route, in the same shape."""
+    params = params if isinstance(params, dict) else {}
+    method, path, body = params.get("method"), params.get("path"), params.get("body")
+    if method not in METHODS or not isinstance(path, str) or not path.startswith("/") or len(path) > 2000 \
+            or not (body is None or isinstance(body, dict)):
+        return {"done": True, "status": 400, "body": {"detail": "call is not valid: give method, path and an optional body object"}}
+    return JOBS.wait(JOBS.start(method, path, body), _seconds(params))
+
+
+def rpc_wait(params, **_context):
+    """`plugin.issue-flow-projects.wait` {job, wait?}: the answer of a route `call` left running."""
+    params = params if isinstance(params, dict) else {}
+    key = params.get("job")
+    if not isinstance(key, str) or not JOB_ID.match(key):
+        return {"done": True, "status": 400, "body": {"detail": "wait is not valid: give the job of a call"}}
+    return JOBS.wait(key, _seconds(params))
