@@ -1471,6 +1471,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       handoff: proc({ stage: 'approved', round: 2, action: 'hand-off', openQuestions: 0, blockingOpen: 0 }),
       publish: proc({ stage: 'idea', round: 0, action: 'publish', openQuestions: 0, blockingOpen: 0, queueProblem: 'questions.json is not valid JSON.' }),
       stuck: proc({ stage: 'plan', waitingOn: 'nobody', action: 'none', openQuestions: 0, blockingOpen: 0 }),
+      publishPlan: proc({ stage: 'plan', round: 8, action: 'publish', openQuestions: 0, blockingOpen: 0, queueProblem: 'questions.json: Q87 why must be at most 1000 characters' }),
       paused: proc({ stage: 'review', round: 3, action: 'plan', openQuestions: 0, blockingOpen: 0, paused: true }),
       interview: proc({ stage: 'interview', round: 0, action: 'interview', openQuestions: 0, blockingOpen: 0 })
     }

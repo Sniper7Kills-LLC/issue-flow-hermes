@@ -3337,6 +3337,10 @@ CHALLENGE = (
 STAGE_APPROVED_MESSAGE = ("[Planning process: stage Approved]\n"
                           "The operator approved the plan at commit {sha}. @{pm} do this: set the spec status to approved, "
                           "commit, and confirm in one line. No other member replies.")
+QUEUE_MISSING = "there is no questions.json in the planning folder"
+QUEUE_LONG = 1000        # why, an option's text and its because (contract 12.16; 300 before)
+STAGE_QUEUE_FIX = ("\nThe file in the planning folder is not valid now: {problem}. Correct that and every other "
+                   "entry that breaks the format; change no answer.")
 STAGE_QUEUE_MESSAGE = ("[Planning process: question queue]\n"
                        "@{pm} do this: write every open question for the operator to questions.json in the format of the "
                        "skill's Team mode, blocking questions first, commit, and confirm with the count in one line. "
@@ -3409,8 +3413,8 @@ def parse_queue(text):
         for key, low, high in (("text", 1, 400), ("subject", 1, 40)):
             if not string(q.get(key), low, high):
                 return None, f"questions.json: {qid} needs {key}: {low} to {high} characters"
-        if "why" in q and not string(q["why"], 0, 300):
-            return None, f"questions.json: {qid} why must be at most 300 characters"
+        if "why" in q and not string(q["why"], 0, QUEUE_LONG):
+            return None, f"questions.json: {qid} why must be at most {QUEUE_LONG} characters"
         if not isinstance(q.get("blocking"), bool):
             return None, f"questions.json: {qid} blocking must be true or false"
         options = q.get("options", [])
@@ -3426,13 +3430,13 @@ def parse_queue(text):
             if key in keys:
                 return None, f"questions.json: {qid} uses the option key {key} twice"
             keys.add(key)
-            if not string(o.get("text"), 1, 300):
-                return None, f"questions.json: {qid} option {key} needs text: 1 to 300 characters"
+            if not string(o.get("text"), 1, QUEUE_LONG):
+                return None, f"questions.json: {qid} option {key} needs text: 1 to {QUEUE_LONG} characters"
             if "recommended" in o and not isinstance(o["recommended"], bool):
                 return None, f"questions.json: {qid} option {key}: recommended must be true or false"
             recommended += 1 if o.get("recommended") else 0
-            if "because" in o and not string(o["because"], 0, 300):
-                return None, f"questions.json: {qid} option {key}: because must be at most 300 characters"
+            if "because" in o and not string(o["because"], 0, QUEUE_LONG):
+                return None, f"questions.json: {qid} option {key}: because must be at most {QUEUE_LONG} characters"
         if recommended > 1:
             return None, f"questions.json: {qid} has more than one recommended option"
         if q.get("status") not in QUEUE_STATUSES:
@@ -3457,7 +3461,7 @@ def idea_queue(entry):
         shown = run([git_bin(), "-C", str(folder), "show", f"HEAD:{QUEUE_FILE}"], check=False)
         text = shown.stdout if shown.returncode == 0 else None
     if text is None:
-        return None, "there is no questions.json in the planning folder"
+        return None, QUEUE_MISSING
     return parse_queue(text)
 
 
@@ -3506,7 +3510,9 @@ def idea_process(entry, working, queue=None, paused=False):
             out.update(stage="review", action="plan")
     elif stored == "plan":
         view = idea_folder_view(entry)
-        if opened and not problem:          # the plan raised questions (contract 12.13): answer them, the stage stays
+        if problem and problem != QUEUE_MISSING:    # a queue that cannot be read hides its questions (contract 12.16)
+            out.update(waitingOn="you", action="publish")
+        elif opened and not problem:        # the plan raised questions (contract 12.13): answer them, the stage stays
             out.update(waitingOn="you", action="answer")
         elif view["specStatus"] == "review" and view["repositories"] is not None:
             out.update(waitingOn="you", action="approve")
@@ -3691,7 +3697,9 @@ def cmd_idea_questions(home, args):
     if args.request:
         idea_gate(home, entry)
         # random event id: asking again for the same queue is a new request, not a repeat
-        seq = idea_send(home, entry, "ifp-" + uuid.uuid4().hex, STAGE_QUEUE_MESSAGE.format(pm=pm))
+        problem = idea_queue(entry)[1]
+        fix = STAGE_QUEUE_FIX.format(problem=problem) if problem and problem != QUEUE_MISSING else ""
+        seq = idea_send(home, entry, "ifp-" + uuid.uuid4().hex, STAGE_QUEUE_MESSAGE.format(pm=pm) + fix)
         return {"slug": entry["slug"], "seq": seq}
     room, _, warning = idea_room_read(home, entry)     # the whole room: `paused` needs the log
     data, problem = idea_queue(entry)

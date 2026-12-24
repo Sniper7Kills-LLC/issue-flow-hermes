@@ -375,12 +375,13 @@ writes the answers (`status` and `answer`). Never edit an answer.
 
 - `id`: `Q` and a number, never reused. `subject`: a short group name (the form groups
   by it). `text`: one question, at most 400 characters, that can be read alone.
-  `why`: what the answer decides, one sentence.
+  `why`: what the answer decides, one or two sentences, at most 1000 characters.
 - `blocking`: true only when a plan cannot be written without the answer. The operator
   may ask for the plan while non-blocking questions are open: those become `assumed`
   with your recommended option.
 - `options`: 2 to 6 where a choice exists, each with a one-letter `key`. Mark at most
-  one `recommended` and say `because`. Leave `options` empty for a free-text question.
+  one `recommended` and say `because`. An option's `text` and `because`: at most 1000
+  characters each. Leave `options` empty for a free-text question.
   The form always has a text field too, so do not add an "other" option.
 - `status`: you write `open`, or `withdrawn` for a question that no longer matters.
   The page writes `answered` and `assumed`.

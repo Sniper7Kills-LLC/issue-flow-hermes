@@ -1072,9 +1072,10 @@ lead (the planning guard's file rule allows it), answered by the script.
 ```
 
 Valid: `version` 1; `questions` a list of at most 200; `id` matches `Q[0-9]{1,4}` and is
-unique; `text` 1 to 400 characters; `subject` 1 to 40; `why` 0 to 300; `blocking` a
-boolean; `options` 0 to 6 entries with `key` one lower-case letter (unique), `text` 1 to
-300, optional `recommended` (at most one true) and `because` (0 to 300); `status` one of
+unique; `text` 1 to 400 characters; `subject` 1 to 40; `why` 0 to 1000 (12.16; 300
+before); `blocking` a boolean; `options` 0 to 6 entries with `key` one lower-case letter
+(unique), `text` 1 to 1000, optional `recommended` (at most one true) and `because` (0 to
+1000); `status` one of
 `open`, `answered`, `assumed`, `withdrawn`; an `answer` object when not open. Unknown keys
 are kept. The script reads the committed file or the working file, whichever is newer on
 disk (the working file); an invalid file is reported, never repaired.
@@ -1893,3 +1894,30 @@ same request, parameter reading, each refusal, every route of the router, call a
 slow route, an answer given once, the invalid requests, the registration), `RegistryHome`,
 and `check_transport` on the node run (one RPC for a quick route, the job loop, the error
 shape, the abort, the fallback to `ctx.rest` and its limit, the whole page over RPC).
+
+### 12.16 A question queue that cannot be read, in the stage Plan
+
+Cause (idea `rbs`, 2026-12-24): the lead revised the plan and added eight open questions.
+`questions.json` held 23 entries with a `why` or an option text of more than 300
+characters, the first one written on 2026-12-11. One such entry makes the whole file
+invalid, so no open question was read. In the stage `plan` an invalid file gave
+`waitingOn` `nobody` and `action` `none`, and the page shows `queueProblem` only for the
+action `publish`: the page showed nothing to do. The skill told the lead no limit for
+`why`, an option's `text` or `because`.
+
+- The limit of `why`, of an option's `text` and of `because` is 1000 characters
+  (`QUEUE_LONG`). `text` of a question stays 1 to 400, `subject` 1 to 40. The skill
+  (`skills/project-planner/SKILL.md`, Team mode) names the limits.
+- `process`, stored stage `plan`, the team idle: when `questions.json` exists and is not
+  valid, `waitingOn` is `"you"` and `action` is `"publish"` (before `answer` and
+  `approve`). Without the file: as in 12.8.
+- `idea questions --request`: when the file exists and is not valid, the message gains
+  one line: `The file in the planning folder is not valid now: <problem>. Correct that
+  and every other entry that breaks the format; change no answer.`
+- The page, action `publish` in the stage `plan`: the sentence is `The question queue
+  cannot be read, so its questions are not shown. Ask the lead to correct it.`, then
+  `queueProblem`. The control is the one of 12.8.
+
+Tests: `tests/test_ideas.py` (the limits, the process in the stage `plan` with an invalid
+file and without a file, the request message with and without the line);
+`tests/test_projects_plugin.py` (the sentence and the stage chip of that case).
