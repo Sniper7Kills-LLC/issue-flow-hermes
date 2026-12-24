@@ -1953,7 +1953,7 @@ class DesktopHalf(unittest.TestCase):
                      "publish": "The lead has not written the question queue yet. questions.json is not valid JSON.",
                      "stuck": "The plan is not ready: tell the lead in the room what is missing.",
                      "publishPlan": "The question queue cannot be read, so its questions are not shown. Ask the lead to correct it. "
-                                    "questions.json: Q87 why must be at most 1000 characters",
+                                    "questions.json is not valid JSON.",
                      "paused": "No open question: the plan can be written. The team stopped at its discussion limit.",
                      "interview": "One agent interviews you about the idea. Start the team when the brief is written."}
         current = {"wait": 2, "answer": 1, "answerNoBlock": 1, "plan": 2, "approve": 3, "handoff": 4, "publish": 0, "stuck": 3, "publishPlan": 3, "paused": 2, "interview": 0}
