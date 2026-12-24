@@ -1824,3 +1824,72 @@ tools, the two `config set` calls and their values from the environment, the gua
 an idempotent second run, uninstall, dry run), and the unchanged output for
 `if-architect-2`. The page tests: the role in the form, the request body with and without
 it, the 6-member limit, `Add the challenger` (shown, hidden, the request, the note).
+
+### 12.15 The page asks its backend through plugin RPC (Hermes after 2026-12-10)
+
+Cause: Hermes now sends `ctx.rest` and `ctx.socket` of a desktop half to the agent of the
+chat in focus (`apps/desktop/src/store/focused-agent.ts`, `ENGINEERING.md` section "Plugin
+scoping"), not to the agent the window's gateway is started for. That agent serves
+`/api/plugins/issue-flow-projects/` only when the plugin is enabled in its own profile, and
+then through its plugin host (60 s for each request, no socket). The page opens chats of
+`if-pm` and `if-interviewer` itself, so after one of its own controls every request
+answered `404 Plugin not found`. The registry belongs to the installation, not to an
+agent.
+
+#### 12.15.1 Backend (`dashboard/plugin_api.py`, `__init__.py`)
+
+- `dispatch(method, path, body=None)` runs the route of `router` for `method` and `path`
+  (with its query string) without HTTP and gives `(status, JSON value)`. Parameters are
+  read as FastAPI reads them: path parameters, `body` (a JSON object; required unless the
+  function gives a default), all others from the query string (`bool`: `1 true on yes` and
+  `0 false off no`, any case). A missing or malformed parameter is `422`. A `PluginError`
+  or `HTTPException` gives its status and `{"detail": ...}`. An unknown path is `404`, a
+  known path with another method `405`. Any other exception is `500` with the exception
+  type only; the text goes to the log.
+- `rpc_call(params)` with `{method, path, body?, wait?}` starts `dispatch` in a thread and
+  waits at most `JOB_WAIT` (20) seconds. `rpc_wait(params)` with `{job, wait?}` waits for
+  the same answer. Each gives `{"done": true, "status", "body"}` or
+  `{"done": false, "job"}`. An answer is given once; `wait` for an unknown job is `410`.
+  A request that is not valid is `400` and starts nothing. A finished answer that nobody
+  fetched is dropped after `JOB_KEEP` (900) seconds.
+- `__init__.py` `register(ctx)` registers `call` and `wait` with `ctx.register_rpc` when
+  the context has it. Hermes serves them as `plugin.issue-flow-projects.call` and
+  `plugin.issue-flow-projects.wait`. It loads `dashboard/plugin_api.py` on the first call.
+- `registry_home(home)`: a profile home (`<root>/profiles/<name>`) without
+  `issue-flow/projects.py` gives the root home that has it. `hermes_home()` applies it to
+  the home of the plugin's own folder and to `$HERMES_HOME`. An agent's own copy of the
+  plugin, and a request Hermes runs for another agent, read the one registry.
+
+#### 12.15.2 Desktop half
+
+- `call(method, path, body, timeoutMs)` sends `host.request(RPC_CALL, {method, path,
+  body?}, 45000)`. While the answer is `done: false` it sends
+  `host.request(RPC_WAIT, {job}, 45000)`, until `timeoutMs` has passed: then it rejects
+  with an `AbortError`. A status of 400 or more rejects with
+  `Error("<status>: <JSON body>")`, the shape `ctx.rest` throws.
+- `host.request` uses the window's own gateway socket, so the agent Hermes is started for
+  answers, whichever chat is in focus.
+- When the first `call` RPC fails with JSON-RPC error `-32601` (an older backend, or the
+  plugin is switched off), nothing ran: the request goes to `ctx.rest`, and so does every
+  later request of that page load. Any other RPC failure is the error of the request. A
+  write is never sent a second time.
+- A host without `host.request` uses `ctx.rest` only.
+
+#### 12.15.3 Limits
+
+- Hermes 1.1.0 loads a changed Python half without a new start of the gateway, and takes
+  the new desktop half on Rescan (Capabilities > Plugins). While the backend is older than
+  the page, the page uses the HTTP routes and works only while a chat of the default agent
+  is in focus.
+- `hermes plugins doctor` and the gateway log say that the Python half uses `register(ctx)`.
+  Hermes names no removal date. A move to `hermes_sdk.Plugin` is not done.
+- The copies of the plugin in other profile homes (made when a profile is cloned) are not
+  used by the page. They can be removed.
+
+#### 12.15.4 Tests
+
+`tests/test_projects_plugin.py`: `RpcTransport` (dispatch against the HTTP route for the
+same request, parameter reading, each refusal, every route of the router, call and wait, a
+slow route, an answer given once, the invalid requests, the registration), `RegistryHome`,
+and `check_transport` on the node run (one RPC for a quick route, the job loop, the error
+shape, the abort, the fallback to `ctx.rest` and its limit, the whole page over RPC).

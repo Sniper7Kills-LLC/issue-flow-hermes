@@ -1747,6 +1747,104 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   resetHost()
 }
 
+// ---- contract 12.15: the routes over plugin JSON-RPC (host.request), ctx.rest as the fallback -------------------
+{
+  const t = {}
+  const log = globalThis.__host
+  const CALL = 'plugin.issue-flow-projects.call'
+  const WAIT = 'plugin.issue-flow-projects.wait'
+  const start = () => {
+    log.rpc = true; log.requests = []
+    const h = makeCtx(); plugin.register(h.ctx)
+    return { h, api: h.registered.find(c => c.area === sdk.ROUTES_AREA).render().props.api }
+  }
+  const seen = () => log.requests.map(r => [r.method, r.params, r.timeoutMs])
+  const answer = async value => { const r = log.requests.find(c => !c.done); if (!r) throw new Error('no pending RPC'); r.resolve(value); await settle() }
+  const refuse = async error => { const r = log.requests.find(c => !c.done); if (!r) throw new Error('no pending RPC'); r.reject(error); await settle() }
+  const outcome = promise => { const o = { state: 'pending' }; promise.then(v => { o.state = 'ok'; o.value = v }, e => { o.state = 'error'; o.message = String(e && e.message); o.name = e && e.name }); return o }
+  // a quick route: one RPC, no HTTP request
+  {
+    const { h, api } = start()
+    const got = outcome(api.call('GET', '/settings', undefined, 60000))
+    await settle()
+    t.quickSent = seen()
+    await answer({ done: true, status: 200, body: { settings: { dataDir: '~/src' }, file: {} } })
+    t.quick = { got, rest: h.calls.length }
+  }
+  // a body goes as it is; a route that still runs is asked for again with its job
+  {
+    const { h, api } = start()
+    const got = outcome(api.call('POST', '/projects', { slug: 'widgets' }, 620000))
+    await settle()
+    await answer({ done: false, job: 'a'.repeat(32) })
+    t.slowPending = got.state
+    await answer({ done: false, job: 'a'.repeat(32) })
+    await answer({ done: true, status: 200, body: { project: { slug: 'widgets' } } })
+    t.slow = { got, sent: seen(), rest: h.calls.length }
+  }
+  // an error of the route reads like the HTTP one
+  {
+    const { h, api } = start()
+    const got = outcome(api.call('GET', '/projects/nope', undefined, 60000))
+    await settle()
+    await answer({ done: true, status: 404, body: { detail: "projects.py: no project with slug 'nope'" } })
+    t.routeError = { got, rest: h.calls.length }
+  }
+  // the time allowed for the request has passed while the route still runs: an abort, and no more RPC
+  {
+    const { h, api } = start()
+    const got = outcome(api.call('GET', '/projects?cards=true', undefined, -1))
+    await settle()
+    await answer({ done: false, job: 'b'.repeat(32) })
+    t.late = { got, sent: seen().length, rest: h.calls.length }
+  }
+  // an answer the page cannot read
+  {
+    const { api } = start()
+    const got = outcome(api.call('GET', '/settings', undefined, 60000))
+    await settle()
+    await answer({ nothing: true })
+    t.unreadable = got
+  }
+  // a backend without the methods: the HTTP route is asked, now and from then on
+  {
+    const { h, api } = start()
+    const got = outcome(api.call('PUT', '/settings', { set: { dataDir: '/data' } }, 620000))
+    await settle()
+    await refuse(Object.assign(new Error('unknown method: plugin.issue-flow-projects.call'), { code: -32601 }))
+    t.fallbackRest = summary(h)
+    h.calls[0].resolve({ settings: {} }); await settle()
+    const again = outcome(api.call('GET', '/settings', undefined, 60000))
+    await settle()
+    t.fallback = { got, again: again.state, rpcCalls: log.requests.length, rest: summary(h) }
+  }
+  // any other failure of the RPC is the error of the request: a write is never sent twice
+  {
+    const { h, api } = start()
+    const got = outcome(api.call('POST', '/projects', { slug: 'widgets' }, 620000))
+    await settle()
+    await refuse(new Error('Hermes gateway unavailable'))
+    t.otherFailure = { got, rest: h.calls.length }
+  }
+  // the whole page over RPC: what it shows comes from the RPC answers
+  {
+    log.rpc = true; log.requests = []
+    const h = makeCtx(); startTab = 'projects'; mountRoot(h)
+    const bodies = {
+      '/clients/full': { clients: CLIENTS }, '/settings': { settings: SETTINGS, file: {} }, '/projects?cards=false': { projects: REGISTRY },
+      '/projects?cards=true': { projects: REGISTRY }, '/discord/channels': CHANNELS, '/ideas': { ideas: [] }
+    }
+    for (let round = 0; round < 12; round++) {
+      const open = log.requests.filter(r => !r.done)
+      if (!open.length) break
+      for (const r of open) r.resolve({ done: true, status: 200, body: bodies[r.params.path] || {} })
+      await settle()
+    }
+    t.page = { rest: h.calls.length, paths: [...new Set(log.requests.map(r => r.params.path))].sort(), methods: [...new Set(log.requests.map(r => r.method))], shows: pageText().includes('widgets') && pageText().includes('zed') }
+  }
+  log.rpc = false; log.requests = []
+  out.scenarios.transport = t
+}
 
 out.hostTouched = [...globalThis.__hostTouched].sort()
 out.ctxTouched = [...globalThis.__ctxTouched].sort()

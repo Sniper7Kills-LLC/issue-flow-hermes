@@ -930,6 +930,174 @@ class SpecRouterLayer(PluginBase, SpecBase):
         self.assertEqual(self.client.get(f"{self.base}/projects/ghost/spec").status_code, 404)
 
 
+class RpcTransport(PluginBase):
+    """Contract 12.15: `dispatch` runs a route of the router without HTTP; `rpc_call` / `rpc_wait` run it in a thread."""
+
+    def setUp(self):
+        super().setUp()
+        if self.api.router is None:
+            self.skipTest("fastapi is not installed: the routes are not built")
+
+    def test_dispatch_answers_like_the_http_route(self):
+        try:
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("fastapi or httpx is not installed")
+        app = FastAPI()
+        app.include_router(self.api.router, prefix="/api/plugins/issue-flow-projects")
+        client = TestClient(app)
+        repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        self.api.add_project({"slug": "widgets", "client": "acme", "path": str(repo)})
+        for method, path, body in (("GET", "/projects?cards=false", None), ("GET", "/projects?cards=0&client=acme", None),
+                                   ("GET", "/projects/widgets", None), ("GET", "/projects/nope", None),
+                                   ("GET", "/settings", None), ("GET", "/clients/full", None),
+                                   ("PATCH", "/clients/nope", {"name": "x"}), ("POST", "/clients", {"slug": "Bad Slug"}),
+                                   ("GET", "/nothing", None), ("PUT", "/projects", None)):
+            with self.subTest(method=method, path=path):
+                http = client.request(method, "/api/plugins/issue-flow-projects" + path, json=body)
+                status, value = self.api.dispatch(method, path, body)
+                self.assertEqual(status, http.status_code)
+                self.assertEqual(value, http.json())
+
+    def test_dispatch_reads_parameters_as_fastapi_does(self):
+        seen = []
+        with mock.patch.object(self.api, "delete_project", side_effect=lambda *a: seen.append(a) or {"removed": a[0]}), \
+                mock.patch.object(self.api, "get_spec_page", side_effect=lambda *a: seen.append(a) or {"page": a[1]}):
+            self.assertEqual(self.api.dispatch("DELETE", "/projects/w?archive_board=true"), (200, {"removed": "w"}))
+            self.assertEqual(self.api.dispatch("DELETE", "/projects/w"), (200, {"removed": "w"}))
+            self.assertEqual(self.api.dispatch("GET", "/projects/w/spec/page?path=a%20b.md"), (200, {"page": "a b.md"}))
+            self.assertEqual(self.api.dispatch("GET", "/ideas/i/spec/page?path=x.md"), (200, {"page": "x.md"}))
+        self.assertEqual(seen, [("w", True), ("w", False), ("w", "a b.md"), ("i", "x.md", True)])
+        self.assertEqual(self.api.dispatch("DELETE", "/projects/w?archive_board=perhaps")[0], 422)
+        self.assertEqual(self.api.dispatch("GET", "/projects/w/spec/page")[0], 422, "path is required")
+        self.assertEqual(self.api.dispatch("POST", "/clients")[0], 422, "a body is required")
+        self.assertEqual(self.api.dispatch("POST", "/clients", ["x"])[0], 422)
+        self.assertEqual(self.api.dispatch("GET", "/projects/a/b/c"), (404, {"detail": "Not Found"}))
+        self.assertEqual(self.api.dispatch("PUT", "/ideas"), (405, {"detail": "Method Not Allowed"}))
+
+    def test_a_route_that_raises_is_a_500_without_its_text(self):
+        with mock.patch.object(self.api, "get_settings", side_effect=RuntimeError("secret-looking text")), \
+                mock.patch.object(self.api.LOG, "warning"):
+            status, value = self.api.dispatch("GET", "/settings")
+        self.assertEqual(status, 500)
+        self.assertNotIn("secret-looking", json.dumps(value))
+
+    def test_every_route_of_the_router_can_be_dispatched(self):
+        for route in self.api.router.routes:
+            path = re.sub(r"\{[^}]*\}", "x", route.path)
+            for method in route.methods:
+                with self.subTest(method=method, path=route.path), \
+                        mock.patch.object(self.api, "_arguments", side_effect=self.api.PluginError(418, "found")):
+                    self.assertEqual(self.api.dispatch(method, path, {}), (418, {"detail": "found"}))
+
+    def test_call_answers_at_once_for_a_quick_route_and_with_a_job_for_a_slow_one(self):
+        self.assertEqual(self.api.rpc_call({"method": "GET", "path": "/settings"}, session_id=None)["status"], 200)
+        release = __import__("threading").Event()
+        jobs = self.api.Jobs(run=lambda method, path, body: (release.wait(10), (200, {"path": path, "body": body}))[1])
+        with mock.patch.object(self.api, "JOBS", jobs):
+            first = self.api.rpc_call({"method": "POST", "path": "/projects", "body": {"slug": "w"}, "wait": 0})
+            self.assertEqual(set(first), {"done", "job"})
+            self.assertIs(first["done"], False)
+            self.assertRegex(first["job"], r"^[0-9a-f]{32}$")
+            self.assertEqual(self.api.rpc_wait({"job": first["job"], "wait": 0}), first, "still running")
+            release.set()
+            done = self.api.rpc_wait({"job": first["job"]})
+            self.assertEqual(done, {"done": True, "status": 200, "body": {"path": "/projects", "body": {"slug": "w"}}})
+            self.assertEqual(self.api.rpc_wait({"job": first["job"]})["status"], 410, "an answer is given once")
+            self.assertEqual(jobs.items, {})
+
+    def test_a_request_that_is_not_valid_starts_nothing(self):
+        jobs = self.api.Jobs(run=lambda *a: self.fail("nothing may run"))
+        with mock.patch.object(self.api, "JOBS", jobs):
+            for params in (None, {}, {"method": "TRACE", "path": "/settings"}, {"method": "GET", "path": "settings"},
+                           {"method": "GET", "path": "/settings", "body": "x"}, {"method": "GET", "path": "/" + "a" * 2000}):
+                self.assertEqual(self.api.rpc_call(params)["status"], 400, params)
+            for params in (None, {}, {"job": "../x"}, {"job": 7}):
+                self.assertEqual(self.api.rpc_wait(params)["status"], 400, params)
+        self.assertEqual(jobs.items, {})
+
+    def test_what_a_route_gives_that_json_cannot_hold_is_its_error(self):
+        jobs = self.api.Jobs(run=lambda *a: (200, {"value": float("nan")}))
+        with mock.patch.object(self.api, "JOBS", jobs):
+            self.assertEqual(self.api.rpc_call({"method": "GET", "path": "/settings"})["status"], 500)
+        jobs = self.api.Jobs(run=lambda *a: 1 / 0)
+        with mock.patch.object(self.api, "JOBS", jobs):
+            self.assertEqual(self.api.rpc_call({"method": "GET", "path": "/settings"})["status"], 500)
+
+    def test_an_answer_nobody_fetched_is_forgotten(self):
+        jobs = self.api.Jobs(run=lambda *a: (200, {}), keep=0)
+        first = jobs.start("GET", "/settings", None)
+        jobs.items[first]["done"].wait(5)
+        __import__("time").sleep(0.01)
+        second = jobs.start("GET", "/settings", None)
+        self.assertNotIn(first, jobs.items)
+        self.assertIn(second, jobs.items)
+
+    def test_the_python_half_registers_the_two_methods(self):
+        spec = importlib.util.spec_from_file_location("issue_flow_projects_init_under_test", PLUGIN / "__init__.py")
+        module = importlib.util.module_from_spec(spec)
+        keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        try:
+            spec.loader.exec_module(module)
+            added = {}
+            ctx = mock.Mock(spec=["register_rpc"])
+            ctx.register_rpc.side_effect = lambda name, handler: added.__setitem__(name, handler)
+            self.assertIsNone(module.register(ctx))
+            self.assertEqual(sorted(added), ["call", "wait"])
+            self.addCleanup(sys.modules.pop, module._MODULE, None)
+            answer = added["call"]({"method": "GET", "path": "/settings"}, session_id=None, later="ignored")
+            self.assertEqual((answer["done"], answer["status"]), (True, 200))
+            self.assertEqual(added["wait"]({"job": "0" * 32}, session_id=None)["status"], 410)
+            self.assertIsNone(module.register(mock.Mock(spec=[])), "a Hermes without plugin RPC registers nothing")
+        finally:
+            sys.dont_write_bytecode = keep
+
+
+class RegistryHome(unittest.TestCase):
+    """Contract 12.15: one registry for the installation, also for a profile's own copy of the plugin."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = self.tmp / "root"
+        (self.root / "issue-flow").mkdir(parents=True)
+        (self.root / "issue-flow" / "projects.py").write_text("")
+        self.profile = self.root / "profiles" / "work"
+        self.profile.mkdir(parents=True)
+        self.api = load_api()
+
+    def test_a_profile_without_the_script_gives_the_root(self):
+        self.assertEqual(self.api.registry_home(self.profile), self.root)
+        self.assertEqual(self.api.registry_home(self.root), self.root)
+
+    def test_a_profile_with_its_own_script_keeps_its_home(self):
+        (self.profile / "issue-flow").mkdir()
+        (self.profile / "issue-flow" / "projects.py").write_text("")
+        self.assertEqual(self.api.registry_home(self.profile), self.profile)
+
+    def test_a_home_that_is_no_profile_is_kept(self):
+        other = self.tmp / "elsewhere" / "home"
+        other.mkdir(parents=True)
+        self.assertEqual(self.api.registry_home(other), other)
+        lone = self.tmp / "lone" / "profiles" / "work"
+        lone.mkdir(parents=True)
+        self.assertEqual(self.api.registry_home(lone), lone, "the root has no registry script either")
+
+    def test_the_copy_of_a_profile_and_the_environment_lead_to_the_root(self):
+        copy = self.profile / "plugins" / "issue-flow-projects" / "dashboard"
+        copy.mkdir(parents=True)
+        shutil.copy2(API, copy / "plugin_api.py")
+        with mock.patch.dict(os.environ, {"HERMES_HOME": str(self.tmp / "unused")}):
+            os.environ.pop("ISSUE_FLOW_HERMES_HOME", None)
+            module = load_api(copy / "plugin_api.py", "issue_flow_projects_api_profile_copy")
+            self.addCleanup(sys.modules.pop, "issue_flow_projects_api_profile_copy", None)
+            self.assertEqual(module.hermes_home(), self.root)
+        with mock.patch.dict(os.environ, {"HERMES_HOME": str(self.profile)}):
+            os.environ.pop("ISSUE_FLOW_HERMES_HOME", None)
+            self.assertEqual(self.api.hermes_home(), self.root, "a request Hermes runs for another agent")
+
+
 class PmSessionRoute(PluginBase):
     """GET /projects/{slug}/pm-session (contract 11.8) over a fake state.db of the PM profile."""
 
@@ -1257,9 +1425,9 @@ class DesktopHalf(unittest.TestCase):
     # plugin may import from '@hermes/plugin-sdk'. ToggleRow and ListRow are named in the text of "Plugin
     # settings pages" but are not exports and have no documented props, so they must not be used.
     SDK_DOCUMENTED = {"host", "ROUTES_AREA", "SIDEBAR_NAV_AREA", "SETTINGS_PLUGINS_AREA", "Button", "SandboxedFrame"}
-    HOST_DOCUMENTED = {"host.newChat", "host.composer", "composer.setDraft", "host.openSession", "host.notify"}
+    HOST_DOCUMENTED = {"host.newChat", "host.composer", "composer.setDraft", "host.openSession", "host.notify", "host.request"}
     # "Composer draft API" (setDraft: stored or runtime id), "Host API": newChat(profile?), openSession(id, {profile?, intent?}) of a
-    # stored session, notify({kind, message})
+    # stored session, notify({kind, message}), request(method, params?, timeoutMs?) (the gateway JSON-RPC door, contract 12.15)
 
     def setUp(self):
         self.js = DESKTOP.read_text(encoding="utf-8")
@@ -1389,8 +1557,39 @@ class DesktopHalf(unittest.TestCase):
         self.check_interview()
         self.check_idea_restart_wake()
         self.check_idea_challenger()
+        self.check_transport()
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
+
+    def check_transport(self):
+        """Contract 12.15: the routes over plugin JSON-RPC, ctx.rest only for a backend without the methods."""
+        t = self.sc["transport"]
+        call, wait = "plugin.issue-flow-projects.call", "plugin.issue-flow-projects.wait"
+        self.assertEqual(t["quickSent"], [[call, {"method": "GET", "path": "/settings"}, 45000]])
+        self.assertEqual(t["quick"], {"got": {"state": "ok", "value": {"settings": {"dataDir": "~/src"}, "file": {}}}, "rest": 0})
+        self.assertEqual(t["slowPending"], "pending")
+        job = "a" * 32
+        self.assertEqual(t["slow"]["sent"], [[call, {"method": "POST", "path": "/projects", "body": {"slug": "widgets"}}, 45000],
+                                             [wait, {"job": job}, 45000], [wait, {"job": job}, 45000]])
+        self.assertEqual((t["slow"]["got"], t["slow"]["rest"]), ({"state": "ok", "value": {"project": {"slug": "widgets"}}}, 0))
+        self.assertEqual(t["routeError"]["got"]["state"], "error")
+        self.assertEqual(t["routeError"]["got"]["message"], "404: {\"detail\":\"projects.py: no project with slug 'nope'\"}",
+                         "the shape ctx.rest throws, so the page reads both the same way")
+        self.assertEqual(t["routeError"]["rest"], 0)
+        self.assertEqual((t["late"]["got"]["state"], t["late"]["got"]["name"]), ("error", "AbortError"))
+        self.assertEqual((t["late"]["sent"], t["late"]["rest"]), (1, 0), "no wait is sent after the time allowed, and no HTTP request")
+        self.assertEqual(t["unreadable"]["state"], "error")
+        self.assertRegex(t["unreadable"]["message"], r"^502: .*cannot read")
+        self.assertEqual(t["fallbackRest"], [["PUT", "/settings", {"set": {"dataDir": "/data"}}, 620000]])
+        self.assertEqual(t["fallback"]["got"], {"state": "ok", "value": {"settings": {}}})
+        self.assertEqual(t["fallback"]["rpcCalls"], 1, "the backend is asked once whether it has the methods")
+        self.assertEqual([c[:2] for c in t["fallback"]["rest"]], [["PUT", "/settings"], ["GET", "/settings"]])
+        self.assertEqual(t["otherFailure"], {"got": {"state": "error", "message": "Hermes gateway unavailable", "name": "Error"}, "rest": 0},
+                         "a failed RPC is not repeated over HTTP: the route may have run")
+        self.assertEqual(t["page"]["rest"], 0)
+        self.assertEqual(t["page"]["methods"], [call])
+        self.assertTrue({"/clients/full", "/settings", "/projects?cards=false", "/projects?cards=true"} <= set(t["page"]["paths"]))
+        self.assertTrue(t["page"]["shows"])
 
     def test_the_frame_gets_only_the_props_and_urls_the_reference_gives(self):
         # "Embedding external content": src, title, sandbox, className, style, onLoad, onError, ref; a data: URL;

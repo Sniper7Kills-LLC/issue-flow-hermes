@@ -2,7 +2,9 @@
 // website/docs/developer-guide/desktop-plugin-sdk.md lists (the families written with a `*` there are
 // left out), so an import of any other name stops the plugin at link time. Values are plain markers.
 // `host` records the members a plugin touches in globalThis.__hostTouched and the calls in globalThis.__host
-// (see driver.mjs). It has exactly `newChat`, `composer.setDraft`, `openSession`, `notify` and `navigate`: the members
+// (see driver.mjs). It has exactly `newChat`, `composer.setDraft`, `openSession`, `notify`, `navigate` and, only while
+// globalThis.__host.rpc is true, `request` (contract 12.15: "Host API", host.request(method, params?, timeoutMs?), the
+// gateway JSON-RPC door; every call is kept pending in globalThis.__host.requests for the driver): the members
 // this plugin may use are the ones the reference shows with their signatures ("Composer draft API", "Host API").
 // openSession(id, { profile?, intent? }) opens a STORED session id; setDraft(id, text) answers false while no mounted
 // surface owns that session (log.draftAnswers; the stub answers false for log.draftNotMounted calls after an openSession).
@@ -28,8 +30,14 @@ export const host = new Proxy({
     if (log.openFails) throw new Error('no such session')
   },
   notify: toast => { globalThis.__host.toasts.push(JSON.parse(JSON.stringify(toast))); return 'toast-1' },
-  navigate: () => {}
-}, { get: (t, k) => touch('host.' + String(k), t[k]) })
+  navigate: () => {},
+  request: (method, params, timeoutMs) => {
+    const call = { method, params: JSON.parse(JSON.stringify(params === undefined ? null : params)), timeoutMs, done: false }
+    call.promise = new Promise((resolve, reject) => { call.resolve = v => { call.done = true; resolve(v) }; call.reject = e => { call.done = true; reject(e) } })
+    globalThis.__host.requests.push(call)
+    return call.promise
+  }
+}, { get: (t, k) => touch('host.' + String(k), k === 'request' && !globalThis.__host.rpc ? undefined : t[k]) })
 export const ROUTES_AREA = 'routes'
 export const SIDEBAR_NAV_AREA = 'sidebarNav'
 export const PANES_AREA = 'panes'

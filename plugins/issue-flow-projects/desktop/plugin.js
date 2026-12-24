@@ -3,8 +3,11 @@
 // plugin may import: @hermes/plugin-sdk, react, react/jsx-runtime.
 //
 // One page "Projects" with a sidebar nav entry and three tabs (Ideas, Projects, Clients; contract 12.9), with the "Plan an idea with the team" form and the ideas (contract 12.5, 12.8, 12.9), and one settings page (Settings > Plugins); a project with a spec has a "Spec" control that shows the rendered spec read-only in the kit's SandboxedFrame, with a comment panel (SpecView below). All
-// data goes through ctx.rest (the one function `call` below) to the routes of dashboard/plugin_api.py
-// (mounted at /api/plugins/issue-flow-projects/); nothing else is called. The page shows the registry
+// data goes through the one function `call` below to the routes of dashboard/plugin_api.py; nothing else is
+// called. `call` asks the routes over the gateway's plugin JSON-RPC (host.request, the window's own agent:
+// contract 12.15), because Hermes sends ctx.rest to the agent of the chat in focus and the registry belongs to
+// the installation, not to an agent. On a backend without those methods it uses ctx.rest
+// (/api/plugins/issue-flow-projects/), as before. The page shows the registry
 // first (fast) and the card counts afterwards (one `hermes` call per board, seconds to half a
 // minute): a count is "loading" until its request has ended.
 //
@@ -38,6 +41,9 @@ const LIST_MS = 200 * 1000 // backend: 180 s for `list --cards`
 const SLOW_MS = 620 * 1000 // backend: 600 s for add (clone), usage, set, remove
 const DRAFT_TRIES = 8 // setDraft answers false until the opened conversation's composer is mounted
 const DRAFT_WAIT_MS = 400
+const RPC_CALL = 'plugin.' + ID + '.call' // {method, path, body?}: {done: true, status, body} or {done: false, job}
+const RPC_WAIT = 'plugin.' + ID + '.wait' // {job}: the same answer, for a route that was still running
+const RPC_MS = 45 * 1000 // one RPC: the backend answers within 20 s, done or not
 
 // Colours come from theme variables only; the page leaves the background alone.
 const S = {
@@ -116,8 +122,9 @@ function show(value) {
   return value === null || value === undefined || value === '' ? '-' : String(value)
 }
 
-// What ctx.rest throws: Error("<status>: <body>"), the body being {"detail": "<one line>"}. The
-// Electron bridge may wrap that in its own prefix; a request that ran out of time is an abort.
+// What `call` rejects with: Error("<status>: <body>"), the body being {"detail": "<one line>"} (ctx.rest throws
+// that, and the RPC transport builds the same). The Electron bridge may wrap that in its own prefix; a request
+// that ran out of time is an abort.
 function messageOf(error, ms) {
   const raw = String((error && error.message) || error || 'unknown error')
   if ((error && error.name === 'AbortError') || /\baborted\b/i.test(raw)) {
@@ -134,7 +141,7 @@ function messageOf(error, ms) {
     /* not JSON: show it as it is */
   }
   if (/^404\b/.test(cut) && /not found/i.test(text) && !/slug/.test(text)) {
-    text += '\nThe backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`).'
+    text += '\nThe backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
   }
   return text
 }
@@ -2316,7 +2323,7 @@ export default {
     VIEW.idea = ''
     // Every request goes through here. A throw or a rejection ends as a rejected promise that the
     // page turns into text; nothing leaves the plugin as an exception.
-    const call = (method, path, body, timeoutMs) => {
+    const viaRest = (method, path, body, timeoutMs) => {
       try {
         const options = { method, timeoutMs }
         if (body !== undefined) options.body = body
@@ -2325,6 +2332,36 @@ export default {
         return Promise.reject(error)
       }
     }
+    // The same routes over plugin JSON-RPC (contract 12.15). host.request uses the window's own gateway socket, so
+    // the answer comes from the agent Hermes was started for, whichever chat is in focus. The backend runs the
+    // route in a thread and answers each RPC within 20 s: `done: false` means "ask again with the job".
+    let rpc = !!(host && typeof host.request === 'function')
+    const noSuchMethod = error => (error && error.code === -32601) || /unknown method|method not found|-32601/i.test(String((error && error.message) || error || ''))
+    const viaRpc = async (method, path, body, timeoutMs) => {
+      const deadline = Date.now() + (timeoutMs || 30 * 1000)
+      const first = { method, path }
+      if (body !== undefined) first.body = body
+      let answer
+      try {
+        answer = await host.request(RPC_CALL, first, RPC_MS)
+      } catch (error) {
+        if (!noSuchMethod(error)) throw error
+        rpc = false // an older backend, or one that is switched off: nothing ran, so the HTTP route is asked
+        return viaRest(method, path, body, timeoutMs)
+      }
+      while (answer && answer.done === false && typeof answer.job === 'string') {
+        if (Date.now() > deadline) {
+          const late = new Error('aborted: no answer in time')
+          late.name = 'AbortError'
+          throw late
+        }
+        answer = await host.request(RPC_WAIT, { job: answer.job }, RPC_MS)
+      }
+      if (!answer || answer.done !== true || typeof answer.status !== 'number') throw new Error('502: ' + JSON.stringify({ detail: 'the backend gave an answer this page cannot read' }))
+      if (answer.status >= 400) throw new Error(answer.status + ': ' + JSON.stringify(answer.body === undefined ? null : answer.body))
+      return answer.body
+    }
+    const call = (method, path, body, timeoutMs) => (rpc ? viaRpc(method, path, body, timeoutMs) : viaRest(method, path, body, timeoutMs))
     const copy = text => {
       try {
         return Promise.resolve(ctx.os.writeClipboard(text)).then(ok => !!ok, () => false)
