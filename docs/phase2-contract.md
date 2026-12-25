@@ -2433,3 +2433,15 @@ Reserved for issue #23. Not built yet.
 ### 12.40 Checks in `install.sh` that hold under load
 
 Reserved for issue #38. Not built yet.
+
+### 12.41 Follow-ups of `cards.py wait`, `check` and the requeue
+
+Reserved for issue #41. Not built yet.
+
+### 12.42 An oversight agent
+
+Reserved for issue #34. Not built yet.
+
+### 12.43 Scratch directories of finished cards
+
+Reserved for issue #35. Not built yet.
