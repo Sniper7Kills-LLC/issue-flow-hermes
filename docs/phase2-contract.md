@@ -2222,8 +2222,8 @@ No key path and no credential is in `error` or `digestError`:
 - A line of `ssh` that starts with `Load key `, `Warning: Identity file ` or `no such identity` is
   dropped.
 - The saved key path, as written and expanded, becomes `<key>`.
-- The user part of a URL, a GitHub or `sk-` token, and the value after `token=`, `password=`,
-  `secret=` or `api_key=` become `***`.
+- The user part of a URL, a GitHub or `sk-` token, the word after `Bearer`, and the value after
+  `token=`, `password=`, `secret=` or `api_key=` become `***`.
 - Control characters become spaces. The line is cut at 300 characters.
 
 **Errors, exit 1:**

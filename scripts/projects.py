@@ -123,7 +123,7 @@ DIGEST_MAX = 6000
 DIGEST = re.compile(r"<!-- issue-flow:begin\b[^>]*-->(.*?)<!-- issue-flow:end\b[^>]*-->", re.S)
 NO_ANSWER = "the machine gave no answer that can be read"
 TOKENS = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|sk-[A-Za-z0-9_-]{16,})")
-SECRET_VALUES = re.compile(r"(?i)\b((?:token|password|secret|api[_-]?key)\s*[=:]\s*)\S+")
+SECRET_VALUES = re.compile(r"(?i)((?:token|password|secret|api[_-]?key)\s*[=:]\s*|bearer\s+)\S+")
 RATE_LIMIT_WAIT_MAX = 10.0
 PM_SESSION_WAIT = 2.0        # seconds a busy state.db is retried before pm-session answers null with a warning
 GATEWAY_RESTART = ("gateway.profile_routes is read once when the gateway starts (gateway/config.py "

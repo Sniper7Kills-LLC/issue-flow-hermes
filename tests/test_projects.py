@@ -1489,7 +1489,9 @@ class RemoteFailures(RemoteBase):
                 (f'Load key "{key}": invalid format', "ssh exit 255"),
                 (f"cannot use {key} or ~/.ssh/beast_key now", "cannot use <key> or <key> now"),
                 ("fatal: https://bot:hunter2@example.com/x token=abc123 ghp_0123456789abcdefghij",
-                 "fatal: https://***@example.com/x token=*** ***")):
+                 "fatal: https://***@example.com/x token=*** ***"),
+                ("GH_TOKEN=abc123 was refused; Authorization: Bearer abc.def",
+                 "GH_TOKEN=*** was refused; Authorization: Bearer ***")):
             self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR=stderr)
             self.assertEqual(self.failed(), error)
 
