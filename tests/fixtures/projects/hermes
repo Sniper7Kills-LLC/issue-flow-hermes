@@ -177,7 +177,8 @@ if rest[:1] == ["--board"]:
         print(f"kanban: board {board!r} does not exist", file=sys.stderr)
         sys.exit(1)
     assert rest[:2] == ["list", "--json"], rest
-    print(json.dumps(state["cards"].get(board, [])))
+    # The real CLI leaves archived cards out unless `--archived` is given.
+    print(json.dumps([c for c in state["cards"].get(board, []) if c.get("status") != "archived"]))
     sys.exit(0)
 assert rest[0] == "boards", rest
 action, rest = rest[1], rest[2:]

@@ -460,7 +460,9 @@ def forge_digest(forge):
     if kind != "github":
         return None, f"no digest: the forge is {'gitea' if kind == 'gitea' else 'not known'}"
     argv = [gh_bin(), "issue", "list", "--repo", f"{forge.get('owner')}/{forge.get('repo')}", "--state", "open",
-            "--label", "flow:status", "--limit", "100", "--json", "body,updatedAt,url"]
+            # gh sorts by creation, so the limit could drop the issue that was updated last.
+            "--label", "flow:status", "--search", "sort:updated-desc", "--limit", "100",
+            "--json", "body,updatedAt,url"]
     try:
         result = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                                 stdin=subprocess.DEVNULL, timeout=GH_SECONDS)

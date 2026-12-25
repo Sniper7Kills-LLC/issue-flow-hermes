@@ -1373,7 +1373,7 @@ class RemoteStatus(RemoteBase):
         self.assertEqual(out, self.expected(
             out["fetchedAt"],
             counts={"blocked": 4, "review": 2, "running": 2, "triage": 1, "todo": 1, "scheduled": 1,
-                    "ready": 2, "done": 1, "archived": 1},
+                    "ready": 2, "done": 1},
             cards=[shown(8, "running", 10, "WILL: not parked", assignee=None),
                    shown(7, "running", 80, started=85),
                    shown(6, "review", 20), shown(5, "review", 90),
@@ -1425,7 +1425,16 @@ class RemoteDigest(RemoteBase):
              "updatedAt": "2026-12-02T00:00:00Z"}, None))
         self.assertEqual([json.loads(l) for l in self.gh_log.read_text().splitlines()], [
             ["issue", "list", "--repo", "acme/widgets", "--state", "open", "--label", "flow:status",
-             "--limit", "100", "--json", "body,updatedAt,url"]])
+             "--search", "sort:updated-desc", "--limit", "100", "--json", "body,updatedAt,url"]])
+
+    def test_the_issue_updated_last_is_found_among_more_issues_than_the_limit(self):
+        oldest = dict(self.issue(1, "2026-12-03T00:00:00Z", f"{BEGIN}\nlast update\n{END}"),
+                      createdAt="2026-01-01T00:00:00Z")
+        newer = [dict(self.issue(n, "2026-12-01T00:00:00Z", f"{BEGIN}\nstale\n{END}"),
+                      createdAt="2026-02-01T00:00:00Z") for n in range(2, 102)]
+        self.assertEqual(self.read(oldest, *newer), (
+            {"text": "last update", "url": "https://github.com/acme/widgets/issues/1",
+             "updatedAt": "2026-12-03T00:00:00Z"}, None))
 
     def test_no_such_issue(self):
         self.assertEqual(self.read(), (None, None))

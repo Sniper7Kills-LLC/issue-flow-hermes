@@ -24,7 +24,17 @@ if argv[:2] == ["issue", "list"]:
         print(os.environ["FAKE_GH_STDOUT"])
         sys.exit(0)
     repo = argv[argv.index("--repo") + 1]
-    print(json.dumps(json.loads(os.environ.get("FAKE_GH_ISSUES", "{}")).get(repo, [])))
+    # As the real gh: newest creation first, unless the search asks for the last update; then --limit
+    # (default 30); only the --json fields.
+    order = "createdAt"
+    if "--search" in argv:
+        assert argv[argv.index("--search") + 1] == "sort:updated-desc", argv
+        order = "updatedAt"
+    limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else 30
+    fields = argv[argv.index("--json") + 1].split(",")
+    issues = json.loads(os.environ.get("FAKE_GH_ISSUES", "{}")).get(repo, [])
+    issues.sort(key=lambda issue: issue.get(order, ""), reverse=True)
+    print(json.dumps([{key: issue[key] for key in fields if key in issue} for issue in issues[:limit]]))
     sys.exit(0)
 if argv[:2] == ["repo", "view"]:
     if argv[2] in os.environ.get("FAKE_GH_EXISTS", "").split(","):

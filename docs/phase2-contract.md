@@ -353,7 +353,7 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `list [--client C] [--cards]` | Read the registry. Print `owner` for each project (section 12.20). With `--cards`, add for each project the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). | `{"projects": [...]}` |
+| `list [--client C] [--cards]` | Read the registry. Print `owner` for each project (section 12.20). With `--cards`, add for each project that this machine owns the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). A project owned elsewhere has `cards` null, with no `hermes` call for its board (section 12.21). | `{"projects": [...]}` |
 | `show --slug S` | One entry, with `owner` (section 12.20), `cards` as above (null for a project owned elsewhere, section 12.21), and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
 | `machines` | Print the saved SSH machines (section 12.21). | `{"machines": [...]}` |
 | `remote-status --slug S` | Read the board of a project that another machine owns, over SSH, and the PM digest (section 12.21). | the object of section 12.21 |
@@ -2177,7 +2177,8 @@ installed or written on the other machine. The issues #10 and #11 use the same f
 ```
 
 - The board is the `board` of the registry entry.
-- `counts` counts every card that `list --json` gives there, by status.
+- `counts` holds every status except `archived`, as `list --cards` counts a local board.
+  `list --json` without `--archived` leaves archived cards out.
 - `cards` holds the cards in `running`, `review` and `blocked`, in this order of status. In each
   status the oldest card is first.
 - `createdAt` and `startedAt` are the `created_at` and `started_at` of `hermes`: seconds since 1970,
@@ -2187,8 +2188,10 @@ installed or written on the other machine. The issues #10 and #11 use the same f
 
 **The digest** comes from the forge, not over SSH. It is read also when the machine does not answer.
 
-- The command is `gh issue list --repo <owner>/<repo> --state open --label flow:status --limit 100
-  --json body,updatedAt,url`. It ends after 25 seconds.
+- The command is `gh issue list --repo <owner>/<repo> --state open --label flow:status
+  --search sort:updated-desc --limit 100 --json body,updatedAt,url`. It ends after 25 seconds.
+- `gh` sorts by creation without the search. The limit could then drop the issue that was updated
+  last.
 - The issue is the one with the latest `updatedAt`.
 - `text` is the text between the first `<!-- issue-flow:begin ... -->` and the next
   `<!-- issue-flow:end ... -->` of its body, without the outer white space, at most 6000 characters.
@@ -2243,13 +2246,14 @@ Tests:
 
 - `tests/fixtures/projects/ssh` is a fake `ssh`. It logs its arguments and runs the command on this
   machine with the Hermes state of another machine. No test opens a connection.
-- `tests/fixtures/projects/gh` answers `issue list`.
+- `tests/fixtures/projects/gh` answers `issue list`, with the order and the limit of the real `gh`.
+- `tests/fixtures/projects/hermes` leaves archived cards out of `list --json`, as the real one does.
 - `tests/test_projects.py` `Machines`: the three keys, the entries that are left out, no file.
 - `tests/test_projects.py` `RemoteSsh`: the whole argument list with and without key, port and user;
   a request with quotes and spaces; the three places of `hermes`; the one remote call.
 - `tests/test_projects.py` `RemoteStatus`: the exact object for cards in every status; the board of
   the entry; no write; the two errors.
-- `tests/test_projects.py` `RemoteDigest`: two issues, none, a body without markers, a long text, a
+- `tests/test_projects.py` `RemoteDigest`: two issues, more issues than the limit, none, a body without markers, a long text, a
   failing and a missing `gh`, output that is no list, a Gitea project.
 - `tests/test_projects.py` `RemoteFailures`: each row of the table, and the removal of key paths and
   credentials.
