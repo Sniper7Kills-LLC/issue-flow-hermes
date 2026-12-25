@@ -856,3 +856,9 @@ path = "tests/test_oversight.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "tests/test_transfer.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
