@@ -2102,3 +2102,7 @@ Reserved for issue #33. Not built yet.
 ### 12.39 Model names in one file, and a check
 
 Reserved for issue #23. Not built yet.
+
+### 12.40 Checks in `install.sh` that hold under load
+
+Reserved for issue #38. Not built yet.
