@@ -419,7 +419,8 @@ is an accelerator, never a dependency.
      never landed. Check for the hotfix issue: open and unworked → schedule it; never
      opened → open it now; merged and deployed green → clear the label and comment.
    - Issues `status:in-progress` with no open card, no worktree and no PR → resume or reset to `status:ready`.
-   - Then start the board watch (Stage C, *Reading a worker notification*) before you launch any card.
+   - If a card is open, start `cards.py wait` for it (Stage C, *Reading a worker
+     notification*) before you launch any card.
 
 ---
 
@@ -742,41 +743,48 @@ worker card completes only through `cards.py finish`). `gave_up`, `crashed` and
 
 **How an event reaches you.** No message wakes this chat session for a card that
 `cards.py` creates: a card made through the `hermes kanban create` CLI does not subscribe
-the session (verified in the exit test of 2026-12-01). The board watch is the only channel.
+the session (verified in the exit test of 2026-12-01). `cards.py wait` is the only channel.
 
 - If a message about a card of this board does arrive, act on it as below.
-- From Phase 0 on, keep one board watch running: a background shell,
-  `terminal(background=true, notify=true)`, that exits when the board's `review`,
-  `blocked` or `done` cards change. Its exit notice gives you a turn. Without the watch
-  you learn of no verdict.
+- While a card is open, wait for it with `cards.py wait` (contract 12.25). Without the
+  wait you learn of no verdict.
 
   ```bash
-  B=<board slug>; s() { for st in review blocked done; do hermes kanban --board "$B" list --json --status "$st"; done; }
-  base=$(s); while sleep 60; do now=$(s) || continue; [ "$now" != "$base" ] && { echo board-changed; exit 0; }; done
+  python3 ${HERMES_SKILL_DIR}/scripts/cards.py wait --card <id> [--card <id> ...]
   ```
 
-  `list --json` prints a JSON list. Each element has `id`, `title`, `assignee`, `status`,
-  `model_override`, `branch_name` and `workspace_path`, among other fields. The watch
-  compares the bytes of the output: two calls with no change between them print the same
-  bytes.
+  It only reads the board. It prints one JSON line and exits 0 when one of these is true:
+  - `reason` `card`: a named card is in `review`, `blocked`, `done` or `archived`;
+  - `reason` `parked`: a parked card is new, gone or in another status. A parked card has
+    no assignee, and its title starts with `WILL:`, `OPS:` or `AIBOX:`;
+  - `reason` `timeout`: 520 seconds are over (`--timeout`).
 
-  When it exits, read the board once (`hermes kanban --board <slug> list --json`), act on
-  each card whose state you have not handled yet, and launch the watch again. Your own
-  `cards.py` commands also change the board, so an exit can bring nothing new. Never poll
-  the board a turn at a time. To wait, end your turn: the watch's exit notice starts your
-  next one. In a run with no operator at the keyboard, where an ended turn may not
-  resume, block on the watch process instead (a `process_manage` wait, repeated until it
-  exits). Hermes clamps each `process_manage` wait to 180 seconds, so repeat the wait. A
-  `delegate_task` child is different: its result arrives when your turn ends, and it does
+  `cards` holds each named card with its `status` and `ready`. `parked` holds the changed
+  parked cards with `from` and `to`.
+- With an operator at the keyboard: run it in the background,
+  `terminal(background=true, notify=true)`, and end your turn. Its exit notice starts your
+  next turn. Start it again after each exit while cards are open.
+- In a run with no operator, where an ended turn may not resume: run it in the foreground,
+  again and again. Give the `terminal` call a timeout of 600 seconds. `timeout` as the
+  `reason` is not an event.
+- Name only cards whose result is not handled yet. Your own board commands on other cards
+  do not end it. A parked card that you create or change does end it.
+- After you launch or requeue a card while a wait runs, stop that wait. Start it again with
+  the card in the list.
+- After `parked` as the `reason`, read the last comment of that card
+  (`hermes kanban --board <slug> show <card> --json`).
+- When it exits with a card that is `ready`, read its verdict as below. Never poll the
+  board a turn at a time.
+- A `delegate_task` child is different: its result arrives when your turn ends, and it does
   resume a session with no operator at the keyboard (observed on 2026-12-02). So after you
-  dispatch a child, end your turn. Do not block on the watch at the same time. When no card
-  is open and none will be launched, stop the watch.
+  dispatch a child, end your turn. Do not run a foreground wait at the same time.
+- When no card is open and none will be launched, stop the wait.
 
 Read each event in this order:
 
 1. **For an issue you have already gated or freed** → ignore it, whatever it carries. The
-   same result can reach you twice (two exits of the board watch, or a message and the watch). A second
-   report is not new work.
+   same result can reach you twice (two exits of `cards.py wait`, or a message and the
+   wait). A second report is not new work.
 2. **A card that is `running` or `ready`** → not an outcome, whatever the message says.
    Take no action and keep the slot; the verdict follows. (A worker waits for its own CI
    watch inside its run.)
@@ -1092,8 +1100,8 @@ On the watch's verdict:
   `expect`, `issue/pr`), with the URL in it. Then run
   `python3 ${HERMES_SKILL_DIR}/scripts/cards.py verify --issue <tracking issue> --sha <deployed sha> --url <url> --brief-file <file>`
   (`--tier standard` or `--tier strong`; it refuses `light`). Do not wait in a turn for it:
-  the card reaching `done` reaches you through the board watch (Stage C, *Reading a worker
-  notification*). Then run `cards.py verify-verdict --card <id>` (exit 2: the card is not
+  name the card in `cards.py wait`, which ends when the card is `done` (Stage C, *Reading a
+  worker notification*). Then run `cards.py verify-verdict --card <id>` (exit 2: the card is not
   `done` yet) and act on the `outcome` of its `verdict`. When the browser does not start,
   the verifier itself falls back to an HTTP and content check and says so in `detail`.
   The `screenshot` in the verdict is a path on this machine. A verify card that ends with
@@ -1203,7 +1211,7 @@ If the session's `review.when` trigger fires (after each batch, after every N ba
 end of session), offer to run `project-review` — it is a long, browser-driving pass, so
 ask (`clarify`) before launching unless the user already chose it for this session.
 To launch it, load the `project-review` skill with `skill_view` and follow it in this session.
-Keep the board watch running while it runs. Issues it files
+Wait for its cards with `cards.py wait` (Stage C). Issues it files
 land back in Stage A triage.
 After `project-review` ends, go back to Stage A0 of this skill in the same session; do not
 load `issue-flow-pm` a second time.
@@ -1276,7 +1284,7 @@ empty, or the user says stop), the convergence check trips, no workable issues r
 workers finish and gate their results, then stop. An instruction to stop when the batch PR
 is open means: stop after Stage C2 has finished its steps for that PR (the batch review,
 the CI run or the suite, and the `status:awaiting-review` hold label), unless the operator
-says "stop immediately". On stop: stop the board watch (Stage C), then `git worktree list --porcelain`
+says "stop immediately". On stop: stop `cards.py wait` (Stage C), then `git worktree list --porcelain`
 → a tree under `.worktrees/` whose card is still open belongs to that card: leave it; a
 tree whose card is `done` or `archived`, on a merged or abandoned `issue/*` branch →
 remove it (`worktree.py remove`, with `--merged` when its PR merged) → `git worktree

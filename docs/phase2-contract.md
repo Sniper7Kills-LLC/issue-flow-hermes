@@ -154,7 +154,7 @@ hermes kanban --board B reopen-review <id> --reason <text>      # review -> read
 hermes kanban --board B unblock <id> --reason <text>            # blocked -> ready
 hermes kanban --board B set-model <id> <model>
 hermes kanban --board B complete <id> --summary <text>
-hermes kanban --board B list --json [--status S]
+hermes kanban --board B list --json [--status S] [--archived]
 ```
 
 Card statuses: `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`,
@@ -174,6 +174,7 @@ missing steps. On failure the stderr line names the step that failed.
 | `rework --issue N --card ID --findings-file F` | 1. Card status must be `review`, else exit 2. 2. Refuse findings over 2048 characters. 3. Card comment: the findings. 4. `reopen-review ID --reason "rework round"`. No label change, no issue comment (the PM has already posted the findings on the forge). | `{"card", "issue", "requeued": true}` |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"`. No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `; then continue. 2. Card status must be `review` or `blocked`, else exit 2. 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
+| `wait --card ID [--card ID ...] [--timeout S] [--interval S]` | Read only. See 12.25. | `{"reason", "cards", "parked", "waited"}` |
 | `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after the PM has verified the sub-merge. 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status"}` |
 
 Exit codes of `cards.py`: 0 done, 1 error, 2 the card is not in a state the command
@@ -214,7 +215,8 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
   card comment `BLOCKED: <reason>`.
 - After `hermes kanban --board B archive <id>`, `create` with the same
   `--idempotency-key` makes a new card. So "archive, then launch or check again" works.
-- A card made through the CLI does not wake the PM chat session.
+- A card made through the CLI does not wake the PM chat session. The PM waits for its cards
+  with `cards.py wait` (12.25).
 
 ### 8.1 New `cards.py` commands
 
@@ -2045,7 +2047,84 @@ Reserved for issue #12. Not built yet.
 
 ### 12.25 `cards.py wait`
 
-Reserved for issue #13. Not built yet.
+Cause. No message wakes the PM for a card that `cards.py` creates (section 8). The PM skill
+had a shell loop that compared the whole board. It ended on each `finish`, `answer` or
+`create` of the PM itself, and it printed only `board-changed`. Each such exit cost a turn
+that brought nothing. An answer to a parked card must still reach the PM. Two live PM
+sessions each wrote their own script for this.
+
+    cards.py wait --card ID [--card ID ...] [--timeout SECONDS] [--interval SECONDS]
+
+The command only reads. It blocks until one of these is true, then prints one JSON line and
+exits 0:
+
+- A named card is in `review`, `blocked`, `done` or `archived`. This also ends it when the
+  card is so at the start.
+- A parked card changed. A parked card has no assignee, and its title starts with `WILL:`,
+  `OPS:` or `AIBOX:`. It changed when it has another status than at the start of the
+  command, is new, or is gone.
+- `--timeout` is over. The default is 520 seconds, so that the command fits in one
+  foreground `terminal` call of 600 seconds.
+
+A change of another card does not end the command.
+
+Output:
+
+```
+{"reason": "card"|"parked"|"timeout",
+ "cards": [{"id", "status", "title", "ready": bool}],
+ "parked": [{"id", "title", "from": status or null, "to": status or null}],
+ "waited": seconds}
+```
+
+- `cards` holds each named card, in the order given. `ready` says whether the card has one
+  of the four statuses.
+- `parked` holds only the changed parked cards. `from` is null for a new card. `to` is null
+  for a card that is gone. A card that gets an assignee is no longer a parked card, so it
+  counts as gone.
+- When a named card and a parked card change in the same look, `reason` is `card` and
+  `parked` is filled.
+- `waited` is a whole number of seconds.
+
+A look is one `hermes kanban --board B list --json --archived`. The real CLI has the flag
+`--archived` (checked with `hermes kanban list --help` on 2026-12-25), so the command makes
+no `show` call. The command sends no write. The real `list` itself moves a card whose
+dependencies are clear to `ready` (`recompute_ready` in Hermes).
+
+`--interval` is the pause between two looks. The default is 20 seconds, the minimum is 1.
+The last pause is shorter when the timeout is nearer.
+
+A failed look is one where `list` fails or prints no JSON list. The command tries again
+after the interval. Three failed looks in a row are an error. A look that succeeds resets
+the count. A timeout needs one good look: until then the command tries again. After the
+timeout it prints the cards of the last good look.
+
+Messages (exit 1, nothing on stdout):
+
+```
+cards.py: wait: the board could not be read three times: <reason>
+cards.py: wait: no card <id> on board <board>
+cards.py: wait: --interval must be 1 or more
+cards.py: wait: --timeout must be 0 or more
+```
+
+`<reason>` is the last line that the failed `list` printed. For output that is no JSON
+list, it is this text:
+
+```
+`list --json` printed no JSON list
+```
+
+PM rules (skill `issue-flow-pm`, Stage C). With an operator, the PM runs the command in the
+background with a notification, and starts it again after each exit while cards are open. In
+a run with no operator, it runs the command in the foreground again and again, and `timeout`
+is not an event. It names only cards whose result it has not handled. After `parked` it reads
+the last comment of that card.
+
+Tests: `WaitTest` in `tests/test_cards.py`, with the fake `hermes` and a replaced clock and
+pause, so that no test sleeps. The fake `list` leaves archived cards out without
+`--archived`, as the real CLI does. Not run live at the time of writing: a PM session that
+waits with this command.
 
 ### 12.26 `cards.py merge`
 

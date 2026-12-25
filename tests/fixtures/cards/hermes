@@ -42,9 +42,16 @@ if cmd == "create":
     print(json.dumps({"id": cid}))
     sys.exit(0)
 if cmd == "list":  # a JSON list of the task dicts, optionally one status
+    if state.get("failList"):  # the next N looks fail
+        state["failList"] -= 1
+        save()
+        print("fake hermes: the board is locked", file=sys.stderr)
+        sys.exit(1)
     want = opt("--status")
+    archived = "--archived" in rest  # as the real CLI, leave archived cards out without it
     print(json.dumps([c["task"] for c in state["cards"].values()
-                      if want is None or c["task"]["status"] == want]))
+                      if (want is None or c["task"]["status"] == want)
+                      and (archived or c["task"]["status"] != "archived")]))
     sys.exit(0)
 card = state["cards"][rest[0]]
 if cmd == "show":
