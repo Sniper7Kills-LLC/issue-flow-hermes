@@ -49,6 +49,8 @@ PR_URL_WINDOW = 86400
 # `wait` (contract 12.25): the statuses that end it, and the titles of a card for the operator.
 READY_STATUSES = ("review", "blocked", "done", "archived")
 PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
+# One card of the `seen` text of `wait` (contract 12.41).
+SEEN_RE = re.compile(r"([A-Za-z0-9_-]+):([a-z]+):([0-9]+)")
 # Scratch directories (contract 12.43). A card id has no hyphen, so a name has one reading.
 SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier")
 SCRATCH_NAME_RE = re.compile(r"card-([a-z0-9][a-z0-9_-]*)-(t_[a-z0-9]+)")
@@ -122,13 +124,13 @@ class Ctx:
     def kanban(self, step, *args):
         return run(step, [self.hermes_bin, "kanban", "--board", self.board, *args], self.project)
 
-    def show(self, card):
-        out = self.kanban("show", "show", card, "--json")
+    def show(self, card, step="show"):
+        out = self.kanban(step, "show", card, "--json")
         try:
             data = json.loads(out)
             data["task"]["status"]
         except (ValueError, KeyError, TypeError):
-            fail("show", f"unexpected output for card {card}")
+            fail(step, f"unexpected output for card {card}")
         return data
 
     def card_comment(self, card, text, existing=None):
@@ -841,20 +843,24 @@ def finish_card(ctx, data, card, issue, remote, status=None, summary=None,
 
 
 def cmd_wait(ctx, args):
-    """Block until a named card is ready, a parked card changes, or the timeout ends.
+    """Block until a named card is ready or held, a parked card changes, or the timeout ends.
 
-    Read only (contract 12.25). Fails on an unknown card and after three failed looks in a row.
+    Read only (contracts 12.25 and 12.41). Fails on an unknown card and after three failed
+    looks in a row.
     """
     if args.interval < 1:
         fail("wait", "--interval must be 1 or more")
     if args.timeout < 0:
         fail("wait", "--timeout must be 0 or more")
+    baseline = None if args.seen is None else parse_seen(args.seen)
     start = clock()
-    first_parked = None
+    named = None
+    titles = {}
     failures = 0
     while True:
         try:
             cards = look(ctx)
+            parked = parked_state(ctx, cards)
         except CardsError as error:
             failures += 1
             if failures == 3:
@@ -865,20 +871,22 @@ def cmd_wait(ctx, args):
             for card in args.card:
                 if card not in cards:
                     fail("wait", f"no card {card} on board {ctx.board}")
-            parked = parked_cards(cards)
-            if first_parked is None:
-                first_parked = parked
+            if baseline is None:
+                baseline = parked
+            # A card that is gone from the board keeps the title of an earlier look.
+            titles.update({cid: card.get("title") for cid, card in cards.items()})
             named = [{"id": c, "status": cards[c]["status"], "title": cards[c].get("title"),
                       "ready": cards[c]["status"] in READY_STATUSES} for c in args.card]
-            changed = parked_changes(first_parked, parked)
+            changed = parked_changes(baseline, parked, titles)
+            seen = seen_text(parked)
         waited = clock() - start
         # A timeout needs one good look, else there is nothing to report.
-        if first_parked is not None:
+        if named is not None:
             reason = ("card" if any(c["ready"] for c in named)
                       else "parked" if changed
                       else "timeout" if waited >= args.timeout else None)
             if reason:
-                return {"reason": reason, "cards": named, "parked": changed,
+                return {"reason": reason, "cards": named, "parked": changed, "seen": seen,
                         "waited": int(waited)}
         left = args.timeout - waited
         pause(min(args.interval, left) if left > 0 else args.interval)
@@ -903,17 +911,42 @@ def parked_cards(cards):
             if not card.get("assignee") and (card.get("title") or "").startswith(PARKED_PREFIXES)}
 
 
-def parked_changes(before, after):
-    """Return one `{id, title, from, to}` for each parked card that is new, gone or moved.
+def parked_state(ctx, cards):
+    """Return `{id: (status, number of comments)}` of the parked cards of one look."""
+    # `list` gives no comments, so each parked card needs one `show`.
+    return {cid: (card["status"], len(ctx.show(cid, "wait").get("comments") or []))
+            for cid, card in parked_cards(cards).items()}
+
+
+def seen_text(parked):
+    """Return the `seen` text of a parked state (contract 12.41)."""
+    return ",".join(f"{cid}:{status}:{count}" for cid, (status, count) in sorted(parked.items()))
+
+
+def parse_seen(text):
+    """Return the parked state of a `--seen` text. Fail on a text that `wait` cannot print."""
+    parked = {}
+    for item in text.split(",") if text else []:
+        match = SEEN_RE.fullmatch(item)
+        if not match or match[1] in parked:
+            fail("wait", "--seen is not a value that wait printed")
+        parked[match[1]] = (match[2], int(match[3]))
+    return parked
+
+
+def parked_changes(before, after, titles):
+    """Return one `{id, title, from, to}` for each parked card that is new, gone or changed.
 
     `from` is null for a new card. `to` is null for a card that is no longer a parked card.
+    Both hold the same status when only the number of comments changed. `title` is null when
+    `titles` does not have the card.
     """
     changes = []
     for cid in {**before, **after}:
         old, new = before.get(cid), after.get(cid)
-        was, now = (c["status"] if c else None for c in (old, new))
-        if was != now:
-            changes.append({"id": cid, "title": (new or old)["title"], "from": was, "to": now})
+        if old != new:
+            changes.append({"id": cid, "title": titles.get(cid),
+                            "from": old[0] if old else None, "to": new[0] if new else None})
     return changes
 
 
@@ -1050,7 +1083,7 @@ def build_parser():
     add("finish", issue=req_int, card=req, summary={}, status={},
         keep_remote_branch={"action": "store_true"}, remote={"default": "origin"})
     add("wait", card={"action": "append", "required": True},
-        timeout={"type": int, "default": 520}, interval={"type": int, "default": 20})
+        timeout={"type": int, "default": 520}, interval={"type": int, "default": 20}, seen={})
     add("sweep", dry_run={"action": "store_true"})
     return parser
 

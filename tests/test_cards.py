@@ -1417,7 +1417,7 @@ def load_cards():
     return module
 
 
-class WaitTest(CardExtras, CardsTest):
+class WaitCase(CardExtras, CardsTest):
     """`wait` with a replaced clock and pause: each pause applies the next board change."""
 
     def setUp(self):
@@ -1476,6 +1476,8 @@ class WaitTest(CardExtras, CardsTest):
     def named(self, cid, status, title, ready):
         return {"id": cid, "status": status, "title": title, "ready": ready}
 
+
+class WaitTest(WaitCase):
     def test_ends_at_once_for_each_ready_status(self):
         for status in ("review", "blocked", "done", "archived"):
             with self.subTest(status):
@@ -1484,7 +1486,7 @@ class WaitTest(CardExtras, CardsTest):
                 self.assertEqual(self.result("--card", "t_one"), {
                     "reason": "card",
                     "cards": [self.named("t_one", status, "#19 demo", True)],
-                    "parked": [], "waited": 0})
+                    "parked": [], "seen": "", "waited": 0})
                 self.assertEqual(self.pauses, [])
 
     def test_ends_when_a_named_card_reaches_each_ready_status(self):
@@ -1499,14 +1501,14 @@ class WaitTest(CardExtras, CardsTest):
                     "reason": "card",
                     "cards": [self.named("t_two", "ready", "#20 demo", False),
                               self.named("t_one", status, "#19 demo", True)],
-                    "parked": [], "waited": 40})
+                    "parked": [], "seen": "", "waited": 40})
                 self.assertEqual(self.pauses, [20, 20])
 
     def test_the_command_line_prints_one_json_line(self):
         self.card("t_one", "review", "#19 demo")
         self.assertEqual(self.ok("wait", "--card", "t_one"), {
             "reason": "card", "cards": [self.named("t_one", "review", "#19 demo", True)],
-            "parked": [], "waited": 0})
+            "parked": [], "seen": "", "waited": 0})
 
     def test_a_card_that_is_not_named_and_not_parked_does_not_end_it(self):
         self.card("t_one", "running", "#19 demo")
@@ -1518,7 +1520,7 @@ class WaitTest(CardExtras, CardsTest):
         self.assertEqual(self.result("--card", "t_one", "--timeout", "100"), {
             "reason": "timeout",
             "cards": [self.named("t_one", "running", "#19 demo", False)],
-            "parked": [], "waited": 100})
+            "parked": [], "seen": "", "waited": 100})
         self.assertEqual(self.changes, [])
 
     def parked_result(self, change):
@@ -1526,12 +1528,12 @@ class WaitTest(CardExtras, CardsTest):
         self.changes = [change]
         return self.result("--card", "t_one")
 
-    def assert_parked(self, out, cid, title, before, after):
+    def assert_parked(self, out, cid, title, before, after, seen):
         self.assertEqual(out, {
             "reason": "parked",
             "cards": [self.named("t_one", "running", "#19 demo", False)],
             "parked": [{"id": cid, "title": title, "from": before, "to": after}],
-            "waited": 20})
+            "seen": seen, "waited": 20})
 
     def test_a_new_parked_card_ends_it(self):
         for prefix in ("WILL:", "OPS:", "AIBOX:"):
@@ -1540,22 +1542,25 @@ class WaitTest(CardExtras, CardsTest):
                 self.now, self.pauses = 1000.0, []
                 out = self.parked_result(
                     lambda p=prefix: self.card("t_park", "blocked", f"{p} a key", assignee=None))
-                self.assert_parked(out, "t_park", f"{prefix} a key", None, "blocked")
+                self.assert_parked(out, "t_park", f"{prefix} a key", None, "blocked",
+                                   "t_park:blocked:0")
 
     def test_a_changed_parked_card_ends_it(self):
         self.card("t_park", "blocked", "WILL: pick a name", assignee=None)
         out = self.parked_result(lambda: self.set_task("t_park", status="ready"))
-        self.assert_parked(out, "t_park", "WILL: pick a name", "blocked", "ready")
+        self.assert_parked(out, "t_park", "WILL: pick a name", "blocked", "ready",
+                           "t_park:ready:0")
 
     def test_an_archived_parked_card_is_a_changed_card(self):
         self.card("t_park", "blocked", "OPS: restart", assignee=None)
         out = self.parked_result(lambda: self.set_task("t_park", status="archived"))
-        self.assert_parked(out, "t_park", "OPS: restart", "blocked", "archived")
+        self.assert_parked(out, "t_park", "OPS: restart", "blocked", "archived",
+                           "t_park:archived:0")
 
     def test_a_vanished_parked_card_ends_it(self):
         self.card("t_park", "todo", "AIBOX: a model", assignee=None)
         out = self.parked_result(lambda: self.remove_card("t_park"))
-        self.assert_parked(out, "t_park", "AIBOX: a model", "todo", None)
+        self.assert_parked(out, "t_park", "AIBOX: a model", "todo", None, "")
 
     def test_a_parked_title_with_an_assignee_is_not_a_parked_card(self):
         self.card("t_one", "running", "#19 demo")
@@ -1579,14 +1584,14 @@ class WaitTest(CardExtras, CardsTest):
             "reason": "card",
             "cards": [self.named("t_one", "review", "#19 demo", True)],
             "parked": [{"id": "t_park", "title": "WILL: a key", "from": None, "to": "blocked"}],
-            "waited": 20})
+            "seen": "t_park:blocked:0", "waited": 20})
 
     def test_the_default_timeout_is_520_and_the_default_interval_is_20(self):
         self.card("t_one", "running", "#19 demo")
         self.assertEqual(self.result("--card", "t_one"), {
             "reason": "timeout",
             "cards": [self.named("t_one", "running", "#19 demo", False)],
-            "parked": [], "waited": 520})
+            "parked": [], "seen": "", "waited": 520})
         self.assertEqual(self.pauses, [20] * 26)
 
     def test_the_last_pause_stops_at_the_timeout(self):
@@ -1602,7 +1607,7 @@ class WaitTest(CardExtras, CardsTest):
                         lambda: self.set_task("t_one", status="done")]
         self.assertEqual(self.result("--card", "t_one"), {
             "reason": "card", "cards": [self.named("t_one", "done", "#19 demo", True)],
-            "parked": [], "waited": 100})
+            "parked": [], "seen": "", "waited": 100})
 
     def test_failed_looks_at_the_start_are_tried_again_past_the_timeout(self):
         self.card("t_one", "running", "#19 demo")
@@ -1610,7 +1615,7 @@ class WaitTest(CardExtras, CardsTest):
         self.assertEqual(self.result("--card", "t_one", "--timeout", "0"), {
             "reason": "timeout",
             "cards": [self.named("t_one", "running", "#19 demo", False)],
-            "parked": [], "waited": 40})
+            "parked": [], "seen": "", "waited": 40})
 
     def test_three_failed_looks_end_it(self):
         self.card("t_one", "running", "#19 demo")
@@ -1644,6 +1649,109 @@ class WaitTest(CardExtras, CardsTest):
         self.changes = [lambda: self.set_task("t_one", status="review")]
         self.result("--card", "t_one")
         self.assertEqual(self.hermes_calls(), [["list", "--json", "--archived"]] * 2)
+        self.assertEqual(self.gh_calls(), [])
+
+
+class WaitSeenTest(WaitCase):
+    """contract 12.41: parked cards between two waits."""
+
+    def setUp(self):
+        super().setUp()
+        self.card("t_one", "running", "#19 demo")
+        self.card("t_b", "blocked", "OPS: restart", assignee=None)
+        self.card("t_a", "blocked", "WILL: a key", assignee=None)
+        self.seen = "t_a:blocked:0,t_b:blocked:0"
+
+    def comment(self, cid, body="use B"):
+        comments = self.hermes()["cards"][cid]["comments"]
+        self.patch_card(cid, comments=[*comments, {"author": "op", "body": body,
+                                                   "created_at": int(time.time())}])
+
+    def outcome(self, seen, parked, after, reason="parked", waited=0):
+        return {"reason": reason,
+                "cards": [self.named("t_one", "running", "#19 demo", False)],
+                "parked": parked, "seen": after, "waited": waited}
+
+    def change(self, cid, title, before, after):
+        return {"id": cid, "title": title, "from": before, "to": after}
+
+    def wait_after(self, seen, *args):
+        self.pauses = []
+        return self.result("--card", "t_one", "--seen", seen, *args)
+
+    def test_seen_holds_each_parked_card_sorted_by_id_with_its_comments(self):
+        self.comment("t_b")
+        self.assertEqual(self.result("--card", "t_one", "--timeout", "0"), self.outcome(
+            None, [], "t_a:blocked:0,t_b:blocked:1", reason="timeout"))
+
+    def test_an_unchanged_board_does_not_end_it(self):
+        self.assertEqual(self.wait_after(self.seen, "--timeout", "40"), self.outcome(
+            self.seen, [], self.seen, reason="timeout", waited=40))
+
+    def test_a_status_change_between_two_waits_ends_it_at_the_first_look(self):
+        self.set_task("t_a", status="ready")
+        self.assertEqual(self.wait_after(self.seen), self.outcome(
+            self.seen, [self.change("t_a", "WILL: a key", "blocked", "ready")],
+            "t_a:ready:0,t_b:blocked:0"))
+        self.assertEqual(self.pauses, [])
+
+    def test_a_new_comment_between_two_waits_ends_it_at_the_first_look(self):
+        self.comment("t_b")
+        self.assertEqual(self.wait_after(self.seen), self.outcome(
+            self.seen, [self.change("t_b", "OPS: restart", "blocked", "blocked")],
+            "t_a:blocked:0,t_b:blocked:1"))
+        self.assertEqual(self.pauses, [])
+
+    def test_a_new_comment_during_one_wait_ends_it(self):
+        self.changes = [lambda: self.comment("t_a")]
+        self.assertEqual(self.result("--card", "t_one"), self.outcome(
+            None, [self.change("t_a", "WILL: a key", "blocked", "blocked")],
+            "t_a:blocked:1,t_b:blocked:0", waited=20))
+
+    def test_a_card_that_is_not_in_the_text_is_new(self):
+        for seen in ("t_b:blocked:0", ""):
+            with self.subTest(seen=seen):
+                out = self.wait_after(seen)
+                new = [self.change("t_a", "WILL: a key", None, "blocked")]
+                if not seen:
+                    new.insert(0, self.change("t_b", "OPS: restart", None, "blocked"))
+                self.assertEqual(out, self.outcome(seen, new, self.seen))
+
+    def test_a_card_that_left_the_parked_cards_ends_it(self):
+        self.set_task("t_a", assignee="if-worker")
+        self.remove_card("t_b")
+        self.assertEqual(self.wait_after(self.seen), self.outcome(
+            self.seen, [self.change("t_a", "WILL: a key", "blocked", None),
+                        self.change("t_b", None, "blocked", None)], ""))
+
+    def test_the_text_of_one_wait_is_the_baseline_of_the_next(self):
+        first = self.result("--card", "t_one", "--timeout", "0")
+        self.comment("t_a")
+        second = self.wait_after(first["seen"])
+        self.assertEqual((second["reason"], second["waited"]), ("parked", 0))
+        third = self.wait_after(second["seen"], "--timeout", "0")
+        self.assertEqual((third["reason"], third["parked"]), ("timeout", []))
+
+    def test_a_bad_text_is_refused_before_the_first_look(self):
+        for text in ("x", "t_a:blocked", "t_a:blocked:x", "t_a:blocked:0,",
+                     "t_a:blocked:0, t_b:blocked:0", "t_a:blocked:0,t_a:ready:0",
+                     "t_a:blocked:-1", "t_a::0"):
+            with self.subTest(text=text):
+                self.assertEqual(self.wait("--card", "t_one", "--seen", text), (
+                    1, "", "cards.py: wait: --seen is not a value that wait printed\n"))
+        self.assertEqual(self.hermes_calls(), [])
+
+    def test_a_show_that_fails_is_a_failed_look(self):
+        state = self.hermes()
+        state["failOn"] = "show t_a --json"
+        self.set_hermes(**state)
+        out = self.result("--card", "t_one", "--timeout", "0")
+        self.assertEqual((out["seen"], out["waited"]), (self.seen, 20))
+
+    def test_makes_no_write_with_parked_cards(self):
+        self.comment("t_a")
+        self.wait_after(self.seen)
+        self.assertEqual(self.hermes_writes(), [])
         self.assertEqual(self.gh_calls(), [])
 
 
