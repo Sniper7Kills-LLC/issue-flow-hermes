@@ -32,6 +32,17 @@ def git(cwd, *args, check=True):
                           capture_output=True, text=True).stdout.strip()
 
 
+def load_cards():
+    spec = importlib.util.spec_from_file_location("cards_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True   # no __pycache__ next to the source
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
 class CardsTest(unittest.TestCase):
     def setUp(self):
         self.work = Path(tempfile.mkdtemp(prefix="cards-test-"))
@@ -1421,11 +1432,105 @@ class ReviewCardTest(CardExtras, CardsTest):
         self.assertEqual(len(self.hermes()["cards"]), 2)
 
 
-def load_cards():
-    spec = importlib.util.spec_from_file_location("cards_under_test", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+class OwnerTest(CardExtras, CardsTest):
+    """A project that another machine owns (contract 12.20)."""
+
+    REFUSAL = "cards.py: owner: this project is owned by machine 'thebeast'; run its cards there\n"
+
+    def setUp(self):
+        super().setUp()
+        self.local = self.project / ".issue-flow.hermes.local.json"
+        self.own("thebeast")
+
+    def own(self, owner):
+        self.local.write_text(json.dumps({"board": BOARD, "owner": owner}))
+
+    def writing_commands(self):
+        brief, sha = str(self.brief), git(self.project, "rev-parse", "origin/main")
+        launch = ("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main", "--brief-file", brief)
+        check = ("check", "--issue", "19", "--head-sha", sha, "--brief-file", brief)
+        card = ("--issue", "19", "--card", "t_review01")
+        return [
+            launch, launch + ("--fix",), launch + ("--design",), check, check + ("--second",),
+            ("rework", *card, "--findings-file", brief),
+            ("checkpoint", *card, "--remaining", "x"),
+            ("escalate", *card, "--reason", "x"),
+            ("step-up", *card, "--reason", "x"),
+            ("answer", *card, "--text-file", brief),
+            ("finish", *card),
+            ("merge", *card, "--pr", "34", "--check", "t_check01", "--title", "Add the demo"),
+            ("verify", "--issue", "19", "--sha", sha, "--url", "do the work", "--brief-file", brief),
+            ("review-card", "--role", "auditor", "--run", "2026-12-25-demo", "--brief-file", brief),
+            ("requeue", "--card", "t_review01"),
+        ]
+
+    def test_every_writing_command_is_refused_before_any_call(self):
+        self.add_card()
+        state = self.hermes()
+        trees = git(self.project, "worktree", "list")
+        refs = git(self.project, "for-each-ref")
+        for command in self.writing_commands():
+            for board in (BOARD, None):
+                with self.subTest(command=command, board=board):
+                    result = self.cli(*command, board=board)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", self.REFUSAL))
+        self.assertEqual(self.hermes_calls(), [])
+        self.assertEqual(self.gh_calls(), [])
+        self.assertEqual(self.hermes(), state)
+        self.assertEqual(git(self.project, "worktree", "list"), trees)
+        self.assertEqual(git(self.project, "for-each-ref"), refs)
+
+    def test_the_refused_list_names_every_command_but_five(self):
+        parser = load_cards().build_parser()
+        names = set(next(a for a in parser._actions if a.dest == "command").choices)
+        self.assertEqual(names - {c[0] for c in self.writing_commands()},
+                         {"block-reason", "check-verdict", "verify-verdict", "wait", "sweep"})
+
+    def test_requeue_is_refused_for_a_card_that_it_could_free(self):
+        card = self.add_card(status="ready", assignee="if-worker")
+        state = self.hermes()
+        result = self.cli("requeue", "--card", card)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", self.REFUSAL))
+        self.assertEqual((self.hermes_calls(), self.gh_calls()), ([], []))
+        self.assertEqual(self.hermes(), state)
+
+    def test_sweep_still_works(self):
+        card = self.add_card("t_00000001", "done")
+        path = self.hermes_root / "profiles" / "if-worker" / "cache" / "scratch" / f"card-{BOARD}-{card}"
+        path.mkdir(parents=True)
+        (path / "probe.log").write_text("x" * 10)
+        self.assertEqual(self.ok("sweep"), {"removed": [str(path)], "kept": [], "unknown": [],
+                                            "freedBytes": 10, "dryRun": False})
+        self.assertFalse(path.exists())
+
+    def test_wait_still_works(self):
+        done = self.add_card("t_done", status="done", title="#19 demo")
+        for board in (BOARD, None):
+            with self.subTest(board=board):
+                result = self.cli("wait", "--card", done, board=board)
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertEqual(json.loads(result.stdout), {
+                    "reason": "card",
+                    "cards": [{"id": done, "status": "done", "title": "#19 demo", "ready": True}],
+                    "parked": [], "waited": 0, "seen": ""})
+        self.assertEqual(self.hermes_calls(), [["list", "--json", "--archived"]] * 2)
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_block_reason_and_the_two_verdicts_still_work(self):
+        blocked = self.add_card("t_blocked", status="blocked")
+        done = self.add_card("t_done", status="done")
+        self.patch_card(blocked, runs=[{"outcome": "blocked", "summary": "waiting"}])
+        self.patch_card(done, runs=[{"outcome": "completed", "summary": "ok", "metadata": {"v": 1}}])
+        self.assertEqual(self.ok("block-reason", "--card", blocked),
+                         {"card": blocked, "reason": "waiting", "verdict": None})
+        self.assertEqual(self.ok("check-verdict", "--issue", "19", "--card", done),
+                         {"card": done, "issue": 19, "verdict": {"v": 1}, "summary": "ok", "scratchRemoved": False})
+        self.assertEqual(self.ok("verify-verdict", "--card", done),
+                         {"card": done, "verdict": {"v": 1}, "summary": "ok", "scratchRemoved": False})
+
+    def test_the_owner_local_is_not_refused(self):
+        self.own("local")
+        self.assertEqual(self.launch().returncode, 0)
 
 
 class WaitCase(CardExtras, CardsTest):

@@ -23,9 +23,10 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase
+    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, \
+        RemoteBase
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
-    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase
+    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
@@ -155,6 +156,17 @@ class Routes(PluginBase):
 
     def test_usage_of_an_unknown_project(self):
         self.assertEqual(self.error(self.api.project_usage, "ghost").status, 404)
+
+    def test_usage_of_a_project_of_another_owner_is_a_409_without_a_hermes_call(self):
+        self.project()
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["owner"] = "thebeast"
+        self.registry.write_text(json.dumps(data))
+        before = self.calls()
+        err = self.error(self.api.project_usage, "widgets")
+        self.assertEqual((err.status, err.detail), (
+            409, "projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine"))
+        self.assertEqual(self.calls(), before)
 
 
 class SecondVersionRoutes(PluginBase):
@@ -655,6 +667,120 @@ class IdeaRoutes(IdeaFake):
             self.assertFalse(list(self.home.glob("**/inv")), "nothing was made for the idea")
 
 
+class ParkedRoutes(PluginBase, RemoteBase):
+    """GET /projects/{slug}/parked/{card} and POST .../answer (contract 12.22)."""
+
+    def setUp(self):
+        super().setUp()
+        self.board({"id": "t_ab12", "title": "OPS: restart the gateway", "status": "blocked", "body": "Restart?",
+                    "comments": [{"author": "if-pm", "body": "first", "created_at": 100}]})
+
+    def board(self, card):
+        self.remote_board([card])
+
+    def test_both_routes_give_the_objects_of_the_commands(self):
+        shown = self.api.get_parked("widgets", "t_ab12")
+        self.assertEqual(shown, {"slug": "widgets", "owner": "thebeast", "card": "t_ab12", "kind": "OPS",
+                                 "title": "restart the gateway", "status": "blocked", "body": "Restart?",
+                                 "comments": [{"author": "if-pm", "body": "first", "createdAt": 100}]})
+        self.assertEqual(shown, self.ok("parked", "show", "--slug", "widgets", "--card", "t_ab12"))
+        self.assertEqual(self.api.answer_parked("widgets", "t_ab12", {"text": "--yes\n$(id)"}),
+                         {"slug": "widgets", "card": "t_ab12", "answered": True})
+        self.assertEqual(self.api.get_parked("widgets", "t_ab12")["comments"][1]["body"],
+                         "Answer from the operator:\n\n--yes\n$(id)")
+
+    def test_the_routes_are_reached_by_their_paths(self):
+        if self.api.router is None:
+            self.skipTest("fastapi is not importable in this interpreter")
+        status, body = self.api.dispatch("GET", "/projects/widgets/parked/t_ab12")
+        self.assertEqual((status, body["kind"]), (200, "OPS"))
+        self.assertEqual(self.api.dispatch("POST", "/projects/widgets/parked/t_ab12/answer", {"text": "Yes."}),
+                         (200, {"slug": "widgets", "card": "t_ab12", "answered": True}))
+
+    def test_the_answer_file_is_removed_after_the_call(self):
+        seen = []
+        real = subprocess.run
+
+        def spy(argv, *a, **kw):
+            seen.extend(arg for arg in argv if arg.startswith("--text-file="))
+            return real(argv, *a, **kw)
+        with mock.patch.object(self.api.subprocess, "run", side_effect=spy):
+            self.api.answer_parked("widgets", "t_ab12", {"text": "Yes."})
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(Path(seen[0].split("=", 1)[1]).exists())
+
+    def check(self, status, detail, function, *args):
+        err = self.error(function, *args)
+        self.assertEqual((err.status, err.detail), (status, detail))
+
+    def test_a_bad_text_is_a_400(self):
+        for text, detail in (("", "the answer is empty"),
+                             ("x" * 2001, "the answer has 2001 characters; the limit is 2000"),
+                             ("a\x07", "the answer has a control character; only newline and tab are allowed")):
+            self.check(400, "projects.py: " + detail, self.api.answer_parked, "widgets", "t_ab12", {"text": text})
+
+    def test_a_lone_carriage_return_is_a_400_without_an_ssh_call(self):
+        detail = "projects.py: the answer has a control character; only newline and tab are allowed"
+        self.check(400, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "a\rb"})
+        if self.api.router is not None:
+            self.assertEqual(self.api.dispatch("POST", "/projects/widgets/parked/t_ab12/answer", {"text": "a\rb"}),
+                             (400, {"detail": detail}))
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_a_crlf_arrives_as_one_newline(self):
+        self.assertEqual(self.api.answer_parked("widgets", "t_ab12", {"text": "one\r\ntwo"}),
+                         {"slug": "widgets", "card": "t_ab12", "answered": True})
+        self.assertEqual(self.api.get_parked("widgets", "t_ab12")["comments"][1]["body"],
+                         "Answer from the operator:\n\none\ntwo")
+
+    def test_bad_input_is_a_400_before_any_process_starts(self):
+        with mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started")):
+            for card_id in ("x", "t_abc", "t_ABCD", "t_ab12\n", None):
+                self.check(400, f"card id {card_id!r} is not valid", self.api.get_parked, "widgets", card_id)
+                self.check(400, f"card id {card_id!r} is not valid", self.api.answer_parked, "widgets", card_id,
+                           {"text": "Yes."})
+            for body in ({}, {"text": 5}, {"text": "\ud800"}):
+                self.check(400, "text is not valid", self.api.answer_parked, "widgets", "t_ab12", body)
+            self.check(400, "unknown field 'note'", self.api.answer_parked, "widgets", "t_ab12",
+                       {"text": "Yes.", "note": 1})
+            self.check(400, "slug 'Bad' is not valid", self.api.get_parked, "Bad", "t_ab12")
+
+    def test_a_card_that_takes_no_answer_is_a_409(self):
+        self.board({"id": "t_ab12", "title": "no prefix", "status": "blocked"})
+        for function, args in ((self.api.get_parked, ()), (self.api.answer_parked, ({"text": "Yes."},))):
+            self.check(409, "projects.py: card t_ab12 is not a parked card", function, "widgets", "t_ab12", *args)
+        self.board({"id": "t_ab12", "title": "OPS: x", "status": "done"})
+        self.check(409, "projects.py: card t_ab12 is done; it waits for no answer",
+                   self.api.answer_parked, "widgets", "t_ab12", {"text": "Yes."})
+
+    def test_an_unknown_card_is_a_404(self):
+        self.check(404, "projects.py: no such task: t_ffff", self.api.get_parked, "widgets", "t_ffff")
+
+    def test_a_machine_that_does_not_answer_is_a_502(self):
+        # The reason holds words that give another status when they stand in another message.
+        with mock.patch.dict(os.environ, {"FAKE_SSH_MODE": "fail", "FAKE_SSH_STDERR": "host key is not valid"}):
+            detail = "projects.py: machine 'thebeast' did not answer: host key is not valid"
+            self.check(502, detail, self.api.get_parked, "widgets", "t_ab12")
+            self.check(502, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "Yes."})
+
+    def test_a_project_without_a_board_is_a_409(self):
+        self.set_entry(board=None)
+        detail = "projects.py: the project has no board"
+        self.check(409, detail, self.api.get_parked, "widgets", "t_ab12")
+        self.check(409, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "Yes."})
+
+    def test_a_failed_hermes_on_the_other_machine_is_a_502(self):
+        self.remote_board([], board="if-other")
+        detail = "projects.py: kanban: board 'if-widgets' does not exist"
+        self.check(502, detail, self.api.get_parked, "widgets", "t_ab12")
+        self.check(502, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "Yes."})
+
+    def test_a_failed_hermes_on_this_machine_stays_a_500(self):
+        self.set_entry(owner="local")
+        self.fake_state(fail=["kanban"])
+        self.check(500, "projects.py: boom", self.api.get_parked, "widgets", "t_ab12")
+
+
 class Errors(PluginBase):
     def test_script_failures_become_http_errors_with_the_stderr_line(self):
         err = self.error(self.api.get_project, "ghost")
@@ -670,6 +796,53 @@ class Errors(PluginBase):
         self.assertEqual(err.status, 500)
         self.assertIn("not a git repository", err.detail)
         self.assertEqual(len(err.detail.splitlines()), 1)
+
+    def test_a_project_owned_elsewhere_is_a_conflict(self):
+        self.project()
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["owner"] = "thebeast"
+        self.registry.write_text(json.dumps(data))
+        refusal = "projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine"
+        for call in ((self.api.patch_project, "widgets", {"client": "globex"}),
+                     (self.api.delete_project, "widgets")):
+            err = self.error(*call)
+            self.assertEqual((err.status, err.detail), (409, refusal))
+        repo = self.make_repo("w2", remote="https://github.com/acme/w2.git")
+        err = self.error(self.api.add_project, {"slug": "widgets", "client": "acme", "path": str(repo)})
+        self.assertEqual((err.status, err.detail), (
+            409, "projects.py: project 'widgets' already exists and is owned by machine 'thebeast'"))
+
+    def test_the_two_refusals_of_remote_status(self):
+        self.project()
+        err = self.error(self.api.get_remote, "widgets")
+        self.assertEqual((err.status, err.detail), (
+            409, "projects.py: project 'widgets' is owned by this machine; use show"))
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["owner"] = "thebeast"
+        self.registry.write_text(json.dumps(data))
+        err = self.error(self.api.get_remote, "widgets")
+        self.assertEqual((err.status, err.detail), (503, "projects.py: no saved SSH machine 'thebeast' on this host"))
+        self.assertEqual(self.error(self.api.get_remote, "ghost").status, 404)
+        self.assertEqual(self.error(self.api.get_remote, "Bad Slug").status, 400)
+
+    def test_remote_answers_200_with_the_object_when_the_machine_does_not_answer(self):
+        self.project()
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["owner"] = "thebeast"
+        self.registry.write_text(json.dumps(data))
+        (self.home / "gateway-connections.json").write_text(json.dumps(
+            {"connections": [{"id": "thebeast", "kind": "ssh", "host": "10.0.0.2"}]}))
+        (FIX / "ssh").chmod(0o755)
+        env = {"ISSUE_FLOW_SSH_BIN": str(FIX / "ssh"), "FAKE_SSH_LOG": str(self.tmp / "ssh.log"),
+               "FAKE_SSH_MODE": "fail", "FAKE_SSH_STDERR": "Connection refused"}
+        with mock.patch.dict(os.environ, env):
+            out = self.api.get_remote("widgets")
+            if self.api.router is not None:
+                status, body = self.api.dispatch("GET", "/projects/widgets/remote")
+                self.assertEqual((status, dict(body, fetchedAt=out["fetchedAt"])), (200, out))
+        self.assertEqual(out, {"slug": "widgets", "owner": "thebeast", "ok": False, "error": "Connection refused",
+                               "fetchedAt": out["fetchedAt"], "counts": None, "cards": [], "digest": None,
+                               "digestError": None})
 
     def test_invalid_input_is_refused_before_any_process_starts(self):
         spy = mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started"))
@@ -849,7 +1022,10 @@ class RouterLayer(PluginBase):
                  ("POST", "/ideas/{slug}/start"), ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake"), ("POST", "/ideas/{slug}/members"),
                  ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
                  ("POST", "/ideas/{slug}/spec/comments"), ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")}
-        self.assertEqual(found, first_version | added | spec | pm | ideas)
+        remote = {("GET", "/projects/{slug}/remote")}        # contract 12.21
+        remote |= {("GET", "/projects/{slug}/parked/{card}"),       # contract 12.22
+                   ("POST", "/projects/{slug}/parked/{card}/answer")}
+        self.assertEqual(found, first_version | added | spec | pm | ideas | remote)
 
     def test_full_round_trip_over_http(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
@@ -1220,6 +1396,10 @@ class Manifest(unittest.TestCase):
         yaml_text = (PLUGIN / "plugin.yaml").read_text()
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
+    def test_the_version_is_the_same_in_both_files(self):
+        self.assertEqual(self.manifest["version"], "0.4.0")
+        self.assertIn('\nversion: "0.4.0"\n', (PLUGIN / "plugin.yaml").read_text())
+
     def test_optional_fields_are_valid(self):
         m = self.manifest
         self.assertRegex(m["version"], r"^\d+\.\d+\.\d+$")
@@ -1248,6 +1428,44 @@ class Manifest(unittest.TestCase):
     def test_plugin_root_is_loadable_by_the_agent_side(self):
         text = (PLUGIN / "__init__.py").read_text()
         self.assertIn("def register(ctx)", text)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not on PATH: the page of the web dashboard is not run")
+class DashboardOwner(unittest.TestCase):
+    """The web dashboard shows a project of another owner only by name (contract 12.45)."""
+
+    LINE = ("A project that runs on another machine is shown here only by name. Open the Projects page of the "
+            "desktop app or the Webapp for its status.")
+    BUTTONS = ["Edit channel", "Usage", "Remove"]
+
+    def row(self, slug, **more):
+        return dict({"slug": slug, "client": "acme", "path": "/src/" + slug, "board": "if-" + slug,
+                     "discordChannel": None, "forge": {"type": "github", "owner": "acme", "repo": slug},
+                     "cards": {"ready": 2}}, **more)
+
+    def show(self, *projects):
+        driver = ROOT / "tests" / "fixtures" / "projects" / "dashboard" / "driver.js"
+        r = subprocess.run(["node", str(driver), str(DASH / "dist" / "index.js"), json.dumps(projects)],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        return json.loads(r.stdout)
+
+    def shown(self, slug, name=None, counts="ready 2", actions="Edit channel Usage Remove", buttons=None):
+        return {"cells": [name or slug, f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
+                "buttons": self.BUTTONS if buttons is None else buttons}
+
+    def test_a_project_of_another_owner_has_its_name_only(self):
+        out = self.show(self.row("widgets", owner="local"), self.row("gadgets", owner="thebeast", cards=None))
+        self.assertEqual(out["tables"], [{"rows": [
+            self.shown("widgets"),
+            self.shown("gadgets", name="gadgets Runs on thebeast", counts="on thebeast", actions="", buttons=[]),
+        ], "lines": [self.LINE]}])
+        self.assertNotIn("Next step", out["text"])
+
+    def test_a_page_with_local_projects_only_is_as_before(self):
+        out = self.show(self.row("widgets", owner="local"), self.row("older", cards=None))
+        self.assertEqual(out["tables"], [{"rows": [
+            self.shown("widgets"), self.shown("older", counts="unavailable")], "lines": []}])
 
 
 class Bundle(unittest.TestCase):
@@ -1489,6 +1707,8 @@ class DesktopHalf(unittest.TestCase):
             seen.add((method, path))
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
                                 ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
+                                ("GET", "/projects/{}/remote"), ("GET", "/projects/{}/parked/{}"),
+                                ("POST", "/projects/{}/parked/{}/answer"),
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
                                 ("DELETE", "/clients/{}"), ("GET", "/settings"), ("PUT", "/settings"),
                                 ("GET", "/discord/channels"), ("POST", "/discord/channels"),
@@ -1558,6 +1778,10 @@ class DesktopHalf(unittest.TestCase):
         self.check_idea_restart_wake()
         self.check_idea_challenger()
         self.check_transport()
+        self.assertEqual(self.sc["ownership"], {
+            "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": 0},
+            "remote": {"buttons": ["Spec"], "next": False, "owner": 1},
+        })
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
 
