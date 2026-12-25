@@ -32,6 +32,12 @@ Status labels form the state machine. An issue carries **at most one** `status:`
 |---|---|---|
 | `flow:status` | `EDEDED` | A session status issue, one per operator (`issue-flow: session status — @<login>`); that PM keeps its own marker block in the body updated with the digest. Triage skips it, and a PM never edits another operator's. |
 
+## Source (a change that another project wants)
+
+| Label | Color | Meaning |
+|---|---|---|
+| `from:<slug>` | `BFDADC` | The project `<slug>` of the same plan asks for this change. Its PM creates the label and the issue on this repository. Triage it like an issue of a person ([../SKILL.md](../SKILL.md), *A project that is part of a plan*). |
+
 ## Priority (optional, used for pick order)
 
 | Label | Color | Meaning |
