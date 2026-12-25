@@ -1857,6 +1857,36 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const rows = out.scenarios.ownership = { local: controls() }
   await loaded([remote])
   rows.remote = controls()
+
+  const { default: assert } = await import('node:assert/strict')
+  const path = '/projects/gadgets/remote'
+  const projects = [REGISTRY[0], remote]
+  startTab = 'ideas'
+  const h = await loaded(projects)
+  const reads = () => summary(h).filter(c => c[1].endsWith('/remote')).map(c => c.slice(0, 3))
+  assert.deepEqual(reads(), [])
+  await click('Projects')
+  assert.deepEqual(reads(), [['GET', path, null]])
+  assert.ok(pageText().includes('widgets') && hasButton('Edit channel'))
+  assert.equal(findAll('span', n => textOf(n) === 'loading').length, 1)
+  const failed = { ok: false, error: 'offline', cards: [], counts: null, fetchedAt: '2026-12-25T12:00:00Z' }
+  await reply(h, path, failed)
+  assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'thebeast did not answer: offline')
+  const retry = button('Try again').props.onClick
+  retry(); retry(); render()
+  assert.deepEqual(reads(), [['GET', path, null], ['GET', path, null]])
+  const now = Date.now
+  Date.now = () => 10000000
+  const status = { ok: true, fetchedAt: failed.fetchedAt, counts: { running: 1, review: 1, blocked: 1 }, cards: [
+    { id: 't_aaaa', title: 'Build', status: 'running', startedAt: 9880, createdAt: 9000 },
+    { id: 't_bbbb', title: 'Check', status: 'review', startedAt: null, createdAt: 6400 },
+    { id: 't_cccc', title: 'Wait', status: 'blocked', createdAt: null }
+  ] }
+  await reply(h, path, status)
+  for (const line of ['blocked 1 review 1 running 1', 'Build running · 2 min', 'Check review · 1 h', 'Wait blocked · age unknown', 'Read at ' + status.fetchedAt]) {
+    assert.ok(pageText().includes(line), line)
+  }
+  Date.now = now
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

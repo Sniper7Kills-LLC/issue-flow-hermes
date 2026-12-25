@@ -1824,24 +1824,59 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
   ]
 }
 
-function RemotePanel({ project, api }) {
+function cardAge(card) {
+  const start = card.startedAt ?? card.createdAt
+  if (start == null) return 'age unknown'
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000 - start))
+  if (seconds < 60) return seconds + ' s'
+  if (seconds < 3600) return Math.floor(seconds / 60) + ' min'
+  return Math.floor(seconds / 3600) + ' h'
+}
+
+function RemotePanel({ project, api, active, stamp }) {
   const [specOpen, setSpecOpen] = useState(false)
   const { slug, owner, state, forge } = project
+  const [report, setReport] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const asking = useRef(false)
+  const base = '/projects/' + encodeURIComponent(slug)
+
+  async function load() {
+    if (asking.current) return
+    asking.current = true
+    setLoading(true)
+    try {
+      setReport(await api.call('GET', base + '/remote', undefined, QUICK_MS))
+    } catch (err) {
+      setReport({ ok: false, error: messageOf(err, QUICK_MS) })
+    } finally {
+      asking.current = false
+      setLoading(false)
+    }
+  }
+  useEffect(() => { if (active) load() }, [active, stamp])
+
   return div(S.box,
     div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + owner),
       state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
     div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
       span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
+    loading || !report ? span(S.quiet, 'loading') : report.ok
+      ? div(S.row, h(CardCounts, { cards: report.counts, state: 'done' }))
+      : div(S.row, h(ErrorBox, { text: owner + ' did not answer: ' + report.error }), sbtn('Try again', load)),
+    ...(report && report.ok && !loading ? report.cards : []).map(card =>
+      h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
+    !loading && report && report.fetchedAt ? span(S.quiet, 'Read at ' + report.fetchedAt) : null,
     specOpen ? h(SpecView, { project, api, onClose: () => setSpecOpen(false) }) : null)
 }
 
-function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged }) {
+function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp }) {
   const local = projects.filter(p => !p.owner || p.owner === 'local')
   const remote = projects.filter(p => p.owner && p.owner !== 'local')
   return div(
     S.box,
     span(S.title, client + ' (' + projects.length + ')'),
-    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api })),
+    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp })),
     local.length ? h(
       'table',
       { style: S.table },
@@ -2115,6 +2150,7 @@ function ProjectsPage({ api }) {
   const [openMode, setOpenMode] = useState('') // 'remove': the idea view opens with the remove box open (the list row's Remove)
   const openIdea = (slug, mode) => { VIEW.idea = slug; setOpenMode(mode || ''); setOpenSlug(slug) }
   const [projects, setProjects] = useState(null)
+  const [registryStamp, setRegistryStamp] = useState(0)
   const [clients, setClients] = useState(null)
   const [settings, setSettings] = useState(null)
   const [cardsState, setCardsState] = useState('loading') // 'loading' | 'done' | 'failed'
@@ -2177,6 +2213,7 @@ function ProjectsPage({ api }) {
       .then(quick => {
         if (!current()) return null
         setProjects(Array.isArray(quick && quick.projects) ? quick.projects : [])
+        setRegistryStamp(mine)
         const counts = call('GET', '/projects?cards=true', undefined, LIST_MS)
         // Channel names: once for the page, after the registry, and nothing waits for it. A failure leaves the ids.
         if (!channelsAsked.current) {
@@ -2320,7 +2357,8 @@ function ProjectsPage({ api }) {
       projects !== null && !names.length
         ? span(S.quiet, 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
-      ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile, freshSlug: added && added.fresh ? added.slug : '', onChanged: load }))
+      ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile,
+        active: tab === 'projects', stamp: registryStamp, freshSlug: added && added.fresh ? added.slug : '', onChanged: load }))
     ),
     panel(
       'clients',
