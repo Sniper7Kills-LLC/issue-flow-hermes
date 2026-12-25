@@ -142,8 +142,8 @@ CLI only. It imports `forge` and calls `worktree.py` (same directory) and
 `--board <slug>`.
 
 Owner (section 12.20): when `.issue-flow.hermes.local.json` of `--project` has an `owner` other
-than `local`, only `block-reason`, `check-verdict`, `verify-verdict` and `wait` run. Every other
-command writes nothing and exits 1.
+than `local`, only `block-reason`, `check-verdict`, `verify-verdict`, `wait` and `sweep` run. Every
+other command writes nothing and exits 1.
 
 The executable names come from the environment when set: `ISSUE_FLOW_HERMES_BIN` (default
 `hermes`). `forge.py` does the same with `ISSUE_FLOW_GH_BIN` and `ISSUE_FLOW_TEA_BIN`.
@@ -2139,14 +2139,16 @@ whose `host` or `user` is not a plain name of letters, digits, `.`, `_` and `-`.
 can reach `ssh` as an option. A missing or unreadable file gives no machines.
 
 **`cards.py`.** `.issue-flow.hermes.local.json` of `--project` can have an `owner` other than
-`local`. Then every command except `block-reason`, `check-verdict`, `verify-verdict` and `wait`
-writes nothing and exits 1. The check comes before any Kanban, git or forge call:
+`local`. Then every command except `block-reason`, `check-verdict`, `verify-verdict`, `wait` and
+`sweep` writes nothing and exits 1. The check comes before any Kanban, git or forge call:
 
 ```
 cards.py: owner: this project is owned by machine 'thebeast'; run its cards there
 ```
 
-The allowed commands are the constant `OWNER_FREE_COMMANDS`.
+The allowed commands are the constant `OWNER_FREE_COMMANDS`. `sweep` is one of them because it only
+removes scratch directories of finished cards on this machine. After a transfer they are still here.
+`requeue` is refused, because it can start work on this machine.
 
 **Plugin.** `status_for` gives 409 for the two texts with `is owned by machine`. The plugin
 version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the
@@ -2160,7 +2162,7 @@ Tests:
   pattern; the warning; `load_machines`.
 - `tests/test_projects.py` `OwnerSpec`: `spec comment` and `spec comment-remove` are refused,
   and the spec can still be read.
-- `tests/test_cards.py` `OwnerTest`: each writing command is refused with no call; the four
+- `tests/test_cards.py` `OwnerTest`: each writing command is refused with no call; the five
   other commands work.
 - `tests/test_projects_plugin.py`: `Errors` (409) and `Manifest` (`0.4.0`).
 

@@ -1461,6 +1461,7 @@ class OwnerTest(CardExtras, CardsTest):
             ("merge", *card, "--pr", "34", "--check", "t_check01", "--title", "Add the demo"),
             ("verify", "--issue", "19", "--sha", sha, "--url", "do the work", "--brief-file", brief),
             ("review-card", "--role", "auditor", "--run", "2026-12-25-demo", "--brief-file", brief),
+            ("requeue", "--card", "t_review01"),
         ]
 
     def test_every_writing_command_is_refused_before_any_call(self):
@@ -1479,11 +1480,28 @@ class OwnerTest(CardExtras, CardsTest):
         self.assertEqual(git(self.project, "worktree", "list"), trees)
         self.assertEqual(git(self.project, "for-each-ref"), refs)
 
-    def test_the_refused_list_names_every_command_but_four(self):
+    def test_the_refused_list_names_every_command_but_five(self):
         parser = load_cards().build_parser()
         names = set(next(a for a in parser._actions if a.dest == "command").choices)
         self.assertEqual(names - {c[0] for c in self.writing_commands()},
-                         {"block-reason", "check-verdict", "verify-verdict", "wait"})
+                         {"block-reason", "check-verdict", "verify-verdict", "wait", "sweep"})
+
+    def test_requeue_is_refused_for_a_card_that_it_could_free(self):
+        card = self.add_card(status="ready", assignee="if-worker")
+        state = self.hermes()
+        result = self.cli("requeue", "--card", card)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", self.REFUSAL))
+        self.assertEqual((self.hermes_calls(), self.gh_calls()), ([], []))
+        self.assertEqual(self.hermes(), state)
+
+    def test_sweep_still_works(self):
+        card = self.add_card("t_00000001", "done")
+        path = self.hermes_root / "profiles" / "if-worker" / "cache" / "scratch" / f"card-{BOARD}-{card}"
+        path.mkdir(parents=True)
+        (path / "probe.log").write_text("x" * 10)
+        self.assertEqual(self.ok("sweep"), {"removed": [str(path)], "kept": [], "unknown": [],
+                                            "freedBytes": 10, "dryRun": False})
+        self.assertFalse(path.exists())
 
     def test_wait_still_works(self):
         done = self.add_card("t_done", status="done", title="#19 demo")
@@ -1494,7 +1512,7 @@ class OwnerTest(CardExtras, CardsTest):
                 self.assertEqual(json.loads(result.stdout), {
                     "reason": "card",
                     "cards": [{"id": done, "status": "done", "title": "#19 demo", "ready": True}],
-                    "parked": [], "waited": 0})
+                    "parked": [], "waited": 0, "seen": ""})
         self.assertEqual(self.hermes_calls(), [["list", "--json", "--archived"]] * 2)
         self.assertEqual(self.gh_calls(), [])
 
@@ -1506,9 +1524,9 @@ class OwnerTest(CardExtras, CardsTest):
         self.assertEqual(self.ok("block-reason", "--card", blocked),
                          {"card": blocked, "reason": "waiting", "verdict": None})
         self.assertEqual(self.ok("check-verdict", "--issue", "19", "--card", done),
-                         {"card": done, "issue": 19, "verdict": {"v": 1}, "summary": "ok"})
+                         {"card": done, "issue": 19, "verdict": {"v": 1}, "summary": "ok", "scratchRemoved": False})
         self.assertEqual(self.ok("verify-verdict", "--card", done),
-                         {"card": done, "verdict": {"v": 1}, "summary": "ok"})
+                         {"card": done, "verdict": {"v": 1}, "summary": "ok", "scratchRemoved": False})
 
     def test_the_owner_local_is_not_refused(self):
         self.own("local")
