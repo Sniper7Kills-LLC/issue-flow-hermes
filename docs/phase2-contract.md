@@ -2596,7 +2596,7 @@ It shows `loading` until the reply. Then it shows:
   Age starts at `startedAt`, else `createdAt`. Without either time it says `age unknown`.
 - `Read at <fetchedAt>` and the newest `PM digest` if present. The digest starts closed.
   It opens in place with its text, `updatedAt` and a link with the label `Open issue`. If the
-digest cannot be read, the row says `PM digest: <reason>`.
+  digest cannot be read, the row says `PM digest: <reason>`.
 
 If `ok` is false, the row says `<owner> did not answer: <error>`. `Try again` repeats
 the request for that row. The row still shows the digest if present.
