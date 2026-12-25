@@ -13,6 +13,8 @@ is ready or running on the board.
 
 The board is `--board`, else $ISSUE_FLOW_BOARD, else `board` in
 `.issue-flow.hermes.local.json`. $ISSUE_FLOW_HERMES_BIN names the hermes executable.
+When that file has an `owner` other than `local`, only block-reason, check-verdict and
+verify-verdict run (contract 12.20).
 """
 
 import argparse
@@ -33,6 +35,8 @@ RUN_ID_RE = re.compile(r"\d{4}-\d{2}-\d{2}-[a-z0-9-]+")
 SLUG_RE = re.compile(r"[a-z0-9-]+")
 BROWSER_ASSIGNEES = ("if-explorer", "if-verifier")
 TIER_KEYS = {"light": "modelLight", "standard": "modelStandard", "strong": "modelStrong"}
+# The commands that run on a machine that does not own the project (contract 12.20).
+OWNER_FREE_COMMANDS = ("block-reason", "check-verdict", "verify-verdict")
 
 
 class CardsError(Exception):
@@ -95,6 +99,12 @@ class Ctx:
             fail("board", "no board: give --board, set ISSUE_FLOW_BOARD, or set `board` in "
                           ".issue-flow.hermes.local.json")
         return board
+
+    def need_owner(self):
+        """Refuse when the local settings file names another machine as the owner (contract 12.20)."""
+        owner = read_json_file(self.project / ".issue-flow.hermes.local.json").get("owner")
+        if owner and owner != "local":
+            fail("owner", f"this project is owned by machine {owner!r}; run its cards there")
 
     def kanban(self, step, *args):
         return run(step, [self.hermes_bin, "kanban", "--board", self.board, *args], self.project)
@@ -602,6 +612,8 @@ def main(argv=None):
         parser.error("give --tier or --model, not both")
     ctx = Ctx(args.project, args.board)
     try:
+        if args.command not in OWNER_FREE_COMMANDS:
+            ctx.need_owner()  # before any Kanban, git or forge call
         ctx.board  # every command needs a board; fail before any write
         out = COMMANDS[args.command](ctx, args)
     except CardsError as error:
