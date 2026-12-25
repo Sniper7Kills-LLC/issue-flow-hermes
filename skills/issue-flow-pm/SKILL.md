@@ -378,7 +378,8 @@ is an accelerator, never a dependency.
    `.issue-flow.json`, and never read or write `.issue-flow.codex.json`. The tier map is
    not a startup question: state it in the first digest, and say so when `modelStrong` is
    missing, because `cards.py escalate` then fails. Say so too when `modelLight` or
-   `modelStandard` is missing, because `cards.py step-up` then fails. Full option
+   `modelStandard` is missing, because `cards.py step-up` then fails. A launch or a check
+   with `--tier` also fails without the model of that tier. Full option
    tables, the authority matrix and how practices are enforced:
    [references/session-config.md](references/session-config.md).
    **Worker worktrees are created by `cards.py launch`, not by you and not by the worker.**
