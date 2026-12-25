@@ -1957,7 +1957,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.ok(pageText().includes('Old open comment'))
   assert.deepEqual([has('ifp-spec-section'), has('ifp-spec-text'), hasButton('Add comment'), hasButton('Remove comment')],
     [false, false, false, false])
-  assert.equal(findAll('span', n => textOf(n) === 'This project runs on thebeast. Add comments there.').length, 1)
+  assert.equal(findAll('span', n => textOf(n) === 'This project runs on thebeast. Add comments there. You read the copy on this machine. It can be older than the one on thebeast.').length, 1)
+}
+{
+  const { default: assert } = await import('node:assert/strict')
+  await loaded([{ ...REGISTRY[1], owner: 'local' }])
+  await click('Projects')
+  await click('Spec')
+  assert.ok(pageText().includes('Spec of '))
+  assert.ok(!pageText().includes('Add comments there.') && !pageText().includes('You read the copy on this machine.'))
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

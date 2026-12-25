@@ -425,6 +425,7 @@ with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`. The same option cop
 - UI: one tab "Projects". A table grouped by client: project, repository, board, cards by
   status, Discord channel. An "Add project" form (client, slug, existing path or clone URL,
   Discord channel id). Per project: edit channel, remove (with a confirm), show usage.
+  A project of another owner has none of these, and its usage route answers 409 (section 12.45).
   It uses the SDK's components and theme variables, and no external network resource.
 - The plugin shows registry and board state. It does not start, stop or talk to a PM.
 
@@ -2389,8 +2390,8 @@ answer 200 with the object of the command.
 |---|---|
 | 400 | a bad slug, card id or text; an unknown field |
 | 404 | an unknown project; `no such task` |
-| 409 | `is not a parked card`; `waits for no answer` |
-| 502 | `did not answer` |
+| 409 | `is not a parked card`; `waits for no answer`; `the project has no board` |
+| 502 | `did not answer`; a failed `hermes` on the other machine (section 12.45) |
 | 503 | `no saved SSH machine` |
 
 Not in this section: the page (section 12.24).
@@ -2600,10 +2601,14 @@ section 12.22 answers `kanban show` and `kanban comment`.
 Cause. The page showed local counts for a project that another machine owns. It offered
 actions that the owner check refuses.
 
+This section describes the desktop half (section 10.5), which the Webapp shows too. Section 12.45
+describes the web dashboard.
+
 If `owner` is absent or `local`, the row stays as before. Otherwise it shows
 `Runs on <owner>` beside the name. It omits `Edit channel`, `Remove`, `Usage` and
 `Next step`. `Spec` shows the pages and comments without the comment form or remove
-controls. It says `This project runs on <owner>. Add comments there.`
+controls. It says `This project runs on <owner>. Add comments there.` Section 12.45 adds
+two sentences after these.
 
 When the Projects tab appears and on `Refresh`, the page shows the registry first.
 Each row with another owner asks `GET /projects/{slug}/remote` (12.21) independently.
@@ -2613,13 +2618,15 @@ It shows `loading` until the reply. Then it shows:
 - Counts by status. Each running, review or blocked card shows its title, status and age.
   Age starts at `startedAt`, else `createdAt`. Without either time it says `age unknown`.
 - `Read at <fetchedAt>` and the newest `PM digest` if present. The digest starts closed.
-  It opens in place with its text, `updatedAt` and a link to the issue.
+  It opens in place with its text, `updatedAt` and a link with the label `Open issue`. If the
+  digest cannot be read, the row says `PM digest: <reason>`.
 
 If `ok` is false, the row says `<owner> did not answer: <error>`. `Try again` repeats
 the request for that row. The row still shows the digest if present.
 
 Open a parked card to ask `GET /projects/{slug}/parked/{card}` (12.22). The page shows
-the body and comments as plain text. Every kind has an answer box and a character count.
+the body and comments as plain text. Every kind has an answer box with the label `Your answer`
+and a character count.
 `Send answer` posts `{"text": "<exact input>"}` to `/projects/{slug}/parked/{card}/answer`.
 The control stays disabled for blank text, above 2000 characters and during the request.
 On success the row drops the card and says `Answer sent to <owner>.` On failure the box
@@ -3337,3 +3344,63 @@ Tests:
   directions; `kanban.review_dispatch` missing, `true`, the text `false` and `false`.
 - `tests/test_transfer.py` `BoardErrors`: both texts, with and without an entry on the target.
 - `tests/test_install.py` `OversightPlugin`: the note of `--uninstall` and the header.
+
+### 12.45 The web dashboard and the owner
+
+Cause. The page has two halves. Issue #12 changed only the desktop half (`desktop/plugin.js`,
+section 12.24). The web dashboard (`dashboard/dist/index.js`) showed a project of another machine
+as a normal row. `Edit channel` and `Remove` failed with 409, and `Usage` showed the figures of the
+old board on this machine. In both halves the Spec view reads the clone on this machine. Nobody
+updates that clone after a transfer, and the page did not say so.
+
+**Web dashboard.** A row whose `owner` is absent or `local` stays as before. For another owner:
+
+- The row shows `Runs on <owner>` beside the name.
+- It has no `Edit channel`, `Usage`, `Remove` and no `Next step`. It shows no open usage panel.
+- The cell of the counts says `on <owner>` in place of `unavailable`.
+- It has no remote status and no answer box. The desktop half and the Webapp have them.
+
+A table with such a row has this line under it:
+
+```
+A project that runs on another machine is shown here only by name. Open the Projects page of the desktop app or the Webapp for its status.
+```
+
+**Desktop half, Spec view.** For a project of another owner the sentence of section 12.24 has two
+more sentences after it:
+
+```
+This project runs on thebeast. Add comments there. You read the copy on this machine. It can be older than the one on thebeast.
+```
+
+A project of this machine has none of these sentences.
+
+**Usage route.** `GET /projects/{slug}/usage` for a project of another owner answers 409 with the
+text of section 12.20. It starts no `hermes` call and does not run `usage.py`:
+
+```
+projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine
+```
+
+**Parked routes.** `GET /projects/{slug}/parked/{card}` and the answer route of section 12.22 give
+two more statuses:
+
+- 409 for `projects.py: the project has no board`.
+- 502 when `hermes` on the other machine fails. The detail is the line of section 12.22.
+
+The line of a failed `hermes` has no fixed form. So the backend takes each line that
+`projects.py` does not write itself, and then reads the owner with `projects.py show`. `no such
+task` stays 404. A failed `hermes` for a project of this machine stays 500.
+
+The plugin version stays `0.4.0`, because this version is not released.
+
+Tests:
+
+- `tests/test_projects_plugin.py` `DashboardOwner`: runs `dist/index.js` in Node with the stand-in
+  `tests/fixtures/projects/dashboard/driver.js`. The exact cells, controls and line with a project
+  of another owner, and with local projects only.
+- `tests/test_projects_plugin.py` `Routes`: the 409 of the usage route, with no `hermes` call.
+- `tests/test_projects_plugin.py` `ParkedRoutes`: no board; a failed `hermes` on the other machine
+  and on this machine.
+- `tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run`: the sentences of the Spec view
+  for another owner, and none for a local project.
