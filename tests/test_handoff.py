@@ -359,6 +359,20 @@ class States(HandOffBase):
         self.assertEqual(self.one(commits=1, files=["README.md", "LICENSE"]), "refused")
         self.assertEqual(self.one(commits=1, branches=2, files=["README.md"]), "refused")
 
+    def test_only_the_first_commit_of_github_is_empty(self):
+        self.write_layout([{"name": "tool", "owner": "acme"}])
+        refused = [("tool", "refused", "acme/tool exists and has commits; it is not a project of this idea")]
+        readme = {"commits": 1, "files": ["README.md"]}
+        for commit, expected in (
+                ({}, [("tool", "empty", None)]),
+                ({"message": "Initial commit\n\nWith a README."}, [("tool", "empty", None)]),
+                ({"login": "octo"}, refused),
+                ({"message": "Create README.md"}, refused),
+                ({"login": None}, refused)):
+            with self.subTest(commit=commit):
+                self.github(acme__tool=dict(readme, **commit))
+                self.assertEqual(self.states(), expected)
+
     def test_the_four_states(self):
         self.edit_registry(lambda data: data["ideas"][0].update(projects=["inventory-web"]))
         mine = self.project("inventory-web", "Acme/inventory-web")

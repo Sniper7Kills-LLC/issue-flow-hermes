@@ -84,6 +84,7 @@ if argv[:2] == ["issue", "create"]:
     sys.exit(0)
 if argv[:2] == ["repo", "view"]:
     # $FAKE_GH_REPOS: {"owner/name": {"commits": n, "branches": n, "files": [root names]}}; 0 commits is empty.
+    # The commits are those of GitHub unless "message" or "login" says otherwise; "login": null gives no committer.
     known = json.loads(os.environ.get("FAKE_GH_REPOS", "{}"))
     if argv[3:] == ["--json", "isEmpty"] and argv[2] in known:
         print(json.dumps({"isEmpty": not known[argv[2]].get("commits", 0)}))
@@ -100,7 +101,14 @@ if argv[:1] == ["api"] and len(argv) == 2 and argv[1].startswith("repos/"):
         print(json.dumps([{"name": file} for file in repository.get("files", ["README.md"])]))
     else:
         assert what in ("commits", "branches") and argv[1].endswith("?per_page=2"), argv
-        print(json.dumps([{}] * min(repository.get(what, 1), 2)))
+        item = {"name": "main"}
+        if what == "commits":
+            login = repository.get("login", "web-flow")
+            item = {"sha": "0" * 40,
+                    "commit": {"message": repository.get("message", "Initial commit"),
+                               "committer": {"name": "GitHub" if login == "web-flow" else "A Person"}},
+                    "committer": None if login is None else {"login": login}}
+        print(json.dumps([item] * min(repository.get(what, 1), 2)))
     sys.exit(0)
 if argv[:2] == ["repo", "create"]:
     print("https://github.com/" + argv[2])

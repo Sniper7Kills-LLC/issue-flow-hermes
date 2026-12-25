@@ -3108,7 +3108,7 @@ of the idea.
 |---|---|
 | `project` | A project of this idea names the repository. `gh` is not asked. |
 | `create` | The repository does not exist. |
-| `empty` | It exists and has no commit. Or it has one branch with one commit, and `README.md` is its only file. |
+| `empty` | It exists and has no commit. Or it has one branch with one commit, `README.md` is its only file, and GitHub made the commit: `committer.login` is `web-flow` and the first line of the message is `Initial commit`. |
 | `refused` | It cannot be used. `reason` says why. |
 
 | Reason | Text |
@@ -3120,7 +3120,10 @@ of the idea.
 The command reads GitHub with these calls, all of them reads:
 `gh repo view <owner>/<name> --json isEmpty`, and for a repository that is not empty
 `gh api repos/<owner>/<name>/commits?per_page=2`, `.../branches?per_page=2` and `.../contents`
-(GitHub REST, "List commits" and "Get repository content"). For an entry that names no owner, when
+(GitHub REST, "List commits" and "Get repository content"). The commit of the first call gives the
+committer and the message, so no further call reads them. A commit without a committer is not one
+of GitHub. A README that a person pushed, or made on the GitHub web page, is the state `refused`.
+For an entry that names no owner, when
 neither the client nor the settings give one, it also calls `gh api user` and `gh api user/orgs`.
 The text `Could not resolve to a Repository` of `gh repo view` is the state `create`. Every other
 failure is an error of the command with exit 1:
@@ -3134,7 +3137,8 @@ failure is an error of the command with exit 1:
 planning folder of an invented idea with three repositories in two organisations. Cases: the whole
 object and no write; `--only`; each refusal; each problem of the layout; both forms of a repository;
 the default owner; the four rules of the client and two clients with one owner; the four states,
-each reason and a failing `gh`.
+each reason and a failing `gh`; the first commit of GitHub against a pushed README, a web edit and a
+commit without a committer.
 
 ### 12.32 The hand-off of an approved plan
 

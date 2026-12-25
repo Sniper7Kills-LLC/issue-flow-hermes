@@ -5084,11 +5084,15 @@ def repository_state(repository):
     if view.get("isEmpty"):
         return "empty"
     # `gh repo view` counts no commits, so the REST API reads them. Another branch can hold more work.
-    if len(read("api", f"repos/{repository}/commits?per_page=2")) != 1 \
-            or len(read("api", f"repos/{repository}/branches?per_page=2")) != 1:
+    commits = read("api", f"repos/{repository}/commits?per_page=2")
+    if len(commits) != 1 or len(read("api", f"repos/{repository}/branches?per_page=2")) != 1:
         return "commits"
     files = [str(item.get("name")).lower() for item in read("api", f"repos/{repository}/contents")]
-    return "empty" if files == ["readme.md"] else "commits"
+    # A README that a person pushed is work of that person. `web-flow` also commits each edit on the
+    # GitHub web page, so the message is compared too.
+    by_github = ((commits[0].get("committer") or {}).get("login") == "web-flow"
+                 and commits[0].get("commit", {}).get("message", "").split("\n")[0] == "Initial commit")
+    return "empty" if files == ["readme.md"] and by_github else "commits"
 
 
 def names_repository(project, repository):
