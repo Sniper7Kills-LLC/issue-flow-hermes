@@ -108,11 +108,20 @@ have damaged.
    (`docker compose logs --tail 100`, `tail -n 100 <file>` on a file that you redirected the launch output to, or the
    provider's log command) — explorers use it to correlate errors. Seed test data if
    the repo has a seed script; note any seeded credentials for the explorer briefs.
+
+   **A sign-in that this machine cannot do.** Some sandboxes need a sign-in that no
+   explorer can do here: for example a passkey, a code on another device, or an account
+   that only a person holds. Check it now, before the scope. When the walk needs such a
+   sign-in, only the auditor half runs. Launch no explorer card and no scribe card, and
+   skip Phase 1 and Phase 4. Run the auditor card, then Phase 3 and Phase 5. A run without
+   a sign-in does not count as a full review.
 4. **Scope — what shipped recently.** The review focuses on recent issue-flow output,
    plus a first-run pass:
    - Find the last review marker: `forge.issue.list` filtered on `project-review run`
      and bodies containing `<!-- project-review:`. Recent = closed issues / merged batch
      PRs since then (else since the user-given range, else ~the last 30 days).
+     Skip each run whose summary issue starts with `Not a full review:`, and the markers
+     of its findings.
    - `forge.issue.list` with `state: closed` + merged `Epic/Batch` PRs → group into
      **user-facing flows** (auth, core object CRUD, settings, etc.). Pull each issue's
      **acceptance criteria** — they become explorer `expectations` and auditor
@@ -183,7 +192,8 @@ uses the repo's own Playwright install, not the `browser` toolset) can run.
 The PM does not sit and wait — between explorer completions, process verdicts already
 in hand (Phase 3 dedup/filing can start immediately). An explorer returning `blocked`
 (app down, login impossible) is itself a high-severity finding; check the sandbox is
-still up before launching the next explorer.
+still up before launching the next explorer. A sign-in that this machine cannot do is not
+such a finding: apply the rule of Phase 0 step 3.
 
 # Phase 3 — Gather & file (PM only — this is the gate)
 
@@ -275,6 +285,16 @@ Sub-agents **report**; only the PM files. On all verdicts collected:
    **Never patch product code to make a review test pass.**
 
 # Phase 5 — Report & hand off to issue-flow
+
+**A run without a sign-in** (Phase 0 step 3). The first lines of the summary issue and of
+the digest are:
+
+`Not a full review: this machine cannot do the sign-in. Only the code audit ran.`
+`Flows that nobody walked: <flow>, <flow>.`
+
+Name each flow of the scope in the second line. The next run must not take this run as the
+last review: Phase 0 step 4 skips a run whose summary issue starts with the first line. No
+deliverables PR exists, so list each routed repair as recorded only.
 
 1. **Review summary issue.** Create (or update) an issue titled
    `Project review <RUN_ID>`, labeled **`review:finding` only**. Do **not** label it

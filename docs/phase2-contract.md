@@ -2591,7 +2591,69 @@ time of writing: a second rework round.
 
 ### 12.30 Skills: batches with open members, stacked batches, deploy triggers
 
-Reserved for issue #18. Not built yet.
+**Cause.** Seen in the live PM runs on 2026-12-25:
+
+- The merge of a batch deletes its integration branch. GitHub then closed each open pull request
+  that had this branch as its base, without a message. The pull request of a parked member stayed
+  closed for 35 minutes.
+- Six finished batches waited behind a freeze. Each merge made the CI result of the next one old,
+  at 14 minutes for each.
+- The merge of a change to the trigger of a deploy workflow started a deploy. A push event reads
+  the workflow file of the pushed commit.
+- `sst deploy` was broken for weeks with every check green, because CI ran another build command
+  than the deploy.
+- The project review had no rule for a sandbox that cannot sign in.
+
+**The change is text only.** No script and no plugin changes.
+
+**Rules of Stage C2.**
+
+1. Before the merge of a batch pull request, the PM lists the open pull requests that have the
+   integration branch as their base. It changes the base of each one to dev or to the next
+   integration branch (`gh pr edit <pr> --base <branch>`). The branch is deleted only when no open
+   pull request has it as its base. A member that moves to another batch has the same order. When a
+   pull request is already closed: push the old branch again, reopen the pull request, change its
+   base, delete the branch.
+2. Gitea: `references/forge.md` lists open pull requests, but it has no command that changes the
+   base. The skill says so and invents none. The PM keeps the integration branch and asks the
+   operator to change the base.
+3. More than one finished batch waits: the PM stacks them before CI starts and before it asks for
+   an approval. It merges each integration branch into the next one through a pull request, with a
+   merge commit and the body `[skip ci]`. So no new direct push exists. The suite runs once, on the
+   top branch. Then CI starts for all batches. A batch merges only when
+   `git merge-tree --write-tree <remote>/<dev> <sha>` prints the tree of `<sha>`, the head that was
+   tested. Otherwise the batch is tested again.
+4. A batch changes the trigger or the branches of a workflow that deploys: the PM reads what the
+   merge itself starts, before the merge. A deploy that it starts needs the approval of the
+   operator. `prAuthority` covers the merge only.
+
+**Phase 0 step 6** asks whether the build command of the deploy runs somewhere without
+credentials, in CI or locally. When it does not, the PM files an issue: a guard that guards
+nothing.
+
+**`project-review`.** When the walk needs a sign-in that this machine cannot do, only the auditor
+half runs: no explorer, no scribe, no Phase 1 and no Phase 4. The summary issue and the digest
+start with these two lines:
+
+```
+Not a full review: this machine cannot do the sign-in. Only the code audit ran.
+Flows that nobody walked: <flow>, <flow>.
+```
+
+The run does not count as a full review: Phase 0 step 4 of the next run skips it.
+
+**Changed files.**
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | Phase 0 step 6. Stage C2: the stack before step 1, step 4c (deploy trigger), steps 5 and 7 (base of open pull requests) |
+| `skills/issue-flow-pm/references/batching.md` | The batch gate checklist and the teardown say the same |
+| `skills/project-review/SKILL.md` | Phase 0 steps 3 and 4, Phase 2 and Phase 5 have the rule on the sign-in |
+| `tests/test_skill_texts.py` | The tests |
+
+**Tests.** In `tests/test_skill_texts.py`: `BatchGateTest`, `BatchingReferenceTest`,
+`DeployBuildTest` and `ReviewWithoutSignInTest`. `tests/test_upstream_sync.py` passes. Not run
+live at the time of writing: a stack of batches, and a review without a sign-in.
 
 ### 12.31 The layout of a plan, and a hand-off that only looks
 

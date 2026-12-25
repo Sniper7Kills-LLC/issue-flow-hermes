@@ -50,7 +50,7 @@ so they fork the **updated** integration branch and never conflict with it.
 Teardown: `cards.py merge` deletes a member branch after its sub-merge, once
 Hermes has removed the card's worktree (the worktree has the branch checked out until then,
 so the forge's merge call does not delete it); the integration branch is
-deleted at batch merge. Hermes removes a card's worktree when the card completes and the
+deleted at batch merge, but only when no open pull request has it as its base. Hermes removes a card's worktree when the card completes and the
 tree is clean and fully pushed, and `cards.py merge` reports a tree that Hermes kept. At
 batch merge the PM sweeps `git worktree list --porcelain` for trees under `.worktrees/`
 whose cards are done, removes them, then runs `git worktree prune`
@@ -227,6 +227,10 @@ Batch complete = every member `status:batched` or terminally parked.
 - **Ship-partial decision** (PM): parked members that stand alone → ship the rest now,
   move parked members to a future batch, comment the decision on the tracking issue.
   Entangled → hold the batch and surface per the feedback policy.
+- **More than one finished batch waits: stack them** before step 1 (SKILL.md Stage C2).
+  In short: merge each integration branch into the next one, run the suite once on the top
+  one, and start CI for all of them. Merge a batch only when `git merge-tree --write-tree`
+  gives exactly the tree that was tested. Otherwise test that batch again.
 
 1. Open **one PR integration branch → dev**. Title `Epic #<n>: <title>` /
    `Batch #<n>: <summary>`. Body: member table + one `Closes #<m>` line per member.
@@ -267,7 +271,13 @@ Batch complete = every member `status:batched` or terminally parked.
    `fix/<tracking issue>-conflict-<dev>` (brief template: SKILL.md Stage C2 step 4). The PM
    merges that fix PR with a merge commit (`--merge`, body `[skip ci]`), never a squash: a
    squash drops the dev parent and the batch PR stays conflicting.
-6. Merge `--merge` (preserves per-member squashed commits; `--squash` only if the
+   **A changed trigger or branch list of a deploy workflow:** read what the merge itself
+   starts, before the merge. A deploy needs the approval that a deploy needs.
+6. **Before the merge, change the base of each open pull request** that has the integration
+   branch as its base. Delete the branch only when no open pull request has it as its base.
+   A member that moves to another batch has the same order. The commands, the repair and the
+   Gitea case are in SKILL.md Stage C2 step 5.
+   Then merge `--merge` (preserves per-member squashed commits; `--squash` only if the
    project's history style demands one commit), always with an explicit subject and an
    **empty** body, then `git fetch <remote> dev -q` and check `<remote>/dev`'s head for the
    token whatever the style (the fetch is not optional — the merge was server-side, so an
@@ -277,7 +287,8 @@ Batch complete = every member `status:batched` or terminally parked.
    by name and pushed** (not a rewrite of the merge commit), or start the deploy at the
    provider if dev is protected ([deploy.md](deploy.md)) — and re-anchor Stage D's
    correlation to the pushed commit, which is now the head the deploy builds. Delete the
-   branch (`git push <remote> --delete <integration-branch>` when the merge did not).
+   branch (`git push <remote> --delete <integration-branch>` when the merge did not, and no
+   open pull request has it as its base).
 7. Close members: automatic via `Closes #` **only when dev is the default branch**;
    otherwise close each manually with a comment linking the batch PR. Close the `type:batch`
    tracking issue; an epic closes when its last child closes. Close with `forge.py close <n>
