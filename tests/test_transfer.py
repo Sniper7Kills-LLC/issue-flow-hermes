@@ -134,8 +134,8 @@ class TransferBase(Base):
         return self.git("rev-parse", name, cwd=self.repo).strip()
 
     def comments(self, side):
-        found = json.loads(side.state.read_text()).get("comments", {})
-        return {card: [c["body"] for c in rows] for card, rows in found.items()}
+        cards = json.loads(side.state.read_text()).get("cards", {}).get("if-widgets", [])
+        return {card["id"]: [c["body"] for c in card["comments"]] for card in cards if card.get("comments")}
 
     def photo(self):
         """The bytes of every file of both machines and of `origin`, without the git object stores."""
@@ -510,7 +510,8 @@ class Comments(TransferBase):
 
     def test_another_comment_of_the_card_stays(self):
         self.begin("to")
-        self.edit_state(self.source, comments={"t_a": [{"body": "older"}]})
+        self.edit_state(self.source, cards={"if-widgets": [
+            {"id": "t_a", "title": "t_a", "status": "blocked", "comments": [{"body": "older"}]}]})
         self.transfer()
         self.assertEqual(self.comments(self.source)["t_a"], ["older", moved("thebeast")])
 

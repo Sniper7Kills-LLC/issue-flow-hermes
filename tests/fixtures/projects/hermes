@@ -5,8 +5,7 @@
 CLI shows a project only to the agents it is attached to).
 
 State: JSON file $FAKE_HERMES_STATE {"boards": {slug: meta}, "cards": {slug: [task, ...]},
-"comments": {card id: [{"body"}, ...]}, "fail": ["<words>", ...]}; `kanban --board B show ID --json` and
-`kanban --board B comment ID TEXT` read and write the comments. Every call is logged to $FAKE_HERMES_LOG as {"argv", "home"}. The config
+"fail": ["<words>", ...]}; every call is logged to $FAKE_HERMES_LOG as {"argv", "home"}. The config
 is read from $HERMES_HOME/config.yaml (see below). A call whose argv contains one of
 the "fail" strings (joined by spaces) exits 1 with "boom". `config get` of a missing key prints
 "Config key not set: KEY" and exits 1, like the real CLI.
@@ -177,21 +176,42 @@ if rest[:1] == ["--board"]:
     if board not in state["boards"]:
         print(f"kanban: board {board!r} does not exist", file=sys.stderr)
         sys.exit(1)
-    if rest[0] in ("show", "comment"):
-        # The real `show --json` prints {"task", "comments": [{"author", "body", "created_at"}], ...}.
-        card = next(c for c in state["cards"].get(board, []) if c["id"] == rest[1])
-        if rest[0] == "show":
-            assert rest[2:] == ["--json"], rest
-            print(json.dumps({"task": card, "comments": state.get("comments", {}).get(rest[1], [])}))
-            sys.exit(0)
-        assert len(rest) == 3, rest
-        state.setdefault("comments", {}).setdefault(rest[1], []).append(
-            {"author": "user", "body": rest[2].strip(), "created_at": 1})
-        save()
+    cards = state["cards"].get(board, [])
+    if rest[:2] == ["list", "--json"]:
+        # The real CLI leaves archived cards out unless `--archived` is given.
+        print(json.dumps([c for c in cards if c.get("status") != "archived"]))
         sys.exit(0)
-    assert rest[:2] == ["list", "--json"], rest
-    # The real CLI leaves archived cards out unless `--archived` is given.
-    print(json.dumps([c for c in state["cards"].get(board, []) if c.get("status") != "archived"]))
+    # `show ID --json`, `comment ID TEXT` and `complete ID --result TEXT`, with the messages of the real CLI.
+    # A card keeps its comments in "comments": [{"author", "body", "created_at"}].
+    action, card_id = rest[0], rest[1]
+    card = next((c for c in cards if c.get("id") == card_id), None)
+    if action == "show":
+        assert rest[2:] == ["--json"], rest
+        if card is None:
+            print(f"no such task: {card_id}", file=sys.stderr)
+            sys.exit(1)
+        task = {key: value for key, value in card.items() if key != "comments"}
+        print(json.dumps({"task": task, "comments": card.get("comments", [])}, indent=2, ensure_ascii=False))
+    elif action == "comment":
+        assert len(rest) == 3, rest
+        if card is None:
+            print(f"kanban: unknown task {card_id}", file=sys.stderr)
+            sys.exit(1)
+        # The real CLI stores the text without its outer white space.
+        card.setdefault("comments", []).append({"author": "user", "body": rest[2].strip(), "created_at": 500})
+        save()
+        print(f"Comment added to {card_id}")
+    elif action == "complete":
+        assert len(rest) == 4 and rest[2] == "--result", rest
+        if card is None or card["status"] not in ("running", "ready", "blocked", "review"):
+            print(f"cannot complete {card_id} (unknown id or terminal state)", file=sys.stderr)
+            sys.exit(1)
+        card.update(status="done", result=rest[3])
+        save()
+        print(f"Completed {card_id}")
+    else:
+        print("fake hermes: unsupported " + joined, file=sys.stderr)
+        sys.exit(2)
     sys.exit(0)
 assert rest[0] == "boards", rest
 action, rest = rest[1], rest[2:]

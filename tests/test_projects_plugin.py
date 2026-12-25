@@ -23,9 +23,10 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase
+    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, \
+        RemoteBase
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
-    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase
+    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
@@ -655,6 +656,103 @@ class IdeaRoutes(IdeaFake):
             self.assertFalse(list(self.home.glob("**/inv")), "nothing was made for the idea")
 
 
+class ParkedRoutes(PluginBase, RemoteBase):
+    """GET /projects/{slug}/parked/{card} and POST .../answer (contract 12.22)."""
+
+    def setUp(self):
+        super().setUp()
+        self.board({"id": "t_ab12", "title": "OPS: restart the gateway", "status": "blocked", "body": "Restart?",
+                    "comments": [{"author": "if-pm", "body": "first", "created_at": 100}]})
+
+    def board(self, card):
+        self.remote_board([card])
+
+    def test_both_routes_give_the_objects_of_the_commands(self):
+        shown = self.api.get_parked("widgets", "t_ab12")
+        self.assertEqual(shown, {"slug": "widgets", "owner": "thebeast", "card": "t_ab12", "kind": "OPS",
+                                 "title": "restart the gateway", "status": "blocked", "body": "Restart?",
+                                 "comments": [{"author": "if-pm", "body": "first", "createdAt": 100}]})
+        self.assertEqual(shown, self.ok("parked", "show", "--slug", "widgets", "--card", "t_ab12"))
+        self.assertEqual(self.api.answer_parked("widgets", "t_ab12", {"text": "--yes\n$(id)"}),
+                         {"slug": "widgets", "card": "t_ab12", "answered": True})
+        self.assertEqual(self.api.get_parked("widgets", "t_ab12")["comments"][1]["body"],
+                         "Answer from the operator:\n\n--yes\n$(id)")
+
+    def test_the_routes_are_reached_by_their_paths(self):
+        if self.api.router is None:
+            self.skipTest("fastapi is not importable in this interpreter")
+        status, body = self.api.dispatch("GET", "/projects/widgets/parked/t_ab12")
+        self.assertEqual((status, body["kind"]), (200, "OPS"))
+        self.assertEqual(self.api.dispatch("POST", "/projects/widgets/parked/t_ab12/answer", {"text": "Yes."}),
+                         (200, {"slug": "widgets", "card": "t_ab12", "answered": True}))
+
+    def test_the_answer_file_is_removed_after_the_call(self):
+        seen = []
+        real = subprocess.run
+
+        def spy(argv, *a, **kw):
+            seen.extend(arg for arg in argv if arg.startswith("--text-file="))
+            return real(argv, *a, **kw)
+        with mock.patch.object(self.api.subprocess, "run", side_effect=spy):
+            self.api.answer_parked("widgets", "t_ab12", {"text": "Yes."})
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(Path(seen[0].split("=", 1)[1]).exists())
+
+    def check(self, status, detail, function, *args):
+        err = self.error(function, *args)
+        self.assertEqual((err.status, err.detail), (status, detail))
+
+    def test_a_bad_text_is_a_400(self):
+        for text, detail in (("", "the answer is empty"),
+                             ("x" * 2001, "the answer has 2001 characters; the limit is 2000"),
+                             ("a\x07", "the answer has a control character; only newline and tab are allowed")):
+            self.check(400, "projects.py: " + detail, self.api.answer_parked, "widgets", "t_ab12", {"text": text})
+
+    def test_a_lone_carriage_return_is_a_400_without_an_ssh_call(self):
+        detail = "projects.py: the answer has a control character; only newline and tab are allowed"
+        self.check(400, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "a\rb"})
+        if self.api.router is not None:
+            self.assertEqual(self.api.dispatch("POST", "/projects/widgets/parked/t_ab12/answer", {"text": "a\rb"}),
+                             (400, {"detail": detail}))
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_a_crlf_arrives_as_one_newline(self):
+        self.assertEqual(self.api.answer_parked("widgets", "t_ab12", {"text": "one\r\ntwo"}),
+                         {"slug": "widgets", "card": "t_ab12", "answered": True})
+        self.assertEqual(self.api.get_parked("widgets", "t_ab12")["comments"][1]["body"],
+                         "Answer from the operator:\n\none\ntwo")
+
+    def test_bad_input_is_a_400_before_any_process_starts(self):
+        with mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started")):
+            for card_id in ("x", "t_abc", "t_ABCD", "t_ab12\n", None):
+                self.check(400, f"card id {card_id!r} is not valid", self.api.get_parked, "widgets", card_id)
+                self.check(400, f"card id {card_id!r} is not valid", self.api.answer_parked, "widgets", card_id,
+                           {"text": "Yes."})
+            for body in ({}, {"text": 5}, {"text": "\ud800"}):
+                self.check(400, "text is not valid", self.api.answer_parked, "widgets", "t_ab12", body)
+            self.check(400, "unknown field 'note'", self.api.answer_parked, "widgets", "t_ab12",
+                       {"text": "Yes.", "note": 1})
+            self.check(400, "slug 'Bad' is not valid", self.api.get_parked, "Bad", "t_ab12")
+
+    def test_a_card_that_takes_no_answer_is_a_409(self):
+        self.board({"id": "t_ab12", "title": "no prefix", "status": "blocked"})
+        for function, args in ((self.api.get_parked, ()), (self.api.answer_parked, ({"text": "Yes."},))):
+            self.check(409, "projects.py: card t_ab12 is not a parked card", function, "widgets", "t_ab12", *args)
+        self.board({"id": "t_ab12", "title": "OPS: x", "status": "done"})
+        self.check(409, "projects.py: card t_ab12 is done; it waits for no answer",
+                   self.api.answer_parked, "widgets", "t_ab12", {"text": "Yes."})
+
+    def test_an_unknown_card_is_a_404(self):
+        self.check(404, "projects.py: no such task: t_ffff", self.api.get_parked, "widgets", "t_ffff")
+
+    def test_a_machine_that_does_not_answer_is_a_502(self):
+        # The reason holds words that give another status when they stand in another message.
+        with mock.patch.dict(os.environ, {"FAKE_SSH_MODE": "fail", "FAKE_SSH_STDERR": "host key is not valid"}):
+            detail = "projects.py: machine 'thebeast' did not answer: host key is not valid"
+            self.check(502, detail, self.api.get_parked, "widgets", "t_ab12")
+            self.check(502, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "Yes."})
+
+
 class Errors(PluginBase):
     def test_script_failures_become_http_errors_with_the_stderr_line(self):
         err = self.error(self.api.get_project, "ghost")
@@ -897,6 +995,8 @@ class RouterLayer(PluginBase):
                  ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
                  ("POST", "/ideas/{slug}/spec/comments"), ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")}
         remote = {("GET", "/projects/{slug}/remote")}        # contract 12.21
+        remote |= {("GET", "/projects/{slug}/parked/{card}"),       # contract 12.22
+                   ("POST", "/projects/{slug}/parked/{card}/answer")}
         self.assertEqual(found, first_version | added | spec | pm | ideas | remote)
 
     def test_full_round_trip_over_http(self):

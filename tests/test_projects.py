@@ -1565,6 +1565,255 @@ class OwnedElsewhereCards(RemoteBase):
         self.assertEqual(self.ssh_calls(), [])
 
 
+HEADER = "Answer from the operator:\n\n"
+RESULT = "answered by the operator; see the last comment"
+EMPTY = "projects.py: the answer is empty\n"
+TOO_LONG = "projects.py: the answer has 2001 characters; the limit is 2000\n"
+BAD_CHARACTER = "projects.py: the answer has a control character; only newline and tab are allowed\n"
+NOT_PARKED = "projects.py: card t_ab12 is not a parked card\n"
+NO_WAIT = "projects.py: card t_ab12 is {}; it waits for no answer\n"
+
+
+def parked_card(status="blocked", title="WILL: approve the spend", comments=(), **more):
+    return dict({"id": "t_ab12", "title": title, "assignee": "if-pm", "status": status,
+                 "body": "Spend 20 USD?\nSay yes or no.", "comments": list(comments)}, **more)
+
+
+def note(body, author="if-pm", created=100):
+    return {"author": author, "body": body, "created_at": created}
+
+
+class ParkedBase(RemoteBase):
+    """A parked card on the board of another machine (contract 12.22)."""
+
+    def cards(self):
+        return json.loads(self.remote_state.read_text())["cards"]["if-widgets"]
+
+    def board_calls(self):
+        if not self.remote_log.exists():
+            return []
+        return [json.loads(l)["argv"] for l in self.remote_log.read_text().splitlines()]
+
+    def show_call(self, card_id="t_ab12"):
+        return ["kanban", "--board", "if-widgets", "show", card_id, "--json"]
+
+    def comment_call(self, text):
+        return ["kanban", "--board", "if-widgets", "comment", "t_ab12", HEADER + text]
+
+    COMPLETE = ["kanban", "--board", "if-widgets", "complete", "t_ab12", "--result", RESULT]
+
+    def show(self, card_id="t_ab12"):
+        return self.cli("parked", "show", "--slug", "widgets", "--card", card_id)
+
+    def answer(self, text="Yes.", card_id="t_ab12"):
+        path = self.tmp / "answer.txt"
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        return self.cli("parked", "answer", "--slug", "widgets", "--card", card_id, "--text-file", str(path))
+
+    def answered(self, result):
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout), {"slug": "widgets", "card": "t_ab12", "answered": True})
+
+    def refused_with(self, result, message):
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", message))
+
+    def writes_nothing(self, result, message, calls):
+        """The command fails with `message`, only the calls `calls` run there, and the board does not change."""
+        self.refused_with(result, message)
+        self.assertEqual(self.board_calls(), calls)
+        self.assertEqual(self.remote_state.read_bytes(), self.board_before)
+
+    def board(self, *cards):
+        self.remote_board(list(cards))
+        self.board_before = self.remote_state.read_bytes()
+
+
+class ParkedShow(ParkedBase):
+    def test_gives_the_exact_object_for_each_kind_with_the_comments_in_order(self):
+        for kind in ("WILL", "AIBOX", "OPS"):
+            with self.subTest(kind=kind):
+                self.board(parked_card(title=f"{kind}: approve the spend", comments=[
+                    note("first", created=100), note("second\nline", author="user", created=200)]))
+                r = self.show()
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+                self.assertEqual(json.loads(r.stdout), {
+                    "slug": "widgets", "owner": "thebeast", "card": "t_ab12", "kind": kind,
+                    "title": "approve the spend", "status": "blocked", "body": "Spend 20 USD?\nSay yes or no.",
+                    "comments": [{"author": "if-pm", "body": "first", "createdAt": 100},
+                                 {"author": "user", "body": "second\nline", "createdAt": 200}]})
+
+    def test_makes_one_ssh_call_that_only_reads(self):
+        self.board(parked_card())
+        before = self.snapshot(self.repo)
+        self.assertEqual(self.show().returncode, 0)
+        self.assertEqual(len(self.ssh_calls()), 1)
+        self.assertEqual(self.board_calls(), [self.show_call()])
+        self.assertEqual(self.remote_state.read_bytes(), self.board_before)
+        self.assertEqual(self.snapshot(self.repo), before)
+
+    def test_gives_an_empty_body_for_a_card_without_one(self):
+        self.board(parked_card(body=None))
+        self.assertEqual(json.loads(self.show().stdout)["body"], "")
+
+    def test_refuses_a_card_without_a_prefix(self):
+        self.board(parked_card(title="waits on WILL: something"))
+        self.writes_nothing(self.show(), NOT_PARKED, [self.show_call()])
+
+    def test_gives_the_last_line_of_hermes_for_an_unknown_card(self):
+        self.board()
+        self.writes_nothing(self.show(), "projects.py: no such task: t_ab12\n", [self.show_call()])
+
+
+class ParkedAnswer(ParkedBase):
+    def test_writes_the_comment_and_then_completes_the_card_in_one_ssh_call(self):
+        self.board(parked_card(comments=[note("first")]))
+        self.answered(self.answer("Yes, spend it.\n"))
+        self.assertEqual(len(self.ssh_calls()), 1)
+        self.assertEqual(self.board_calls(),
+                         [self.show_call(), self.comment_call("Yes, spend it."), self.COMPLETE])
+        self.assertEqual(self.cards(), [parked_card(status="done", result=RESULT, comments=[
+            note("first"), note(HEADER + "Yes, spend it.", author="user", created=500)])])
+
+    def test_a_text_with_shell_characters_arrives_unchanged(self):
+        text = "-n \"double\" 'single' $(false) `false` \\ ; | & *\n\tsecond line ü"
+        self.board(parked_card())
+        self.answered(self.answer(text))
+        self.assertEqual(self.cards()[0]["comments"], [note(HEADER + text, author="user", created=500)])
+
+    def test_accepts_a_text_of_2000_characters_and_a_final_newline(self):
+        self.board(parked_card())
+        self.answered(self.answer("x" * 2000 + "\n"))
+        self.assertEqual(self.cards()[0]["comments"][0]["body"], HEADER + "x" * 2000)
+
+    def test_stores_crlf_line_ends_as_newlines(self):
+        self.board(parked_card())
+        self.answered(self.answer(b"one\r\ntwo"))
+        self.assertEqual(self.cards()[0]["comments"][0]["body"], HEADER + "one\ntwo")
+
+    def test_drops_a_carriage_return_at_the_end(self):
+        self.board(parked_card())
+        self.answered(self.answer(b"Yes.\r"))
+        self.assertEqual(self.cards()[0]["comments"][0]["body"], HEADER + "Yes.")
+
+    def test_a_second_run_after_a_failed_complete_completes_without_a_second_comment(self):
+        self.board(parked_card())
+        state = json.loads(self.remote_state.read_text())
+        self.remote_state.write_text(json.dumps(dict(state, fail=["complete t_ab12"])))
+        self.refused_with(self.answer(), "projects.py: boom\n")
+        self.assertEqual(self.cards()[0]["status"], "blocked")
+        self.remote_state.write_text(json.dumps(dict(json.loads(self.remote_state.read_text()), fail=[])))
+        self.remote_log.unlink()
+        self.answered(self.answer())
+        self.assertEqual(self.board_calls(), [self.show_call(), self.COMPLETE])
+        self.assertEqual(self.cards(), [parked_card(status="done", result=RESULT, comments=[
+            note(HEADER + "Yes.", author="user", created=500)])])
+
+    def test_a_done_card_with_the_same_answer_gives_the_same_output_and_writes_nothing(self):
+        self.board(parked_card(status="done", comments=[note(HEADER + "Yes."), note("later")]))
+        self.answered(self.answer())
+        self.assertEqual(self.board_calls(), [self.show_call()])
+        self.assertEqual(self.remote_state.read_bytes(), self.board_before)
+
+    def test_a_done_card_with_another_answer_is_refused(self):
+        self.board(parked_card(status="done", comments=[note(HEADER + "No.")]))
+        self.writes_nothing(self.answer(), NO_WAIT.format("done"), [self.show_call()])
+
+    def test_refuses_a_card_that_is_not_blocked_also_with_the_same_answer(self):
+        for status in ("ready", "running", "review", "archived"):
+            with self.subTest(status=status):
+                self.board(parked_card(status=status, comments=[note(HEADER + "Yes.")]))
+                self.remote_log.unlink(missing_ok=True)
+                self.writes_nothing(self.answer(), NO_WAIT.format(status), [self.show_call()])
+
+    def test_refuses_a_blocked_card_without_a_prefix(self):
+        self.board(parked_card(title="approve the spend"))
+        self.writes_nothing(self.answer(), NOT_PARKED, [self.show_call()])
+
+    def test_gives_the_last_line_of_hermes_for_an_unknown_card(self):
+        self.board()
+        self.writes_nothing(self.answer(), "projects.py: no such task: t_ab12\n", [self.show_call()])
+
+
+class ParkedRefusals(ParkedBase):
+    def setUp(self):
+        super().setUp()
+        self.board(parked_card())
+
+    def no_call(self, result, message):
+        self.writes_nothing(result, message, [])
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_refuses_an_empty_text(self):
+        for text in ("", " \n\t\n", "\x0c"):
+            self.no_call(self.answer(text), EMPTY)
+
+    def test_refuses_a_text_of_2001_characters(self):
+        for end in ("", "\x0c"):
+            self.no_call(self.answer("x" * 2001 + end), TOO_LONG)
+
+    def test_refuses_a_control_character(self):
+        for character in ("\x00", "\x07", "\x0c", "\x1b", "\x7f", "\x9b", "\u2028"):
+            self.no_call(self.answer(f"a{character}b"), BAD_CHARACTER)
+
+    def test_refuses_a_lone_carriage_return_inside_the_text(self):
+        for text in (b"a\rb", b"a\r\r\nb", b"one\r\ntwo\rthree"):
+            self.no_call(self.answer(text), BAD_CHARACTER)
+
+    def test_refuses_a_text_file_that_cannot_be_read(self):
+        r = self.cli("parked", "answer", "--slug", "widgets", "--card", "t_ab12", "--text-file",
+                     str(self.tmp / "none.txt"))
+        self.no_call(r, "projects.py: cannot read the answer file: No such file or directory\n")
+        self.no_call(self.answer(b"\xff"), "projects.py: cannot read the answer file: it is not UTF-8 text\n")
+
+    def test_refuses_a_bad_card_id(self):
+        for card_id in ("x", "t_abc", "t_ABCD", "t_" + "a" * 33, "t_ab12\n", "t_ab12;id"):
+            message = f"projects.py: card id {card_id!r} is not valid\n"
+            self.no_call(self.show(card_id), message)
+            self.no_call(self.answer(card_id=card_id), message)
+
+    def test_accepts_the_shortest_and_the_longest_card_id(self):
+        for card_id in ("t_abcd", "t_" + "a" * 32):
+            self.board(parked_card(id=card_id))
+            self.assertEqual(self.show(card_id).returncode, 0)
+
+    def test_a_machine_that_does_not_answer_is_named_with_the_reason(self):
+        self.env.update(FAKE_SSH_MODE="fail",
+                        FAKE_SSH_STDERR="ssh: connect to host 10.0.0.2 port 2222: Connection refused")
+        message = ("projects.py: machine 'thebeast' did not answer: "
+                   "ssh: connect to host 10.0.0.2 port 2222: Connection refused\n")
+        self.writes_nothing(self.show(), message, [])
+        self.writes_nothing(self.answer(), message, [])
+
+    def test_output_that_is_no_answer_is_named(self):
+        message = "projects.py: machine 'thebeast' did not answer: the machine gave no answer that can be read\n"
+        for output in ("a banner", '{"ok": true}'):
+            self.env.update(FAKE_SSH_MODE="output", FAKE_SSH_STDOUT=output)
+            self.writes_nothing(self.show(), message, [])
+            self.writes_nothing(self.answer(), message, [])
+
+    def test_a_machine_without_hermes_did_not_answer(self):
+        self.machines(dict(self.BOX, remoteHermesPath=str(self.tmp / "no-hermes")))
+        r = self.show()
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertEqual(r.stderr, "projects.py: machine 'thebeast' did not answer: [Errno 2] No such file or "
+                                   f"directory: '{self.tmp / 'no-hermes'}'\n")
+
+    def test_refuses_a_project_of_this_machine(self):
+        self.set_entry(owner="local")
+        self.no_call(self.show(), OWNED_HERE)
+        self.no_call(self.answer(), OWNED_HERE)
+
+    def test_refuses_an_owner_without_a_saved_machine(self):
+        self.machines()
+        self.no_call(self.show(), NOT_SAVED)
+        self.no_call(self.answer(), NOT_SAVED)
+
+    def test_refuses_a_project_without_a_board(self):
+        self.set_entry(board=None)
+        self.no_call(self.show(), "projects.py: the project has no board\n")
+        self.no_call(self.answer(), "projects.py: the project has no board\n")
+
+
 class ParsingHelpers(unittest.TestCase):
     def test_owner_repo_and_host(self):
         m = load_module()

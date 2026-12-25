@@ -553,7 +553,8 @@ and `GET /clients/full`, `POST /clients`, `PATCH /clients/{slug}`, `DELETE /clie
 `GET /discord/channels`, `POST /discord/channels`, `GET /github/owners`, and `POST /projects`
 accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreate`,
 `discordName`). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
-`remote-status` (section 12.21).
+`remote-status` (section 12.21). `GET /projects/{slug}/parked/{card}` maps to `parked show` and
+`POST /projects/{slug}/parked/{card}/answer` to `parked answer` (section 12.22).
 
 ### 11.6 The page (desktop half)
 
@@ -2162,14 +2163,15 @@ a saved machine and returns its JSON answer. The argument list is, in this order
 - The function adds `hermes` to the request: the saved `remoteHermesPath`, or `""`.
 - The script takes that `hermes`, else the one on `PATH`, else `~/.local/bin/hermes`.
 - The answer is the last line of stdout that starts with `{`.
-- A call ends after 25 seconds.
+- A call ends after 25 seconds, or after `timeout` seconds when the caller gives it.
 - A failure raises `RemoteError` with one line: no `ssh`, a nonzero exit, no answer in time, or no
   JSON object.
 
 The script of this section runs `hermes kanban --board B list --json` and nothing else. It installs
-and writes nothing on the other machine. Issue #10 uses the same function. `transfer` (section
-12.23) uses its inner function `ssh_json(machine, command, script="", timeout=None, limit=300)`,
-which takes any last argument and does write there.
+and writes nothing on the other machine. `parked show` and `parked answer` (section 12.22) use the
+same function. The script of `parked answer` writes on the board there. `transfer` (section 12.23)
+uses its inner function `ssh_json(machine, command, script="", timeout=None, limit=300)`, which takes
+any last argument and does write there.
 
 **`remote-status --slug S`** reads and writes nothing on this machine. It prints:
 
@@ -2231,7 +2233,8 @@ No key path and no credential is in `error` or `digestError`:
 - The saved key path, as written and expanded, becomes `<key>`.
 - The user part of a URL, a GitHub or `sk-` token, the word after `Bearer`, and the value after
   `token=`, `password=`, `secret=` or `api_key=` become `***`.
-- Control characters become spaces. The line is cut at 300 characters.
+- Control characters become spaces. The line is cut at 300 characters. A caller of `ssh_json` can
+  give another `limit` for the output of a failed command.
 
 **Errors, exit 1:**
 
@@ -2267,7 +2270,112 @@ Tests:
 
 ### 12.22 Parked cards of another machine
 
-Reserved for issue #10. Not built yet.
+Cause. A PM without an operator parks a decision as a blocked card. The title of that card starts
+with `WILL:`, `AIBOX:` or `OPS:`. An operator on another machine could not read or answer it.
+`remote-status` (section 12.21) only lists such a card.
+
+Both commands work on a project that another machine owns. Each command makes one SSH call with
+`remote_json` (section 12.21). The script of that call resolves `hermes` as section 12.21 says. It
+does all checks and writes in that one call. Nothing is installed there.
+
+The card id matches `t_[0-9a-f]{4,32}`.
+
+**`parked show --slug S --card ID`** writes nothing. It runs `hermes kanban --board B show ID
+--json` there and prints:
+
+```
+{"slug", "owner", "card", "kind": "WILL"|"AIBOX"|"OPS", "title", "status", "body",
+ "comments": [{"author", "body", "createdAt"}]}
+```
+
+- The card is a parked card when its title starts with one of the three prefixes. The status can
+  be any status.
+- `title` is the title without the prefix and without the outer white space.
+- `body` is the body of the card, or `""` for a card without one.
+- `comments` are in the order of `hermes`, which is oldest first. `createdAt` is the `created_at` of
+  `hermes`: seconds since 1970.
+
+**`parked answer --slug S --card ID --text-file F`** answers the card.
+
+The text is the content of `F`, read as UTF-8, with these rules:
+
+- A byte order mark is dropped. A CRLF line end becomes a newline.
+- White space at the end is dropped first, because Hermes drops it from a comment. The checks
+  below then run on the text that stays, in this order.
+- It is not empty.
+- The only control characters it can hold are newline and tab. A lone CR, which is not part of a
+  CRLF line end, is refused. U+2028, U+2029 and U+FEFF are refused too.
+- It has at most 2000 characters. Hermes truncates a comment over 2048 characters.
+
+The comment is `Answer from the operator:`, an empty line, and the text. On the owner's machine the
+script does these steps in this order:
+
+1. It reads the card with `show ID --json`. A card without one of the prefixes is refused.
+2. A `done` card that holds exactly this comment is answered. The script writes nothing.
+3. A card that is not `blocked` is refused.
+4. When the card does not hold exactly this comment, the script runs `hermes kanban --board B comment
+   ID <comment>`.
+5. It runs `hermes kanban --board B complete ID --result "answered by the operator; see the last
+   comment"`.
+
+The output is `{"slug", "card", "answered": true}`. After a failure part-way the same command
+completes the answer, and the card gets no second comment.
+
+**Errors, exit 1.** Each one writes nothing. The one exception is a `did not answer` for a call that
+had started on the other machine. The same command then completes the answer.
+
+```
+projects.py: card id 'x' is not valid
+projects.py: cannot read the answer file: <reason>
+projects.py: the answer has a control character; only newline and tab are allowed
+projects.py: the answer is empty
+projects.py: the answer has 2001 characters; the limit is 2000
+projects.py: project 'widgets' is owned by this machine; use show
+projects.py: no saved SSH machine 'thebeast' on this host
+projects.py: the project has no board
+projects.py: card t_ab12 is not a parked card
+projects.py: card t_ab12 is done; it waits for no answer
+projects.py: machine 'thebeast' did not answer: <reason>
+```
+
+- The reason of `cannot read the answer file` is the reason of the system, or `it is not UTF-8
+  text`.
+- The reason of `did not answer` is a line of the table of section 12.21. A script there that cannot
+  run `hermes`, or cannot read its output, gives the same message with its own reason.
+- When `hermes` there ends with an error, the message is `projects.py: ` and the last line of
+  `hermes`. An unknown card gives `projects.py: no such task: t_ab12`. A failed `complete` is such
+  an error, and the comment then stays on the card.
+- A line from the other machine is cleaned as section 12.21 says.
+
+**Routes.** `GET /projects/{slug}/parked/{card}` maps to `parked show`. `POST
+/projects/{slug}/parked/{card}/answer` with the body `{"text": "..."}` maps to `parked answer`. The
+backend passes the text to the script in a file and removes the file after the call. Both routes
+answer 200 with the object of the command.
+
+| Status | Case |
+|---|---|
+| 400 | a bad slug, card id or text; an unknown field |
+| 404 | an unknown project; `no such task` |
+| 409 | `is not a parked card`; `waits for no answer`; `is owned by this machine` |
+| 502 | `did not answer` |
+| 503 | `no saved SSH machine` |
+
+Not in this section: the page (section 12.24), and the parked cards of this machine, which the
+Kanban board shows.
+
+Tests:
+
+- `tests/fixtures/projects/hermes` answers `show --json`, `comment` and `complete` on a board, with
+  the messages of the real CLI. `comment` stores the text without the outer white space.
+- `tests/test_projects.py` `ParkedShow`: the exact object for each of the three kinds, the order of
+  the comments, one SSH call, no write, an empty body, a card without a prefix, an unknown card.
+- `tests/test_projects.py` `ParkedAnswer`: the calls to `ssh` and `hermes`, the exact comment and
+  result; a text with quotes, `$(...)`, a backquote, a newline and a leading dash; 2000 characters;
+  CRLF; a second run after a failed `complete`; a `done` card with the same and with another answer;
+  each status that is not `blocked`.
+- `tests/test_projects.py` `ParkedRefusals`: each error text, with no write; a lone CR.
+- `tests/test_projects_plugin.py` `ParkedRoutes`: the objects of both routes and each status; a lone
+  CR and a CRLF in the body.
 
 ### 12.23 Moving a project between two machines
 
@@ -2306,7 +2414,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
 - `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `take` or `release`.
 - The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
   there. Without it the step takes the `hermes` of section 12.21.
-- A call ends after 900 seconds.
+- A call ends after 900 seconds. The line of a failed command is cut at 2000 characters, because a
+  refusal can name many cards.
 - An `http` or `https` URL loses its user part before it goes to the other machine.
 
 **Steps**, in this order. Each one is safe to run again.
@@ -2422,8 +2531,8 @@ target: the project is at <path> already; --dest was not used
 - The Projects page has no control for a transfer.
 
 Tests, in `tests/test_transfer.py`. The fake `ssh` of section 12.21 runs the command here with a
-second Hermes home. The repositories are real, with a local bare `origin`. The fake `hermes` gains
-`kanban show` and `kanban comment`.
+second Hermes home. The repositories are real, with a local bare `origin`. The fake `hermes` of
+section 12.22 answers `kanban show` and `kanban comment`.
 
 - `TransferTo`: the exact output, and the state of both homes; a second run, also after a change of
   the channel on the target; the notify target `none`; a target that had the project before;
