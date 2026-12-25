@@ -10,6 +10,7 @@
                     [--notify-target T]
     projects.py [--hermes-home DIR] set --slug S [--client C] [--discord-channel ID|none]
                                         [--notify-target T|none]
+    projects.py [--hermes-home DIR] set --slug S --owner local|MACHINE
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
     projects.py [--hermes-home DIR] pm-session --slug S
@@ -39,6 +40,9 @@ cannot store the text; see `edit_channel_prompt`). Every write is read back thro
 get` and the file is put back as it was when the read-back differs. `remove` never deletes the clone
 or the Discord channel. This script never creates labels, never writes `.issue-flow.json` and never
 starts a PM.
+
+Each project has an owner (contract 12.20): `local` or the id of another machine. A project of
+another owner refuses every write but `set --owner`.
 
 `spec` (contract 11.7) reads the package `<clone>/docs/specs` and writes exactly one file there, `review-comments.md`
 (atomically, existing text kept byte for byte, a file it cannot parse never rewritten), plus `<hermes home>/issue-flow/
@@ -100,6 +104,9 @@ GITHUB_LOGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
 GITHUB_REPO = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")
 PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 PREFIX = re.compile(r"^[a-z0-9][a-z0-9_-]{0,21}$")        # prefix + a 41-character slug stays a valid board name
+MACHINE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+MACHINE_HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")  # never starts with `-`: ssh reads that as an option
+MACHINE_USER = re.compile(r"[A-Za-z_][A-Za-z0-9._-]{0,63}")
 VISIBILITIES = ("private", "internal", "public")
 CLOSED_STATUSES = ("done", "archived")
 RATE_LIMIT_WAIT_MAX = 10.0
@@ -269,6 +276,51 @@ def find(data, slug):
         if entry.get("slug") == slug:
             return entry
     raise ProjectsError(f"no project with slug {slug!r}")
+
+
+# ---- the owner of a project (contract 12.20) -------------------------------------------------
+
+def owner_of(entry):
+    """The machine that owns the project: `local`, or the id of another saved machine."""
+    return entry.get("owner") or "local"
+
+
+def need_owner(entry):
+    """Refuse a write to a project that another machine owns."""
+    if owner_of(entry) != "local":
+        raise ProjectsError(f"project {entry.get('slug')!r} is owned by machine {owner_of(entry)!r}; "
+                            "change it on that machine")
+
+
+def check_machine(value):
+    if not MACHINE_ID.fullmatch(value):
+        raise ProjectsError(f"machine id {value!r} is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{{0,63}}")
+    return value
+
+
+def load_machines(home):
+    """The saved SSH machines: [{id, label, host, user, port, key, hermes}].
+
+    The Hermes desktop app owns <home>/gateway-connections.json. A missing or unreadable file gives [].
+    An entry with a host or user that `ssh` could read as an option is left out.
+    """
+    try:
+        data = json.loads((home / "gateway-connections.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    connections = data.get("connections") if isinstance(data, dict) else None
+    out = []
+    for c in connections if isinstance(connections, list) else []:
+        if not isinstance(c, dict) or c.get("kind") != "ssh":
+            continue
+        host, user = str(c.get("host") or ""), str(c.get("user") or "")
+        if not MACHINE_HOST.fullmatch(host) or (user and not MACHINE_USER.fullmatch(user)):
+            continue
+        port = c.get("port")
+        out.append({"id": str(c.get("id") or host), "label": str(c.get("label") or c.get("id") or host),
+                    "host": host, "user": user, "port": port if isinstance(port, int) else None,
+                    "key": str(c.get("keyPath") or ""), "hermes": str(c.get("remoteHermesPath") or "")})
+    return out
 
 
 def now():
@@ -637,8 +689,11 @@ def with_cards(home, entries):
 
 # ---- the local file in the clone ------------------------------------------------------------
 
-def write_local_file(path, board, notify):
-    """Set `board` and `notifyTarget` (removed when None) in <path>/.issue-flow.hermes.local.json."""
+def write_local_file(path, board, notify, owner="local"):
+    """Set `board`, `notifyTarget` and `owner` in <path>/.issue-flow.hermes.local.json.
+
+    A `notifyTarget` of None and the owner `local` remove their key.
+    """
     target = path / LOCAL_FILE
     data = read_json_object(target, "local settings file") if target.exists() else {}
     wanted = dict(data)
@@ -647,6 +702,10 @@ def write_local_file(path, board, notify):
         wanted["notifyTarget"] = notify
     else:
         wanted.pop("notifyTarget", None)
+    if owner != "local":
+        wanted["owner"] = owner
+    else:
+        wanted.pop("owner", None)
     if wanted != data or not target.exists():
         write_json_atomic(target, wanted)
 
@@ -2166,8 +2225,15 @@ def spec_block(page, section, date, text):
     return f"## [{page}]{(' ' + section) if section else ''}\nstatus: open\ndate: {date}\n{text}\n"
 
 
+def need_spec_owner(home, args):
+    """Refuse a spec write to a project that another machine owns. An idea has no owner."""
+    if not args.idea:
+        need_owner(find(load_registry(home), args.slug))
+
+
 def cmd_spec_comment(home, args):
     entry = spec_entry(home, args.slug, args.idea)
+    need_spec_owner(home, args)
     text = spec_comment_text(args.text)
     author = args.author
     if author is not None and (not author.strip() or len(author) > 80 or ODD_CHARS.search(author) or "\n" in author):
@@ -2185,6 +2251,7 @@ def cmd_spec_comment(home, args):
                             f"{', '.join(s['id'] for s in page['sections'])}")
     date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     with registry_lock(home):
+        need_spec_owner(home, args)     # again: `set --owner` can end while this command waits for the lock
         old, old_text = spec_review_text(entry)
         owned = load_owned(home, strict=True)
         block = spec_block(args.page, section, date, text).encode("utf-8")
@@ -2216,6 +2283,7 @@ def cmd_spec_comment_remove(home, args):
     if not re.match(r"^c-[0-9a-f]{10}(-[0-9]+)?$", args.id or ""):
         raise ProjectsError(f"comment id {args.id!r} is not valid")
     with registry_lock(home):
+        need_spec_owner(home, args)
         old, text = spec_review_text(entry)
         owned = load_owned(home, strict=True)
         mine = owned.get(spec_key(entry), {})
@@ -2338,12 +2406,14 @@ def with_state(entries):
 
 
 def cmd_list(home, args):
-    entries = [e for e in load_registry(home)["projects"] if not args.client or e.get("client") == args.client]
-    return {"projects": with_state(with_cards(home, entries) if args.cards else [dict(e) for e in entries])}
+    entries = [dict(e, owner=owner_of(e)) for e in load_registry(home)["projects"]
+               if not args.client or e.get("client") == args.client]
+    return {"projects": with_state(with_cards(home, entries) if args.cards else entries)}
 
 
 def cmd_show(home, args):
     entry = dict(find(load_registry(home), args.slug))
+    entry["owner"] = owner_of(entry)
     entry["cards"] = card_counts(home, entry["board"]) if entry.get("board") else None
     entry["exists"] = is_git_repo(Path(entry.get("path", "")))
     return {"project": with_state([entry])[0]}
@@ -2401,6 +2471,8 @@ def cmd_add(home, args):
             path = check_path_text(absolute(args.dest) if args.dest else default_dest(client, slug, settings))
         for other in data["projects"]:
             if other.get("slug") == slug:
+                if owner_of(other) != "local":
+                    raise ProjectsError(f"project {slug!r} already exists and is owned by machine {owner_of(other)!r}")
                 raise ProjectsError(f"project {slug!r} already exists")
             if other.get("path") == str(path):
                 raise ProjectsError(f"project {other.get('slug')!r} already uses the path {path}")
@@ -2450,7 +2522,7 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
                 raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
         notify = notify or f"discord:{channel}"
     entry = {"slug": slug, "client": client["slug"], "path": str(path), "board": board, "forge": forge,
-             "discordChannel": channel, "notifyTarget": notify, "addedAt": now()}
+             "discordChannel": channel, "notifyTarget": notify, "addedAt": now(), "owner": "local"}
     write_local_file(path, board, notify)
     ensure_excluded(path)
     if channel:
@@ -2471,14 +2543,56 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
     return out
 
 
+def change_owner(home, settings, data, entry, owner):
+    """Give the project to `owner` and return the output of `set`. The caller holds the registry lock.
+
+    The channel is bound only on the owner, so another owner removes the three writes and `local`
+    makes them again. This function writes the registry last: after a failure the old owner stays,
+    and the same call completes the change.
+    """
+    check_machine(owner)
+    channel = entry.get("discordChannel")
+    path = Path(entry["path"])
+    clone = is_git_repo(path)
+    if clone and (path / LOCAL_FILE).exists():
+        read_json_object(path / LOCAL_FILE, "local settings file")  # a bad file must stop before config.yaml changes
+    warnings, change = [], {}
+    if owner == "local" and channel:
+        need_pm_profile(home, settings)
+        guild, warning = route_guild(settings)
+        warnings += [warning] if warning else []
+        change = bind_channel(home, settings, entry, guild)
+    elif channel:
+        change = unbind_channel(home, entry["slug"], channel)
+    if clone:
+        write_local_file(path, entry["board"], entry.get("notifyTarget"), owner)
+        ensure_excluded(path)
+    entry["owner"] = owner
+    write_json_atomic(registry_path(home), data)
+    if owner != "local" and owner not in {m["id"] for m in load_machines(home)}:
+        warnings.append(f"no saved SSH machine {owner!r} on this host; its status cannot be read here")
+    out = {"project": entry}
+    if gateway_note(change):
+        out["gateway"] = gateway_note(change)
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
 def cmd_set(home, args):
-    if args.client is None and args.discord_channel is None and args.notify_target is None:
+    others = (args.client, args.discord_channel, args.notify_target)
+    if args.owner is not None and any(o is not None for o in others):
+        raise ProjectsError("give --owner without other options")
+    if args.owner is None and all(o is None for o in others):
         raise ProjectsError("nothing to change: give --client, --discord-channel or --notify-target")
     settings = load_settings(home)[1]
     warnings, changes = [], []
     with registry_lock(home):
         data = load_registry(home)
         entry = find(data, args.slug)
+        if args.owner is not None:
+            return change_owner(home, settings, data, entry, args.owner)
+        need_owner(entry)
         new = dict(entry)
         if args.client is not None:
             new["client"] = check_name(args.client, "client")
@@ -2523,6 +2637,7 @@ def cmd_remove(home, args):
     with registry_lock(home):
         data = load_registry(home)
         entry = find(data, args.slug)
+        need_owner(entry)
         if entry.get("discordChannel"):      # a removed route also needs a gateway restart; the output keeps its shape
             unbind_channel(home, entry["slug"], entry["discordChannel"])
         if args.archive_board and entry.get("board"):
@@ -3972,6 +4087,7 @@ def build_parser():
     p.add_argument("--client")
     p.add_argument("--discord-channel")
     p.add_argument("--notify-target")
+    p.add_argument("--owner")
     p = command("remove")
     p.add_argument("--slug", required=True)
     p.add_argument("--archive-board", action="store_true")

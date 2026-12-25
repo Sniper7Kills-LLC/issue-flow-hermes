@@ -671,6 +671,21 @@ class Errors(PluginBase):
         self.assertIn("not a git repository", err.detail)
         self.assertEqual(len(err.detail.splitlines()), 1)
 
+    def test_a_project_owned_elsewhere_is_a_conflict(self):
+        self.project()
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["owner"] = "thebeast"
+        self.registry.write_text(json.dumps(data))
+        refusal = "projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine"
+        for call in ((self.api.patch_project, "widgets", {"client": "globex"}),
+                     (self.api.delete_project, "widgets")):
+            err = self.error(*call)
+            self.assertEqual((err.status, err.detail), (409, refusal))
+        repo = self.make_repo("w2", remote="https://github.com/acme/w2.git")
+        err = self.error(self.api.add_project, {"slug": "widgets", "client": "acme", "path": str(repo)})
+        self.assertEqual((err.status, err.detail), (
+            409, "projects.py: project 'widgets' already exists and is owned by machine 'thebeast'"))
+
     def test_invalid_input_is_refused_before_any_process_starts(self):
         spy = mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started"))
         with spy:
@@ -1219,6 +1234,10 @@ class Manifest(unittest.TestCase):
         self.assertRegex(self.manifest["name"], r"^[a-z0-9][a-z0-9-]*$")
         yaml_text = (PLUGIN / "plugin.yaml").read_text()
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
+
+    def test_the_version_is_the_same_in_both_files(self):
+        self.assertEqual(self.manifest["version"], "0.4.0")
+        self.assertIn('\nversion: "0.4.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest

@@ -264,7 +264,7 @@ class AddFromPath(Base):
         p = out["project"]
         self.assertEqual(p["forge"], {"type": "github", "owner": "acme", "repo": "widgets"})
         self.assertEqual(list(p), ["slug", "client", "path", "board", "forge", "discordChannel",
-                                   "notifyTarget", "addedAt"])
+                                   "notifyTarget", "addedAt", "owner"])
         self.assertEqual((p["board"], p["discordChannel"], p["notifyTarget"]), ("if-widgets", None, None))
         self.assertRegex(p["addedAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(out["created"], self.created(board=True))
@@ -996,6 +996,232 @@ class RegistryFile(Base):
                            capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(json.loads(r.stdout)["projects"]), 1)
+
+
+OWNED = "projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine\n"
+NO_MACHINE = "no saved SSH machine '{}' on this host; its status cannot be read here"
+
+
+class OwnerBase(Base):
+    """Helpers for the owner of a project (contract 12.20)."""
+
+    LOCAL = ".issue-flow.hermes.local.json"
+
+    def give_away(self, repo, owner="thebeast"):
+        """Make `widgets` owned by `owner` by hand, so that its channel stays bound on this host."""
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["owner"] = owner
+        self.registry.write_text(json.dumps(data))
+        local = repo / self.LOCAL
+        local.write_text(json.dumps(dict(json.loads(local.read_text()), owner=owner)))
+
+    def snapshot(self, repo):
+        """The bytes of every file a refused command must leave alone."""
+        files = [self.registry, self.home / "config.yaml", self.home / "fake-config.json", repo / self.LOCAL,
+                 self.home / "issue-flow" / "spec-comments.json"]
+        files += sorted(p for p in (repo / "docs" / "specs").rglob("*") if p.is_file())
+        return {str(f): f.read_bytes() if f.exists() else None for f in files}
+
+
+class Owner(OwnerBase):
+    def setUp(self):
+        super().setUp()
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", "3" * 18)
+        self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+
+    def bound(self):
+        return self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)["project"]
+
+    def local_file(self):
+        return json.loads((self.repo / self.LOCAL).read_text())
+
+    def machines(self, *connections):
+        (self.home / "gateway-connections.json").write_text(json.dumps(
+            {"version": 2, "connections": list(connections)}))
+
+    def refused(self, *args):
+        before = self.snapshot(self.repo)
+        self.log.unlink(missing_ok=True)
+        r = self.cli(*args)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", OWNED))
+        self.assertEqual(self.snapshot(self.repo), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_add_writes_the_owner_local(self):
+        p = self.add("widgets", "acme", self.repo)["project"]
+        expected = {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
+                    "forge": {"type": "github", "owner": "acme", "repo": "widgets"}, "discordChannel": None,
+                    "notifyTarget": None, "addedAt": p["addedAt"], "owner": "local"}
+        self.assertEqual(p, expected)
+        self.assertEqual(self.entries(), [expected])
+        self.assertEqual(self.local_file(), {"board": "if-widgets"})
+
+    def test_add_removes_an_old_owner_from_the_local_file(self):
+        (self.repo / self.LOCAL).write_text('{"owner": "thebeast"}')
+        self.add("widgets", "acme", self.repo)
+        self.assertEqual(self.local_file(), {"board": "if-widgets"})
+
+    def test_list_and_show_print_local_for_an_entry_without_the_key_and_write_nothing(self):
+        stored = {"slug": "widgets", "client": "acme", "path": str(self.tmp / "gone"), "board": "if-widgets",
+                  "forge": None, "discordChannel": None, "notifyTarget": None, "addedAt": "2026-01-01T00:00:00Z"}
+        self.registry.parent.mkdir(parents=True, exist_ok=True)
+        self.registry.write_text(json.dumps({"version": 1, "projects": [stored]}))
+        before = self.registry.read_bytes()
+        state = {"exists": False, "configured": False, "spec": False, "specStatus": None, "openCards": None}
+        self.assertEqual(self.ok("list"), {"projects": [dict(stored, owner="local", state=state)]})
+        self.assertEqual(self.ok("show", "--slug", "widgets"),
+                         {"project": dict(stored, owner="local", cards=None, exists=False, state=state)})
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_list_and_show_print_the_other_owner(self):
+        self.bound()
+        self.give_away(self.repo)
+        before = self.registry.read_bytes()
+        self.assertEqual(self.ok("list")["projects"][0]["owner"], "thebeast")
+        self.assertEqual(self.ok("show", "--slug", "widgets")["project"]["owner"], "thebeast")
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_set_client_is_refused(self):
+        self.bound()
+        self.give_away(self.repo)
+        self.refused("set", "--slug", "widgets", "--client", "globex")
+
+    def test_set_discord_channel_is_refused(self):
+        self.bound()
+        self.give_away(self.repo)
+        self.refused("set", "--slug", "widgets", "--discord-channel", CHANNEL2)
+
+    def test_set_notify_target_is_refused(self):
+        self.bound()
+        self.give_away(self.repo)
+        self.refused("set", "--slug", "widgets", "--notify-target", "discord:5")
+
+    def test_remove_is_refused_also_with_archive_board(self):
+        self.bound()
+        self.give_away(self.repo)
+        self.refused("remove", "--slug", "widgets")
+        self.refused("remove", "--slug", "widgets", "--archive-board")
+
+    def test_add_of_a_slug_owned_elsewhere_names_the_owner(self):
+        self.bound()
+        self.give_away(self.repo)
+        other = self.make_repo("other", remote="https://github.com/acme/other.git")
+        before = self.snapshot(self.repo)
+        err = self.fails("add", "--slug", "widgets", "--client", "acme", "--path", str(other))
+        self.assertEqual(err, "projects.py: project 'widgets' already exists and is owned by machine 'thebeast'\n")
+        self.assertEqual(self.snapshot(self.repo), before)
+
+    def test_set_owner_moves_the_three_writes_away_and_back_and_is_safe_to_repeat(self):
+        other = {"name": "someone-else", "platform": "discord", "chat_id": "1", "profile": "foo"}
+        store = self.home / "fake-config.json"
+        store.write_text(json.dumps({"gateway.profile_routes": [other], "discord.free_response_channels": "111,222"}))
+        (self.home / "config.yaml").write_text("discord:\n  channel_prompts:\n    '999': |\n      keep me\n")
+        entry = self.bound()
+        bound_config = (self.config_text(), json.loads(store.read_text()))
+        warning = NO_MACHINE.format("thebeast")
+        gateway = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART,
+                   "command": "hermes gateway restart"}
+        away = dict(entry, owner="thebeast")
+
+        out = self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        self.assertEqual(out, {"project": away, "gateway": gateway, "warnings": [warning]})
+        self.assertEqual(self.entries(), [away])
+        self.assertEqual(json.loads(store.read_text()),
+                         {"gateway.profile_routes": [other], "discord.free_response_channels": "111,222"})
+        self.assertEqual(self.config_text(), "discord:\n  channel_prompts:\n    '999': |\n      keep me\n")
+        self.assertEqual(self.local_file(), {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}",
+                                             "owner": "thebeast"})
+        state = self.snapshot(self.repo)
+        out = self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        self.assertEqual(out, {"project": away, "warnings": [warning]})
+        self.assertEqual(self.snapshot(self.repo), state)
+
+        out = self.ok("set", "--slug", "widgets", "--owner", "local")
+        self.assertEqual(out, {"project": entry, "gateway": gateway})
+        self.assertEqual(self.entries(), [entry])
+        self.assertEqual((self.config_text(), json.loads(store.read_text())), bound_config)
+        self.assertEqual(self.local_file(), {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}"})
+        state = self.snapshot(self.repo)
+        self.assertEqual(self.ok("set", "--slug", "widgets", "--owner", "local"), {"project": entry})
+        self.assertEqual(self.snapshot(self.repo), state)
+
+    def test_set_owner_keeps_the_local_file_untracked(self):
+        self.bound()
+        (self.repo / self.LOCAL).unlink()
+        (self.repo / ".git" / "info" / "exclude").write_text("")
+        self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        self.assertEqual(self.local_file(), {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}",
+                                             "owner": "thebeast"})
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.repo), "")
+
+    def test_set_owner_without_a_clone_stores_the_owner(self):
+        self.bound()
+        shutil.rmtree(self.repo)
+        self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        self.assertEqual(self.entries()[0]["owner"], "thebeast")
+        self.assertFalse(self.repo.exists())
+        self.ok("set", "--slug", "widgets", "--owner", "local")
+        self.assertEqual(self.entries()[0]["owner"], "local")
+        self.assertFalse(self.repo.exists())
+
+    def test_a_failed_config_write_keeps_the_old_owner(self):
+        self.bound()
+        before = self.snapshot(self.repo)
+        self.fake_state(fail=["config unset"])
+        self.fails("set", "--slug", "widgets", "--owner", "thebeast", text="put back")
+        self.assertEqual(self.snapshot(self.repo), before)
+
+    def test_a_bad_local_file_stops_set_owner_before_config_yaml_changes(self):
+        self.bound()
+        (self.repo / self.LOCAL).write_text("[1]")
+        before = self.snapshot(self.repo)
+        self.fails("set", "--slug", "widgets", "--owner", "thebeast", text="is not a JSON object")
+        self.assertEqual(self.snapshot(self.repo), before)
+
+    def test_set_owner_stands_alone(self):
+        self.bound()
+        before = self.snapshot(self.repo)
+        for option, value in (("--client", "globex"), ("--discord-channel", CHANNEL2), ("--notify-target", "none")):
+            err = self.fails("set", "--slug", "widgets", "--owner", "thebeast", option, value)
+            self.assertEqual(err, "projects.py: give --owner without other options\n")
+        self.assertEqual(self.snapshot(self.repo), before)
+
+    def test_a_machine_id_that_breaks_the_pattern_is_refused(self):
+        self.bound()
+        before = self.snapshot(self.repo)
+        for value in ("", "a b", "-a", ".a", "a/b", "a" * 65, "a\n"):
+            r = self.cli("set", "--slug", "widgets", f"--owner={value}")
+            self.assertEqual((r.returncode, r.stderr), (
+                1, f"projects.py: machine id {value!r} is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{{0,63}}\n"))
+        self.assertEqual(self.snapshot(self.repo), before)
+        self.ok("set", "--slug", "widgets", "--owner", "A" + "a._-" * 15 + "abc")     # 64 characters
+
+    def test_a_saved_ssh_machine_gives_no_warning(self):
+        self.bound()
+        self.machines({"id": "thebeast", "kind": "ssh", "label": "The Beast", "host": "10.0.0.2"})
+        out = self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        self.assertNotIn("warnings", out)
+        out = self.ok("set", "--slug", "widgets", "--owner", "aibox")
+        self.assertEqual(out["warnings"], [NO_MACHINE.format("aibox")])
+        self.assertEqual(self.entries()[0]["owner"], "aibox")
+
+    def test_load_machines_reads_only_usable_ssh_entries(self):
+        module = load_module()
+        self.assertEqual(module.load_machines(self.home), [])
+        self.machines({"id": "local", "kind": "local", "label": "This device"},
+                      {"id": "box", "kind": "ssh", "label": "Box", "host": "10.0.0.2", "user": "will", "port": 2222,
+                       "keyPath": "~/.ssh/id", "remoteHermesPath": "/opt/hermes"},
+                      {"kind": "ssh", "host": "bare.example"},
+                      {"id": "evil", "kind": "ssh", "host": "-oProxyCommand=x"},
+                      {"id": "evil2", "kind": "ssh", "host": "h", "user": "a b"}, "junk")
+        self.assertEqual(module.load_machines(self.home), [
+            {"id": "box", "label": "Box", "host": "10.0.0.2", "user": "will", "port": 2222, "key": "~/.ssh/id",
+             "hermes": "/opt/hermes"},
+            {"id": "bare.example", "label": "bare.example", "host": "bare.example", "user": "", "port": None,
+             "key": "", "hermes": ""}])
+        for text in ("{not json", "[1]", '{"connections": 5}'):
+            (self.home / "gateway-connections.json").write_text(text)
+            self.assertEqual(module.load_machines(self.home), [], text)
 
 
 class ParsingHelpers(unittest.TestCase):
@@ -3269,6 +3495,32 @@ class SpecComments(SpecBase):
         self.specs.symlink_to(moved)
         self.assertIn("symbolic link", self.fails("spec", "comment", "--slug", "widgets", "--page", "index", "--text", "x"))
         self.assertFalse((moved / "review-comments.md").exists())
+
+
+class OwnerSpec(SpecBase, OwnerBase):
+    """The two spec writes of a project that another machine owns (contract 12.20)."""
+
+    def setUp(self):
+        super().setUp()
+        (self.repo / self.LOCAL).write_text('{"board": "if-widgets"}')
+        self.comment_id = self.comment("index", "Mine.")["comment"]["id"]
+        self.give_away(self.repo)
+
+    def refused(self, *args):
+        before = self.snapshot(self.repo)
+        r = self.cli(*args)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", OWNED))
+        self.assertEqual(self.snapshot(self.repo), before)
+
+    def test_spec_comment_is_refused(self):
+        self.refused("spec", "comment", "--slug", "widgets", "--page", "index", "--text", "More.")
+
+    def test_spec_comment_remove_is_refused(self):
+        self.refused("spec", "comment-remove", "--slug", "widgets", "--id", self.comment_id)
+
+    def test_the_spec_can_still_be_read(self):
+        self.assertEqual([c["id"] for c in self.show()["comments"]], [self.comment_id])
+        self.assertEqual(self.page("spec.html")["path"], "spec.html")
 
 
 if __name__ == "__main__":

@@ -138,6 +138,8 @@ def status_for(message):
         return 409
     if "already exists" in message or "already uses" in message or "is still used" in message:
         return 409
+    if "is owned by machine" in message:
+        return 409
     if re.search(r"the team is still working|the question queue has a problem|is not ready for approval|"
                  r"blocking question\(s\) are still open|is in stage|is not open:|no question of the answers file|"
                  r"not 'planning'|has not stopped at its discussion limit|has no discussion_event_id|"

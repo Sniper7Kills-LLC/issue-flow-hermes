@@ -90,14 +90,16 @@ same commit. Every file under `U/` at the locked commit has exactly one entry.
   `modelStandard`, `modelStrong`. A missing file or key means "no model override" for
   `light` and `standard`, and an error for `strong`. Two optional keys hold an object
   `{"model", "provider"}` each: `secondCheck` and `designWorker` (section 12.19).
-- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug; and
+- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug;
   `notifyTarget`, optional, the `hermes send --to` target for milestone notices (read by
-  the PM, not by a script).
+  the PM, not by a script); and `owner`, optional, the machine that owns the project
+  (section 12.20).
 - Board resolution in `cards.py`: `--board`, then the environment variable
   `ISSUE_FLOW_BOARD`, then the local file. None of them: exit 1.
 - `.issue-flow.json` `forge.type` (`github` or `gitea`) is read by `forge.py` (section 4).
 
-No script writes any of these files.
+`projects.py` writes the local file (sections 10.2 and 12.20). No script writes the other two
+files.
 
 ## 4. `skills/issue-flow-pm/scripts/forge.py`
 
@@ -134,6 +136,10 @@ Reading on GitHub: `gh issue view <n> --json labels,comments`. Reading on Gitea:
 CLI only. It imports `forge` and calls `worktree.py` (same directory) and
 `hermes kanban --board <slug> ...`. Global options: `--project <dir>` (default `.`),
 `--board <slug>`.
+
+Owner (section 12.20): when `.issue-flow.hermes.local.json` of `--project` has an `owner` other
+than `local`, only `block-reason`, `check-verdict` and `verify-verdict` run. Every other command
+writes nothing and exits 1.
 
 The executable names come from the environment when set: `ISSUE_FLOW_HERMES_BIN` (default
 `hermes`). `forge.py` does the same with `ISSUE_FLOW_GH_BIN` and `ISSUE_FLOW_TEA_BIN`.
@@ -331,11 +337,12 @@ machine and is never committed.
  "projects": [{"slug": "widgets", "client": "acme", "path": "/abs/path/to/clone",
                "board": "if-widgets", "forge": {"type": "github", "owner": "acme", "repo": "widgets"},
                "discordChannel": "123456789012345678", "notifyTarget": "discord:123456789012345678",
-               "addedAt": "2026-12-02T05:00:00Z"}]}
+               "addedAt": "2026-12-02T05:00:00Z", "owner": "local"}]}
 ```
 
 `slug` matches `[a-z0-9][a-z0-9-]{0,40}` and is unique. `client` matches the same pattern.
-`discordChannel` and `notifyTarget` may be `null`. Writes are atomic (temporary file in the
+`discordChannel` and `notifyTarget` may be `null`. `owner` is `local` or the id of another
+machine; an entry without it is owned by `local` (section 12.20). Writes are atomic (temporary file in the
 same directory, then rename) and keep unknown keys.
 
 ### 10.2 `scripts/projects.py` (repository tool, installed to `$HERMES_HOME/issue-flow/projects.py`)
@@ -346,11 +353,12 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `list [--client C] [--cards]` | Read the registry. With `--cards`, add for each project the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). | `{"projects": [...]}` |
-| `show --slug S` | One entry, with `cards` as above, and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
-| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists. 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry. A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
-| `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
-| `remove --slug S [--archive-board]` | Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
+| `list [--client C] [--cards]` | Read the registry. Print `owner` for each project (section 12.20). With `--cards`, add for each project the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). | `{"projects": [...]}` |
+| `show --slug S` | One entry, with `owner` (section 12.20), `cards` as above, and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
+| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
+| `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
+| `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
+| `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
 
 It never creates labels, never writes `.issue-flow.json` and never starts a PM: the PM's
@@ -592,8 +600,8 @@ a script of the repository, commits, or pushes.
 |---|---|---|
 | `spec show --slug S` | `GET /projects/{slug}/spec` | `{"exists": bool, "status": front-matter status or null, "title", "rendered": bool (spec.html is there), "stale": bool (a markdown file is newer than spec.html), "pages": [{"path", "title", "kind": "index"\|"feature"\|"page"\|"mockup", "sections": [{"id", "title"}]}], "comments": [{...as parsed..., "status": "open"\|"resolved"}], "open": n}` |
 | `spec page --slug S --path P` | `GET /projects/{slug}/spec/page?path=P` | `{"path", "html"}`: that file of the rendered site as one self-contained document |
-| `spec comment --slug S --page P [--section ID] --text T [--author A]` | `POST /projects/{slug}/spec/comments` | adds one comment with `status: open`; prints the new comment and `open` |
-| `spec comment-remove --slug S --id ID` | `DELETE /projects/{slug}/spec/comments/{id}` | removes a comment that is still `open` and was added through this tool |
+| `spec comment --slug S --page P [--section ID] --text T [--author A]` | `POST /projects/{slug}/spec/comments` | adds one comment with `status: open`; prints the new comment and `open`; refused for a project of another owner (section 12.20) |
+| `spec comment-remove --slug S --id ID` | `DELETE /projects/{slug}/spec/comments/{id}` | removes a comment that is still `open` and was added through this tool; refused for a project of another owner (section 12.20) |
 
 Rules:
 
@@ -2025,7 +2033,105 @@ Not run live at the time of writing: a full member with two checks.
 
 ### 12.20 An owner for each project
 
-Reserved for issue #8. Not built yet.
+Cause. Nothing recorded which machine owns a project. Two registries could list one project
+and two bots could hold its channel prompt. A change on the wrong machine was accepted
+without a message.
+
+**Registry.** Each entry of `projects` has `owner`: `local`, or the id of another machine as
+this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
+
+- An entry without the key is owned by `local`.
+- `add` writes `"owner": "local"`. It removes an `owner` key that the local file of the clone
+  still has. `set` of a project that `local` owns does the same.
+- `list` and `show` always print `owner`, also for an entry without the key.
+- A read command never writes the registry.
+
+**Refusal.** For a project whose owner is not `local`, these commands write nothing and exit 1:
+
+- `set` with `--client`, `--discord-channel` or `--notify-target`
+- `remove`, with and without `--archive-board`
+- `spec comment` and `spec comment-remove` with a project slug
+
+An idea has no owner, so `spec ... --idea` is not refused. Read commands work as before. The
+message is:
+
+```
+projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine
+```
+
+`add` of a slug that is there and owned elsewhere exits 1:
+
+```
+projects.py: project 'widgets' already exists and is owned by machine 'thebeast'
+```
+
+**`set --slug S --owner M`.** This command is the only way to change the owner by hand. It is
+allowed for every owner. It stands alone. With `--client`, `--discord-channel` or
+`--notify-target` it exits 1:
+
+```
+projects.py: give --owner without other options
+```
+
+An id that breaks the pattern exits 1:
+
+```
+projects.py: machine id 'a b' is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{0,63}
+```
+
+The function `change_owner` first reads the local file of the clone. A file that is not a JSON
+object stops the command before any write. Then the function does these steps in this order:
+
+1. The channel. When `M` is another machine, it removes the route, the channel prompt and the
+   free response entry of the project's channel. When `M` is `local` and the entry has a
+   channel, it makes the three writes of section 11.3.
+2. The local file. When the clone is there, it writes `"owner": "M"` to
+   `.issue-flow.hermes.local.json`, or removes `owner` for `local`. It also writes `board` and
+   `notifyTarget` of the entry, as `set` does.
+3. The registry. It stores `owner`. `discordChannel` and `notifyTarget` stay in the entry.
+
+The function writes the registry last. After a failure the old owner stays, and the same command
+completes the change. The same owner again gives the same end state and exit 0.
+
+The output is that of `set`. `gateway` is there when the route changed, also when the command
+removed it. For another machine without a saved SSH machine of that id, `warnings` has this
+text, and the owner is stored all the same:
+
+```
+no saved SSH machine 'aibox' on this host; its status cannot be read here
+```
+
+**Saved SSH machines.** `load_machines(home)` reads the `connections` list of
+`<hermes home>/gateway-connections.json`, the file of the Hermes desktop app. It gives
+`{id, label, host, user, port, key, hermes}` for each `kind: ssh` entry. It leaves out an entry
+whose `host` or `user` is not a plain name of letters, digits, `.`, `_` and `-`. So no value
+can reach `ssh` as an option. A missing or unreadable file gives no machines.
+
+**`cards.py`.** `.issue-flow.hermes.local.json` of `--project` can have an `owner` other than
+`local`. Then every command except `block-reason`, `check-verdict` and `verify-verdict` writes
+nothing and exits 1. The check comes before any Kanban, git or forge call:
+
+```
+cards.py: owner: this project is owned by machine 'thebeast'; run its cards there
+```
+
+The allowed commands are the constant `OWNER_FREE_COMMANDS`.
+
+**Plugin.** `status_for` gives 409 for the two texts with `is owned by machine`. The plugin
+version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the
+version covers all of epic #7. The page does not change.
+
+Tests:
+
+- `tests/test_projects.py` `Owner`: the exact entry of `add`; `list` and `show` with and without
+  the key, and the registry bytes; each refused command of `set` and `remove`; the text of
+  `add`; `set --owner` there and back, run twice; `--owner` with another option; the id
+  pattern; the warning; `load_machines`.
+- `tests/test_projects.py` `OwnerSpec`: `spec comment` and `spec comment-remove` are refused,
+  and the spec can still be read.
+- `tests/test_cards.py` `OwnerTest`: each writing command is refused with no call; the three
+  other commands work.
+- `tests/test_projects_plugin.py`: `Errors` (409) and `Manifest` (`0.4.0`).
 
 ### 12.21 The status of a project on another machine
 
