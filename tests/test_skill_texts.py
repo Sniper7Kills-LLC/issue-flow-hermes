@@ -1,8 +1,9 @@
-"""Tests for rules that live only in the text of a skill (docs/phase2-contract.md, 12.28).
+"""Tests for rules that live only in the text of a skill (docs/phase2-contract.md, 12.28, 12.29).
 
 No script enforces these rules, so a lost sentence changes each run and nothing else shows it.
 """
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -222,6 +223,142 @@ class CheckerUnattendedTest(TextCase):
             "**A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch "
             "directory, and leave it there.",
         ])
+
+
+class CriteriaListTest(TextCase):
+    """How to write criteria, and the places that send a reader there (12.29)."""
+
+    def test_the_list_has_its_eight_points_with_a_bad_and_a_good_example(self):
+        text = read("issue-flow-pm/references/criteria.md")
+        points = re.split(r"\n(?=\d+\. )", text)[1:]
+        self.assertEqual([re.match(r"(\d+)\. \*\*(.+?)\*\*", flat(p)).groups() for p in points], [
+            ("1", "Each criterion can be judged from the branch alone."),
+            ("2", "It stands alone."),
+            ("3", "It names a behavior, not a technique."),
+            ("4", "It says nothing about the conduct of the worker."),
+            ("5", "A limit has a number. A guard says what is permitted,"),
+            ("6", "For a dependency or a security fix, one criterion names the built or deployed "
+                  "artifact."),
+            ("7", "One acceptance section for each issue."),
+            ("8", "Two issues that cannot pass without each other are one member."),
+        ])
+        for point in points:
+            with self.subTest(point=point[:40]):
+                self.assertEqual(re.findall(r"^   - (Bad|Good): ", point, re.M), ["Bad", "Good"])
+        self.assert_rules(text, [
+            "What must be stated or measured has a place in the repository: a document, a comment, "
+            "a test name.",
+            'It repeats the text or the number that it needs. It does not say "above", "below" or '
+            '"as listed".',
+            "A ruling is written into it as a fact.",
+            "That goes into the limits of the brief.",
+            "not a list of what is forbidden.",
+            "The number of criteria in the brief equals the number in the issue.",
+        ])
+
+    def test_each_place_that_writes_or_checks_criteria_names_the_list(self):
+        skill = read("issue-flow-pm/SKILL.md")
+        link = "[criteria.md](references/criteria.md)"
+        for start, end in [
+            ("2. **Epics → sub-issues.**", "3. **Unblock.**"),
+            ("3. **Plan + claim, per issue (PM):**", "4. **Cross-check the batch's plans"),
+            ("  1c. **Independent criteria check.**", "  2. **Conflict vs the integration branch**"),
+        ]:
+            with self.subTest(place=start):
+                self.assertIn(link, between(skill, start, end))
+        self.assertIn("[criteria.md](../issue-flow-pm/references/criteria.md)",
+                      between(read("spec-to-issues/SKILL.md"), "## 3 ", "## 4 "))
+
+    def test_the_pm_reads_each_criterion_before_the_first_launch(self):
+        self.assert_rules(between(read("issue-flow-pm/SKILL.md"),
+                                  "3. **Plan + claim, per issue (PM):**",
+                                  "4. **Cross-check the batch's plans"), [
+            "**Read each acceptance criterion of the member against "
+            "[criteria.md](references/criteria.md) before the first launch.** When a criterion "
+            "breaks a point, rewrite it in the issue body, and post a decision comment that names "
+            "the point.",
+        ])
+
+
+class FailedCheckTest(TextCase):
+    """What a failed check leads to, in each place that says it (12.29)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.step = between(cls.skill, "  1c. **Independent criteria check.**",
+                           "  2. **Conflict vs the integration branch**")
+        cls.escalation = between(cls.skill, "  **Escalation to the strong tier.**", "### C2")
+        cls.worker = read("issue-flow-pm/references/issue-worker.md")
+
+    def test_step_1c_has_the_seven_rules(self):
+        self.assert_rules(self.step, [
+            "**A ruling or a changed criterion goes into the issue body and into the next check "
+            "brief.**",
+            "A decision is never a verdict: after a change of a criterion, the check that did not "
+            "say `met` runs again, also on the same commit.",
+            "**A criterion is made narrower after a verdict only when it cannot be built as "
+            "written, or when it would break something.** The reason stands on the issue and in the "
+            "digest. Never narrow a criterion that states a behavior that the code just does not "
+            "have.",
+            "**A rework round holds the criteria that failed, and nothing else.**",
+            "A side note of a checker becomes its own issue when it passes the filing gate, or a "
+            "pending repair.",
+            "**A second rework round is allowed, once for each issue,** when one small named gap is "
+            "left and the repair is clear.",
+            "It is also allowed when only one checker names the gap. It comes before the "
+            "escalation. Both checks must be green on the new head. A card that started on "
+            "`strong` gets it, too.",
+            "**When a rework finds another path of the same rule,** the next findings ask for one "
+            "place that covers all paths.",
+            "**A red base:** the fix of the base merges first. Then the members merge the new base "
+            "before their checks.",
+            "**Questions for the check brief, when they fit.**",
+            "is the read consistent, and is there a condition in the write?",
+            "does the role of the function have the right for it?",
+        ])
+
+    def test_a_failed_check_leads_to_the_same_step_everywhere(self):
+        self.assert_rules(self.step, [
+            "Otherwise, escalate the issue to the strong tier",
+        ])
+        self.assert_rules(self.escalation, [
+            "the worker had its rework round, the re-check on the new head still finds one, and "
+            "the second rework round of step 1c is used or not allowed.",
+            "It gets the rework rounds of step 1c like any other card, and the second one is its "
+            "last.",
+            "It gets no rework round and no second escalation.",
+        ])
+        self.assert_rules(between(self.skill, "# Hard rules", "- **A deploy is done"), [
+            "A failed criteria check gets one rework round, and a second one only for one small "
+            "named gap (Stage C1 step 1c). Both come before the escalation.",
+        ])
+        self.assert_rules(between(self.worker, "## How the PM reacts", "## Why this"), [
+            "a re-check that still finds one → a **second rework round**, once for each issue, only "
+            "when one small named gap is left and the repair is clear; otherwise → **escalate to "
+            "the strong tier** (below)",
+            "the same rework rounds, then escalation",
+            "Triggered only by a failed re-check when no rework round of SKILL.md C1 step 1c is "
+            "left, or by a technical `blocked`.",
+            "A card that started on `strong` gets the same rework rounds and has no escalation: "
+            "then `status:blocked`.",
+        ])
+
+    def test_no_text_still_allows_only_one_round(self):
+        for name in ("issue-flow-pm/SKILL.md", "issue-flow-pm/references/issue-worker.md",
+                     "issue-flow-worker/SKILL.md"):
+            text = flat(read(name))
+            for old in ("one rework round, and a failed re-check", "had its one rework round",
+                        "the member's one rework round", "do not send it back a second time",
+                        "in the one rework round", "for **one rework round**",
+                        "after the one rework round", "the same one rework round",
+                        "its re-check after one rework round"):
+                with self.subTest(file=name, old=old):
+                    self.assertNotIn(old, text)
+
+    def test_the_alias_of_the_hard_rule_is_its_text(self):
+        aliases = json.loads((ROOT / "docs/pm-port-aliases.json").read_text(encoding="utf-8"))
+        self.assertIn(aliases["rule-global-2a26da9e"]["alias"], flat(self.skill))
 
 
 if __name__ == "__main__":

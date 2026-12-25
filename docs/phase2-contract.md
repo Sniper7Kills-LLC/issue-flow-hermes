@@ -2026,8 +2026,9 @@ cards.py: design: give --design without --tier and --model
 
 PM rule (skill `issue-flow-pm`, Stage C1 step 1c). With `secondCheck` set, each member gets
 both checks of the same commit. A criterion is met only when both verdicts say `met`. A
-criterion that either verdict marks `unmet` or `unclear` goes back in the one rework round
-with both findings. A second check without a verdict is run once more and is never dropped.
+criterion that either verdict marks `unmet` or `unclear` goes back in the rework round
+with both findings. A second rework round is allowed once, for one small named gap (12.29).
+A second check without a verdict is run once more and is never dropped.
 
 Tests: `tests/test_cards.py`, the `second` cases of `CheckTest` and `DesignLaunchTest`.
 Not run live at the time of writing: a full member with two checks.
@@ -2482,7 +2483,98 @@ texts.
 
 ### 12.29 Skills: criteria, and what a failed check leads to
 
-Reserved for issue #17. Not built yet.
+**Cause.** The two checks work: in about 30 double checks, each vendor found real faults that
+the other one passed. But many rounds were lost on how a criterion was written, not on the
+code. Seen in the live PM runs on 2026-12-25:
+
+- The checker may not read the pull request, the comments or the rest of the issue. A criterion
+  that asks for text in the pull request can only be `unclear`. The same holds for a criterion
+  on the conduct of the worker, one that points at other text, and one that says "the
+  maintainer rules ...".
+- A ruling stood only on the pull request. It was missing in the next brief, and the second
+  round failed on the same point.
+- The PM added a criterion in a rework. That parked a nearly finished issue.
+- A criterion about the lockfile was met, and the deployed image still had the old version.
+- A card that started on `strong` got one rework round and then nothing.
+- Two members that need each other were split. Neither could pass alone.
+
+**The change is text only.** No script and no plugin changes. `cards.py escalate` still counts
+one escalation. The second rework round uses `cards.py rework`. The changed files:
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example |
+| `skills/issue-flow-pm/SKILL.md` | Stage A step 2 and Stage B step 3 name the list. Stage C1 steps 1b and 1c, the standalone gate, "Escalation to the strong tier" and the hard rule on tiers have the rules below |
+| `skills/issue-flow-pm/references/issue-worker.md` | "How the PM reacts to each verdict" says the same as Stage C1 |
+| `skills/spec-to-issues/SKILL.md` | Step 3 names the list. A criterion that breaks a point is the one exception to the verbatim quote |
+| `skills/issue-flow-worker/SKILL.md`, `README.md` | They no longer say that there is only one rework round |
+| `docs/pm-port-aliases.json`, `upstream.lock` | The new text of the hard rule, and the entry of the new file |
+| `tests/test_skill_texts.py`, `tests/test_install.py` | The tests |
+
+**How to write criteria.** `criteria.md` has these points:
+
+1. Each criterion can be judged from the branch alone. What must be stated or measured has a
+   place in the repository: a document, a comment, a test name.
+2. It stands alone. It repeats the text or the number that it needs. It does not say "above",
+   "below" or "as listed".
+3. It names a behavior, not a technique. A ruling is written into it as a fact.
+4. It says nothing about the conduct of the worker. That goes into the limits of the brief.
+5. A limit has a number. A guard says what is permitted, not a list of what is forbidden.
+6. For a dependency or a security fix, one criterion names the built or deployed artifact.
+7. One acceptance section for each issue. The number of criteria in the brief equals the number
+   in the issue.
+8. Two issues that cannot pass without each other are one member.
+
+The PM reads each criterion of a member against this list before the first launch. When a
+criterion breaks a point, the PM rewrites it in the issue body and posts a decision comment. The
+form changes, and the demand stays. Another demand is a product question.
+
+**What a failed check leads to** (Stage C1 step 1c):
+
+1. A ruling or a changed criterion goes into the issue body and into the next check brief. A
+   decision is never a verdict. After a change of a criterion, the check that did not say `met`
+   runs again, also on the same commit. The PM archives its card first, because `cards.py check`
+   returns the old card of the same commit until then. When the new text demands more than the
+   old one, both checks run again.
+2. A criterion is made narrower after a verdict only when it cannot be built as written, or when
+   it would break something. The reason stands on the issue and in the digest. A criterion that
+   states a behavior that the code just does not have is never narrowed.
+3. A rework round holds the criteria that failed, and nothing else. A side note of a checker
+   becomes its own issue when it passes the filing gate, or a pending repair.
+4. A second rework round is allowed, once for each issue, when one small named gap is left and
+   the repair is clear. It is also allowed when only one checker names the gap. It comes before
+   the escalation. Both checks must be green on the new head. A card that started on `strong`
+   gets it, too, and has no escalation. An issue that was escalated gets none. The forge comment
+   says that it is the second round.
+5. When a rework finds another path of the same rule, the next findings ask for one place that
+   covers all paths.
+6. A red base: the fix of the base merges first. Then the members merge the new base before their
+   checks.
+7. A check brief carries these questions when they fit, as an indented line under the criterion
+   that they concern:
+   - A decision rests on a read directly before a write: is the read consistent, and is there a
+     condition in the write?
+   - The change adds a storage prefix or a resource: does the role of the function have the right
+     for it?
+
+So a failed check leads to these steps, in this order:
+
+| State | Next step |
+|---|---|
+| First failed check | The first rework round |
+| Failed re-check, one small named gap, the second round is not used | The second rework round |
+| Any other failed re-check, card on `light` | `cards.py step-up` |
+| Any other failed re-check, card on `standard` | `cards.py escalate` |
+| Any other failed re-check, card that started on `strong` | `status:blocked` |
+| Failed check after the escalation | `status:blocked` |
+
+Who may decide does not change: Stage C1 step 1b, and 12.28 for a run without an operator.
+
+**Tests.** In `tests/test_skill_texts.py`: `CriteriaListTest` and `FailedCheckTest`. They assert
+the eight points, the places that name the list, the seven rules, and the same steps in each
+text. One test fails when a text again allows only one rework round. In `tests/test_install.py`,
+the test of the installed files compares `criteria.md` with the repository. Not run live at the
+time of writing: a second rework round.
 
 ### 12.30 Skills: batches with open members, stacked batches, deploy triggers
 
