@@ -2432,7 +2432,39 @@ Reserved for issue #23. Not built yet.
 
 ### 12.40 Checks in `install.sh` that hold under load
 
-Reserved for issue #38. Not built yet.
+**Cause.** `install.sh` runs with `set -o pipefail`. Two checks piped into `grep -q`. `grep -q` ends
+at its first match. The writer can then still have data to write. It gets SIGPIPE, and the pipe
+fails although `grep` found the match. A loaded machine makes this more likely. A toolset that was
+right counted as wrong: the installer set it again, or said `toolsets NOT set as intended`. A
+registered interview guard counted as not registered, and the installer wrote `config.yaml` again.
+
+**Behaviour.** Neither check uses a pipe. `tools_wrong` gives `grep` the state as a here-string.
+The check of the interview guard first reads all lines that name the guard, then searches them in a
+here-string. Both give the same answer at any load. The calls, the output and the files of an
+install, a second run and a dry run do not change. There is no new message.
+
+**Places looked at.** `pipefail` matters only where it is set and the exit code of the pipe decides
+something.
+
+- `install.sh` sets `pipefail`. The check in `tools_wrong` and the check of the interview guard in
+  `planning_registered` had the fault. Both are changed.
+- `install.sh`, `tools_state`: `printf` into `awk`. `awk` reads all its input. Not changed.
+- `install.sh`, `usage`: `awk` ends early, but it reads the file itself. There is no pipe.
+- `install.sh`, the other uses of `grep -q`: they read a file. There is no pipe.
+- `hooks/`: two Python files. There is no shell pipe.
+- `skills/issue-flow-pm/scripts/gitea-ci-watch.sh`, the one shell script under `skills/`: it pipes
+  into `grep -Eq` and into `head`. It sets `set -u` and not `pipefail`. The exit code of the `head`
+  pipe decides nothing. Not changed.
+
+**Tests** (`tests/test_install.py`, class `ChecksUnderLoad`). Each test puts the match in the first
+lines and adds several hundred kilobytes after it, so the old code fails on every run.
+
+- A list of toolsets with 50000 more entries (`FAKE_TOOLS_PAD` of the fake `hermes`): the first run
+  does not say `toolsets NOT set as intended`. A second run makes no `tools` change and says
+  `toolsets unchanged` for each role.
+- A `config.yaml` of `if-interviewer` with 50000 more lines that name the guard: the run says
+  `if-interviewer: interview guard already registered in config.yaml`, makes no `config` call and
+  changes no file.
 
 ### 12.41 Follow-ups of `cards.py wait`, `check` and the requeue
 
