@@ -2615,8 +2615,10 @@ time of writing: a second rework round.
    pull request is already closed: push the old branch again, reopen the pull request, change its
    base, delete the branch.
 2. Gitea: `references/forge.md` lists open pull requests, but it has no command that changes the
-   base. The skill says so and invents none. The PM keeps the integration branch and asks the
-   operator to change the base.
+   base. The skill says so and invents none. Before the merge, the PM asks the operator to change
+   the base of each such pull request in the web page of Gitea, and holds the batch until it is
+   done. Then it lists them again, merges, and deletes the branch only when no open pull request
+   has it as its base. A batch without such a pull request does not wait.
 3. More than one finished batch waits: the PM stacks them before CI starts and before it asks for
    an approval. It merges one branch into another only through a pull request from a copy of the
    source branch (`stack/<tracking issue>`), with a merge commit and the body `[skip ci]`. So no new

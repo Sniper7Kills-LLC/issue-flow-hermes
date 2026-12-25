@@ -277,8 +277,9 @@ Batch complete = every member `status:batched` or terminally parked.
    starts, before the merge. A deploy needs the approval that a deploy needs.
 6. **Before the merge, change the base of each open pull request** that has the integration
    branch as its base. Delete the branch only when no open pull request has it as its base.
-   A member that moves to another batch has the same order. The commands, the repair and the
-   Gitea case are in SKILL.md Stage C2 step 5.
+   A member that moves to another batch has the same order. On Gitea, the operator changes the
+   base before the merge, and the batch is held until it is done. The commands and the repair
+   are in SKILL.md Stage C2 step 5.
    Then merge `--merge` (preserves per-member squashed commits; `--squash` only if the
    project's history style demands one commit), always with an explicit subject and an
    **empty** body, then `git fetch <remote> dev -q` and check `<remote>/dev`'s head for the

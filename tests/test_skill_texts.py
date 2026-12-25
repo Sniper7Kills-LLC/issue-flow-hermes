@@ -388,11 +388,18 @@ class BatchGateTest(TextCase):
             "<pr>`), change its base, and delete the branch.",
             "`references/forge.md` has no command that changes the base of a pull request. Do "
             "not invent one.",
-            "Merge the batch PR, keep the integration branch, and ask the operator to change "
-            "the base (*Unattended run*: an operator step).",
+            "Ask the operator to change the base of each one in the web page of Gitea "
+            "(*Unattended run*: an operator step), and hold the batch until it is done.",
+            "Then list them again, merge the batch PR, and delete the integration branch only "
+            "when no open pull request has it as its base.",
+            "A batch without such a pull request does not wait.",
+            "`forge.pr.merge.commit` (on Gitea plus `forge.branch.delete`, only when no open "
+            "pull request has the integration branch as its base)",
         ])
         self.assertLess(self.merge.index("change the base of each open pull request"),
                         self.merge.index("forge.pr.merge.commit"))
+        self.assertLess(self.merge.index("Ask the operator to change the base"),
+                        self.merge.index("merge the batch PR"))
 
     def test_the_teardown_keeps_a_branch_that_is_still_a_base(self):
         self.assert_rules(self.teardown, [
@@ -446,6 +453,8 @@ class BatchingReferenceTest(TextCase):
             "integration branch as its base.",
             "Delete the branch only when no open pull request has it as its base.",
             "A member that moves to another batch has the same order.",
+            "On Gitea, the operator changes the base before the merge, and the batch is held "
+            "until it is done.",
         ])
         self.assert_rules(between(text, "## Branch lifecycle", "## "), [
             "the integration branch is deleted at batch merge, but only when no open pull "
