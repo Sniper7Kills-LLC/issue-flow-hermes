@@ -2066,3 +2066,39 @@ Reserved for issue #17. Not built yet.
 ### 12.30 Skills: batches with open members, stacked batches, deploy triggers
 
 Reserved for issue #18. Not built yet.
+
+### 12.31 The layout of a plan, and a hand-off that only looks
+
+Reserved for issue #26. Not built yet.
+
+### 12.32 The hand-off of an approved plan
+
+Reserved for issue #27. Not built yet.
+
+### 12.33 Changing an approved plan
+
+Reserved for issue #28. Not built yet.
+
+### 12.34 The page: hand-off and amendment
+
+Reserved for issue #29. Not built yet.
+
+### 12.35 The hand-off to another machine
+
+Reserved for issue #30. Not built yet.
+
+### 12.36 Skills: projects of one plan
+
+Reserved for issue #31. Not built yet.
+
+### 12.37 The state of a plan in a file
+
+Reserved for issue #32. Not built yet.
+
+### 12.38 The page: go on with a plan in a new conversation
+
+Reserved for issue #33. Not built yet.
+
+### 12.39 Model names in one file, and a check
+
+Reserved for issue #23. Not built yet.
