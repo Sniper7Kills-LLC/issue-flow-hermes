@@ -1,0 +1,646 @@
+"""Tests for `projects.py transfer` (contract section 12.23).
+
+Two temporary Hermes homes stand for two machines: `here` runs the command, and the fake `ssh`
+(tests/fixtures/projects/ssh) runs the other half with the home `box`. Each home has its own copy of the state
+of the fake `hermes`. The repositories are real, and their `origin` is a local bare repository. No test opens a
+connection.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+try:
+    from tests.test_projects import CHANNEL, CHANNEL2, FIX, SCRIPT, Base, load_module
+except ImportError:
+    from test_projects import CHANNEL, CHANNEL2, FIX, SCRIPT, Base, load_module
+
+LOCAL = ".issue-flow.hermes.local.json"
+GUILD = "3" * 18
+AGAIN = "; run the same command again to continue\n"
+UNSAVED = "source: no saved SSH machine 'laptop' on this host; its status cannot be read here"
+OPEN = ["t_a", "t_b", "t_c"]
+GATEWAY = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+
+
+def moved(name):
+    return f"Moved: this project now runs on machine '{name}'. This card stays here as a record; do not run it."
+
+
+class TransferBase(Base):
+    def setUp(self):
+        super().setUp()
+        (FIX / "ssh").chmod(0o755)
+        self.here = SimpleNamespace(home=self.home, state=self.state, log=self.log, src=self.tmp / "here-src")
+        self.box = SimpleNamespace(home=self.tmp / "box-home", state=self.tmp / "box-state.json",
+                                   log=self.tmp / "box-hermes.log", src=self.tmp / "box-src")
+        (self.box.home / "profiles" / "if-pm").mkdir(parents=True)
+        (self.box.home / "issue-flow").mkdir()
+        shutil.copy(SCRIPT, self.box.home / "issue-flow" / "projects.py")
+        self.ssh_log = self.tmp / "ssh.log"
+        remote_bin = self.tmp / "remote-bin"
+        remote_bin.mkdir()
+        (remote_bin / "python3").symlink_to(sys.executable)
+        (remote_bin / "git").symlink_to(shutil.which("git"))
+        self.env.update(ISSUE_FLOW_SSH_BIN=str(FIX / "ssh"), FAKE_SSH_LOG=str(self.ssh_log),
+                        FAKE_SSH_HOME=str(self.box.home), FAKE_SSH_STATE=str(self.box.state),
+                        FAKE_SSH_HERMES_LOG=str(self.box.log), FAKE_SSH_PATH=str(remote_bin))
+        self.env.pop("FAKE_SSH_MODE", None)
+        (self.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+            {"id": "thebeast", "kind": "ssh", "label": "The Beast", "host": "10.0.0.2", "user": "will",
+             "remoteHermesPath": str(FIX / "hermes")}]}))
+        for side in (self.here, self.box):
+            self.on(side, "settings", "set", "--key", "discord.guildId", "--value", GUILD,
+                    "--key", "dataDir", "--value", str(side.src))
+        self.origin = self.make_bare()
+
+    # -- the two machines --
+
+    def on(self, side, *args):
+        """Run a command on one machine, as its operator does."""
+        env = dict(self.env, FAKE_HERMES_STATE=str(side.state), FAKE_HERMES_LOG=str(side.log))
+        r = subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(side.home), *args],
+                           capture_output=True, text=True, env=env, cwd=str(self.tmp))
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        return json.loads(r.stdout)
+
+    def begin(self, way, *extra):
+        """Put `widgets` on the source of the direction `way`, with a branch to push and five cards."""
+        self.way = way
+        self.source, self.target = (self.here, self.box) if way == "to" else (self.box, self.here)
+        self.name = "thebeast" if way == "to" else "laptop"
+        self.args = ["transfer", "--slug", "widgets"] + (
+            ["--to", "thebeast"] if way == "to" else ["--from", "thebeast", "--as", "laptop"])
+        self.on(self.source, "add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin),
+                "--discord-channel", CHANNEL, *extra)
+        self.repo = self.source.src / "acme" / "widgets"
+        self.copy = self.target.src / "acme" / "widgets"
+        self.branch("issue/5-x")
+        self.cards(self.source, t_a="blocked", t_b="todo", t_c="review", t_d="done", t_e="archived")
+
+    def both_ways(self):
+        """Yield `to` and `from`, each with two fresh machines."""
+        self.begin("to")
+        yield "to"
+        self.setUp()
+        self.begin("from")
+        yield "from"
+
+    def branch(self, name, commits=1, start="main"):
+        """A branch of the source clone with commits that `origin` lacks. `main` stays checked out."""
+        self.git("switch", "-q", "-c", name, start, cwd=self.repo)
+        self.commit(commits)
+        self.git("switch", "-q", "main", cwd=self.repo)
+
+    def commit(self, count=1, cwd=None):
+        for number in range(count):
+            self.git("commit", "-q", "--allow-empty", "-m", f"work {number}", cwd=cwd or self.repo)
+
+    def edit_state(self, side, **changes):
+        data = json.loads(side.state.read_text())
+        data.update(changes)
+        side.state.write_text(json.dumps(data))
+
+    def cards(self, side, **statuses):
+        self.edit_state(side, cards={"if-widgets": [{"id": k, "title": k, "status": v} for k, v in statuses.items()]})
+
+    def entry(self, side):
+        """The registry entry of `widgets` without its time, or None."""
+        file = side.home / "issue-flow" / "projects.json"
+        projects = json.loads(file.read_text())["projects"] if file.exists() else []
+        self.assertLessEqual(len(projects), 1)
+        return {k: v for k, v in projects[0].items() if k != "addedAt"} if projects else None
+
+    def set_entry(self, side, **changes):
+        file = side.home / "issue-flow" / "projects.json"
+        data = json.loads(file.read_text())
+        data["projects"][0].update(changes)
+        file.write_text(json.dumps(data))
+
+    def heads(self):
+        out = self.git("for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads", cwd=self.origin)
+        return dict(line.split() for line in out.splitlines())
+
+    def tip(self, name):
+        return self.git("rev-parse", name, cwd=self.repo).strip()
+
+    def comments(self, side):
+        found = json.loads(side.state.read_text()).get("comments", {})
+        return {card: [c["body"] for c in rows] for card, rows in found.items()}
+
+    def photo(self):
+        """The bytes of every file of both machines and of `origin`, without the git object stores."""
+        out = {}
+        for root in (self.here.home, self.box.home, self.here.src, self.box.src, self.origin):
+            out[str(root)] = root.exists()
+            for path in root.rglob("*"):
+                if path.is_file() and "objects" not in path.parts:
+                    out[str(path)] = path.read_bytes()
+        for side in (self.here, self.box):
+            out[str(side.state)] = side.state.read_bytes() if side.state.exists() else None
+        return out
+
+    # -- the command --
+
+    def transfer(self, *extra):
+        return self.ok(*self.args, *extra)
+
+    def refuses(self, text, *extra):
+        """The command exits 1 with exactly `text` and changes nothing on either side."""
+        before = self.photo()
+        r = self.cli(*self.args, *extra)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: {text}\n"))
+        self.assertEqual(self.photo(), before)
+
+    def created(self, **changes):
+        return dict({"clone": True, "board": True, "channelPrompt": True, "repo": False, "route": True,
+                     "freeResponse": True, "hermesProject": True}, **changes)
+
+    def expected(self, **changes):
+        ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
+        return dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
+                     "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
+                     "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN},
+                     "gateway": {"source": GATEWAY, "target": GATEWAY},
+                     "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
+
+    def assert_moved(self):
+        """The whole end state of a transfer. A run after a failure must give the same one."""
+        stored = {"slug": "widgets", "client": "acme", "board": "if-widgets",
+                  "forge": {"type": "gitea", "owner": "acme", "repo": "widgets"},
+                  "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        local = {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}"}
+        # the source: the entry and the board stay, the three channel writes are gone
+        self.assertEqual(self.entry(self.source), dict(stored, path=str(self.repo), owner=self.name))
+        self.assertEqual((self.source.home / "config.yaml").read_text(), "discord:\n  channel_prompts: {}\n")
+        self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), {})
+        self.assertEqual(json.loads((self.repo / LOCAL).read_text()), dict(local, owner=self.name))
+        self.assertFalse(self.board(self.source)["archived"])
+        self.assertEqual(self.comments(self.source), {card: [moved(self.name)] for card in OPEN})
+        # the target: the clone, the board, the entry and the three channel writes
+        self.assertEqual(self.entry(self.target), dict(stored, path=str(self.copy), owner="local"))
+        self.assertEqual(json.loads((self.target.home / "fake-config.json").read_text()), {
+            "gateway.profile_routes": [{"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD,
+                                        "chat_id": CHANNEL, "profile": "if-pm"}],
+            "discord.free_response_channels": CHANNEL})
+        prompt = re.findall(r"""(?m)^\s+'(\d+)': (".*")$""", (self.target.home / "config.yaml").read_text())
+        self.assertEqual([(channel, json.loads(text).splitlines()[1]) for channel, text in prompt],
+                         [(CHANNEL, f"Repository: {self.copy}. Kanban board: if-widgets. Forge: gitea acme/widgets.")])
+        self.assertEqual(json.loads((self.copy / LOCAL).read_text()), local)
+        self.assertEqual(self.board(self.target),
+                         {"slug": "if-widgets", "name": "If-Widgets", "archived": False,
+                          "default_workdir": str(self.copy)})
+        self.assertEqual(self.comments(self.target), {})
+        self.assertEqual(self.git("remote", "get-url", "origin", cwd=self.copy).strip(), str(self.origin))
+        self.assertEqual(self.git("rev-parse", "origin/issue/5-x", cwd=self.copy).strip(), self.tip("issue/5-x"))
+        self.assertEqual(self.heads(), {"main": self.tip("main"), "issue/5-x": self.tip("issue/5-x")})
+
+    def board(self, side):
+        return json.loads(side.state.read_text())["boards"]["if-widgets"]
+
+    def had_before(self, **changes):
+        """The target had the project before, and gave it to the source."""
+        self.on(self.target, "add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin),
+                "--discord-channel", CHANNEL)
+        self.on(self.target, "set", "--slug", "widgets", "--owner", "elsewhere")
+        if changes:
+            self.set_entry(self.target, **changes)
+
+
+class TransferTo(TransferBase):
+    def test_moves_the_project_and_prints_the_exact_object(self):
+        self.begin("to")
+        self.assertEqual(self.transfer(), self.expected())
+        self.assert_moved()
+
+    def test_a_second_run_changes_nothing(self):
+        self.begin("to")
+        self.transfer()
+        before = self.photo()
+        out = self.transfer()
+        self.assertEqual(out, self.expected(
+            pushed=[], commented=[], gateway={"source": None, "target": None},
+            target={"path": str(self.copy), "board": "if-widgets", "created": {"clone": False, "board": False}}))
+        self.assert_moved()
+        after = self.photo()
+        fetched = str(self.copy / ".git" / "FETCH_HEAD")
+        self.assertEqual({k: v for k, v in after.items() if k != fetched},
+                         {k: v for k, v in before.items() if k != fetched})
+
+    def test_a_target_with_an_entry_takes_the_project_back(self):
+        self.begin("to")
+        self.had_before()
+        out = self.transfer()
+        self.assertEqual(out, self.expected(target={
+            "path": str(self.copy), "board": "if-widgets", "created": {"clone": False, "board": False}}))
+        self.assert_moved()
+
+    def test_an_old_entry_gets_the_channel_and_the_notify_target_of_the_source(self):
+        self.begin("to")
+        self.had_before(discordChannel=CHANNEL2, notifyTarget=None, client="old")
+        self.transfer()
+        self.assert_moved()
+
+    def test_a_missing_clone_and_board_of_an_old_entry_are_made_again(self):
+        self.begin("to")
+        self.had_before()
+        shutil.rmtree(self.copy)
+        self.edit_state(self.target, boards={})
+        out = self.transfer()
+        self.assertEqual(out["target"]["created"], {"clone": True, "board": True})
+        self.assert_moved()
+
+    def test_a_channel_of_another_project_on_the_target_is_refused_by_the_step_take(self):
+        self.begin("to")
+        self.had_before()
+        file = self.box.home / "issue-flow" / "projects.json"
+        data = json.loads(file.read_text())
+        data["projects"].append(dict(data["projects"][0], slug="gadgets", path="/elsewhere"))
+        file.write_text(json.dumps(data))
+        self.assertEqual(self.fails(*self.args), "projects.py: step take failed on the target machine: project "
+                         f"'gadgets' already uses discord channel {CHANNEL}" + AGAIN)
+
+    def test_the_notify_target_none_stays_none(self):
+        self.begin("to")
+        self.on(self.source, "set", "--slug", "widgets", "--notify-target", "none")
+        self.assertEqual(self.transfer(), self.expected())
+        self.assertIsNone(self.entry(self.box)["notifyTarget"])
+        self.assertEqual(json.loads((self.copy / LOCAL).read_text()), {"board": "if-widgets"})
+
+    def test_a_project_without_a_channel_has_no_gateway_object(self):
+        self.begin("to")
+        self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+        self.assertEqual(self.transfer(), self.expected(
+            gateway={"source": None, "target": None},
+            target={"path": str(self.copy), "board": "if-widgets",
+                    "created": self.created(channelPrompt=False, route=False, freeResponse=False)}))
+
+    def test_dest_is_the_clone_folder_on_the_target(self):
+        self.begin("to")
+        self.copy = self.tmp / "chosen" / "folder"
+        self.assertEqual(self.transfer("--dest", str(self.copy)), self.expected())
+        self.assert_moved()
+
+    def test_dest_of_a_target_with_an_entry_is_a_warning(self):
+        self.begin("to")
+        self.had_before()
+        out = self.transfer("--dest", str(self.tmp / "chosen"))
+        self.assertEqual(out["warnings"], [f"target: the project is at {self.copy} already; --dest was not used"])
+        self.assertFalse((self.tmp / "chosen").exists())
+        self.assert_moved()
+
+    def test_the_other_half_runs_the_installed_script_through_ssh(self):
+        self.begin("to")
+        self.transfer()
+        calls = [json.loads(line) for line in self.ssh_log.read_text().splitlines()]
+        options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "will@10.0.0.2"]
+        script = 'python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step '
+        hermes = {"hermes": str(FIX / "hermes")}
+        project = {"client": "acme", "board": "if-widgets", "discordChannel": CHANNEL,
+                   "notifyTarget": f"discord:{CHANNEL}"}
+        requests = [("inspect", {"side": "target", "slug": "widgets", "origin": str(self.origin),
+                                 "board": "if-widgets", "given": False}),
+                    ("take", {"slug": "widgets", "origin": str(self.origin), "project": project, "dest": None})]
+        self.assertEqual(calls, [options + [f"{script}{step} --request {shlex.quote(json.dumps(dict(r, **hermes)))}"]
+                                 for step, r in requests])
+
+    def test_a_password_in_the_origin_url_is_not_sent(self):
+        module = load_module()
+        for url, sent in (("https://user:secret@example.com/a/b.git", "https://example.com/a/b.git"),
+                          ("HTTP://token@example.com/a/b", "HTTP://example.com/a/b"),
+                          ("ssh://git@example.com/a/b", "ssh://git@example.com/a/b"),
+                          ("git@example.com:a/b.git", "git@example.com:a/b.git"), ("/srv/a@b/c.git", "/srv/a@b/c.git")):
+            self.assertEqual(module.url_without_user(url), sent)
+
+
+class TransferFrom(TransferBase):
+    def test_moves_the_project_without_an_entry_here(self):
+        self.begin("from")
+        self.assertEqual(self.transfer(), self.expected())
+        self.assert_moved()
+
+    def test_moves_the_project_with_an_entry_here(self):
+        self.begin("from")
+        self.had_before()
+        self.assertEqual(self.transfer(), self.expected(target={
+            "path": str(self.copy), "board": "if-widgets", "created": {"clone": False, "board": False}}))
+        self.assert_moved()
+
+    def test_the_default_name_is_the_short_host_name_in_lower_case(self):
+        self.begin("from")
+        self.args = self.args[:-2]
+        self.name = os.uname().nodename.split(".")[0].lower()
+        out = self.transfer()
+        self.assertEqual(out["warnings"], [UNSAVED.replace("laptop", self.name)])
+        self.assert_moved()
+
+    def test_the_short_host_name(self):
+        module = load_module()
+        with mock.patch.object(module.socket, "gethostname", return_value="TheLaptop.Example.net"):
+            self.assertEqual(module.short_host_name(), "thelaptop")
+
+    def test_there_and_back_again(self):
+        self.begin("to")
+        self.transfer()
+        out = self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
+        self.assertEqual((out["pushed"], out["commented"], out["left"]["cards"]), ([], [], []))
+        self.assertEqual((self.entry(self.here)["owner"], self.entry(self.box)["owner"]), ("local", "laptop"))
+        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), {})
+        self.assertEqual(json.loads((self.here.home / "fake-config.json").read_text())
+                         ["discord.free_response_channels"], CHANNEL)
+
+
+class Refusals(TransferBase):
+    def test_a_source_that_does_not_own_the_project(self):
+        for _ in self.both_ways():
+            self.set_entry(self.source, owner="x")
+            self.refuses("project 'widgets' is not owned by the source machine; its owner there is 'x'")
+
+    def test_cards_that_run_or_can_start(self):
+        for _ in self.both_ways():
+            self.cards(self.source, t_a="running", t_b="ready", t_c="blocked", t_d="scheduled")
+            self.refuses("these cards are running or can start: t_a, t_b, t_d; wait for them or block them first")
+
+    def test_a_default_branch_that_is_ahead(self):
+        for _ in self.both_ways():
+            self.commit(2)
+            self.refuses("branch main is ahead of origin/main by 2 commit(s); "
+                         "a transfer never pushes the default branch")
+
+    def test_a_branch_that_has_diverged_from_a_commit_that_was_never_fetched(self):
+        for _ in self.both_ways():
+            other = self.tmp / "other"
+            self.git("clone", "-q", str(self.origin), str(other))
+            self.git("switch", "-q", "-c", "issue/5-x", cwd=other)
+            self.commit(3, cwd=other)
+            self.git("push", "-q", "origin", "issue/5-x", cwd=other)
+            self.refuses("branch issue/5-x and origin/issue/5-x have diverged; settle that first")
+
+    def test_another_repository_on_the_target(self):
+        for _ in self.both_ways():
+            other = self.make_bare("acme", "gadgets")
+            self.on(self.target, "add", "--slug", "widgets", "--client", "acme", "--clone", str(other))
+            self.refuses("project 'widgets' on the target is another project")
+
+    def test_another_repository_on_the_target_without_its_clone(self):
+        self.begin("to")
+        other = self.make_bare("acme", "gadgets")
+        self.on(self.target, "add", "--slug", "widgets", "--client", "acme", "--clone", str(other))
+        shutil.rmtree(self.copy)
+        self.refuses("project 'widgets' on the target is another project")
+
+    def test_another_board_on_the_target(self):
+        for _ in self.both_ways():
+            self.had_before(board="if-other")
+            self.refuses("project 'widgets' on the target is another project")
+
+    def test_a_script_on_the_other_machine_without_the_command(self):
+        for _ in self.both_ways():
+            script = self.box.home / "issue-flow" / "projects.py"
+            script.write_text(script.read_text().replace('"transfer-step"', '"unknown-step"'))
+            self.refuses("the projects.py on machine 'thebeast' is too old for a transfer; "
+                         "install this version there first")
+
+    def test_a_project_that_the_target_gave_to_a_third_machine(self):
+        self.begin("to")
+        self.transfer()
+        self.set_entry(self.box, owner="aibox")
+        self.refuses("project 'widgets' on the target is owned by 'aibox'; the source gave it away before")
+
+    def test_a_slug_that_the_source_does_not_have(self):
+        for _ in self.both_ways():
+            self.args[2] = "gadgets"
+            self.refuses("no project with slug 'gadgets' on the source machine")
+
+    def test_an_origin_without_a_default_branch(self):
+        self.begin("to")
+        self.git("symbolic-ref", "HEAD", "refs/elsewhere/main", cwd=self.origin)
+        self.git("update-ref", "refs/elsewhere/main", "refs/heads/main", cwd=self.origin)
+        self.refuses(f"origin of {self.repo} names no default branch")
+
+    def test_a_machine_that_does_not_answer(self):
+        self.begin("to")
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="ssh: connect to host 10.0.0.2 port 22: No route to host")
+        self.refuses("machine 'thebeast' gave no answer: ssh: connect to host 10.0.0.2 port 22: No route to host")
+
+    def test_a_project_that_was_given_to_the_target_by_hand_is_taken(self):
+        self.begin("to")
+        self.on(self.source, "set", "--slug", "widgets", "--owner", "thebeast")
+        self.assertEqual(self.transfer(), self.expected(gateway={"source": None, "target": GATEWAY}))
+        self.assert_moved()
+
+
+class Pushes(TransferBase):
+    def test_only_branches_with_commits_that_origin_lacks_are_pushed(self):
+        for _ in self.both_ways():
+            self.branch("issue/6-same")
+            self.branch("issue/7-ahead")
+            self.git("push", "-q", "origin", "issue/6-same", "issue/7-ahead", cwd=self.repo)
+            self.git("switch", "-q", "issue/7-ahead", cwd=self.repo)
+            self.commit()
+            self.git("branch", "no-new-commit", "main", cwd=self.repo)
+            self.git("branch", "other-name", "issue/6-same", cwd=self.repo)
+            before = self.heads()
+            self.assertEqual(self.transfer()["pushed"], ["issue/5-x", "issue/7-ahead"])
+            self.assertEqual(self.heads(), dict(before, **{"issue/5-x": self.tip("issue/5-x"),
+                                                           "issue/7-ahead": self.tip("issue/7-ahead")}))
+
+    def test_a_branch_that_is_behind_origin_is_not_pushed(self):
+        self.begin("to")
+        self.git("push", "-q", "origin", "issue/5-x", cwd=self.repo)
+        before = self.heads()
+        self.git("branch", "-f", "issue/5-x", "main", cwd=self.repo)
+        self.assertEqual(self.transfer()["pushed"], [])
+        self.assertEqual(self.heads(), before)
+
+    def test_the_push_names_each_branch_and_uses_no_force(self):
+        self.begin("to")
+        log = self.tmp / "git.log"
+        wrapper = self.tmp / "git-wrapper"
+        wrapper.write_text(f'#!/bin/sh\necho "$*" >> {log}\nexec {shutil.which("git")} "$@"\n')
+        wrapper.chmod(0o755)
+        self.env["ISSUE_FLOW_GIT_BIN"] = str(wrapper)
+        self.transfer()
+        self.assertEqual([line for line in log.read_text().splitlines() if " push " in line],
+                         [f"-C {self.repo} push --no-follow-tags origin refs/heads/issue/5-x:refs/heads/issue/5-x"])
+
+
+class Comments(TransferBase):
+    def test_each_open_card_gets_the_comment_once_also_after_two_runs(self):
+        for _ in self.both_ways():
+            self.assertEqual(self.transfer()["commented"], OPEN)
+            self.assertEqual(self.transfer()["commented"], [])
+            self.assertEqual(self.comments(self.source), {card: [moved(self.name)] for card in OPEN})
+
+    def test_another_comment_of_the_card_stays(self):
+        self.begin("to")
+        self.edit_state(self.source, comments={"t_a": [{"body": "older"}]})
+        self.transfer()
+        self.assertEqual(self.comments(self.source)["t_a"], ["older", moved("thebeast")])
+
+
+class Continues(TransferBase):
+    def stops(self, text):
+        self.assertEqual(self.fails(*self.args), f"projects.py: {text}{AGAIN}")
+
+    def test_after_a_failure_in_the_step_push(self):
+        for _ in self.both_ways():
+            hook = self.origin / "hooks" / "pre-receive"
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text("#!/bin/sh\nexit 1\n")
+            hook.chmod(0o755)
+            self.stops("step push failed on the source machine: git push failed: ! [remote rejected] "
+                       "issue/5-x -> issue/5-x (pre-receive hook declined)")
+            self.assertEqual((self.entry(self.source)["owner"], self.entry(self.target)), ("local", None))
+            hook.unlink()
+            self.assertEqual(self.transfer(), self.expected())
+            self.assert_moved()
+
+    def test_after_a_failure_in_the_step_take(self):
+        for _ in self.both_ways():
+            self.on(self.target, "settings", "get")
+            self.target.state.write_text(json.dumps({"fail": ["boards create"]}))
+            self.stops(f"step take failed on the target machine: {FIX / 'hermes'} kanban boards failed: boom; "
+                       f"the clone at {self.copy} was left in place")
+            self.assertEqual((self.entry(self.source)["owner"], self.entry(self.target)), ("local", None))
+            self.edit_state(self.target, fail=[])
+            self.assertEqual(self.transfer(), self.expected(pushed=[], target={
+                "path": str(self.copy), "board": "if-widgets", "created": self.created(clone=False)}))
+            self.assert_moved()
+
+    def test_after_a_failure_in_the_step_take_with_an_entry(self):
+        self.begin("to")
+        self.had_before()
+        self.edit_state(self.target, fail=["config set"])
+        self.stops(f"step take failed on the target machine: {FIX / 'hermes'} config set failed: boom; "
+                   "config.yaml was put back as it was")
+        self.assertEqual(self.entry(self.target)["owner"], "elsewhere")
+        self.edit_state(self.target, fail=[])
+        self.transfer()
+        self.assert_moved()
+
+    def test_after_a_failure_in_the_step_release_at_a_comment(self):
+        for _ in self.both_ways():
+            self.edit_state(self.source, fail=["comment t_b"])
+            self.stops(f"step release failed on the source machine: {FIX / 'hermes'} kanban --board failed: boom")
+            self.assertEqual((self.entry(self.source)["owner"], self.entry(self.target)["owner"]), ("local", "local"))
+            self.edit_state(self.source, fail=[])
+            out = self.transfer()
+            self.assertEqual((out["pushed"], out["commented"]), ([], ["t_b", "t_c"]))
+            self.assert_moved()
+
+    def test_after_a_failure_in_the_step_release_at_the_channel(self):
+        for _ in self.both_ways():
+            self.edit_state(self.source, fail=["config unset"])
+            self.stops(f"step release failed on the source machine: {FIX / 'hermes'} config unset failed: boom; "
+                       "config.yaml was put back as it was")
+            self.edit_state(self.source, fail=[])
+            self.assertEqual(self.transfer()["commented"], [])
+            self.assert_moved()
+
+
+class LeftBehind(TransferBase):
+    def test_changed_files_and_a_detached_commit_are_listed_and_not_changed(self):
+        for _ in self.both_ways():
+            (self.repo / "README.md").write_text("changed\n")
+            (self.repo / "new dir").mkdir()
+            (self.repo / "new dir" / "ü.txt").write_text("new\n")
+            (self.repo / ".env").write_text("SECRET=1\n")
+            with open(self.repo / ".git" / "info" / "exclude", "a") as handle:
+                handle.write(".env\n")
+            tree = self.repo / "trees" / "five"
+            self.git("worktree", "add", "-q", str(tree), "issue/5-x", cwd=self.repo)
+            (tree / "draft.md").write_text("draft\n")
+            loose = self.repo / "trees" / "loose"
+            self.git("worktree", "add", "-q", "--detach", str(loose), "main", cwd=self.repo)
+            self.commit(cwd=loose)
+            for name, commit in (("on-origin", "main"), ("on-a-pushed-branch", "issue/5-x")):
+                self.git("worktree", "add", "-q", "--detach", str(self.repo / "trees" / name), commit, cwd=self.repo)
+            commit = self.git("rev-parse", "HEAD", cwd=loose).strip()
+            out = self.transfer()
+            self.assertEqual(out["left"], {
+                "dirty": [{"worktree": str(self.repo), "files": ["README.md", "new dir/ü.txt"]},
+                          {"worktree": str(tree), "files": ["draft.md"]}],
+                "detached": [{"worktree": str(loose), "commit": commit}], "cards": OPEN})
+            self.assertEqual((self.repo / "README.md").read_text(), "changed\n")
+            self.assertEqual((tree / "draft.md").read_text(), "draft\n")
+            self.assertEqual(self.git("rev-parse", "HEAD", cwd=loose).strip(), commit)
+            self.assertEqual((self.copy / "README.md").read_text(), "x\n")
+            self.assertEqual(sorted(p.name for p in self.copy.iterdir()),
+                             [".git", LOCAL, ".issue-flow.json", "README.md"])
+            self.assertEqual(self.heads(), {"main": self.tip("main"), "issue/5-x": self.tip("issue/5-x")})
+
+    def test_at_most_50_files_of_a_worktree(self):
+        self.begin("to")
+        for number in range(51):
+            (self.repo / f"f{number:02}").write_text("")
+        out = self.transfer()
+        self.assertEqual(out["left"]["dirty"],
+                         [{"worktree": str(self.repo), "files": [f"f{number:02}" for number in range(50)]}])
+        self.assertEqual(out["warnings"], [f"source: {self.repo} has 51 changed files; the list holds the first 50"])
+
+    def test_a_worktree_whose_folder_is_gone_is_left_out(self):
+        self.begin("to")
+        tree = self.tmp / "gone"
+        self.git("worktree", "add", "-q", str(tree), "issue/5-x", cwd=self.repo)
+        shutil.rmtree(tree)
+        self.assertEqual(self.transfer(), self.expected())
+
+
+class DryRun(TransferBase):
+    def test_lists_the_branches_and_files_and_writes_nothing(self):
+        for way in self.both_ways():
+            (self.repo / "notes.txt").write_text("n\n")
+            before = self.photo()
+            out = self.transfer("--dry-run")
+            ends = ("local", "thebeast") if way == "to" else ("thebeast", "local")
+            self.assertEqual(out, {
+                "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
+                "left": {"dirty": [{"worktree": str(self.repo), "files": ["notes.txt"]}], "detached": [],
+                         "cards": OPEN},
+                "warnings": []})
+            self.assertEqual(self.photo(), before)
+
+    def test_refuses_as_a_real_run_does(self):
+        self.begin("to")
+        self.commit()
+        self.refuses("branch main is ahead of origin/main by 1 commit(s); a transfer never pushes the default branch",
+                     "--dry-run")
+
+
+class Usage(TransferBase):
+    def says(self, text, *args):
+        before = self.photo()
+        r = self.cli("transfer", "--slug", "widgets", *args)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: {text}\n"))
+        self.assertEqual(self.photo(), before)
+
+    def test_errors_of_the_options(self):
+        self.begin("to")
+        self.says("give exactly one of --to and --from")
+        self.says("give exactly one of --to and --from", "--to", "thebeast", "--from", "thebeast")
+        self.says("--as goes with --from", "--to", "thebeast", "--as", "laptop")
+        self.says("no saved SSH machine 'x' on this host", "--to", "x")
+        self.says("no saved SSH machine 'x' on this host", "--from", "x")
+        self.says("no saved SSH machine 'local' on this host", "--to", "local")
+        self.says("the name 'local' means the machine itself; give another name with --as",
+                  "--from", "thebeast", "--as", "local")
+        self.says("machine id 'a b' is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{0,63}",
+                  "--from", "thebeast", "--as", "a b")
+        self.assertFalse(self.ssh_log.exists())
+
+    def test_a_request_that_is_not_an_object(self):
+        for text in ("{", "[1]"):
+            self.assertEqual(self.fails("transfer-step", "inspect", "--request", text),
+                             "projects.py: --request is not a JSON object\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

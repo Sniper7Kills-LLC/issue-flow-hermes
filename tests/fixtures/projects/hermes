@@ -5,7 +5,8 @@
 CLI shows a project only to the agents it is attached to).
 
 State: JSON file $FAKE_HERMES_STATE {"boards": {slug: meta}, "cards": {slug: [task, ...]},
-"fail": ["<words>", ...]}; every call is logged to $FAKE_HERMES_LOG as {"argv", "home"}. The config
+"comments": {card id: [{"body"}, ...]}, "fail": ["<words>", ...]}; `kanban --board B show ID --json` and
+`kanban --board B comment ID TEXT` read and write the comments. Every call is logged to $FAKE_HERMES_LOG as {"argv", "home"}. The config
 is read from $HERMES_HOME/config.yaml (see below). A call whose argv contains one of
 the "fail" strings (joined by spaces) exits 1 with "boom". `config get` of a missing key prints
 "Config key not set: KEY" and exits 1, like the real CLI.
@@ -176,6 +177,18 @@ if rest[:1] == ["--board"]:
     if board not in state["boards"]:
         print(f"kanban: board {board!r} does not exist", file=sys.stderr)
         sys.exit(1)
+    if rest[0] in ("show", "comment"):
+        # The real `show --json` prints {"task", "comments": [{"author", "body", "created_at"}], ...}.
+        card = next(c for c in state["cards"].get(board, []) if c["id"] == rest[1])
+        if rest[0] == "show":
+            assert rest[2:] == ["--json"], rest
+            print(json.dumps({"task": card, "comments": state.get("comments", {}).get(rest[1], [])}))
+            sys.exit(0)
+        assert len(rest) == 3, rest
+        state.setdefault("comments", {}).setdefault(rest[1], []).append(
+            {"author": "user", "body": rest[2].strip(), "created_at": 1})
+        save()
+        sys.exit(0)
     assert rest[:2] == ["list", "--json"], rest
     # The real CLI leaves archived cards out unless `--archived` is given.
     print(json.dumps([c for c in state["cards"].get(board, []) if c.get("status") != "archived"]))
