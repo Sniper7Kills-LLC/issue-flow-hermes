@@ -2217,6 +2217,12 @@ class ChecksUnderLoad(InstallBase):
 
     LINES = 50000
 
+    def setUp(self):
+        super().setUp()
+        # `tools_state` has a `local out`. When the caller exports `out`, bash exports the local too,
+        # and a list this long is then too big for the environment of the next command.
+        self.env.pop("out", None)
+
     def test_a_long_toolset_list_reads_the_toolsets_that_are_set_as_set(self):
         self.make_profiles()
         env = {"FAKE_TOOLS_PAD": str(self.LINES)}
