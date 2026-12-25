@@ -618,6 +618,43 @@ class RerunAfterFailure(Base):
         out = self.ok("add", "--slug", "w3", "--client", "acme", "--clone", str(bare), "--dest", str(dest))
         self.assertFalse(out["created"]["clone"])          # the same origin: reused, not cloned again
 
+    def test_a_clone_made_over_ssh_is_adopted_for_the_https_url_of_the_same_repository(self):
+        dest = self.user / "src" / "acme" / "widgets"
+        for number, (origin, url) in enumerate((
+                ("git@github.com:Acme/Widgets.git", "https://github.com/acme/widgets"),
+                ("https://github.com/acme/widgets.git", "git@github.com:acme/widgets.git"),
+                ("ssh://git@github.com/acme/widgets", "https://tok@github.com/acme/widgets.git/"))):
+            repo = self.make_repo(f"ssh{number}", remote=origin)
+            if dest.exists():
+                shutil.rmtree(dest)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(repo, dest)
+            head = self.git("rev-parse", "HEAD", cwd=dest)
+            out = self.ok("add", "--slug", f"w{number}", "--client", "acme", "--clone", url, "--dest", str(dest))
+            self.assertIs(out["created"]["clone"], False, origin)
+            self.assertIs(out["created"]["board"], True, origin)
+            self.assertEqual(out["project"]["path"], str(dest))
+            self.assertEqual(self.git("rev-parse", "HEAD", cwd=dest), head)
+            self.assertEqual(self.git("remote", "get-url", "origin", cwd=dest).strip(), origin, "the origin is kept")
+            self.assertFalse(self.gh_log.exists(), "nothing is cloned")
+            self.ok("remove", "--slug", f"w{number}")
+
+    def test_a_clone_of_another_repository_or_host_is_refused_and_named(self):
+        dest = self.tmp / "d"
+        repo = self.make_repo("other", remote="git@github.com:acme/other.git")
+        shutil.copytree(repo, dest)
+        origin = "git@github.com:acme/other.git"
+        for url in ("https://github.com/acme/widgets", "https://github.com/acme/other-2",
+                    "https://gitea.example.com/acme/other", "https://github.com/other/acme/other"):
+            err = self.fails("add", "--slug", "w", "--client", "acme", "--clone", url, "--dest", str(dest))
+            self.assertIn(f"clone destination {dest} exists and is not empty: it is a clone of {origin}, "
+                          f"not of {url}; the clone at {dest} was left in place", err)
+        self.git("remote", "set-url", "origin", "https://gitea.example.com/Acme/other.git", cwd=dest)
+        self.fails("add", "--slug", "w", "--client", "acme", "--clone", "https://gitea.example.com/acme/other",
+                   "--dest", str(dest), text="not empty")      # only github.com names are compared without case
+        self.assertFalse(self.registry.exists())
+        self.assertFalse(self.gh_log.exists())
+
     def test_a_path_failure_does_not_mention_a_clone(self):
         repo = self.make_repo("w", remote="https://github.com/acme/w.git")
         self.fake_state(fail=["boards create"])
