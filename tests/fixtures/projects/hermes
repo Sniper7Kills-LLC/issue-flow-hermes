@@ -176,8 +176,42 @@ if rest[:1] == ["--board"]:
     if board not in state["boards"]:
         print(f"kanban: board {board!r} does not exist", file=sys.stderr)
         sys.exit(1)
-    assert rest[:2] == ["list", "--json"], rest
-    print(json.dumps(state["cards"].get(board, [])))
+    cards = state["cards"].get(board, [])
+    if rest[:2] == ["list", "--json"]:
+        # The real CLI leaves archived cards out unless `--archived` is given.
+        print(json.dumps([c for c in cards if c.get("status") != "archived"]))
+        sys.exit(0)
+    # `show ID --json`, `comment ID TEXT` and `complete ID --result TEXT`, with the messages of the real CLI.
+    # A card keeps its comments in "comments": [{"author", "body", "created_at"}].
+    action, card_id = rest[0], rest[1]
+    card = next((c for c in cards if c.get("id") == card_id), None)
+    if action == "show":
+        assert rest[2:] == ["--json"], rest
+        if card is None:
+            print(f"no such task: {card_id}", file=sys.stderr)
+            sys.exit(1)
+        task = {key: value for key, value in card.items() if key != "comments"}
+        print(json.dumps({"task": task, "comments": card.get("comments", [])}, indent=2, ensure_ascii=False))
+    elif action == "comment":
+        assert len(rest) == 3, rest
+        if card is None:
+            print(f"kanban: unknown task {card_id}", file=sys.stderr)
+            sys.exit(1)
+        # The real CLI stores the text without its outer white space.
+        card.setdefault("comments", []).append({"author": "user", "body": rest[2].strip(), "created_at": 500})
+        save()
+        print(f"Comment added to {card_id}")
+    elif action == "complete":
+        assert len(rest) == 4 and rest[2] == "--result", rest
+        if card is None or card["status"] not in ("running", "ready", "blocked", "review"):
+            print(f"cannot complete {card_id} (unknown id or terminal state)", file=sys.stderr)
+            sys.exit(1)
+        card.update(status="done", result=rest[3])
+        save()
+        print(f"Completed {card_id}")
+    else:
+        print("fake hermes: unsupported " + joined, file=sys.stderr)
+        sys.exit(2)
     sys.exit(0)
 assert rest[0] == "boards", rest
 action, rest = rest[1], rest[2:]

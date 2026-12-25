@@ -11,6 +11,12 @@ DELETE .../spec/comments/{id}) map to `projects.py spec show|page|comment|commen
 One more route (contract 11.8): GET /projects/{slug}/pm-session maps to `projects.py pm-session` (the PM's conversation of the
 project, read-only from the PM profile's state.db, or null).
 
+One more route (contract 12.21): GET /projects/{slug}/remote maps to `projects.py remote-status` (the board of a project
+that another machine owns, read over SSH, and its PM digest).
+
+Two more (contract 12.22): GET /projects/{slug}/parked/{card} maps to `parked show`; POST
+/projects/{slug}/parked/{card}/answer (body {"text": "..."}) maps to `parked answer`.
+
 Two more (contract 12.11: POST /ideas/{slug}/restart, POST /ideas/{slug}/wake) map to `idea restart|wake`; POST /ideas/{slug}/members
 (contract 12.14.5, body {"add": [...], "remove": [...]}) maps to `idea members`. Every `idea` command
 but `idea list` gets a gateway ticket from one kept `hermes gateway tickets --serve` child (class TicketServer) and receives it
@@ -69,7 +75,11 @@ QUICK_TIMEOUT = 120      # settings, clients, one Discord or GitHub lookup
 COMMENT_PAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 COMMENT_SECTION = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 COMMENT_ID = re.compile(r"^c-[0-9a-f]{10}(-[0-9]+)?$")
+CARD_ID = re.compile(r"^t_[0-9a-f]{4,32}\Z")
 TEXT_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufeff]")     # a comment may hold \n and \t
+# The errors that `projects.py parked` writes itself (contract 12.22), and `no such task` of `hermes`.
+PARKED_TEXT = re.compile(r"projects\.py: (machine '|card (id |t_[0-9a-f]+ is )|the answer |cannot read the answer file|"
+                         r"the project has no board$|no such task: |no project with slug|no saved SSH machine)")
 VISIBILITIES = ("private", "internal", "public")
 SETTING_KEYS = ("dataDir", "pmProfile", "boardPrefix", "github.owner", "github.visibility", "discord.guildId",
                 "discord.freeResponse", "ideas.notifyChannel", "ideas.notifyUser")
@@ -128,6 +138,17 @@ def child_env():
 # ---- running the scripts -------------------------------------------------------------------
 
 def status_for(message):
+    # First, because the reason of the other machine can hold any words.
+    if re.match(r"projects\.py: machine '[^']*' did not answer: ", message):
+        return 502
+    if re.match(r"projects\.py: card t_[0-9a-f]+ is (not a parked card|\S+; it waits for no answer)$", message):
+        return 409
+    if message == "projects.py: the project has no board":
+        return 409
+    if re.match(r"projects\.py: the answer (is empty$|has )", message):
+        return 400
+    if re.match(r"projects\.py: no such task: ", message):
+        return 404
     if "no project with slug" in message or "no client with slug" in message:
         return 404
     if "no idea with slug" in message:
@@ -138,6 +159,10 @@ def status_for(message):
         return 409
     if "already exists" in message or "already uses" in message or "is still used" in message:
         return 409
+    if "is owned by machine" in message or "is owned by this machine" in message:
+        return 409
+    if "no saved SSH machine" in message:
+        return 503
     if re.search(r"the team is still working|the question queue has a problem|is not ready for approval|"
                  r"blocking question\(s\) are still open|is in stage|is not open:|no question of the answers file|"
                  r"not 'planning'|has not stopped at its discussion limit|has no discussion_event_id|"
@@ -346,6 +371,61 @@ def get_project(slug):
     return projects_cli(["show", "--slug", need_name(slug, "slug")], LIST_TIMEOUT)
 
 
+def get_remote(slug):
+    """GET /projects/{slug}/remote (contract 12.21): the board and the digest of a project owned elsewhere."""
+    return projects_cli(["remote-status", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
+
+
+def parked_arguments(action, slug, card):
+    return ["parked", action, "--slug", need_name(slug, "slug"), "--card", need_name(card, "card id", CARD_ID)]
+
+
+def parked_cli(slug, args):
+    """Run a `parked` command. A failed `hermes` of another machine is a 502 (contract 12.45)."""
+    try:
+        return projects_cli(args, QUICK_TIMEOUT)
+    except PluginError as error:
+        # The line of `hermes` can hold any words, so every line that projects.py does not write itself counts.
+        if not error.detail.startswith("projects.py: ") or PARKED_TEXT.match(error.detail):
+            raise
+        try:
+            owner = get_project(slug)["project"]["owner"]
+        except PluginError:
+            raise error
+        if owner == "local":
+            raise error
+        raise PluginError(502, error.detail)
+
+
+def get_parked(slug, card):
+    """GET /projects/{slug}/parked/{card} (contract 12.22): one parked card of a project, from the machine that owns it."""
+    return parked_cli(slug, parked_arguments("show", slug, card))
+
+
+def answer_parked(slug, card, body):
+    """POST /projects/{slug}/parked/{card}/answer (contract 12.22), body {"text": "..."}."""
+    args = parked_arguments("answer", slug, card)
+    body = need_body(body)
+    unknown = set(body) - {"text"}
+    if unknown:
+        raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
+    try:
+        data = body["text"].encode("utf-8")
+    except (KeyError, AttributeError, UnicodeEncodeError):
+        raise PluginError(400, "text is not valid")
+    # The text goes to the script in a file that only this process can read. The script checks the text.
+    handle, path = tempfile.mkstemp(prefix="ifp-parked-", suffix=".txt")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+        return parked_cli(slug, [*args, f"--text-file={path}"])
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 def add_project(body):
     body = need_body(body)
     args = ["add", "--slug", need_name(body.get("slug"), "slug"),
@@ -430,6 +510,9 @@ def delete_project(slug, archive_board=False):
 def project_usage(slug):
     home = hermes_home()
     project = get_project(slug)["project"]
+    owner = project["owner"]
+    if owner != "local":       # the board here is the old one; the text is the refusal of contract 12.20
+        raise PluginError(409, f"projects.py: project {slug!r} is owned by machine {owner!r}; change it on that machine")
     board = project.get("board")
     if not board:
         raise PluginError(404, f"project {slug!r} has no board")
@@ -918,6 +1001,18 @@ else:
     @router.delete("/ideas/{slug}/spec/comments/{comment_id}")
     def route_idea_spec_comment_delete(slug: str, comment_id: str):
         return _call(delete_spec_comment, slug, comment_id, True)
+
+    @router.get("/projects/{slug}/remote")
+    def route_remote(slug: str):
+        return _call(get_remote, slug)
+
+    @router.get("/projects/{slug}/parked/{card}")
+    def route_parked(slug: str, card: str):
+        return _call(get_parked, slug, card)
+
+    @router.post("/projects/{slug}/parked/{card}/answer")
+    def route_parked_answer(slug: str, card: str, body: dict):
+        return _call(answer_parked, slug, card, body)
 
     @router.get("/projects/{slug}/usage")
     def route_usage(slug: str):

@@ -95,12 +95,22 @@ keeps only upstream keys, in the upstream format.
   { "pluginVersion": "<version>", "modelLight": "<model>", "modelStandard": "<model>", "modelStrong": "<model>" }
   ```
 
-- `.issue-flow.hermes.local.json` beside it, **gitignored**: machine-local values. `board`
-  is the Kanban board slug of this repository, which `cards.py` reads.
+- `.issue-flow.hermes.local.json` beside it, **gitignored**: machine-local values.
+  `scripts/projects.py` of the port writes it for a registered project. It holds:
+
+  | Key | Meaning |
+  |---|---|
+  | `board` | The Kanban board slug of this repository, which `cards.py` reads. |
+  | `notifyTarget` | Optional. The `hermes send --to` target for milestone notices, which the PM reads. |
+  | `owner` | Optional. The id of the machine that owns the project. Without it, this machine is the owner. With it, `cards.py` refuses to run cards here. |
+
+  Never write `owner` by hand. `projects.py transfer` and `projects.py set --owner` keep it equal
+  to the registry.
 
 The tier map is not one of the startup questions. State it in the first digest, and say
 so when `modelStrong` is missing. Never read or write `.issue-flow.codex.json`: it belongs
-to the Codex port. No script writes any of these files; the PM writes them in Phase 0.
+to the Codex port. No script writes `.issue-flow.json` or `.issue-flow.hermes.json`; the PM
+writes them in Phase 0. The PM adds `board` to the local file only when no script wrote it.
 
 ## pluginVersion — upgrade detection
 
