@@ -491,11 +491,34 @@ def forge_of(path):
     return {"type": detect_forge(path, url), "owner": owner, "repo": repo}
 
 
+def remote_key(url):
+    """(host, path) of a remote URL in any of its forms (https, ssh://, scp form), without the user
+    part, a trailing slash or `.git`; None for a local path. github.com names are compared without
+    case, as GitHub does."""
+    url = url.strip()
+    host = remote_host(url)
+    if not host or re.match(r"^file:", url, re.I):
+        return None
+    if re.match(r"^[a-z][a-z0-9+.-]*://", url, re.I):
+        path = urlsplit(url).path
+    else:
+        path = url.split(":", 1)[1]
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    return host, (path.lower() if host == "github.com" else path)
+
+
 def same_url(a, b):
+    """True when two remote URLs name the same repository. `git@host:owner/repo.git`,
+    `ssh://git@host/owner/repo` and `https://host/owner/repo` are the same repository."""
     def norm(u):
         u = u.strip().rstrip("/")
         return u[:-4] if u.endswith(".git") else u
-    return norm(a) == norm(b)
+    if norm(a) == norm(b):
+        return True
+    key_a, key_b = remote_key(a), remote_key(b)
+    return key_a is not None and key_a == key_b
 
 
 def clone_repository(url, dest):
@@ -507,6 +530,9 @@ def clone_repository(url, dest):
             existing = origin_url(dest) if is_git_repo(dest) else None
             if existing and same_url(existing, url):
                 return False
+            if existing:
+                raise ProjectsError(scrub(f"clone destination {dest} exists and is not empty: it is a clone of "
+                                          f"{existing}, not of {url}"))
             raise ProjectsError(f"clone destination {dest} exists and is not empty")
     if url.startswith("-"):
         raise ProjectsError("clone URL must not start with '-'")

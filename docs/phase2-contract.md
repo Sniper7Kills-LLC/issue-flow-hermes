@@ -347,7 +347,7 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 |---|---|---|
 | `list [--client C] [--cards]` | Read the registry. With `--cards`, add for each project the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). | `{"projects": [...]}` |
 | `show --slug S` | One entry, with `cards` as above, and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
-| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists. 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty. 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry. A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
+| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists. 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry. A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
 | `remove --slug S [--archive-board]` | Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
@@ -1956,3 +1956,29 @@ Tests: `tests/test_projects.py` `HermesProject` (the calls and their home, the p
 the settings, a project that is there with and without the board, another folder, a folder
 of another project, a failing command, no profile, remove and add again). The fake
 `hermes` gains `project show|create|bind-board`.
+
+### 12.18 `add --clone` takes a clone that is there, in any form of its URL
+
+Cause (project `lettermill`, 2026-12-25): the folder held a clone made with
+`git@github.com:Sniper7Kills-LLC/lettermill.git`. `add --clone
+https://github.com/Sniper7Kills-LLC/lettermill` compared the two URLs as text, found them
+different and refused the folder.
+
+- A destination that holds a git repository is taken as it is (`created.clone` is `false`,
+  nothing is cloned, fetched or changed in it, its `origin` stays) when its `origin` and the
+  URL of `--clone` name the same repository:
+  - the two texts are equal without a `/` at the end and without `.git` (as before; this is
+    the only rule for a local path and a `file:` URL), or
+  - the host and the path are equal. The forms `https://host/path`, `ssh://user@host/path`
+    and `user@host:path` are read; the user part, a `/` at the end and `.git` do not count.
+    The host is compared without case. The path is compared without case only for
+    `github.com`.
+- A destination that holds a clone of another repository is refused. Message: `clone
+  destination <dest> exists and is not empty: it is a clone of <origin>, not of <url>`
+  (credentials in a URL are hidden).
+- A destination that is not empty and is not a git repository with an `origin`: `clone
+  destination <dest> exists and is not empty`, as before.
+
+Tests: `tests/test_projects.py` `RerunAfterFailure` (an ssh origin with the https URL and
+the reverse, `ssh://`, other case on github.com, a user part; another repository, another
+host, a longer path, other case on another host).
