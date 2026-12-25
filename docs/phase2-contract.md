@@ -2121,8 +2121,8 @@ whose `host` or `user` is not a plain name of letters, digits, `.`, `_` and `-`.
 can reach `ssh` as an option. A missing or unreadable file gives no machines.
 
 **`cards.py`.** `.issue-flow.hermes.local.json` of `--project` can have an `owner` other than
-`local`. Then every command except `block-reason`, `check-verdict` and `verify-verdict` writes
-nothing and exits 1. The check comes before any Kanban, git or forge call:
+`local`. Then every command except `block-reason`, `check-verdict`, `verify-verdict` and `wait`
+writes nothing and exits 1. The check comes before any Kanban, git or forge call:
 
 ```
 cards.py: owner: this project is owned by machine 'thebeast'; run its cards there

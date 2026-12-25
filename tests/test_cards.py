@@ -1444,6 +1444,7 @@ class OwnerTest(CardExtras, CardsTest):
             ("step-up", *card, "--reason", "x"),
             ("answer", *card, "--text-file", brief),
             ("finish", *card),
+            ("merge", *card, "--pr", "34", "--check", "t_check01", "--title", "Add the demo"),
             ("verify", "--issue", "19", "--sha", sha, "--url", "do the work", "--brief-file", brief),
             ("review-card", "--role", "auditor", "--run", "2026-12-25-demo", "--brief-file", brief),
         ]
@@ -1464,11 +1465,24 @@ class OwnerTest(CardExtras, CardsTest):
         self.assertEqual(git(self.project, "worktree", "list"), trees)
         self.assertEqual(git(self.project, "for-each-ref"), refs)
 
-    def test_the_refused_list_names_every_command_but_three(self):
+    def test_the_refused_list_names_every_command_but_four(self):
         parser = load_cards().build_parser()
         names = set(next(a for a in parser._actions if a.dest == "command").choices)
         self.assertEqual(names - {c[0] for c in self.writing_commands()},
-                         {"block-reason", "check-verdict", "verify-verdict"})
+                         {"block-reason", "check-verdict", "verify-verdict", "wait"})
+
+    def test_wait_still_works(self):
+        done = self.add_card("t_done", status="done", title="#19 demo")
+        for board in (BOARD, None):
+            with self.subTest(board=board):
+                result = self.cli("wait", "--card", done, board=board)
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertEqual(json.loads(result.stdout), {
+                    "reason": "card",
+                    "cards": [{"id": done, "status": "done", "title": "#19 demo", "ready": True}],
+                    "parked": [], "waited": 0})
+        self.assertEqual(self.hermes_calls(), [["list", "--json", "--archived"]] * 2)
+        self.assertEqual(self.gh_calls(), [])
 
     def test_block_reason_and_the_two_verdicts_still_work(self):
         blocked = self.add_card("t_blocked", status="blocked")
