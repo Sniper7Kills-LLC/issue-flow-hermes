@@ -692,7 +692,7 @@ made afterwards. Facts below marked "run live" come from
 v0.23.6). Rules of sections 1 and 10.2 apply. Anything the real tools contradict is
 reported, not worked around.
 
-Not in this section yet: `idea hand-off` (creates the repositories).
+`idea hand-off` is in 12.31 (the layout and the dry run) and 12.32 (the writes).
 
 ### 12.1 Registry
 
@@ -2984,7 +2984,150 @@ Reserved for issue #18. Not built yet.
 
 ### 12.31 The layout of a plan, and a hand-off that only looks
 
-Reserved for issue #26. Not built yet.
+Cause (issue #26): after `idea approve`, nothing reads the repository layout of the plan. Nothing
+says what a hand-off would do. This section is the half that reads. The writes are in 12.32.
+
+Owner decisions (2026-12-25, issue #4): a client matches a GitHub organisation. One idea can make
+projects in several clients. There is no separate repository for the main plan.
+
+#### The layout
+
+The file is `docs/specs/repositories.json` of the planning folder. The skill `project-planner`
+gives its format. It is an object with a `repositories` list, or a bare list as `idea approve`
+accepts it. Each entry gives these values:
+
+| Value | Rule |
+|---|---|
+| repository | `repository` (`owner/name`) when it is there, else `<owner>/<name>`. Without `owner`, the owner is the one that `add --create-repo` takes for the idea's client: the client's `githubOwner`, else the setting `github.owner`, else the default of `gh`. When `repository` and `owner` are both there, `repository` must equal `<owner>/<name>` without case. |
+| project slug | `name` in lower case. Each run of characters other than `[a-z0-9]` is one `-`. No `-` at the ends. It must be a valid project slug, and no other entry can have it. |
+| `features` | Paths below `docs/specs/`. Each must be a regular file there, and not a link. One file can be in several entries. |
+| `needs[].from` | The `name` of another entry. A cycle is allowed. |
+| `visibility` | `private`, `internal` or `public`. `mirrored` counts as `private`. A missing value is `private`. |
+| `branch_model` | `trunk` or `dev-and-live`. A missing value is `trunk`. |
+
+A missing `features` or `needs` is an empty list. Two entries cannot name the same repository.
+
+The command finds every problem of the file before it reads a repository. One message lists them all, in
+the order of the entries, joined with `; `:
+
+```
+the repository layout has 2 problems: inventory-web: docs/specs/features/09-x.md is not there; inventory-api: needs "billing", which is no entry
+```
+
+With one problem the message says `has 1 problem`. `<entry>` is the `name` of the entry, or
+`entry N` (from 1) when it has no name.
+
+| Problem | Text |
+|---|---|
+| No file | `docs/specs/repositories.json is not there` |
+| Not JSON | `docs/specs/repositories.json is not valid JSON: <reason of the parser>` |
+| No list, or an empty one | `docs/specs/repositories.json names no repository` |
+| A link, or another file that cannot be read | `spec path 'repositories.json' is not valid: <why>` (the path rules of 11.7) |
+| An entry that is not an object | `entry N: is not an object` |
+| No name | `entry N: has no name` |
+| No slug from the name | `<entry>: the name gives no valid project slug` |
+| The same slug twice | `<entry>: the project slug "<slug>" is the slug of "<first entry>" too` |
+| A bad `owner` | `<entry>: owner "<owner>" is not a GitHub user or organisation name` |
+| A bad `repository` | `<entry>: repository "<value>" is not owner/name` |
+| The two forms disagree | `<entry>: repository is "<value>", but owner and name give "<owner>/<name>"` |
+| No `repository`, and the name is no repository name | `<entry>: "<name>" is not a valid repository name` |
+| The same repository twice | `<entry>: the repository <owner>/<name> is the repository of "<first entry>" too` |
+| `features` is no list | `<entry>: features is not a list` |
+| A path outside `docs/specs` | `<entry>: features holds "<value>", which is not a path below docs/specs` |
+| A missing feature file | `<entry>: docs/specs/<path> is not there` |
+| `needs` is no list | `<entry>: needs is not a list` |
+| An item without `from` | `<entry>: needs has an item without "from"` |
+| An entry that needs itself | `<entry>: needs "<name>", which is this entry` |
+| An unknown name | `<entry>: needs "<name>", which is no entry` |
+| A bad visibility | `<entry>: visibility "<value>" is not private, internal, public or mirrored` |
+| A bad branch model | `<entry>: branch_model "<value>" is not trunk or dev-and-live` |
+
+#### The client of an entry
+
+The owner of an entry is the part of its repository before `/`. The client is the first of these:
+
+1. The idea's client, when its `githubOwner` is the owner, without case.
+2. The one client whose `githubOwner` is the owner, without case.
+3. A client whose slug is the owner in lower case.
+4. A new client. Its slug is the owner in lower case, and its `githubOwner` is the owner.
+
+When several clients name the owner and none is the idea's client, the command exits 1:
+
+```
+inventory-web: the clients acme and acme-labs both name the GitHub owner acme; set one of them
+```
+
+With three or more, the text is `the clients a, b and c all name`.
+
+#### `projects.py idea hand-off --slug S --dry-run [--only NAME,...]`
+
+It changes nothing: it writes no file, makes no client, sends no message and calls no write command.
+The checks, in this order, each with exit 1:
+
+| Refusal | Text |
+|---|---|
+| The status of the idea is not `approved` or `handed-off` | `idea '<slug>' is '<status>'; approve the plan first` |
+| The planning folder is no git repository | `there is no planning folder at <path>` |
+| The spec status in `docs/specs/spec.md` is not `approved` (`none` when there is none) | `the spec of idea '<slug>' has the status '<status>'; the lead has not confirmed the approval yet` |
+| The planning folder has an uncommitted change, or an untracked file | `the planning folder has uncommitted changes: <paths, joined with ", ">` |
+
+Then come the problems of the layout, an unknown name of `--only`
+(`no repository named <name> in the layout`), and the clients. `--only` takes the `name` of each
+entry, joined with `,`. The layout is always checked as a whole.
+
+Without `--dry-run`, until 12.32 replaces it: `the hand-off is not built yet; use --dry-run`.
+
+Output:
+
+```
+{"slug", "commit": "<HEAD of the planning folder>", "dryRun": true,
+ "clients": [{"slug", "githubOwner", "new": bool}],
+ "repositories": [{"name", "slug", "repository", "client", "path", "visibility", "branchModel",
+                   "features": [...], "sharedFeatures": [...], "needs": [...], "neededBy": [...],
+                   "state": "create"|"empty"|"project"|"refused", "reason": null or text}]}
+```
+
+- `clients` lists each client of the listed entries once. `githubOwner` is the stored value, so it
+  can be `null` for a client of rule 3.
+- `path` is `<data dir of the client>/<client>/<slug>`. In the state `project` it is the path of
+  that project.
+- `sharedFeatures` are the features that another entry of the layout has too.
+- `needs` and `neededBy` are entry names. They name entries that `--only` leaves out, too.
+
+#### The states
+
+A project belongs to the idea when its slug is in `projects` of the idea, or its `idea` is the slug
+of the idea.
+
+| `state` | Meaning |
+|---|---|
+| `project` | A project of this idea names the repository. `gh` is not asked. |
+| `create` | The repository does not exist. |
+| `empty` | It exists and has no commit. Or it has one branch with one commit, and `README.md` is its only file. |
+| `refused` | It cannot be used. `reason` says why. |
+
+| Reason | Text |
+|---|---|
+| Commits, and no project of this idea | `<owner>/<name> exists and has commits; it is not a project of this idea` |
+| Another project has the slug | `the slug '<slug>' belongs to another project` |
+| Another project has the path | `the path <path> belongs to the project '<slug>'` |
+
+The command reads GitHub with these calls, all of them reads:
+`gh repo view <owner>/<name> --json isEmpty`, and for a repository that is not empty
+`gh api repos/<owner>/<name>/commits?per_page=2`, `.../branches?per_page=2` and `.../contents`
+(GitHub REST, "List commits" and "Get repository content"). The text
+`Could not resolve to a Repository` of `gh repo view` is the state `create`. Every other failure,
+and no answer within 25 seconds, is an error of the command with exit 1:
+`cannot read the repository <owner>/<name>: gh failed: <reason>`.
+
+#### Code and tests
+
+`read_layout`, `entry_client` and `entry_state` of `projects.py` return data and print nothing;
+12.32 and 12.35 use them. Tests: `tests/test_handoff.py`. Its function `invented_idea` makes the
+planning folder of an invented idea with three repositories in two organisations. Cases: the whole
+object and no write; `--only`; each refusal; each problem of the layout; both forms of a repository;
+the default owner; the four rules of the client and two clients with one owner; the four states,
+each reason and a failing `gh`.
 
 ### 12.32 The hand-off of an approved plan
 
