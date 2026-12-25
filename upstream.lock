@@ -832,3 +832,33 @@ path = "profiles/if-challenger/SOUL.md"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/projects/ssh"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "plugins/issue-flow-oversight/__init__.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "plugins/issue-flow-oversight/plugin.yaml"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_oversight.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_transfer.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

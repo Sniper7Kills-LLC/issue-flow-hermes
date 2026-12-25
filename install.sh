@@ -32,15 +32,19 @@
 #   --force-soul       overwrite a non-empty SOUL.md that differs from the repository's
 #   --dry-run          print every action, change nothing
 #   --uninstall        remove every installed skill and the guards; keep SOUL.md and the profiles
-#                      (toolsets and models are not touched)
-#   --dashboard-plugin install only the projects dashboard plugin (no profile is needed or touched):
+#                      (toolsets and models are not touched). With --dashboard-plugin it removes what
+#                      that option installs, plugins/issue-flow-oversight/ too, and nothing else.
+#   --dashboard-plugin install only the two plugins and their scripts (no profile is needed or touched):
 #                      plugins/issue-flow-projects/ -> <target>/plugins/issue-flow-projects/ and
+#                      plugins/issue-flow-oversight/ -> <target>/plugins/issue-flow-oversight/ and
 #                      scripts/projects.py -> <target>/issue-flow/projects.py and
 #                      scripts/room_client.py -> <target>/issue-flow/room_client.py, each replaced
-#                      whole, unchanged when identical. Prints ACTION lines: the plugin must be enabled
-#                      (`hermes plugins enable issue-flow-projects`); config is not edited.
-#                      With --uninstall: remove all three; projects.json is never touched.
-#                      The package's desktop half (desktop/plugin.js, for the Hermes desktop app and
+#                      whole, unchanged when identical. Prints ACTION lines: the projects plugin must be
+#                      enabled (`hermes plugins enable issue-flow-projects`); config is not edited.
+#                      With --uninstall: remove these four; projects.json is never touched.
+#                      The oversight plugin is never enabled here: README.md, "The oversight agent", has
+#                      the steps for one profile.
+#                      The desktop half of the projects plugin (desktop/plugin.js, for the Hermes desktop app and
 #                      the Webapp) travels in that same folder. Nothing is copied to
 #                      <target>/desktop-plugins/ here: Hermes does that itself, with its own
 #                      .hermes-package.json marker, when the app or the gateway next scans (Rescan).
@@ -698,6 +702,9 @@ PLUGIN_SRC="$REPO/plugins/$PLUGIN_NAME"
 PLUGIN_DST="$HERMES_ROOT/plugins/$PLUGIN_NAME"
 SCRIPT_SRC="$REPO/scripts/projects.py"
 SCRIPT_DST="$HERMES_ROOT/issue-flow/projects.py"
+OVERSIGHT_NAME=issue-flow-oversight
+OVERSIGHT_SRC="$REPO/plugins/$OVERSIGHT_NAME"
+OVERSIGHT_DST="$HERMES_ROOT/plugins/$OVERSIGHT_NAME"
 ROOM_SRC="$REPO/scripts/room_client.py"
 ROOM_DST="$HERMES_ROOT/issue-flow/room_client.py"
 DESKTOP_COPY="$HERMES_ROOT/desktop-plugins/$PLUGIN_NAME"   # Hermes' own copy of desktop/plugin.js
@@ -723,6 +730,9 @@ check_dashboard_sources() {
   local f
   for f in plugin.yaml __init__.py dashboard/manifest.json dashboard/dist/index.js dashboard/plugin_api.py desktop/plugin.js; do
     [ -f "$PLUGIN_SRC/$f" ] || die "missing $PLUGIN_SRC/$f"
+  done
+  for f in plugin.yaml __init__.py; do
+    [ -f "$OVERSIGHT_SRC/$f" ] || die "missing $OVERSIGHT_SRC/$f"
   done
   [ -f "$SCRIPT_SRC" ] || die "missing $SCRIPT_SRC"
   [ -f "$ROOM_SRC" ] || die "missing $ROOM_SRC"
@@ -777,13 +787,31 @@ install_dashboard() {
   local dstate
   dstate="$(desktop_copy_state)"
   say "desktop half: desktop/plugin.js is in $PLUGIN_DST/desktop/ ($dstate at $DESKTOP_COPY); Hermes copies it, this script does not"
-  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate"
+  local ostate
+  mkdir -p "$STAGE/oversight"
+  cp -R "$OVERSIGHT_SRC/." "$STAGE/oversight/"
+  find "$STAGE/oversight" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} + 2>/dev/null || true
+  if same_tree "$STAGE/oversight" "$OVERSIGHT_DST"; then
+    ostate=unchanged
+    say "plugin $OVERSIGHT_NAME unchanged: $OVERSIGHT_DST"
+  else
+    ostate=installed
+    [ -e "$OVERSIGHT_DST" ] && ostate=replaced
+    say "$ostate plugin $OVERSIGHT_NAME -> $OVERSIGHT_DST"
+    if [ "$DRY" = 0 ]; then
+      mkdir -p "$HERMES_ROOT/plugins"
+      rm -rf "$OVERSIGHT_DST"
+      cp -R "$STAGE/oversight" "$OVERSIGHT_DST"
+    fi
+  fi
+  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate oversight=$ostate"
   echo "ACTION NEEDED: enable the dashboard plugin (Hermes serves a user plugin only while enabled; config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins enable $PLUGIN_NAME"
   echo "ACTION NEEDED: in the Hermes desktop app or the Webapp open Capabilities > Plugins, press Rescan, then switch on both columns of the $PLUGIN_NAME row (Desktop: a package's desktop half starts off; Agent: serves its backend), restart the gateway, and open Projects in the sidebar."
   if [ "$dstate" = hand-installed ]; then
     echo "ACTION NEEDED: $DESKTOP_COPY holds a plugin.js that Hermes did not put there (no $PACKAGE_MARKER). Hermes never overwrites it, so the Projects page of this package will not load. Remove that folder, then press Rescan."
   fi
   echo "NOTE: for the web dashboard instead: restart the dashboard (stop it, run: HERMES_HOME=$HERMES_ROOT $HERMES_BIN dashboard) and reload the page; the tab is called Projects."
+  echo "NOTE: $OVERSIGHT_NAME is installed and not enabled. README.md, \"The oversight agent\", has the steps to enable it for one profile."
 }
 
 uninstall_dashboard() {
@@ -803,14 +831,23 @@ uninstall_dashboard() {
     [ "$DRY" = 1 ] || rm -f "$ROOM_DST"
     rstate=removed
   fi
+  local ostate=absent
+  if [ -e "$OVERSIGHT_DST" ]; then
+    say "remove plugin $OVERSIGHT_DST"
+    [ "$DRY" = 1 ] || rm -rf "$OVERSIGHT_DST"
+    ostate=removed
+  fi
   local dstate
   dstate="$(desktop_copy_state)"
-  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate"
+  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate oversight=$ostate"
   echo "ACTION NEEDED: take the plugin out of the enabled list (config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins disable $PLUGIN_NAME"
   case "$dstate" in
     copied) echo "NOTE: the desktop copy $DESKTOP_COPY is Hermes' own and is left for Hermes: it drops it at its next scan, now that the package is gone (Capabilities > Plugins > Rescan does it at once)." ;;
     hand-installed) echo "NOTE: $DESKTOP_COPY has no $PACKAGE_MARKER: it is not this package's copy and is left alone." ;;
   esac
+  if [ "$ostate" = removed ]; then
+    echo "NOTE: when a profile uses $OVERSIGHT_NAME, run in that profile: hermes plugins disable $OVERSIGHT_NAME. Then remove its link $HERMES_ROOT/profiles/<name>/plugins/$OVERSIGHT_NAME"
+  fi
 }
 
 # ---- main ---------------------------------------------------------------------------------

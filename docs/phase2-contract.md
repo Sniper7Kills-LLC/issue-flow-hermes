@@ -92,14 +92,16 @@ same commit. Every file under `U/` at the locked commit has exactly one entry.
   `light` and `standard` it means "no model override" in `verify` and `review-card`, and an
   error in `launch --tier` and `check --tier` (12.27). Two optional keys hold an object
   `{"model", "provider"}` each: `secondCheck` and `designWorker` (section 12.19).
-- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug; and
+- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug;
   `notifyTarget`, optional, the `hermes send --to` target for milestone notices (read by
-  the PM, not by a script).
+  the PM, not by a script); and `owner`, optional, the machine that owns the project
+  (section 12.20).
 - Board resolution in `cards.py`: `--board`, then the environment variable
   `ISSUE_FLOW_BOARD`, then the local file. None of them: exit 1.
 - `.issue-flow.json` `forge.type` (`github` or `gitea`) is read by `forge.py` (section 4).
 
-No script writes any of these files.
+`projects.py` writes the local file (sections 10.2 and 12.20). No script writes the other two
+files.
 
 ## 4. `skills/issue-flow-pm/scripts/forge.py`
 
@@ -138,6 +140,10 @@ Reading on GitHub: `gh issue view <n> --json labels,comments`. Reading on Gitea:
 CLI only. It imports `forge` and calls `worktree.py` (same directory) and
 `hermes kanban --board <slug> ...`. Global options: `--project <dir>` (default `.`),
 `--board <slug>`.
+
+Owner (section 12.20): when `.issue-flow.hermes.local.json` of `--project` has an `owner` other
+than `local`, only `block-reason`, `check-verdict`, `verify-verdict`, `wait` and `sweep` run. Every
+other command writes nothing and exits 1.
 
 The executable names come from the environment when set: `ISSUE_FLOW_HERMES_BIN` (default
 `hermes`). `forge.py` does the same with `ISSUE_FLOW_GH_BIN` and `ISSUE_FLOW_TEA_BIN`.
@@ -342,30 +348,38 @@ machine and is never committed.
  "projects": [{"slug": "widgets", "client": "acme", "path": "/abs/path/to/clone",
                "board": "if-widgets", "forge": {"type": "github", "owner": "acme", "repo": "widgets"},
                "discordChannel": "123456789012345678", "notifyTarget": "discord:123456789012345678",
-               "addedAt": "2026-12-02T05:00:00Z"}]}
+               "addedAt": "2026-12-02T05:00:00Z", "owner": "local"}]}
 ```
 
 `slug` matches `[a-z0-9][a-z0-9-]{0,40}` and is unique. `client` matches the same pattern.
-`discordChannel` and `notifyTarget` may be `null`. Writes are atomic (temporary file in the
+`discordChannel` and `notifyTarget` may be `null`. `owner` is `local` or the id of another
+machine; an entry without it is owned by `local` (section 12.20). Writes are atomic (temporary file in the
 same directory, then rename) and keep unknown keys.
 
 ### 10.2 `scripts/projects.py` (repository tool, installed to `$HERMES_HOME/issue-flow/projects.py`)
 
 Rules of section 1 apply (one JSON line on stdout, one line on stderr on failure, argument
 lists, no shell). Options for every command: `--hermes-home DIR`. Executables from
-`ISSUE_FLOW_HERMES_BIN`, `ISSUE_FLOW_GH_BIN`, `ISSUE_FLOW_GIT_BIN`.
+`ISSUE_FLOW_HERMES_BIN`, `ISSUE_FLOW_GH_BIN`, `ISSUE_FLOW_GIT_BIN`, `ISSUE_FLOW_SSH_BIN` (section 12.21).
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `list [--client C] [--cards]` | Read the registry. With `--cards`, add for each project the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). | `{"projects": [...]}` |
-| `show --slug S` | One entry, with `cards` as above, and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
-| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists. 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry. A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
-| `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
-| `remove --slug S [--archive-board]` | Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
+| `list [--client C] [--cards] [--parked]` | Read the registry. Print `owner` for each project (section 12.20). With `--cards`, add for each project that this machine owns the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). A project owned elsewhere has `cards` null, with no `hermes` call for its board (section 12.21). `--parked` does the same and adds `parkedCards` (section 12.42). | `{"projects": [...]}` |
+| `show --slug S` | One entry, with `owner` (section 12.20), `cards` as above (null for a project owned elsewhere, section 12.21), and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
+| `machines` | Print the saved SSH machines (section 12.21). | `{"machines": [...]}` |
+| `remote-status --slug S` | Read the board of a project that another machine owns, over SSH, and the PM digest (section 12.21). | the object of section 12.21 |
+| `parked show --slug S --card ID` | Read one parked card on the machine that owns the project (section 12.22). | the object of section 12.22 |
+| `parked answer --slug S --card ID --text-file F` | Write the answer of the operator to a parked card on that machine, and complete the card (section 12.22). | `{"slug", "card", "answered": true}` |
+| `request --slug S --title T --text-file F [--from NAME]` | Make one issue on the repository of the project, for every owner (section 12.42). | `{"slug", "issue", "url", "created": bool}` |
+| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
+| `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
+| `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
+| `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). | the object of section 12.23 |
+| `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
 
-It never creates labels, never writes `.issue-flow.json` and never starts a PM: the PM's
-Phase 0 does those.
+Only `request` creates a label (section 12.42). `projects.py` never writes `.issue-flow.json` and never
+starts a PM: the PM's Phase 0 creates the other labels and writes that file.
 
 ### 10.3 Discord channel binding
 
@@ -400,7 +414,8 @@ Source in this repository under `plugins/issue-flow-projects/dashboard/`: `manif
 dependency), optional `dist/style.css`, and `plugin_api.py` (a FastAPI `router`, mounted by
 Hermes under `/api/plugins/issue-flow-projects/`). Installed by
 `install.sh --dashboard-plugin` to `$HERMES_HOME/plugins/issue-flow-projects/`, together
-with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`.
+with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`. The same option copies the plugin
+`issue-flow-oversight` and does not enable it (section 12.42).
 
 - Backend routes call `projects.py` as a subprocess and return its JSON: `GET /projects`
   (`list --cards`), `GET /projects/{slug}`, `POST /projects` (add), `PATCH /projects/{slug}`
@@ -412,6 +427,7 @@ with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`.
 - UI: one tab "Projects". A table grouped by client: project, repository, board, cards by
   status, Discord channel. An "Add project" form (client, slug, existing path or clone URL,
   Discord channel id). Per project: edit channel, remove (with a confirm), show usage.
+  A project of another owner has none of these, and its usage route answers 409 (section 12.45).
   It uses the SDK's components and theme variables, and no external network resource.
 - The plugin shows registry and board state. It does not start, stop or talk to a PM.
 
@@ -552,7 +568,9 @@ whose status is not `approved` makes the row's next step "review the spec", not 
 and `GET /clients/full`, `POST /clients`, `PATCH /clients/{slug}`, `DELETE /clients/{slug}`,
 `GET /discord/channels`, `POST /discord/channels`, `GET /github/owners`, and `POST /projects`
 accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreate`,
-`discordName`). Each maps to one `projects.py` call.
+`discordName`). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
+`remote-status` (section 12.21). `GET /projects/{slug}/parked/{card}` maps to `parked show` and
+`POST /projects/{slug}/parked/{card}/answer` to `parked answer` (section 12.22).
 
 ### 11.6 The page (desktop half)
 
@@ -569,7 +587,8 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   channels bound to another project shown as taken), "new channel" (name default = slug,
   under the client's category). A failing Discord or GitHub lookup shows its error beside
   that part and leaves the rest of the form usable.
-- **After a project is added**, and on each project row: a "Next step" text that depends on
+- For a project on another machine, see section 12.24.
+- **After a project is added**, and on each local project row: a "Next step" text that depends on
   `state`: no `.issue-flow.json` and no spec: planning. It shows the prompt to give the PM
   ("Load the skill project-planner and plan this project. Repository: <path>. Board:
   <board>." for an empty repository, "project-inherit" wording for one with code) with a
@@ -591,7 +610,8 @@ Webapp has no way to open those files, and the comment layer keeps its state in
 `localStorage`, which a sandboxed frame does not have.
 
 Design: the page shows the rendered spec read-only in the SDK's `SandboxedFrame`, and has
-its own comment panel that writes `docs/specs/review-comments.md` in the format the
+its own comment panel. For a project on another machine the panel only shows comments (12.24).
+For a local project it writes `docs/specs/review-comments.md` in the format the
 planner already reads (`skills/project-planner/references/spec-format.md`, section Review
 comments, and the parser in `scripts/render-spec.py`: the file written here must
 round-trip through that parser; a test proves it with the real parser). Nothing here runs
@@ -603,8 +623,8 @@ a script of the repository, commits, or pushes.
 |---|---|---|
 | `spec show --slug S` | `GET /projects/{slug}/spec` | `{"exists": bool, "status": front-matter status or null, "title", "rendered": bool (spec.html is there), "stale": bool (a markdown file is newer than spec.html), "pages": [{"path", "title", "kind": "index"\|"feature"\|"page"\|"mockup", "sections": [{"id", "title"}]}], "comments": [{...as parsed..., "status": "open"\|"resolved"}], "open": n}` |
 | `spec page --slug S --path P` | `GET /projects/{slug}/spec/page?path=P` | `{"path", "html"}`: that file of the rendered site as one self-contained document |
-| `spec comment --slug S --page P [--section ID] --text T [--author A]` | `POST /projects/{slug}/spec/comments` | adds one comment with `status: open`; prints the new comment and `open` |
-| `spec comment-remove --slug S --id ID` | `DELETE /projects/{slug}/spec/comments/{id}` | removes a comment that is still `open` and was added through this tool |
+| `spec comment --slug S --page P [--section ID] --text T [--author A]` | `POST /projects/{slug}/spec/comments` | adds one comment with `status: open`; prints the new comment and `open`; refused for a project of another owner (section 12.20) |
+| `spec comment-remove --slug S --id ID` | `DELETE /projects/{slug}/spec/comments/{id}` | removes a comment that is still `open` and was added through this tool; refused for a project of another owner (section 12.20) |
 
 Rules:
 
@@ -2036,23 +2056,593 @@ Not run live at the time of writing: a full member with two checks.
 
 ### 12.20 An owner for each project
 
-Reserved for issue #8. Not built yet.
+Cause. Nothing recorded which machine owns a project. Two registries could list one project
+and two bots could hold its channel prompt. A change on the wrong machine was accepted
+without a message.
+
+**Registry.** Each entry of `projects` has `owner`: `local`, or the id of another machine as
+this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
+
+- An entry without the key is owned by `local`.
+- `add` writes `"owner": "local"`. It removes an `owner` key that the local file of the clone
+  still has. `set` of a project that `local` owns does the same.
+- `list` and `show` always print `owner`, also for an entry without the key.
+- A read command never writes the registry.
+
+**Refusal.** For a project whose owner is not `local`, these commands write nothing and exit 1:
+
+- `set` with `--client`, `--discord-channel` or `--notify-target`
+- `remove`, with and without `--archive-board`
+- `spec comment` and `spec comment-remove` with a project slug
+
+An idea has no owner, so `spec ... --idea` is not refused. Read commands work as before. These
+commands write for a project of another owner, and are not refused:
+
+- `set --owner`, as this section says below.
+- `request`: it makes an issue on the forge, which is the same for every owner (section 12.42).
+- `parked answer`: it writes on the board of the owner (section 12.22).
+- `transfer`, and the internal command `transfer-step`: they move the project (section 12.23).
+
+The message of a refusal is:
+
+```
+projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine
+```
+
+`add` of a slug that is there and owned elsewhere exits 1:
+
+```
+projects.py: project 'widgets' already exists and is owned by machine 'thebeast'
+```
+
+**`set --slug S --owner M`.** This command is the only way to change the owner by hand. `transfer`
+(section 12.23) uses the same steps on both machines. `set --owner` is
+allowed for every owner. It stands alone. With `--client`, `--discord-channel` or
+`--notify-target` it exits 1:
+
+```
+projects.py: give --owner without other options
+```
+
+An id that breaks the pattern exits 1:
+
+```
+projects.py: machine id 'a b' is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{0,63}
+```
+
+The function `change_owner` first reads the local file of the clone. A file that is not a JSON
+object stops the command before any write. Then the function does these steps in this order:
+
+1. The channel. When `M` is another machine, it removes the route, the channel prompt and the
+   free response entry of the project's channel. When `M` is `local` and the entry has a
+   channel, it makes the three writes of section 11.3.
+2. The local file. When the clone is there, it writes `"owner": "M"` to
+   `.issue-flow.hermes.local.json`, or removes `owner` for `local`. It also writes `board` and
+   `notifyTarget` of the entry, as `set` does.
+3. The registry. It stores `owner`. `discordChannel` and `notifyTarget` stay in the entry.
+
+The function writes the registry last. After a failure the old owner stays, and the same command
+completes the change. The same owner again gives the same end state and exit 0.
+
+The output is that of `set`. `gateway` is there when the route changed, also when the command
+removed it. For another machine without a saved SSH machine of that id, `warnings` has this
+text, and the owner is stored all the same:
+
+```
+no saved SSH machine 'aibox' on this host; its status cannot be read here
+```
+
+**Saved SSH machines.** `load_machines(home)` reads the `connections` list of
+`<hermes home>/gateway-connections.json`, the file of the Hermes desktop app. It gives
+`{id, label, host, user, port, key, hermes}` for each `kind: ssh` entry. It leaves out an entry
+whose `host` or `user` is not a plain name of letters, digits, `.`, `_` and `-`. So no value
+can reach `ssh` as an option. A missing or unreadable file gives no machines.
+
+**`cards.py`.** `.issue-flow.hermes.local.json` of `--project` can have an `owner` other than
+`local`. Then every command except `block-reason`, `check-verdict`, `verify-verdict`, `wait` and
+`sweep` writes nothing and exits 1. The check comes before any Kanban, git or forge call:
+
+```
+cards.py: owner: this project is owned by machine 'thebeast'; run its cards there
+```
+
+The allowed commands are the constant `OWNER_FREE_COMMANDS`. `sweep` is one of them because it only
+removes scratch directories of finished cards on this machine. After a transfer they are still here.
+`requeue` is refused, because it can start work on this machine.
+
+**Plugin.** `status_for` gives 409 for the two texts with `is owned by machine`. The plugin
+version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the
+version covers all of epic #7. The page does not change.
+
+Tests:
+
+- `tests/test_projects.py` `Owner`: the exact entry of `add`; `list` and `show` with and without
+  the key, and the registry bytes; each refused command of `set` and `remove`; the text of
+  `add`; `set --owner` there and back, run twice; `--owner` with another option; the id
+  pattern; the warning; `load_machines`.
+- `tests/test_projects.py` `OwnerSpec`: `spec comment` and `spec comment-remove` are refused,
+  and the spec can still be read.
+- `tests/test_cards.py` `OwnerTest`: each writing command is refused with no call; the five
+  other commands work.
+- `tests/test_projects_plugin.py`: `Errors` (409) and `Manifest` (`0.4.0`).
 
 ### 12.21 The status of a project on another machine
 
-Reserved for issue #9. Not built yet.
+Cause. The Projects page reads only the local board. The operator cannot see a project that
+another machine owns. The board of the same name on this machine is the old one.
+
+**`machines`.** It prints `{"machines": [{"id", "label", "host"}]}`: one object for each entry of
+`load_machines` (section 12.20). It never prints the user, the port, the key path or the path of
+`hermes`. An entry with a host or a user that starts with `-` or holds a space is left out. With no
+file, or a file that cannot be read, the list is empty.
+
+**SSH.** One function, `remote_json(machine, script, request, timeout=None)`, runs a Python script on
+a saved machine and returns its JSON answer. The argument list is, in this order:
+
+1. `ssh`, or `ISSUE_FLOW_SSH_BIN`.
+2. `-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=10`.
+3. With a saved key: `-i <key> -o IdentitiesOnly=yes`. A leading `~` of the key path is expanded.
+4. With a saved port: `-p <port>`.
+5. `user@host`, or `host` without a saved user.
+6. One argument: `python3 - <request>`. The request is one JSON object, quoted for the shell.
+
+- The script goes in through stdin.
+- The function adds `hermes` to the request: the saved `remoteHermesPath`, or `""`.
+- The script takes that `hermes`, else the one on `PATH`, else `~/.local/bin/hermes`. `~/` at the start of
+  the path means the home directory on the other machine. Every other path is used as it is (section
+  12.44).
+- The answer is the last line of stdout that starts with `{`.
+- A call ends after 25 seconds, or after `timeout` seconds when the caller gives it.
+- A failure raises `RemoteError` with one line: no `ssh`, a nonzero exit, no answer in time, or no
+  JSON object.
+
+The script of this section runs `hermes kanban --board B list --json` and nothing else. It installs
+and writes nothing on the other machine. `parked show` and `parked answer` (section 12.22) use the
+same function. The script of `parked answer` writes on the board there. `transfer` (section 12.23)
+uses its inner function `ssh_json(machine, command, script="", timeout=None, limit=300)`, which takes
+any last argument and does write there.
+
+**`remote-status --slug S`** reads and writes nothing on this machine. It prints:
+
+```
+{"slug", "owner", "ok": bool, "error": null or text, "fetchedAt": "<UTC time>",
+ "counts": {"<status>": n} or null,
+ "cards": [{"id", "title", "assignee", "status", "createdAt", "startedAt", "parked"}],
+ "digest": {"text", "url", "updatedAt"} or null, "digestError": null or text}
+```
+
+- The board is the `board` of the registry entry.
+- `counts` holds every status except `archived`, as `list --cards` counts a local board.
+  `list --json` without `--archived` leaves archived cards out.
+- `cards` holds the cards in `running`, `review` and `blocked`, in this order of status. In each
+  status the oldest card is first.
+- `createdAt` and `startedAt` are the `created_at` and `started_at` of `hermes`: seconds since 1970,
+  or null.
+- `parked` is `WILL`, `AIBOX` or `OPS` for a blocked card whose title starts with `WILL:`, `AIBOX:`
+  or `OPS:`. It is null for every other card.
+
+**The digest** comes from the forge, not over SSH. It is read also when the machine does not answer.
+
+- The command is `gh issue list --repo <owner>/<repo> --state open --label flow:status
+  --search sort:updated-desc --limit 100 --json body,updatedAt,url`. It ends after 25 seconds.
+- `gh` sorts by creation without the search. The limit could then drop the issue that was updated
+  last.
+- The issue is the one with the latest `updatedAt`.
+- `text` is the text between the first `<!-- issue-flow:begin ... -->` and the next
+  `<!-- issue-flow:end ... -->` of its body, without the outer white space, at most 6000 characters.
+- With no such issue, `digest` and `digestError` are null.
+- With no marked text in that issue, `digest` and `digestError` are null. An older issue is not read.
+
+`digestError` is one of these texts, and `digest` is then null:
+
+```
+no digest: the forge is gitea
+no digest: the forge is not known
+no digest: gh failed: <reason>
+no digest: gh did not answer within 25 seconds
+no digest: gh printed no list of issues
+```
+
+**A machine that cannot be read** is not a failure of the command. The exit is 0, `ok` is false,
+`counts` is null and `cards` is empty. `error` is one line:
+
+| Case | `error` |
+|---|---|
+| no answer in time | `no answer within 25 seconds` |
+| `ssh` cannot start | `ssh could not start: <reason of the system>` |
+| `ssh` does not know the host key, or the host refuses the key | the text of section 12.44, which says what to do |
+| `ssh` ends with another error, for example a refused connection | its last line, or `ssh exit <n>` |
+| no JSON object, or an object of another shape | `the machine gave no answer that can be read` |
+| `hermes` fails there, for example an unknown board | the last line of `hermes` |
+| the entry has no board | `the project has no board` |
+
+No key path and no credential is in `error` or `digestError`:
+
+- A line of `ssh` that starts with `Load key `, `Warning: Identity file ` or `no such identity` is
+  dropped.
+- The saved key path, as written and expanded, becomes `<key>`.
+- The user part of a URL, also with an `@` in the password (section 12.44), a GitHub or `sk-` token, the
+  word after `Bearer`, and the value after `token=`, `password=`, `secret=` or `api_key=` become `***`.
+- Control characters become spaces. The line is cut at 300 characters. A caller of `ssh_json` can
+  give another `limit` for the output of a failed command.
+
+**Errors, exit 1:**
+
+```
+projects.py: project 'widgets' is owned by this machine; use show
+projects.py: no saved SSH machine 'thebeast' on this host
+```
+
+**`list --cards` and `show`.** A project that another machine owns has `cards` null and
+`state.openCards` null. No `hermes` call is made for its board. The other projects do not change.
+
+**Route.** `GET /projects/{slug}/remote` maps to `remote-status`. It answers 200 with the object. It
+answers 409 for `is owned by this machine` and 503 for `no saved SSH machine`.
+
+Tests:
+
+- `tests/fixtures/projects/ssh` is a fake `ssh`. It logs its arguments and runs the command on this
+  machine with the Hermes state of another machine. No test opens a connection.
+- `tests/fixtures/projects/gh` answers `issue list`, with the order and the limit of the real `gh`.
+- `tests/fixtures/projects/hermes` leaves archived cards out of `list --json`, as the real one does.
+- `tests/test_projects.py` `Machines`: the three keys, the entries that are left out, no file.
+- `tests/test_projects.py` `RemoteSsh`: the whole argument list with and without key, port and user;
+  a request with quotes and spaces; the three places of `hermes`; the one remote call.
+- `tests/test_projects.py` `RemoteStatus`: the exact object for cards in every status; the board of
+  the entry; no write; the two errors.
+- `tests/test_projects.py` `RemoteDigest`: two issues, more issues than the limit, none, a body
+  without markers, a long text, a failing and a missing `gh`, output that is no list, a Gitea
+  project.
+- `tests/test_projects.py` `RemoteFailures`: each row of the table, and the removal of key paths and
+  credentials.
+- `tests/test_projects.py` `OwnedElsewhereCards`: `list --cards` and `show`.
+- `tests/test_projects_plugin.py` `Errors`: 409, 503, 404, 400, and 200 with the object.
 
 ### 12.22 Parked cards of another machine
 
-Reserved for issue #10. Not built yet.
+Cause. A PM without an operator parks a decision as a blocked card. The title of that card starts
+with `WILL:`, `AIBOX:` or `OPS:`. An operator on another machine could not read or answer it.
+`remote-status` (section 12.21) only lists such a card.
+
+Both commands work for every owner. For a project that another machine owns, each command makes one
+SSH call with `remote_json` (section 12.21). The script of that call resolves `hermes` as section
+12.21 says. It does all checks and writes in that one call. Nothing is installed there.
+
+For a project that this machine owns, the same script runs here, without SSH (section 12.42). It runs
+with `python3 -I`, so a file in the current directory cannot replace a module. It takes `hermes` from
+`ISSUE_FLOW_HERMES_BIN`, else as section 12.21 says. The steps, the objects and the texts are the
+same. "The owner's machine" below is this machine then. Its id is `local`, also in the text `machine
+'local' did not answer`.
+
+The card id matches `t_[0-9a-f]{4,32}`.
+
+**`parked show --slug S --card ID`** writes nothing. It runs `hermes kanban --board B show ID
+--json` on the owner's machine and prints:
+
+```
+{"slug", "owner", "card", "kind": "WILL"|"AIBOX"|"OPS", "title", "status", "body",
+ "comments": [{"author", "body", "createdAt"}]}
+```
+
+- `slug`, `owner` and `card` are the values of the calling machine. The other machine cannot replace them
+  (section 12.44).
+- The card is a parked card when its title starts with one of the three prefixes. The status can
+  be any status.
+- `title` is the title without the prefix and without the outer white space.
+- `body` is the body of the card, or `""` for a card without one.
+- `comments` are in the order of `hermes`, which is oldest first. `createdAt` is the `created_at` of
+  `hermes`: seconds since 1970.
+
+**`parked answer --slug S --card ID --text-file F`** answers the card.
+
+The text is the content of `F`, read as UTF-8, with these rules:
+
+- A byte order mark is dropped. A CRLF line end becomes a newline.
+- White space at the end is dropped first, because Hermes drops it from a comment. The checks
+  below then run on the text that stays, in this order.
+- It is not empty.
+- The only control characters it can hold are newline and tab. A lone CR, which is not part of a
+  CRLF line end, is refused. U+2028, U+2029 and U+FEFF are refused too.
+- It has at most 2000 characters. Hermes truncates a comment over 2048 characters.
+
+The comment is `Answer from the operator:`, an empty line, and the text. On the owner's machine the
+script does these steps in this order:
+
+1. It reads the card with `show ID --json`. A card without one of the prefixes is refused.
+2. A `done` card that holds exactly this comment is answered. The script writes nothing.
+3. A card that is not `blocked` is refused.
+4. When the card does not hold exactly this comment, the script runs `hermes kanban --board B comment
+   ID <comment>`.
+5. It runs `hermes kanban --board B complete ID --result "answered by the operator; see the last
+   comment"`.
+
+The output is `{"slug", "card", "answered": true}`. After a failure part-way the same command
+completes the answer, and the card gets no second comment.
+
+**Errors, exit 1.** Each one writes nothing. The one exception is a `did not answer` for a call that
+had started on the owner's machine. The same command then completes the answer.
+
+```
+projects.py: card id 'x' is not valid
+projects.py: cannot read the answer file: <reason>
+projects.py: the answer has a control character; only newline and tab are allowed
+projects.py: the answer is empty
+projects.py: the answer has 2001 characters; the limit is 2000
+projects.py: no saved SSH machine 'thebeast' on this host
+projects.py: the project has no board
+projects.py: card t_ab12 is not a parked card
+projects.py: card t_ab12 is done; it waits for no answer
+projects.py: machine 'thebeast' did not answer: <reason>
+```
+
+- The reason of `cannot read the answer file` is the reason of the system, or `it is not UTF-8
+  text`.
+- The reason of `did not answer` is a line of the table of section 12.21. A script there that cannot
+  run `hermes`, or cannot read its output, gives the same message with its own reason.
+- When `hermes` there ends with an error, the message is `projects.py: ` and the last line of
+  `hermes`. An unknown card gives `projects.py: no such task: t_ab12`. A failed `complete` is such
+  an error, and the comment then stays on the card.
+- A line from the other machine is cleaned as section 12.21 says. So is the status in `card t_ab12 is
+  done` (section 12.44).
+
+**Routes.** `GET /projects/{slug}/parked/{card}` maps to `parked show`. `POST
+/projects/{slug}/parked/{card}/answer` with the body `{"text": "..."}` maps to `parked answer`. The
+backend passes the text to the script in a file and removes the file after the call. Both routes
+answer 200 with the object of the command.
+
+| Status | Case |
+|---|---|
+| 400 | a bad slug, card id or text; an unknown field |
+| 404 | an unknown project; `no such task` |
+| 409 | `is not a parked card`; `waits for no answer`; `the project has no board` |
+| 502 | `did not answer`; a failed `hermes` on the other machine (section 12.45) |
+| 503 | `no saved SSH machine` |
+
+Not in this section: the page (section 12.24).
+
+Tests:
+
+- `tests/fixtures/projects/hermes` answers `show --json`, `comment` and `complete` on a board, with
+  the messages of the real CLI. `comment` stores the text without the outer white space.
+- `tests/test_projects.py` `ParkedShow`: the exact object for each of the three kinds, the order of
+  the comments, one SSH call, no write, an empty body, a card without a prefix, an unknown card.
+- `tests/test_projects.py` `ParkedAnswer`: the calls to `ssh` and `hermes`, the exact comment and
+  result; a text with quotes, `$(...)`, a backquote, a newline and a leading dash; 2000 characters;
+  CRLF; a second run after a failed `complete`; a `done` card with the same and with another answer;
+  each status that is not `blocked`.
+- `tests/test_projects.py` `ParkedRefusals`: each error text, with no write; a lone CR.
+- `tests/test_projects.py` `ParkedHere`: a project of this machine (section 12.42).
+- `tests/test_projects_plugin.py` `ParkedRoutes`: the objects of both routes and each status; a lone
+  CR and a CRLF in the body.
 
 ### 12.23 Moving a project between two machines
 
-Reserved for issue #11. Not built yet.
+Cause. The operator moved a project by hand: clone, board, registry entry, channel prompt and
+free response entry on the new machine, then the removal on the old one. A forgotten step gives
+two PMs, or two answers to one message.
+
+Decisions (architect and PM, 2026-12-25):
+
+- The machine that holds the SSH entry of the other one runs both halves. The other machine needs
+  no key.
+- The board is not copied. The target gets a new board with the same slug. The work continues from
+  the forge.
+- Uncommitted files are listed and never copied.
+- The project moves in both directions from the calling machine. A second run after a failure must
+  still know the other side, so there is no `--to local`.
+
+```
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--dry-run]
+```
+
+- `--to M` sends a project that is here. `--from M` fetches one that is there. With `--from` the
+  registry entry may be missing here. `M` is the id of a saved SSH machine (section 12.20).
+- `--dest` is the clone folder on the target. The default is the rule of `add` on that machine. A
+  target that has an entry keeps its folder, and `warnings` says so.
+- `--as` is the name that the source stores for this machine. It goes with `--from` only. The
+  default is the short host name in lower case.
+
+**The other half.** The local half and the other half are the same functions. The other half runs
+over SSH, with the argument list of section 12.21 and this last argument:
+
+```
+python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STEP --request JSON
+```
+
+- `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `take` or `release`.
+- The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
+  there. `~/` at its start is the home directory there (section 12.44). Without a saved path the step takes
+  the `hermes` of section 12.21.
+- A call ends after 900 seconds. The line of a failed command is cut at 2000 characters, because a
+  refusal can name many cards.
+- An `http` or `https` URL loses its user part before it goes to the other machine.
+
+**Steps**, in this order. Each one is safe to run again.
+
+1. **`inspect`**, on the source and then on the target. It writes nothing. It asks `origin` for its
+   branches, and it downloads their commits into the object store of the clone. No ref and no file
+   changes. It refuses in these cases, checked in this order:
+   - The source does not own the project. A project that the source gave to this target already is
+     allowed, and the steps that are left are done.
+   - A card of the source board is in `running`, `ready`, `scheduled` or `triage`.
+   - A card of the source board is in `review`, and `kanban.review_dispatch` of the source is not `false`
+     (section 12.44).
+   - The local default branch has commits that the default branch of `origin` lacks.
+   - A branch and its counterpart on `origin` both have commits that the other one lacks.
+   - The target has the slug with another repository or another board.
+   - The source gave the project away already, and the target gave it to a third machine. A second
+     run of an old transfer must not make a second owner.
+2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
+   has, to the same name. It never uses force. It never pushes the default branch. It checks the
+   branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
+   the next run finds the same list. Without it, a refused branch whose commits are on another
+   pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
+3. **`take`**, on the target. It first refuses a board that is archived or that belongs to another folder,
+   and then changes nothing (section 12.44).
+   - Without an entry it does the steps of `add --clone`, with the `origin` URL, the client, the
+     board, the channel and the notify target of the source.
+   - With an entry it makes the clone and the board again when they are missing. It runs `git fetch
+     origin` in the clone. It takes the client, the channel and the notify target of the source,
+     because an old entry can name an old channel. Then it does the steps of `set --owner local`.
+     When an earlier transfer was complete, the target keeps its own three values.
+   - A clone that is there already gets `git fetch origin` in both cases.
+4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
+   card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
+   card that is not `done` or `archived`. A card
+   that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
+   the owner last, so the owner marks the end of the transfer. The comment is:
+
+```
+Moved: this project now runs on machine 'thebeast'. This card stays here as a record; do not run it.
+```
+
+**Output:**
+
+```
+{"slug", "from", "to", "pushed": ["issue/5-x"],
+ "target": {"path", "board", "created": {...}}, "commented": ["t_a"],
+ "left": {"dirty": [{"worktree", "files": ["..."]}], "detached": [{"worktree", "commit"}],
+          "cards": ["t_a"]},
+ "gateway": {"source": {...} or null, "target": {...} or null}, "warnings": [...]}
+```
+
+- `from` and `to` are the machine id, and `local` for the calling machine.
+- `created` is that of `add`. For a target with an entry it is `{"clone": bool, "board": bool}`.
+- `commented` holds the cards that got the comment in this run. `left.cards` holds every card of
+  the source board that is not `done` or `archived`.
+- `dirty` holds the modified and untracked files that no ignore rule covers, for the main checkout
+  and each worktree. It holds at most 50 files for each one.
+- `detached` holds each worktree with a detached `HEAD` whose commit is on no branch of `origin`
+  and on no branch that this command pushes.
+- `gateway` holds the `gateway` object of `set` for each side, or null when no route changed.
+- Each text of `warnings` starts with `source: ` or `target: `.
+
+With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun": true, "pushed",
+"left", "warnings"}`. `pushed` holds the branches that a run would push.
+
+**Messages.** Each one is an error with exit 1. The refusals of step 1:
+
+```
+projects.py: project 'widgets' is not owned by the source machine; its owner there is 'x'
+projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
+projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+projects.py: branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch
+projects.py: branch issue/5-x and origin/issue/5-x have diverged; settle that first
+projects.py: project 'widgets' on the target is another project
+projects.py: project 'widgets' on the target is owned by 'x'; the source gave it away before
+projects.py: the projects.py on machine 'M' is too old for a transfer; install this version there first
+```
+
+Other errors before step 2:
+
+```
+projects.py: give exactly one of --to and --from
+projects.py: --as goes with --from
+projects.py: no saved SSH machine 'x' on this host
+projects.py: the name 'local' means the machine itself; give another name with --as
+projects.py: no project with slug 'widgets' on the source machine
+projects.py: origin of <path> names no default branch
+projects.py: machine 'M' gave no answer: <reason of section 12.21>
+```
+
+A failure in step 2, 3 or 4 names the step and the side:
+
+```
+projects.py: step push failed on the source machine: <reason>; run the same command again to continue
+projects.py: step take failed on the target machine: <reason>; run the same command again to continue
+projects.py: step release failed on the source machine: <reason>; run the same command again to continue
+```
+
+The warnings of this section, next to those of `add` and `set`:
+
+```
+source: <worktree> has 51 changed files; the list holds the first 50
+target: the project is at <path> already; --dest was not used
+```
+
+**Limits:**
+
+- Between step 3 and step 4 both machines hold the channel. A route applies only after a restart of
+  the gateway, and `gateway` names both sides. Restart the gateway of the source first.
+- After a failed run, restart the gateway on both machines. The next run names only the routes that
+  it changes itself.
+- An ignored file such as `.env` is neither copied nor listed. Copy it by hand.
+- A stash and a tag are neither pushed nor listed.
+- A target that had the project before keeps its old board and the old cards on it. Look at them
+  before the PM starts there.
+- `--dry-run` does not try the steps of `add` on the target. An archived board, a board of another folder
+  or a folder that is not empty stops the step `take`. Section 12.44 has the texts for the board.
+- A target that has a clone gets `git fetch` only. Its checkout can be old until somebody pulls.
+- For a target with an entry and without its clone, "another project" is judged by the owner and the name
+  of the repository. The registry holds no host (ruling in #11).
+- A `pre-push` hook of the repository runs in the step `push`. A hook that fails stops the step.
+- An idea and its planning room do not move.
+- The settings of the client (name, GitHub owner, Discord category, data folder) do not move.
+- The Projects page has no control for a transfer.
+
+Tests, in `tests/test_transfer.py`. The fake `ssh` of section 12.21 runs the command here with a
+second Hermes home. The repositories are real, with a local bare `origin`. The fake `hermes` of
+section 12.22 answers `kanban show` and `kanban comment`.
+
+- `TransferTo`: the exact output, and the state of both homes; a second run, also after a change of
+  the channel on the target; the notify target `none`; a target that had the project before;
+  `--dest`; the SSH argument list.
+- `TransferFrom`: the same without and with an entry here; the `--as` name and the default name.
+- `Refusals`: each refusal of step 1 in both directions where it applies, with its exact text and
+  an unchanged state of both homes, both clones and `origin`.
+- `Pushes`: which branches are pushed, and that the default branch and force are never used. One
+  test asserts the exact arguments of `git push`, with `--atomic`.
+- `Comments`: one comment for each open card, none for `done` and `archived`, also after two runs.
+- `Continues`: a failure forced in each of the steps 2, 3 and 4, then the same command again. The
+  end state equals that of a run without a failure. In one test `origin` refuses only the lower of
+  two stacked branches: the first run leaves neither on `origin`, and the second pushes both.
+- `LeftBehind`: modified and untracked files, ignored files, the limit of 50, a detached commit.
+- `DryRun`: the exact output and no write on either side.
+- `Usage`: each error of the options.
 
 ### 12.24 The page: a project on another machine
 
-Reserved for issue #12. Not built yet.
+Cause. The page showed local counts for a project that another machine owns. It offered
+actions that the owner check refuses.
+
+This section describes the desktop half (section 10.5), which the Webapp shows too. Section 12.45
+describes the web dashboard.
+
+If `owner` is absent or `local`, the row stays as before. Otherwise it shows
+`Runs on <owner>` beside the name. It omits `Edit channel`, `Remove`, `Usage` and
+`Next step`. `Spec` shows the pages and comments without the comment form or remove
+controls. It says `This project runs on <owner>. Add comments there.` Section 12.45 adds
+two sentences after these.
+
+When the Projects tab appears and on `Refresh`, the page shows the registry first.
+Each row with another owner asks `GET /projects/{slug}/remote` (12.21) independently.
+It shows `loading` until the reply. Then it shows:
+
+- Parked cards first, under `Waiting for you`, with the kind and title.
+- Counts by status. Each running, review or blocked card shows its title, status and age.
+  Age starts at `startedAt`, else `createdAt`. Without either time it says `age unknown`.
+- `Read at <fetchedAt>` and the newest `PM digest` if present. The digest starts closed.
+  It opens in place with its text, `updatedAt` and a link with the label `Open issue`. If the
+  digest cannot be read, the row says `PM digest: <reason>`.
+
+If `ok` is false, the row says `<owner> did not answer: <error>`. `Try again` repeats
+the request for that row. The row still shows the digest if present.
+
+Open a parked card to ask `GET /projects/{slug}/parked/{card}` (12.22). The page shows
+the body and comments as plain text. Every kind has an answer box with the label `Your answer`
+and a character count.
+`Send answer` posts `{"text": "<exact input>"}` to `/projects/{slug}/parked/{card}/answer`.
+The control stays disabled for blank text, above 2000 characters and during the request.
+On success the row drops the card and says `Answer sent to <owner>.` On failure the box
+keeps the text and shows the error beside it. A refresh keeps an unsent answer.
+
+The cleanup rules of 11.6 apply. Each control has a label. The page uses the theme
+variables and wraps text at 400 pixels and at full width. It never treats remote text as HTML.
+
+Tests. `DesktopHalf.test_stub_sdk_run` runs the page with the fake SDK in Node. It compares
+local and remote controls. It checks the request order, counts, ages, digest, retry and spec.
+It opens parked cards and checks the input limits, double click, exact post, error, refresh
+and success. It checks HTML as text in a title, body, comment and digest.
 
 ### 12.25 `cards.py wait`
 
@@ -2591,7 +3181,222 @@ to the events of the fake. Not run live at the time of writing: a PM session tha
 
 ### 12.42 An oversight agent
 
-Reserved for issue #34. Not built yet.
+Cause. An operator can have one agent that plans across all projects, next to the PM of each project.
+That agent is a Hermes profile. Its board tools reach only the boards of its own machine. It can run
+in a sandbox without the `hermes` CLI. After a transfer it cannot tell which machine to ask. So the
+operator repeated to a PM what the planning had already decided.
+
+**The plugin.** `plugins/issue-flow-oversight/` is a Hermes plugin of its own, version `0.1.0`. It gives
+four agent tools. They run in the Hermes process on the host, not in the sandbox of the agent.
+
+| Tool | Arguments | `projects.py` command | Writes |
+|---|---|---|---|
+| `issue_flow_overview` | none | `list --parked`; `remote-status` for each project owned elsewhere | nothing |
+| `issue_flow_parked_show` | `slug`, `card` | `parked show` | nothing |
+| `issue_flow_request` | `slug`, `title`, `text` | `request --from=oversight` | one issue |
+| `issue_flow_parked_answer` | `slug`, `card`, `text` | `parked answer` | one answer on a card |
+
+- The plugin makes no SSH, forge or board call and reads no registry. It calls the installed
+  `projects.py`, which finds the owner at each call. After `set --owner` the next call goes to the new
+  owner. The plugin stores nothing about an owner.
+- The Hermes home of the registry is the one that holds the plugin. For a plugin in
+  `<root>/profiles/<name>/plugins/` it is `<root>`, unless that profile has its own
+  `issue-flow/projects.py`. A link is followed first.
+- When `PATH` has no `hermes` and `ISSUE_FLOW_HERMES_BIN` is not set, the plugin gives `projects.py` the
+  `hermes` beside its own Python.
+- A tool gives one JSON object. Text of a card or of another machine is only in its fields.
+- An error is `{"error": "<text>"}`. The error line of `projects.py` is passed on unchanged.
+- There is no tool for `transfer`, `set --owner`, `remove`, a merge or a deploy.
+- The description of `issue_flow_parked_answer` says: "Call it only after the operator has answered this
+  card, and pass the operator's words." A tool cannot prove this. So each call is logged.
+
+**`issue_flow_overview`** gives every project of the registry, in its order:
+
+```
+{"projects": [{"slug", "client", "owner", "cards": {"<status>": n} or null,
+               "parked": [{"id", "kind": "WILL"|"AIBOX"|"OPS", "title"}], "error": null or text}]}
+```
+
+- `parked` holds the blocked cards with a prefix, oldest first. `title` is without the prefix.
+- One machine that does not answer does not fail the call. Its projects have `cards` null, `parked` empty
+  and the `error` of `remote-status`. The other projects are complete.
+- When `remote-status` itself fails, `error` is its error line, for example `projects.py: no saved SSH
+  machine 'gone' on this host`.
+- For a project of this machine, `error` can be `the board cannot be read` or `the project has no board`.
+- At most 6 projects of other machines are read at the same time.
+
+**Access.** The operator names one profile in the settings of the plugin. The checks run in this order,
+before any call of `projects.py`:
+
+1. No profile is named, or the settings cannot be read.
+2. The caller is a `delegate_task` child, or a process that a child started. An answer of Hermes other
+   than "no" counts as a child.
+3. The caller is a Kanban worker: `HERMES_KANBAN_TASK` is set. Hermes pins such a process to the board of its
+   card, so each board would show the cards of that one.
+4. The calling profile is not the named one. The name is `unknown` when Hermes gives an error, no name,
+   or `custom`, its name for a home that is not a profile. `unknown` is always refused.
+
+```
+issue-flow-oversight: no profile is named in the settings
+issue-flow-oversight: a delegated agent may not use this tool
+issue-flow-oversight: a Kanban worker may not use this tool
+issue-flow-oversight: profile 'x' may not use this tool
+```
+
+Hermes marks each process that a Kanban worker or a child starts. So a `hermes` that one of them starts in its
+terminal is refused too.
+
+The rule has a limit. An agent in a normal chat that can run commands on the host can start `hermes` with the
+named profile. Hermes does not mark that process, and the plugin cannot see who started it. Such an agent can
+also run `projects.py` itself.
+
+Hermes gives the facts. The source is Hermes commit `064c0c9df2`:
+
+| Fact | Source |
+|---|---|
+| A plugin registers a tool with `ctx.register_tool` | `hermes_cli/plugins_context.py` line 560 |
+| The tool handler gets the arguments, and only the context values that its signature names | `tools/registry.py` line 1038 |
+| `get_active_profile_name()` gives the profile of the call, from the Hermes home that is bound to it | `hermes_cli/profiles.py` line 1973 |
+| `ctx.profile_name` gives `default` after an error, so the plugin does not use it | `hermes_cli/plugins_context.py` line 433 |
+| `ctx.in_delegated_child(include_subprocesses=True)` tells a child and a process that a child started | `hermes_cli/plugins_context.py` line 750, `agent/delegation_context.py` line 118 |
+| A child runs with that mark, and a tool thread keeps it | `agent/subagents/child_run.py` line 1170, `agent/tool_executor.py` line 1480 |
+| The start of a Kanban worker removes the mark | `hermes_cli/kanban_db_dispatch.py` line 2607 |
+| `ctx.get_config("profile")` reads `plugins.entries.issue-flow-oversight.settings.profile` in the `config.yaml` of the calling profile | `hermes_cli/plugins_context.py` line 221 |
+| User plugins are in `<home of the profile>/plugins/`, and a link works | `hermes_cli/plugins_discovery.py` line 206 |
+| The logs of a profile are in `<home of the profile>/logs/` | `hermes_logging.py` line 403 |
+
+The access rule was checked with the real plugin manager and tool registry of that commit, in a temporary
+Hermes home: the named profile, another profile, a child and a missing setting.
+
+**Log.** Each call of `issue_flow_request` and `issue_flow_parked_answer`, allowed or refused, adds one JSON
+line to `logs/issue-flow-oversight.jsonl` of the calling profile. The mode of the file is 0600.
+
+```
+{"time": "<UTC time>", "tool": "issue_flow_request", "slug", "issue": n or null, "result"}
+{"time": "<UTC time>", "tool": "issue_flow_parked_answer", "slug", "card", "result"}
+```
+
+- `result` is `created`, `found` (an open issue was there), `answered`, `refused` (the access rule) or
+  `failed` (every other error).
+- A `slug` or a `card` that does not have the form of one is null. So is a slug with the form of a token: 32 or
+  more hexadecimal digits, or `sk-` and 16 or more characters. No title, text or error text is in the line.
+- When the log cannot be opened, an allowed call does nothing and gives `issue-flow-oversight: the log cannot
+  be written`.
+- When the line cannot be written after the call, for example on a full disk, the result stays. It then has
+  `"warning": "issue-flow-oversight: the line of this call is not in the log"`.
+
+**Other texts of the plugin:**
+
+```
+issue-flow-oversight: <argument> must be a string
+issue-flow-oversight: the text is not valid Unicode
+issue-flow-oversight: projects.py is not installed; run install.sh --dashboard-plugin
+issue-flow-oversight: projects.py could not start with these values
+issue-flow-oversight: projects.py did not finish in 180 seconds
+issue-flow-oversight: projects.py printed no JSON object
+issue-flow-oversight: projects.py exit <n>
+```
+
+The last one is for a failure without an error line.
+
+**`parked` for a project of this machine.** `parked show` and `parked answer` accept every owner, so a caller
+does not need to know where a project lives. Section 12.22 has the rule.
+
+**`list --parked`** gives what `list --cards` gives, and `parkedCards` for each project: the blocked cards with
+a prefix, as objects of `cards` of `remote-status` (section 12.21). It makes the same one `hermes` call for each
+board. `parkedCards` is null when `cards` is null.
+
+**`request --slug S --title T --text-file F [--from NAME]`** makes one issue on the repository of the registry
+entry. It works for every owner, because the forge is the same. It makes no `hermes` and no SSH call and writes
+nothing on this machine. The login is the one of `gh`, as for the digest (section 12.21). Each `gh` call ends
+after 25 seconds. The steps, in order:
+
+1. `gh issue list --repo <owner>/<repo> --state open --limit 10000 --json number,title,url`. An open issue
+   with the same title ends the command with `created` false. Letter case and white space at the ends do not
+   count. The command does not use the search of GitHub, because its index is late.
+2. `gh label list --repo <owner>/<repo> --limit 1000 --json name`. When the label `from:<NAME>` is missing:
+   `gh label create from:<NAME> --repo <owner>/<repo> --color C5DEF5 --description "A request from <NAME>"`.
+3. `gh issue create --repo <owner>/<repo> --title T --body-file - --label from:<NAME>`, with the text on stdin.
+
+- `NAME` is `oversight` without `--from`. That is the label of a sender that is no project. It has the form
+  of a slug.
+- The issue gets no `status:` label. The PM triages it like an issue of a person.
+- The output is `{"slug", "issue": n, "url", "created": bool}`.
+- After a failure or a timeout, the same command finds an issue that was made, and makes no second one.
+- The text follows the rules of the answer text (section 12.22), with a limit of 65536 characters.
+
+Errors, exit 1. Those before the line of the forge come before any `gh` call:
+
+```
+projects.py: sender 'A b' is not valid: use [a-z0-9][a-z0-9-]{0,40}
+projects.py: the title is empty
+projects.py: the title has a control character
+projects.py: the title has 257 characters; the limit is 256
+projects.py: cannot read the text file: <reason>
+projects.py: the text is empty
+projects.py: the text has a control character; only newline and tab are allowed
+projects.py: the text has 65537 characters; the limit is 65536
+projects.py: no project with slug 'ghost'
+projects.py: cannot make the issue: the forge is gitea
+projects.py: cannot make the issue: the forge is not known
+projects.py: gh failed: <reason>
+projects.py: gh did not answer within 25 seconds
+projects.py: gh printed no list of issues
+projects.py: gh printed no list of labels
+projects.py: gh printed no address of the new issue; run the same command again to find it
+```
+
+The reason of `gh failed` is cleaned as section 12.21 says.
+
+Verified against the help of `gh` 2.108.0 (`gh issue list`, `gh issue create`, `gh label list`, `gh label
+create`). `gh label list --search` also gives labels with other names, so it is not used.
+
+**Installation.** `install.sh --dashboard-plugin` copies the plugin to `$HERMES_HOME/plugins/issue-flow-oversight/`,
+whole, as it does for `issue-flow-projects`. It never enables it and edits no `config.yaml`. The SUMMARY line has
+`oversight=installed`, `replaced`, `unchanged`, `removed` or `absent`. A NOTE line follows:
+
+```
+NOTE: issue-flow-oversight is installed and not enabled. README.md, "The oversight agent", has the steps to enable it for one profile.
+```
+
+`--uninstall` removes the folder. When it was there, a NOTE line follows. It names the command that disables the
+plugin in the profile, and the link that the operator made in the profile:
+
+```
+NOTE: when a profile uses issue-flow-oversight, run in that profile: hermes plugins disable issue-flow-oversight. Then remove its link <Hermes home>/profiles/<name>/plugins/issue-flow-oversight
+```
+
+The default profile has no link. An installation without `--dashboard-plugin` does not have the plugin. Without
+the operator's steps, no profile has the tools, and everything works as before.
+
+Not in this section: who answers in the channel of a project (its PM), shared chat history, a page control, a
+version change of `issue-flow-projects`.
+
+"Lint, type check and tests pass" in the issue means that the test modules of this repository pass. The
+repository has no lint and no type check. The class `tests.test_projects.RealHermesConfig` needs the config of
+a real `hermes` and cannot pass on every machine.
+
+Tests:
+
+- `tests/fixtures/projects/gh` answers `label list`, `label create` and `issue create`, with a state file.
+- `tests/fixtures/projects/ssh` can refuse the connection for single hosts.
+- `tests/test_projects.py` `ParkedHere`: both commands without SSH, a second run, the texts of 12.22.
+- `tests/test_projects.py` `OwnedElsewhereCards`: `list --parked`, also with a board that cannot be read.
+- `tests/test_projects.py` `Request`: the exact `gh` calls and the issue for both owners, with no `hermes` and no
+  SSH call; an open and a closed issue with the title; another sender; the limits; each refusal.
+- `tests/test_oversight.py` `Registration`: the four tools, the manifest, one place that starts a process.
+- `tests/test_oversight.py` `Access`: another profile, a child, a Kanban worker, no setting and an unknown
+  caller, for each tool, with no process started.
+- `tests/test_oversight.py` `Overview`: the exact object for a local project, one of a machine that answers and
+  one of a machine that does not; a change of the owner in both directions; no write.
+- `tests/test_oversight.py` `ParkedTools`: show and answer after each change of the owner; the unchanged texts;
+  the text file is private and is removed.
+- `tests/test_oversight.py` `RequestTool`: one issue with the label, and the same issue on the second call.
+- `tests/test_oversight.py` `Log`: one line for each allowed and refused call; no key path and no token; no write
+  without a log.
+- `tests/test_oversight.py` `Installed`: a link and a copy in a profile; a `projects.py` that is missing, hangs or
+  prints no JSON.
+- `tests/test_install.py` `OversightPlugin`: the copy, no enabling, a second run, `--dry-run`, `--uninstall`.
 
 ### 12.43 Scratch directories of finished cards
 
@@ -2712,3 +3517,159 @@ repository. Older directories with another name stay until Hermes prunes them.
 `ScratchSkillTest` runs the command text of each skill, and then `cards.py` removes the directory
 that the command made. `MergeTest` runs `merge` with a directory of the worker card. Not run live
 at the time of writing: `sweep` on a real board.
+
+### 12.44 What a real transfer needs
+
+Cause. A review read sections 12.20 to 12.23 against two real machines. The fakes of the tests hid
+these faults:
+
+- The desktop app accepts and suggests a Hermes path that starts with `~`. No shell expands it in a
+  quoted request. So each remote call failed.
+- An unknown host key gave `Host key verification failed`. No text said what to do.
+- No text said how to install issue-flow on two machines.
+- `transfer` did not look at cards in `triage` and `review`. Hermes starts work on them by itself, with
+  `kanban.auto_decompose` and `kanban.review_dispatch`. Both are on by default. So a card could start on
+  the source after the move.
+- During a transfer, a board error said `choose another --board`. `transfer` has no such option.
+- `parked` printed the status of the other machine without the cleaning. The other machine could also
+  replace `slug`, `owner` and `card`.
+- `scrub()` ended at the first `@`. The rest of a password with an `@` stayed in the text.
+
+**The saved Hermes path.** `~/` at its start means the home directory on the other machine. The other
+machine expands it, in `remote-status`, `parked` and `transfer-step`. The request holds the path as it is
+saved. Every other path is used as it is, also `~user/x`, `$HOME/x` and a path with a space or a quote.
+No shell reads it.
+
+**The host key.** The SSH options do not change: `BatchMode=yes`, and no `StrictHostKeyChecking`. The
+operator decides about a new host key (ruling of the PM). `ssh` itself ends with exit 255. For that exit
+the reason of section 12.21 changes in two cases:
+
+| The reason holds | The reason is then |
+|---|---|
+| `Host key verification failed` | `the host key of 10.0.0.2 is not known here; run "ssh will@10.0.0.2" once as this user and check the key` |
+| `Permission denied` | `10.0.0.2 refused the key; the key must work without a prompt for this user` |
+
+- With a saved port that is not 22, the command is `ssh -p 2222 will@10.0.0.2`.
+- Without a saved user, the command is `ssh 10.0.0.2`.
+- Another exit is the exit of the command on the other machine. Its text does not change. So a `git push`
+  there that meets an unknown host key keeps its own words.
+- The words around the reason stay: `machine 'x' did not answer: <reason>` and `machine 'x' gave no
+  answer: <reason>`.
+
+**Cards that can start.** Step 1 and step 4 of `transfer` refuse these cards of the source board, in this
+order:
+
+1. A card in `running`, `ready`, `scheduled` or `triage`.
+2. A card in `review`, unless `kanban.review_dispatch` of the source is `false`. The value is the one of
+   the Hermes home that holds the registry, which is the default profile. It is read with `hermes config
+   get --json kanban.review_dispatch`, and only when a card is in `review`. A missing value is not `false`.
+
+```
+projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
+projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+```
+
+A refusal writes nothing. In step 4 the message also names the step and the side, as section 12.23 says.
+
+**Board errors of a transfer.** The step `take` checks the board of the target before it clones. An error
+there leaves the target as it was. `add` keeps its hint `choose another --board`.
+
+```
+projects.py: step take failed on the target machine: the board 'if-widgets' on the target is archived; restore or delete it there first; run the same command again to continue
+projects.py: step take failed on the target machine: the board 'if-widgets' on the target belongs to another folder: /srv/old; run the same command again to continue
+```
+
+**Values of the other machine.** The status in `card t_ab12 is <status>; it waits for no answer` goes
+through the cleaning of section 12.21. An answer without a status is `the machine gave no answer that can
+be read`. `slug`, `owner` and `card` in the output of `parked show` are always the values of this machine.
+
+**A password in a URL.** `scrub()` replaces everything between `://` and the last `@` before the next `/`
+or white space with `***`. `https://user:p@ss@host/x` becomes `https://***@host/x`. The host of a remote URL
+is read in the same way. So `cannot tell the forge for host 'host'` does not hold a part of the password.
+
+**Texts.** README has the section "Two machines". The header of `install.sh`, the note of `--uninstall`,
+the docstring of `projects.py` and `session-config.md` say what is true now. Sections 10.2, 12.20 to 12.23
+and 12.42 are changed where this section overrides them.
+
+Not in this section: the page and the routes (section 12.45), `StrictHostKeyChecking`, a pull on the
+target.
+
+Tests:
+
+- `tests/test_projects.py` `SavedHermesPath`: `~/x/hermes` for `remote-status`, `parked show` and `parked
+  answer`; paths with `$HOME`, `$(...)`, a space, a quote and `~user`.
+- `tests/test_projects.py` `SshReasons`: both texts, with and without a port and a user; the unchanged
+  argument list; the same words from a command on the other machine.
+- `tests/test_projects.py` `RemoteFailures`: a refused key with the key path in the output of `ssh`.
+- `tests/test_projects.py` `ParkedValues`: an escape sequence in the status, no status, and an answer that
+  holds `slug`, `owner` and `card`.
+- `tests/test_projects.py` `ParsingHelpers`: `scrub()` and the host of a URL with an `@` in the password.
+  `ScrubbedMessages`: four messages about such a URL.
+- `tests/test_projects.py` `AddFromPath`: the hint of `add`, as whole messages.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the points of the README section in their order; each
+  command of `projects.py` and `install.sh` in it is accepted by the parser of the script.
+- `tests/test_transfer.py` `HermesPath`: `~/x/hermes` and paths that are used as they are, for each step.
+- `tests/test_transfer.py` `StartableCards`: `triage` and `review` in step 1 and in step 4, in both
+  directions; `kanban.review_dispatch` missing, `true`, the text `false` and `false`.
+- `tests/test_transfer.py` `BoardErrors`: both texts, with and without an entry on the target.
+- `tests/test_install.py` `OversightPlugin`: the note of `--uninstall` and the header.
+
+### 12.45 The web dashboard and the owner
+
+Cause. The page has two halves. Issue #12 changed only the desktop half (`desktop/plugin.js`,
+section 12.24). The web dashboard (`dashboard/dist/index.js`) showed a project of another machine
+as a normal row. `Edit channel` and `Remove` failed with 409, and `Usage` showed the figures of the
+old board on this machine. In both halves the Spec view reads the clone on this machine. Nobody
+updates that clone after a transfer, and the page did not say so.
+
+**Web dashboard.** A row whose `owner` is absent or `local` stays as before. For another owner:
+
+- The row shows `Runs on <owner>` beside the name.
+- It has no `Edit channel`, `Usage`, `Remove` and no `Next step`. It shows no open usage panel.
+- The cell of the counts says `on <owner>` in place of `unavailable`.
+- It has no remote status and no answer box. The desktop half and the Webapp have them.
+
+A table with such a row has this line under it:
+
+```
+A project that runs on another machine is shown here only by name. Open the Projects page of the desktop app or the Webapp for its status.
+```
+
+**Desktop half, Spec view.** For a project of another owner the sentence of section 12.24 has two
+more sentences after it:
+
+```
+This project runs on thebeast. Add comments there. You read the copy on this machine. It can be older than the one on thebeast.
+```
+
+A project of this machine has none of these sentences.
+
+**Usage route.** `GET /projects/{slug}/usage` for a project of another owner answers 409 with the
+text of section 12.20. It starts no `hermes` call and does not run `usage.py`:
+
+```
+projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine
+```
+
+**Parked routes.** `GET /projects/{slug}/parked/{card}` and the answer route of section 12.22 give
+two more statuses:
+
+- 409 for `projects.py: the project has no board`.
+- 502 when `hermes` on the other machine fails. The detail is the line of section 12.22.
+
+The line of a failed `hermes` has no fixed form. So the backend takes each line that
+`projects.py` does not write itself, and then reads the owner with `projects.py show`. `no such
+task` stays 404. A failed `hermes` for a project of this machine stays 500.
+
+The plugin version stays `0.4.0`, because this version is not released.
+
+Tests:
+
+- `tests/test_projects_plugin.py` `DashboardOwner`: runs `dist/index.js` in Node with the stand-in
+  `tests/fixtures/projects/dashboard/driver.js`. The exact cells, controls and line with a project
+  of another owner, and with local projects only.
+- `tests/test_projects_plugin.py` `Routes`: the 409 of the usage route, with no `hermes` call.
+- `tests/test_projects_plugin.py` `ParkedRoutes`: no board; a failed `hermes` on the other machine
+  and on this machine.
+- `tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run`: the sentences of the Spec view
+  for another owner, and none for a local project.
