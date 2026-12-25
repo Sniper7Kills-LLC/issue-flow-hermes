@@ -4,8 +4,8 @@
     python3 cards.py [--project DIR] [--board SLUG] <command> ...
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
-answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait.
-See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26 and 12.27.
+answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep.
+See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27 and 12.43.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -17,9 +17,12 @@ The board is `--board`, else $ISSUE_FLOW_BOARD, else `board` in
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -46,6 +49,10 @@ PR_URL_WINDOW = 86400
 # `wait` (contract 12.25): the statuses that end it, and the titles of a card for the operator.
 READY_STATUSES = ("review", "blocked", "done", "archived")
 PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
+# Scratch directories (contract 12.43). A card id has no hyphen, so a name has one reading.
+SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier")
+SCRATCH_NAME_RE = re.compile(r"card-([a-z0-9][a-z0-9_-]*)-(t_[a-z0-9]+)")
+PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 # A test replaces both, so that no test sleeps.
 clock = time.monotonic
 pause = time.sleep
@@ -439,7 +446,8 @@ def cmd_check_verdict(ctx, args):
     last = runs[-1] if runs else {}
     remove_check_tree(ctx, args.issue, second=args.second)
     return {"card": args.card, "issue": args.issue, "verdict": last.get("metadata"),
-            "summary": last.get("summary") or data.get("latest_summary")}
+            "summary": last.get("summary") or data.get("latest_summary"),
+            **drop_scratch(ctx, data, args.card)}
 
 
 def require_status(data, card, allowed):
@@ -610,7 +618,8 @@ def cmd_verify_verdict(ctx, args):
     runs = data.get("runs") or []
     last = runs[-1] if runs else {}
     return {"card": args.card, "verdict": last.get("metadata"),
-            "summary": last.get("summary") or data.get("latest_summary")}
+            "summary": last.get("summary") or data.get("latest_summary"),
+            **drop_scratch(ctx, data, args.card)}
 
 
 def cmd_review_card(ctx, args):
@@ -705,7 +714,8 @@ def cmd_merge(ctx, args):
     n, number = args.issue, args.pr
     if len(args.title.splitlines()) != 1 or not args.title.strip():
         fail("merge", "--title must be one line of text")
-    task = ctx.show(args.card)["task"]
+    data = ctx.show(args.card)
+    task = data["task"]
     # `done` is for a second run after a failure in the clean-up of a merged pull request.
     if task["status"] not in ("review", "done"):
         fail("merge", f"card {args.card} is {task['status']}, not review", 2)
@@ -755,11 +765,12 @@ def cmd_merge(ctx, args):
     remove_check_tree(ctx, n, second=True)
     return {"pr": number, "headSha": head, "mergeSha": pr["mergeSha"], "base": pr["base"],
             "criteria": count,
-            **finish_card(ctx, task, args.card, n, args.remote, status="status:batched")}
+            **finish_card(ctx, data, args.card, n, args.remote, status="status:batched")}
 
 
 def cmd_finish(ctx, args):
-    task = ctx.show(args.card)["task"]
+    data = ctx.show(args.card)
+    task = data["task"]
     if args.status == "status:batched":
         # A member that is not merged would lose its remote branch, and that closes its
         # pull request (contract 12.26).
@@ -772,13 +783,17 @@ def cmd_finish(ctx, args):
         if pr["state"] != "MERGED":
             fail("finish", f"pull request #{pr['number']} of branch {branch} is {pr['state']}, "
                            "not merged")
-    return finish_card(ctx, task, args.card, args.issue, args.remote, args.status, args.summary,
+    return finish_card(ctx, data, args.card, args.issue, args.remote, args.status, args.summary,
                        args.keep_remote_branch)
 
 
-def finish_card(ctx, task, card, issue, remote, status=None, summary=None,
+def finish_card(ctx, data, card, issue, remote, status=None, summary=None,
                 keep_remote_branch=False):
-    """Complete the card, delete its member branch once the worktree is gone, set the label."""
+    """Complete the card, delete its branch once the worktree is gone, set the label.
+
+    The scratch directory goes last, so that a rerun after a failure still reports it.
+    """
+    task = data["task"]
     if task["status"] != "done":
         ctx.kanban("complete", "complete", card, "--summary",
                    summary or "sub-merge verified by the PM")
@@ -804,7 +819,7 @@ def finish_card(ctx, task, card, issue, remote, status=None, summary=None,
         forge_call(forge.status_set, ctx.project, issue, status)
     return {"card": card, "issue": issue, "worktreeRemoved": tree_gone,
             "branchDeleted": branch_deleted, "remoteBranchDeleted": remote_deleted,
-            "status": status}
+            "status": status, **drop_scratch(ctx, data, card)}
 
 
 def cmd_wait(ctx, args):
@@ -851,9 +866,9 @@ def cmd_wait(ctx, args):
         pause(min(args.interval, left) if left > 0 else args.interval)
 
 
-def look(ctx):
+def look(ctx, step="wait"):
     """Return `{id: task}` of every card of the board, the archived cards included."""
-    out = ctx.kanban("wait", "list", "--json", "--archived")
+    out = ctx.kanban(step, "list", "--json", "--archived")
     try:
         cards = json.loads(out)
         if not isinstance(cards, list):
@@ -861,7 +876,7 @@ def look(ctx):
         # A card without an id or a status is a failed look, not a traceback later.
         return {card["id"]: {**card, "status": card["status"]} for card in cards}
     except (ValueError, KeyError, TypeError):
-        fail("wait", "`list --json` printed no JSON list")
+        fail(step, "`list --json` printed no JSON list")
 
 
 def parked_cards(cards):
@@ -882,6 +897,102 @@ def parked_changes(before, after):
         if was != now:
             changes.append({"id": cid, "title": (new or old)["title"], "from": was, "to": now})
     return changes
+
+
+def is_real_dir(path):
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def scratch_root(profile):
+    """Return the temporary root of a profile. A PM session has the home of its own profile."""
+    home = Path(os.environ.get("HERMES_HOME") or "~/.hermes").expanduser()
+    root = home.parent.parent if home.parent.name == "profiles" else home
+    return root / "profiles" / profile / "cache" / "scratch"
+
+
+def scratch_dir(ctx, profile, card):
+    """Return the scratch directory of a card, or None when it has none (contract 12.43)."""
+    name = f"card-{ctx.board}-{card}"
+    # Both values become a part of a path that is removed.
+    if not SCRATCH_NAME_RE.fullmatch(name) or not PROFILE_RE.fullmatch(profile or ""):
+        return None
+    path = scratch_root(profile) / name
+    return path if is_real_dir(path) else None
+
+
+def tree_size(path, unlock=False):
+    """Return the bytes of the regular files below `path`. Never follow a symbolic link.
+
+    `unlock` makes each directory writable: a file in a read-only directory cannot be removed.
+    An entry that cannot be read counts as nothing. The removal then reports the cause.
+    """
+    total = 0
+    if unlock:
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
+    for top, dirs, files in os.walk(path):
+        for name in dirs + files:
+            entry = os.path.join(top, name)
+            with contextlib.suppress(OSError):
+                info = os.lstat(entry)
+                if stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+                elif unlock and stat.S_ISDIR(info.st_mode):
+                    os.chmod(entry, 0o700)
+    return total
+
+
+def remove_scratch(ctx, paths):
+    """Remove scratch directories. Return `{path: bytes}` of the removed ones, and warnings."""
+    removed, warnings = {}, []
+    if not paths:
+        return removed, warnings
+    listed = ctx.git_ok("worktree", "list", "--porcelain").stdout.splitlines()
+    trees = [Path(line.removeprefix("worktree ")) for line in listed
+             if line.startswith("worktree ")]
+    below = [t for t in trees if any(Path(os.path.realpath(p)) in t.parents for p in paths)]
+    for path in paths:
+        try:
+            size = tree_size(path, unlock=True)
+            shutil.rmtree(path)
+            removed[path] = size
+        except OSError as error:
+            warnings.append(f"cannot remove {path}: {error.strerror or error}")
+    if any(not t.exists() for t in below):
+        ctx.git_ok("worktree", "prune")
+    return removed, warnings
+
+
+def drop_scratch(ctx, data, card):
+    """Remove the scratch directory of a finished card. Return the output keys for it."""
+    path = scratch_dir(ctx, card_profile(data), card)
+    removed, warnings = remove_scratch(ctx, [path] if path else [])
+    return {"scratchRemoved": bool(removed), **({"warnings": warnings} if warnings else {})}
+
+
+def cmd_sweep(ctx, args):
+    """Remove the scratch directories of the finished cards of this board (contract 12.43)."""
+    cards = look(ctx, "sweep")
+    finished, kept, unknown = [], [], []
+    for profile in SCRATCH_PROFILES:
+        for path in sorted(scratch_root(profile).glob("card-*")):
+            name = SCRATCH_NAME_RE.fullmatch(path.name)
+            if not name or name.group(1) != ctx.board or not is_real_dir(path):
+                continue
+            card = cards.get(name.group(2))
+            (unknown if card is None else finished if card["status"] in ("done", "archived")
+             else kept).append(path)
+    if args.dry_run:
+        removed, warnings = {path: tree_size(path) for path in finished}, []
+    else:
+        removed, warnings = remove_scratch(ctx, finished)
+        kept += [path for path in finished if path not in removed]
+    return {"removed": [str(p) for p in removed], "kept": [str(p) for p in kept],
+            "unknown": [str(p) for p in unknown], "freedBytes": sum(removed.values()),
+            "dryRun": args.dry_run, **({"warnings": warnings} if warnings else {})}
 
 
 def build_parser():
@@ -922,6 +1033,7 @@ def build_parser():
         keep_remote_branch={"action": "store_true"}, remote={"default": "origin"})
     add("wait", card={"action": "append", "required": True},
         timeout={"type": int, "default": 520}, interval={"type": int, "default": 20})
+    add("sweep", dry_run={"action": "store_true"})
     return parser
 
 
@@ -929,7 +1041,8 @@ COMMANDS = {"launch": cmd_launch, "check": cmd_check, "check-verdict": cmd_check
             "rework": cmd_rework, "checkpoint": cmd_checkpoint, "escalate": cmd_escalate,
             "step-up": cmd_step_up, "answer": cmd_answer, "block-reason": cmd_block_reason,
             "verify": cmd_verify, "verify-verdict": cmd_verify_verdict, "finish": cmd_finish,
-            "review-card": cmd_review_card, "wait": cmd_wait, "merge": cmd_merge}
+            "review-card": cmd_review_card, "wait": cmd_wait, "merge": cmd_merge,
+            "sweep": cmd_sweep}
 
 
 def main(argv=None):

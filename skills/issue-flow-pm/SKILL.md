@@ -35,7 +35,7 @@ wrong by hand. Run them as `python3 ${HERMES_SKILL_DIR}/scripts/<name>`:
   with `forge.py sublink <epic> <child>` (GitHub only).
 - `cards.py`: `launch` (and `launch --fix`), `check`, `check-verdict`, `rework`,
   `checkpoint`, `escalate`, `step-up`, `answer`, `block-reason`, `verify`,
-  `verify-verdict`, `merge`, `finish`. Each command makes the Kanban change and its forge trace (label and comment)
+  `verify-verdict`, `merge`, `finish`, `sweep`. Each command makes the Kanban change and its forge trace (label and comment)
   together. It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
   `board` in `.issue-flow.hermes.local.json`.
 - `preflight.py`, `worktree.py`, `state_cas.py`, `verify_claim.py`, `verify_ci_ran.py`
@@ -422,6 +422,10 @@ is an accelerator, never a dependency.
    - Issues `status:in-progress` with no open card, no worktree and no PR → resume or reset to `status:ready`.
    - If a card is open, start `cards.py wait` for it (Stage C, *Reading a worker
      notification*) before you launch any card.
+13. **Remove old scratch directories.** After the state recovery, run
+    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py sweep` once. It removes the scratch
+    directories of the cards of this board that are `done` or `archived`. It keeps the ones of
+    live cards. Put a text under `warnings` in the digest.
 
 ---
 

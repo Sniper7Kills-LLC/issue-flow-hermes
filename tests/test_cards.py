@@ -65,6 +65,9 @@ class CardsTest(unittest.TestCase):
                         FAKE_HERMES_LOG=str(self.hermes_log),
                         ISSUE_FLOW_GH_BIN=str(FAKE_GH), ISSUE_FLOW_HERMES_BIN=str(FAKE_HERMES))
         self.env.pop("ISSUE_FLOW_BOARD", None)
+        # A PM session has the home of its profile. The real one must not be in reach of a test.
+        self.hermes_root = self.work / "hermes-root"
+        self.env["HERMES_HOME"] = str(self.hermes_root / "profiles" / "if-pm")
 
     # state helpers
     def write_settings(self, **keys):
@@ -357,7 +360,7 @@ class CheckTest(CardsTest):
         self.set_hermes(**state)
         out = self.ok("check-verdict", "--issue", "19", "--card", card, "--second")
         self.assertEqual(out, {"card": card, "issue": 19, "verdict": {"verdict": "pass"},
-                               "summary": "ok"})
+                               "summary": "ok", "scratchRemoved": False})
         self.assertFalse((self.project / ".worktrees" / "check2_19").exists())
         self.assertTrue((self.project / ".worktrees" / "check_19").exists())
 
@@ -442,7 +445,7 @@ class VerdictTest(CardsTest):
         out = self.ok("check-verdict", "--issue", "19", "--card", card)
         self.assertEqual(out, {"card": card, "issue": 19,
                                "verdict": {"verdict": "pass", "criteria": [1, 2]},
-                               "summary": "all criteria met"})
+                               "summary": "all criteria met", "scratchRemoved": False})
         self.assertFalse((self.project / ".worktrees" / "check_19").exists())
         self.assertNotIn("check_19", git(self.project, "worktree", "list"))
 
@@ -662,7 +665,7 @@ class FinishTest(CardsTest):
         out = self.ok("finish", "--issue", "19", "--card", self.card, "--summary", "merged ok")
         self.assertEqual(out, {"card": self.card, "issue": 19, "worktreeRemoved": True,
                                "branchDeleted": True, "remoteBranchDeleted": True,
-                               "status": None})
+                               "status": None, "scratchRemoved": False})
         self.assertEqual(self.local_branch(), "")
         self.assertEqual(self.remote_branch(), "")
         self.assertEqual(self.hermes_writes(), [["complete", self.card, "--summary", "merged ok"]])
@@ -682,7 +685,7 @@ class FinishTest(CardsTest):
         out = self.ok("finish", "--issue", "19", "--card", self.card)
         self.assertEqual(out, {"card": self.card, "issue": 19, "worktreeRemoved": False,
                                "branchDeleted": False, "remoteBranchDeleted": False,
-                               "status": None})
+                               "status": None, "scratchRemoved": False})
         self.assertTrue(self.tree.exists())
         self.assertNotEqual(self.local_branch(), "")
         self.assertNotEqual(self.remote_branch(), "")
@@ -1013,7 +1016,7 @@ class FinishFixTest(CardExtras, CardsTest):
         out = self.ok("finish", "--issue", "19", "--card", card)
         self.assertEqual(out, {"card": card, "issue": 19, "worktreeRemoved": True,
                                "branchDeleted": True, "remoteBranchDeleted": True,
-                               "status": None})
+                               "status": None, "scratchRemoved": False})
         self.assertEqual(git(self.project, "branch", "--list", "fix/19-demo"), "")
         self.assertEqual(git(self.project, "ls-remote", "--heads", "origin", "fix/19-demo"), "")
 
@@ -1099,7 +1102,7 @@ class VerifyVerdictTest(CardExtras, CardsTest):
              "metadata": {"outcome": "verified", "checks": [1]}}])
         out = self.ok("verify-verdict", "--card", card)
         self.assertEqual(out, {"card": card, "verdict": {"outcome": "verified", "checks": [1]},
-                               "summary": "deploy ok"})
+                               "summary": "deploy ok", "scratchRemoved": False})
         self.assertEqual(self.hermes_writes(), [])
 
 
@@ -1112,7 +1115,7 @@ class FinishReviewTest(CardExtras, CardsTest):
         out = self.ok("finish", "--issue", "19", "--card", card)
         self.assertEqual(out, {"card": card, "issue": 19, "worktreeRemoved": True,
                                "branchDeleted": False, "remoteBranchDeleted": False,
-                               "status": None})
+                               "status": None, "scratchRemoved": False})
         self.assertNotEqual(git(self.project, "branch", "--list", branch), "")
         self.assertNotEqual(git(self.project, "ls-remote", "--heads", "origin", branch), "")
         self.assertNotIn("push", [c[0] for c in self.hermes_calls()])
@@ -1757,7 +1760,8 @@ class MemberCase(CardExtras, CardsTest):
     def output(self, **changes):
         return {"card": "t_w", "issue": 19, "pr": 34, "headSha": self.head, "mergeSha": "f" * 40,
                 "base": self.BASE, "criteria": 5, "worktreeRemoved": True, "branchDeleted": True,
-                "remoteBranchDeleted": True, "status": "status:batched", **changes}
+                "remoteBranchDeleted": True, "status": "status:batched",
+                "scratchRemoved": False, **changes}
 
     def world(self):
         """All that a refusal must leave alone."""
@@ -1814,6 +1818,13 @@ class MergeTest(MemberCase):
             ["worktree", "prune"],
             ["branch", "-D", BRANCH],
             ["push", "origin", "--delete", BRANCH]])
+
+    def test_removes_the_scratch_directory_of_the_worker_card(self):
+        root = self.hermes_root / "profiles" / "if-worker" / "cache" / "scratch"
+        for card in ("t_w", "t_x"):
+            (root / f"card-{BOARD}-{card}" / "tmp.a").mkdir(parents=True)
+        self.assertEqual(self.merged(), self.output(scratchRemoved=True))
+        self.assertEqual([p.name for p in root.iterdir()], [f"card-{BOARD}-t_x"])
 
     def test_one_check_is_enough_without_second_check(self):
         self.write_settings(modelStandard="m-std")
@@ -2096,7 +2107,8 @@ class FinishBatchedTest(MemberCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {
             "card": "t_w", "issue": 19, "worktreeRemoved": True, "branchDeleted": True,
-            "remoteBranchDeleted": True, "status": "status:batched"})
+            "remoteBranchDeleted": True, "status": "status:batched",
+            "scratchRemoved": False})
         self.assertEqual(self.gh()["labels"], ["bug", "status:batched"])
 
     def test_the_other_forms_do_not_read_the_pull_request(self):
@@ -2434,6 +2446,304 @@ class RequeueTest(GuardCase):
                                           "stops the card from starting")
                 self.assertEqual(self.hermes_writes(), [])
                 self.assertEqual(self.gh_calls(), [])
+
+
+# contract 12.43: the scratch directory of a card
+def skill_lines(skill, start):
+    """Return the lines of a skill that start with `start`, without their indentation."""
+    text = (ROOT / "skills" / skill / "SKILL.md").read_text()
+    return [line.strip() for line in text.splitlines() if line.strip().startswith(start)]
+
+
+class ScratchCase(CardExtras, CardsTest):
+    def root(self, profile="if-checker"):
+        return self.hermes_root / "profiles" / profile / "cache" / "scratch"
+
+    def scratch(self, card, profile="if-checker", board=BOARD, size=10):
+        """Make the scratch directory of a card with one file of `size` bytes."""
+        path = self.root(profile) / f"card-{board}-{card}"
+        path.mkdir(parents=True)
+        (path / "probe.log").write_text("x" * size)
+        return path
+
+    def done(self, card, profile="if-checker", **task):
+        return self.add_card(card, "done", assignee=profile, **task)
+
+    def lock(self, path):
+        """Make `path` read-only. The clean-up of the test can still remove it."""
+        path.chmod(0o500)
+        self.addCleanup(lambda: path.exists() and path.chmod(0o700))
+
+
+class ScratchTest(ScratchCase):
+    """`check-verdict`, `verify-verdict` and `finish` remove the directory of their card."""
+
+    COMMANDS = {"if-checker": ("check-verdict", "--issue", "19"),
+                "if-verifier": ("verify-verdict",),
+                "if-worker": ("finish", "--issue", "19")}
+
+    def expected(self, profile, card, **keys):
+        base = ({"card": card, "issue": 19, "worktreeRemoved": True, "branchDeleted": True,
+                 "remoteBranchDeleted": True, "status": None} if profile == "if-worker"
+                else {"card": card, "verdict": None, "summary": None})
+        if profile == "if-checker":
+            base["issue"] = 19
+        return {**base, **keys}
+
+    def test_removes_the_directory_of_the_card_and_no_other(self):
+        for number, (profile, command) in enumerate(self.COMMANDS.items()):
+            with self.subTest(command=command[0]):
+                card = self.done(f"t_0000000{number}", profile)
+                mine, other = self.scratch(card, profile), self.scratch("t_ffffffff", profile)
+                self.assertEqual(self.ok(*command, "--card", card),
+                                 self.expected(profile, card, scratchRemoved=True))
+                self.assertEqual((mine.exists(), other.exists()), (False, True))
+                self.assertEqual(self.ok(*command, "--card", card),
+                                 self.expected(profile, card, scratchRemoved=False))
+
+    def test_finish_removes_the_directory_of_a_card_that_it_completes(self):
+        card = self.add_card("t_0000000a", "review", assignee="if-worker")
+        mine = self.scratch(card, "if-worker")
+        self.assertTrue(self.ok("finish", "--issue", "19", "--card", card)["scratchRemoved"])
+        self.assertFalse(mine.exists())
+
+    def test_a_card_that_is_not_done_keeps_its_directory(self):
+        card = self.add_card("t_0000000a", "running", assignee="if-checker")
+        mine = self.scratch(card)
+        self.assertEqual(self.cli("check-verdict", "--issue", "19", "--card", card).returncode, 2)
+        self.assertTrue(mine.exists())
+
+    def test_takes_the_profile_of_the_last_run_without_an_assignee(self):
+        card = self.done("t_0000000a", None)
+        self.patch_card(card, runs=[{"profile": "if-worker"}])
+        mine = self.scratch(card, "if-worker")
+        self.assertTrue(self.ok("finish", "--issue", "19", "--card", card)["scratchRemoved"])
+        self.assertFalse(mine.exists())
+
+    def test_finds_the_root_from_a_root_home_and_without_a_home(self):
+        homes = {"root home": {"HERMES_HOME": str(self.hermes_root)},
+                 "no home": {"HOME": str(self.work)}}
+        for name, change in homes.items():
+            with self.subTest(name):
+                env = {**self.env, **change}
+                if name == "no home":
+                    del env["HERMES_HOME"]
+                    self.hermes_root = self.work / ".hermes"
+                card = self.done("t_0000000a")
+                mine = self.scratch(card)
+                self.assertTrue(self.ok("verify-verdict", "--card", card,
+                                        env=env)["scratchRemoved"])
+                self.assertFalse(mine.exists())
+
+    def test_removes_read_only_files_and_directories(self):
+        card = self.done("t_0000000a")
+        mine = self.scratch(card)
+        deep = mine / "mod" / "pkg@v1"
+        deep.mkdir(parents=True)
+        (deep / "a.go").write_text("package a\n")
+        (deep / "a.go").chmod(0o400)
+        for path in (deep, deep.parent, mine):
+            self.lock(path)
+        self.assertEqual(self.ok("verify-verdict", "--card", card),
+                         self.expected("if-verifier", card, scratchRemoved=True))
+        self.assertFalse(mine.exists())
+
+    def test_a_removal_that_fails_gives_a_warning_and_the_command_succeeds(self):
+        for number, (profile, command) in enumerate(self.COMMANDS.items()):
+            with self.subTest(command=command[0]):
+                card = self.done(f"t_0000000{number}", profile)
+                mine = self.scratch(card, profile)
+                # The operating system does not remove an entry of a read-only directory.
+                self.lock(mine.parent)
+                self.assertEqual(self.ok(*command, "--card", card), self.expected(
+                    profile, card, scratchRemoved=False,
+                    warnings=[f"cannot remove {mine}: Permission denied"]))
+
+    def test_leaves_a_file_and_a_symbolic_link_alone(self):
+        target = self.work / "target"
+        target.mkdir()
+        (target / "keep").write_text("k")
+        self.root().mkdir(parents=True)
+        for card, make in (("t_0000000a", lambda p: p.write_text("f")),
+                           ("t_0000000b", lambda p: p.symlink_to(target))):
+            with self.subTest(card):
+                path = self.root() / f"card-{BOARD}-{self.done(card)}"
+                make(path)
+                self.assertEqual(self.ok("verify-verdict", "--card", card),
+                                 self.expected("if-verifier", card, scratchRemoved=False))
+                self.assertTrue(os.path.lexists(path))
+        self.assertEqual((target / "keep").read_text(), "k")
+
+    def test_does_not_follow_a_symbolic_link_out_of_the_directory(self):
+        card = self.done("t_0000000a")
+        mine = self.scratch(card)
+        target = self.work / "node_modules"
+        target.mkdir()
+        (target / "keep").write_text("k")
+        self.lock(target)
+        (mine / "node_modules").symlink_to(target)
+        (mine / "keep").symlink_to(target / "keep")
+        self.assertTrue(self.ok("verify-verdict", "--card", card)["scratchRemoved"])
+        self.assertFalse(mine.exists())
+        self.assertEqual((target / "keep").read_text(), "k")
+        self.assertEqual(target.stat().st_mode & 0o777, 0o500)
+
+    def test_a_board_or_a_profile_with_a_path_in_it_removes_nothing(self):
+        victim = self.work / "victim"
+        victim.mkdir()
+        card = self.done("t_0000000a", "../../victim")
+        self.assertFalse(self.ok("verify-verdict", "--card", card)["scratchRemoved"])
+        card = self.done("t_0000000b")
+        self.scratch(card)
+        self.assertFalse(self.ok("verify-verdict", "--card", card,
+                                 board="x/../card-testboard")["scratchRemoved"])
+        self.assertTrue(victim.exists())
+        self.assertEqual(len(list(self.root().iterdir())), 1)
+
+    def test_prunes_a_worktree_that_was_below_the_directory(self):
+        card = self.done("t_0000000a")
+        mine = self.scratch(card)
+        git(self.project, "worktree", "add", "-q", "--detach", str(mine / "copy"), "origin/main")
+        self.assertIn(str(mine), git(self.project, "worktree", "list"))
+        self.assertTrue(self.ok("verify-verdict", "--card", card)["scratchRemoved"])
+        self.assertNotIn(str(mine), git(self.project, "worktree", "list"))
+
+
+class SweepTest(ScratchCase):
+    STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review")
+
+    def output(self, removed=(), kept=(), unknown=(), freed=0, dry=False, **keys):
+        return {"removed": [str(p) for p in removed], "kept": [str(p) for p in kept],
+                "unknown": [str(p) for p in unknown], "freedBytes": freed, "dryRun": dry, **keys}
+
+    def test_removes_finished_keeps_live_and_lists_unknown(self):
+        finished = []
+        for profile in ("if-worker", "if-checker", "if-verifier"):
+            for card, status in (("t_00000001", "done"), ("t_00000002", "archived")):
+                self.add_card(card, status)
+                finished.append(self.scratch(card, profile, size=100))
+        kept = [self.scratch(self.add_card(f"t_1000000{i}", status), "if-worker")
+                for i, status in enumerate(self.STATUSES)]
+        unknown = [self.scratch("t_ffffffff", "if-verifier")]
+        self.assertEqual(self.ok("sweep", "--dry-run"),
+                         self.output(finished, kept, unknown, 600, True))
+        self.assertTrue(all(p.exists() for p in finished))
+        self.assertEqual(self.ok("sweep"), self.output(finished, kept, unknown, 600))
+        self.assertEqual([p.exists() for p in finished + kept + unknown],
+                         [False] * 6 + [True] * 8)
+        self.assertEqual(self.ok("sweep"), self.output((), kept, unknown))
+        self.assertEqual((self.hermes_writes(), self.gh_calls()), ([], []))
+
+    def test_leaves_other_entries_alone_and_does_not_list_them(self):
+        card = self.done("t_00000001")
+        root = self.root()
+        target = self.work / "target"
+        target.mkdir()
+        others = [self.scratch(card, board="other"), self.scratch(card, board=f"{BOARD}-2"),
+                  self.scratch(card, "if-auditor")]
+        for name in ("tmp.abc", f"card-{BOARD}", f"card-{BOARD}-", f"card-{BOARD}-{card}.bak",
+                     f"card-{BOARD}-{card}-2", f"card-{BOARD}-T_00000001",
+                     f"xcard-{BOARD}-{card}"):
+            others.append(root / name)
+            others[-1].mkdir()
+        for number, make in ((2, lambda p: p.write_text("f")), (3, lambda p: p.symlink_to(target))):
+            others.append(root / f"card-{BOARD}-{self.done(f't_0000000{number}')}")
+            make(others[-1])
+        self.assertEqual(self.ok("sweep"), self.output())
+        self.assertTrue(all(os.path.lexists(p) for p in [*others, target]))
+
+    def test_a_board_whose_slug_starts_another_slug_keeps_the_other_one(self):
+        self.done("t_00000001")
+        long = self.scratch("t_00000001", board="if-one")
+        short = self.scratch("t_00000001", board="if")
+        self.assertEqual(self.ok("sweep", board="if"), self.output([short], freed=10))
+        self.assertTrue(long.exists())
+
+    def test_does_not_follow_a_symbolic_link_out_of_a_directory(self):
+        path = self.scratch(self.done("t_00000001"))
+        target = self.work / "target"
+        target.mkdir()
+        (target / "keep").write_text("k" * 500)
+        (path / "link").symlink_to(target)
+        self.assertEqual(self.ok("sweep"), self.output([path], freed=10))
+        self.assertEqual((target / "keep").read_text(), "k" * 500)
+
+    def test_a_dry_run_changes_no_mode(self):
+        path = self.scratch(self.done("t_00000001"))
+        self.lock(path)
+        self.assertEqual(self.ok("sweep", "--dry-run"), self.output([path], freed=10, dry=True))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o500)
+
+    def test_a_directory_that_stays_is_kept_with_a_warning(self):
+        path = self.scratch(self.done("t_00000001"))
+        self.lock(path.parent)
+        good = self.scratch("t_00000001", "if-verifier")
+        self.assertEqual(self.ok("sweep"), self.output(
+            [good], [path], freed=10, warnings=[f"cannot remove {path}: Permission denied"]))
+
+    def test_no_directory_at_all(self):
+        self.assertEqual(self.ok("sweep"), self.output())
+
+    def test_a_board_that_cannot_be_read_removes_nothing(self):
+        path = self.scratch(self.done("t_00000001"))
+        self.set_hermes(**{**self.hermes(), "failList": 1})
+        result = self.cli("sweep")
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, "", "cards.py: sweep: fake hermes: the board is locked\n"))
+        self.assertTrue(path.exists())
+
+    def test_prunes_a_worktree_that_was_below_a_directory(self):
+        path = self.scratch(self.done("t_00000001"))
+        git(self.project, "worktree", "add", "-q", "--detach", str(path / "copy"), "origin/main")
+        self.assertEqual(self.ok("sweep")["removed"], [str(path)])
+        self.assertNotIn(str(path), git(self.project, "worktree", "list"))
+
+
+class ScratchSkillTest(ScratchCase):
+    """The command text of each skill makes the directory that `cards.py` removes."""
+
+    def shell(self, profile, *lines):
+        home = self.hermes_root / "profiles" / profile
+        self.root(profile).mkdir(parents=True, exist_ok=True)
+        env = {**self.env, "HERMES_HOME": str(home), "HERMES_KANBAN_BOARD": BOARD,
+               "TMPDIR": str(self.root(profile))}
+        return subprocess.run(["bash", "-e", "-c", "\n".join(lines)], cwd=self.project, env=env,
+                              check=True, capture_output=True, text=True).stdout.splitlines()
+
+    def start(self, role, card):
+        lines = skill_lines(f"issue-flow-{role}", "export TMPDIR=")
+        self.assertEqual(len(lines), 1)
+        return lines[0].replace("<card id>", card)
+
+    def test_each_skill_makes_the_directory_that_the_command_removes(self):
+        for number, role in enumerate(("worker", "checker", "verifier")):
+            with self.subTest(role):
+                profile = f"if-{role}"
+                card = self.done(f"t_0000000{number}", profile)
+                path = self.root(profile) / f"card-{BOARD}-{card}"
+                start = self.start(role, card)
+                # The second run of the command stands for a second run of the card.
+                out = self.shell(profile, start, start, "mktemp -d")
+                self.assertEqual(out[:2], [str(path)] * 2)
+                self.assertEqual(Path(out[2]).parent, path)
+                command = ScratchTest.COMMANDS[profile]
+                self.assertTrue(self.ok(*command, "--card", card)["scratchRemoved"])
+                self.assertEqual(list(self.root(profile).iterdir()), [])
+
+    def test_the_copy_of_the_checker_has_the_tracked_files_and_a_link(self):
+        card = self.done("t_0000000a")
+        (self.project / "node_modules").mkdir()
+        (self.project / "node_modules" / "keep").write_text("k")
+        copy = [*skill_lines("issue-flow-checker", "mkdir -p \"$TMPDIR/copy\""),
+                *skill_lines("issue-flow-checker", "ln -s ")]
+        self.assertEqual(len(copy), 2)
+        self.shell("if-checker", self.start("checker", card), *copy)
+        path = self.root() / f"card-{BOARD}-{card}" / "copy"
+        self.assertEqual(sorted(p.name for p in path.iterdir()),
+                         [".gitignore", "a.txt", "node_modules"])
+        self.assertTrue((path / "node_modules").is_symlink())
+        self.assertTrue(self.ok("verify-verdict", "--card", card)["scratchRemoved"])
+        self.assertEqual((self.project / "node_modules" / "keep").read_text(), "k")
 
 
 if __name__ == "__main__":
