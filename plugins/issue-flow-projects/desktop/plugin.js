@@ -1620,7 +1620,7 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
       sbtn('Close', onClose)
     ),
     loadingShow && !data ? span(S.quiet, 'Loading the spec…') : null,
-    readOnly ? span(S.quiet, 'This project runs on ' + project.owner + '. Add comments there.') : null,
+    readOnly ? span(S.quiet, 'This project runs on ' + project.owner + '. Add comments there. You read the copy on this machine. It can be older than the one on ' + project.owner + '.') : null,
     h(ErrorBox, { text: show.error }),
     data && !data.exists ? span(S.quiet, idea ? 'This idea has no docs/specs/spec.md yet. The lead writes it in the stage Plan.' : 'This project has no docs/specs/spec.md yet. The PM writes it in the planning step.') : null,
     ...notices.map((n, i) => h('div', { key: 'n' + i, style: S.quiet }, n)),

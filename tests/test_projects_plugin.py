@@ -157,6 +157,17 @@ class Routes(PluginBase):
     def test_usage_of_an_unknown_project(self):
         self.assertEqual(self.error(self.api.project_usage, "ghost").status, 404)
 
+    def test_usage_of_a_project_of_another_owner_is_a_409_without_a_hermes_call(self):
+        self.project()
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["owner"] = "thebeast"
+        self.registry.write_text(json.dumps(data))
+        before = self.calls()
+        err = self.error(self.api.project_usage, "widgets")
+        self.assertEqual((err.status, err.detail), (
+            409, "projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine"))
+        self.assertEqual(self.calls(), before)
+
 
 class SecondVersionRoutes(PluginBase):
     """Section 11.5: settings, clients, Discord channels, GitHub owners and the new fields of POST /projects."""
@@ -751,6 +762,23 @@ class ParkedRoutes(PluginBase, RemoteBase):
             detail = "projects.py: machine 'thebeast' did not answer: host key is not valid"
             self.check(502, detail, self.api.get_parked, "widgets", "t_ab12")
             self.check(502, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "Yes."})
+
+    def test_a_project_without_a_board_is_a_409(self):
+        self.set_entry(board=None)
+        detail = "projects.py: the project has no board"
+        self.check(409, detail, self.api.get_parked, "widgets", "t_ab12")
+        self.check(409, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "Yes."})
+
+    def test_a_failed_hermes_on_the_other_machine_is_a_502(self):
+        self.remote_board([], board="if-other")
+        detail = "projects.py: kanban: board 'if-widgets' does not exist"
+        self.check(502, detail, self.api.get_parked, "widgets", "t_ab12")
+        self.check(502, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "Yes."})
+
+    def test_a_failed_hermes_on_this_machine_stays_a_500(self):
+        self.set_entry(owner="local")
+        self.fake_state(fail=["kanban"])
+        self.check(500, "projects.py: boom", self.api.get_parked, "widgets", "t_ab12")
 
 
 class Errors(PluginBase):
@@ -1400,6 +1428,44 @@ class Manifest(unittest.TestCase):
     def test_plugin_root_is_loadable_by_the_agent_side(self):
         text = (PLUGIN / "__init__.py").read_text()
         self.assertIn("def register(ctx)", text)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not on PATH: the page of the web dashboard is not run")
+class DashboardOwner(unittest.TestCase):
+    """The web dashboard shows a project of another owner only by name (contract 12.45)."""
+
+    LINE = ("A project that runs on another machine is shown here only by name. Open the Projects page of the "
+            "desktop app or the Webapp for its status.")
+    BUTTONS = ["Edit channel", "Usage", "Remove"]
+
+    def row(self, slug, **more):
+        return dict({"slug": slug, "client": "acme", "path": "/src/" + slug, "board": "if-" + slug,
+                     "discordChannel": None, "forge": {"type": "github", "owner": "acme", "repo": slug},
+                     "cards": {"ready": 2}}, **more)
+
+    def show(self, *projects):
+        driver = ROOT / "tests" / "fixtures" / "projects" / "dashboard" / "driver.js"
+        r = subprocess.run(["node", str(driver), str(DASH / "dist" / "index.js"), json.dumps(projects)],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        return json.loads(r.stdout)
+
+    def shown(self, slug, name=None, counts="ready 2", actions="Edit channel Usage Remove", buttons=None):
+        return {"cells": [name or slug, f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
+                "buttons": self.BUTTONS if buttons is None else buttons}
+
+    def test_a_project_of_another_owner_has_its_name_only(self):
+        out = self.show(self.row("widgets", owner="local"), self.row("gadgets", owner="thebeast", cards=None))
+        self.assertEqual(out["tables"], [{"rows": [
+            self.shown("widgets"),
+            self.shown("gadgets", name="gadgets Runs on thebeast", counts="on thebeast", actions="", buttons=[]),
+        ], "lines": [self.LINE]}])
+        self.assertNotIn("Next step", out["text"])
+
+    def test_a_page_with_local_projects_only_is_as_before(self):
+        out = self.show(self.row("widgets", owner="local"), self.row("older", cards=None))
+        self.assertEqual(out["tables"], [{"rows": [
+            self.shown("widgets"), self.shown("older", counts="unavailable")], "lines": []}])
 
 
 class Bundle(unittest.TestCase):
