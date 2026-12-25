@@ -44,11 +44,12 @@ bot): a `gateway.profile_routes` entry and `discord.free_response_channels` thro
 `hermes config set` CLI, `discord.channel_prompts.<id>` by a text edit of that one mapping (the CLI
 cannot store the text; see `edit_channel_prompt`). Every write is read back through `hermes config
 get` and the file is put back as it was when the read-back differs. `remove` never deletes the clone
-or the Discord channel. This script never creates labels, never writes `.issue-flow.json` and never
-starts a PM.
+or the Discord channel. Only `request` creates a label. This script never writes `.issue-flow.json` and
+never starts a PM.
 
 Each project has an owner (contract 12.20): `local` or the id of another machine. A project of
-another owner refuses every write but `set --owner`.
+another owner refuses each write to its entry, its clone and its channel. These commands work for every owner:
+`set --owner`, `request`, `parked answer`, `transfer`, and the internal `transfer-step`.
 
 `transfer` (contract 12.23) moves a project to or from a saved SSH machine. It runs the other half there as
 the internal command `transfer-step` of the installed projects.py. A second run continues after a failure.
@@ -173,8 +174,10 @@ class ProjectsError(Exception):
 # ---- process helpers ------------------------------------------------------------------------
 
 def scrub(text):
-    """Hide credentials in a URL (`https://user:token@host`) before the text is printed."""
-    return re.sub(r"(://)[^/@\s]+@", r"\1***@", text)
+    """Hide credentials in a URL (`https://user:token@host`) before the text is printed.
+
+    The user part ends at the last `@` before the path: a password can hold an `@` that is not escaped."""
+    return re.sub(r"(://)[^/\s]+@", r"\1***@", text)
 
 
 def hermes_bin():
@@ -407,6 +410,21 @@ def remote_json(machine, script, request, timeout=None):
     return ssh_json(machine, command, script, timeout)
 
 
+def ssh_address(machine):
+    return (machine["user"] + "@" if machine["user"] else "") + machine["host"]
+
+
+def ssh_reason(machine, reason):
+    """The error of `ssh` with what the operator must do, for an unknown host key and a refused key."""
+    if "Host key verification failed" in reason:
+        port = f"-p {machine['port']} " if (machine["port"] or 22) != 22 else ""
+        return (f"the host key of {machine['host']} is not known here; run \"ssh {port}{ssh_address(machine)}\" "
+                "once as this user and check the key")
+    if "Permission denied" in reason:
+        return f"{machine['host']} refused the key; the key must work without a prompt for this user"
+    return reason
+
+
 def ssh_json(machine, command, script="", timeout=None, limit=300):
     """Return the JSON object that the shell command `command` prints last on a saved machine.
 
@@ -420,8 +438,7 @@ def ssh_json(machine, command, script="", timeout=None, limit=300):
         argv += ["-i", os.path.expanduser(machine["key"]), "-o", "IdentitiesOnly=yes"]
     if machine["port"]:
         argv += ["-p", str(machine["port"])]
-    argv.append((machine["user"] + "@" if machine["user"] else "") + machine["host"])
-    argv.append(command)
+    argv += [ssh_address(machine), command]
     try:
         result = subprocess.run(argv, input=script, capture_output=True, text=True, errors="replace",
                                 timeout=seconds)
@@ -430,8 +447,10 @@ def ssh_json(machine, command, script="", timeout=None, limit=300):
     except OSError as error:
         raise RemoteError(remote_reason(f"ssh could not start: {error}", machine["key"]))
     if result.returncode != 0:
-        raise RemoteError(remote_reason(result.stderr or result.stdout, machine["key"], limit)
-                          or f"ssh exit {result.returncode}")
+        reason = remote_reason(result.stderr or result.stdout, machine["key"], limit)
+        if result.returncode == 255:            # the exit of `ssh` itself; another one is that of the command there
+            reason = ssh_reason(machine, reason)
+        raise RemoteError(reason or f"ssh exit {result.returncode}")
     # A login shell there can print a banner before the answer.
     for line in reversed(result.stdout.splitlines()):
         if line.startswith("{"):
@@ -446,7 +465,9 @@ def ssh_json(machine, command, script="", timeout=None, limit=300):
 REMOTE_BOARD = r'''
 import json, os, shutil, subprocess, sys
 request = json.loads(sys.argv[1])
-hermes = request["hermes"] or shutil.which("hermes") or os.path.expanduser("~/.local/bin/hermes")
+hermes = request["hermes"] or shutil.which("hermes") or "~/.local/bin/hermes"
+if hermes.startswith("~/"):
+    hermes = os.path.expanduser(hermes)
 try:
     done = subprocess.run([hermes, "kanban", "--board", request["board"], "list", "--json"],
                           capture_output=True, text=True, timeout=20)
@@ -571,7 +592,9 @@ def cmd_remote_status(home, args):
 REMOTE_PARKED = r'''
 import json, os, shutil, subprocess, sys
 request = json.loads(sys.argv[1])
-hermes = request["hermes"] or shutil.which("hermes") or os.path.expanduser("~/.local/bin/hermes")
+hermes = request["hermes"] or shutil.which("hermes") or "~/.local/bin/hermes"
+if hermes.startswith("~/"):
+    hermes = os.path.expanduser(hermes)
 
 
 class Failed(Exception):
@@ -669,7 +692,10 @@ def owner_parked(home, slug, card, comment=None):
     if answer.get("refused") == "parked":
         raise ProjectsError(f"card {card} is not a parked card")
     if answer.get("refused") == "status":
-        raise ProjectsError(f"card {card} is {answer.get('status')}; it waits for no answer")
+        status = remote_reason(str(answer.get("status") or ""), key)
+        if not status:
+            raise ProjectsError(silent + NO_ANSWER)
+        raise ProjectsError(f"card {card} is {status}; it waits for no answer")
     if not (answer.get("answered") is True if comment is not None else isinstance(answer.get("card"), dict)):
         raise ProjectsError(silent + NO_ANSWER)
     return entry, answer
@@ -699,7 +725,8 @@ def read_text(path, what, limit):
 def cmd_parked_show(home, args):
     card = check_card_id(args.card)
     entry, answer = owner_parked(home, args.slug, card)
-    return {"slug": entry.get("slug"), "owner": owner_of(entry), "card": card, **answer["card"]}
+    # The keys of this machine are last, so the other machine cannot replace them.
+    return {**answer["card"], "slug": entry.get("slug"), "owner": owner_of(entry), "card": card}
 
 
 def cmd_parked_answer(home, args):
@@ -915,7 +942,7 @@ def cmd_settings_set(home, args):
 
 def remote_host(url):
     url = url.strip()
-    match = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+)", url, re.I)
+    match = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^/]*@)?(\[[^\]]+\]|[^:/]+)", url, re.I)
     if match:
         return match.group(1).lower()
     match = re.match(r"^(?:[^@/]+@)?([^:/]+):", url)  # scp form: git@host:owner/repo.git
@@ -1046,6 +1073,12 @@ def list_boards(home):
         raise ProjectsError(f"unexpected output from 'hermes kanban boards list': {error}")
 
 
+def other_workdir(meta, path):
+    """The default workdir of a board that belongs to another folder than `path`, else None."""
+    workdir = meta.get("default_workdir")
+    return workdir if workdir and os.path.abspath(workdir) != str(path) else None
+
+
 def ensure_board(home, board, path):
     """Create the board when missing; its default workdir is the clone. Returns True when created."""
     boards = list_boards(home)
@@ -1054,13 +1087,13 @@ def ensure_board(home, board, path):
     if meta is None:
         run([hermes_bin(), "kanban", "boards", "create", board], env=kanban_env(home))
         created = True
+        meta = {}
     elif meta.get("archived"):
         raise ProjectsError(f"board {board!r} exists and is archived; choose another --board")
-    workdir = (meta or {}).get("default_workdir")
-    if workdir and not created and os.path.abspath(workdir) != str(path):
-        raise ProjectsError(f"board {board!r} exists with default workdir {workdir}, not {path}; "
+    if other_workdir(meta, path):
+        raise ProjectsError(f"board {board!r} exists with default workdir {other_workdir(meta, path)}, not {path}; "
                             "choose another --board")
-    if created or workdir != str(path):
+    if created or meta.get("default_workdir") != str(path):
         run([hermes_bin(), "kanban", "boards", "set-default-workdir", board, str(path)], env=kanban_env(home))
     return created
 
@@ -3082,7 +3115,7 @@ def cmd_set(home, args):
 
 TRANSFER_SECONDS = 900       # one step on the other machine: it can clone or push a large repository
 TRANSFER_REASON_MAX = 2000   # a refusal can name many cards
-STARTABLE = ("running", "ready", "scheduled")
+STARTABLE = ("running", "ready", "scheduled", "triage")   # `kanban.auto_decompose` starts work on a card in `triage`
 LEFT_FILES = 50
 AGAIN = "run the same command again to continue"
 MOVED = "Moved: this project now runs on machine '{}'. This card stays here as a record; do not run it."
@@ -3189,11 +3222,17 @@ def left_in_worktrees(path, on_origin):
     return dirty, detached, warnings
 
 
-def refuse_startable(cards):
+def refuse_startable(home, cards):
+    """Raise when Hermes can still start one of the cards on this machine."""
     startable = [c["id"] for c in cards if c["status"] in STARTABLE]
     if startable:
         raise ProjectsError(f"these cards are running or can start: {', '.join(startable)}; "
                             "wait for them or block them first")
+    # Hermes starts a reviewer on such a card unless this setting is false. A missing setting means true.
+    review = [c["id"] for c in cards if c["status"] == "review"]
+    if review and config_get_json(home, "kanban.review_dispatch")[1] is not False:
+        raise ProjectsError(f"these cards are in review and Hermes can start them: {', '.join(review)}; "
+                            "set kanban.review_dispatch to false on the source machine first")
 
 
 def inspect_source(home, request):
@@ -3205,7 +3244,7 @@ def inspect_source(home, request):
     if owner not in ("local", target):
         raise ProjectsError(f"project {slug!r} is not owned by the source machine; its owner there is {owner!r}")
     cards = open_cards(home, entry["board"])
-    refuse_startable(cards)
+    refuse_startable(home, cards)
     path = Path(entry["path"])
     forge_of(path)                          # raises for a folder that is not a clone with an `origin`
     push, on_origin = branches_to_push(path)
@@ -3255,12 +3294,25 @@ def step_push(home, request):
     return {"pushed": names}
 
 
+def check_target_board(home, board, path):
+    """Refuse a board that `ensure_board` would refuse. A transfer has no --board, so the text is another one."""
+    meta = list_boards(home).get(board) or {}
+    if meta.get("archived"):
+        raise ProjectsError(f"the board {board!r} on the target is archived; restore or delete it there first")
+    if other_workdir(meta, path):
+        raise ProjectsError(f"the board {board!r} on the target belongs to another folder: {other_workdir(meta, path)}")
+
+
 def step_take(home, request):
     """Make this machine the owner: the steps of `add --clone`, or those of `set --owner local`."""
     slug, origin, dest, project = request["slug"], request["origin"], request["dest"], request["project"]
     channel, notify = project["discordChannel"], project["notifyTarget"]
-    entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
+    data = load_registry(home)
+    entry = next((e for e in data["projects"] if e.get("slug") == slug), None)
     if entry is None:
+        client = ensure_client(data, check_name(project["client"], "client"))
+        check_target_board(home, project["board"],
+                           absolute(dest) if dest else default_dest(client, slug, load_settings(home)[1]))
         argv = ["add", f"--slug={slug}", f"--client={project['client']}", f"--clone={origin}",
                 f"--board={project['board']}"]
         argv += [f"{option}={value}" for option, value in
@@ -3272,6 +3324,7 @@ def step_take(home, request):
             cmd_set(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
         return take_output(out, out["created"], [])
     path = Path(entry["path"])
+    check_target_board(home, entry["board"], path)
     warnings = []
     if dest and absolute(dest) != path:
         warnings.append(f"the project is at {path} already; --dest was not used")
@@ -3309,7 +3362,7 @@ def step_release(home, request):
     slug, target = request["slug"], request["target"]
     board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
     cards = open_cards(home, board)
-    refuse_startable(cards)                 # a card can have started while the steps before this one ran
+    refuse_startable(home, cards)           # a card can have started while the steps before this one ran
     for card in cards:
         if text not in card_comments(home, board, card["id"]):
             run([hermes_bin(), "kanban", "--board", board, "comment", card["id"], text], env=kanban_env(home))
@@ -3331,10 +3384,9 @@ def cmd_transfer_step(home, args):
     if not isinstance(request, dict):
         raise ProjectsError("--request is not a JSON object")
     # A shell of `ssh` often has no ~/.local/bin on its PATH.
-    if request.get("hermes"):
-        os.environ["ISSUE_FLOW_HERMES_BIN"] = request["hermes"]
-    elif not have_executable(hermes_bin()):
-        os.environ["ISSUE_FLOW_HERMES_BIN"] = os.path.expanduser("~/.local/bin/hermes")
+    hermes = request.get("hermes") or (None if have_executable(hermes_bin()) else "~/.local/bin/hermes")
+    if hermes:
+        os.environ["ISSUE_FLOW_HERMES_BIN"] = os.path.expanduser(hermes) if hermes.startswith("~/") else hermes
     return TRANSFER_STEPS[args.step](home, request)
 
 

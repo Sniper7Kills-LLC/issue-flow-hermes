@@ -376,8 +376,8 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
 
-It never creates labels, never writes `.issue-flow.json` and never starts a PM: the PM's
-Phase 0 does those.
+Only `request` creates a label (section 12.42). `projects.py` never writes `.issue-flow.json` and never
+starts a PM: the PM's Phase 0 creates the other labels and writes that file.
 
 ### 10.3 Discord channel binding
 
@@ -2072,8 +2072,15 @@ this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,
 - `remove`, with and without `--archive-board`
 - `spec comment` and `spec comment-remove` with a project slug
 
-An idea has no owner, so `spec ... --idea` is not refused. Read commands work as before. The
-message is:
+An idea has no owner, so `spec ... --idea` is not refused. Read commands work as before. These
+commands write for a project of another owner, and are not refused:
+
+- `set --owner`, as this section says below.
+- `request`: it makes an issue on the forge, which is the same for every owner (section 12.42).
+- `parked answer`: it writes on the board of the owner (section 12.22).
+- `transfer`, and the internal command `transfer-step`: they move the project (section 12.23).
+
+The message of a refusal is:
 
 ```
 projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine
@@ -2176,7 +2183,9 @@ a saved machine and returns its JSON answer. The argument list is, in this order
 
 - The script goes in through stdin.
 - The function adds `hermes` to the request: the saved `remoteHermesPath`, or `""`.
-- The script takes that `hermes`, else the one on `PATH`, else `~/.local/bin/hermes`.
+- The script takes that `hermes`, else the one on `PATH`, else `~/.local/bin/hermes`. `~/` at the start of
+  the path means the home directory on the other machine. Every other path is used as it is (section
+  12.44).
 - The answer is the last line of stdout that starts with `{`.
 - A call ends after 25 seconds, or after `timeout` seconds when the caller gives it.
 - A failure raises `RemoteError` with one line: no `ssh`, a nonzero exit, no answer in time, or no
@@ -2236,7 +2245,8 @@ no digest: gh printed no list of issues
 |---|---|
 | no answer in time | `no answer within 25 seconds` |
 | `ssh` cannot start | `ssh could not start: <reason of the system>` |
-| `ssh` ends with an error, for example a refused connection | its last line, or `ssh exit <n>` |
+| `ssh` does not know the host key, or the host refuses the key | the text of section 12.44, which says what to do |
+| `ssh` ends with another error, for example a refused connection | its last line, or `ssh exit <n>` |
 | no JSON object, or an object of another shape | `the machine gave no answer that can be read` |
 | `hermes` fails there, for example an unknown board | the last line of `hermes` |
 | the entry has no board | `the project has no board` |
@@ -2246,8 +2256,8 @@ No key path and no credential is in `error` or `digestError`:
 - A line of `ssh` that starts with `Load key `, `Warning: Identity file ` or `no such identity` is
   dropped.
 - The saved key path, as written and expanded, becomes `<key>`.
-- The user part of a URL, a GitHub or `sk-` token, the word after `Bearer`, and the value after
-  `token=`, `password=`, `secret=` or `api_key=` become `***`.
+- The user part of a URL, also with an `@` in the password (section 12.44), a GitHub or `sk-` token, the
+  word after `Bearer`, and the value after `token=`, `password=`, `secret=` or `api_key=` become `***`.
 - Control characters become spaces. The line is cut at 300 characters. A caller of `ssh_json` can
   give another `limit` for the output of a failed command.
 
@@ -2309,6 +2319,8 @@ The card id matches `t_[0-9a-f]{4,32}`.
  "comments": [{"author", "body", "createdAt"}]}
 ```
 
+- `slug`, `owner` and `card` are the values of the calling machine. The other machine cannot replace them
+  (section 12.44).
 - The card is a parked card when its title starts with one of the three prefixes. The status can
   be any status.
 - `title` is the title without the prefix and without the outer white space.
@@ -2365,7 +2377,8 @@ projects.py: machine 'thebeast' did not answer: <reason>
 - When `hermes` there ends with an error, the message is `projects.py: ` and the last line of
   `hermes`. An unknown card gives `projects.py: no such task: t_ab12`. A failed `complete` is such
   an error, and the comment then stays on the card.
-- A line from the other machine is cleaned as section 12.21 says.
+- A line from the other machine is cleaned as section 12.21 says. So is the status in `card t_ab12 is
+  done` (section 12.44).
 
 **Routes.** `GET /projects/{slug}/parked/{card}` maps to `parked show`. `POST
 /projects/{slug}/parked/{card}/answer` with the body `{"text": "..."}` maps to `parked answer`. The
@@ -2433,7 +2446,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
 
 - `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `take` or `release`.
 - The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
-  there. Without it the step takes the `hermes` of section 12.21.
+  there. `~/` at its start is the home directory there (section 12.44). Without a saved path the step takes
+  the `hermes` of section 12.21.
 - A call ends after 900 seconds. The line of a failed command is cut at 2000 characters, because a
   refusal can name many cards.
 - An `http` or `https` URL loses its user part before it goes to the other machine.
@@ -2445,7 +2459,9 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    changes. It refuses in these cases, checked in this order:
    - The source does not own the project. A project that the source gave to this target already is
      allowed, and the steps that are left are done.
-   - A card of the source board is in `running`, `ready` or `scheduled`.
+   - A card of the source board is in `running`, `ready`, `scheduled` or `triage`.
+   - A card of the source board is in `review`, and `kanban.review_dispatch` of the source is not `false`
+     (section 12.44).
    - The local default branch has commits that the default branch of `origin` lacks.
    - A branch and its counterpart on `origin` both have commits that the other one lacks.
    - The target has the slug with another repository or another board.
@@ -2456,7 +2472,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
    the next run finds the same list. Without it, a refused branch whose commits are on another
    pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
-3. **`take`**, on the target.
+3. **`take`**, on the target. It first refuses a board that is archived or that belongs to another folder,
+   and then changes nothing (section 12.44).
    - Without an entry it does the steps of `add --clone`, with the `origin` URL, the client, the
      board, the channel and the notify target of the source.
    - With an entry it makes the clone and the board again when they are missing. It runs `git fetch
@@ -2464,8 +2481,9 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
      because an old entry can name an old channel. Then it does the steps of `set --owner local`.
      When an earlier transfer was complete, the target keeps its own three values.
    - A clone that is there already gets `git fetch origin` in both cases.
-4. **`release`**, on the source. It refuses cards that can start again, with the text of step 1: a
-   card can have started since. It comments on each card that is not `done` or `archived`. A card
+4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
+   card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
+   card that is not `done` or `archived`. A card
    that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
    the owner last, so the owner marks the end of the transfer. The comment is:
 
@@ -2502,6 +2520,7 @@ With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun
 ```
 projects.py: project 'widgets' is not owned by the source machine; its owner there is 'x'
 projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
+projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
 projects.py: branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch
 projects.py: branch issue/5-x and origin/issue/5-x have diverged; settle that first
 projects.py: project 'widgets' on the target is another project
@@ -2546,8 +2565,12 @@ target: the project is at <path> already; --dest was not used
 - A stash and a tag are neither pushed nor listed.
 - A target that had the project before keeps its old board and the old cards on it. Look at them
   before the PM starts there.
-- `--dry-run` does not try the steps of `add` on the target. An archived board or a folder that is
-  not empty stops the step `take`.
+- `--dry-run` does not try the steps of `add` on the target. An archived board, a board of another folder
+  or a folder that is not empty stops the step `take`. Section 12.44 has the texts for the board.
+- A target that has a clone gets `git fetch` only. Its checkout can be old until somebody pulls.
+- For a target with an entry and without its clone, "another project" is judged by the owner and the name
+  of the repository. The registry holds no host (ruling in #11).
+- A `pre-push` hook of the repository runs in the step `push`. A hook that fails stops the step.
 - An idea and its planning room do not move.
 - The settings of the client (name, GitHub owner, Discord category, data folder) do not move.
 - The Projects page has no control for a transfer.
@@ -3176,9 +3199,15 @@ whole, as it does for `issue-flow-projects`. It never enables it and edits no `c
 NOTE: issue-flow-oversight is installed and not enabled. README.md, "The oversight agent", has the steps to enable it for one profile.
 ```
 
-`--uninstall` removes the folder. When it was there, a NOTE line names the command that disables the plugin in the
-profile. An installation without `--dashboard-plugin` does not have the plugin. Without the operator's steps, no
-profile has the tools, and everything works as before.
+`--uninstall` removes the folder. When it was there, a NOTE line follows. It names the command that disables the
+plugin in the profile, and the link that the operator made in the profile:
+
+```
+NOTE: when a profile uses issue-flow-oversight, run in that profile: hermes plugins disable issue-flow-oversight. Then remove its link <Hermes home>/profiles/<name>/plugins/issue-flow-oversight
+```
+
+The default profile has no link. An installation without `--dashboard-plugin` does not have the plugin. Without
+the operator's steps, no profile has the tools, and everything works as before.
 
 Not in this section: who answers in the channel of a project (its PM), shared chat history, a page control, a
 version change of `issue-flow-projects`.
@@ -3212,3 +3241,99 @@ Tests:
 ### 12.43 Scratch directories of finished cards
 
 Reserved for issue #35. Not built yet.
+
+### 12.44 What a real transfer needs
+
+Cause. A review read sections 12.20 to 12.23 against two real machines. The fakes of the tests hid
+these faults:
+
+- The desktop app accepts and suggests a Hermes path that starts with `~`. No shell expands it in a
+  quoted request. So each remote call failed.
+- An unknown host key gave `Host key verification failed`. No text said what to do.
+- No text said how to install issue-flow on two machines.
+- `transfer` did not look at cards in `triage` and `review`. Hermes starts work on them by itself, with
+  `kanban.auto_decompose` and `kanban.review_dispatch`. Both are on by default. So a card could start on
+  the source after the move.
+- During a transfer, a board error said `choose another --board`. `transfer` has no such option.
+- `parked` printed the status of the other machine without the cleaning. The other machine could also
+  replace `slug`, `owner` and `card`.
+- `scrub()` ended at the first `@`. The rest of a password with an `@` stayed in the text.
+
+**The saved Hermes path.** `~/` at its start means the home directory on the other machine. The other
+machine expands it, in `remote-status`, `parked` and `transfer-step`. The request holds the path as it is
+saved. Every other path is used as it is, also `~user/x`, `$HOME/x` and a path with a space or a quote.
+No shell reads it.
+
+**The host key.** The SSH options do not change: `BatchMode=yes`, and no `StrictHostKeyChecking`. The
+operator decides about a new host key (ruling of the PM). `ssh` itself ends with exit 255. For that exit
+the reason of section 12.21 changes in two cases:
+
+| The reason holds | The reason is then |
+|---|---|
+| `Host key verification failed` | `the host key of 10.0.0.2 is not known here; run "ssh will@10.0.0.2" once as this user and check the key` |
+| `Permission denied` | `10.0.0.2 refused the key; the key must work without a prompt for this user` |
+
+- With a saved port that is not 22, the command is `ssh -p 2222 will@10.0.0.2`.
+- Without a saved user, the command is `ssh 10.0.0.2`.
+- Another exit is the exit of the command on the other machine. Its text does not change. So a `git push`
+  there that meets an unknown host key keeps its own words.
+- The words around the reason stay: `machine 'x' did not answer: <reason>` and `machine 'x' gave no
+  answer: <reason>`.
+
+**Cards that can start.** Step 1 and step 4 of `transfer` refuse these cards of the source board, in this
+order:
+
+1. A card in `running`, `ready`, `scheduled` or `triage`.
+2. A card in `review`, unless `kanban.review_dispatch` of the source is `false`. The value is the one of
+   the Hermes home that holds the registry, which is the default profile. It is read with `hermes config
+   get --json kanban.review_dispatch`, and only when a card is in `review`. A missing value is not `false`.
+
+```
+projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
+projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+```
+
+A refusal writes nothing. In step 4 the message also names the step and the side, as section 12.23 says.
+
+**Board errors of a transfer.** The step `take` checks the board of the target before it clones. An error
+there leaves the target as it was. `add` keeps its hint `choose another --board`.
+
+```
+projects.py: step take failed on the target machine: the board 'if-widgets' on the target is archived; restore or delete it there first; run the same command again to continue
+projects.py: step take failed on the target machine: the board 'if-widgets' on the target belongs to another folder: /srv/old; run the same command again to continue
+```
+
+**Values of the other machine.** The status in `card t_ab12 is <status>; it waits for no answer` goes
+through the cleaning of section 12.21. An answer without a status is `the machine gave no answer that can
+be read`. `slug`, `owner` and `card` in the output of `parked show` are always the values of this machine.
+
+**A password in a URL.** `scrub()` replaces everything between `://` and the last `@` before the next `/`
+or white space with `***`. `https://user:p@ss@host/x` becomes `https://***@host/x`. The host of a remote URL
+is read in the same way. So `cannot tell the forge for host 'host'` does not hold a part of the password.
+
+**Texts.** README has the section "Two machines". The header of `install.sh`, the note of `--uninstall`,
+the docstring of `projects.py` and `session-config.md` say what is true now. Sections 10.2, 12.20 to 12.23
+and 12.42 are changed where this section overrides them.
+
+Not in this section: the page and the routes (section 12.45), `StrictHostKeyChecking`, a pull on the
+target.
+
+Tests:
+
+- `tests/test_projects.py` `SavedHermesPath`: `~/x/hermes` for `remote-status`, `parked show` and `parked
+  answer`; paths with `$HOME`, `$(...)`, a space, a quote and `~user`.
+- `tests/test_projects.py` `SshReasons`: both texts, with and without a port and a user; the unchanged
+  argument list; the same words from a command on the other machine.
+- `tests/test_projects.py` `RemoteFailures`: a refused key with the key path in the output of `ssh`.
+- `tests/test_projects.py` `ParkedValues`: an escape sequence in the status, no status, and an answer that
+  holds `slug`, `owner` and `card`.
+- `tests/test_projects.py` `ParsingHelpers`: `scrub()` and the host of a URL with an `@` in the password.
+  `ScrubbedMessages`: four messages about such a URL.
+- `tests/test_projects.py` `AddFromPath`: the hint of `add`, as whole messages.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the points of the README section in their order; each
+  command of `projects.py` and `install.sh` in it is accepted by the parser of the script.
+- `tests/test_transfer.py` `HermesPath`: `~/x/hermes` and paths that are used as they are, for each step.
+- `tests/test_transfer.py` `StartableCards`: `triage` and `review` in step 1 and in step 4, in both
+  directions; `kanban.review_dispatch` missing, `true`, the text `false` and `false`.
+- `tests/test_transfer.py` `BoardErrors`: both texts, with and without an entry on the target.
+- `tests/test_install.py` `OversightPlugin`: the note of `--uninstall` and the header.

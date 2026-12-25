@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -24,6 +25,7 @@ except ImportError:
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
+HELD = {"kanban.review_dispatch": False}    # both machines keep a card in `review` (contract 12.44)
 AGAIN = "; run the same command again to continue\n"
 UNSAVED = "source: no saved SSH machine 'laptop' on this host; its status cannot be read here"
 OPEN = ["t_a", "t_b", "t_c"]
@@ -59,6 +61,7 @@ class TransferBase(Base):
         for side in (self.here, self.box):
             self.on(side, "settings", "set", "--key", "discord.guildId", "--value", GUILD,
                     "--key", "dataDir", "--value", str(side.src))
+            self.dispatch_reviews(side, False)
         self.origin = self.make_bare()
 
     # -- the two machines --
@@ -70,6 +73,13 @@ class TransferBase(Base):
                            capture_output=True, text=True, env=env, cwd=str(self.tmp))
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         return json.loads(r.stdout)
+
+    def dispatch_reviews(self, side, value):
+        """Set `kanban.review_dispatch` on one machine. `None` removes it."""
+        file = side.home / "fake-config.json"
+        config = json.loads(file.read_text()) if file.exists() else {}
+        config.pop("kanban.review_dispatch", None)
+        file.write_text(json.dumps(config if value is None else dict(config, **{"kanban.review_dispatch": value})))
 
     def begin(self, way, *extra):
         """Put `widgets` on the source of the direction `way`, with a branch to push and five cards."""
@@ -106,7 +116,7 @@ class TransferBase(Base):
             self.git("commit", "-q", "--allow-empty", "-m", f"work {self.made}", cwd=cwd or self.repo)
 
     def edit_state(self, side, **changes):
-        data = json.loads(side.state.read_text())
+        data = json.loads(side.state.read_text()) if side.state.exists() else {}
         data.update(changes)
         side.state.write_text(json.dumps(data))
 
@@ -184,7 +194,7 @@ class TransferBase(Base):
         # the source: the entry and the board stay, the three channel writes are gone
         self.assertEqual(self.entry(self.source), dict(stored, path=str(self.repo), owner=self.name))
         self.assertEqual((self.source.home / "config.yaml").read_text(), "discord:\n  channel_prompts: {}\n")
-        self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), {})
+        self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), HELD)
         self.assertEqual(json.loads((self.repo / LOCAL).read_text()), dict(local, owner=self.name))
         self.assertFalse(self.board(self.source)["archived"])
         self.assertEqual(self.comments(self.source), {card: [moved(self.name)] for card in OPEN})
@@ -193,7 +203,7 @@ class TransferBase(Base):
         self.assertEqual(json.loads((self.target.home / "fake-config.json").read_text()), {
             "gateway.profile_routes": [{"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD,
                                         "chat_id": CHANNEL, "profile": "if-pm"}],
-            "discord.free_response_channels": CHANNEL})
+            "discord.free_response_channels": CHANNEL, **HELD})
         prompt = re.findall(r"""(?m)^\s+'(\d+)': (".*")$""", (self.target.home / "config.yaml").read_text())
         self.assertEqual([(channel, json.loads(text).splitlines()[1]) for channel, text in prompt],
                          [(CHANNEL, f"Repository: {self.copy}. Kanban board: if-widgets. Forge: gitea acme/widgets.")])
@@ -253,7 +263,7 @@ class TransferTo(TransferBase):
         self.edit_state(self.source, fail=[])
         self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
         self.assertEqual(self.transfer()["gateway"], {"source": None, "target": GATEWAY})
-        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), {})
+        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), HELD)
 
     def test_a_target_with_an_entry_takes_the_project_back(self):
         self.begin("to")
@@ -375,9 +385,159 @@ class TransferFrom(TransferBase):
         out = self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
         self.assertEqual((out["pushed"], out["commented"], out["left"]["cards"]), ([], [], []))
         self.assertEqual((self.entry(self.here)["owner"], self.entry(self.box)["owner"]), ("local", "laptop"))
-        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), {})
+        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), HELD)
         self.assertEqual(json.loads((self.here.home / "fake-config.json").read_text())
                          ["discord.free_response_channels"], CHANNEL)
+
+
+class HermesPath(TransferBase):
+    """The saved path of `hermes` on the other machine (contract 12.44)."""
+
+    def moves_with(self, path, file):
+        """Each step on the other machine uses the `hermes` at `file` when `path` is saved."""
+        for _ in self.both_ways():
+            there = self.tmp / "home-there"
+            there.mkdir()
+            self.env["FAKE_SSH_USER_HOME"] = str(there)
+            config = self.home / "gateway-connections.json"
+            data = json.loads(config.read_text())
+            data["connections"][0]["remoteHermesPath"] = path.format(tmp=self.tmp)
+            config.write_text(json.dumps(data))
+            hermes = Path(file.format(tmp=self.tmp, there=there))
+            hermes.parent.mkdir(parents=True, exist_ok=True)
+            hermes.symlink_to(FIX / "hermes")
+            self.assertEqual(self.transfer(), self.expected())
+            self.assert_moved()
+            self.assertEqual(list(self.tmp.rglob("ran")), [])
+
+    def test_a_tilde_is_the_home_directory_of_the_other_machine(self):
+        self.moves_with("~/x/hermes", "{there}/x/hermes")
+
+    def test_a_path_with_shell_characters_is_used_as_it_is_and_nothing_in_it_runs(self):
+        path = "{tmp}/$HOME/it's \"a\" $(touch ran) `touch ran`/hermes"
+        self.moves_with(path, path)
+
+    def test_an_unknown_host_key_stops_the_transfer_with_the_command(self):
+        for _ in self.both_ways():
+            self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="Host key verification failed.")
+            self.refuses("machine 'thebeast' gave no answer: the host key of 10.0.0.2 is not known here; "
+                         'run "ssh will@10.0.0.2" once as this user and check the key')
+
+
+class StartableCards(TransferBase):
+    """Hermes starts work on a card in `triage` or `review` by itself (contract 12.44)."""
+
+    IN_REVIEW = ("these cards are in review and Hermes can start them: {}; "
+                 "set kanban.review_dispatch to false on the source machine first")
+
+    def test_a_card_in_triage_is_refused(self):
+        for _ in self.both_ways():
+            self.cards(self.source, t_a="triage", t_b="todo", t_c="triage")
+            self.refuses("these cards are running or can start: t_a, t_c; wait for them or block them first")
+
+    def test_a_card_in_review_is_refused_unless_review_dispatch_is_false(self):
+        for _ in self.both_ways():
+            self.cards(self.source, t_a="review", t_b="blocked", t_c="review")
+            for value in (None, True, "false"):
+                self.dispatch_reviews(self.source, value)
+                self.refuses(self.IN_REVIEW.format("t_a, t_c"))
+                self.refuses(self.IN_REVIEW.format("t_a, t_c"), "--dry-run")
+            self.dispatch_reviews(self.source, False)
+            self.assertEqual(self.transfer()["commented"], ["t_a", "t_b", "t_c"])
+
+    def test_a_card_that_can_start_is_named_before_a_card_in_review(self):
+        self.begin("to")
+        self.dispatch_reviews(self.source, None)
+        self.cards(self.source, t_a="review", t_b="triage")
+        self.refuses("these cards are running or can start: t_b; wait for them or block them first")
+
+    def test_review_dispatch_is_not_read_without_a_card_in_review(self):
+        for _ in self.both_ways():
+            self.dispatch_reviews(self.source, None)
+            self.cards(self.source, t_a="blocked", t_b="todo")
+            self.assertEqual(self.transfer()["commented"], ["t_a", "t_b"])
+            self.assertNotIn("review_dispatch", self.source.log.read_text())
+
+    def changes_during_the_push(self, reason, dispatch, **statuses):
+        """The cards get `statuses` after step 1. Step 4 then stops and changes nothing on the source."""
+        for _ in self.both_ways():
+            before = self.source.state.read_text()
+            self.cards(self.source, **statuses)
+            later = self.tmp / "later.json"
+            later.write_text(self.source.state.read_text())
+            self.source.state.write_text(before)
+            config = self.tmp / "later-config.json"
+            stored = json.loads((self.source.home / "fake-config.json").read_text())
+            config.write_text(json.dumps(dict(stored, **{"kanban.review_dispatch": dispatch})))
+            copy = shutil.which("cp")
+            hook = self.origin / "hooks" / "post-receive"
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text(f"#!/bin/sh\n{copy} '{later}' '{self.source.state}'\n"
+                            f"{copy} '{config}' '{self.source.home}/fake-config.json'\n")
+            hook.chmod(0o755)
+            files = [self.source.home / "issue-flow" / "projects.json", self.source.home / "config.yaml",
+                     self.repo / LOCAL]
+            unchanged = [file.read_bytes() for file in files]
+            self.assertEqual(self.fails(*self.args),
+                             f"projects.py: step release failed on the source machine: {reason}{AGAIN}")
+            self.assertEqual([file.read_bytes() for file in files], unchanged)
+            self.assertEqual(self.source.state.read_text(), later.read_text())
+            hook.unlink()
+            self.source.state.write_text(before)
+            self.dispatch_reviews(self.source, False)
+            self.transfer()
+            self.assert_moved()
+
+    def test_step_4_refuses_a_card_that_came_to_triage(self):
+        self.changes_during_the_push("these cards are running or can start: t_b; wait for them or block them first",
+                                     False, t_a="blocked", t_b="triage")
+
+    def test_step_4_refuses_a_card_in_review_when_the_setting_changed(self):
+        self.changes_during_the_push(self.IN_REVIEW.format("t_b"), True, t_a="blocked", t_b="review")
+
+
+class BoardErrors(TransferBase):
+    """The board of the target stops the step `take` before it changes anything (contract 12.44)."""
+
+    def stops(self, text, **board):
+        for _ in self.both_ways():
+            for known in (False, True):
+                if known:
+                    self.had_before()
+                meta = {"slug": "if-widgets", "name": "If-Widgets", "archived": False, "default_workdir": None}
+                self.edit_state(self.target, boards={"if-widgets": dict(meta, **board)})
+                files = [self.target.home / "issue-flow" / "projects.json", self.target.state,
+                         self.target.home / "config.yaml"]
+                before = [file.read_bytes() if file.exists() else None for file in files]
+                self.assertEqual(self.fails(*self.args),
+                                 f"projects.py: step take failed on the target machine: {text}{AGAIN}")
+                self.assertEqual([file.read_bytes() if file.exists() else None for file in files], before)
+                self.assertEqual(self.copy.exists(), known)
+                self.assertEqual(self.entry(self.source)["owner"], "local")
+                self.edit_state(self.target, boards={})
+
+    def test_an_archived_board(self):
+        self.stops("the board 'if-widgets' on the target is archived; restore or delete it there first",
+                   archived=True)
+
+    def test_a_board_of_another_folder(self):
+        self.stops("the board 'if-widgets' on the target belongs to another folder: /srv/old",
+                   default_workdir="/srv/old")
+
+    def moves_to_the_board_of(self, folder, *extra):
+        self.edit_state(self.target, boards={"if-widgets": {
+            "slug": "if-widgets", "name": "If-Widgets", "archived": False, "default_workdir": str(folder)}})
+        target = self.transfer(*extra)["target"]
+        self.assertEqual((target["path"], target["created"]["board"]), (str(folder), False))
+
+    def test_a_board_of_the_folder_of_the_client_is_taken(self):
+        self.begin("to")
+        self.on(self.target, "client", "add", "--slug", "acme", "--data-dir", str(self.tmp / "data"))
+        self.moves_to_the_board_of(self.tmp / "data" / "acme" / "widgets")
+
+    def test_a_board_of_the_folder_of_dest_is_taken(self):
+        self.begin("to")
+        self.moves_to_the_board_of(self.tmp / "chosen", "--dest", str(self.tmp / "chosen"))
 
 
 class Refusals(TransferBase):

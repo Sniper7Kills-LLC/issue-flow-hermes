@@ -32,17 +32,19 @@
 #   --force-soul       overwrite a non-empty SOUL.md that differs from the repository's
 #   --dry-run          print every action, change nothing
 #   --uninstall        remove every installed skill and the guards; keep SOUL.md and the profiles
-#                      (toolsets and models are not touched)
-#   --dashboard-plugin install only the projects dashboard plugin (no profile is needed or touched):
+#                      (toolsets and models are not touched). With --dashboard-plugin it removes what
+#                      that option installs, plugins/issue-flow-oversight/ too, and nothing else.
+#   --dashboard-plugin install only the two plugins and their scripts (no profile is needed or touched):
 #                      plugins/issue-flow-projects/ -> <target>/plugins/issue-flow-projects/ and
+#                      plugins/issue-flow-oversight/ -> <target>/plugins/issue-flow-oversight/ and
 #                      scripts/projects.py -> <target>/issue-flow/projects.py and
 #                      scripts/room_client.py -> <target>/issue-flow/room_client.py, each replaced
-#                      whole, unchanged when identical. Prints ACTION lines: the plugin must be enabled
-#                      (`hermes plugins enable issue-flow-projects`); config is not edited.
-#                      With --uninstall: remove all three; projects.json is never touched.
-#                      plugins/issue-flow-oversight/ goes to <target>/plugins/ in the same way. It is
-#                      never enabled here: README.md, "The oversight agent", has the steps for one profile.
-#                      The package's desktop half (desktop/plugin.js, for the Hermes desktop app and
+#                      whole, unchanged when identical. Prints ACTION lines: the projects plugin must be
+#                      enabled (`hermes plugins enable issue-flow-projects`); config is not edited.
+#                      With --uninstall: remove these four; projects.json is never touched.
+#                      The oversight plugin is never enabled here: README.md, "The oversight agent", has
+#                      the steps for one profile.
+#                      The desktop half of the projects plugin (desktop/plugin.js, for the Hermes desktop app and
 #                      the Webapp) travels in that same folder. Nothing is copied to
 #                      <target>/desktop-plugins/ here: Hermes does that itself, with its own
 #                      .hermes-package.json marker, when the app or the gateway next scans (Rescan).
@@ -841,7 +843,7 @@ uninstall_dashboard() {
     hand-installed) echo "NOTE: $DESKTOP_COPY has no $PACKAGE_MARKER: it is not this package's copy and is left alone." ;;
   esac
   if [ "$ostate" = removed ]; then
-    echo "NOTE: when a profile uses $OVERSIGHT_NAME, run in that profile: hermes plugins disable $OVERSIGHT_NAME"
+    echo "NOTE: when a profile uses $OVERSIGHT_NAME, run in that profile: hermes plugins disable $OVERSIGHT_NAME. Then remove its link $HERMES_ROOT/profiles/<name>/plugins/$OVERSIGHT_NAME"
   fi
 }
 

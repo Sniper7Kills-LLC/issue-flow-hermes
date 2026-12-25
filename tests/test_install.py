@@ -196,12 +196,19 @@ class OversightPlugin(InstallBase):
         out = self.dashboard("--uninstall")
         self.assertFalse(self.plugin.exists())
         self.assertIn(" oversight=removed\n", out)
-        note = "NOTE: when a profile uses issue-flow-oversight, run in that profile: " \
-               "hermes plugins disable issue-flow-oversight"
+        note = ("NOTE: when a profile uses issue-flow-oversight, run in that profile: hermes plugins disable "
+                f"issue-flow-oversight. Then remove its link {self.home}/profiles/<name>/plugins/issue-flow-oversight")
         self.assertIn(note, out.splitlines())
         out = self.dashboard("--uninstall")
         self.assertIn(" oversight=absent\n", out)
-        self.assertNotIn(note, out)
+        self.assertNotIn("NOTE: when a profile uses", out)
+
+    def test_the_help_names_it_at_both_options(self):
+        text = self.run_install("--help").stdout
+        options = dict(re.findall(r"(?ms)^  (--[a-z-]+) +(.*?)(?=^  -)", text))
+        self.assertIn("plugins/issue-flow-oversight/", options["--uninstall"])
+        self.assertIn("plugins/issue-flow-oversight/", options["--dashboard-plugin"])
+        self.assertIn("With --uninstall: remove these four", options["--dashboard-plugin"])
 
     def test_the_profile_install_does_not_install_it(self):
         self.make_profiles()
