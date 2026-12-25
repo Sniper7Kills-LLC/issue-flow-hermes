@@ -4,6 +4,7 @@ $FAKE_GH_SOURCE into DEST, then points `origin` at URL (as the real gh does). Ca
 $FAKE_GH_LOG, one JSON argv per line. `FAKE_GH_FAIL=1` makes every call fail; FAKE_GH_FAIL_ON="repo clone"
 makes the calls that start with those words fail.
 `repo view OWNER/NAME` succeeds when the name is in $FAKE_GH_EXISTS (comma list), else fails like gh;
+`repo view OWNER/NAME --json isEmpty` and `api repos/...` are described at their branches.
 `repo create` succeeds (and prints the URL); `api user` prints {"login": $FAKE_GH_LOGIN or "me"};
 `api user/orgs` prints one {"login": ...} for each name of $FAKE_GH_ORGS (comma list).
 `issue list` is described at its branch. `label list|create` and `issue create` keep their state in the JSON file
@@ -82,11 +83,33 @@ if argv[:2] == ["issue", "create"]:
     print(url)
     sys.exit(0)
 if argv[:2] == ["repo", "view"]:
+    # $FAKE_GH_REPOS: {"owner/name": {"commits": n, "branches": n, "files": [root names]}}; 0 commits is empty.
+    # The commits are those of GitHub unless "message" or "login" says otherwise; "login": null gives no committer.
+    known = json.loads(os.environ.get("FAKE_GH_REPOS", "{}"))
+    if argv[3:] == ["--json", "isEmpty"] and argv[2] in known:
+        print(json.dumps({"isEmpty": not known[argv[2]].get("commits", 0)}))
+        sys.exit(0)
     if argv[2] in os.environ.get("FAKE_GH_EXISTS", "").split(","):
         print(json.dumps({"name": argv[2]}))
         sys.exit(0)
     print("GraphQL: Could not resolve to a Repository with the name '%s'. (repository)" % argv[2], file=sys.stderr)
     sys.exit(1)
+if argv[:1] == ["api"] and len(argv) == 2 and argv[1].startswith("repos/"):
+    _, owner, name, what = argv[1].split("?")[0].split("/")
+    repository = json.loads(os.environ.get("FAKE_GH_REPOS", "{}"))[f"{owner}/{name}"]
+    if what == "contents":
+        print(json.dumps([{"name": file} for file in repository.get("files", ["README.md"])]))
+    else:
+        assert what in ("commits", "branches") and argv[1].endswith("?per_page=2"), argv
+        item = {"name": "main"}
+        if what == "commits":
+            login = repository.get("login", "web-flow")
+            item = {"sha": "0" * 40,
+                    "commit": {"message": repository.get("message", "Initial commit"),
+                               "committer": {"name": "GitHub" if login == "web-flow" else "A Person"}},
+                    "committer": None if login is None else {"login": login}}
+        print(json.dumps([item] * min(repository.get(what, 1), 2)))
+    sys.exit(0)
 if argv[:2] == ["repo", "create"]:
     print("https://github.com/" + argv[2])
     sys.exit(0)
