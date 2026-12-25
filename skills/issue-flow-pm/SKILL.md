@@ -759,8 +759,8 @@ the session (verified in the exit test of 2026-12-01). `cards.py wait` is the on
     no assignee, and its title starts with `WILL:`, `OPS:` or `AIBOX:`;
   - `reason` `timeout`: 520 seconds are over (`--timeout`).
 
-  `cards` holds each named card with its `status` and `ready`. `parked` holds the changed
-  parked cards with `from` and `to`.
+  `cards` holds each named card with its `status`. Its `ready` is true when that status is
+  one of the four above. `parked` holds the changed parked cards with `from` and `to`.
 - With an operator at the keyboard: run it in the background,
   `terminal(background=true, notify=true)`, and end your turn. Its exit notice starts your
   next turn. Start it again after each exit while cards are open.
@@ -773,8 +773,8 @@ the session (verified in the exit test of 2026-12-01). `cards.py wait` is the on
   the card in the list.
 - After `parked` as the `reason`, read the last comment of that card
   (`hermes kanban --board <slug> show <card> --json`).
-- When it exits with a card that is `ready`, read its verdict as below. Never poll the
-  board a turn at a time.
+- For each card whose `ready` is true, read its verdict as below. Never poll the board a
+  turn at a time.
 - A `delegate_task` child is different: its result arrives when your turn ends, and it does
   resume a session with no operator at the keyboard (observed on 2026-12-02). So after you
   dispatch a child, end your turn. Do not run a foreground wait at the same time.

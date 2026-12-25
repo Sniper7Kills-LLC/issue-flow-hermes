@@ -610,6 +610,7 @@ def look(ctx):
         cards = json.loads(out)
         if not isinstance(cards, list):
             raise ValueError
+        # A card without an id or a status is a failed look, not a traceback later.
         return {card["id"]: {**card, "status": card["status"]} for card in cards}
     except (ValueError, KeyError, TypeError):
         fail("wait", "`list --json` printed no JSON list")
