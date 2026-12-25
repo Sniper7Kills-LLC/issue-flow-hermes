@@ -1870,19 +1870,30 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.ok(pageText().includes('widgets') && hasButton('Edit channel'))
   assert.equal(findAll('span', n => textOf(n) === 'loading').length, 1)
   const failed = { ok: false, error: 'offline', cards: [], counts: null, fetchedAt: '2026-12-25T12:00:00Z' }
-  await reply(h, path, failed)
+  const html = '<img src=x onerror=...>'
+  const digest = { text: 'Digest ' + html, url: 'https://github.com/acme/gadgets/issues/8', updatedAt: '2026-12-25T10:00:00Z' }
+  function checkDigest() {
+    const details = findAll('details')[0]
+    assert.ok(details && !details.props.open)
+    assert.equal(textOf(details), 'PM digest ' + digest.updatedAt + ' Open issue ' + digest.text)
+    assert.equal(findAll('a')[0].props.href, digest.url)
+    assert.equal(findAll('img').length, 0)
+  }
+  await reply(h, path, { ...failed, digest })
+  checkDigest()
   assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'thebeast did not answer: offline')
   const retry = button('Try again').props.onClick
   retry(); retry(); render()
   assert.deepEqual(reads(), [['GET', path, null], ['GET', path, null]])
   const now = Date.now
   Date.now = () => 10000000
-  const status = { ok: true, fetchedAt: failed.fetchedAt, counts: { running: 1, review: 1, blocked: 1 }, cards: [
+  const status = { ok: true, digest, fetchedAt: failed.fetchedAt, counts: { running: 1, review: 1, blocked: 1 }, cards: [
     { id: 't_aaaa', title: 'Build', status: 'running', startedAt: 9880, createdAt: 9000 },
     { id: 't_bbbb', title: 'Check', status: 'review', startedAt: null, createdAt: 6400 },
     { id: 't_cccc', title: 'Wait', status: 'blocked', createdAt: null }
   ] }
   await reply(h, path, status)
+  checkDigest()
   for (const line of ['blocked 1 review 1 running 1', 'Build running · 2 min', 'Check review · 1 h', 'Wait blocked · age unknown', 'Read at ' + status.fetchedAt]) {
     assert.ok(pageText().includes(line), line)
   }

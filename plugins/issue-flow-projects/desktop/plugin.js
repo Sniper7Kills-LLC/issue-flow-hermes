@@ -1855,6 +1855,7 @@ function RemotePanel({ project, api, active, stamp }) {
     }
   }
   useEffect(() => { if (active) load() }, [active, stamp])
+  const digest = !loading && report && report.digest
 
   return div(S.box,
     div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + owner),
@@ -1867,6 +1868,12 @@ function RemotePanel({ project, api, active, stamp }) {
     ...(report && report.ok && !loading ? report.cards : []).map(card =>
       h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
     !loading && report && report.fetchedAt ? span(S.quiet, 'Read at ' + report.fetchedAt) : null,
+    digest ? h('details', null,
+      h('summary', { style: { ...S.title, cursor: 'pointer' } }, 'PM digest'),
+      div(S.row, span(S.quiet, digest.updatedAt), /^https?:\/\//i.test(digest.url)
+        ? h('a', { href: digest.url, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--ui-accent)' } }, 'Open issue') : null),
+      div(S.text, digest.text)) : null,
+    !loading && report && report.digestError ? h(ErrorBox, { text: 'PM digest: ' + report.digestError }) : null,
     specOpen ? h(SpecView, { project, api, onClose: () => setSpecOpen(false) }) : null)
 }
 
