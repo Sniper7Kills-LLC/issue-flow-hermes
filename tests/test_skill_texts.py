@@ -447,9 +447,9 @@ class BatchingReferenceTest(TextCase):
             "merge each integration branch into the next one, run the suite once on the top "
             "one, and start CI for all of them",
             "`git merge-tree --write-tree` gives exactly the tree that was tested",
-            "**A changed trigger or branch list of a deploy workflow:** read what the merge "
+            "6. **A changed trigger or branch list of a deploy workflow:** read what the merge "
             "itself starts, before the merge. A deploy needs the approval that a deploy needs.",
-            "**Before the merge, change the base of each open pull request** that has the "
+            "7. **Before the merge, change the base of each open pull request** that has the "
             "integration branch as its base.",
             "Delete the branch only when no open pull request has it as its base.",
             "A member that moves to another batch has the same order.",

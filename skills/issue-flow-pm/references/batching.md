@@ -273,9 +273,9 @@ Batch complete = every member `status:batched` or terminally parked.
    `fix/<tracking issue>-conflict-<dev>` (brief template: SKILL.md Stage C2 step 4). The PM
    merges that fix PR with a merge commit (`--merge`, body `[skip ci]`), never a squash: a
    squash drops the dev parent and the batch PR stays conflicting.
-   **A changed trigger or branch list of a deploy workflow:** read what the merge itself
+6. **A changed trigger or branch list of a deploy workflow:** read what the merge itself
    starts, before the merge. A deploy needs the approval that a deploy needs.
-6. **Before the merge, change the base of each open pull request** that has the integration
+7. **Before the merge, change the base of each open pull request** that has the integration
    branch as its base. Delete the branch only when no open pull request has it as its base.
    A member that moves to another batch has the same order. On Gitea, the operator changes the
    base before the merge, and the batch is held until it is done. The commands and the repair
@@ -292,12 +292,12 @@ Batch complete = every member `status:batched` or terminally parked.
    correlation to the pushed commit, which is now the head the deploy builds. Delete the
    branch (`git push <remote> --delete <integration-branch>` when the merge did not, and no
    open pull request has it as its base).
-7. Close members: automatic via `Closes #` **only when dev is the default branch**;
+8. Close members: automatic via `Closes #` **only when dev is the default branch**;
    otherwise close each manually with a comment linking the batch PR. Close the `type:batch`
    tracking issue; an epic closes when its last child closes. Close with `forge.py close <n>
    --body-file <file>`; clear the `status:batched` label of each auto-closed member with
    `forge.py status-clear <m>`.
-8. Digest (terminal + status issue + push notification), then Stage D.
+9. Digest (terminal + status issue + push notification), then Stage D.
 
 ## Cost/latency notes
 
