@@ -117,6 +117,84 @@ class PmUnattendedTest(TextCase):
         self.assertNotIn("Skip comments and label changes that your own login made", text)
 
 
+class ReferenceUnattendedTest(TextCase):
+    """The reference files that the PM reads: its own ones and the shared ones."""
+
+    # A question to the operator, or a turn that ends so that something later starts the next one.
+    TURN = re.compile(
+        r"`clarify`|AskUserQuestion|\bnext turn\b|\bends? (?:your|its|the|that) turn\b"
+        r"|\bturn ends\b|\bone turn to launch\b|\bstarts? (?:a|the|your) turn\b|\bwakes?\b")
+    # A background command whose exit is an event.
+    EXIT = re.compile(r"\bshell exits\b|\bwhen it exits\b|\bon its exit\b|\bexit notice\b")
+
+    @classmethod
+    def needs_pointer(cls, block):
+        return bool(cls.TURN.search(block) or ("background" in block and cls.EXIT.search(block)))
+
+    def test_the_search_finds_each_kind_of_sentence(self):
+        for sentence in [
+            "Ambiguity is a `clarify` question.",
+            "Two plausible answers are an `AskUserQuestion`.",
+            "Launch a background shell, and react when the shell exits.",
+            "The harness wakes you.",
+            "Dispatch the child and end your turn.",
+            "The result of the child arrives when your turn ends.",
+            "Check again at your next turn.",
+        ]:
+            with self.subTest(sentence=sentence):
+                self.assertTrue(self.needs_pointer(sentence))
+        self.assertFalse(self.needs_pointer("The watch runs in a background shell."))
+
+    def test_each_question_and_each_wait_points_at_the_section(self):
+        files = sorted((SKILLS / "issue-flow-pm/references").glob("*.md"))
+        files += sorted((ROOT / "references").glob("*.md"))
+        found = set()
+        for path in files:
+            # A comment inside a code block is not a rule.
+            text = re.sub(r"^ *```.*?^ *```$", "", path.read_text(encoding="utf-8"),
+                          flags=re.M | re.S)
+            for block in filter(self.needs_pointer, blocks(text)):
+                found.add(path.name)
+                with self.subTest(file=path.name, block=block[:80]):
+                    self.assertIn(POINTER, block)
+        self.assertEqual(found, {
+            "collaboration.md", "deploy.md", "forge.md", "parallelism.md", "session-config.md"})
+
+    def test_the_named_places_say_what_an_unattended_run_does(self):
+        for name, rules in [
+            ("issue-flow-pm/references/deploy.md", [
+                "In an unattended run that exit starts no turn: wait for the shell as SKILL.md, "
+                "*Unattended run* point 1, says.",
+                "In an unattended run, park the question (SKILL.md, *Unattended run* point 4).",
+                "In an unattended run with no child left, read the log yourself (SKILL.md, "
+                "*Unattended run* point 3).",
+            ]),
+            ("issue-flow-pm/references/worktrees.md", [
+                "In an unattended run with no child left, run the suite yourself (SKILL.md, "
+                "*Unattended run* point 3).",
+            ]),
+            ("issue-flow-pm/references/parallelism.md", [
+                "In an unattended run with no child left, write the artifact to a file and read "
+                "only the part you need (SKILL.md, *Unattended run* point 3).",
+            ]),
+            ("issue-flow-pm/references/batching.md", [
+                "In an unattended run it has the first claim on the small budget for children "
+                "(SKILL.md, *Unattended run* point 3).",
+            ]),
+            ("issue-flow-pm/references/issue-worker.md", [
+                "In an unattended run it waits with `cards.py wait` (SKILL.md, *Unattended run* "
+                "point 1).",
+                "in an unattended run, never ask: SKILL.md, *Unattended run* point 4",
+            ]),
+            ("../references/forge.md", [
+                "In a run with no operator an ended turn does not resume. Wait for the shell in the "
+                "same turn, with the wait action of `process_manage`.",
+            ]),
+        ]:
+            with self.subTest(file=name):
+                self.assert_rules(read(name), rules)
+
+
 class WorkerUnattendedTest(TextCase):
     def test_the_six_rules(self):
         self.assert_rules(read("issue-flow-worker/SKILL.md"), [

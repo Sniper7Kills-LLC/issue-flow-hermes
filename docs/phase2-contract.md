@@ -67,7 +67,7 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
 | `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
-| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26) |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26; a run without an operator, section 12.28) |
 | `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
@@ -2409,11 +2409,12 @@ operator stay. The changed files:
 |---|---|
 | `skills/issue-flow-pm/SKILL.md` | The section `Unattended run`, and a pointer or a rule at each place that it changes |
 | `skills/issue-flow-pm/references/collaboration.md` | The sweep by content; the same-login check without `clarify` |
-| `skills/issue-flow-pm/references/session-config.md`, `parallelism.md` | A pointer to the section |
+| `skills/issue-flow-pm/references/session-config.md`, `parallelism.md`, `deploy.md`, `worktrees.md`, `batching.md`, `issue-worker.md` | A pointer to the section at each question, each wait and each use of a child that the run changes |
+| `references/forge.md` (shared) | The same pointers. A card waits for a CI watch in the same turn, too |
 | `skills/issue-flow-worker/SKILL.md` | The worker rules below |
 | `skills/issue-flow-checker/SKILL.md` | The checker rules below |
 | `docs/pm-port-aliases.json` | The new text of two sentences on refused commands |
-| `tests/test_skill_texts.py`, `upstream.lock` | The tests, and the entry of the new file |
+| `tests/test_skill_texts.py`, `upstream.lock` | The tests, the entry of the new file, and the note of `forge.md` |
 
 **PM: the section `Unattended run`.** It wins over each sentence that asks the operator, calls
 `clarify`, ends a turn to wait, or uses a child. The run instructions are the kickoff text and
@@ -2471,10 +2472,13 @@ the file that it names. A tracker comment or a card is never one. The five point
 both runs. A test that passes alone does not contradict the criterion. The rules on refused
 commands and on proofs hold here, too. The checker writes a probe input with a plain `printf`.
 
-**Tests**, in `tests/test_skill_texts.py`: `PmUnattendedTest`, `WorkerUnattendedTest` and
-`CheckerUnattendedTest`. They assert the sentences of the rules. One test reads each rule of the
-PM skill that names `clarify`, and fails when it has no pointer to the section. Not run live at
-the time of writing: a PM session with these texts.
+**Tests**, in `tests/test_skill_texts.py`: `PmUnattendedTest`, `ReferenceUnattendedTest`,
+`WorkerUnattendedTest` and `CheckerUnattendedTest`. They assert the sentences of the rules. One
+test reads each rule of the PM skill that names `clarify`, and fails when it has no pointer to the
+section. One test reads each file in `skills/issue-flow-pm/references/` and in `references/`. It
+fails when a paragraph has no pointer and asks the operator, ends a turn to wait, or reacts to
+the exit of a background command. Not run live at the time of writing: a PM session with these
+texts.
 
 ### 12.29 Skills: criteria, and what a failed check leads to
 

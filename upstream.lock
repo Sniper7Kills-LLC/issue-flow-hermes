@@ -97,7 +97,7 @@ upstream_path = "issue-flow/references/finding-policy.md"
 path = "references/forge.md"
 mode = "patched"
 upstream_sha256 = "9eb251d90ce79eb5edf9fcb457b264fa9c250a303997def9311129eae9211e7c"
-notes = "A batch member merges only through cards.py merge (contract 12.26). A worker resolves a conflict, not the PM."
+notes = "A batch member merges only through cards.py merge (contract 12.26). A worker resolves a conflict, not the PM. A run without an operator waits in the same turn (contract 12.28)."
 upstream_path = "issue-flow/references/forge.md"
 
 [[file]]

@@ -30,7 +30,8 @@ it has ended, as the first question of the first `clarify` round of Phase 0 step
 digest time and its `harness:` line. Do not ask a separate question. Do not write to the
 status issue, claim an issue, or launch a card until the operator explicitly confirms that
 the other session is gone. An unanswered or deferred question does not count as
-confirmation. After confirmation, continue Phase 0 and adopt the block.
+confirmation. After confirmation, continue Phase 0 and adopt the block. With no operator
+(*Unattended run*), the next paragraph replaces the question.
 
 In an unattended run (SKILL.md, *Unattended run*) there is no `clarify`. The run instructions
 confirm it when they say that the earlier session has ended. Without that, wait until the

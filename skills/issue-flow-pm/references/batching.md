@@ -253,7 +253,8 @@ Batch complete = every member `status:batched` or terminally parked.
    quietly suppresses the run again.
 3. Optional **batch review**: one subagent reviews the whole integration→dev diff for
    cross-member integration problems (interface drift between members, duplicate
-   migrations, conflicting config). Cheap — no CI involved.
+   migrations, conflicting config). Cheap — no CI involved. In an unattended run it has the
+   first claim on the small budget for children (SKILL.md, *Unattended run* point 3).
 4. CI failure → fix worker, a card launched with `cards.py launch --fix` on the tracking
    issue with `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3). It opens a
    PR from `fix/<tracking issue>-<slug>` into the integration branch, which the PM gates

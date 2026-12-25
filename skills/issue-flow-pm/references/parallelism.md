@@ -270,7 +270,9 @@ fills no matter how much you parallelize. So:
 - **Never read a large artifact inline on the main thread.** Delegate it to a
   `delegate_task` child (one for a code map, one for a diff review, one per CI log) and
   take back only a **short structured summary** — findings, root cause, the decision, and
-  pointers (`issue#`, `PR#`, file:line). The compressed return is the point.
+  pointers (`issue#`, `PR#`, file:line). The compressed return is the point. In an
+  unattended run with no child left, write the artifact to a file and read only the part you
+  need (SKILL.md, *Unattended run* point 3).
 - **Hold pointers, not payloads.** The main thread's per-issue footprint should be a
   handful of lines: issue number, branch/worktree path, PR number, current phase, open
   decisions. Everything reconstructable from the tracker stays *on* the tracker.
