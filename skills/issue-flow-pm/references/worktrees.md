@@ -111,17 +111,20 @@ again before it opens its PR and before Verify. So:
 3. **Stop a run only when waiting is worse.** `hermes kanban --board <slug> reclaim <card>`
    ends the running worker and puts the card back in `ready`; the next run starts from the
    pushed branch and reads the comment. Work that the stopped run had not committed stays in
-   the tree; work that it had not pushed is not on the PR yet.
+   the tree; work that it had not pushed is not on the PR yet. A card with a full PR URL in a
+   comment can then stay in `ready`. `cards.py wait` ends with `held` for it. Run
+   `cards.py requeue --card <card>` to free it.
 
 **A card comment with a full PR URL can stop the card.** Hermes does not start a `ready`
 card that has `https://github.com/<owner>/<repo>/pull/<n>` in a comment of the last 24 hours
 (the guard `active_pr`). Only a later handoff lifts it: `reopen-review`, or an assignment to
 another profile. `unblock` does not. Write a PR as `#<n>` in every card comment.
 
-These commands are safe: `cards.py rework`, `checkpoint`, `escalate`, `step-up` and `answer`.
-Each one hands the card over when it must. `cards.py answer` refuses a text with a full PR URL.
-After a plain `hermes kanban comment` with such a URL, do not use a plain `unblock`: the card
-stays in `ready`. See docs/phase2-contract.md section 12.27.
+These commands are safe: `cards.py rework`, `checkpoint`, `escalate`, `step-up`, `answer` and
+`requeue`. Each one hands the card over when it must. `cards.py answer` refuses a text with a
+full PR URL. After a plain `hermes kanban comment` with such a URL, do not use a plain
+`unblock`: the card stays in `ready`. `cards.py requeue` frees such a card. See
+docs/phase2-contract.md sections 12.27 and 12.41.
 
 Use this for the mid-flight push in [collaboration.md](collaboration.md) and the batch
 findings log in [batching.md](batching.md).

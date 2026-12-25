@@ -3075,5 +3075,60 @@ class RequeueCommandTest(GuardCase):
         self.assertEqual(self.hermes_writes(), [])
 
 
+# contract 12.41: the sentences of the PM texts
+class FollowUpTextTest(unittest.TestCase):
+    def text(self, *parts):
+        path = ROOT / "skills" / "issue-flow-pm" / Path(*parts)
+        return " ".join(path.read_text().split())
+
+    def assert_in(self, text, *sentences):
+        for sentence in sentences:
+            with self.subTest(sentence=sentence):
+                self.assertIn(sentence, text)
+
+    def assert_not_in(self, text, *sentences):
+        for sentence in sentences:
+            with self.subTest(sentence=sentence):
+                self.assertNotIn(sentence, text)
+
+    def test_the_pm_skill_has_no_out_of_date_sentence(self):
+        self.assert_not_in(
+            self.text("SKILL.md"), "the three direct pushes",
+            "the checker card's `completed` event is your next turn",
+            "Wait for both `completed` events",
+            "Hermes removes the tree when the card completes (`cards.py finish`)",
+            "delete any member branch `cards.py finish` reported as kept")
+
+    def test_the_pm_skill_states_the_corrected_texts(self):
+        self.assert_in(
+            self.text("SKILL.md"),
+            "none of the two direct pushes that the Hard rules allow",
+            "Wait for it with `cards.py wait --card <checker card>`",
+            "The wait ends at the first card, so wait once more for the second card.",
+            "when the card completes (`cards.py merge` for a member, `cards.py finish` for "
+            "the others)",
+            "delete any member branch that `cards.py merge` or `cards.py finish` reported as "
+            "kept")
+
+    def test_stage_c_names_seen_and_held(self):
+        self.assert_in(
+            self.text("SKILL.md"),
+            "Give the `seen` text of the last wait to the next one with `--seen`.",
+            "- `reason` `held`: a named card is in `ready`, and Hermes does not start it.",
+            "`cards.py requeue --card <id>`")
+
+    def test_the_pm_skill_says_what_to_do_after_a_merge_at_another_commit(self):
+        self.assert_in(
+            self.text("SKILL.md"),
+            "was merged at <sha>, not at the checked commit <sha>",
+            "Start both checks on the merged commit",
+            "a fix pull request on the integration branch")
+
+    def test_the_worktree_reference_names_requeue_after_reclaim(self):
+        text = self.text("references", "worktrees.md")
+        self.assert_in(text, "`cards.py requeue --card <card>`")
+        self.assertLess(text.index("reclaim <card>"), text.index("cards.py requeue"))
+
+
 if __name__ == "__main__":
     unittest.main()
