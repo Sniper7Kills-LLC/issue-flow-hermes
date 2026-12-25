@@ -2482,7 +2482,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
      When an earlier transfer was complete, the target keeps its own three values.
    - A clone that is there already gets `git fetch origin` in both cases.
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
-   card can have started since, and `kanban.review_dispatch` can have changed. It comments on each card that is not `done` or `archived`. A card
+   card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
+   card that is not `done` or `archived`. A card
    that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
    the owner last, so the owner marks the end of the transfer. The comment is:
 
