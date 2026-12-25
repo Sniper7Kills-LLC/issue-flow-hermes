@@ -1847,6 +1847,119 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   out.scenarios.transport = t
 }
 
+{
+  startTab = 'projects'
+  const remote = { ...REGISTRY[1], owner: 'thebeast' }
+  const local = { ...REGISTRY[1], owner: 'local' }
+  const controls = () => ({ buttons: findButtons(isButton).map(textOf).filter(x => ['Edit channel', 'Remove', 'Usage', 'Spec'].includes(x)),
+    next: pageText().includes('Next step'), owner: findAll('span', n => textOf(n) === 'Runs on thebeast').length })
+  await loaded([local])
+  const rows = out.scenarios.ownership = { local: controls() }
+  await loaded([remote])
+  rows.remote = controls()
+
+  const { default: assert } = await import('node:assert/strict')
+  const path = '/projects/gadgets/remote'
+  const projects = [REGISTRY[0], remote]
+  startTab = 'ideas'
+  const h = await loaded(projects)
+  const reads = () => summary(h).filter(c => c[1].endsWith('/remote')).map(c => c.slice(0, 3))
+  assert.deepEqual(reads(), [])
+  await click('Projects')
+  assert.deepEqual(reads(), [['GET', path, null]])
+  assert.ok(pageText().includes('widgets') && hasButton('Edit channel'))
+  assert.equal(findAll('span', n => textOf(n) === 'loading').length, 1)
+  const failed = { ok: false, error: 'offline', cards: [], counts: null, fetchedAt: '2026-12-25T12:00:00Z' }
+  const html = '<img src=x onerror=...>'
+  const digest = { text: 'Digest ' + html, url: 'https://github.com/acme/gadgets/issues/8', updatedAt: '2026-12-25T10:00:00Z' }
+  function checkDigest() {
+    const details = findAll('details')[0]
+    assert.ok(details && !details.props.open)
+    assert.equal(textOf(details), 'PM digest ' + digest.updatedAt + ' Open issue ' + digest.text)
+    assert.equal(findAll('a')[0].props.href, digest.url)
+    assert.equal(findAll('img').length, 0)
+  }
+  await reply(h, path, { ...failed, digest })
+  checkDigest()
+  assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'thebeast did not answer: offline')
+  const retry = button('Try again').props.onClick
+  retry(); retry(); render()
+  assert.deepEqual(reads(), [['GET', path, null], ['GET', path, null]])
+  const now = Date.now
+  Date.now = () => 10000000
+  const status = { ok: true, digest, fetchedAt: failed.fetchedAt, counts: { running: 1, review: 1, blocked: 1 }, cards: [
+    { id: 't_aaaa', title: 'Build', status: 'running', startedAt: 9880, createdAt: 9000 },
+    { id: 't_bbbb', title: 'Check', status: 'review', startedAt: null, createdAt: 6400 },
+    { id: 't_cccc', title: 'Wait', status: 'blocked', createdAt: null }
+  ] }
+  await reply(h, path, status)
+  checkDigest()
+  for (const line of ['blocked 1 review 1 running 1', 'Build running · 2 min', 'Check review · 1 h', 'Wait blocked · age unknown', 'Read at ' + status.fetchedAt]) {
+    assert.ok(pageText().includes(line), line)
+  }
+  Date.now = now
+
+  const cards = ['OPS', 'WILL', 'AIBOX'].map((parked, i) => ({ id: 't_123' + i, parked, status: 'blocked', title: parked + ': Choose ' + html }))
+  const board = { ...status, cards: [...status.cards, ...cards], counts: { ...status.counts, blocked: 4 } }
+  async function refresh() {
+    await click('Refresh')
+    assert.ok(!pending(h, path))
+    await reply(h, '/projects?cards=false', { projects })
+    assert.ok(pending(h, path))
+    await reply(h, '/projects?cards=true', { projects })
+    await reply(h, path, board)
+  }
+  await refresh()
+  assert.ok(pageText().includes('Waiting for you') && pageText().indexOf('Waiting for you') < pageText().indexOf('Build'))
+  for (const card of cards) {
+    const show = '/projects/gadgets/parked/' + card.id
+    const open = button(card.title).props.onClick
+    const before = h.calls.length
+    open(); open(); render()
+    assert.deepEqual(summary(h, before).map(c => c.slice(0, 3)), [['GET', show, null]])
+    await reply(h, show, { body: 'Body ' + html, comments: [{ author: 'PM', body: 'Comment ' + html }] })
+    for (const text of ['Body ', 'Comment ']) assert.ok(pageText().includes(text + html))
+    assert.equal(findAll('img').length, 0)
+    const id = findAll('textarea')[0].props.id
+    assert.equal(findAll('label', n => n.props.htmlFor === id).map(textOf).join(''), 'Your answer')
+    assert.equal(button(card.title).props.style.overflowWrap, 'anywhere')
+    assert.equal(textOf(byId(byId(id).props['aria-describedby'])), '0 / 2000')
+    assert.ok(buttonDisabled('Send answer'))
+    await type(id, '😀'.repeat(2000))
+    assert.ok(!buttonDisabled('Send answer'))
+    await type(id, 'a'.repeat(2001))
+    assert.ok(buttonDisabled('Send answer') && pageText().includes('2001 / 2000'))
+    const text = '  Go ahead.\nThanks.  '
+    await type(id, text)
+    if (card === cards[0]) {
+      await refresh()
+      assert.equal(val(id), text)
+      await click('Send answer')
+      await fail(h, show + '/answer', new Error('Cannot send.'))
+      assert.equal(val(id), text)
+      assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'Cannot send.')
+    }
+    const send = button('Send answer').props.onClick
+    const start = h.calls.length
+    send(); send(); render()
+    assert.ok(!pageText().includes('Answer sent to thebeast.'))
+    assert.ok(buttonDisabled('Send answer'))
+    assert.deepEqual(summary(h, start).map(c => c.slice(0, 3)), [['POST', show + '/answer', { text }]])
+    await reply(h, show + '/answer', { card: card.id, status: 'done' })
+    assert.ok(!pageText().includes(card.title))
+    assert.equal(textOf(findAll('div', n => n.props.role === 'status')[0]), 'Answer sent to thebeast.')
+  }
+  assert.ok(!pageText().includes('Waiting for you'))
+  await click('Spec')
+  await reply(h, showPath, { ...SPEC, comments: [{ ...SPEC.comments[0], removable: true }] })
+  await reply(h, pagePath('spec.html'), { path: 'spec.html', html: '<p>Read only</p>', warnings: [] })
+  assert.equal(frameInfo().src, '<p>Read only</p>')
+  assert.ok(pageText().includes('Old open comment'))
+  assert.deepEqual([has('ifp-spec-section'), has('ifp-spec-text'), hasButton('Add comment'), hasButton('Remove comment')],
+    [false, false, false, false])
+  assert.equal(findAll('span', n => textOf(n) === 'This project runs on thebeast. Add comments there.').length, 1)
+}
+
 out.hostTouched = [...globalThis.__hostTouched].sort()
 out.ctxTouched = [...globalThis.__ctxTouched].sort()
 console.log(JSON.stringify(out))
