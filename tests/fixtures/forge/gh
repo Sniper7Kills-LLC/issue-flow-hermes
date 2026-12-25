@@ -28,7 +28,8 @@ elif argv[:2] == ["issue", "view"]:
     print(json.dumps({"labels": [{"name": x} for x in state["labels"]],
                       "comments": [{"author": {"login": c["author"]}, "body": c["body"],
                                     "createdAt": c["createdAt"]} for c in state["comments"]],
-                      "state": state.get("state", "open").upper()}))
+                      "state": state.get("state", "open").upper(),
+                      "title": state.get("title")}))
 elif argv[:2] == ["issue", "close"]:
     state["state"] = "closed"; state["close_reason"] = f.option(argv, "--reason")
     f.save(state)

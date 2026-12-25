@@ -48,6 +48,7 @@ elif argv[0] == "api" and argv[1].endswith("/comments"):
                        "created_at": c["createdAt"]} for c in state["comments"]]))
 elif argv[0] == "api":
     print(json.dumps({"labels": [{"name": x} for x in state["labels"]],
-                      "state": state.get("state", "open")}))
+                      "state": state.get("state", "open"),
+                      "title": state.get("title")}))
 else:
     print("fake tea: unsupported " + " ".join(argv), file=sys.stderr); sys.exit(2)

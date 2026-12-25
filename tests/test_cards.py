@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -72,6 +73,10 @@ class CardsTest(unittest.TestCase):
 
     def set_gh(self, **state):
         self.gh_state.write_text(json.dumps(state))
+
+    def write_check_brief(self, sha=None, criteria="  1. the demo works\n"):
+        sha = sha or git(self.project, "rev-parse", "origin/main")
+        self.brief.write_text(f"headSha:      {sha}\ncriteria:\n{criteria}")
 
     def gh(self):
         return json.loads(self.gh_state.read_text())
@@ -185,17 +190,27 @@ class LaunchTest(CardsTest):
         self.brief.write_text("x" * 8192)
         self.assertEqual(self.launch().returncode, 0)
 
-    def test_light_tier_without_a_key_adds_no_model_flag(self):
-        out = self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
-                      "--brief-file", str(self.brief), "--tier", "light")
-        self.assertIsNone(out["model"])
-        self.assertNotIn("--model", self.hermes_calls()[0])
+    def assert_no_model(self, tier, key):
+        result = self.launch("--tier", tier)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, "", f"cards.py: model: tier {tier} needs {key} in "
+                                 ".issue-flow.hermes.json\n"))
+        self.assertEqual(self.hermes_calls(), [])
+        self.assertEqual(self.gh_calls(), [])
+        self.assertFalse((self.project / ".worktrees").exists())
 
-    def test_missing_settings_file_adds_no_model_flag(self):
+    def test_light_tier_without_a_key_is_an_error(self):
+        self.assert_no_model("light", "modelLight")
+
+    def test_standard_tier_without_a_settings_file_is_an_error(self):
         (self.project / ".issue-flow.hermes.json").unlink()
-        self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
-                "--brief-file", str(self.brief), "--tier", "standard")
-        self.assertNotIn("--model", self.hermes_calls()[0])
+        self.assert_no_model("standard", "modelStandard")
+
+    def test_no_tier_and_no_model_adds_no_model_flag(self):
+        (self.project / ".issue-flow.hermes.json").unlink()
+        out = json.loads(self.launch().stdout)
+        self.assertIsNone(out["model"])
+        self.assertNotIn("--model", self.hermes_writes()[0])
 
     def test_light_tier_maps_to_model_light(self):
         self.write_settings(modelLight="m-light")
@@ -254,6 +269,10 @@ class BoardTest(CardsTest):
 
 
 class CheckTest(CardsTest):
+    def setUp(self):
+        super().setUp()
+        self.write_check_brief()
+
     def head(self):
         return git(self.project, "rev-parse", "origin/main")
 
@@ -351,6 +370,7 @@ class CheckTest(CardsTest):
         git(self.project, "add", "b.txt")
         git(self.project, "commit", "-q", "-m", "second")
         second = git(self.project, "rev-parse", "HEAD")
+        self.write_check_brief(second)
         result = self.check(second)
         self.assertEqual(result.returncode, 0, result.stderr)
         tree = self.project / ".worktrees" / "check_19"
@@ -390,6 +410,10 @@ class DesignLaunchTest(CardsTest):
 
 
 class VerdictTest(CardsTest):
+    def setUp(self):
+        super().setUp()
+        self.write_check_brief()
+
     def test_not_done_exits_2_and_changes_nothing(self):
         subprocess.run([sys.executable, str(SCRIPT), "--project", str(self.project), "--board",
                         BOARD, "check", "--issue", "19", "--head-sha",
@@ -567,7 +591,7 @@ class EscalateTest(CardsTest):
         self.assertEqual(self.gh()["labels"], ["status:ready"])
 
     def test_from_blocked_uses_unblock(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         self.ok("escalate", "--issue", "19", "--card", card, "--reason", "too hard")
         self.assertEqual(self.hermes_writes()[-1], ["unblock", card, "--reason", "escalated"])
 
@@ -733,7 +757,7 @@ class StepUpTest(CardExtras, CardsTest):
         self.assertEqual(self.gh()["labels"], ["status:ready"])
 
     def test_from_blocked_uses_unblock_and_findings_are_appended(self):
-        card = self.add_card(status="blocked", model_override="m-light")
+        card = self.add_card(status="blocked", model_override="m-light", assignee="if-worker")
         findings = self.work / "f.md"
         findings.write_text("details\n")
         self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak",
@@ -838,7 +862,7 @@ class AnswerTest(CardExtras, CardsTest):
                         *extra)
 
     def test_happy_path(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         out = self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text))
         self.assertEqual(out, {"card": card, "issue": 19, "requeued": True, "status": None})
         self.assertEqual(self.hermes_writes(), [["comment", card, "use option B"],
@@ -846,7 +870,7 @@ class AnswerTest(CardExtras, CardsTest):
         self.assertEqual(self.gh_writes(), [])
 
     def test_applies_status(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         out = self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text),
                       "--status", "status:in-progress")
         self.assertEqual(out["status"], "status:in-progress")
@@ -866,7 +890,7 @@ class AnswerTest(CardExtras, CardsTest):
                 self.assertEqual(self.gh_writes(), [])
 
     def test_refuses_long_text(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         self.text.write_text("z" * 2049)
         self.assertEqual(self.answer(card).returncode, 1)
         self.assertEqual(self.hermes_writes(), [])
@@ -874,7 +898,7 @@ class AnswerTest(CardExtras, CardsTest):
         self.assertEqual(self.answer(card).returncode, 0)
 
     def test_rerun_after_failure_before_unblock_does_not_repeat_the_comment(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         self.patch_card(card, comments=[{"author": "pm", "body": "use option B"}])
         self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text))
         self.assertEqual(self.hermes_writes(), [["unblock", card, "--reason", "answered"]])
@@ -2080,6 +2104,336 @@ class FinishBatchedTest(MemberCase):
             with self.subTest(extra=extra):
                 self.assertEqual(self.finish(*extra).returncode, 0)
         self.assertEqual([argv for _, argv in self.calls() if argv[0] == "pr"], [])
+
+
+# contract 12.27: briefs that do not fit, and cards that cannot start
+PR_URL = "https://github.com/acme/demo/pull/34"
+
+
+class GuardCase(CardExtras, CardsTest):
+    def assert_fails(self, result, message, code=1):
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (code, "", f"cards.py: {message}\n"))
+
+
+class BriefGuardTest(GuardCase):
+    URL = "https://example.invalid/app"
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def commands(self):
+        head = ["--issue", "19", "--head-sha", self.SHA]
+        return {
+            "launch": ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main"],
+            "check": ["check", *head],
+            "check --second": ["check", "--second", *head],
+            "verify": ["verify", "--issue", "19", "--sha", self.SHA, "--url", self.URL],
+            "review-card": ["review-card", "--role", "auditor", "--run", "2026-12-01-demo"],
+        }
+
+    def full_brief(self, extra):
+        return f"headSha: {self.SHA}\ncriteria:\n  1. the demo works\n{self.URL}\n{extra}\n"
+
+    def assert_refused_by_all(self, text, message):
+        self.brief.write_text(text)
+        trace = self.work / "git-trace"
+        env = dict(self.env, GIT_TRACE2_EVENT=str(trace))
+        for name, argv in self.commands().items():
+            with self.subTest(command=name, text=text[-40:]):
+                self.assert_fails(self.cli(*argv, "--brief-file", str(self.brief), env=env),
+                                  message)
+                self.assertEqual(self.hermes_calls(), [])
+                self.assertEqual(self.gh_calls(), [])
+                self.assertFalse(trace.exists())
+
+    def test_refuses_an_empty_brief(self):
+        for text in ("", " \n\n"):
+            self.assert_refused_by_all(text, "brief: the brief is empty")
+
+    def test_refuses_an_unfilled_placeholder(self):
+        for mark in ("__SHA__", "@TITLE@", "__HEAD_SHA2__", "@A_1@"):
+            self.assert_refused_by_all(self.full_brief(f"head: {mark}"),
+                                       f"brief: the brief has an unfilled placeholder: {mark}")
+
+    def test_accepts_marks_in_backquotes_and_names_that_are_no_placeholder(self):
+        self.write_settings(secondCheck={"model": "g-model", "provider": "g-vendor"})
+        self.SHA = git(self.project, "rev-parse", "origin/main")
+        self.brief.write_text(self.full_brief(
+            "Refuse `__SHA__` and `@TITLE@`.\n```\n__SHA__\n@TITLE@\n```\n"
+            "``@X@`` __init__ @staticmethod a@b.com _______"))
+        for name, argv in self.commands().items():
+            with self.subTest(command=name):
+                result = self.cli(*argv, "--brief-file", str(self.brief))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class CheckBriefTest(GuardCase):
+    def setUp(self):
+        super().setUp()
+        self.write_settings(secondCheck={"model": "g-model", "provider": "g-vendor"})
+        self.sha = git(self.project, "rev-parse", "origin/main")
+
+    def check(self, *extra, sha=None):
+        return self.cli("check", "--issue", "19", "--head-sha", sha or self.sha,
+                        "--brief-file", str(self.brief), *extra)
+
+    def assert_refused(self, text, message, sha=None):
+        self.brief.write_text(text)
+        for extra in ((), ("--second",)):
+            with self.subTest(text=text, extra=extra):
+                self.assert_fails(self.check(*extra, sha=sha), message)
+                self.assertEqual(self.hermes_calls(), [])
+                self.assertEqual(self.gh_calls(), [])
+                self.assertFalse((self.project / ".worktrees").exists())
+
+    def test_refuses_a_brief_that_does_not_name_the_head_commit(self):
+        criteria = "criteria:\n  1. it works\n"
+        for head in ("", "headSha:\n", f"headSha: {self.sha[:7]}\n", f"head: {self.sha}\n",
+                     f"headSha: {'0' * 40}\n"):
+            self.assert_refused(head + criteria,
+                                f"brief: the brief does not name the head commit {self.sha}")
+
+    def test_refuses_a_short_head_sha(self):
+        short = self.sha[:7]
+        self.assert_refused(f"headSha: {short}\ncriteria:\n  1. it works\n",
+                            f"brief: the brief does not name the head commit {short}", sha=short)
+
+    def test_refuses_a_brief_without_numbered_criteria(self):
+        head = f"headSha: {self.sha}\n"
+        for rest in ("", "criteria:\n", "criteria:\n  - it works\n",
+                     "  1. it works\n", "criteria:\nremote: origin\n  1. it works\n"):
+            self.assert_refused(head + rest, "brief: the brief has no numbered criteria")
+
+    def test_warns_about_a_criterion_that_points_at_other_text(self):
+        self.write_check_brief(criteria=(
+            "  1. The demo works.\n"
+            "  2. Each range above is refused.\n"
+            "  3. The cases Listed\n     here and in this issue pass.\n"
+            "     1. a sub step below\n"
+            "  4. `above` and `this issue` are words in backquotes.\n"
+            "  5. The aboveboard belowground names pass.\n"
+            "remote: origin\nnote: see above\n"))
+        warnings = [f"criterion {n} points at text that the checker does not have: \"{word}\""
+                    for n, word in ((2, "above"), (3, "below"), (3, "listed here"),
+                                    (3, "this issue"))]
+        first = self.ok("check", "--issue", "19", "--head-sha", self.sha,
+                        "--brief-file", str(self.brief))
+        self.assertEqual(first["warnings"], warnings)
+        self.assertEqual(first["card"], "t_00000001")
+        second = self.ok("check", "--second", "--issue", "19", "--head-sha", self.sha,
+                         "--brief-file", str(self.brief))
+        self.assertEqual(second["warnings"], warnings)
+        self.assertEqual(len(self.hermes()["cards"]), 2)
+
+    def test_has_no_warnings_key_without_a_warning(self):
+        self.write_check_brief()
+        for extra in ((), ("--second",)):
+            result = self.check(*extra)
+            self.assertNotIn("warnings", json.loads(result.stdout))
+
+
+class CheckTierTest(GuardCase):
+    def test_refuses_a_tier_without_its_model(self):
+        self.write_check_brief()
+        sha = git(self.project, "rev-parse", "origin/main")
+        for tier, key in (("standard", "modelStandard"), ("strong", "modelStrong")):
+            with self.subTest(tier=tier):
+                self.write_settings()
+                result = self.cli("check", "--issue", "19", "--head-sha", sha,
+                                  "--brief-file", str(self.brief), "--tier", tier)
+                self.assert_fails(
+                    result, f"model: tier {tier} needs {key} in .issue-flow.hermes.json")
+                self.assertEqual(self.hermes_calls(), [])
+                self.assertFalse((self.project / ".worktrees").exists())
+
+
+class TitleTest(GuardCase):
+    def title(self, *extra):
+        self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                "--brief-file", str(self.brief), *extra)
+        return self.hermes_writes()[0][1]
+
+    def test_takes_the_title_of_the_issue(self):
+        self.set_gh(labels=[], comments=[], title="Refuse a brief")
+        self.assertEqual(self.title(), "#19 Refuse a brief")
+
+    def test_takes_the_title_of_the_issue_on_gitea(self):
+        (self.project / ".issue-flow.json").write_text('{"forge": {"type": "gitea"}}')
+        self.env["ISSUE_FLOW_TEA_BIN"] = str(FAKE_GH.parent / "tea")
+        self.set_gh(labels=[], comments=[], title="Refuse a brief")
+        self.assertEqual(self.title(), "#19 Refuse a brief")
+
+    def test_takes_the_slug_when_the_title_cannot_be_read(self):
+        self.set_gh(labels=[], comments=[], title="Refuse a brief",
+                    fail_on="--json title")
+        self.env["ISSUE_FLOW_GH_BIN"] = str(FAKE_GH)
+        result = self.launch()
+        self.assertEqual(self.hermes_writes()[0][1], "#19 demo", result.stderr)
+
+    def test_the_title_flag_wins(self):
+        self.set_gh(labels=[], comments=[], title="Refuse a brief")
+        self.assertEqual(self.title("--title", "T"), "T")
+
+    def test_a_fix_worker_keeps_its_title(self):
+        self.set_gh(labels=[], comments=[], title="Refuse a brief")
+        self.assertEqual(self.title("--fix"), "fix #19 demo")
+
+
+class FindingsLimitTest(GuardCase):
+    def setUp(self):
+        super().setUp()
+        self.write_settings(modelLight="m-light", modelStandard="m-std", modelStrong="m-strong")
+        self.findings = self.work / "findings.md"
+
+    def assert_limit(self, command, step, header):
+        limit = 2048 - len(header) - 2
+        model = "m-light" if command == "step-up" else None
+        card = self.add_card(model_override=model)
+        argv = [command, "--issue", "19", "--card", card, "--reason", "too weak",
+                "--findings-file", str(self.findings)]
+        self.findings.write_text("d" * (limit + 1) + "\n")
+        self.assert_fails(self.cli(*argv), f"{step}: the findings file has {limit + 1} "
+                                           f"characters; with this reason the limit is {limit}")
+        self.assertEqual(self.hermes_writes(), [])
+        self.assertEqual(self.gh_writes(), [])
+        self.findings.write_text("d" * limit + "\n")
+        self.ok(*argv)
+        self.assertEqual(len(self.hermes()["cards"][card]["comments"][0]["body"]), 2048)
+
+    def test_escalate_names_the_length_and_the_limit_of_the_file(self):
+        self.assert_limit("escalate", "escalation", "escalation: too weak")
+
+    def test_step_up_names_the_length_and_the_limit_of_the_file(self):
+        self.assert_limit("step-up", "tier step", "tier step: too weak")
+
+    def test_a_reason_that_alone_is_too_long_names_the_comment(self):
+        card = self.add_card()
+        result = self.cli("escalate", "--issue", "19", "--card", card, "--reason", "r" * 2037)
+        self.assert_fails(result, "escalation: card comment is 2049 characters; "
+                                  "the limit is 2048")
+
+
+class RequeueTest(GuardCase):
+    COMMANDS = ("answer", "escalate", "step-up")
+
+    def setUp(self):
+        super().setUp()
+        self.write_settings(modelLight="m-light", modelStandard="m-std", modelStrong="m-strong")
+        self.text = self.work / "text.md"
+        self.text.write_text("use option B\n")
+
+    def blocked_card(self, command, *ages, url=PR_URL, status="blocked", **task):
+        self.set_hermes(cards={}, keys={})
+        self.set_gh(labels=[], comments=[])
+        if self.hermes_log.exists():
+            self.hermes_log.unlink()
+        card = self.add_card(status=status, **{
+            "assignee": "if-worker",
+            "model_override": "m-light" if command == "step-up" else None, **task})
+        now = int(time.time())
+        self.patch_card(card, runs=[{"profile": "if-worker", "outcome": "blocked"}], comments=[
+            {"author": "w", "body": f"opened {url}", "created_at": now - age} for age in ages])
+        return card
+
+    def argv(self, command, card):
+        extra = (["--text-file", str(self.text)] if command == "answer"
+                 else ["--reason", "too weak"])
+        return [command, "--issue", "19", "--card", card, *extra]
+
+    def run_command(self, command, card):
+        self.ok(*self.argv(command, card))
+        return [c for c in self.hermes_writes() if c[0] in ("assign", "unblock", "reopen-review")]
+
+    def held(self, card):
+        """The guard `active_pr` of Hermes: a recent URL with no later handoff event."""
+        data = self.hermes()["cards"][card]
+        urls = [c["created_at"] for c in data["comments"]
+                if "/pull/" in c["body"] and c["created_at"] >= time.time() - 86400]
+        handoffs = [e["created_at"] for e in data.get("events", [])
+                    if e["kind"] == "review_reopened"
+                    or (e["kind"] == "assigned" and e["payload"]["assignee"]
+                        and e["payload"]["assignee"] != e["payload"]["from"])]
+        return bool(urls) and not any(t > max(urls) for t in handoffs)
+
+    def reason(self, command):
+        return {"answer": "answered", "escalate": "escalated", "step-up": "tier step"}[command]
+
+    def test_a_card_with_a_pull_request_url_is_assigned_again(self):
+        for command in self.COMMANDS:
+            for age in (0, 3600):
+                with self.subTest(command=command, age=age):
+                    card = self.blocked_card(command, age)
+                    self.assertTrue(self.held(card))
+                    self.assertEqual(self.run_command(command, card), [
+                        ["assign", card, "none"], ["assign", card, "if-worker"],
+                        ["unblock", card, "--reason", self.reason(command)]])
+                    self.assertFalse(self.held(card))
+
+    def test_a_card_without_a_url_or_with_an_old_one_is_only_unblocked(self):
+        for command in self.COMMANDS:
+            for name, ages, url in (("none", (), PR_URL), ("old", (86500,), PR_URL),
+                                    ("no pull request", (0,), "https://github.com/a/b/issues/3")):
+                with self.subTest(command=command, comment=name):
+                    card = self.blocked_card(command, *ages, url=url)
+                    self.assertEqual(self.run_command(command, card), [
+                        ["unblock", card, "--reason", self.reason(command)]])
+
+    def test_a_rerun_completes_after_each_failed_step(self):
+        for command in self.COMMANDS:
+            for failed in ("assign {} none", "assign {} if-worker",
+                           "unblock {} --reason " + self.reason(command)):
+                with self.subTest(command=command, failed=failed):
+                    card = self.blocked_card(command, 60)
+                    state = self.hermes()
+                    state["failOn"] = failed.format(card)
+                    self.set_hermes(**state)
+                    self.assertEqual(self.cli(*self.argv(command, card)).returncode, 1)
+                    self.ok(*self.argv(command, card))
+                    task = self.hermes()["cards"][card]["task"]
+                    self.assertEqual((task["status"], task["assignee"]), ("ready", "if-worker"))
+                    self.assertFalse(self.held(card))
+
+    def test_refuses_a_blocked_card_that_nothing_can_be_assigned_to(self):
+        steps = {"answer": "answer", "escalate": "escalation", "step-up": "tier step"}
+        for command in self.COMMANDS:
+            for ages in ((), (0,)):
+                for runs in ([], [{"outcome": "blocked"}]):
+                    with self.subTest(command=command, urls=len(ages), runs=len(runs)):
+                        card = self.blocked_card(command, *ages, assignee=None)
+                        self.patch_card(card, runs=runs)
+                        extra = ["--status", "status:in-progress"] if command == "answer" else []
+                        result = self.cli(*self.argv(command, card), *extra)
+                        self.assert_fails(
+                            result, f"{steps[command]}: card {card} has no assignee and no "
+                                    f"earlier run; assign it first: hermes kanban assign {card} "
+                                    "if-worker")
+                        self.assertEqual(self.hermes_writes(), [])
+                        self.assertEqual(self.gh_writes(), [])
+                        self.assertEqual((self.gh()["labels"], self.gh()["comments"]), ([], []))
+
+    def test_a_url_in_a_text_that_the_command_writes_does_not_stop_the_card(self):
+        findings = self.work / "findings.md"
+        findings.write_text(f"see {PR_URL}\n")
+        for command, status in (("rework", "review"), ("checkpoint", "review"),
+                                ("escalate", "review"), ("escalate", "blocked"),
+                                ("step-up", "review"), ("step-up", "blocked")):
+            with self.subTest(command=command, status=status):
+                card = self.blocked_card(command, status=status)
+                extra = {"rework": ["--findings-file", str(findings)],
+                         "checkpoint": ["--remaining", f"see {PR_URL}"]}.get(
+                             command, ["--reason", "too weak", "--findings-file", str(findings)])
+                self.ok(command, "--issue", "19", "--card", card, *extra)
+                self.assertFalse(self.held(card))
+
+    def test_answer_refuses_a_full_pull_request_url_and_writes_nothing(self):
+        for url in (PR_URL, "HTTP://GitHub.com/a/b/pull/34/files"):
+            with self.subTest(url=url):
+                self.text.write_text(f"look at {url} first\n")
+                card = self.blocked_card("answer")
+                result = self.cli(*self.argv("answer", card), "--status", "status:in-progress")
+                self.assert_fails(result, "answer: write the pull request as #34; a full URL "
+                                          "stops the card from starting")
+                self.assertEqual(self.hermes_writes(), [])
+                self.assertEqual(self.gh_calls(), [])
 
 
 if __name__ == "__main__":

@@ -118,6 +118,18 @@ def read_issue_full(project, n):
     return labels, comments, closed
 
 
+def issue_title(project, n):
+    """Return the title of issue `n`, or "" when the forge gives none. Failure: ForgeError."""
+    if detect_forge(project) == "github":
+        argv = [gh_bin(), "issue", "view", str(n), "--json", "title"]
+    else:
+        argv = [tea_bin(), "api", f"{GITEA_REPO}/issues/{n}"]
+    try:
+        return (json.loads(run(argv, project)).get("title") or "").strip()
+    except (ValueError, AttributeError, TypeError) as error:
+        raise ForgeError(f"unexpected forge output for issue {n}: {error}")
+
+
 def labels(project, n):
     return read_issue(project, n)[0]
 
