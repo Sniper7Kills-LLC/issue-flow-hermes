@@ -3594,7 +3594,8 @@ the last step, when the card is `done`. `merge` removes the directory of the wor
 the profile of its last run. `verify-verdict` keeps a directory that holds the `verdictFile` of
 the verdict (12.46).
 
-- The output has the key `scratchRemoved`, true or false. It is false when there was no directory.
+- The output has the key `scratchRemoved`, true or false. It is false when there was no directory,
+  and when `verify-verdict` keeps it (12.46).
 - A failure to remove it does not fail the command. The output then also has `warnings`. Without
   a failure there is no such key. The text is:
 
