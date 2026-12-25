@@ -34,6 +34,7 @@
                     | say --slug S (--text T | --text-file F) | log --slug S [--since N]
                     | remove --slug S [--disband] | notify [--slug S] [--dry-run] | context --slug S
                     | questions --slug S [--request] | answer --slug S --answers-file F
+                    | hand-off --slug S --dry-run [--only NAME,...]
                     | plan --slug S [--force] | approve --slug S | continue --slug S
 
 Files under `<hermes home>/issue-flow/` (home: --hermes-home, else $HERMES_HOME, else ~/.hermes):
@@ -71,7 +72,8 @@ larger than 8 MiB; it runs no script of the repository and never commits.
 
 `idea` (contract 12) keeps ideas in the registry's `ideas` list: a planning folder, `<client data dir>/<client>/_planning/<slug>`
 (a git repository), and a Hermes group chat room made through the gateway with scripts/room_client.py (found beside this
-file). `idea remove` never deletes the folder.
+file). `idea remove` never deletes the folder. `idea hand-off --dry-run` (contract 12.31) reads docs/specs/repositories.json
+of that folder and says what a hand-off would make; it reads GitHub with `gh` and writes nothing.
 
 `pm-session` (contract 11.8) looks up the project's conversation in `<hermes home>/profiles/<pmProfile>/state.db`,
 opened read-only (`mode=ro`, one SELECT, a busy file is retried for 2 seconds): `{"session": {...} | null}`.
@@ -1707,8 +1709,13 @@ def repo_owner_name(spec, client, settings):
         if not GITHUB_LOGIN.match(owner):
             raise ProjectsError(f"repository owner {owner!r} is not valid: a GitHub user or organisation name")
     else:
-        owner = client.get("githubOwner") or settings["github"]["owner"] or github_owner_info(settings)["default"]
+        owner = default_repo_owner(client, settings)
     return owner, name
+
+
+def default_repo_owner(client, settings):
+    """The owner of a new repository of `client` when none is named: the client's, then the setting, then gh's."""
+    return client.get("githubOwner") or settings["github"]["owner"] or github_owner_info(settings)["default"]
 
 
 def create_github_repo(owner, name, visibility, description):
@@ -3932,7 +3939,7 @@ def idea_folder_view(entry):
         if isinstance(listed, dict):
             listed = listed.get("repositories")
         count = len(listed) if isinstance(listed, list) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         count = None
     return {"exists": bool(entry.get("path")) and folder.is_dir(), "spec": spec.is_file(), "specStatus": status,
             "repositories": count}
@@ -4866,6 +4873,320 @@ def cmd_idea_approve(home, args):
     return {"slug": entry["slug"], "commit": sha, "seq": seq}
 
 
+# ---- the layout of a plan and the dry run of its hand-off (contract 12.31) ------------------
+
+LAYOUT_FILE = "repositories.json"      # in docs/specs of the planning folder
+LAYOUT_VISIBILITIES = {"private": "private", "internal": "internal", "public": "public", "mirrored": "private"}
+LAYOUT_BRANCH_MODELS = ("trunk", "dev-and-live")
+REPO_NOT_FOUND = "Could not resolve to a Repository"   # the text of `gh repo view` for a repository that is not there
+
+
+def repository_name_ok(name):
+    return bool(GITHUB_REPO.fullmatch(name)) and name not in (".", "..") and not name.endswith(".git")
+
+
+def layout_repository(raw, label, default_owner, problems):
+    """`owner/name` of one layout entry, or None after it added the reason to `problems`."""
+    repository, owner, name = raw.get("repository"), raw.get("owner"), raw.get("name")
+    if owner is not None and not (isinstance(owner, str) and GITHUB_LOGIN.fullmatch(owner)):
+        problems.append(f'{label}: owner "{owner}" is not a GitHub user or organisation name')
+        return None
+    if repository is not None:
+        head, _, tail = repository.partition("/") if isinstance(repository, str) else ("", "", "")
+        if not (GITHUB_LOGIN.fullmatch(head) and repository_name_ok(tail)):
+            problems.append(f'{label}: repository "{repository}" is not owner/name')
+            return None
+        # GitHub compares both names without case.
+        if owner is not None and name is not None and repository.lower() != f"{owner}/{name}".lower():
+            problems.append(f'{label}: repository is "{repository}", but owner and name give "{owner}/{name}"')
+            return None
+        return repository
+    if not isinstance(name, str):
+        return None                     # the missing name is a problem already
+    if not repository_name_ok(name):
+        problems.append(f'{label}: "{name}" is not a valid repository name')
+        return None
+    return f"{owner or default_owner()}/{name}"
+
+
+def layout_features(folder, raw, label, problems):
+    """The feature files of one layout entry as paths below docs/specs."""
+    features = [] if raw.get("features") is None else raw["features"]
+    if not isinstance(features, list):
+        problems.append(f"{label}: features is not a list")
+        return []
+    out = []
+    for feature in features:
+        try:
+            path = "/".join(spec_parts(feature))
+            path.encode("utf-8")        # a lone surrogate of the JSON names no file
+        except (ProjectsError, UnicodeError):
+            problems.append(f'{label}: features holds "{feature}", which is not a path below docs/specs')
+            continue
+        if spec_mtime({"path": str(folder)}, path) is None:
+            problems.append(f"{label}: docs/specs/{path} is not there")
+        elif path not in out:
+            out.append(path)
+    return out
+
+
+def layout_needs(raw, label, names, problems):
+    """The names of the entries that one layout entry needs."""
+    needs = [] if raw.get("needs") is None else raw["needs"]
+    if not isinstance(needs, list):
+        problems.append(f"{label}: needs is not a list")
+        return []
+    out = []
+    for item in needs:
+        source = item.get("from") if isinstance(item, dict) else None
+        if not isinstance(source, str) or not source:
+            problems.append(f'{label}: needs has an item without "from"')
+        elif source == raw.get("name"):
+            problems.append(f'{label}: needs "{source}", which is this entry')
+        elif source not in names:
+            problems.append(f'{label}: needs "{source}", which is no entry')
+        elif source not in out:
+            out.append(source)
+    return out
+
+
+def layout_choice(raw, key, label, allowed, default, what, problems):
+    value = default if raw.get(key) is None else raw[key]
+    if isinstance(value, str) and value in allowed:
+        return value
+    problems.append(f'{label}: {key} "{value}" is not {what}')
+    return default
+
+
+def read_layout(folder, default_owner):
+    """Return (entries, problems) of docs/specs/repositories.json in the planning folder.
+
+    `default_owner()` gives the owner of an entry that names none; it is called at most once, and only
+    then. An entry is {name, slug, repository, visibility, branchModel, features, needs}. With a problem
+    the entries are not complete and no caller may use them. Nothing is written.
+    """
+    where = f"docs/specs/{LAYOUT_FILE}"
+    try:
+        data = json.loads(spec_read({"path": str(folder)}, LAYOUT_FILE)[0].decode("utf-8"))
+    except SpecMissing:
+        return [], [f"{where} is not there"]
+    except ProjectsError as error:
+        return [], [str(error)]
+    except ValueError as error:
+        return [], [f"{where} is not valid JSON: {error}"]
+    except RecursionError:
+        return [], [f"{where} is not valid JSON: it is nested too deeply"]
+    # `idea approve` accepts a bare list too.
+    listed = data.get("repositories") if isinstance(data, dict) else data
+    if not isinstance(listed, list) or not listed:
+        return [], [f"{where} names no repository"]
+    names = {raw["name"] for raw in listed if isinstance(raw, dict) and isinstance(raw.get("name"), str)}
+    owners = []
+
+    def owner():
+        if not owners:
+            owners.append(default_owner())
+        return owners[0]
+
+    entries, problems, slugs, repositories = [], [], {}, {}
+    for number, raw in enumerate(listed, 1):
+        if not isinstance(raw, dict):
+            problems.append(f"entry {number}: is not an object")
+            continue
+        name = raw.get("name")
+        label, slug = f"entry {number}", None
+        if not isinstance(name, str) or not name.strip():
+            problems.append(f"{label}: has no name")
+            name = None
+        else:
+            label, slug = name, spec_slugify(name)
+            if not NAME.fullmatch(slug):
+                problems.append(f"{label}: the name gives no valid project slug")
+            elif slug in slugs:
+                problems.append(f'{label}: the project slug "{slug}" is the slug of "{slugs[slug]}" too')
+            else:
+                slugs[slug] = name
+        repository = layout_repository(dict(raw, name=name), label, owner, problems)
+        if repository:
+            first = repositories.setdefault(repository.lower(), label)
+            if first != label:
+                problems.append(f'{label}: the repository {repository} is the repository of "{first}" too')
+        features = layout_features(folder, raw, label, problems)
+        needs = layout_needs(raw, label, names, problems)
+        visibility = layout_choice(raw, "visibility", label, LAYOUT_VISIBILITIES, "private",
+                                   "private, internal, public or mirrored", problems)
+        branch_model = layout_choice(raw, "branch_model", label, LAYOUT_BRANCH_MODELS, "trunk",
+                                     "trunk or dev-and-live", problems)
+        entries.append({"name": name, "slug": slug, "repository": repository,
+                        "visibility": LAYOUT_VISIBILITIES[visibility], "branchModel": branch_model,
+                        "features": features, "needs": needs})
+    return entries, problems
+
+
+def load_layout(folder, default_owner):
+    """The entries of the layout, or ProjectsError that names every problem of the file."""
+    entries, problems = read_layout(folder, default_owner)
+    if problems:
+        # The problems quote the file, which an agent writes: no credential and no control character.
+        listed = ODD_CHARS.sub(" ", scrub("; ".join(problems)))
+        raise ProjectsError(f"the repository layout has {len(problems)} "
+                            f"problem{'' if len(problems) == 1 else 's'}: {listed}")
+    return entries
+
+
+def joined(words):
+    return " and ".join([", ".join(words[:-1]), words[-1]]) if len(words) > 1 else "".join(words)
+
+
+def entry_client(data, idea_client, owner, label):
+    """Return (client, new) for the GitHub owner of one layout entry. `data` is not changed.
+
+    `idea_client` is the slug of the idea's client; `label` names the entry in the error.
+    Raises ProjectsError when several clients name the owner and none is the idea's.
+    """
+    wanted = owner.lower()
+    named = [c for c in data["clients"] if str(c.get("githubOwner") or "").lower() == wanted]
+    for client in named:
+        if client.get("slug") == idea_client:
+            return client, False
+    if len(named) > 1:
+        many = "both" if len(named) == 2 else "all"
+        raise ProjectsError(f"{label}: the clients {joined([c['slug'] for c in named])} {many} name the GitHub "
+                            f"owner {owner}; set one of them")
+    if named:
+        return named[0], False
+    for client in data["clients"]:
+        if client.get("slug") == wanted:
+            return client, False
+    return dict(new_client(wanted), githubOwner=owner), True
+
+
+def repository_state(repository):
+    """Return `create`, `empty` or `commits` for a GitHub repository. It only reads.
+
+    `empty` is a repository without a commit, or with the one README commit that GitHub makes.
+    Raises ProjectsError when `gh` fails for another reason than a repository that is not there.
+    """
+    def read(*args):
+        try:
+            return json.loads(run_gh(list(args)))
+        except RemoteError as error:
+            raise ProjectsError(f"cannot read the repository {repository}: {error}")
+        except ValueError:
+            raise ProjectsError(f"cannot read the repository {repository}: gh gave no JSON")
+
+    try:
+        view = read("repo", "view", repository, "--json", "isEmpty")
+    except ProjectsError as error:
+        if REPO_NOT_FOUND in str(error):
+            return "create"
+        raise
+    if view.get("isEmpty"):
+        return "empty"
+    # `gh repo view` counts no commits, so the REST API reads them. Another branch can hold more work.
+    commits = read("api", f"repos/{repository}/commits?per_page=2")
+    if len(commits) != 1 or len(read("api", f"repos/{repository}/branches?per_page=2")) != 1:
+        return "commits"
+    files = [str(item.get("name")).lower() for item in read("api", f"repos/{repository}/contents")]
+    # A README that a person pushed is work of that person. `web-flow` also commits each edit on the
+    # GitHub web page, so the message is compared too.
+    by_github = ((commits[0].get("committer") or {}).get("login") == "web-flow"
+                 and commits[0].get("commit", {}).get("message", "").split("\n")[0] == "Initial commit")
+    return "empty" if files == ["readme.md"] and by_github else "commits"
+
+
+def names_repository(project, repository):
+    forge = project.get("forge") or {}
+    return forge.get("type") == "github" and f"{forge.get('owner')}/{forge.get('repo')}".lower() == repository.lower()
+
+
+def entry_state(data, idea, entry, path):
+    """Return (state, reason, path) of one layout entry that would get its clone at `path`."""
+    repository, slug = entry["repository"], entry["slug"]
+    mine = [p for p in data["projects"]
+            if p.get("slug") in (idea.get("projects") or []) or p.get("idea") == idea["slug"]]
+    for project in mine:
+        if names_repository(project, repository):
+            return "project", None, project.get("path")
+    state = repository_state(repository)
+    if state == "commits":
+        return "refused", f"{repository} exists and has commits; it is not a project of this idea", path
+    for project in data["projects"]:
+        if project.get("slug") == slug:
+            return "refused", f"the slug {slug!r} belongs to another project", path
+        if project.get("path") == path:
+            return "refused", f"the path {path} belongs to the project {project.get('slug')!r}", path
+    return state, None, path
+
+
+def hand_off_refusals(idea):
+    """Refuse an idea whose plan cannot be handed off. Returns the planning folder."""
+    slug, folder = idea["slug"], Path(idea.get("path") or "")
+    if idea.get("status") not in ("approved", "handed-off"):
+        raise ProjectsError(f"idea {slug!r} is {idea.get('status')!r}; approve the plan first")
+    if not is_git_repo(folder):
+        raise ProjectsError(f"there is no planning folder at {folder}")
+    status = idea_folder_view(idea)["specStatus"]
+    if status != "approved":
+        raise ProjectsError(f"the spec of idea {slug!r} has the status {status or 'none'!r}; "
+                            "the lead has not confirmed the approval yet")
+    # The planning agent writes the folder, so its config must not start a program here.
+    # --no-optional-locks: a plain `git status` can write the index.
+    listed = run([git_bin(), "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(folder), "status",
+                  "--porcelain", "-z", "--no-renames", "--untracked-files=all"]).stdout
+    refuse_uncommitted([item[3:] for item in listed.split("\0") if item])
+    return folder
+
+
+def refuse_uncommitted(changed):
+    if changed:
+        raise ProjectsError(f"the planning folder has uncommitted changes: {', '.join(changed)}")
+
+
+def refuse_ignored(folder, layout):
+    """Refuse a file of the plan that git ignores: `git status` does not list it, and no commit holds it."""
+    listed = run([git_bin(), "-c", "core.fsmonitor=false", "-C", str(folder), "ls-files", "-z"]).stdout
+    tracked = set(listed.split("\0"))
+    used = ["spec.md", LAYOUT_FILE] + [feature for entry in layout for feature in entry["features"]]
+    refuse_uncommitted([path for path in dict.fromkeys(f"docs/specs/{name}" for name in used) if path not in tracked])
+
+
+def cmd_idea_hand_off(home, args):
+    if not args.dry_run:
+        raise ProjectsError("the hand-off is not built yet; use --dry-run")
+    settings = load_settings(home)[1]
+    data = load_registry(home)
+    idea = find_idea(data, args.slug)
+    folder = hand_off_refusals(idea)
+    own = next((c for c in data["clients"] if c.get("slug") == idea["client"]), None) or new_client(idea["client"])
+    layout = load_layout(folder, lambda: default_repo_owner(own, settings))
+    refuse_ignored(folder, layout)
+    chosen = layout
+    if args.only is not None:
+        wanted = [name.strip() for name in args.only.split(",")]
+        for name in wanted:
+            if name not in [entry["name"] for entry in layout]:
+                raise ProjectsError(f"no repository named {name} in the layout")
+        chosen = [entry for entry in layout if entry["name"] in wanted]
+    used = [feature for entry in layout for feature in entry["features"]]
+    # Every client before the first `gh` call: an unclear client stops the command early.
+    found = [entry_client(data, idea["client"], entry["repository"].split("/")[0], entry["name"]) for entry in chosen]
+    clients, repositories = {}, []
+    for entry, (client, new) in zip(chosen, found):
+        clients.setdefault(client["slug"], {"slug": client["slug"], "githubOwner": client.get("githubOwner"),
+                                            "new": new})
+        state, reason, path = entry_state(data, idea, entry, str(default_dest(client, entry["slug"], settings)))
+        repositories.append({
+            "name": entry["name"], "slug": entry["slug"], "repository": entry["repository"],
+            "client": client["slug"], "path": path, "visibility": entry["visibility"],
+            "branchModel": entry["branchModel"], "features": entry["features"],
+            "sharedFeatures": [f for f in entry["features"] if used.count(f) > 1], "needs": entry["needs"],
+            "neededBy": [other["name"] for other in layout if entry["name"] in other["needs"]],
+            "state": state, "reason": reason})
+    return {"slug": idea["slug"], "commit": idea_head(folder), "dryRun": True,
+            "clients": list(clients.values()), "repositories": repositories}
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         print(f"projects.py: {message}", file=sys.stderr)
@@ -5022,6 +5343,10 @@ def build_parser():
     p.add_argument("--force", action="store_true")
     p = command("approve", g)
     p.add_argument("--slug", required=True)
+    p = command("hand-off", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--only")
     p = command("continue", g)
     p.add_argument("--slug", required=True)
     p = command("start", g)
@@ -5071,7 +5396,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("idea", "notify"): cmd_idea_notify, ("idea", "context"): cmd_idea_context, ("idea", "members"): cmd_idea_members,
             ("idea", "questions"): cmd_idea_questions, ("idea", "answer"): cmd_idea_answer,
             ("idea", "plan"): cmd_idea_plan, ("idea", "approve"): cmd_idea_approve,
-            ("idea", "continue"): cmd_idea_continue,
+            ("idea", "continue"): cmd_idea_continue, ("idea", "hand-off"): cmd_idea_hand_off,
             ("idea", "start"): cmd_idea_start, ("idea", "wake"): cmd_idea_wake, ("idea", "restart"): cmd_idea_restart}
 
 

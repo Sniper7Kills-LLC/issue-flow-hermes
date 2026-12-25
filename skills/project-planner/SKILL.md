@@ -455,17 +455,24 @@ writes the answers (`status` and `answer`). Never edit an answer.
   ```json
   {"version": 1, "decision": "one", "reason": "why one repository, or why several",
    "repositories": [
-     {"name": "inventory-api", "purpose": "one sentence",
+     {"name": "inventory-api", "purpose": "one sentence", "owner": "acme",
       "features": ["features/00-foundation.md", "features/01-stock.md"],
       "stack": "the stack of this repository, short",
       "branch_model": "trunk", "visibility": "private",
-      "needs": [{"from": "inventory-web", "what": "nothing"}]}]}
+      "needs": [{"from": "inventory-web", "what": "nothing"}]},
+     {"name": "inventory-web", "purpose": "one sentence", "repository": "acme-labs/inventory-web",
+      "features": ["features/00-foundation.md"], "stack": "short", "needs": []}]}
   ```
 
+  `owner` is the GitHub user or organisation of the repository `<owner>/<name>`.
+  `repository` (`owner/name`) names it in full. Without both, the hand-off takes the
+  owner of the idea's client. `needs[].from` is the `name` of another entry.
+
   One repository is the default. Split only where a part has its own deploy, its own
-  release cycle, or another stack. Every feature file belongs to exactly one
-  repository. A feature that needs two repositories is split into two feature files
-  with the interface between them written in both. Set the spec status to `review`
+  release cycle, or another stack. Every feature file belongs to a repository. A
+  feature file can be shared: list it in each entry that builds a part of it, and each
+  repository builds only its own part. Write the interface between the parts in the
+  file. Set the spec status to `review`
   and render `spec.html`. Do **not** write the scaffold (`CLAUDE.md`, `AGENTS.md`,
   `.claude/`, `.gitignore`): it belongs to each repository and is written after the
   hand-off. Put the scaffold proposal in a supplement page under `docs/specs/pages/`.
