@@ -730,6 +730,17 @@ class CardExtras:
         state["cards"][card].update(fields)
         self.set_hermes(**state)
 
+    def held(self, card):
+        """The guard `active_pr` of Hermes: a recent URL with no later handoff event."""
+        data = self.hermes()["cards"][card]
+        urls = [c["created_at"] for c in data["comments"]
+                if "/pull/" in c["body"] and c["created_at"] >= time.time() - 86400]
+        handoffs = [e["created_at"] for e in data.get("events", [])
+                    if e["kind"] in ("review_reopened", "changes_requested")
+                    or (e["kind"] == "assigned" and e["payload"]["assignee"]
+                        and e["payload"]["assignee"] != e["payload"]["from"])]
+        return bool(urls) and not any(t > max(urls) for t in handoffs)
+
     def issue_comments(self, *bodies):
         self.set_gh(labels=[], comments=[{"author": "pm", "body": b,
                                           "createdAt": "2026-01-01T00:00:0%dZ" % i}
@@ -2463,17 +2474,6 @@ class RequeueTest(GuardCase):
         self.ok(*self.argv(command, card))
         return [c for c in self.hermes_writes() if c[0] in ("assign", "unblock", "reopen-review")]
 
-    def held(self, card):
-        """The guard `active_pr` of Hermes: a recent URL with no later handoff event."""
-        data = self.hermes()["cards"][card]
-        urls = [c["created_at"] for c in data["comments"]
-                if "/pull/" in c["body"] and c["created_at"] >= time.time() - 86400]
-        handoffs = [e["created_at"] for e in data.get("events", [])
-                    if e["kind"] == "review_reopened"
-                    or (e["kind"] == "assigned" and e["payload"]["assignee"]
-                        and e["payload"]["assignee"] != e["payload"]["from"])]
-        return bool(urls) and not any(t > max(urls) for t in handoffs)
-
     def reason(self, command):
         return {"answer": "answered", "escalate": "escalated", "step-up": "tier step"}[command]
 
@@ -2524,8 +2524,8 @@ class RequeueTest(GuardCase):
                         result = self.cli(*self.argv(command, card), *extra)
                         self.assert_fails(
                             result, f"{steps[command]}: card {card} has no assignee and no "
-                                    f"earlier run; assign it first: hermes kanban assign {card} "
-                                    "if-worker")
+                                    f"earlier run; assign it first: hermes kanban --board {BOARD} "
+                                    f"assign {card} if-worker")
                         self.assertEqual(self.hermes_writes(), [])
                         self.assertEqual(self.gh_writes(), [])
                         self.assertEqual((self.gh()["labels"], self.gh()["comments"]), ([], []))
@@ -2913,6 +2913,166 @@ class ChangedBriefTest(GuardCase):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(json.loads(result.stdout)["card"], card)
+
+
+# contract 12.41: a card in `ready` that the guard `active_pr` holds
+class WaitHeldTest(WaitCase):
+    def setUp(self):
+        super().setUp()
+        self.card("t_one", "ready", "#19 demo")
+        self.then = int(time.time()) - 60
+
+    def url_comment(self, age=0, card="t_one"):
+        self.patch_card(card, comments=[{"author": "w", "body": f"opened {PR_URL}",
+                                         "created_at": self.then - age}])
+
+    def event(self, kind, after=1, **payload):
+        self.patch_card("t_one", events=[{"kind": kind, "payload": payload or None,
+                                          "created_at": self.then + after}])
+
+    def reason(self, *args):
+        self.pauses = []
+        return self.result("--card", "t_one", "--timeout", "0", *args)["reason"]
+
+    def held_entry(self):
+        return {**self.named("t_one", "ready", "#19 demo", False), "held": True}
+
+    def test_a_held_card_ends_it(self):
+        self.url_comment()
+        self.card("t_two", "running", "#20 demo")
+        self.assertTrue(self.held("t_one"))
+        self.assertEqual(self.result("--card", "t_two", "--card", "t_one"), {
+            "reason": "held",
+            "cards": [self.named("t_two", "running", "#20 demo", False), self.held_entry()],
+            "parked": [], "seen": "", "waited": 0})
+        self.assertEqual(self.hermes_writes(), [])
+
+    def test_a_card_that_becomes_held_during_the_wait_ends_it(self):
+        self.changes = [self.url_comment]
+        out = self.result("--card", "t_one")
+        self.assertEqual((out["reason"], out["cards"], out["waited"]),
+                         ("held", [self.held_entry()], 20))
+
+    def test_a_card_without_a_url_is_not_held(self):
+        self.assertFalse(self.held("t_one"))
+        self.assertEqual(self.result("--card", "t_one", "--timeout", "0"), {
+            "reason": "timeout", "cards": [self.named("t_one", "ready", "#19 demo", False)],
+            "parked": [], "seen": "", "waited": 0})
+
+    def test_a_url_older_than_24_hours_does_not_hold(self):
+        self.url_comment(age=86400)
+        self.assertEqual(self.reason(), "timeout")
+
+    def test_a_later_handoff_lifts_the_guard(self):
+        self.url_comment()
+        for kind, payload in (("review_reopened", {}), ("changes_requested", {}),
+                              ("assigned", {"assignee": "if-worker", "from": None}),
+                              ("assigned", {"assignee": "if-worker", "from": "if-checker"})):
+            with self.subTest(kind=kind, payload=payload):
+                self.event(kind, **payload)
+                self.assertEqual(self.reason(), "timeout")
+
+    def test_an_event_that_is_no_later_handoff_does_not_lift_it(self):
+        self.url_comment()
+        worker = {"assignee": "if-worker", "from": None}
+        for name, kind, after, payload in (
+                ("same second", "review_reopened", 0, {}),
+                ("earlier", "assigned", -5, worker),
+                ("unassign", "assigned", 1, {"assignee": None, "from": "if-worker"}),
+                ("same profile", "assigned", 1, {"assignee": "if-worker", "from": "if-worker"}),
+                ("no from", "assigned", 1, {"assignee": "if-worker"}),
+                ("default assignee", "assigned", 1,
+                 {**worker, "source": "kanban.default_assignee"}),
+                ("unblock", "unblocked", 1, {})):
+            with self.subTest(name):
+                self.event(kind, after, **payload)
+                self.assertEqual(self.reason(), "held")
+
+    def test_only_a_named_card_in_ready_is_held(self):
+        self.url_comment()
+        self.card("t_two", "running", "#20 demo")
+        out = self.result("--card", "t_two", "--timeout", "0")
+        self.assertEqual(out["reason"], "timeout")
+        for status in ("running", "todo"):
+            with self.subTest(status):
+                self.set_task("t_one", status=status)
+                self.assertEqual(self.reason(), "timeout")
+
+    def test_a_ready_card_comes_before_a_held_card_and_held_before_parked(self):
+        self.url_comment()
+        self.card("t_park", "blocked", "WILL: a key", assignee=None)
+        out = self.result("--card", "t_one", "--seen", "")
+        self.assertEqual((out["reason"], len(out["parked"])), ("held", 1))
+        self.card("t_two", "review", "#20 demo")
+        out = self.result("--card", "t_one", "--card", "t_two", "--seen", "")
+        self.assertEqual((out["reason"], out["cards"][0]["held"]), ("card", True))
+
+
+class RequeueCommandTest(GuardCase):
+    def make(self, age=0, url=True, **task):
+        self.set_hermes(cards={}, keys={})
+        if self.hermes_log.exists():
+            self.hermes_log.unlink()
+        card = self.add_card(**{"status": "ready", "assignee": "if-worker", **task})
+        self.patch_card(card, comments=[{
+            "author": "w", "body": f"opened {PR_URL}" if url else "no link",
+            "created_at": int(time.time()) - age}])
+        return card
+
+    def test_frees_a_held_card_without_unblock(self):
+        card = self.make()
+        self.assertTrue(self.held(card))
+        self.assertEqual(self.ok("requeue", "--card", card), {"card": card, "requeued": True})
+        self.assertEqual(self.hermes_writes(), [["assign", card, "none"],
+                                                ["assign", card, "if-worker"]])
+        self.assertFalse(self.held(card))
+        self.assertEqual(self.gh_calls(), [])
+        out = self.ok("wait", "--card", card, "--timeout", "0")
+        self.assertEqual(out["reason"], "timeout")
+
+    def test_uses_the_profile_of_the_last_run_for_a_card_without_an_assignee(self):
+        card = self.make(assignee=None)
+        self.patch_card(card, runs=[{"profile": "if-worker"}])
+        self.ok("requeue", "--card", card)
+        self.assertEqual(self.hermes_writes(), [["assign", card, "if-worker"]])
+        self.assertFalse(self.held(card))
+
+    def test_a_card_that_is_not_held_by_a_url_gets_no_call(self):
+        for name, age, url in (("none", 0, False), ("old", 86500, True)):
+            with self.subTest(name):
+                card = self.make(age=age, url=url)
+                self.assertEqual(self.ok("requeue", "--card", card),
+                                 {"card": card, "requeued": True})
+                self.assertEqual(self.hermes_writes(), [])
+
+    def test_a_rerun_completes_after_a_failed_step(self):
+        for failed in ("assign {} none", "assign {} if-worker"):
+            with self.subTest(failed=failed):
+                card = self.make()
+                self.patch_card(card, runs=[{"profile": "if-worker"}])
+                state = self.hermes()
+                state["failOn"] = failed.format(card)
+                self.set_hermes(**state)
+                self.assertEqual(self.cli("requeue", "--card", card).returncode, 1)
+                self.ok("requeue", "--card", card)
+                self.assertEqual(self.hermes()["cards"][card]["task"]["assignee"], "if-worker")
+                self.assertFalse(self.held(card))
+
+    def test_refuses_another_status_with_exit_2(self):
+        for status in ("running", "blocked", "review", "done"):
+            with self.subTest(status):
+                card = self.make(status=status)
+                self.assert_fails(self.cli("requeue", "--card", card),
+                                  f"show: card {card} is {status}; expected ready", code=2)
+                self.assertEqual(self.hermes_writes(), [])
+
+    def test_refuses_a_card_that_nothing_can_be_assigned_to(self):
+        card = self.make(assignee=None)
+        self.assert_fails(
+            self.cli("requeue", "--card", card),
+            f"requeue: card {card} has no assignee and no earlier run; assign it first: "
+            f"hermes kanban --board {BOARD} assign {card} if-worker")
+        self.assertEqual(self.hermes_writes(), [])
 
 
 if __name__ == "__main__":

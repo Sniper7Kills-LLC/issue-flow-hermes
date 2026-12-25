@@ -4,8 +4,8 @@
     python3 cards.py [--project DIR] [--board SLUG] <command> ...
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
-answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep.
-See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27 and 12.43.
+answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
+See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41 and 12.43.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -307,25 +307,45 @@ def newest_pr_url(comments):
     return max((t for t in times if t >= now - PR_URL_WINDOW), default=None)
 
 
+def is_handoff(event):
+    """Return True when the event lifts the guard `active_pr` (contract 12.27)."""
+    if event.get("kind") in ("review_reopened", "changes_requested"):
+        return True
+    payload = event.get("payload") or {}
+    # An unassign, a no-op assign and the default assignee of the board hand nothing over.
+    return (event.get("kind") == "assigned" and bool(payload.get("assignee"))
+            and "from" in payload and payload["from"] != payload["assignee"]
+            and payload.get("source") != "kanban.default_assignee")
+
+
+def guard_holds(data):
+    """Return True when the guard `active_pr` holds this `ready` card (contract 12.41)."""
+    newest = newest_pr_url(data.get("comments"))
+    # Hermes needs a handoff strictly later than the comment.
+    return newest is not None and not any(
+        (e.get("created_at") or 0) > newest and is_handoff(e) for e in data.get("events") or [])
+
+
 def card_profile(data):
     """Return the assignee of the card, else the profile of its last run, else None."""
     return data["task"].get("assignee") or next(
         (r["profile"] for r in reversed(data.get("runs") or []) if r.get("profile")), None)
 
 
-def require_profile(data, card, step):
-    """Refuse a blocked card that `requeue` cannot assign, because no run would start it."""
+def require_profile(ctx, data, card, step):
+    """Refuse a card that `requeue` cannot assign, because no run would start it."""
     if not card_profile(data):
         fail(step, f"card {card} has no assignee and no earlier run; assign it first: "
-                   f"hermes kanban assign {card} if-worker")
+                   f"hermes kanban --board {ctx.board} assign {card} if-worker")
 
 
 def requeue(ctx, card, status, reason):
-    """Send a card from `review` or `blocked` to `ready` so that Hermes starts it.
+    """Make Hermes start a card that is in `review`, `blocked` or `ready`.
 
     Hermes does not start a `ready` card with a recent pull request URL in a comment, until a
     later event hands the card over. `reopen-review` writes such an event, `unblock` does not.
-    So a blocked card with such a URL is unassigned and assigned again (contract 12.27).
+    So a blocked or ready card with such a URL is unassigned and assigned again (contracts
+    12.27 and 12.41). Only a blocked card needs `unblock`, and only it uses `reason` there.
     """
     data = ctx.show(card)
     newest = newest_pr_url(data.get("comments"))
@@ -342,7 +362,8 @@ def requeue(ctx, card, status, reason):
         if assigned:
             ctx.kanban("assign", "assign", card, "none")
         ctx.kanban("assign", "assign", card, profile)
-    ctx.kanban("unblock", "unblock", card, "--reason", reason)
+    if status == "blocked":
+        ctx.kanban("unblock", "unblock", card, "--reason", reason)
 
 
 def card_note(step, header, findings_file):
@@ -527,7 +548,7 @@ def cmd_escalate(ctx, args):
         raise CardsError(f"forge: issue {args.issue} was already escalated", 3)
     status = require_status(data, args.card, ("review", "blocked"))
     if status == "blocked":
-        require_profile(data, args.card, "escalation")
+        require_profile(ctx, data, args.card, "escalation")
     model = args.model or ctx.model_for("strong", None)
     forge_call(forge.comment, ctx.project, args.issue, f"escalated: {args.reason}", once=True)
     ctx.kanban("set-model", "set-model", args.card, model)
@@ -543,7 +564,7 @@ def cmd_step_up(ctx, args):
     data = ctx.show(args.card)
     status = require_status(data, args.card, ("review", "blocked"))
     if status == "blocked":
-        require_profile(data, args.card, "tier step")
+        require_profile(ctx, data, args.card, "tier step")
     text = card_note("tier step", f"tier step: {args.reason}", args.findings_file)
     note = f"worker moved to the standard tier: {args.reason}"
     model = data["task"].get("model_override")
@@ -587,12 +608,21 @@ def cmd_answer(ctx, args):
                  and any((c.get("body") or "").strip() == text for c in existing or []))
     if not left_over:
         require_status(data, args.card, ("blocked",))
-        require_profile(data, args.card, "answer")
+        require_profile(ctx, data, args.card, "answer")
         ctx.card_comment(args.card, text, existing)
         requeue(ctx, args.card, "blocked", "answered")
     if args.status:
         forge_call(forge.status_set, ctx.project, args.issue, args.status)
     return {"card": args.card, "issue": args.issue, "requeued": True, "status": args.status}
+
+
+def cmd_requeue(ctx, args):
+    """Free a `ready` card that the guard `active_pr` holds (contract 12.41)."""
+    data = ctx.show(args.card)
+    require_status(data, args.card, ("ready",))
+    require_profile(ctx, data, args.card, "requeue")
+    requeue(ctx, args.card, "ready", "requeued")
+    return {"card": args.card, "requeued": True}
 
 
 def cmd_block_reason(ctx, args):
@@ -861,6 +891,9 @@ def cmd_wait(ctx, args):
         try:
             cards = look(ctx)
             parked = parked_state(ctx, cards)
+            # `list` gives no comments or events, so each named `ready` card needs one `show`.
+            shown = {c: ctx.show(c, "wait") for c in args.card
+                     if c in cards and cards[c]["status"] == "ready"}
         except CardsError as error:
             failures += 1
             if failures == 3:
@@ -877,12 +910,18 @@ def cmd_wait(ctx, args):
             titles.update({cid: card.get("title") for cid, card in cards.items()})
             named = [{"id": c, "status": cards[c]["status"], "title": cards[c].get("title"),
                       "ready": cards[c]["status"] in READY_STATUSES} for c in args.card]
+            for entry in named:
+                data = shown.get(entry["id"])
+                # The card can have left `ready` between the two calls.
+                if data and data["task"]["status"] == "ready" and guard_holds(data):
+                    entry["held"] = True
             changed = parked_changes(baseline, parked, titles)
             seen = seen_text(parked)
         waited = clock() - start
         # A timeout needs one good look, else there is nothing to report.
         if named is not None:
             reason = ("card" if any(c["ready"] for c in named)
+                      else "held" if any(c.get("held") for c in named)
                       else "parked" if changed
                       else "timeout" if waited >= args.timeout else None)
             if reason:
@@ -1072,6 +1111,7 @@ def build_parser():
     add("answer", issue=req_int, card=req, text_file=req,
         status={"choices": ("status:in-progress", "status:in-review")})
     add("block-reason", card=req)
+    add("requeue", card=req)
     add("verify", issue=req_int, sha=req, url=req, brief_file=req,
         tier={"choices": tiers}, model={})
     add("verify-verdict", card=req)
@@ -1093,7 +1133,7 @@ COMMANDS = {"launch": cmd_launch, "check": cmd_check, "check-verdict": cmd_check
             "step-up": cmd_step_up, "answer": cmd_answer, "block-reason": cmd_block_reason,
             "verify": cmd_verify, "verify-verdict": cmd_verify_verdict, "finish": cmd_finish,
             "review-card": cmd_review_card, "wait": cmd_wait, "merge": cmd_merge,
-            "sweep": cmd_sweep}
+            "sweep": cmd_sweep, "requeue": cmd_requeue}
 
 
 def main(argv=None):
