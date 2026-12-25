@@ -3,8 +3,9 @@
 The tools call the installed `projects.py` and return its JSON. `projects.py` finds the owner of a project,
 and it makes every SSH, forge and board call. This file stores no owner and makes no such call.
 
-The operator names the profile in `plugins.entries.issue-flow-oversight.settings.profile`. Every other profile
-and every `delegate_task` child is refused. When Hermes cannot tell who calls, the call is refused too.
+The operator names the profile in `plugins.entries.issue-flow-oversight.settings.profile`. Every other profile,
+every `delegate_task` child and every Kanban worker is refused. When Hermes cannot tell who calls, the call is
+refused too.
 Each call of a writing tool adds one line to `logs/issue-flow-oversight.jsonl` of the calling profile.
 """
 
@@ -23,6 +24,7 @@ NAME = "issue-flow-oversight"
 LOG_FILE = "issue-flow-oversight.jsonl"
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 CARD = re.compile(r"t_[0-9a-f]{4,32}")
+TOKEN = re.compile(r"[0-9a-f]{32,}|sk-[a-z0-9-]{16,}")     # a credential that also has the form of a slug
 JOBS = 6                 # projects of other machines that are read at the same time
 SECONDS = 180            # one projects.py call; its own SSH and gh calls end after 25 seconds each
 
@@ -66,6 +68,9 @@ def check_caller(ctx):
         raise Refused(f"{NAME}: no profile is named in the settings")
     if is_child(ctx):
         raise Refused(f"{NAME}: a delegated agent may not use this tool")
+    if os.environ.get("HERMES_KANBAN_TASK"):
+        # Hermes pins such a process to the board of its card. Every board would show the cards of that one.
+        raise Refused(f"{NAME}: a Kanban worker may not use this tool")
     profile = calling_profile()
     if profile == "unknown" or profile != named.strip():
         raise Refused(f"{NAME}: profile {profile!r} may not use this tool")
@@ -186,7 +191,7 @@ def open_log():
 
 def known(pattern, value):
     """The value when it has the form of a slug or a card id, else None: any other text could hold a secret."""
-    return value if isinstance(value, str) and pattern.fullmatch(value) else None
+    return value if isinstance(value, str) and pattern.fullmatch(value) and not TOKEN.fullmatch(value) else None
 
 
 def log_line(tool, args, out, result):
@@ -239,6 +244,8 @@ def writing(ctx, tool, run):
             if log is not None:
                 try:
                     os.write(log, log_line(tool, args, out, result))
+                except OSError:         # the write is done: the agent must still get its result
+                    out["warning"] = f"{NAME}: the line of this call is not in the log"
                 finally:
                     os.close(log)
         return json.dumps(out, ensure_ascii=False)

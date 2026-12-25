@@ -613,7 +613,8 @@ def local_json(home, script, request):
     """Return the JSON object that a script for `remote_json` prints when it runs on this machine, without SSH."""
     request = dict(request, hermes=os.environ.get("ISSUE_FLOW_HERMES_BIN") or "")
     try:
-        result = subprocess.run([sys.executable or "python3", "-", json.dumps(request)], input=script,
+        # -I keeps the current directory off the module path: a file there could replace a module of the script.
+        result = subprocess.run([sys.executable or "python3", "-I", "-", json.dumps(request)], input=script,
                                 capture_output=True, text=True, errors="replace", env=kanban_env(home),
                                 timeout=SSH_SECONDS)
         return json.loads(result.stdout)

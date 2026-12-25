@@ -2286,9 +2286,11 @@ Both commands work for every owner. For a project that another machine owns, eac
 SSH call with `remote_json` (section 12.21). The script of that call resolves `hermes` as section
 12.21 says. It does all checks and writes in that one call. Nothing is installed there.
 
-For a project that this machine owns, the same script runs here, without SSH (section 12.42). The
-steps, the objects and the texts are the same. "The owner's machine" below is this machine then. Its
-id is `local`, also in the text `machine 'local' did not answer`.
+For a project that this machine owns, the same script runs here, without SSH (section 12.42). It runs
+with `python3 -I`, so a file in the current directory cannot replace a module. It takes `hermes` from
+`ISSUE_FLOW_HERMES_BIN`, else as section 12.21 says. The steps, the objects and the texts are the
+same. "The owner's machine" below is this machine then. Its id is `local`, also in the text `machine
+'local' did not answer`.
 
 The card id matches `t_[0-9a-f]{4,32}`.
 
@@ -2334,7 +2336,7 @@ The output is `{"slug", "card", "answered": true}`. After a failure part-way the
 completes the answer, and the card gets no second comment.
 
 **Errors, exit 1.** Each one writes nothing. The one exception is a `did not answer` for a call that
-had started on the other machine. The same command then completes the answer.
+had started on the owner's machine. The same command then completes the answer.
 
 ```
 projects.py: card id 'x' is not valid
@@ -2803,7 +2805,10 @@ four agent tools. They run in the Hermes process on the host, not in the sandbox
   `projects.py`, which finds the owner at each call. After `set --owner` the next call goes to the new
   owner. The plugin stores nothing about an owner.
 - The Hermes home of the registry is the one that holds the plugin. For a plugin in
-  `<root>/profiles/<name>/plugins/` it is `<root>`. A link is followed first.
+  `<root>/profiles/<name>/plugins/` it is `<root>`, unless that profile has its own
+  `issue-flow/projects.py`. A link is followed first.
+- When `PATH` has no `hermes` and `ISSUE_FLOW_HERMES_BIN` is not set, the plugin gives `projects.py` the
+  `hermes` beside its own Python.
 - A tool gives one JSON object. Text of a card or of another machine is only in its fields.
 - An error is `{"error": "<text>"}`. The error line of `projects.py` is passed on unchanged.
 - There is no tool for `transfer`, `set --owner`, `remove`, a merge or a deploy.
@@ -2831,17 +2836,24 @@ before any call of `projects.py`:
 1. No profile is named, or the settings cannot be read.
 2. The caller is a `delegate_task` child, or a process that a child started. An answer of Hermes other
    than "no" counts as a child.
-3. The calling profile is not the named one. The name is `unknown` when Hermes gives an error, no name,
+3. The caller is a Kanban worker: `HERMES_KANBAN_TASK` is set. Hermes pins such a process to the board of its
+   card, so each board would show the cards of that one.
+4. The calling profile is not the named one. The name is `unknown` when Hermes gives an error, no name,
    or `custom`, its name for a home that is not a profile. `unknown` is always refused.
 
 ```
 issue-flow-oversight: no profile is named in the settings
 issue-flow-oversight: a delegated agent may not use this tool
+issue-flow-oversight: a Kanban worker may not use this tool
 issue-flow-oversight: profile 'x' may not use this tool
 ```
 
-Hermes marks each process that a Kanban worker or a child starts. So a `hermes` that an agent starts in its
-terminal is refused too. A Kanban worker itself is no child.
+Hermes marks each process that a Kanban worker or a child starts. So a `hermes` that one of them starts in its
+terminal is refused too.
+
+The rule has a limit. An agent in a normal chat that can run commands on the host can start `hermes` with the
+named profile. Hermes does not mark that process, and the plugin cannot see who started it. Such an agent can
+also run `projects.py` itself.
 
 Hermes gives the facts. The source is Hermes commit `064c0c9df2`:
 
@@ -2871,10 +2883,12 @@ line to `logs/issue-flow-oversight.jsonl` of the calling profile. The mode of th
 
 - `result` is `created`, `found` (an open issue was there), `answered`, `refused` (the access rule) or
   `failed` (every other error).
-- A `slug` or a `card` that does not have the form of one is null. No title, text or error text is in the
-  line. So no key path and no credential can be in it.
+- A `slug` or a `card` that does not have the form of one is null. So is a slug with the form of a token: 32 or
+  more hexadecimal digits, or `sk-` and 16 or more characters. No title, text or error text is in the line.
 - When the log cannot be opened, an allowed call does nothing and gives `issue-flow-oversight: the log cannot
   be written`.
+- When the line cannot be written after the call, for example on a full disk, the result stays. It then has
+  `"warning": "issue-flow-oversight: the line of this call is not in the log"`.
 
 **Other texts of the plugin:**
 
@@ -2970,8 +2984,8 @@ Tests:
 - `tests/test_projects.py` `Request`: the exact `gh` calls and the issue for both owners, with no `hermes` and no
   SSH call; an open and a closed issue with the title; another sender; the limits; each refusal.
 - `tests/test_oversight.py` `Registration`: the four tools, the manifest, one place that starts a process.
-- `tests/test_oversight.py` `Access`: another profile, a child, no setting and an unknown caller, for each tool,
-  with no process started.
+- `tests/test_oversight.py` `Access`: another profile, a child, a Kanban worker, no setting and an unknown
+  caller, for each tool, with no process started.
 - `tests/test_oversight.py` `Overview`: the exact object for a local project, one of a machine that answers and
   one of a machine that does not; a change of the owner in both directions; no write.
 - `tests/test_oversight.py` `ParkedTools`: show and answer after each change of the owner; the unchanged texts;

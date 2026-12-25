@@ -67,6 +67,7 @@ class OversightBase(RemoteBase):
         self.forge = self.tmp / "forge.json"
         self.env["FAKE_GH_STATE"] = str(self.forge)
         self.env.pop("FAKE_SSH_DEAD", None)
+        self.env.pop("HERMES_KANBAN_TASK", None)        # the tests can run in a Kanban worker
         self.profile = "planner"
         self.logs = self.home / "profiles" / "planner" / "logs" / "issue-flow-oversight.jsonl"
         shutil.copy(SCRIPT, self.home / "issue-flow" / "projects.py")
@@ -158,6 +159,10 @@ class Access(OversightBase):
     def test_a_delegate_task_child_is_refused(self):
         self.context.child = True
         self.refused(CHILD)
+
+    def test_a_kanban_worker_of_the_named_profile_is_refused(self):
+        self.env["HERMES_KANBAN_TASK"] = "t_ab12"
+        self.refused({"error": "issue-flow-oversight: a Kanban worker may not use this tool"})
 
     def test_without_a_named_profile_every_call_is_refused(self):
         for settings in ({}, {"profile": ""}, {"profile": " "}, {"profile": ["planner"]}, RuntimeError("no config")):
@@ -385,6 +390,21 @@ class Log(OversightBase):
             dict(self.ANSWER, result="failed"), dict(self.ANSWER, slug=None, card=None, result="failed"),
             dict(self.REQUEST, slug=None, result="failed"), dict(self.REQUEST, result="failed")])
 
+    def test_a_token_with_the_form_of_a_slug_is_not_in_the_log(self):
+        self.profile = "if-worker"
+        self.logs = self.home / "profiles" / "if-worker" / "logs" / "issue-flow-oversight.jsonl"
+        for token in ("0123456789abcdef" * 2 + "01234567", "sk-abcdefghij0123456789"):
+            self.call("issue_flow_request", slug=token)
+        self.assertEqual(self.log_lines(), [dict(self.REQUEST, slug=None)] * 2)
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "needs /dev/full")
+    def test_a_line_that_cannot_be_written_does_not_hide_the_result(self):
+        self.logs.parent.mkdir(parents=True)
+        self.logs.symlink_to("/dev/full")
+        self.assertEqual(self.call("issue_flow_request"), {
+            "slug": "widgets", "issue": 100, "url": URL, "created": True,
+            "warning": "issue-flow-oversight: the line of this call is not in the log"})
+
     def test_a_writing_tool_does_nothing_when_the_log_cannot_be_written(self):
         self.logs.parent.parent.mkdir(exist_ok=True)
         self.logs.parent.write_text("a file, not a folder")
@@ -401,6 +421,21 @@ class Installed(OversightBase):
         self.assertEqual(self.load(plugins / "issue-flow-oversight").registry_home(), self.home)
         shutil.copytree(PLUGIN, plugins / "copy", ignore=shutil.ignore_patterns("__pycache__"))
         self.assertEqual(self.load(plugins / "copy").registry_home(), self.home)
+        own = self.home / "profiles" / "planner" / "issue-flow"
+        own.mkdir()
+        (own / "projects.py").write_text("")
+        self.assertEqual(self.load(plugins / "copy").registry_home(), self.home / "profiles" / "planner")
+
+    def test_hermes_beside_this_python_is_used_when_the_path_has_none(self):
+        folder = self.tmp / "venv"
+        folder.mkdir()
+        (folder / "hermes").write_text("")
+        with mock.patch.object(self.module.sys, "executable", str(folder / "python3")):
+            with mock.patch.dict(os.environ, {"PATH": str(self.tmp)}, clear=True):
+                self.assertEqual(self.module.child_env(),
+                                 {"PATH": str(self.tmp), "ISSUE_FLOW_HERMES_BIN": str(folder / "hermes")})
+            with mock.patch.dict(os.environ, {"PATH": "", "ISSUE_FLOW_HERMES_BIN": "/x/hermes"}, clear=True):
+                self.assertEqual(self.module.child_env()["ISSUE_FLOW_HERMES_BIN"], "/x/hermes")
 
     def test_a_missing_projects_py_is_named(self):
         (self.home / "issue-flow" / "projects.py").unlink()

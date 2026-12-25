@@ -1884,6 +1884,12 @@ class ParkedHere(ParkedBase):
         self.refused_with(self.show(), "projects.py: machine 'local' did not answer: [Errno 2] No such file or "
                                        f"directory: '{self.tmp / 'no-hermes'}'\n")
 
+    def test_a_file_in_the_current_directory_cannot_replace_a_module(self):
+        (self.tmp / "shutil.py").write_text("open('planted', 'w')\n")     # `cli` runs in self.tmp
+        self.here(parked_card())
+        self.assertEqual(self.show().returncode, 0)
+        self.assertFalse((self.tmp / "planted").exists())
+
 
 class Request(RemoteBase):
     """`request` makes one issue on the repository of a project (contract 12.42)."""
@@ -2001,6 +2007,27 @@ class Request(RemoteBase):
     def test_output_of_gh_that_cannot_be_read_is_named(self):
         self.env["FAKE_GH_STDOUT"] = "nothing"
         self.refused_with(self.request(), "projects.py: gh printed no list of issues\n", [self.LIST])
+        for name, labels, message in (
+                ("labels", "nothing", "gh printed no list of labels"),
+                ("create", '[{"name": "from:oversight"}]',
+                 "gh printed no address of the new issue; run the same command again to find it")):
+            fake = self.tmp / f"gh-{name}"
+            fake.write_text(f"#!/bin/sh\ncase \"$1 $2\" in\n'issue list') echo '[]' ;;\n"
+                            f"'label list') echo '{labels}' ;;\n'issue create') echo done ;;\nesac\n")
+            fake.chmod(0o755)
+            self.env["ISSUE_FLOW_GH_BIN"] = str(fake)
+            r = self.request()
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: {message}\n"))
+
+    def test_a_gh_that_does_not_answer_is_named(self):
+        module = load_module()
+        fake = self.tmp / "gh-slow"
+        fake.write_text("#!/bin/sh\nexec sleep 20\n")
+        fake.chmod(0o755)
+        with mock.patch.dict(os.environ, ISSUE_FLOW_GH_BIN=str(fake)), mock.patch.object(module, "GH_SECONDS", 1):
+            with self.assertRaises(module.ProjectsError) as caught:
+                module.run_gh(["issue", "list"])
+        self.assertEqual(str(caught.exception), "gh did not answer within 1 seconds")
 
 
 class ParsingHelpers(unittest.TestCase):
