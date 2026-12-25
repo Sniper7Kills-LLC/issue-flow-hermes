@@ -2897,8 +2897,12 @@ def planning_problem(data):
         return "specCommit is not null or a full commit id"
     if not isinstance(data.get("next"), str) or " ".join(data["next"].splitlines()) != data["next"]:
         return "next is not one line of text"
-    if not isinstance(data.get("updatedAt"), str) \
-            or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", data["updatedAt"]):
+    try:
+        # strptime alone also takes a month or a day of one digit.
+        if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", data.get("updatedAt")):
+            raise ValueError
+        datetime.datetime.strptime(data["updatedAt"], "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
         return "updatedAt is not a UTC time such as 2026-01-31T12:00:00Z"
     return None
 

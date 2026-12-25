@@ -18,15 +18,16 @@ SCRIPT = ROOT / "skills" / "project-planner" / "scripts" / "plan-state.py"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 CHANGED = "The spec changed after this state was written."
 NOT_VALID = "plan-state.py: docs/specs/planning.json is not valid: "
+IMPOSSIBLE_TIME = "2026-13-40T25:61:00Z"  # It has the right shape, but no calendar has it.
 
 
 def state(**changes):
-    """A valid state at the stage review: two settled questions, one open question."""
+    """A valid state at the stage review: two answered questions, one open question."""
     return dict({
         "version": 1, "skill": "project-planner", "stage": "review", "waitingFor": "approval",
         "questions": [
             {"id": "Q1", "text": "Who uses it?", "status": "answered", "answer": "Shop owners in Zürich."},
-            {"id": "Q2", "text": "Which database?", "status": "assumed", "answer": "SQLite, because one shop is small."},
+            {"id": "Q2", "text": "Which database?", "status": "answered", "answer": "SQLite, because one shop is small."},
             {"id": "Q3", "text": "Must it work offline?\nSome shops have no network.", "status": "open", "answer": None}],
         "specCommit": None, "next": "Ask the operator to approve or revise the spec.",
         "updatedAt": "2026-01-31T12:00:00Z"}, **changes)
@@ -67,6 +68,9 @@ INVALID = [
     (json.dumps(state(next=None)), "next is not one line of text"),
     (json.dumps(state(next="a\nb")), "next is not one line of text"),
     (json.dumps(state(updatedAt="today")), "updatedAt is not a UTC time such as 2026-01-31T12:00:00Z"),
+    (json.dumps(state(updatedAt="2026-1-31T12:00:00Z")), "updatedAt is not a UTC time such as 2026-01-31T12:00:00Z"),
+    (json.dumps(state(updatedAt=IMPOSSIBLE_TIME)), "updatedAt is not a UTC time such as 2026-01-31T12:00:00Z"),
+    (json.dumps(state(updatedAt="2026-02-29T12:00:00Z")), "updatedAt is not a UTC time such as 2026-01-31T12:00:00Z"),
 ]
 
 
@@ -160,11 +164,11 @@ class Commands(Base):
         self.assertEqual(self.file.read_bytes(), before, "show and resume write nothing")
 
     def test_a_second_answer_replaces_the_first(self):
-        self.write(state())
-        self.ok("answer", "--id", "Q2", "--text", "Postgres")
-        questions = state()["questions"]
-        questions[1].update(status="answered", answer="Postgres")
-        self.stored(**dict(state(), questions=questions))
+        for status in ("assumed", "answered"):
+            with self.subTest(first=status):
+                self.write(state(questions=question(status=status, answer="SQLite")))
+                self.ok("answer", "--id", "Q1", "--text", "Postgres")
+                self.stored(**state(questions=question(status="answered", answer="Postgres")))
 
     def test_ask_never_uses_an_id_again_and_an_unknown_key_stays(self):
         self.write(state(questions=question(id="Q7"), extra=1))
@@ -260,7 +264,20 @@ class Resume(Base):
             "Q1: Who uses it?",
             "Answer: Shop owners in Zürich.",
             "Q2: Which database?",
-            "Assumed answer: SQLite, because one shop is small.",
+            "Answer: SQLite, because one shop is small.",
+            "Next step: Ask the operator to approve or revise the spec.",
+            "This state was written at 2026-01-31T12:00:00Z."]))
+
+    def test_an_assumed_answer_is_named_as_assumed(self):
+        self.write(state(questions=question(status="assumed", answer="SQLite")))
+        self.assertEqual(self.resume(), "\n".join([
+            "The plan is at the stage review. The spec of the skill project-planner is ready. "
+            "The operator approves or revises it.",
+            "The plan waits for the approval of the operator.",
+            "Open questions: 0.",
+            "Answers so far: 1. Do not ask these questions again.",
+            "Q1: T",
+            "Assumed answer: SQLite",
             "Next step: Ask the operator to approve or revise the spec.",
             "This state was written at 2026-01-31T12:00:00Z."]))
 

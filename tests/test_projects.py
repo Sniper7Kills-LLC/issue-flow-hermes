@@ -3106,7 +3106,7 @@ class ProjectState(Base):
         self.assertEqual(self.planning(), {"stage": "approved", "waitingFor": None, "openQuestions": 2})
 
     def test_planning_of_an_invalid_file_is_null(self):
-        from tests.test_plan_state import INVALID, state
+        from tests.test_plan_state import IMPOSSIBLE_TIME, INVALID, state
         entry = {"path": str(self.tmp)}
         file = self.tmp / "docs" / "specs" / "planning.json"
         file.parent.mkdir(parents=True)
@@ -3125,8 +3125,10 @@ class ProjectState(Base):
         self.assertIsNone(module.planning_state(entry), "a link is not followed")
         repo = Path(self.add("w", "acme")["project"]["path"])
         (repo / "docs" / "specs").mkdir(parents=True)
-        (repo / "docs" / "specs" / "planning.json").write_text("{")
-        self.assertIsNone(self.planning())
+        for text in ("{", json.dumps(state(updatedAt=IMPOSSIBLE_TIME))):
+            with self.subTest(text=text):
+                (repo / "docs" / "specs" / "planning.json").write_text(text)
+                self.assertIsNone(self.planning())
 
     def test_the_rule_for_a_valid_file_is_the_same_in_both_scripts(self):
         rules = [re.search(r"^def planning_problem\(.*?^    return None$", path.read_text(encoding="utf-8"),

@@ -3050,6 +3050,8 @@ its place.
 - `answer` is null for an open question, and a text for each other one.
 - `specCommit` is the last commit of `docs/specs/spec.md` that the state knows.
 - `next` is empty when nobody gave it.
+- `updatedAt` has the form `YYYY-MM-DDTHH:MM:SSZ` and is a time that exists. `2026-13-40T25:61:00Z` is
+  not valid.
 
 **The script** `skills/project-planner/scripts/plan-state.py` is the only writer. Each command takes
 `--path DIR`, the root of the clone. The default is the current directory. Each command prints one
@@ -3190,7 +3192,8 @@ Tests:
 - `tests/test_plan_state.py` `Refusals`: each problem with each command, and the file unchanged; a
   link; no file; wrong values.
 - `tests/test_plan_state.py` `Resume`: the whole text for each stage and without a file. The stage
-  `review` starts from a file alone, with two answers and one open question.
+  `review` starts from a file alone, with two answered questions and one open question. An assumed
+  answer has a test of its own.
 - `tests/test_plan_state.py` `SpecChanged`: the last line, there and not there, in a real repository.
 - `tests/test_plan_state.py` `Skills`: the calls of each phase; each call in both skills is accepted by
   the script; the sentence of Team mode.
