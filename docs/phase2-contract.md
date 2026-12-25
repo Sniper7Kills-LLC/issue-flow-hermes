@@ -2253,8 +2253,9 @@ Tests:
   a request with quotes and spaces; the three places of `hermes`; the one remote call.
 - `tests/test_projects.py` `RemoteStatus`: the exact object for cards in every status; the board of
   the entry; no write; the two errors.
-- `tests/test_projects.py` `RemoteDigest`: two issues, more issues than the limit, none, a body without markers, a long text, a
-  failing and a missing `gh`, output that is no list, a Gitea project.
+- `tests/test_projects.py` `RemoteDigest`: two issues, more issues than the limit, none, a body
+  without markers, a long text, a failing and a missing `gh`, output that is no list, a Gitea
+  project.
 - `tests/test_projects.py` `RemoteFailures`: each row of the table, and the removal of key paths and
   credentials.
 - `tests/test_projects.py` `OwnedElsewhereCards`: `list --cards` and `show`.
