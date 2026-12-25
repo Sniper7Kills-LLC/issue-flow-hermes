@@ -2,8 +2,8 @@
 
 Why: per-issue PRs into dev meant every merge forced a rebase + full CI run on every
 other open PR, and dependency chains became stacks of PRs each burning CI. The batch
-model spends **one CI run per batch** and resolves conflicts **once, locally**, against
-a stable integration branch.
+model spends **one CI run per batch**, and the worker of a member resolves a conflict
+**once**, against a stable integration branch.
 
 ## Shapes
 
@@ -47,17 +47,17 @@ would discard its commits.
 Sequenced members (dependency chains) launch only after their predecessor sub-merges,
 so they fork the **updated** integration branch and never conflict with it.
 
-Teardown: member branches are deleted after their sub-merge by `cards.py finish`, once
+Teardown: `cards.py merge` deletes a member branch after its sub-merge, once
 Hermes has removed the card's worktree (the worktree has the branch checked out until then,
-so the merge itself must not delete it — no `--delete-branch`); the integration branch is
+so the forge's merge call does not delete it); the integration branch is
 deleted at batch merge. Hermes removes a card's worktree when the card completes and the
-tree is clean and fully pushed, and `cards.py finish` reports a tree that Hermes kept. At
+tree is clean and fully pushed, and `cards.py merge` reports a tree that Hermes kept. At
 batch merge the PM sweeps `git worktree list --porcelain` for trees under `.worktrees/`
 whose cards are done, removes them, then runs `git worktree prune`
 ([worktrees.md](worktrees.md#teardown-is-still-the-pms-job)).
 
 **"An integration-branch worktree" below always means one of two things**: for the PM's
-own sequential work (local sub-merges, the empty CI commit) a plain
+own sequential work (the empty CI commit) a plain
 `git worktree add .worktrees/<integration-branch> <remote>/<integration-branch>` driven
 with `git -C <path>`; for a delegated suite run, a detached worktree of the integration
 branch that a `delegate_task` child runs the suite in
@@ -156,8 +156,8 @@ Two mechanisms, layered:
    That covers commits a worker writes. It does **not** cover the merge commit, which the
    forge composes: on Gitea a squash merge's default message is the pull request title
    alone, so the token does not survive the sub-merge and the integration branch runs CI
-   once per member. Write the merge message explicitly (step 3 of the sub-merge checklist
-   below) rather than trusting either forge's default.
+   once per member. `cards.py merge` (step 3 of the sub-merge checklist below) writes the
+   merge message with the token, so neither forge's default is used.
 2. **Draft PRs.** Sub-PRs open as drafts — signals "not for dev" to humans and to any
    bot keyed on ready state. (Draft alone does **not** stop either provider — `[skip ci]`
    does the work.)
@@ -173,28 +173,29 @@ on:
     branches: [dev, main]        # PRs into integration branches don't match
 ```
 
-If the user declines any workflow change, fall back to **no sub-PRs at all**: workers
-push their branch and the PM merges it into the integration branch locally
-(`git merge --no-ff issue/<m>-...` in an integration-branch worktree, push); the audit
-trail is then issue comments + the branch history. Everything else in the flow is
-unchanged.
+If the user declines any workflow change, keep the sub-PRs and accept the CI runs: the
+provider then runs CI for the pushes and the sub-merge of each member. Tell the user this
+cost once. Members still merge only through `cards.py merge`, because a merge without a pull
+request has no gate. Everything else in the flow is unchanged.
 
 ## Sub-merge gate checklist (PM, per member — Stage C1)
 
 1. Worker verdict `ready-to-merge`; `localChecks` green; all PR threads resolved; PR
    targets the integration branch (never dev).
-2. Behind/conflicting with the integration branch (a sibling landed) → update the
-   branch; mechanical conflicts resolved directly or by a short-lived worker with both
-   issues' context; **semantic** conflicts → `status:needs-feedback` on both issues.
-3. `forge.pr.ready` then `forge.pr.merge.squash` **with the message written out** —
-   `--subject "<title> (#<pr>)" --body "[skip ci]"` (`--title`/`--message` on `tea`,
-   `title`/`message` on the MCP), **without deleting the member branch** (no
-   `--delete-branch` on `gh`, no `forge.branch.delete` on Gitea: the card's worktree still
-   has it checked out, and `cards.py finish` deletes it at step 4). One clean squashed
-   commit per member on the integration branch, and it stays CI-free because *you* put the
-   token there. Neither default is safe: GitHub folds the member's commits into the body
-   (the token arrives by luck, and a repository setting can withdraw it), Gitea folds
-   nothing and starts a run per sub-merge.
+2. Conflicting with the integration branch (a sibling landed) → a mechanical conflict goes
+   back to the worker on the same card, with both issues' context; **semantic** conflicts →
+   `status:needs-feedback` on both issues. Look for the conflict **before** the criteria
+   checks start (SKILL.md Stage C1 step 1c). Check two members that change the same file one
+   after the other: a conflict after the checks costs the checks again.
+3. `cards.py merge --issue <m> --card <id> --pr <pr> --check <card> [--check2 <card>] --title
+   "<title>"`. It refuses unless the checks are green on the PR's head commit. It
+   squash-merges with the subject `<title> (#<pr>)` and the body `[skip ci]`, completes the
+   card, deletes the member branch once Hermes has removed the card's worktree, and sets
+   `status:batched` in place of `status:in-review` (at most one `status:` label per issue).
+   One clean squashed commit per member lands on the integration branch, and it stays
+   CI-free because of the token in the body. Neither default message is safe: GitHub folds
+   the member's commits into the body (the token arrives by luck, and a repository setting
+   can withdraw it), Gitea folds nothing and starts a run per sub-merge.
 3b. Read the integration branch head afterwards — **fetch first, always.** The merge
    happened on the server, so without the fetch `<remote>/<integration-branch>` still
    points at the *previous* head (typically the last member's `[skip ci]` squash), the
@@ -213,12 +214,9 @@ unchanged.
    CI-free and let the gate (step 2 of the batch checklist) re-trigger once on the final
    head — a trigger per late member burns one full run each, which is the cost the batch
    model exists to avoid (SKILL.md Stage C1 step 4b).
-4. Member → `cards.py finish --issue <m> --card <id> --status status:batched`. It completes
-   the card, deletes the member branch once Hermes has removed the card's worktree, and
-   then sets `status:batched` with `forge.py status-set`, which **removes `status:in-review`
-   in the same operation** (at most one `status:` label per issue — a bare
-   `forge.issue.label.add` leaves it in two states and breaks status queries) and reads the
-   labels back. Tick the tracking checklist; launch any sequenced successor. Anything sent
+4. When `cards.py merge` fails, read its message, repair the cause, and run the same command
+   again: it does only the missing steps. Then tick the tracking checklist; launch any
+   sequenced successor. Anything sent
    back to the worker instead goes to the same card with `cards.py rework` — see
    [issue-worker.md](issue-worker.md#rework-the-same-card-runs-again).
 
@@ -291,7 +289,7 @@ Batch complete = every member `status:batched` or terminally parked.
 - CI runs per batch: **1** (plus re-runs on genuine failures) vs N per-issue runs + up
   to N·(N−1)/2 rebase-triggered re-runs in the old model.
 - Conflict work: members conflict against a **frozen-ish** integration branch at
-  sub-merge (small, local, immediate) instead of racing a moving dev.
+  sub-merge (one small rework on the same card) instead of racing a moving dev.
 - Latency tradeoff: a member's code reaches dev only when its batch lands. Anything
   urgent goes standalone — that's the hotfix/priority:high exception, not a batch.
 - WIP: a finished batch waiting on human review is inventory, not throughput. When
