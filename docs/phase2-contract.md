@@ -2469,7 +2469,105 @@ lines and adds several hundred kilobytes after it, so the old code fails on ever
 
 ### 12.41 Follow-ups of `cards.py wait`, `check` and the requeue
 
-Reserved for issue #41. Not built yet.
+**Causes.** The review of batch #19 found these faults.
+
+- `check` and `check --second` got the old card back for a commit that had a card. A corrected
+  brief was dropped without a word, and the PM merged on a verdict about the old text.
+- Each `wait` took a new baseline at its first look. No later `wait` reported a parked card
+  that the operator moved while the PM handled another event. A comment never ended a wait.
+- A card in `ready` that the guard `active_pr` holds (12.27) counted as in flight. An
+  unattended PM then waited for ever.
+- The repair command of 12.27 had no `--board`. On a machine with several boards it could act
+  on the wrong one.
+- Some sentences of the PM skill were out of date.
+
+**A changed brief.** `check` and `check --second` read the board before they touch a worktree.
+The card of the commit is a card that is not archived and has the title of this call
+(`check #<N> @<first 7 of SHA>`, or `check2 ...`). When the body of that card is not the text
+of the brief, the command exits 1 and changes nothing:
+
+```
+cards.py: brief: card t_x checks this commit with another brief; archive it first: hermes kanban --board B archive t_x
+```
+
+With the same brief the command behaves as before. A byte order mark at the start of the brief
+does not count, because `hermes kanban create` drops it.
+
+**Parked cards between two waits.** A look of `wait` now also reads each parked card with
+`show --json`, for the number of its comments. A parked card changed when it has another status
+or another number of comments than in the baseline, is new, or is gone.
+
+The output has the key `seen`, from the last good look. It holds each parked card as
+`<id>:<status>:<comments>`, sorted by id and joined with `,`, for example
+`t_a:blocked:1,t_b:blocked:0`. It is empty without a parked card.
+
+`wait --seen TEXT` takes `TEXT` as the baseline in place of the first look. So a change between
+two waits ends the next one at its first look, with the reason `parked`. A parked card that is
+not in `TEXT` is new. An empty `TEXT` names no card. Without `--seen` the first look is the
+baseline.
+
+A change has the form of 12.25. For a new comment, `from` and `to` are the same status.
+`title` is null when a card of `TEXT` is no longer on the board.
+
+A `TEXT` that `wait` cannot have printed is refused before the first look (exit 1):
+
+```
+cards.py: wait: --seen is not a value that wait printed
+```
+
+**A held card.** A named card is held when it is in `ready` and the guard `active_pr` holds it.
+The rule is the rule of 12.27, from the comments and the events of the card:
+
+- A comment of the last 24 hours holds a full pull request URL.
+- No handoff event is strictly later than the newest such comment.
+- A handoff event is `review_reopened`, `changes_requested`, or an `assigned` event that moves
+  the card to a different profile.
+
+`wait` then ends with the reason `held`. The entry of that card in `cards` has `"held": true`.
+No other entry has the key. When a named card is ready, the reason is `card`. `held` comes
+before `parked`.
+
+**`requeue`.**
+
+    cards.py requeue --card ID
+
+The command frees a held card. The card must be in `ready`, else exit 2:
+
+```
+cards.py: show: card t_x is running; expected ready
+```
+
+It runs the calls of 12.27 for a card in `ready`, without `unblock`: `assign <id> none`, then
+`assign <id> <profile>`, one second after the newest such comment. The profile is the assignee,
+else the profile of the last run. Without such a comment, a card with an assignee gets no call.
+Without an assignee and without such a run, exit 1:
+
+```
+cards.py: requeue: card t_x has no assignee and no earlier run; assign it first: hermes kanban --board B assign t_x if-worker
+```
+
+The output is `{"card", "requeued": true}`. The command writes nothing on the forge.
+
+**The repair command** of 12.27 names the board, for `answer`, `escalate`, `step-up` and
+`requeue`.
+
+**PM texts.**
+
+- The PM skill (Stage C) says to pass `--seen` from one wait to the next, and to run
+  `requeue` for the reason `held`. It names the two direct pushes that the Hard rules allow.
+- It waits for a checker card with `cards.py wait`. That wait ends at the first card, so the
+  second check needs one more wait.
+- It names `cards.py merge` where `merge` finishes a member.
+- `references/worktrees.md` names `cards.py requeue` after `reclaim`.
+- A member can be merged at another commit than the checked one. The PM then starts both
+  checks on the merged commit. A finding there becomes a fix pull request on the integration
+  branch.
+
+**Tests**, in `tests/test_cards.py`: `ChangedBriefTest`, `WaitTest`, `WaitSeenTest`,
+`WaitHeldTest`, `RequeueCommandTest`, `RequeueTest` and `FollowUpTextTest`. The fake `hermes`
+keeps the body of a card. `WaitHeldTest` and `RequeueCommandTest` apply the rule of the guard
+to the events of the fake. Not run live at the time of writing: a PM session that passes
+`--seen`, and `requeue` on a real held card.
 
 ### 12.42 An oversight agent
 

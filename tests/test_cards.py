@@ -290,7 +290,7 @@ class CheckTest(CardsTest):
         self.assertEqual(out, {"card": "t_00000001", "issue": 19, "worktree": str(tree),
                                "headSha": sha, "model": "m-std"})
         self.assertEqual(git(tree, "rev-parse", "HEAD"), sha)
-        self.assertEqual(self.hermes_calls(), [[
+        self.assertEqual(self.hermes_calls(), [["list", "--json", "--archived"], [
             "create", f"check #19 @{sha[:7]}", "--assignee", "if-checker", "--workspace",
             f"dir:{tree}", "--body-file", str(self.brief), "--skill", "issue-flow-checker",
             "--idempotency-key", f"if-check:19:{sha}", "--model", "m-std", "--json"]])
@@ -2744,6 +2744,67 @@ class ScratchSkillTest(ScratchCase):
         self.assertTrue((path / "node_modules").is_symlink())
         self.assertTrue(self.ok("verify-verdict", "--card", card)["scratchRemoved"])
         self.assertEqual((self.project / "node_modules" / "keep").read_text(), "k")
+
+
+# contract 12.41: a changed brief for a commit that has a card
+class ChangedBriefTest(GuardCase):
+    FORMS = (("check", ()), ("check2", ("--second",)))
+
+    def setUp(self):
+        super().setUp()
+        self.write_settings(modelStandard="m-std",
+                            secondCheck={"model": "g-model", "provider": "g-vendor"})
+        self.sha = git(self.project, "rev-parse", "origin/main")
+        self.write_check_brief()
+
+    def check(self, *extra):
+        return self.cli("check", "--issue", "19", "--head-sha", self.sha,
+                        "--brief-file", str(self.brief), *extra)
+
+    def message(self, card):
+        return (f"brief: card {card} checks this commit with another brief; archive it first: "
+                f"hermes kanban --board {BOARD} archive {card}")
+
+    def test_refuses_a_changed_brief_and_changes_nothing(self):
+        for prefix, extra in self.FORMS:
+            with self.subTest(command=prefix):
+                self.write_check_brief()
+                card = json.loads(self.check(*extra).stdout)["card"]
+                tree = self.project / ".worktrees" / f"{prefix}_19"
+                (tree / "probe").write_text("p")
+                cards, writes = self.hermes(), self.hermes_writes()
+                self.write_check_brief(criteria="  1. the demo works twice\n")
+                self.assert_fails(self.check(*extra), self.message(card))
+                self.assertEqual((tree / "probe").read_text(), "p")
+                self.assertEqual(self.hermes(), cards)
+                self.assertEqual(self.hermes_writes(), writes)
+                self.assertEqual(self.gh_calls(), [])
+
+    def test_the_same_brief_gives_the_card_back(self):
+        for _, extra in self.FORMS:
+            with self.subTest(extra=extra):
+                first = json.loads(self.check(*extra).stdout)
+                again = self.check(*extra)
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertEqual(json.loads(again.stdout), first)
+
+    def test_a_byte_order_mark_is_not_a_change(self):
+        self.brief.write_text("\ufeffissue: #19\n" + self.brief.read_text(), encoding="utf-8")
+        first = json.loads(self.check().stdout)
+        again = self.check()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(json.loads(again.stdout), first)
+
+    def test_an_archived_card_does_not_refuse_a_changed_brief(self):
+        card = json.loads(self.check().stdout)["card"]
+        state = self.hermes()
+        state["cards"][card]["task"]["status"] = "archived"
+        state["keys"] = {}  # the real `create` skips an archived card
+        self.set_hermes(**state)
+        self.write_check_brief(criteria="  1. the demo works twice\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(json.loads(result.stdout)["card"], card)
 
 
 if __name__ == "__main__":

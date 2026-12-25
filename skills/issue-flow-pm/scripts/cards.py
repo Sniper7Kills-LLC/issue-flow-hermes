@@ -409,6 +409,20 @@ def remove_check_tree(ctx, n, second=False):
         ctx.git("remove check worktree", "worktree", "remove", "-f", "-f", str(tree))
 
 
+def refuse_changed_brief(ctx, title, brief_file):
+    """Fail when a card of `title` holds another text than the brief (contract 12.41).
+
+    `create` gives such a card back and drops the new brief without a word.
+    """
+    # `create` drops a byte order mark, so the mark is not a change.
+    brief = read_text("brief", brief_file).removeprefix("\ufeff")
+    for card, task in look(ctx, "brief").items():
+        if task.get("title") == title and task["status"] != "archived" \
+                and task.get("body") != brief:
+            fail("brief", f"card {card} checks this commit with another brief; archive it "
+                          f"first: hermes kanban --board {ctx.board} archive {card}")
+
+
 def cmd_check(ctx, args):
     if args.tier == "light":
         fail("tier", "tier light is not allowed for a check")
@@ -421,17 +435,21 @@ def cmd_check(ctx, args):
         if args.tier or args.model:
             fail("second", "give --second without --tier and --model")
         model, provider = ctx.other_vendor("secondCheck", "--second")
+        title = f"check2 #{n} @{sha[:7]}"
+        refuse_changed_brief(ctx, title, args.brief_file)
         remove_check_tree(ctx, n, second=True)
         info = ctx.worktree_script("create", "--task", f"check2_{n}", "--detach", sha)
-        card = ctx.create_card(f"check2 #{n} @{sha[:7]}", "if-checker", f"dir:{info['path']}",
+        card = ctx.create_card(title, "if-checker", f"dir:{info['path']}",
                                args.brief_file, "issue-flow-checker", f"if-check2:{n}:{sha}",
                                model, provider=provider)
         return {"card": card, "issue": n, "worktree": info["path"], "headSha": sha,
                 "model": model, "provider": provider, "second": True, **extra}
     model = ctx.model_for(args.tier, args.model, required=True)
+    title = f"check #{n} @{sha[:7]}"
+    refuse_changed_brief(ctx, title, args.brief_file)
     remove_check_tree(ctx, n)
     info = ctx.worktree_script("create", "--task", f"check_{n}", "--detach", sha)
-    card = ctx.create_card(f"check #{n} @{sha[:7]}", "if-checker", f"dir:{info['path']}",
+    card = ctx.create_card(title, "if-checker", f"dir:{info['path']}",
                            args.brief_file, "issue-flow-checker", f"if-check:{n}:{sha}", model)
     return {"card": card, "issue": n, "worktree": info["path"], "headSha": sha, "model": model,
             **extra}
