@@ -52,6 +52,18 @@ HTTP-status + basic-content check, and say so in `detail`. A fallback check cann
 console or render, so you must not return `verified` from it unless `expect` was given and
 found in the body; otherwise return `broken` or `unreachable` as the facts allow, and say what you could not check.
 
+## Scratch directory
+
+Make the scratch directory of your card before the first check, in a `terminal` call of its
+own. Type your card id in place of `<card id>`; no shell variable holds it:
+
+```bash
+export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
+```
+
+Put every scratch file there, except the screenshot. Do not delete the directory: the PM's
+`cards.py` removes it when it reads your verdict.
+
 ## Checks
 
 1. **Reachable** — the URL responds (HTTP 2xx/3xx, not 4xx/5xx, not connection error).
@@ -60,7 +72,8 @@ found in the body; otherwise return `broken` or `unreachable` as the facts allow
 3. **Expected content** — if `expect` was given, those texts/selectors are present.
 4. **Console/network clean** — no uncaught JS errors, no failed requests for critical
    assets (JS/CSS/API). Note warnings separately from errors.
-5. **Screenshot** — capture one for the trail; reference it in the verdict. Keep it under `$TMPDIR`.
+5. **Screenshot** — capture one for the trail; reference it in the verdict. Leave it at the path that
+   `capture_screenshot()` prints. The PM reads it after your scratch directory is gone.
 
 ## Hard limits
 

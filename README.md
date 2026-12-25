@@ -421,7 +421,7 @@ Each command checks what already exists and is safe to run again after a failure
 
 | Script | Purpose |
 |---|---|
-| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `wait` blocks until a named card or a parked card needs the PM |
+| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `wait` blocks until a named card or a parked card needs the PM. `sweep` removes the scratch directories of finished cards |
 | `forge.py` | Status label swaps that leave exactly one `status:` label, comments, sub-issue links |
 | `worktree.py` | Create and remove the worktree of a card |
 | `preflight.py` | A digest of the repository and tracker state for the start of a session |

@@ -8,7 +8,7 @@
     "interface": "cli"
   },
   "branchModel": "dev-and-live",
-  "concurrency": 4,
+  "concurrency": 6,
   "batchSize": 4,
   "runLength": {
     "mode": "open"
