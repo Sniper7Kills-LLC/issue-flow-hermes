@@ -170,3 +170,18 @@ Open:
 - Profiles `polymarket` and `real-pure-gaming` hold a copy of the plugin from 2026-12-17
   (profile clone). Not used; remove them.
 - A desktop half of a package starts switched off in each browser (Capabilities > Plugins).
+
+## Two checks on two vendors, and a second machine (2026-12-25)
+
+Contract 12.19, branch `feature/second-check-vendor` (on top of
+`fix/add-adopts-clone-any-url-form`, pushed, no pull request). `cards.py check --second`
+(`secondCheck`) and `cards.py launch --design` (`designWorker`); cards pass `--provider`.
+Tests: 15 of 16 modules on thebeast at 2517b26 (`tests.test_projects` not run; it was not changed).
+
+Installed on thebeast only, by its own agent (`install.sh --create-profiles`), with
+`claude-sonnet-5-6`, `claude-opus-5-6` (if-pm), `gpt-6.3-astra` (if-ux, if-challenger, the second
+check, the design worker) and `gpt-6.2-sol` (if-architect-2). The AI box still runs the skills of
+449e23c. Seen live there on 1MC and lettermill: pairs of `check` and `check2` cards on the same
+commit, and a rework after them. Not seen yet: a design worker.
+
+1MC and lettermill moved to thebeast by hand; the cases a transfer must cover are in issue #7.
