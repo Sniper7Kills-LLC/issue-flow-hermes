@@ -298,6 +298,19 @@ def newest_pr_url(comments):
     return max((t for t in times if t >= now - PR_URL_WINDOW), default=None)
 
 
+def card_profile(data):
+    """Return the assignee of the card, else the profile of its last run, else None."""
+    return data["task"].get("assignee") or next(
+        (r["profile"] for r in reversed(data.get("runs") or []) if r.get("profile")), None)
+
+
+def require_profile(data, card, step):
+    """Refuse a blocked card that `requeue` cannot assign, because no run would start it."""
+    if not card_profile(data):
+        fail(step, f"card {card} has no assignee and no earlier run; assign it first: "
+                   f"hermes kanban assign {card} if-worker")
+
+
 def requeue(ctx, card, status, reason):
     """Send a card from `review` or `blocked` to `ready` so that Hermes starts it.
 
@@ -315,8 +328,7 @@ def requeue(ctx, card, status, reason):
         return
     assigned = data["task"].get("assignee")
     # A run that failed between the two calls left the card without an assignee.
-    profile = assigned or next((r["profile"] for r in reversed(data.get("runs") or [])
-                                if r.get("profile")), None)
+    profile = card_profile(data)
     if profile and (newest is not None or not assigned):
         if assigned:
             ctx.kanban("assign", "assign", card, "none")
@@ -486,6 +498,8 @@ def cmd_escalate(ctx, args):
     if done and not resumed:
         raise CardsError(f"forge: issue {args.issue} was already escalated", 3)
     status = require_status(data, args.card, ("review", "blocked"))
+    if status == "blocked":
+        require_profile(data, args.card, "escalation")
     model = args.model or ctx.model_for("strong", None)
     forge_call(forge.comment, ctx.project, args.issue, f"escalated: {args.reason}", once=True)
     ctx.kanban("set-model", "set-model", args.card, model)
@@ -500,6 +514,8 @@ def cmd_step_up(ctx, args):
         fail("model", "step-up needs modelLight and modelStandard in .issue-flow.hermes.json")
     data = ctx.show(args.card)
     status = require_status(data, args.card, ("review", "blocked"))
+    if status == "blocked":
+        require_profile(data, args.card, "tier step")
     text = card_note("tier step", f"tier step: {args.reason}", args.findings_file)
     note = f"worker moved to the standard tier: {args.reason}"
     model = data["task"].get("model_override")
@@ -543,6 +559,7 @@ def cmd_answer(ctx, args):
                  and any((c.get("body") or "").strip() == text for c in existing or []))
     if not left_over:
         require_status(data, args.card, ("blocked",))
+        require_profile(data, args.card, "answer")
         ctx.card_comment(args.card, text, existing)
         requeue(ctx, args.card, "blocked", "answered")
     if args.status:

@@ -591,7 +591,7 @@ class EscalateTest(CardsTest):
         self.assertEqual(self.gh()["labels"], ["status:ready"])
 
     def test_from_blocked_uses_unblock(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         self.ok("escalate", "--issue", "19", "--card", card, "--reason", "too hard")
         self.assertEqual(self.hermes_writes()[-1], ["unblock", card, "--reason", "escalated"])
 
@@ -757,7 +757,7 @@ class StepUpTest(CardExtras, CardsTest):
         self.assertEqual(self.gh()["labels"], ["status:ready"])
 
     def test_from_blocked_uses_unblock_and_findings_are_appended(self):
-        card = self.add_card(status="blocked", model_override="m-light")
+        card = self.add_card(status="blocked", model_override="m-light", assignee="if-worker")
         findings = self.work / "f.md"
         findings.write_text("details\n")
         self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak",
@@ -862,7 +862,7 @@ class AnswerTest(CardExtras, CardsTest):
                         *extra)
 
     def test_happy_path(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         out = self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text))
         self.assertEqual(out, {"card": card, "issue": 19, "requeued": True, "status": None})
         self.assertEqual(self.hermes_writes(), [["comment", card, "use option B"],
@@ -870,7 +870,7 @@ class AnswerTest(CardExtras, CardsTest):
         self.assertEqual(self.gh_writes(), [])
 
     def test_applies_status(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         out = self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text),
                       "--status", "status:in-progress")
         self.assertEqual(out["status"], "status:in-progress")
@@ -890,7 +890,7 @@ class AnswerTest(CardExtras, CardsTest):
                 self.assertEqual(self.gh_writes(), [])
 
     def test_refuses_long_text(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         self.text.write_text("z" * 2049)
         self.assertEqual(self.answer(card).returncode, 1)
         self.assertEqual(self.hermes_writes(), [])
@@ -898,7 +898,7 @@ class AnswerTest(CardExtras, CardsTest):
         self.assertEqual(self.answer(card).returncode, 0)
 
     def test_rerun_after_failure_before_unblock_does_not_repeat_the_comment(self):
-        card = self.add_card(status="blocked")
+        card = self.add_card(status="blocked", assignee="if-worker")
         self.patch_card(card, comments=[{"author": "pm", "body": "use option B"}])
         self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.text))
         self.assertEqual(self.hermes_writes(), [["unblock", card, "--reason", "answered"]])
@@ -2391,6 +2391,24 @@ class RequeueTest(GuardCase):
                     task = self.hermes()["cards"][card]["task"]
                     self.assertEqual((task["status"], task["assignee"]), ("ready", "if-worker"))
                     self.assertFalse(self.held(card))
+
+    def test_refuses_a_blocked_card_that_nothing_can_be_assigned_to(self):
+        steps = {"answer": "answer", "escalate": "escalation", "step-up": "tier step"}
+        for command in self.COMMANDS:
+            for ages in ((), (0,)):
+                for runs in ([], [{"outcome": "blocked"}]):
+                    with self.subTest(command=command, urls=len(ages), runs=len(runs)):
+                        card = self.blocked_card(command, *ages, assignee=None)
+                        self.patch_card(card, runs=runs)
+                        extra = ["--status", "status:in-progress"] if command == "answer" else []
+                        result = self.cli(*self.argv(command, card), *extra)
+                        self.assert_fails(
+                            result, f"{steps[command]}: card {card} has no assignee and no "
+                                    f"earlier run; assign it first: hermes kanban assign {card} "
+                                    "if-worker")
+                        self.assertEqual(self.hermes_writes(), [])
+                        self.assertEqual(self.gh_writes(), [])
+                        self.assertEqual((self.gh()["labels"], self.gh()["comments"]), ([], []))
 
     def test_a_url_in_a_text_that_the_command_writes_does_not_stop_the_card(self):
         findings = self.work / "findings.md"
