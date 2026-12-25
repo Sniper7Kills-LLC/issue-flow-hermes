@@ -376,15 +376,17 @@ class AddFromPath(Base):
         repo = self.make_repo("w", remote="https://github.com/acme/w.git")
         self.fake_state(boards={"default": {"slug": "default", "archived": False, "default_workdir": None},
                                 "mine": {"slug": "mine", "archived": False, "default_workdir": "/elsewhere"}})
-        self.fails("add", "--slug", "w", "--client", "a", "--path", str(repo), "--board", "mine",
-                   text="default workdir /elsewhere")
+        err = self.fails("add", "--slug", "w", "--client", "a", "--path", str(repo), "--board", "mine")
+        self.assertEqual(err, f"projects.py: board 'mine' exists with default workdir /elsewhere, not {repo}; "
+                         "choose another --board\n")
         self.assertFalse(self.registry.exists())
 
     def test_archived_board_is_refused(self):
         repo = self.make_repo("w", remote="https://github.com/acme/w.git")
         self.fake_state(boards={"default": {"slug": "default", "archived": False, "default_workdir": None},
                                 "if-w": {"slug": "if-w", "archived": True, "default_workdir": None}})
-        self.fails("add", "--slug", "w", "--client", "a", "--path", str(repo), text="archived")
+        err = self.fails("add", "--slug", "w", "--client", "a", "--path", str(repo))
+        self.assertEqual(err, "projects.py: board 'if-w' exists and is archived; choose another --board\n")
 
     def test_no_labels_and_no_issue_flow_json_are_written(self):
         repo = self.make_repo("w", remote="https://github.com/acme/w.git")
@@ -1494,7 +1496,8 @@ class RemoteFailures(RemoteBase):
         key = str(self.user / ".ssh" / "beast_key")
         for stderr, error in (
                 (f"Warning: Identity file {key} not accessible: No such file or directory.\n"
-                 "will@10.0.0.2: Permission denied (publickey).", "will@10.0.0.2: Permission denied (publickey)."),
+                 "will@10.0.0.2: Permission denied (publickey).",
+                 "10.0.0.2 refused the key; the key must work without a prompt for this user"),
                 (f'Load key "{key}": invalid format', "ssh exit 255"),
                 (f"cannot use {key} or ~/.ssh/beast_key now", "cannot use <key> or <key> now"),
                 ("fatal: https://bot:hunter2@example.com/x token=abc123 ghp_0123456789abcdefghij",
@@ -1829,6 +1832,150 @@ class ParkedRefusals(ParkedBase):
             self.no_call(self.answer(), "projects.py: the project has no board\n")
 
 
+class SavedHermesPath(ParkedBase):
+    """The saved path of `hermes` on the other machine (contract 12.44)."""
+
+    def setUp(self):
+        super().setUp()
+        self.board(parked_card())
+        self.there = self.tmp / "home-there"
+        self.there.mkdir()
+        self.env["FAKE_SSH_USER_HOME"] = str(self.there)
+
+    def save(self, path):
+        self.machines(dict(self.BOX, remoteHermesPath=path))
+
+    def runs_there(self, file):
+        """Put `hermes` at `file`. Each kind of remote call then works with it."""
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.symlink_to(FIX / "hermes")
+        self.assertEqual(self.status()["counts"], {"blocked": 1})
+        self.assertEqual(json.loads(self.show().stdout)["title"], "approve the spend")
+        self.answered(self.answer())
+
+    def test_a_tilde_is_the_home_directory_of_the_other_machine(self):
+        self.save("~/x/hermes")
+        self.runs_there(self.there / "x" / "hermes")
+        for call in self.ssh_calls():
+            self.assertIn('"hermes": "~/x/hermes"', call[-1])
+
+    def test_a_tilde_path_that_does_not_exist_is_named_with_the_home_directory_there(self):
+        self.save("~/x/hermes")
+        self.assertEqual(self.status()["error"], f"[Errno 2] No such file or directory: '{self.there}/x/hermes'")
+
+    def test_a_path_with_shell_characters_is_used_as_it_is_and_nothing_in_it_runs(self):
+        path = self.tmp / "$HOME" / "it's \"a\" $(touch ran) `touch ran`" / "hermes"
+        self.save(str(path))
+        self.runs_there(path)
+        self.assertEqual([p for p in self.tmp.rglob("ran")], [])
+
+    def test_the_home_of_another_user_and_a_home_variable_are_not_expanded(self):
+        for path in ("~other/hermes", "$HOME/hermes", "x/~/hermes"):
+            with self.subTest(path=path):
+                self.board(parked_card())
+                self.save(path)
+                self.runs_there(self.tmp / path)        # a relative path starts at the current directory
+
+
+class SshReasons(RemoteBase):
+    """What the operator reads when `ssh` itself refuses (contract 12.44)."""
+
+    UNKNOWN = ("No ED25519 host key is known for 10.0.0.2 and you have requested strict checking.\n"
+               "Host key verification failed.")
+
+    def error(self, stderr, **box):
+        self.machines({key: value for key, value in dict(self.BOX, **box).items() if value is not None})
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR=stderr)
+        return self.status()["error"]
+
+    def test_an_unknown_host_key_names_the_command_that_shows_it(self):
+        for box, command in (({"port": None}, "ssh will@10.0.0.2"), ({"port": 22}, "ssh will@10.0.0.2"),
+                             ({"port": 2222}, "ssh -p 2222 will@10.0.0.2"),
+                             ({"port": None, "user": None}, "ssh 10.0.0.2")):
+            self.assertEqual(self.error(self.UNKNOWN, **box), "the host key of 10.0.0.2 is not known here; "
+                             f'run "{command}" once as this user and check the key')
+
+    def test_a_refused_key(self):
+        self.assertEqual(self.error("will@10.0.0.2: Permission denied (publickey,password)."),
+                         "10.0.0.2 refused the key; the key must work without a prompt for this user")
+
+    def test_parked_names_the_machine_before_the_reason(self):
+        self.error(self.UNKNOWN)
+        r = self.cli("parked", "show", "--slug", "widgets", "--card", "t_ab12")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (
+            1, "", "projects.py: machine 'thebeast' did not answer: the host key of 10.0.0.2 is not known here; "
+            'run "ssh -p 2222 will@10.0.0.2" once as this user and check the key\n'))
+
+    def test_the_argument_list_of_ssh_does_not_change(self):
+        self.error(self.UNKNOWN)
+        self.assertEqual([call[:-1] for call in self.ssh_calls()], [RemoteSsh.OPTIONS + [
+            "-i", str(self.user / ".ssh" / "beast_key"), "-o", "IdentitiesOnly=yes", "-p", "2222", "will@10.0.0.2"]])
+
+    def test_the_same_words_from_a_command_on_the_other_machine_do_not_change(self):
+        module = load_module()
+        machine = module.load_machines(self.home)[0]
+        for text in ("Host key verification failed.", "python3: Permission denied"):
+            with mock.patch.dict(os.environ, self.env), self.assertRaises(module.RemoteError) as caught:
+                module.ssh_json(machine, f"echo '{text}' >&2; exit 126")
+            self.assertEqual(str(caught.exception), text)
+
+
+class ParkedValues(ParkedBase):
+    """The other machine cannot change what this machine knows (contract 12.44)."""
+
+    def says(self, answer):
+        self.env.update(FAKE_SSH_MODE="output", FAKE_SSH_STDOUT=json.dumps(answer))
+
+    def test_an_escape_sequence_in_the_status_is_not_in_the_error(self):
+        self.says({"refused": "status", "status": "ready\x1b[31mred\n\x9b2J token=abc123"})
+        self.refused_with(self.answer(), "projects.py: card t_ab12 is  2J token=***; it waits for no answer\n")
+        self.says({"refused": "status", "status": "ready\x1b[31mred"})
+        self.refused_with(self.answer(), "projects.py: card t_ab12 is ready [31mred; it waits for no answer\n")
+
+    def test_an_answer_without_a_status_cannot_be_read(self):
+        for answer in ({"refused": "status"}, {"refused": "status", "status": " \n"}):
+            self.says(answer)
+            self.refused_with(self.answer(), "projects.py: machine 'thebeast' did not answer: "
+                              "the machine gave no answer that can be read\n")
+
+    def test_slug_owner_and_card_are_the_values_of_this_machine(self):
+        card = {"kind": "WILL", "title": "t", "status": "blocked", "body": "", "comments": []}
+        self.says({"card": dict(card, slug="other", owner="local", card="t_ffff")})
+        r = self.show()
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(json.loads(r.stdout), dict(card, slug="widgets", owner="thebeast", card="t_ab12"))
+
+
+class ScrubbedMessages(RemoteBase):
+    """A password with an `@` that is not escaped (contract 12.44)."""
+
+    URL = "https://user:p" + "@ss@host.example/{}"
+
+    def test_the_forge_of_an_unknown_host(self):
+        repo = self.make_repo("r", remote=self.URL.format("a/b.git"))
+        self.assertEqual(self.fails("add", "--slug", "r", "--client", "a", "--path", str(repo)),
+                         "projects.py: cannot tell the forge for host 'host.example'; "
+                         "set forge.type to github or gitea in .issue-flow.json of the repository\n")
+
+    def test_a_url_without_an_owner(self):
+        repo = self.make_repo("r", remote=self.URL.format("x"))
+        self.assertEqual(self.fails("add", "--slug", "r", "--client", "a", "--path", str(repo)),
+                         "projects.py: cannot read owner and repository from the remote URL "
+                         "'https://***@host.example/x'\n")
+
+    def test_a_clone_of_another_repository(self):
+        repo = self.make_repo("r", remote=self.URL.format("a/b.git"))
+        self.assertEqual(self.fails("add", "--slug", "r", "--client", "a", "--clone", self.URL.format("a/c.git"),
+                                    "--dest", str(repo)),
+                         f"projects.py: clone destination {repo} exists and is not empty: it is a clone of "
+                         "https://***@host.example/a/b.git, not of https://***@host.example/a/c.git; the clone at "
+                         f"{repo} was left in place, run the same command again to continue\n")
+
+    def test_a_line_of_another_machine(self):
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR=f"fatal: cannot open {self.URL.format('x')} now")
+        self.assertEqual(self.status()["error"], "fatal: cannot open https://***@host.example/x now")
+
+
 class ParkedHere(ParkedBase):
     """A parked card of a project that this machine owns (contract 12.42). No call uses `ssh`."""
 
@@ -2047,6 +2194,58 @@ class ParsingHelpers(unittest.TestCase):
     def test_scrub_hides_credentials(self):
         m = load_module()
         self.assertEqual(m.scrub("clone https://u:tok@github.com/a/b failed"), "clone https://***@github.com/a/b failed")
+
+    def test_scrub_hides_a_password_with_an_at_sign(self):
+        m = load_module()
+        for text, shown in (("https://user:p" + "@ss@host/x", "https://***@host/x"),
+                            ("a https://u:p" + "@s@s@h/x b://k" + "@h/y@z c@d", "a https://***@h/x b://***@h/y@z c@d"),
+                            ("https://host/a@b", "https://host/a@b"), ("git@host:a/b.git", "git@host:a/b.git")):
+            self.assertEqual(m.scrub(text), shown)
+
+    def test_the_host_of_a_url_with_an_at_sign_in_the_password(self):
+        m = load_module()
+        self.assertEqual(m.remote_host("https://user:p" + "@ss@host:8443/a/b.git"), "host")
+        self.assertTrue(m.same_url("https://user:p" + "@ss@github.com/a/b", "git@github.com:a/b.git"))
+
+
+class ReadmeTwoMachines(unittest.TestCase):
+    """The README section "Two machines" (contract 12.44)."""
+
+    def setUp(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.section = text.split("\n### Two machines\n")[1].split("\n### ")[0]
+        self.lines = [re.sub(r"\s+#.*$", "", line).strip() for block in
+                      re.findall(r"```bash\n(.*?)```", self.section, re.S) for line in block.splitlines() if line.strip()]
+
+    def test_the_six_steps_are_in_their_order(self):
+        self.assertEqual(re.findall(r"(?m)^(\d)\. \*\*(.+?)\*\*", self.section), [
+            ("1", "Install this version on both machines."), ("2", "Prepare the machine that calls."),
+            ("3", "Prepare the target"), ("4", "Look first, then transfer."),
+            ("5", "Restart both gateways, the source first."), ("6", "To go back")])
+
+    def test_each_command_of_projects_py_is_accepted(self):
+        module = load_module()
+        calls = [shlex.split(line.replace("<server id>", CHANNEL))[2:] for line in self.lines
+                 if line.startswith("python3 $P ")]
+        for call in calls:
+            args = module.build_parser().parse_args(call)
+            self.assertIn((args.command, getattr(args, "action", None)), module.COMMANDS)
+        self.assertEqual([" ".join(call) for call in calls], [
+            f"settings set --key discord.guildId --value {CHANNEL}", "machines", "remote-status --slug gadgets",
+            "transfer --slug widgets --to thebeast --dry-run", "transfer --slug widgets --to thebeast",
+            "transfer --slug widgets --from thebeast --dry-run", "transfer --slug widgets --from thebeast"])
+        self.assertIn("discord.guildId", module.SETTINGS)
+
+    def test_every_other_command_is_a_known_one(self):
+        install = (ROOT / "install.sh").read_text(encoding="utf-8")
+        others = [line for line in self.lines if not line.startswith("python3 $P ")]
+        self.assertEqual(others, [
+            "./install.sh --create-profiles", "./install.sh --dashboard-plugin",
+            "ssh -o BatchMode=yes will@10.0.0.2 true", "hermes -p default config set kanban.review_dispatch false",
+            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
+            "P=~/.hermes/issue-flow/projects.py"])
+        for option in ("--create-profiles", "--dashboard-plugin"):
+            self.assertIn(f"\n    {option}) ", install)
 
 
 class ConfigEdit(unittest.TestCase):

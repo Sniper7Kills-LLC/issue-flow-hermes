@@ -5,6 +5,7 @@ It logs its argument list to $FAKE_SSH_LOG, one JSON argv per line. $FAKE_SSH_MO
   (unset)  run the received command (the last argument) on this machine, with the script from stdin.
            The command sees HERMES_HOME=$FAKE_SSH_HOME, FAKE_HERMES_STATE=$FAKE_SSH_STATE,
            FAKE_HERMES_LOG=$FAKE_SSH_HERMES_LOG and PATH=$FAKE_SSH_PATH: another machine.
+           With $FAKE_SSH_USER_HOME it sees that directory as HOME (contract 12.44).
   fail     print $FAKE_SSH_STDERR to stderr and exit 255, as ssh does for a refused connection
   output   print $FAKE_SSH_STDOUT and exit 0
   hang     do not answer
@@ -34,4 +35,5 @@ if mode == "hang":
     sys.exit(0)
 env = dict(os.environ, HERMES_HOME=os.environ["FAKE_SSH_HOME"], FAKE_HERMES_STATE=os.environ["FAKE_SSH_STATE"],
            FAKE_HERMES_LOG=os.environ["FAKE_SSH_HERMES_LOG"], PATH=os.environ["FAKE_SSH_PATH"])
+env["HOME"] = os.environ.get("FAKE_SSH_USER_HOME") or os.environ["HOME"]
 sys.exit(subprocess.run(["/bin/sh", "-c", argv[-1]], env=env).returncode)

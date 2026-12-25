@@ -295,6 +295,89 @@ python3 $P settings get
 python3 $P discord channels
 ```
 
+### Two machines
+
+A project has one owner: the machine whose PM and board work on it. `projects.py transfer` moves
+a project to another machine. One machine runs the whole transfer and reaches the other one over
+SSH. The other machine needs no key. The names below are examples: `thebeast` is the other
+machine, `widgets` is the project.
+
+Before the first transfer, do these steps in this order.
+
+1. **Install this version on both machines.** Run both commands on each machine:
+
+   ```bash
+   ./install.sh --create-profiles     # the profiles, with the owner rule in cards.py
+   ./install.sh --dashboard-plugin    # projects.py and the Projects page
+   ```
+
+   Both are necessary. `projects.py` stores the owner, and `cards.py` refuses to work for a project
+   of another owner. With an old `cards.py`, two PMs can work on one project. With an old
+   `projects.py` on the other machine, `transfer` stops.
+
+2. **Prepare the machine that calls.**
+   - Save the other machine as an SSH connection in the Hermes desktop app. The app writes
+     `~/.hermes/gateway-connections.json`, which `projects.py` reads.
+   - Run `ssh will@10.0.0.2` once as the user that runs Hermes, and check the host key. `projects.py`
+     never accepts a new host key.
+   - Use a key that works without a prompt. This command must print nothing and ask nothing:
+
+   ```bash
+   ssh -o BatchMode=yes will@10.0.0.2 true
+   ```
+
+3. **Prepare the target**, the machine that gets the project.
+   - It has the profile `if-pm`. Step 1 makes it.
+   - Its forge credentials work without a terminal. For GitHub, `gh auth status` shows a login.
+     `gh auth setup-git` gives that login to `git`.
+   - Its default profile does not start reviewers. The source needs this setting too. Without it,
+     `transfer` refuses a project with a card in `review`:
+
+   ```bash
+   hermes -p default config set kanban.review_dispatch false
+   ```
+
+   - For a project with a Discord channel, it has the bot token and `gateway.multiplex_profiles: true`
+     (see [Discord channels](#discord-channels)). When the bot is in several servers, it has the server id:
+
+   ```bash
+   P=~/.hermes/issue-flow/projects.py
+   python3 $P settings set --key discord.guildId --value <server id>
+   ```
+
+4. **Look first, then transfer.** Run these commands on the machine that calls:
+
+   ```bash
+   P=~/.hermes/issue-flow/projects.py
+   python3 $P machines                                             # the saved machines and their ids
+   python3 $P remote-status --slug gadgets                         # a project that the other machine owns
+   python3 $P transfer --slug widgets --to thebeast --dry-run      # checks both sides, changes nothing
+   python3 $P transfer --slug widgets --to thebeast
+   ```
+
+   `remote-status` refuses a project of this machine. When the other machine owns no project yet, leave
+   it out: the `--dry-run` tests the connection too. After the transfer it shows `widgets`. After a
+   failure, run the same `transfer` command again. The output lists under `left` what stays behind:
+   files without a commit and open cards.
+
+5. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
+   Until then, both machines can answer in the Discord channel:
+
+   ```bash
+   hermes gateway restart
+   ```
+
+6. **To go back**, transfer in the other direction from the same machine. Then restart both
+   gateways again, the source first. The source is now `thebeast`:
+
+   ```bash
+   P=~/.hermes/issue-flow/projects.py
+   python3 $P transfer --slug widgets --from thebeast --dry-run
+   python3 $P transfer --slug widgets --from thebeast
+   ```
+
+The limits of a transfer are in section 12.23 of [the contract](docs/phase2-contract.md).
+
 ### The oversight agent
 
 One agent can plan across all your projects, next to the PM of each project. The plugin
@@ -328,7 +411,8 @@ Each call of the two writing tools, also a refused one, is one line in
 `~/.hermes/profiles/planner/logs/`. The agent must pass your own words to a parked card. A tool
 cannot check that, so look at the log and the card.
 
-To stop it, run `hermes -p planner plugins disable issue-flow-oversight` and restart the gateway.
+To stop it, run `hermes -p planner plugins disable issue-flow-oversight`, remove the link and restart the
+gateway.
 
 ### The scripts
 
@@ -375,7 +459,8 @@ $0.03. The PM session is not in these numbers and costs more than its cards.
   a Gitea server.
 - **Events:** a card created through the CLI does not wake the PM session. The PM waits
   for its cards with `cards.py wait`.
-- **One machine:** the board, the worktrees and the profiles are local. Two operators
+- **One machine for each project:** the board, the worktrees and the profiles are local. A
+  [transfer](#two-machines) moves a project to another machine, without its cards. Two operators
   coordinate through the forge, as with the other harnesses.
 - **Browser:** one browser-driving card at a time (verifier or explorer).
 - **Projects page:** run for real once each: a new GitHub repository, a new Discord channel
