@@ -745,6 +745,46 @@ class NoWorktree(GuardCase):
         self.assertEqual(r.returncode, 2)
 
 
+class ScratchCommands(GuardCase):
+    """Contract 12.43: the guard allows the scratch commands that the skills give."""
+
+    def setUp(self):
+        super().setUp()
+        home = self.base / "root" / "profiles" / "if-checker"
+        self.root = home / "cache" / "scratch"
+        self.root.mkdir(parents=True)
+        # The hook has the environment of the run: TMPDIR is the temporary root of the profile.
+        self.env.update(TMPDIR=str(self.root), HERMES_HOME=str(home), HERMES_KANBAN_BOARD="if-demo")
+
+    def reason(self, command):
+        return guard.evaluate(self.payload("terminal", command=command), environ=self.env)
+
+    def lines(self, skill, *starts):
+        text = (ROOT / "skills" / skill / "SKILL.md").read_text()
+        return [line.strip().replace("<card id>", "t_0a1b2c3d") for line in text.splitlines()
+                if line.strip().startswith(starts)]
+
+    def test_allows_the_startup_command_of_each_skill(self):
+        for skill in ("issue-flow-worker", "issue-flow-checker", "issue-flow-verifier"):
+            with self.subTest(skill):
+                lines = self.lines(skill, "export TMPDIR=")
+                self.assertEqual(len(lines), 1)
+                self.assertIsNone(self.reason(lines[0]))
+
+    def test_allows_the_copy_of_the_repository_that_the_checker_makes(self):
+        lines = self.lines("issue-flow-checker", 'mkdir -p "$TMPDIR/copy"', "ln -s ")
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            with self.subTest(line):
+                self.assertIsNone(self.reason(line))
+
+    def test_blocks_the_other_ways_to_make_a_copy(self):
+        for command in ('git clone --shared . "$TMPDIR/copy"',
+                        'git worktree add --detach "$TMPDIR/copy" HEAD'):
+            with self.subTest(command):
+                self.assertIsNotNone(self.reason(command))
+
+
 class FailClosed(GuardCase):
     def test_bad_payloads_block(self):
         for bad in (None, [], "x", 3, {}, {"tool_name": ""}, {"tool_name": "terminal"},

@@ -2208,5 +2208,47 @@ class Challenger(InstallBase):
         self.assertIn("ISSUE_FLOW_CHALLENGER_PROVIDER", r.stdout)
 
 
+class ChecksUnderLoad(InstallBase):
+    """Contract 12.40: a check gives the same answer when its input is longer than a pipe buffer.
+
+    The match stands in the first lines and several hundred kilobytes follow it. A reader that ends
+    at the match then breaks the pipe of the writer on every run, not only under load.
+    """
+
+    LINES = 50000
+
+    def setUp(self):
+        super().setUp()
+        # `tools_state` has a `local out`. When the caller exports `out`, bash exports the local too,
+        # and a list this long is then too big for the environment of the next command.
+        self.env.pop("out", None)
+
+    def test_a_long_toolset_list_reads_the_toolsets_that_are_set_as_set(self):
+        self.make_profiles()
+        env = {"FAKE_TOOLS_PAD": str(self.LINES)}
+        first = self.run_install(env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertNotIn("toolsets NOT set as intended", first.stdout)
+        n = len(self.calls())
+        r = self.run_install(env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([c for c in self.calls()[n:] if " tools " in c], [])
+        for role in ALL_ROLES:
+            self.assertIn("%s: toolsets unchanged" % role, r.stdout.splitlines())
+
+    def test_a_long_config_reads_the_registered_interview_guard_as_registered(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        config = self.profile(INTERVIEWER) / "config.yaml"
+        with config.open("a") as fh:
+            fh.write("# planning-guard.py\n" * self.LINES)
+        before, n = snapshot(self.home), len(self.calls())
+        r = self.run_install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("if-interviewer: interview guard already registered in config.yaml", r.stdout.splitlines())
+        self.assertEqual([c for c in self.calls()[n:] if " config " in c], [])
+        self.assertEqual(snapshot(self.home), before)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -365,15 +365,17 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
   suite is the evidence for a criterion.
 - **Your scratch files get a directory of their own.** Other workers on this machine use the
   same temporary root, and two workers that each write `verify.sh` there write one file.
-  So make one directory at startup, keyed to your own worktree, in a `terminal` call of its
-  own:
+  So make the directory of your card at startup, in a `terminal` call of its own. Type your
+  card id in place of `<card id>`; no shell variable holds it:
   ```bash
-  mktemp -d "${TMPDIR:-/tmp}/$(basename "$PWD").XXXXXX"
+  export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
   ```
   The command prints the directory. Note it: write the full path each time. Every script,
-  log, captured output and temp file you write goes there. This directory is the one place
-  outside your worktree you may write. Pass it to your children (rule 2 above). A
-  checkpoint continuation makes its own.
+  log, copy, captured output and temp file you write goes there. `TMPDIR` stays set in your
+  shell, so `mktemp -d` and your test runs use the directory, too. This directory is the one
+  place outside your worktree you may write. Pass it to your children (rule 2 above). A later
+  run of the same card runs the same command and gets the same directory. Do not delete it:
+  the PM's `cards.py` removes it when the card is done.
 - **Every edit, build, test, and shell command runs with its working directory inside
   your worktree.** Never modify files in the main checkout or any other worktree. Reading
   outside for research is fine (web, docs); **writing outside is never fine**, except in
