@@ -3071,9 +3071,14 @@ The checks, in this order, each with exit 1:
 | The spec status in `docs/specs/spec.md` is not `approved` (`none` when there is none) | `the spec of idea '<slug>' has the status '<status>'; the lead has not confirmed the approval yet` |
 | The planning folder has an uncommitted change, or an untracked file | `the planning folder has uncommitted changes: <paths, joined with ", ">` |
 
-Then come the problems of the layout, an unknown name of `--only`
-(`no repository named <name> in the layout`), and the clients. `--only` takes the `name` of each
+Then come the problems of the layout. A file of the plan that git ignores (`spec.md`,
+`repositories.json` or a feature file of the layout) is refused with the same text of uncommitted
+changes, because no commit holds it. Then come an unknown name of `--only`
+(`no repository named <name> in the layout`) and the clients. `--only` takes the `name` of each
 entry, joined with `,`. The layout is always checked as a whole.
+
+The planning agent writes the folder. So `git` runs there with `core.fsmonitor=false`. The problem
+message of the layout hides a credential in a URL and replaces each control character with a space.
 
 Without `--dry-run`, until 12.32 replaces it: `the hand-off is not built yet; use --dry-run`.
 
@@ -3115,10 +3120,12 @@ of the idea.
 The command reads GitHub with these calls, all of them reads:
 `gh repo view <owner>/<name> --json isEmpty`, and for a repository that is not empty
 `gh api repos/<owner>/<name>/commits?per_page=2`, `.../branches?per_page=2` and `.../contents`
-(GitHub REST, "List commits" and "Get repository content"). The text
-`Could not resolve to a Repository` of `gh repo view` is the state `create`. Every other failure,
-and no answer within 25 seconds, is an error of the command with exit 1:
-`cannot read the repository <owner>/<name>: gh failed: <reason>`.
+(GitHub REST, "List commits" and "Get repository content"). For an entry that names no owner, when
+neither the client nor the settings give one, it also calls `gh api user` and `gh api user/orgs`.
+The text `Could not resolve to a Repository` of `gh repo view` is the state `create`. Every other
+failure is an error of the command with exit 1:
+`cannot read the repository <owner>/<name>: <why>`, where `<why>` is `gh failed: <reason>`,
+`gh did not answer within 25 seconds` or `gh gave no JSON`.
 
 #### Code and tests
 

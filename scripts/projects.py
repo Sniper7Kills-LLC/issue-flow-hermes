@@ -3939,7 +3939,7 @@ def idea_folder_view(entry):
         if isinstance(listed, dict):
             listed = listed.get("repositories")
         count = len(listed) if isinstance(listed, list) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         count = None
     return {"exists": bool(entry.get("path")) and folder.is_dir(), "spec": spec.is_file(), "specStatus": status,
             "repositories": count}
@@ -4919,7 +4919,8 @@ def layout_features(folder, raw, label, problems):
     for feature in features:
         try:
             path = "/".join(spec_parts(feature))
-        except ProjectsError:
+            path.encode("utf-8")        # a lone surrogate of the JSON names no file
+        except (ProjectsError, UnicodeError):
             problems.append(f'{label}: features holds "{feature}", which is not a path below docs/specs')
             continue
         if spec_mtime({"path": str(folder)}, path) is None:
@@ -4973,6 +4974,8 @@ def read_layout(folder, default_owner):
         return [], [str(error)]
     except ValueError as error:
         return [], [f"{where} is not valid JSON: {error}"]
+    except RecursionError:
+        return [], [f"{where} is not valid JSON: it is nested too deeply"]
     # `idea approve` accepts a bare list too.
     listed = data.get("repositories") if isinstance(data, dict) else data
     if not isinstance(listed, list) or not listed:
@@ -5024,8 +5027,10 @@ def load_layout(folder, default_owner):
     """The entries of the layout, or ProjectsError that names every problem of the file."""
     entries, problems = read_layout(folder, default_owner)
     if problems:
+        # The problems quote the file, which an agent writes: no credential and no control character.
+        listed = ODD_CHARS.sub(" ", scrub("; ".join(problems)))
         raise ProjectsError(f"the repository layout has {len(problems)} "
-                            f"problem{'' if len(problems) == 1 else 's'}: {'; '.join(problems)}")
+                            f"problem{'' if len(problems) == 1 else 's'}: {listed}")
     return entries
 
 
@@ -5121,13 +5126,25 @@ def hand_off_refusals(idea):
     if status != "approved":
         raise ProjectsError(f"the spec of idea {slug!r} has the status {status or 'none'!r}; "
                             "the lead has not confirmed the approval yet")
+    # The planning agent writes the folder, so its config must not start a program here.
     # --no-optional-locks: a plain `git status` can write the index.
-    listed = run([git_bin(), "--no-optional-locks", "-C", str(folder), "status", "--porcelain", "-z",
-                  "--no-renames", "--untracked-files=all"]).stdout
-    changed = [item[3:] for item in listed.split("\0") if item]
+    listed = run([git_bin(), "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(folder), "status",
+                  "--porcelain", "-z", "--no-renames", "--untracked-files=all"]).stdout
+    refuse_uncommitted([item[3:] for item in listed.split("\0") if item])
+    return folder
+
+
+def refuse_uncommitted(changed):
     if changed:
         raise ProjectsError(f"the planning folder has uncommitted changes: {', '.join(changed)}")
-    return folder
+
+
+def refuse_ignored(folder, layout):
+    """Refuse a file of the plan that git ignores: `git status` does not list it, and no commit holds it."""
+    listed = run([git_bin(), "-c", "core.fsmonitor=false", "-C", str(folder), "ls-files", "-z"]).stdout
+    tracked = set(listed.split("\0"))
+    used = ["spec.md", LAYOUT_FILE] + [feature for entry in layout for feature in entry["features"]]
+    refuse_uncommitted([path for path in dict.fromkeys(f"docs/specs/{name}" for name in used) if path not in tracked])
 
 
 def cmd_idea_hand_off(home, args):
@@ -5139,6 +5156,7 @@ def cmd_idea_hand_off(home, args):
     folder = hand_off_refusals(idea)
     own = next((c for c in data["clients"] if c.get("slug") == idea["client"]), None) or new_client(idea["client"])
     layout = load_layout(folder, lambda: default_repo_owner(own, settings))
+    refuse_ignored(folder, layout)
     chosen = layout
     if args.only is not None:
         wanted = [name.strip() for name in args.only.split(",")]

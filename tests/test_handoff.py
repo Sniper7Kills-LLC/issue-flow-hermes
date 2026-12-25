@@ -193,6 +193,21 @@ class Refusals(HandOffBase):
                                          "docs/specs/spec.md, docs/new.md\n")
         self.assertEqual(self.gh_calls(), [])
 
+    def test_an_ignored_file_of_the_plan_is_not_committed(self):
+        self.git("rm", "-q", "--cached", "docs/specs/features/02-screens.md", cwd=self.folder)
+        (self.folder / ".gitignore").write_text("02-screens.md\n")
+        self.commit()
+        self.assertEqual(self.refused(), "projects.py: the planning folder has uncommitted changes: "
+                                         "docs/specs/features/02-screens.md\n")
+
+    def test_the_check_runs_no_program_of_the_planning_folder(self):
+        mark, hook = self.tmp / "ran", self.tmp / "hook"
+        hook.write_text(f"#!/bin/sh\ntouch {mark}\n")
+        hook.chmod(0o755)
+        self.git("config", "core.fsmonitor", str(hook), cwd=self.folder)
+        self.ok(*self.ARGS)
+        self.assertFalse(mark.exists())
+
     def test_a_planning_folder_that_is_not_there(self):
         self.edit_registry(lambda data: data["ideas"][0].update(path=str(self.tmp / "gone")))
         self.assertEqual(self.refused(), f"projects.py: there is no planning folder at {self.tmp / 'gone'}\n")
@@ -248,6 +263,18 @@ class Layout(HandOffBase):
             'e: needs has an item without "from"',
             'f: the repository acme/d is the repository of "d" too',
         ]) + "\n")
+
+    def test_odd_values_give_the_message_and_no_traceback(self):
+        self.write_layout([{"name": "tool", "owner": "acme", "features": ["features/\ud800.md"],
+                            "repository": "https://me:secret@github.com/acme/tool\u001b"}])
+        self.assertEqual(self.refused(), "projects.py: the repository layout has 2 problems: "
+                                         'tool: repository "https://***@github.com/acme/tool " is not owner/name; '
+                                         'tool: features holds "features/\\ud800.md", which is not a path '
+                                         "below docs/specs\n")
+        (self.folder / "docs" / "specs" / "repositories.json").write_text("[" * 200000)
+        self.commit()
+        self.assertTrue(self.refused().startswith("projects.py: the repository layout has 1 problem: "
+                                                  "docs/specs/repositories.json is not valid JSON: "))
 
     def test_a_file_that_cannot_be_read(self):
         layout = self.folder / "docs" / "specs" / "repositories.json"
