@@ -11,6 +11,9 @@ DELETE .../spec/comments/{id}) map to `projects.py spec show|page|comment|commen
 One more route (contract 11.8): GET /projects/{slug}/pm-session maps to `projects.py pm-session` (the PM's conversation of the
 project, read-only from the PM profile's state.db, or null).
 
+One more route (contract 12.21): GET /projects/{slug}/remote maps to `projects.py remote-status` (the board of a project
+that another machine owns, read over SSH, and its PM digest).
+
 Two more (contract 12.11: POST /ideas/{slug}/restart, POST /ideas/{slug}/wake) map to `idea restart|wake`; POST /ideas/{slug}/members
 (contract 12.14.5, body {"add": [...], "remove": [...]}) maps to `idea members`. Every `idea` command
 but `idea list` gets a gateway ticket from one kept `hermes gateway tickets --serve` child (class TicketServer) and receives it
@@ -138,8 +141,10 @@ def status_for(message):
         return 409
     if "already exists" in message or "already uses" in message or "is still used" in message:
         return 409
-    if "is owned by machine" in message:
+    if "is owned by machine" in message or "is owned by this machine" in message:
         return 409
+    if "no saved SSH machine" in message:
+        return 503
     if re.search(r"the team is still working|the question queue has a problem|is not ready for approval|"
                  r"blocking question\(s\) are still open|is in stage|is not open:|no question of the answers file|"
                  r"not 'planning'|has not stopped at its discussion limit|has no discussion_event_id|"
@@ -346,6 +351,11 @@ def list_projects(cards=True, client=None):
 
 def get_project(slug):
     return projects_cli(["show", "--slug", need_name(slug, "slug")], LIST_TIMEOUT)
+
+
+def get_remote(slug):
+    """GET /projects/{slug}/remote (contract 12.21): the board and the digest of a project owned elsewhere."""
+    return projects_cli(["remote-status", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
 
 
 def add_project(body):
@@ -920,6 +930,10 @@ else:
     @router.delete("/ideas/{slug}/spec/comments/{comment_id}")
     def route_idea_spec_comment_delete(slug: str, comment_id: str):
         return _call(delete_spec_comment, slug, comment_id, True)
+
+    @router.get("/projects/{slug}/remote")
+    def route_remote(slug: str):
+        return _call(get_remote, slug)
 
     @router.get("/projects/{slug}/usage")
     def route_usage(slug: str):

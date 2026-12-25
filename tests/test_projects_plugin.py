@@ -686,6 +686,38 @@ class Errors(PluginBase):
         self.assertEqual((err.status, err.detail), (
             409, "projects.py: project 'widgets' already exists and is owned by machine 'thebeast'"))
 
+    def test_the_two_refusals_of_remote_status(self):
+        self.project()
+        err = self.error(self.api.get_remote, "widgets")
+        self.assertEqual((err.status, err.detail), (
+            409, "projects.py: project 'widgets' is owned by this machine; use show"))
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["owner"] = "thebeast"
+        self.registry.write_text(json.dumps(data))
+        err = self.error(self.api.get_remote, "widgets")
+        self.assertEqual((err.status, err.detail), (503, "projects.py: no saved SSH machine 'thebeast' on this host"))
+        self.assertEqual(self.error(self.api.get_remote, "ghost").status, 404)
+        self.assertEqual(self.error(self.api.get_remote, "Bad Slug").status, 400)
+
+    def test_remote_answers_200_with_the_object_when_the_machine_does_not_answer(self):
+        self.project()
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["owner"] = "thebeast"
+        self.registry.write_text(json.dumps(data))
+        (self.home / "gateway-connections.json").write_text(json.dumps(
+            {"connections": [{"id": "thebeast", "kind": "ssh", "host": "10.0.0.2"}]}))
+        (FIX / "ssh").chmod(0o755)
+        env = {"ISSUE_FLOW_SSH_BIN": str(FIX / "ssh"), "FAKE_SSH_LOG": str(self.tmp / "ssh.log"),
+               "FAKE_SSH_MODE": "fail", "FAKE_SSH_STDERR": "Connection refused"}
+        with mock.patch.dict(os.environ, env):
+            out = self.api.get_remote("widgets")
+            if self.api.router is not None:
+                status, body = self.api.dispatch("GET", "/projects/widgets/remote")
+                self.assertEqual((status, dict(body, fetchedAt=out["fetchedAt"])), (200, out))
+        self.assertEqual(out, {"slug": "widgets", "owner": "thebeast", "ok": False, "error": "Connection refused",
+                               "fetchedAt": out["fetchedAt"], "counts": None, "cards": [], "digest": None,
+                               "digestError": None})
+
     def test_invalid_input_is_refused_before_any_process_starts(self):
         spy = mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started"))
         with spy:

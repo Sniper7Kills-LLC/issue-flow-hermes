@@ -349,12 +349,14 @@ same directory, then rename) and keep unknown keys.
 
 Rules of section 1 apply (one JSON line on stdout, one line on stderr on failure, argument
 lists, no shell). Options for every command: `--hermes-home DIR`. Executables from
-`ISSUE_FLOW_HERMES_BIN`, `ISSUE_FLOW_GH_BIN`, `ISSUE_FLOW_GIT_BIN`.
+`ISSUE_FLOW_HERMES_BIN`, `ISSUE_FLOW_GH_BIN`, `ISSUE_FLOW_GIT_BIN`, `ISSUE_FLOW_SSH_BIN` (section 12.21).
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
 | `list [--client C] [--cards]` | Read the registry. Print `owner` for each project (section 12.20). With `--cards`, add for each project the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). | `{"projects": [...]}` |
-| `show --slug S` | One entry, with `owner` (section 12.20), `cards` as above, and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
+| `show --slug S` | One entry, with `owner` (section 12.20), `cards` as above (null for a project owned elsewhere, section 12.21), and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
+| `machines` | Print the saved SSH machines (section 12.21). | `{"machines": [...]}` |
+| `remote-status --slug S` | Read the board of a project that another machine owns, over SSH, and the PM digest (section 12.21). | the object of section 12.21 |
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
@@ -549,7 +551,8 @@ whose status is not `approved` makes the row's next step "review the spec", not 
 and `GET /clients/full`, `POST /clients`, `PATCH /clients/{slug}`, `DELETE /clients/{slug}`,
 `GET /discord/channels`, `POST /discord/channels`, `GET /github/owners`, and `POST /projects`
 accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreate`,
-`discordName`). Each maps to one `projects.py` call.
+`discordName`). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
+`remote-status` (section 12.21).
 
 ### 11.6 The page (desktop half)
 
@@ -2135,7 +2138,123 @@ Tests:
 
 ### 12.21 The status of a project on another machine
 
-Reserved for issue #9. Not built yet.
+Cause. The Projects page reads only the local board. The operator cannot see a project that
+another machine owns. The board of the same name on this machine is the old one.
+
+**`machines`.** It prints `{"machines": [{"id", "label", "host"}]}`: one object for each entry of
+`load_machines` (section 12.20). It never prints the user, the port, the key path or the path of
+`hermes`. An entry with a host or a user that starts with `-` or holds a space is left out. With no
+file, or a file that cannot be read, the list is empty.
+
+**SSH.** One function, `remote_json(machine, script, request, timeout=None)`, runs a Python script on
+a saved machine and returns its JSON answer. The argument list is, in this order:
+
+1. `ssh`, or `ISSUE_FLOW_SSH_BIN`.
+2. `-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=10`.
+3. With a saved key: `-i <key> -o IdentitiesOnly=yes`. A leading `~` of the key path is expanded.
+4. With a saved port: `-p <port>`.
+5. `user@host`, or `host` without a saved user.
+6. One argument: `python3 - <request>`. The request is one JSON object, quoted for the shell.
+
+- The script goes in through stdin.
+- The function adds `hermes` to the request: the saved `remoteHermesPath`, or `""`.
+- The script takes that `hermes`, else the one on `PATH`, else `~/.local/bin/hermes`.
+- The answer is the last line of stdout that starts with `{`.
+- A call ends after 25 seconds.
+- A failure raises `RemoteError` with one line: no `ssh`, a nonzero exit, no answer in time, or no
+  JSON object.
+
+The script of this section runs `hermes kanban --board B list --json` and nothing else. Nothing is
+installed or written on the other machine. The issues #10 and #11 use the same function.
+
+**`remote-status --slug S`** reads and writes nothing on this machine. It prints:
+
+```
+{"slug", "owner", "ok": bool, "error": null or text, "fetchedAt": "<UTC time>",
+ "counts": {"<status>": n} or null,
+ "cards": [{"id", "title", "assignee", "status", "createdAt", "startedAt", "parked"}],
+ "digest": {"text", "url", "updatedAt"} or null, "digestError": null or text}
+```
+
+- The board is the `board` of the registry entry.
+- `counts` counts every card that `list --json` gives there, by status.
+- `cards` holds the cards in `running`, `review` and `blocked`, in this order of status. In each
+  status the oldest card is first.
+- `createdAt` and `startedAt` are the `created_at` and `started_at` of `hermes`: seconds since 1970,
+  or null.
+- `parked` is `WILL`, `AIBOX` or `OPS` for a blocked card whose title starts with `WILL:`, `AIBOX:`
+  or `OPS:`. It is null for every other card.
+
+**The digest** comes from the forge, not over SSH. It is read also when the machine does not answer.
+
+- The command is `gh issue list --repo <owner>/<repo> --state open --label flow:status --limit 100
+  --json body,updatedAt,url`. It ends after 25 seconds.
+- The issue is the one with the latest `updatedAt`.
+- `text` is the text between the first `<!-- issue-flow:begin ... -->` and the next
+  `<!-- issue-flow:end ... -->` of its body, without the outer white space, at most 6000 characters.
+- With no such issue, `digest` and `digestError` are null.
+- With no marked text in that issue, `digest` and `digestError` are null. An older issue is not read.
+
+`digestError` is one of these texts, and `digest` is then null:
+
+```
+no digest: the forge is gitea
+no digest: the forge is not known
+no digest: gh failed: <reason>
+no digest: gh did not answer within 25 seconds
+no digest: gh printed no list of issues
+```
+
+**A machine that cannot be read** is not a failure of the command. The exit is 0, `ok` is false,
+`counts` is null and `cards` is empty. `error` is one line:
+
+| Case | `error` |
+|---|---|
+| no answer in time | `no answer within 25 seconds` |
+| `ssh` cannot start | `ssh could not start: <reason of the system>` |
+| `ssh` ends with an error, for example a refused connection | its last line, or `ssh exit <n>` |
+| no JSON object, or an object of another shape | `the machine gave no answer that can be read` |
+| `hermes` fails there, for example an unknown board | the last line of `hermes` |
+| the entry has no board | `the project has no board` |
+
+No key path and no credential is in `error` or `digestError`:
+
+- A line of `ssh` that starts with `Load key `, `Warning: Identity file ` or `no such identity` is
+  dropped.
+- The saved key path, as written and expanded, becomes `<key>`.
+- The user part of a URL, a GitHub or `sk-` token, and the value after `token=`, `password=`,
+  `secret=` or `api_key=` become `***`.
+- Control characters become spaces. The line is cut at 300 characters.
+
+**Errors, exit 1:**
+
+```
+projects.py: project 'widgets' is owned by this machine; use show
+projects.py: no saved SSH machine 'thebeast' on this host
+```
+
+**`list --cards` and `show`.** A project that another machine owns has `cards` null and
+`state.openCards` null. No `hermes` call is made for its board. The other projects do not change.
+
+**Route.** `GET /projects/{slug}/remote` maps to `remote-status`. It answers 200 with the object. It
+answers 409 for `is owned by this machine` and 503 for `no saved SSH machine`.
+
+Tests:
+
+- `tests/fixtures/projects/ssh` is a fake `ssh`. It logs its arguments and runs the command on this
+  machine with the Hermes state of another machine. No test opens a connection.
+- `tests/fixtures/projects/gh` answers `issue list`.
+- `tests/test_projects.py` `Machines`: the three keys, the entries that are left out, no file.
+- `tests/test_projects.py` `RemoteSsh`: the whole argument list with and without key, port and user;
+  a request with quotes and spaces; the three places of `hermes`; the one remote call.
+- `tests/test_projects.py` `RemoteStatus`: the exact object for cards in every status; the board of
+  the entry; no write; the two errors.
+- `tests/test_projects.py` `RemoteDigest`: two issues, none, a body without markers, a long text, a
+  failing and a missing `gh`, output that is no list, a Gitea project.
+- `tests/test_projects.py` `RemoteFailures`: each row of the table, and the removal of key paths and
+  credentials.
+- `tests/test_projects.py` `OwnedElsewhereCards`: `list --cards` and `show`.
+- `tests/test_projects_plugin.py` `Errors`: 409, 503, 404, 400, and 200 with the object.
 
 ### 12.22 Parked cards of another machine
 

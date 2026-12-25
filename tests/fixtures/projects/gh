@@ -5,7 +5,8 @@ $FAKE_GH_LOG, one JSON argv per line. `FAKE_GH_FAIL=1` makes every call fail; FA
 makes the calls that start with those words fail.
 `repo view OWNER/NAME` succeeds when the name is in $FAKE_GH_EXISTS (comma list), else fails like gh;
 `repo create` succeeds (and prints the URL); `api user` prints {"login": $FAKE_GH_LOGIN or "me"};
-`api user/orgs` prints one {"login": ...} for each name of $FAKE_GH_ORGS (comma list)."""
+`api user/orgs` prints one {"login": ...} for each name of $FAKE_GH_ORGS (comma list).
+`issue list` is described at its branch."""
 import json, os, subprocess, sys
 
 argv = sys.argv[1:]
@@ -17,6 +18,14 @@ if os.environ.get("FAKE_GH_FAIL"):
 if os.environ.get("FAKE_GH_FAIL_ON") and " ".join(argv).startswith(os.environ["FAKE_GH_FAIL_ON"]):
     print("gh: boom on " + os.environ["FAKE_GH_FAIL_ON"], file=sys.stderr)
     sys.exit(1)
+if argv[:2] == ["issue", "list"]:
+    # $FAKE_GH_ISSUES: {"owner/repo": [the objects `gh issue list --json` prints]}; $FAKE_GH_STDOUT replaces them.
+    if "FAKE_GH_STDOUT" in os.environ:
+        print(os.environ["FAKE_GH_STDOUT"])
+        sys.exit(0)
+    repo = argv[argv.index("--repo") + 1]
+    print(json.dumps(json.loads(os.environ.get("FAKE_GH_ISSUES", "{}")).get(repo, [])))
+    sys.exit(0)
 if argv[:2] == ["repo", "view"]:
     if argv[2] in os.environ.get("FAKE_GH_EXISTS", "").split(","):
         print(json.dumps({"name": argv[2]}))
