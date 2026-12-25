@@ -89,13 +89,14 @@ git worktree prune
 **Two different issues touching the same files is allowed and expected.** Their edits
 are isolated by separate worktrees, so concurrent work never corrupts anything. The only
 consequence is a possible merge conflict when the second one sub-merges into the
-integration branch — and that is the PM's job to resolve at the sub-merge gate (Stage
-C1), not a reason to avoid scheduling the issues together. That conflict is resolved
-**once, locally, against a stable integration branch** — no CI re-runs, no rebase storm
-across sibling PRs. Do **not** steer the schedule to dodge file overlap; isolation +
-PM-side conflict resolution is the design. (Mechanical conflicts the PM resolves directly
-or via a short-lived worker; semantic conflicts — two intents on the same logic — are a
-decision and go to `status:needs-feedback`. When overlap is *known and heavy*, prefer
+integration branch. That is not a reason to avoid scheduling the issues together. The PM
+finds the conflict at the sub-merge gate (Stage C1 steps 1c and 2) and does not resolve it
+by hand. The conflict is resolved **once, against a stable integration branch** — no CI
+re-runs, and no rebase of the sibling PRs. Do **not** steer the schedule to dodge file
+overlap; isolation and one rework of the later member is the design. (A mechanical conflict
+goes back to the worker of the member on the same card, with `cards.py rework`. A semantic
+conflict — two intents on the same logic — is a decision and goes to
+`status:needs-feedback`. When overlap is *known and heavy*, prefer
 putting both issues in the same batch sequenced, so the second builds on the first.)
 
 ## Claim race (compare-and-set)

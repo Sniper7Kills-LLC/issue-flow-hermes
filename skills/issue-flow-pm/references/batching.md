@@ -2,8 +2,8 @@
 
 Why: per-issue PRs into dev meant every merge forced a rebase + full CI run on every
 other open PR, and dependency chains became stacks of PRs each burning CI. The batch
-model spends **one CI run per batch** and resolves conflicts **once, locally**, against
-a stable integration branch.
+model spends **one CI run per batch**, and the worker of a member resolves a conflict
+**once**, against a stable integration branch.
 
 ## Shapes
 
@@ -289,7 +289,7 @@ Batch complete = every member `status:batched` or terminally parked.
 - CI runs per batch: **1** (plus re-runs on genuine failures) vs N per-issue runs + up
   to N·(N−1)/2 rebase-triggered re-runs in the old model.
 - Conflict work: members conflict against a **frozen-ish** integration branch at
-  sub-merge (small, local, immediate) instead of racing a moving dev.
+  sub-merge (one small rework on the same card) instead of racing a moving dev.
 - Latency tradeoff: a member's code reaches dev only when its batch lands. Anything
   urgent goes standalone — that's the hotfix/priority:high exception, not a batch.
 - WIP: a finished batch waiting on human review is inventory, not throughput. When

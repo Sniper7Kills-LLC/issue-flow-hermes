@@ -66,7 +66,8 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 | Upstream path | Path here | Mode |
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
-| `U/references/finding-policy.md`, `forge.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
+| `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26) |
 | `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
@@ -2239,6 +2240,9 @@ cards.py: finish: card t_w has no branch
   PM reads the pull request for it.
 
 PM rules (skill `issue-flow-pm`, Stage C1). The PM merges a member only with this command.
+`references/forge.md` says the same and gives no other merge call for a member. The PM does
+not resolve the conflict of a member. A mechanical conflict goes back to the worker of the
+member. A semantic conflict becomes `status:needs-feedback`.
 Before the checks start, it looks for a conflict with the integration branch. Two members
 that change the same file are checked one after the other. When the CI of a project does not
 honor `[skip ci]` and the operator refuses a workflow change, the members keep their pull
@@ -2247,7 +2251,10 @@ is gone: it had no gate.
 
 Tests: `MergeTest`, `MergeGiteaTest` and `FinishBatchedTest` in `tests/test_cards.py`, and
 `PullRequestTest` and `GiteaPullRequestTest` in `tests/test_forge.py`. They use real
-temporary git repositories and the fake `gh`, `tea` and `hermes`. Not run live at the time of
+temporary git repositories and the fake `gh`, `tea` and `hermes`. Git records each of its
+calls (`GIT_TRACE2_EVENT`). Each refusal test asserts that there is no forge write, no board
+write and no git call other than `fetch`, `merge-tree` and `show-ref`. So a `push` that fails
+is found, too. Not run live at the time of
 writing: a merge on GitHub or on Gitea with this command.
 
 ### 12.27 Briefs that do not fit, and cards that cannot start

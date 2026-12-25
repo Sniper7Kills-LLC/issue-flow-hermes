@@ -1639,6 +1639,9 @@ class MemberCase(CardExtras, CardsTest):
         (self.project / ".issue-flow.json").write_text(json.dumps({"forge": {"type": self.forge}}))
         self.env["ISSUE_FLOW_TEA_BIN"] = str(FAKE_GH.parent / "tea")
         self.env["FAKE_HERMES_LOG"] = str(self.gh_log)
+        # Git writes each call to this file itself, also a call that fails.
+        self.git_log = self.work / "git.log"
+        self.env["GIT_TRACE2_EVENT"] = str(self.git_log)
         self.write_settings(secondCheck={"model": "m-2", "provider": "p-2"})
         git(self.project, "push", "-q", "origin", f"HEAD:refs/heads/{self.BASE}")
         self.head = self.commit(BRANCH, "b.txt", "member\n")
@@ -1702,6 +1705,18 @@ class MemberCase(CardExtras, CardsTest):
                 if not (argv[0] == "show" if tool == "hermes"
                         else argv[:2] in self.reads or argv[0] == "api" and "-X" not in argv)]
 
+    def git_writes(self):
+        """Every git call of the command that is not a known read, in order, without `-C <dir>`.
+
+        A failed `push --delete` changes no ref, so a look at the refs does not find it.
+        """
+        if not self.git_log.exists():
+            return []
+        events = [json.loads(x) for x in self.git_log.read_text().splitlines()]
+        # A `/` in the session id marks a process that git itself started.
+        calls = [e["argv"][3:] for e in events if e["event"] == "start" and "/" not in e["sid"]]
+        return [argv for argv in calls if argv[0] not in ("fetch", "merge-tree", "show-ref")]
+
     def merges(self):
         return [argv for argv in self.writes() if argv[:2] == ["pr", "merge"]]
 
@@ -1733,6 +1748,7 @@ class MemberCase(CardExtras, CardsTest):
         before = self.world()
         self.assert_fails(self.merge(**kw), f"merge: {message}", code)
         self.assertEqual(self.writes(), [])
+        self.assertEqual(self.git_writes(), [])
         self.assertEqual(self.world(), before)
 
     def assert_finished(self):
@@ -1765,6 +1781,15 @@ class MergeTest(MemberCase):
                     "--remove-label", "status:in-review"]),
             issue])
         self.assert_finished()
+
+    def test_cleans_up_with_these_git_calls(self):
+        self.merged()
+        self.assertEqual(self.git_writes(), [
+            ["worktree", "remove", "-f", "-f", str(self.trees[0])],
+            ["worktree", "remove", "-f", "-f", str(self.trees[1])],
+            ["worktree", "prune"],
+            ["branch", "-D", BRANCH],
+            ["push", "origin", "--delete", BRANCH]])
 
     def test_one_check_is_enough_without_second_check(self):
         self.write_settings(modelStandard="m-std")
@@ -1910,6 +1935,7 @@ class MergeTest(MemberCase):
                 self.assertEqual((self.world()[1], *self.world()[2:5:2]), (board, refs, trees))
         self.assertEqual([argv[:2] for argv in self.writes()],
                          [self.ready, ["pr", "merge"], ["pr", "merge"]])
+        self.assertEqual(self.git_writes(), [])
 
     def test_goes_on_when_the_merge_call_fails_after_the_merge(self):
         self.set_forge(merge_exit=1)
@@ -1923,6 +1949,7 @@ class MergeTest(MemberCase):
                                         f"the checked commit {self.head}; nothing was cleaned up")
         self.assertEqual(self.gh()["labels"], ["status:in-review", "bug"])
         self.assertEqual(self.hermes(), board)
+        self.assertEqual(self.git_writes(), [])
         self.assertNotEqual(git(self.project, "ls-remote", "--heads", "origin", BRANCH), "")
 
     def assert_second_run(self, message, repair):
@@ -2021,6 +2048,7 @@ class FinishBatchedTest(MemberCase):
         before = self.world()
         self.assert_fails(self.finish("--status", "status:batched"), f"finish: {message}")
         self.assertEqual(self.writes(), [])
+        self.assertEqual(self.git_writes(), [])
         self.assertEqual(self.world(), before)
 
     def test_refuses_an_open_and_a_closed_pull_request(self):

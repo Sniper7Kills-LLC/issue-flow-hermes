@@ -82,8 +82,8 @@ session, or let the user invoke it.
 
 - **PM (the main thread).** An orchestrator and gatekeeper — it never writes feature
   code inline. It grooms the backlog, forms batches, schedules work, owns every
-  **decision** and every **gate** (claim, sub-merge, batch merge, conflict resolution,
-  deploy outcome, epic scope), and stays responsive to the user at all times.
+  **decision** and every **gate** (claim, sub-merge, batch merge, where a
+  conflict goes, deploy outcome, epic scope), and stays responsive to the user at all times.
 - **Worker (a Kanban card).** One per issue. Implements in an isolated git
   worktree, opens a **draft, CI-skipped PR into the batch's integration branch**,
   self-reviews, addresses comments, verifies with the **local** test suite — then
@@ -150,9 +150,9 @@ dev ◄────────────────────────�
 - **Workers** branch off the integration branch and open **draft PRs targeting it**, with
   `[skip ci]` in every head commit — so provider CI never runs on sub-issue pushes.
   Verification per sub-issue = full local test/lint run + specialist self-review.
-- The PM **sub-merges** each finished member into the integration branch (conflicts
-  resolved once, locally, against the integration branch — not N times against a moving
-  dev).
+- The PM **sub-merges** each finished member into the integration branch with
+  `cards.py merge` (Stage C1). The worker of the member resolves a mechanical conflict once,
+  against the integration branch — not N times against a moving dev.
 - When the batch is complete, **one** integration→dev PR runs **full CI once**; the PM
   merges through the normal gate. Member issues close then.
 - **Dependent / chained issues go in the same batch, run sequentially** — issue B starts
@@ -171,8 +171,8 @@ dev ◄────────────────────────�
    and stays available. It never busy-waits — and it never stops the loop just to ask a
    question that can be parked (see the feedback policy in Stage A).
 3. **One worktree per issue; never two writers in one worktree.** Two *different* issues
-   touching the *same files* is fine — they live in **separate** worktrees and any
-   conflict is resolved by the PM at sub-merge time. Only *within a single
+   touching the *same files* is fine — they live in **separate** worktrees, and a
+   conflict goes back to the worker of the later member (Stage C1 step 2). Only *within a single
    issue* must parallel writers stay on disjoint paths.
 4. **CI runs once per batch.** Sub-issue PRs are drafts with `[skip ci]`; only the
    integration→dev batch PR (and urgent standalone PRs) may trigger provider CI. Never
@@ -610,7 +610,7 @@ back in `notesForPM`.
    - Remaining loose `status:ready` issues → group into batches of ≤ `batchSize`, clustering by area/shared files/dependency chains (a dependency chain always lands in one batch, sequenced). Create a **tracking issue** per loose batch (`type:batch`, body = member checklist) and the integration branch `batch/<n>-<slug>`. A singleton batch is fine when nothing clusters.
    - `type:hotfix` / urgent `priority:high` singletons bypass batching → standalone worker, PR straight to dev with CI (`ci: run`). Batching is what they skip, not the merge gate: a standalone PR into dev takes the **batch-PR column** of `prAuthority` ([session-config.md](references/session-config.md)) — under the default `batch-review` it still needs a human approving review.
    - Branch creation and naming details: [references/batching.md](references/batching.md).
-2. **Fill the pipeline up to `concurrency` workers** (across all live batches). Count the slots from the board, not from memory: this repository's worker cards (assignee `if-worker`) in `running` or `ready`, plus those in `review` whose issue is not parked (`status:needs-feedback`, `status:blocked`, `status:awaiting-review`). Read them with `hermes kanban --board <slug> list --json`. You enforce `concurrency` yourself: `kanban.max_in_progress` is host-wide, across every repository, and is only a backstop. Prefer finishing an in-flight batch over opening a new one — fewer live integration branches means fewer batch-level conflicts. **Overlapping file sets are fine** — isolation comes from per-issue worktrees and PM conflict resolution at sub-merge.
+2. **Fill the pipeline up to `concurrency` workers** (across all live batches). Count the slots from the board, not from memory: this repository's worker cards (assignee `if-worker`) in `running` or `ready`, plus those in `review` whose issue is not parked (`status:needs-feedback`, `status:blocked`, `status:awaiting-review`). Read them with `hermes kanban --board <slug> list --json`. You enforce `concurrency` yourself: `kanban.max_in_progress` is host-wide, across every repository, and is only a backstop. Prefer finishing an in-flight batch over opening a new one — fewer live integration branches means fewer batch-level conflicts. **Overlapping file sets are fine** — isolation comes from per-issue worktrees, and the worker of the later member resolves a conflict (Stage C1 step 2).
 3. **Plan + claim, per issue (PM):**
    - **Locate (read-only, parallel):** fan out `delegate_task` children (one call, one task per area; [parallelism.md](references/parallelism.md)) to map the files/call-sites the issue touches; take back a short summary. **Tell every locate agent the batch's base branch and require it to read that ref**, not the default branch: for an epic batch, earlier members are already sub-merged into the integration branch and exist *nowhere else*. An agent that greps `main` will truthfully report a helper "does not exist anywhere" when a sibling built it an hour ago, and the worker then rebuilds it. **`git fetch` before you locate**, and have the agents read the fetched remote ref rather than whatever the working tree happens to be on — naming the right branch is not enough if the checkout behind it is stale. Both failures were measured in live runs: one locate pass read `origin/main` and missed a UUIDv5 helper a merged sibling had added, which would have produced a second id scheme against a unique column; a later one read a working tree that was a single merge behind `origin/main` and reported its issue's whole premise as fiction. The symptom is identical either way — a truthful "this does not exist anywhere" about code that does — so treat any such report from a locate pass as suspect until the ref it read is confirmed current. Verify it rather than accept it: `python3 "${HERMES_SKILL_DIR}/scripts/verify_claim.py" --repo . --remote <remote> --ref <the exact ref the agent was told to read> --pattern <symbol> --json` — `--remote` fetches before resolving `--ref`, closing the same stale-checkout gap this check exists to catch, and the resolved SHA it grepped is reported back as `resolved_sha`. Don't also pass `--expect-sha` resolved by your own shell (e.g. `$(git rev-parse <remote>/<branch>)`): that command substitution runs before the script's fetch, so it captures the *pre-fetch* tracking ref — in the exact stale-checkout case this check exists for, the script then reports `stale: true` against its own fresh fetch and the grep never runs at all. `--remote` alone already pins the check to a SHA it resolved itself. A nonzero exit (bad ref, `stale: true`, or a fetch failure) means the claim's input was wrong — investigate before believing the "does not exist." The primary fix is **the fetch itself, done before the locate pass reads anything** — `verify_claim.py` is the mechanized backstop for when that discipline is skipped or forgotten under a `git fetch` you believed you already ran, not a replacement for it. The same exposure exists one layer later, where a worker's worktree is created. In this port it is closed mechanically: `worktree.py create`, which `cards.py launch` and `cards.py check` run, fetches `<remote>` before it resolves the base, so a worker's branch starts from the fetched ref.
    - **If the issue calls an external service, confirm the interface before you plan it.** Delegate a read of the vendor's current documentation (or the CLI's own `help`) and put the doc URL + pinned version in the plan. Never plan against a remembered API shape — see [references/external-apis.md](../../references/external-apis.md). Cannot confirm it → `status:needs-feedback`, not a guess.
@@ -666,8 +666,9 @@ back in `notesForPM`.
    proposes an owner; it decides nothing.
 
    Then act on each pair, on the main thread:
-   - **Same file, disjoint intent** → leave it. Worktrees isolate the edits and the PM
-     resolves the conflict once at sub-merge; this is the design, not a problem.
+   - **Same file, disjoint intent** → leave it. Worktrees isolate the edits, and the
+     worker of the later member resolves the conflict once (Stage C1 step 2); this is the
+     design, not a problem.
    - **One plan changes what another consumes** → sequence them in this batch (the
      consumer forks the updated integration branch after the producer sub-merges), or
      narrow the consumer's plan to the current shape and file the follow-up.
@@ -942,7 +943,7 @@ parked work is entangled. That call is the PM's.
 
    **The review reports every class it was asked to cover, including the ones that came back clean** — name what you compared and state the negative, exactly as the Stage B cross-plan check does. A review that only mentions what it found cannot be told apart from one that never looked for it, and the classes that are usually clean are the ones that quietly stop being checked. This applies to the diff itself too: if a file appears in the PR's file list with a size change but no visible content — git treats it as binary, or it exceeds the host's diff cap — then it was **not reviewed**, whatever the lenses reported. Read both versions directly and say in the review that you did (see [parallelism.md](references/parallelism.md)).
 
-   Include a **cross-batch check** when another integration branch is live: compare this batch's schema/migration files, seed data and shared config against the other live branches' — two batches each adding a migration are individually valid and collide on merge. A collision found here is resolved now (renumber/rebase the migration); a semantic one parks both.
+   Include a **cross-batch check** when another integration branch is live: compare this batch's schema/migration files, seed data and shared config against the other live branches' — two batches each adding a migration are individually valid and collide on merge. A mechanical collision found here goes to a fix worker now (renumber the migration); a semantic one parks both.
 3. **CI runs once** — or, when Phase 0 found **no CI in the repo**, a `delegate_task` child runs the project's full suite in a detached worktree of the integration branch ([worktrees.md](references/worktrees.md#suite-runs)) and returns a short pass/fail summary, and that is the gate. Say in the digest which of the two happened.
 
    Two cases sit between those, and both were measured in a live run:
@@ -1325,11 +1326,11 @@ business.
 
 # Hard rules
 
-- **The PM never implements inline.** Every issue is built by a background worker; the PM only grooms, batches, schedules, gates, resolves conflicts, monitors deploys, and reports.
+- **The PM never implements inline.** Every issue is built by a background worker; the PM only grooms, batches, schedules, gates, monitors deploys, and reports. It never resolves a merge conflict by hand: a mechanical one goes to a worker, a semantic one is parked.
 - **The PM never blocks** waiting on a worker, a deploy, or an answer — questions are parked and notified by default; interactive asks only when starving, when the user is present, or when an answer gates a built batch.
 - **CI runs once per batch.** Sub-issue PRs are drafts with `[skip ci]` into the integration branch; only batch PRs and urgent standalone PRs trigger provider CI. Never open a CI-running PR per sub-issue.
 - **Dependency chains share a batch.** Sequenced members of one integration branch — never a chain of stacked PRs into dev.
-- **One worktree per issue.** Different issues may touch the same files (separate worktrees, PM resolves conflicts at sub-merge); never two writers in one worktree on overlapping paths.
+- **One worktree per issue.** Different issues may touch the same files (separate worktrees; the worker of the later member resolves a conflict, Stage C1 step 2); never two writers in one worktree on overlapping paths.
 - **Decisions and gates are the PM's.** Workers/Workflows are decision-free; one hitting a judgment call returns `needs-feedback`. Sub-merge, batch merge, ship-partial, conflict semantics, deploy-failure cause, and epic scope are PM decisions.
 - **Anything needing human input is labeled `status:needs-feedback`** with a comment stating exactly what's needed — carried in every digest, never left to sit silently.
 - **Everything you author on the tracker is STE** (`references/ste.md`), written from the spec's `## Terms` vocabulary when the project has one. Evidence and other people's words are quoted verbatim, never reworded.
