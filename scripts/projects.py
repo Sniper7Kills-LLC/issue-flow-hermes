@@ -414,7 +414,7 @@ def ssh_address(machine):
 def ssh_reason(machine, reason):
     """The error of `ssh` with what the operator must do, for an unknown host key and a refused key."""
     if "Host key verification failed" in reason:
-        port = f"-p {machine['port']} " if machine["port"] not in (None, 22) else ""
+        port = f"-p {machine['port']} " if (machine["port"] or 22) != 22 else ""
         return (f"the host key of {machine['host']} is not known here; run \"ssh {port}{ssh_address(machine)}\" "
                 "once as this user and check the key")
     if "Permission denied" in reason:
@@ -3102,7 +3102,7 @@ def cmd_set(home, args):
 
 TRANSFER_SECONDS = 900       # one step on the other machine: it can clone or push a large repository
 TRANSFER_REASON_MAX = 2000   # a refusal can name many cards
-STARTABLE = ("running", "ready", "scheduled")
+STARTABLE = ("running", "ready", "scheduled", "triage")   # `kanban.auto_decompose` starts work on a card in `triage`
 LEFT_FILES = 50
 AGAIN = "run the same command again to continue"
 MOVED = "Moved: this project now runs on machine '{}'. This card stays here as a record; do not run it."
@@ -3209,11 +3209,17 @@ def left_in_worktrees(path, on_origin):
     return dirty, detached, warnings
 
 
-def refuse_startable(cards):
+def refuse_startable(home, cards):
+    """Raise when Hermes can still start one of the cards on this machine."""
     startable = [c["id"] for c in cards if c["status"] in STARTABLE]
     if startable:
         raise ProjectsError(f"these cards are running or can start: {', '.join(startable)}; "
                             "wait for them or block them first")
+    # Hermes starts a reviewer on such a card unless this setting is false. A missing setting means true.
+    review = [c["id"] for c in cards if c["status"] == "review"]
+    if review and config_get_json(home, "kanban.review_dispatch")[1] is not False:
+        raise ProjectsError(f"these cards are in review and Hermes can start them: {', '.join(review)}; "
+                            "set kanban.review_dispatch to false on the source machine first")
 
 
 def inspect_source(home, request):
@@ -3225,7 +3231,7 @@ def inspect_source(home, request):
     if owner not in ("local", target):
         raise ProjectsError(f"project {slug!r} is not owned by the source machine; its owner there is {owner!r}")
     cards = open_cards(home, entry["board"])
-    refuse_startable(cards)
+    refuse_startable(home, cards)
     path = Path(entry["path"])
     forge_of(path)                          # raises for a folder that is not a clone with an `origin`
     push, on_origin = branches_to_push(path)
@@ -3329,7 +3335,7 @@ def step_release(home, request):
     slug, target = request["slug"], request["target"]
     board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
     cards = open_cards(home, board)
-    refuse_startable(cards)                 # a card can have started while the steps before this one ran
+    refuse_startable(home, cards)                 # a card can have started while the steps before this one ran
     for card in cards:
         if text not in card_comments(home, board, card["id"]):
             run([hermes_bin(), "kanban", "--board", board, "comment", card["id"], text], env=kanban_env(home))
