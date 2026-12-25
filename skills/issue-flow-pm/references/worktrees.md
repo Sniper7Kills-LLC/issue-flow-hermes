@@ -83,8 +83,11 @@ Verified against Hermes v0.23.5 and the port's spike:
 - `hermes kanban set-model` on a card that already ran applies to its next run (measured).
   `cards.py escalate` and `cards.py step-up` use this; they are the only commands that
   change a card's model.
-- **The scratch directory is not isolated.** Workers share the machine's temporary root,
-  so the worker makes its own directory under it (the worker runbook, Worktree boundary).
+- **The scratch directory is not isolated.** Workers share the temporary root of their
+  profile, so each card makes its own directory under it, `card-<board>-<card id>` (the worker
+  runbook, Worktree boundary). `cards.py check-verdict`, `verify-verdict`, `finish` and `merge`
+  remove the directory of their card, and `cards.py sweep` removes the ones that are left. A
+  `warnings` text in their output names a directory that stayed. The agent deletes nothing.
 - **Nothing guards a shell command.** A worker's `terminal` call can write anywhere the OS
   user can write, and so can its children. The worker's runbook keeps it in its tree by
   rule, with relative paths and a `cd <own root> || exit 1` before any command that

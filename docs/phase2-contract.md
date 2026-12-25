@@ -175,13 +175,13 @@ missing steps. On failure the stderr line names the step that failed.
 |---|---|---|
 | `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
 | `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
-| `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. | `{"card", "issue", "verdict": <metadata>, "summary"}` |
+| `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 | `rework --issue N --card ID --findings-file F` | 1. Card status must be `review`, else exit 2. 2. Refuse findings over 2048 characters. 3. Card comment: the findings. 4. `reopen-review ID --reason "rework round"`, one second later when a comment holds a PR URL (12.27). No label change, no issue comment (the PM has already posted the findings on the forge). | `{"card", "issue", "requeued": true}` |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `, or this call's card comment as the newest one (12.27); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S]` | Read only. See 12.25. | `{"reason", "cards", "parked", "waited"}` |
-| `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it. See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
-| `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status"}` |
+| `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
+| `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 
 Exit codes of `cards.py`: 0 done, 1 error, 2 the card is not in a state the command
 accepts, 3 the issue was already escalated.
@@ -233,7 +233,8 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 | `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
 | `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
-| `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. | `{"card", "verdict", "summary"}` |
+| `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
+| `sweep [--dry-run]` | Remove the scratch directories of cards of this board that are `done` or `archived`. See 12.43. | `{"removed", "kept", "unknown", "freedBytes", "dryRun"}`, and `warnings` when a removal fails |
 
 `finish` deletes a branch that starts with `issue/` or `fix/`.
 
@@ -2444,4 +2445,120 @@ Reserved for issue #34. Not built yet.
 
 ### 12.43 Scratch directories of finished cards
 
-Reserved for issue #35. Not built yet.
+**Cause.** Measured on 2026-12-25, after about 12.5 hours of PM runs on two projects. The disk
+was at 91 %, and Hermes raised a low disk warning. The scratch directory of `if-checker` held
+63 GB in 425 entries. The scratch directory of `if-worker` held 11 GB. A checker made a full
+copy of a repository with `node_modules` (1.2 to 2.3 GB) for a probe. Nothing removed the
+copies. A run without an operator refuses `rm -rf`, and Hermes prunes an entry only after 24
+idle hours.
+
+**One directory for each card.** The name lets the PM work out the path:
+
+```
+<Hermes root>/profiles/<profile>/cache/scratch/card-<board>-<card id>
+```
+
+The worker, the checker and the deploy verifier make it at startup with this one command. The
+agent types its card id in place of `<card id>`:
+
+```
+export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
+```
+
+- The agent types the card id because no shell has it. Hermes removes `HERMES_KANBAN_TASK` from
+  the environment of each child process (`scrub_kanban_env` in `agent/delegation_context.py`,
+  Hermes commit `064c0c9df2`). It keeps `HERMES_KANBAN_BOARD` and `HERMES_HOME`.
+- `HERMES_HOME` of a card is `<Hermes root>/profiles/<profile>`.
+- The shell of a run keeps an exported variable between two `terminal` calls (checked in a live
+  worker run on 2026-12-25). So each later `mktemp -d` and each test run lands in the directory.
+- A second run of the same card makes the same path. The same command twice in one shell does,
+  too, because the path does not start from `TMPDIR`.
+- The agent deletes nothing. `cards.py` removes the directory.
+
+The path is longer than the older one. A program that puts a Unix socket below `TMPDIR` can pass
+the limit of 108 bytes of Linux.
+
+**`check-verdict`, `verify-verdict`, `finish` and `merge`** remove the directory of their card as
+the last step, when the card is `done`. `merge` removes the directory of the worker card.
+`check-verdict` removes the one of a check card. The profile is the assignee of the card, else
+the profile of its last run.
+
+- The output has the key `scratchRemoved`, true or false. It is false when there was no directory.
+- A failure to remove it does not fail the command. The output then also has `warnings`. Without
+  a failure there is no such key. The text is:
+
+```
+cannot remove <path of the scratch directory>: <reason>
+```
+
+- `<reason>` is the text of the operating system, for example `Permission denied`.
+- Read-only files and directories below it are removed, too. A Go module cache has them.
+- `git worktree prune` runs in the project when a worktree of the project was below it.
+
+The Hermes root comes from `HERMES_HOME`, else it is `~/.hermes`. When `HERMES_HOME` is
+`<root>/profiles/<name>`, the root is `<root>`.
+
+**`cards.py sweep [--dry-run]`** removes the directories of this board that no live card needs. It
+looks at the profiles `if-worker`, `if-checker` and `if-verifier`, in this order.
+
+1. Read the cards of the board with `list --json --archived`.
+2. A directory of a card that is `done` or `archived` is removed. A card in another status keeps
+   its directory. A directory of a card that is not on the board is kept and listed as unknown.
+
+```
+{"removed": [paths], "kept": [paths], "unknown": [paths], "freedBytes": n, "dryRun": bool}
+```
+
+- The paths of one profile are in the order of their names.
+- `freedBytes` is the size of the regular files in the removed directories. With `--dry-run` it is
+  the size that a real run frees.
+- `--dry-run` gives the same lists and changes nothing.
+- A directory that cannot be removed is in `kept`. The output then has `warnings` with the text
+  above, and the command exits 0.
+- An entry of another board, of another form or of another type is not in any list.
+
+Messages (exit 1, nothing on stdout, nothing is removed):
+
+```
+cards.py: sweep: <last line of the failed list>
+cards.py: sweep: `list --json` printed no JSON list
+```
+
+**Safety.** `cards.py` removes a path only when all of these are true:
+
+- Its name has exactly the form `card-<board>-<card id>`. The board is the board of the command. A
+  card id is `t_` with lower case letters and digits. It has no hyphen, so a name with the longer
+  slug of another board does not match.
+- It lies directly below the temporary root of the profile.
+- It is a real directory. A file and a symbolic link with such a name stay.
+
+A symbolic link below the directory is removed as a link. Its target is not read, not changed
+and not removed.
+
+**Skills.**
+
+- `issue-flow-worker`, `issue-flow-checker` and `issue-flow-verifier` give the startup command.
+- The verifier leaves its screenshot at the path that `capture_screenshot()` prints. That path is
+  outside the directory, so the PM can still read it after `verify-verdict`.
+- `issue-flow-checker` allows at most one copy of the repository for one run. The guard blocks
+  `git clone` and `git worktree add`, because both can change git state. So the copy comes from
+  `git archive`, and the guard did not change:
+
+```
+mkdir -p "$TMPDIR/copy" && git archive HEAD | tar -x -C "$TMPDIR/copy"
+ln -s "$PWD/node_modules" "$TMPDIR/copy/node_modules"
+```
+
+- The copy has the tracked files and no `.git`. The second line links the dependencies in place
+  of a second copy. `node_modules` stands for the dependency directory of the project. The checker
+  never changes a file below the link.
+- `issue-flow-pm` runs `cards.py sweep` once in Phase 0, after the state recovery.
+
+**Not covered.** `~/.cache/go-build` stays with the operator. `~/beast-run` is not made by this
+repository. Older directories with another name stay until Hermes prunes them.
+
+**Tests.** `ScratchTest`, `SweepTest` and `ScratchSkillTest` in `tests/test_cards.py`, and
+`ScratchCommands` in `tests/test_readonly_guard.py`. They use a temporary Hermes root.
+`ScratchSkillTest` runs the command text of each skill, and then `cards.py` removes the directory
+that the command made. `MergeTest` runs `merge` with a directory of the worker card. Not run live
+at the time of writing: `sweep` on a real board.
