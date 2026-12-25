@@ -183,8 +183,17 @@ class Ctx:
                 raise CardsError(f"browser check: card {card.get('id')} of {card.get('assignee')} "
                                  f"is {card.get('status')}; wait for it to finish", 4)
 
+    def other_vendor(self, key, flag):
+        """`{model, provider}` under KEY in `.issue-flow.hermes.json` (contract 12.19)."""
+        value = self.setting(key)
+        if (not isinstance(value, dict) or not isinstance(value.get("model"), str)
+                or not value["model"].strip() or not isinstance(value.get("provider"), str)
+                or not value["provider"].strip()):
+            fail(flag, f"{flag} needs {key} with model and provider in .issue-flow.hermes.json")
+        return value["model"].strip(), value["provider"].strip()
+
     def create_card(self, title, assignee, workspace, brief_file, skill, key, model,
-                    branch=None, max_runtime=None):
+                    branch=None, max_runtime=None, provider=None):
         argv = ["create", title, "--assignee", assignee]
         if workspace:  # None: Hermes gives the card a scratch directory
             argv += ["--workspace", workspace]
@@ -193,6 +202,8 @@ class Ctx:
         argv += ["--body-file", brief_file, "--skill", skill, "--idempotency-key", key]
         if model:
             argv += ["--model", model]
+        if provider:
+            argv += ["--provider", provider]
         if max_runtime:
             argv += ["--max-runtime", max_runtime]
         argv.append("--json")
@@ -221,11 +232,17 @@ def cmd_launch(ctx, args):
         branch, task = f"issue/{n}-{args.slug}", f"worker_{n}"
         key, title = f"if-issue:{n}", f"#{n} {args.slug}"
         note = "worker launched: "
-    model = ctx.model_for(args.tier, args.model)
+    provider = None
+    if args.design:
+        if args.tier or args.model:
+            fail("design", "give --design without --tier and --model")
+        model, provider = ctx.other_vendor("designWorker", "--design")
+    else:
+        model = ctx.model_for(args.tier, args.model)
     path, base_sha = ctx.ensure_worktree(task, branch, args.base, args.remote)
     card = ctx.create_card(args.title or title, "if-worker", f"worktree:{path}",
                            args.brief_file, "issue-flow-worker", key, model,
-                           branch=branch, max_runtime=args.max_runtime)
+                           branch=branch, max_runtime=args.max_runtime, provider=provider)
     # The idempotency key returns an earlier card of this issue. A finished one cannot run again.
     status = ctx.show(card)["task"]["status"]
     if status in ("done", "archived"):
@@ -234,12 +251,15 @@ def cmd_launch(ctx, args):
     if not args.fix:
         forge_call(forge.status_set, ctx.project, n, "status:in-progress")
     forge_call(forge.comment, ctx.project, n, f"{note}{card}", once=True)
-    return {"card": card, "issue": n, "branch": branch, "worktree": path,
-            "baseSha": base_sha, "model": model}
+    out = {"card": card, "issue": n, "branch": branch, "worktree": path,
+           "baseSha": base_sha, "model": model}
+    if provider:
+        out["provider"] = provider
+    return out
 
 
-def remove_check_tree(ctx, n):
-    tree = ctx.project / ".worktrees" / f"check_{n}"
+def remove_check_tree(ctx, n, second=False):
+    tree = ctx.project / ".worktrees" / f"{'check2' if second else 'check'}_{n}"
     if tree.exists():
         ctx.git("remove check worktree", "worktree", "remove", "-f", "-f", str(tree))
 
@@ -249,6 +269,19 @@ def cmd_check(ctx, args):
         fail("tier", "tier light is not allowed for a check")
     check_brief(args.brief_file)
     n, sha = args.issue, args.head_sha
+    if args.second:
+        # The same check on the model of another vendor (contract 12.19): its own worktree,
+        # card and key, so that it runs beside the first check of the same commit.
+        if args.tier or args.model:
+            fail("second", "give --second without --tier and --model")
+        model, provider = ctx.other_vendor("secondCheck", "--second")
+        remove_check_tree(ctx, n, second=True)
+        info = ctx.worktree_script("create", "--task", f"check2_{n}", "--detach", sha)
+        card = ctx.create_card(f"check2 #{n} @{sha[:7]}", "if-checker", f"dir:{info['path']}",
+                               args.brief_file, "issue-flow-checker", f"if-check2:{n}:{sha}",
+                               model, provider=provider)
+        return {"card": card, "issue": n, "worktree": info["path"], "headSha": sha,
+                "model": model, "provider": provider, "second": True}
     model = ctx.model_for(args.tier, args.model)
     remove_check_tree(ctx, n)
     info = ctx.worktree_script("create", "--task", f"check_{n}", "--detach", sha)
@@ -264,7 +297,7 @@ def cmd_check_verdict(ctx, args):
         raise CardsError(f"show: card {args.card} is {status}, not done", 2)
     runs = data.get("runs") or []
     last = runs[-1] if runs else {}
-    remove_check_tree(ctx, args.issue)
+    remove_check_tree(ctx, args.issue, second=args.second)
     return {"card": args.card, "issue": args.issue, "verdict": last.get("metadata"),
             "summary": last.get("summary") or data.get("latest_summary")}
 
@@ -533,9 +566,10 @@ def build_parser():
     tiers = ("light", "standard", "strong")
     add("launch", issue=req_int, slug=req, base=req, brief_file=req,
         tier={"choices": tiers}, model={}, title={}, max_runtime={}, remote={"default": "origin"},
-        fix={"action": "store_true"})
-    add("check", issue=req_int, head_sha=req, brief_file=req, tier={"choices": tiers}, model={})
-    add("check-verdict", issue=req_int, card=req)
+        fix={"action": "store_true"}, design={"action": "store_true"})
+    add("check", issue=req_int, head_sha=req, brief_file=req, tier={"choices": tiers}, model={},
+        second={"action": "store_true"})
+    add("check-verdict", issue=req_int, card=req, second={"action": "store_true"})
     add("rework", issue=req_int, card=req, findings_file=req)
     add("checkpoint", issue=req_int, card=req, remaining=req)
     add("escalate", issue=req_int, card=req, reason=req, findings_file={}, model={})

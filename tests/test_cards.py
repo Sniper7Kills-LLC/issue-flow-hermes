@@ -282,6 +282,62 @@ class CheckTest(CardsTest):
         self.assertEqual(self.check().returncode, 1)
         self.assertEqual(self.hermes_calls(), [])
 
+    # contract 12.19: the same check on the model of another vendor
+    def second_settings(self, **second):
+        self.write_settings(modelStandard="m-std", secondCheck=second)
+
+    def test_second_check_runs_beside_the_first_with_its_own_tree_key_and_provider(self):
+        self.second_settings(model="g-model", provider="g-vendor")
+        sha = self.head()
+        self.assertEqual(self.check(sha, "--tier", "standard").returncode, 0)
+        out = json.loads(self.check(sha, "--second").stdout)
+        tree = self.project / ".worktrees" / "check2_19"
+        self.assertEqual(out, {"card": "t_00000002", "issue": 19, "worktree": str(tree),
+                               "headSha": sha, "model": "g-model", "provider": "g-vendor",
+                               "second": True})
+        self.assertEqual(git(tree, "rev-parse", "HEAD"), sha)
+        self.assertTrue((self.project / ".worktrees" / "check_19").exists())
+        self.assertEqual(self.hermes_calls()[-1], [
+            "create", f"check2 #19 @{sha[:7]}", "--assignee", "if-checker", "--workspace",
+            f"dir:{tree}", "--body-file", str(self.brief), "--skill", "issue-flow-checker",
+            "--idempotency-key", f"if-check2:19:{sha}", "--model", "g-model",
+            "--provider", "g-vendor", "--json"])
+
+    def test_second_check_needs_the_setting(self):
+        for second in (None, {"model": "g-model"}, {"provider": "g-vendor"}, "g-model"):
+            self.write_settings(modelStandard="m-std", secondCheck=second)
+            result = self.check(None, "--second")
+            self.assertEqual(result.returncode, 1, second)
+            self.assertEqual(result.stderr.strip(), "cards.py: --second: --second needs secondCheck "
+                             "with model and provider in .issue-flow.hermes.json")
+        self.assertEqual(self.hermes_calls(), [])
+        self.assertFalse((self.project / ".worktrees" / "check2_19").exists())
+
+    def test_second_check_refuses_a_tier_or_a_model(self):
+        self.second_settings(model="g-model", provider="g-vendor")
+        result = self.check(None, "--second", "--tier", "standard")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.strip(),
+                         "cards.py: second: give --second without --tier and --model")
+        self.assertEqual(self.check(None, "--second", "--model", "x").returncode, 1)
+        self.assertEqual(self.hermes_calls(), [])
+
+    def test_second_verdict_removes_only_the_second_tree(self):
+        self.second_settings(model="g-model", provider="g-vendor")
+        sha = self.head()
+        self.assertEqual(self.check(sha).returncode, 0)
+        card = json.loads(self.check(sha, "--second").stdout)["card"]
+        state = self.hermes()
+        state["cards"][card]["task"]["status"] = "done"
+        state["cards"][card]["runs"] = [{"outcome": "completed", "summary": "ok",
+                                         "metadata": {"verdict": "pass"}}]
+        self.set_hermes(**state)
+        out = self.ok("check-verdict", "--issue", "19", "--card", card, "--second")
+        self.assertEqual(out, {"card": card, "issue": 19, "verdict": {"verdict": "pass"},
+                               "summary": "ok"})
+        self.assertFalse((self.project / ".worktrees" / "check2_19").exists())
+        self.assertTrue((self.project / ".worktrees" / "check_19").exists())
+
     def test_replaces_an_existing_check_worktree(self):
         first = self.head()
         self.assertEqual(self.check(first).returncode, 0)
@@ -297,6 +353,36 @@ class CheckTest(CardsTest):
         self.assertEqual(git(tree, "rev-parse", "HEAD"), second)
         self.assertFalse((tree / "scratch.txt").exists())
         self.assertEqual(len(self.hermes()["cards"]), 2)
+
+
+class DesignLaunchTest(CardsTest):
+    # contract 12.19: a worker for visual design work on the model of another vendor
+    def test_design_worker_takes_model_and_provider_from_the_setting(self):
+        self.write_settings(modelStandard="m-std",
+                            designWorker={"model": "g-design", "provider": "g-vendor"})
+        out = json.loads(self.launch("--design").stdout)
+        tree = self.project / ".worktrees" / "worker_19"
+        self.assertEqual(out, {"card": "t_00000001", "issue": 19, "branch": BRANCH,
+                               "worktree": str(tree),
+                               "baseSha": git(self.project, "rev-parse", "origin/main"),
+                               "model": "g-design", "provider": "g-vendor"})
+        self.assertEqual(self.hermes_writes(), [[
+            "create", "#19 demo", "--assignee", "if-worker", "--workspace", f"worktree:{tree}",
+            "--branch", BRANCH, "--body-file", str(self.brief), "--skill", "issue-flow-worker",
+            "--idempotency-key", "if-issue:19", "--model", "g-design", "--provider", "g-vendor",
+            "--json"]])
+
+    def test_design_needs_the_setting_and_no_tier(self):
+        result = self.launch("--design")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.strip(), "cards.py: --design: --design needs designWorker "
+                         "with model and provider in .issue-flow.hermes.json")
+        self.write_settings(designWorker={"model": "g-design", "provider": "g-vendor"})
+        result = self.launch("--design", "--tier", "standard")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.strip(),
+                         "cards.py: design: give --design without --tier and --model")
+        self.assertEqual(self.hermes_writes(), [])
 
 
 class VerdictTest(CardsTest):
