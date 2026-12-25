@@ -68,7 +68,7 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
 | `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
 | `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26; a run without an operator, section 12.28) |
-| `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim |
+| `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim (now patched; the label `from:<slug>`, section 12.36) |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
 | `U/agents/issue-worker.md` | `skills/issue-flow-worker/SKILL.md` | deferred |
@@ -2680,7 +2680,72 @@ Reserved for issue #30. Not built yet.
 
 ### 12.36 Skills: projects of one plan
 
-Reserved for issue #31. Not built yet.
+**Cause.** After a hand-off (12.32), one plan lives in several projects. The skills did not say
+how a project asks another one for a change. They did not say what a PM does with its copy of
+the main plan.
+
+**The change is text only.** No script and no plugin changes. The rules hold in a repository
+whose `docs/specs/spec.md` has `parent`, or that has `docs/specs/program/`. A repository
+with neither behaves as before.
+
+**The rules.** The PM skill holds them in the section `A project that is part of a plan`:
+
+1. `docs/specs/program/` is a read-only copy of the main plan. No worker and no PM changes it.
+2. A change that a project needs in another one is an issue on the repository of the other
+   one. The PM searches the open issues there first. When one asks for the change, the PM uses
+   it. Otherwise the PM creates one issue with the label `from:<slug>` and no `status:` label.
+   `<slug>` is the slug of the asking project in `projects.py list`. The PM creates the label
+   when it is missing. The text says what is needed, why, and which issue waits. The waiting
+   issue gets `status:blocked` with a link. The PM never writes to the board, a branch or a
+   spec of the other project.
+3. An issue with a `from:` label is triaged like an issue of a person. When it changes a
+   contract of the spec, it is a question of the plan: it gets `status:needs-feedback`, and
+   rule 4 applies. When it is done, the PM comments on it that the change is done.
+4. A change of the main plan goes to the owner of the idea. Such a change is a contract
+   between repositories, or one repository more or less. The PM parks it as a card, with an
+   operator too. The PM never sends it into a planning room. The plan is changed only with
+   `idea amend` (12.33).
+
+**Texts.**
+
+The sentence in the `conventions` of each worker brief:
+
+    docs/specs/program/ is a read-only copy of the main plan. Do not change it.
+
+The title of the parked card, where `<idea>` is `parent.idea` of the spec:
+
+    WILL: amend the plan <idea>: <change>
+
+The line in an issue that needs a change of another repository:
+
+    Depends on <owner>/<name>: <need>
+
+**Other places.**
+
+- Stage A, dependencies: the line above is a need of another repository (rule 2).
+- Stage A step 3 (`Unblock`): a blocker can be an issue of another repository. The PM reads it
+  there. It is resolved when the issue is closed, or a comment there says that the change is
+  done.
+- `references/labels.md`: the label `from:<slug>`, color `BFDADC`.
+- `spec-to-issues`: it makes no issue from `docs/specs/program/`. A need of another repository
+  is the line above in the sub-issue. It creates no issue for it.
+- `spec-update`: it refuses each edit in `docs/specs/program/`, and names `idea amend`.
+
+**The changed files.**
+
+| File | What changed |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | The new section, Stage A dependencies and Stage A step 3 |
+| `skills/issue-flow-pm/references/labels.md` | The label `from:<slug>` |
+| `skills/spec-to-issues/SKILL.md` | No issue from the copy; the line for a need of another repository |
+| `skills/spec-update/SKILL.md` | The refusal |
+| `tests/test_skill_texts.py` | The tests |
+| `upstream.lock` | `labels.md` is `patched` |
+
+**Tests**, in `tests/test_skill_texts.py`: `PlanProjectPmTest` and `PlanProjectReferenceTest`.
+They assert the sentences of the rules. One test reads each Markdown file of the skills. It
+fails when a file names `upstream-requests` or a card on another project's board. Not run live
+at the time of writing: a request between two projects.
 
 ### 12.37 The state of a plan in a file
 

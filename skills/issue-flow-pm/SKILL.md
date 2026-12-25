@@ -193,6 +193,37 @@ that card.
 5. **The run instructions can change while the run works.** When the kickoff text names a
    file, read that file again at each digest.
 
+## A project that is part of a plan
+
+This section applies when `docs/specs/spec.md` has `parent` in its front matter, or
+`docs/specs/program/` is there. `docs/specs/program/repositories.json` then names the other
+repositories of the plan.
+
+1. **`docs/specs/program/` is a read-only copy of the main plan.** No worker and no PM changes
+   it. Put this sentence in the `conventions` of each worker brief:
+   `docs/specs/program/ is a read-only copy of the main plan. Do not change it.`
+2. **A change that this project needs in another one is an issue there.** This includes a
+   `Depends on <owner>/<name>: <need>` line, when that repository does not have the need yet.
+   - Name the other repository in each call (`--repo <owner>/<name>` on `gh` and `tea`).
+     `forge.py` works only on this repository.
+   - Search the open issues of that repository first. When one asks for the change, use it,
+     and do not create a second one.
+   - Otherwise create one issue there, with the label `from:<slug>` and no `status:` label.
+     `<slug>` is the slug of this project in `projects.py list`. Create the label there when
+     it is missing.
+   - Write in its text what is needed, why, and the issue here that waits.
+   - Set the issue here to `status:blocked`, with a comment that links the issue there.
+   - Never write to the board, a branch or a spec of the other project.
+3. **An issue with a `from:` label on this repository is triaged like an issue of a person.**
+   When it changes a contract of the spec, it is a question of the plan: set
+   `status:needs-feedback` and follow point 4. When it is done, comment on it that the change
+   is done. The asking PM finds it in its sweep of its blocked issues (Stage A step 3).
+4. **A change of the main plan goes to the owner of the idea.** Such a change is a contract
+   between repositories, or one repository more or less. Park it as a card
+   `WILL: amend the plan <idea>: <change>`, also with an operator (*Unattended run* point 4
+   says how). `<idea>` is `parent.idea` of the spec. Never send it into a planning room. The
+   plan is changed only with `idea amend`.
+
 ## The batch model — CI runs once per batch, not once per issue
 
 The unit of CI and of merging into dev is the **batch**, not the issue. Full mechanics in
@@ -621,7 +652,7 @@ every single verdict buys nothing and costs a full-context pass each time.
    - **Skip** `status:blocked` / `status:needs-feedback` (but re-check, step 4) and `flow:status`.
    - **Prefer** `status:ready`; among those `priority:high` first, then oldest.
    - **Untriaged** (no status label): read it. Clear and actionable → `status:ready`. Unclear → `status:needs-feedback` + comment the specific questions.
-   - **Dependencies:** an issue whose body says `Depends on #<n>` with `#<n>` still open is not independently schedulable — either put it **in the same batch as its dependency, sequenced after it** (preferred when both are ready), or `forge.issue.status.set <n> status:blocked` (removes `status:ready` when triage already set it) naming the dependency. When a dependency closes, unblock its dependents (step 3).
+   - **Dependencies:** an issue whose body says `Depends on #<n>` with `#<n>` still open is not independently schedulable — either put it **in the same batch as its dependency, sequenced after it** (preferred when both are ready), or `forge.issue.status.set <n> status:blocked` (removes `status:ready` when triage already set it) naming the dependency. When a dependency closes, unblock its dependents (step 3). A line `Depends on <owner>/<name>: <need>` is a need of another repository (*A project that is part of a plan* point 2).
 2. **Epics → sub-issues.** If an actionable-looking item is actually an **epic** (labeled `type:epic`, or a large item whose body is a checklist of work rather than a single change) **and it has no sub-issues yet**, it is a roadblock — do **not** try to implement it. Decompose it instead:
    - Draft the breakdown (you may delegate the *drafting* to a planning subagent that returns proposed sub-issues; the PM reviews and creates them). Write the acceptance criteria of each sub-issue by [criteria.md](references/criteria.md).
    - Create each sub-issue (`forge.issue.create`), link it to the epic as a native **sub-issue** where the forge has them (GitHub does, with `forge.py sublink <epic> <child>`;
@@ -629,7 +660,7 @@ every single verdict buys nothing and costs a full-context pass each time.
      `Part of #<epic>` + a task-list checkbox in the epic body. Label each `status:ready` if actionable, else `status:needs-feedback` with the open questions.
    - Label the epic `type:epic` and `status:blocked` (blocked on its children); comment listing the sub-issues created. The epic closes when its children do.
    - If the decomposition itself needs product decisions (scope/priorities unclear), label the epic `status:needs-feedback`, ask, and do **not** invent scope.
-3. **Unblock.** Re-check `status:blocked` issues: if the named blocker is resolved (e.g. a depended-on issue merged), `forge.issue.status.set <n> status:ready` (removes `status:blocked`).
+3. **Unblock.** Re-check `status:blocked` issues: if the named blocker is resolved (e.g. a depended-on issue merged), `forge.issue.status.set <n> status:ready` (removes `status:blocked`). A blocker can be an issue of another repository (*A project that is part of a plan*). Read it there (`--repo <owner>/<name>`). It is resolved when that issue is closed, or a comment there says that the change is done.
 4. **Feedback policy (park by default, ask only when it pays).** Gather every open
    `status:needs-feedback` item with a pending question (from triage, a worker, a
    semantic conflict, or a deploy). Then:

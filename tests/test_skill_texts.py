@@ -490,5 +490,81 @@ class ReviewWithoutSignInTest(TextCase):
         ])
 
 
+class PlanProjectPmTest(TextCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+
+    def test_the_section_has_its_four_points(self):
+        section = between(self.skill, "## A project that is part of a plan", "## ")
+        self.assertEqual(re.findall(r"^(\d)\. \*\*(.+?)\*\*", section, re.M | re.S), [
+            ("1", "`docs/specs/program/` is a read-only copy of the main plan."),
+            ("2", "A change that this project needs in another one is an issue there."),
+            ("3", "An issue with a `from:` label on this repository is triaged like an issue of a person."),
+            ("4", "A change of the main plan goes to the owner of the idea."),
+        ])
+        self.assert_rules(section, [
+            "`docs/specs/spec.md` has `parent` in its front matter, or `docs/specs/program/` is there",
+            "No worker and no PM changes it.",
+            "`docs/specs/program/ is a read-only copy of the main plan. Do not change it.`",
+            "Search the open issues of that repository first.",
+            "do not create a second one",
+            "create one issue there, with the label `from:<slug>`",
+            "`<slug>` is the slug of this project in `projects.py list`.",
+            "Create the label there when it is missing.",
+            "what is needed, why, and the issue here that waits",
+            "Set the issue here to `status:blocked`, with a comment that links the issue there.",
+            "Never write to the board, a branch or a spec of the other project.",
+            "When it changes a contract of the spec, it is a question of the plan",
+            "When it is done, comment on it",
+            "The asking PM finds it in its sweep of its blocked issues (Stage A step 3).",
+            "a contract between repositories, or one repository more or less",
+            "`WILL: amend the plan <idea>: <change>`",
+            "Never send it into a planning room.",
+            "`idea amend`",
+        ])
+
+    def test_stage_a_reads_a_blocker_of_another_repository(self):
+        stage = between(self.skill, "## Stage A — ", "## ")
+        unblock = between(stage, "3. **Unblock.**", "4. ")
+        self.assert_rules(unblock, [
+            "A blocker can be an issue of another repository",
+            "Read it there (`--repo <owner>/<name>`).",
+            "It is resolved when that issue is closed, or a comment there says that the change is done.",
+        ])
+        self.assert_rules(stage, ["A line `Depends on <owner>/<name>: <need>` is a need of another repository"])
+
+
+class PlanProjectReferenceTest(TextCase):
+    def test_labels_md_has_the_source_label(self):
+        text = read("issue-flow-pm/references/labels.md")
+        self.assert_rules(between(text, "## Source", "## "), [
+            "| `from:<slug>` | `BFDADC` |",
+            "Triage it like an issue of a person",
+            "*A project that is part of a plan*",
+        ])
+
+    def test_spec_to_issues_makes_no_issue_from_the_copy(self):
+        self.assert_rules(read("spec-to-issues/SKILL.md"), [
+            "**`docs/specs/program/` is a read-only copy of the main plan.** Make no issue from it.",
+            "A need of another repository is a dependency in the issue text, not an issue here.",
+            "`Depends on <owner>/<name>: <need>`",
+        ])
+
+    def test_spec_update_refuses_to_edit_the_copy(self):
+        self.assert_rules(read("spec-update/SKILL.md"), [
+            "Refuse each edit in `docs/specs/program/`, in both modes",
+            "is made only with `idea amend`",
+        ])
+
+    def test_no_skill_asks_through_a_file_or_a_board_of_another_project(self):
+        for path in sorted(SKILLS.rglob("*.md")):
+            text = flat(path.read_text(encoding="utf-8")).lower()
+            for old in ("upstream-requests", "card on the board of the other project",
+                        "card on another project"):
+                with self.subTest(file=str(path.relative_to(ROOT)), old=old):
+                    self.assertNotIn(old, text)
+
+
 if __name__ == "__main__":
     unittest.main()
