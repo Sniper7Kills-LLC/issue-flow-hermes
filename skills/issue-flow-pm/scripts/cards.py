@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Kanban card state changes together with their forge trace, for the PM.
+"""Kanban card state changes together with their forge trace, and the board wait, for the PM.
 
     python3 cards.py [--project DIR] [--board SLUG] <command> ...
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
-answer, block-reason, finish, verify, verify-verdict, review-card.
-See docs/phase2-contract.md sections 5, 8.1 and 9.1. Success: exit 0 and one JSON object on one line.
+answer, block-reason, finish, verify, verify-verdict, review-card, wait.
+See docs/phase2-contract.md sections 5, 8.1, 9.1 and 12.25.
+Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
 3 the issue was already escalated, 4 another browser card (`if-explorer` or `if-verifier`)
@@ -21,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,6 +35,12 @@ RUN_ID_RE = re.compile(r"\d{4}-\d{2}-\d{2}-[a-z0-9-]+")
 SLUG_RE = re.compile(r"[a-z0-9-]+")
 BROWSER_ASSIGNEES = ("if-explorer", "if-verifier")
 TIER_KEYS = {"light": "modelLight", "standard": "modelStandard", "strong": "modelStrong"}
+# `wait` (contract 12.25): the statuses that end it, and the titles of a card for the operator.
+READY_STATUSES = ("review", "blocked", "done", "archived")
+PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
+# A test replaces both, so that no test sleeps.
+clock = time.monotonic
+pause = time.sleep
 
 
 class CardsError(Exception):
@@ -551,6 +559,83 @@ def cmd_finish(ctx, args):
             "status": args.status}
 
 
+def cmd_wait(ctx, args):
+    """Block until a named card is ready, a parked card changes, or the timeout ends.
+
+    Read only (contract 12.25). Fails on an unknown card and after three failed looks in a row.
+    """
+    if args.interval < 1:
+        fail("wait", "--interval must be 1 or more")
+    if args.timeout < 0:
+        fail("wait", "--timeout must be 0 or more")
+    start = clock()
+    first_parked = None
+    failures = 0
+    while True:
+        try:
+            cards = look(ctx)
+        except CardsError as error:
+            failures += 1
+            if failures == 3:
+                fail("wait", "the board could not be read three times: "
+                             + str(error).removeprefix("wait: "))
+        else:
+            failures = 0
+            for card in args.card:
+                if card not in cards:
+                    fail("wait", f"no card {card} on board {ctx.board}")
+            parked = parked_cards(cards)
+            if first_parked is None:
+                first_parked = parked
+            named = [{"id": c, "status": cards[c]["status"], "title": cards[c].get("title"),
+                      "ready": cards[c]["status"] in READY_STATUSES} for c in args.card]
+            changed = parked_changes(first_parked, parked)
+        waited = clock() - start
+        # A timeout needs one good look, else there is nothing to report.
+        if first_parked is not None:
+            reason = ("card" if any(c["ready"] for c in named)
+                      else "parked" if changed
+                      else "timeout" if waited >= args.timeout else None)
+            if reason:
+                return {"reason": reason, "cards": named, "parked": changed,
+                        "waited": int(waited)}
+        left = args.timeout - waited
+        pause(min(args.interval, left) if left > 0 else args.interval)
+
+
+def look(ctx):
+    """Return `{id: task}` of every card of the board, the archived cards included."""
+    out = ctx.kanban("wait", "list", "--json", "--archived")
+    try:
+        cards = json.loads(out)
+        if not isinstance(cards, list):
+            raise ValueError
+        # A card without an id or a status is a failed look, not a traceback later.
+        return {card["id"]: {**card, "status": card["status"]} for card in cards}
+    except (ValueError, KeyError, TypeError):
+        fail("wait", "`list --json` printed no JSON list")
+
+
+def parked_cards(cards):
+    """Return the parked cards of one look: no assignee, and a parked title prefix."""
+    return {cid: card for cid, card in cards.items()
+            if not card.get("assignee") and (card.get("title") or "").startswith(PARKED_PREFIXES)}
+
+
+def parked_changes(before, after):
+    """Return one `{id, title, from, to}` for each parked card that is new, gone or moved.
+
+    `from` is null for a new card. `to` is null for a card that is no longer a parked card.
+    """
+    changes = []
+    for cid in {**before, **after}:
+        old, new = before.get(cid), after.get(cid)
+        was, now = (c["status"] if c else None for c in (old, new))
+        if was != now:
+            changes.append({"id": cid, "title": (new or old)["title"], "from": was, "to": now})
+    return changes
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--project", default=".")
@@ -585,6 +670,8 @@ def build_parser():
         tier={"choices": tiers}, model={}, title={}, max_runtime={}, remote={"default": "origin"})
     add("finish", issue=req_int, card=req, summary={}, status={},
         keep_remote_branch={"action": "store_true"}, remote={"default": "origin"})
+    add("wait", card={"action": "append", "required": True},
+        timeout={"type": int, "default": 520}, interval={"type": int, "default": 20})
     return parser
 
 
@@ -592,7 +679,7 @@ COMMANDS = {"launch": cmd_launch, "check": cmd_check, "check-verdict": cmd_check
             "rework": cmd_rework, "checkpoint": cmd_checkpoint, "escalate": cmd_escalate,
             "step-up": cmd_step_up, "answer": cmd_answer, "block-reason": cmd_block_reason,
             "verify": cmd_verify, "verify-verdict": cmd_verify_verdict, "finish": cmd_finish,
-            "review-card": cmd_review_card}
+            "review-card": cmd_review_card, "wait": cmd_wait}
 
 
 def main(argv=None):

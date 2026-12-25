@@ -5,6 +5,9 @@ Real temporary git repositories with a local bare `origin`; a fake `gh` and a fa
 network, the real forge CLIs, `hermes`, or a real Kanban board.
 """
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -13,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "skills" / "issue-flow-pm" / "scripts" / "cards.py"
@@ -1370,6 +1374,243 @@ class ReviewCardTest(CardExtras, CardsTest):
         self.ok("review-card", "--role", "auditor", "--run", "2026-12-02-next", "--brief-file",
                 str(self.brief))
         self.assertEqual(len(self.hermes()["cards"]), 2)
+
+
+def load_cards():
+    spec = importlib.util.spec_from_file_location("cards_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class WaitTest(CardExtras, CardsTest):
+    """`wait` with a replaced clock and pause: each pause applies the next board change."""
+
+    def setUp(self):
+        super().setUp()
+        self.module = load_cards()
+        self.now = 1000.0
+        self.pauses = []
+        self.changes = []
+
+    def pause(self, seconds):
+        self.pauses.append(seconds)
+        if len(self.pauses) > 200:
+            raise AssertionError("wait does not end")
+        self.now += seconds
+        if self.changes:
+            self.changes.pop(0)()
+
+    def card(self, cid, status, title, assignee="if-worker"):
+        return self.add_card(cid, status, title=title, assignee=assignee)
+
+    def set_task(self, cid, **fields):
+        state = self.hermes()
+        state["cards"][cid]["task"].update(fields)
+        self.set_hermes(**state)
+
+    def remove_card(self, cid):
+        state = self.hermes()
+        del state["cards"][cid]
+        self.set_hermes(**state)
+
+    def fail_looks(self, count):
+        state = self.hermes()
+        state["failList"] = count
+        self.set_hermes(**state)
+
+    def wait(self, *args):
+        """Return (exit code, stdout, stderr) of one `wait` in this process."""
+        argv = ["--project", str(self.project), "--board", BOARD, "wait", *args]
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(self.module, "clock", lambda: self.now), \
+                mock.patch.object(self.module, "pause", self.pause), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                self.module.main(argv)
+            except SystemExit as stop:
+                code = stop.code
+        return code, out.getvalue(), err.getvalue()
+
+    def result(self, *args):
+        code, out, err = self.wait(*args)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(out.splitlines()), 1)
+        return json.loads(out)
+
+    def named(self, cid, status, title, ready):
+        return {"id": cid, "status": status, "title": title, "ready": ready}
+
+    def test_ends_at_once_for_each_ready_status(self):
+        for status in ("review", "blocked", "done", "archived"):
+            with self.subTest(status):
+                self.card("t_one", status, "#19 demo")
+                self.pauses = []
+                self.assertEqual(self.result("--card", "t_one"), {
+                    "reason": "card",
+                    "cards": [self.named("t_one", status, "#19 demo", True)],
+                    "parked": [], "waited": 0})
+                self.assertEqual(self.pauses, [])
+
+    def test_ends_when_a_named_card_reaches_each_ready_status(self):
+        for status in ("review", "blocked", "done", "archived"):
+            with self.subTest(status):
+                self.card("t_one", "running", "#19 demo")
+                self.card("t_two", "ready", "#20 demo")
+                self.pauses = []
+                self.changes = [lambda: None,
+                                lambda s=status: self.set_task("t_one", status=s)]
+                self.assertEqual(self.result("--card", "t_two", "--card", "t_one"), {
+                    "reason": "card",
+                    "cards": [self.named("t_two", "ready", "#20 demo", False),
+                              self.named("t_one", status, "#19 demo", True)],
+                    "parked": [], "waited": 40})
+                self.assertEqual(self.pauses, [20, 20])
+
+    def test_the_command_line_prints_one_json_line(self):
+        self.card("t_one", "review", "#19 demo")
+        self.assertEqual(self.ok("wait", "--card", "t_one"), {
+            "reason": "card", "cards": [self.named("t_one", "review", "#19 demo", True)],
+            "parked": [], "waited": 0})
+
+    def test_a_card_that_is_not_named_and_not_parked_does_not_end_it(self):
+        self.card("t_one", "running", "#19 demo")
+        self.card("t_other", "running", "#20 demo")
+        self.changes = [lambda: self.set_task("t_other", status="review"),
+                        lambda: self.set_task("t_other", status="done"),
+                        lambda: self.card("t_new", "blocked", "#21 demo"),
+                        lambda: self.remove_card("t_other")]
+        self.assertEqual(self.result("--card", "t_one", "--timeout", "100"), {
+            "reason": "timeout",
+            "cards": [self.named("t_one", "running", "#19 demo", False)],
+            "parked": [], "waited": 100})
+        self.assertEqual(self.changes, [])
+
+    def parked_result(self, change):
+        self.card("t_one", "running", "#19 demo")
+        self.changes = [change]
+        return self.result("--card", "t_one")
+
+    def assert_parked(self, out, cid, title, before, after):
+        self.assertEqual(out, {
+            "reason": "parked",
+            "cards": [self.named("t_one", "running", "#19 demo", False)],
+            "parked": [{"id": cid, "title": title, "from": before, "to": after}],
+            "waited": 20})
+
+    def test_a_new_parked_card_ends_it(self):
+        for prefix in ("WILL:", "OPS:", "AIBOX:"):
+            with self.subTest(prefix):
+                self.set_hermes(cards={}, keys={})
+                self.now, self.pauses = 1000.0, []
+                out = self.parked_result(
+                    lambda p=prefix: self.card("t_park", "blocked", f"{p} a key", assignee=None))
+                self.assert_parked(out, "t_park", f"{prefix} a key", None, "blocked")
+
+    def test_a_changed_parked_card_ends_it(self):
+        self.card("t_park", "blocked", "WILL: pick a name", assignee=None)
+        out = self.parked_result(lambda: self.set_task("t_park", status="ready"))
+        self.assert_parked(out, "t_park", "WILL: pick a name", "blocked", "ready")
+
+    def test_an_archived_parked_card_is_a_changed_card(self):
+        self.card("t_park", "blocked", "OPS: restart", assignee=None)
+        out = self.parked_result(lambda: self.set_task("t_park", status="archived"))
+        self.assert_parked(out, "t_park", "OPS: restart", "blocked", "archived")
+
+    def test_a_vanished_parked_card_ends_it(self):
+        self.card("t_park", "todo", "AIBOX: a model", assignee=None)
+        out = self.parked_result(lambda: self.remove_card("t_park"))
+        self.assert_parked(out, "t_park", "AIBOX: a model", "todo", None)
+
+    def test_a_parked_title_with_an_assignee_is_not_a_parked_card(self):
+        self.card("t_one", "running", "#19 demo")
+        self.card("t_work", "running", "WILL: a worker card")
+        self.changes = [lambda: self.set_task("t_work", status="blocked"),
+                        lambda: self.card("t_new", "ready", "OPS: another worker card"),
+                        lambda: self.remove_card("t_work")]
+        out = self.result("--card", "t_one", "--timeout", "80")
+        self.assertEqual((out["reason"], out["parked"]), ("timeout", []))
+        self.assertEqual(self.changes, [])
+
+    def test_a_named_card_and_a_parked_card_in_one_look(self):
+        self.card("t_one", "running", "#19 demo")
+
+        def both():
+            self.set_task("t_one", status="review")
+            self.card("t_park", "blocked", "WILL: a key", assignee=None)
+
+        self.changes = [both]
+        self.assertEqual(self.result("--card", "t_one"), {
+            "reason": "card",
+            "cards": [self.named("t_one", "review", "#19 demo", True)],
+            "parked": [{"id": "t_park", "title": "WILL: a key", "from": None, "to": "blocked"}],
+            "waited": 20})
+
+    def test_the_default_timeout_is_520_and_the_default_interval_is_20(self):
+        self.card("t_one", "running", "#19 demo")
+        self.assertEqual(self.result("--card", "t_one"), {
+            "reason": "timeout",
+            "cards": [self.named("t_one", "running", "#19 demo", False)],
+            "parked": [], "waited": 520})
+        self.assertEqual(self.pauses, [20] * 26)
+
+    def test_the_last_pause_stops_at_the_timeout(self):
+        self.card("t_one", "running", "#19 demo")
+        out = self.result("--card", "t_one", "--timeout", "25", "--interval", "10")
+        self.assertEqual((out["reason"], out["waited"]), ("timeout", 25))
+        self.assertEqual(self.pauses, [10, 10, 5])
+
+    def test_one_and_two_failed_looks_do_not_end_it(self):
+        self.card("t_one", "running", "#19 demo")
+        self.changes = [lambda: self.fail_looks(1), lambda: None,
+                        lambda: self.fail_looks(2), lambda: None,
+                        lambda: self.set_task("t_one", status="done")]
+        self.assertEqual(self.result("--card", "t_one"), {
+            "reason": "card", "cards": [self.named("t_one", "done", "#19 demo", True)],
+            "parked": [], "waited": 100})
+
+    def test_failed_looks_at_the_start_are_tried_again_past_the_timeout(self):
+        self.card("t_one", "running", "#19 demo")
+        self.fail_looks(2)
+        self.assertEqual(self.result("--card", "t_one", "--timeout", "0"), {
+            "reason": "timeout",
+            "cards": [self.named("t_one", "running", "#19 demo", False)],
+            "parked": [], "waited": 40})
+
+    def test_three_failed_looks_end_it(self):
+        self.card("t_one", "running", "#19 demo")
+        self.changes = [lambda: self.fail_looks(3)]
+        self.assertEqual(self.wait("--card", "t_one"), (
+            1, "", "cards.py: wait: the board could not be read three times: "
+                   "fake hermes: the board is locked\n"))
+        self.assertEqual(self.pauses, [20, 20, 20])
+
+    def test_output_that_is_no_json_list_is_a_failed_look(self):
+        self.env["ISSUE_FLOW_HERMES_BIN"] = shutil.which("true")
+        self.assertEqual(self.wait("--card", "t_one"), (
+            1, "", "cards.py: wait: the board could not be read three times: "
+                   "`list --json` printed no JSON list\n"))
+
+    def test_an_unknown_card_is_an_error(self):
+        self.card("t_one", "review", "#19 demo")
+        self.assertEqual(self.wait("--card", "t_one", "--card", "t_ab12"), (
+            1, "", "cards.py: wait: no card t_ab12 on board testboard\n"))
+        self.assertEqual(self.pauses, [])
+
+    def test_an_interval_below_1_and_a_timeout_below_0_are_errors(self):
+        self.assertEqual(self.wait("--card", "t_one", "--interval", "0"),
+                         (1, "", "cards.py: wait: --interval must be 1 or more\n"))
+        self.assertEqual(self.wait("--card", "t_one", "--timeout", "-1"),
+                         (1, "", "cards.py: wait: --timeout must be 0 or more\n"))
+        self.assertEqual(self.hermes_calls(), [])
+
+    def test_makes_no_write(self):
+        self.card("t_one", "running", "#19 demo")
+        self.changes = [lambda: self.set_task("t_one", status="review")]
+        self.result("--card", "t_one")
+        self.assertEqual(self.hermes_calls(), [["list", "--json", "--archived"]] * 2)
+        self.assertEqual(self.gh_calls(), [])
 
 
 if __name__ == "__main__":

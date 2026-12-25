@@ -58,9 +58,9 @@ same call returns the same card. Do not compose the `hermes kanban create` call 
 The scripts of the `issue-flow-pm` skill are in
 `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/`.
 
-A card that `cards.py` creates does not wake this session. Keep the board watch of the
-`issue-flow-pm` skill running (Stage C, *Reading a worker notification*): its exit notice
-is how you learn that a card is `done`. Then run
+A card that `cards.py` creates does not wake this session. Wait for it with
+`cards.py wait --card <id>`, as the `issue-flow-pm` skill says (Stage C, *Reading a worker
+notification*): that is how you learn that a card is `done`. Then run
 `cards.py verify-verdict --card <id>` (exit 2: the card is not `done` yet). It prints the
 `metadata` of the card's last run, whatever the role: that is the verdict JSON. When a
 verdict names a `verdictFile`, read that file for the full report. A card that ends with no

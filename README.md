@@ -302,7 +302,7 @@ Each command checks what already exists and is safe to run again after a failure
 
 | Script | Purpose |
 |---|---|
-| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `finish` |
+| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `finish`. `wait` blocks until a named card or a parked card needs the PM |
 | `forge.py` | Status label swaps that leave exactly one `status:` label, comments, sub-issue links |
 | `worktree.py` | Create and remove the worktree of a card |
 | `preflight.py` | A digest of the repository and tracker state for the start of a session |
@@ -338,8 +338,8 @@ $0.03. The PM session is not in these numbers and costs more than its cards.
   project review with its three roles; the planning skills.
 - **Gitea:** the command forms come from the upstream reference only. Nothing ran against
   a Gitea server.
-- **Events:** a card created through the CLI does not wake the PM session. The PM keeps a
-  background watch on the board.
+- **Events:** a card created through the CLI does not wake the PM session. The PM waits
+  for its cards with `cards.py wait`.
 - **One machine:** the board, the worktrees and the profiles are local. Two operators
   coordinate through the forge, as with the other harnesses.
 - **Browser:** one browser-driving card at a time (verifier or explorer).
