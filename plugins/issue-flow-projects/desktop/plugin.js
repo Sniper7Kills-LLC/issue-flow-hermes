@@ -1416,6 +1416,7 @@ const KIND_TITLES = { index: 'Index', feature: 'Features', page: 'Pages', mockup
 // only a message whose source is this frame's window, with that type and a path that is in the page list, navigates.
 function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onClose }) {
   const { call } = api
+  const readOnly = !idea && project.owner && project.owner !== 'local'
   // An idea's plan is the same package in its planning folder (contract 12.12): the same view over the idea routes.
   const [opened, openPm] = usePmOpen(api, session)
   const slug = project.slug
@@ -1604,7 +1605,7 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
 
   const notices = []
   if (data && data.exists && !data.rendered) {
-    notices.push('The rendered site (spec.html) is missing, so the pages cannot be shown yet. The PM renders it on the next round. You can still comment on a page of the list.')
+    notices.push('The rendered site (spec.html) is missing, so the pages cannot be shown yet. The PM renders it on the next round.' + (readOnly ? '' : ' You can still comment on a page of the list.'))
   } else if (data && data.exists && data.stale) {
     notices.push('The markdown of the spec is newer than the rendered site, so what you read may be out of date. The PM re-renders it on the next round.')
   }
@@ -1619,6 +1620,7 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
       sbtn('Close', onClose)
     ),
     loadingShow && !data ? span(S.quiet, 'Loading the spec…') : null,
+    readOnly ? span(S.quiet, 'This project runs on ' + project.owner + '. Add comments there.') : null,
     h(ErrorBox, { text: show.error }),
     data && !data.exists ? span(S.quiet, idea ? 'This idea has no docs/specs/spec.md yet. The lead writes it in the stage Plan.' : 'This project has no docs/specs/spec.md yet. The PM writes it in the planning step.') : null,
     ...notices.map((n, i) => h('div', { key: 'n' + i, style: S.quiet }, n)),
@@ -1654,16 +1656,16 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
       ? div(
           S.box,
           span(S.title, current ? 'Comments on ' + current.title : 'Comments'),
-          current && !current.id ? span(S.quiet, 'A mockup has no comments of its own. Comment on the feature page that shows it.') : null,
+          !readOnly && current && !current.id ? span(S.quiet, 'A mockup has no comments of its own. Comment on the feature page that shows it.') : null,
           current && current.id && !mine.length ? span(S.quiet, 'No comment on this page yet.') : null,
           ...mine.map(c =>
             h('div', { key: c.id, style: S.comment },
               div(S.row, span(S.chip, c.status), span(S.quiet, titleOf(c) + (c.date ? ' · ' + c.date : '') + (c.author ? ' · ' + c.author : '')),
-                c.removable ? sbtn('Remove comment', () => removeComment(c.id), working) : null),
+                !readOnly && c.removable ? sbtn('Remove comment', () => removeComment(c.id), working) : null),
               div(S.text, c.body))
           ),
           others > 0 ? span(S.quiet, others === 1 ? '1 comment on another page.' : others + ' comments on other pages.') : null,
-          current && current.id
+          !readOnly && current && current.id
             ? div(
                 S.fields,
                 h(Choice, { id: 'ifp-spec-section', label: 'Section', value: form.section, onChange: v => setForm(old => ({ ...old, section: v })), options: sectionOptions, disabled: working }),
@@ -1675,12 +1677,12 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
                 )
               )
             : null,
-          current && current.id ? div(S.row, btn('Add comment', addComment, working || !form.text.trim() || !!problem)) : null,
+          !readOnly && current && current.id ? div(S.row, btn('Add comment', addComment, working || !form.text.trim() || !!problem)) : null,
           busy === 'comment' ? span(S.quiet, 'Saving the comment…') : null,
           h(ErrorBox, { text: error })
         )
       : null,
-    data && data.exists
+    readOnly ? h(ErrorBox, { text: data && data.commentsError }) : data && data.exists
       ? div(
           S.box,
           span(S.title, 'Text for the PM'),
@@ -1833,18 +1835,18 @@ function cardAge(card) {
   return Math.floor(seconds / 3600) + ' h'
 }
 
-function ParkedCard({ card, slug, base, api, onSent }) {
+function ParkedCard({ card, slug, api, onSent }) {
   const [detail, setDetail] = useState(null)
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const asking = useRef(false)
-  const path = base + '/parked/' + encodeURIComponent(card.id)
+  const projectId = encodeURIComponent(slug)
+  const cardId = encodeURIComponent(card.id)
   const id = 'ifp-answer-' + slug + '-' + card.id
   const count = Array.from(text).length
   const invalid = !text.trim() || count > 2000
-  const title = card.title.startsWith(card.parked + ':') ? card.title : card.parked + ': ' + card.title
 
   async function request(send) {
     if (asking.current || (send && invalid)) return
@@ -1853,10 +1855,10 @@ function ParkedCard({ card, slug, base, api, onSent }) {
     setError('')
     try {
       if (send) {
-        await api.call('POST', path + '/answer', { text }, QUICK_MS)
+        await api.call('POST', '/projects/' + projectId + '/parked/' + cardId + '/answer', { text }, QUICK_MS)
         onSent(card.id)
       } else {
-        setDetail(await api.call('GET', path, undefined, QUICK_MS))
+        setDetail(await api.call('GET', '/projects/' + projectId + '/parked/' + cardId, undefined, QUICK_MS))
         setOpen(true)
       }
     } catch (err) {
@@ -1870,7 +1872,7 @@ function ParkedCard({ card, slug, base, api, onSent }) {
   return div(S.comment,
     div(S.row,
       h('button', { type: 'button', style: { ...S.plain, textAlign: 'left', cursor: 'pointer' }, disabled: busy,
-        'aria-expanded': open, onClick: () => open ? setOpen(false) : request(false) }, title),
+        'aria-expanded': open, onClick: () => open ? setOpen(false) : request(false) }, card.title),
       span(S.quiet, card.status + ' · ' + cardAge(card))),
     busy && !open ? span(S.quiet, 'loading') : null,
     open ? div({ ...S.panel, gap: '8px', padding: '8px 0' },
@@ -1891,7 +1893,6 @@ function RemotePanel({ project, api, active, stamp }) {
   const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(false)
   const asking = useRef(false)
-  const base = '/projects/' + encodeURIComponent(slug)
   // Keep each editor mounted during a read, even if the owner does not answer.
   const [parked, setParked] = useState([])
   const [sent, setSent] = useState(false)
@@ -1908,7 +1909,7 @@ function RemotePanel({ project, api, active, stamp }) {
     asking.current = true
     setLoading(true)
     try {
-      const result = await api.call('GET', base + '/remote', undefined, QUICK_MS)
+      const result = await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/remote', undefined, QUICK_MS)
       setReport(result)
       if (result.ok) setParked(result.cards.filter(card => card.parked && !answered.current.has(card.id)))
     } catch (err) {
@@ -1928,7 +1929,7 @@ function RemotePanel({ project, api, active, stamp }) {
       span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
     sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
     parked.length ? span(S.title, 'Waiting for you') : null,
-    ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, base, api, onSent })),
+    ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, api, onSent })),
     loading || !report ? span(S.quiet, 'loading') : report.ok
       ? div(S.row, h(CardCounts, { cards: report.counts, state: 'done' }))
       : div(S.row, h(ErrorBox, { text: owner + ' did not answer: ' + report.error }), sbtn('Try again', load)),

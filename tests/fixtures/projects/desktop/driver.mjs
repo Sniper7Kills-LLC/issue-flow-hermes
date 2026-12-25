@@ -1946,6 +1946,14 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(textOf(findAll('div', n => n.props.role === 'status')[0]), 'Answer sent to thebeast.')
   }
   assert.ok(!pageText().includes('Waiting for you'))
+  await click('Spec')
+  await reply(h, showPath, { ...SPEC, comments: [{ ...SPEC.comments[0], removable: true }] })
+  await reply(h, pagePath('spec.html'), { path: 'spec.html', html: '<p>Read only</p>', warnings: [] })
+  assert.equal(frameInfo().src, '<p>Read only</p>')
+  assert.ok(pageText().includes('Old open comment'))
+  assert.deepEqual([has('ifp-spec-section'), has('ifp-spec-text'), hasButton('Add comment'), hasButton('Remove comment')],
+    [false, false, false, false])
+  assert.equal(findAll('span', n => textOf(n) === 'This project runs on thebeast. Add comments there.').length, 1)
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()
