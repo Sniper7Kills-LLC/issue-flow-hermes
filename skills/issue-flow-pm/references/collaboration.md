@@ -147,7 +147,8 @@ The same sweep reconciles what changed underneath you:
   [worktrees.md](worktrees.md#teardown-is-still-the-pms-job)),
   comment what was completed, free the slot.
 - **Someone pushed to your integration branch** → fetch before every sub-merge; treat
-  their commits as part of the base and resolve conflicts against the updated branch.
+  their commits as part of the base. A member that now conflicts goes back to its worker
+  (SKILL.md Stage C1 step 2).
   Never force-push, never revert someone else's commit without asking.
 - **Someone merged or closed your PR** → accept it, tick the checklist, move to the next
   stage. Do not re-open.

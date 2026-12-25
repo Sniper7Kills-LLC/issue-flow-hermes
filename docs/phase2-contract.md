@@ -66,7 +66,8 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 | Upstream path | Path here | Mode |
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
-| `U/references/finding-policy.md`, `forge.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
+| `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26) |
 | `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
@@ -87,8 +88,9 @@ same commit. Every file under `U/` at the locked commit has exactly one entry.
 ## 3. Settings files read by the scripts
 
 - `.issue-flow.hermes.json` (committed, flat keys): `pluginVersion`, `modelLight`,
-  `modelStandard`, `modelStrong`. A missing file or key means "no model override" for
-  `light` and `standard`, and an error for `strong`. Two optional keys hold an object
+  `modelStandard`, `modelStrong`. A missing file or key means an error for `strong`. For
+  `light` and `standard` it means "no model override" in `verify` and `review-card`, and an
+  error in `launch --tier` and `check --tier` (12.27). Two optional keys hold an object
   `{"model", "provider"}` each: `secondCheck` and `designWorker` (section 12.19).
 - `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug; and
   `notifyTarget`, optional, the `hermes send --to` target for milestone notices (read by
@@ -123,7 +125,9 @@ Commands for both forges, per `references/forge.md`:
 
 Module functions with the same names in snake case (`status_set(project, n, label)`,
 `comment(project, n, body, once=False)`, `comments(project, n, prefixes=())`,
-`labels(project, n)`), which raise `ForgeError`. `cards.py` imports them.
+`labels(project, n)`), which raise `ForgeError`. `cards.py` imports them. The functions for
+pull requests have no command: `pr_view`, `pr_of_branch`, `pr_ready`, `pr_merge_squash`
+(12.26).
 
 Reading on GitHub: `gh issue view <n> --json labels,comments`. Reading on Gitea:
 `tea api /repos/{owner}/{repo}/issues/<n>` and
@@ -153,8 +157,9 @@ hermes kanban --board B comment <id> <text>
 hermes kanban --board B reopen-review <id> --reason <text>      # review -> ready
 hermes kanban --board B unblock <id> --reason <text>            # blocked -> ready
 hermes kanban --board B set-model <id> <model>
+hermes kanban --board B assign <id> <profile>|none      # 12.27
 hermes kanban --board B complete <id> --summary <text>
-hermes kanban --board B list --json [--status S]
+hermes kanban --board B list --json [--status S] [--archived]
 ```
 
 Card statuses: `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`,
@@ -168,13 +173,15 @@ missing steps. On failure the stderr line names the step that failed.
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters. 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <S>`, model from the tier (section 3) or `--model`. 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
-| `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`. 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}` |
+| `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
+| `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. | `{"card", "issue", "verdict": <metadata>, "summary"}` |
-| `rework --issue N --card ID --findings-file F` | 1. Card status must be `review`, else exit 2. 2. Refuse findings over 2048 characters. 3. Card comment: the findings. 4. `reopen-review ID --reason "rework round"`. No label change, no issue comment (the PM has already posted the findings on the forge). | `{"card", "issue", "requeued": true}` |
-| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"`. No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
-| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `; then continue. 2. Card status must be `review` or `blocked`, else exit 2. 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
-| `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after the PM has verified the sub-merge. 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status"}` |
+| `rework --issue N --card ID --findings-file F` | 1. Card status must be `review`, else exit 2. 2. Refuse findings over 2048 characters. 3. Card comment: the findings. 4. `reopen-review ID --reason "rework round"`, one second later when a comment holds a PR URL (12.27). No label change, no issue comment (the PM has already posted the findings on the forge). | `{"card", "issue", "requeued": true}` |
+| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
+| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `, or this call's card comment as the newest one (12.27); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
+| `wait --card ID [--card ID ...] [--timeout S] [--interval S]` | Read only. See 12.25. | `{"reason", "cards", "parked", "waited"}` |
+| `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it. See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
+| `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status"}` |
 
 Exit codes of `cards.py`: 0 done, 1 error, 2 the card is not in a state the command
 accepts, 3 the issue was already escalated.
@@ -214,17 +221,18 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
   card comment `BLOCKED: <reason>`.
 - After `hermes kanban --board B archive <id>`, `create` with the same
   `--idempotency-key` makes a new card. So "archive, then launch or check again" works.
-- A card made through the CLI does not wake the PM chat session.
+- A card made through the CLI does not wake the PM chat session. The PM waits for its cards
+  with `cards.py wait` (12.25).
 
 ### 8.1 New `cards.py` commands
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that failed. 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. 3. The card's `model_override` must equal `modelLight`, else exit 2. 4. Issue comment `worker moved to the standard tier: <TEXT>`, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit). 7. `reopen-review` or `unblock`, reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
-| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Card status must be `blocked`, else exit 2. 2. Refuse text over 2048 characters. 3. Card comment: the text. 4. `unblock ID --reason answered`. 5. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
+| `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that failed. 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. The card's `model_override` must equal `modelLight`, else exit 2. 4. Issue comment `worker moved to the standard tier: <TEXT>`, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit; the message names the room for the file, 12.27). 7. `reopen-review` or `unblock` (with a PR URL in a comment, `assign` first, 12.27), reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
+| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked`, else exit 2. Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. 4. Card comment: the text. 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
 | `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
-| `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
+| `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
 | `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. | `{"card", "verdict", "summary"}` |
 
 `finish` deletes a branch that starts with `issue/` or `fix/`.
@@ -280,7 +288,8 @@ Steps, in order. Each is safe to run again after a failure part-way.
 
 1. Validate. `RUN_ID` matches `YYYY-MM-DD-<slug>` with slug `[a-z0-9-]+`; `SLUG` matches
    `[a-z0-9-]+`. `--flow` is required for an explorer, `--base` for a scribe. `--round`
-   defaults to 1. Refuse a brief over 8192 characters and tier `light` (exit 1).
+   defaults to 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier
+   `light` (exit 1).
 2. Explorer only: exit 4 when a card assigned to `if-explorer` or `if-verifier` is `ready`
    or `running` on this board (`list --json`). Exit code 4 means "another browser card is
    in flight". Other boards are the PM's check, not the script's. The `verify` command
@@ -2002,7 +2011,7 @@ non-empty strings, `model` and `provider`:
 
 | Command | Steps | Output |
 |---|---|---|
-| `check --second --issue N --head-sha SHA --brief-file F` | 1. Refuse a brief over 8192 characters. 2. Refuse `--tier` and `--model`. 3. Read `secondCheck`. 4. When `.worktrees/check2_<N>` exists, remove it. 5. `worktree.py create --task check2_<N> --detach SHA`. 6. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check2:<N>:<SHA>`, `--model`, `--provider`, title `check2 #<N> @<first 7 of SHA>`. No forge write. The first check's worktree and card are not touched. | `{"card", "issue", "worktree", "headSha", "model", "provider", "second": true}` |
+| `check --second --issue N --head-sha SHA --brief-file F` | 1. Refuse a brief over 8192 characters, and the briefs that `check` refuses (12.27). 2. Refuse `--tier` and `--model`. 3. Read `secondCheck`. 4. When `.worktrees/check2_<N>` exists, remove it. 5. `worktree.py create --task check2_<N> --detach SHA`. 6. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check2:<N>:<SHA>`, `--model`, `--provider`, title `check2 #<N> @<first 7 of SHA>`. No forge write. The first check's worktree and card are not touched. | `{"card", "issue", "worktree", "headSha", "model", "provider", "second": true}`, and `warnings` when there is one (12.27) |
 | `check-verdict --second --issue N --card ID` | As `check-verdict`, but it removes `.worktrees/check2_<N>` and leaves `.worktrees/check_<N>`. | as `check-verdict` |
 | `launch --design ...` | As `launch`, but the model and the provider come from `designWorker`. Refuse `--tier` and `--model`. | as `launch`, plus `"provider"` |
 
@@ -2045,15 +2054,333 @@ Reserved for issue #12. Not built yet.
 
 ### 12.25 `cards.py wait`
 
-Reserved for issue #13. Not built yet.
+Cause. No message wakes the PM for a card that `cards.py` creates (section 8). The PM skill
+had a shell loop that compared the whole board. It ended on each `finish`, `answer` or
+`create` of the PM itself, and it printed only `board-changed`. Each such exit cost a turn
+that brought nothing. An answer to a parked card must still reach the PM. Two live PM
+sessions each wrote their own script for this.
+
+    cards.py wait --card ID [--card ID ...] [--timeout SECONDS] [--interval SECONDS]
+
+The command only reads. It blocks until one of these is true, then prints one JSON line and
+exits 0:
+
+- A named card is in `review`, `blocked`, `done` or `archived`. This also ends it when the
+  card is so at the start.
+- A parked card changed. A parked card has no assignee, and its title starts with `WILL:`,
+  `OPS:` or `AIBOX:`. It changed when it has another status than at the start of the
+  command, is new, or is gone.
+- `--timeout` is over. The default is 520 seconds, so that the command fits in one
+  foreground `terminal` call of 600 seconds.
+
+A change of another card does not end the command.
+
+Output:
+
+```
+{"reason": "card"|"parked"|"timeout",
+ "cards": [{"id", "status", "title", "ready": bool}],
+ "parked": [{"id", "title", "from": status or null, "to": status or null}],
+ "waited": seconds}
+```
+
+- `cards` holds each named card, in the order given. `ready` says whether the card has one
+  of the four statuses.
+- `parked` holds only the changed parked cards. `from` is null for a new card. `to` is null
+  for a card that is gone. A card that gets an assignee is no longer a parked card, so it
+  counts as gone.
+- When a named card and a parked card change in the same look, `reason` is `card` and
+  `parked` is filled.
+- `waited` is a whole number of seconds.
+
+A look is one `hermes kanban --board B list --json --archived`. The real CLI has the flag
+`--archived` (checked with `hermes kanban list --help` on 2026-12-25), so the command makes
+no `show` call. The command sends no write. The real `list` itself moves a card whose
+dependencies are clear to `ready` (`recompute_ready` in Hermes).
+
+`--interval` is the pause between two looks. The default is 20 seconds, the minimum is 1.
+The last pause is shorter when the timeout is nearer.
+
+A failed look is one where `list` fails or prints no JSON list. The command tries again
+after the interval. Three failed looks in a row are an error. A look that succeeds resets
+the count. A timeout needs one good look: until then the command tries again. After the
+timeout it prints the cards of the last good look.
+
+Messages (exit 1, nothing on stdout):
+
+```
+cards.py: wait: the board could not be read three times: <reason>
+cards.py: wait: no card <id> on board <board>
+cards.py: wait: --interval must be 1 or more
+cards.py: wait: --timeout must be 0 or more
+```
+
+`<reason>` is the last line that the failed `list` printed. For output that is no JSON
+list, it is this text:
+
+```
+`list --json` printed no JSON list
+```
+
+PM rules (skill `issue-flow-pm`, Stage C). With an operator, the PM runs the command in the
+background with a notification, and starts it again after each exit while cards are open. In
+a run with no operator, it runs the command in the foreground again and again, and `timeout`
+is not an event. It names only cards whose result it has not handled. After `parked` it reads
+the last comment of that card.
+
+Tests: `WaitTest` in `tests/test_cards.py`, with the fake `hermes` and a replaced clock and
+pause, so that no test sleeps. The fake `list` leaves archived cards out without
+`--archived`, as the real CLI does. Not run live at the time of writing: a PM session that
+waits with this command.
 
 ### 12.26 `cards.py merge`
 
-Reserved for issue #14. Not built yet.
+Cause. A member merges only when its checks are green on the same commit. This rule was a
+text for the PM, and the PM ran it with shell lines. Seen live on 2026-12-25:
+
+- A pipe hid the exit code of the script that read the verdicts. A member merged with one
+  criterion that was not met.
+- A merge failed on a conflict, and `cards.py finish` ran after it. It set `status:batched`
+  and deleted the remote branch. That closed the pull request.
+- Two members were checked at the same time and then conflicted. That cost two more checks.
+
+Two PMs each wrote their own script with the same refusals.
+
+    cards.py merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]
+
+The command merges one member of a batch into its integration branch. It does not merge a
+batch pull request, a standalone pull request or the pull request of a fix worker. Steps, in
+order. A refusal in steps 1 to 4 makes no forge write, no board write and no branch change.
+Step 4 updates only the tracking branch of the base.
+
+1. The worker card is in `review`. Its branch starts with `issue/<N>-`.
+2. Read the pull request. It is open, its head branch is the branch of the card, and its base
+   starts with `epic/` or `batch/`. Its head SHA is the checked commit.
+3. Read the check cards. `--check2` is required when `.issue-flow.hermes.json` has
+   `secondCheck`. Without `secondCheck` one check is enough, but a `--check2` that is given
+   is read, too. For each check card:
+   - It is `done` and belongs to `if-checker`.
+   - Its title is `check #<N> @<first 7 of the head SHA>`. The title of the second one starts
+     with `check2`.
+   - The verdict is the `metadata` of its last run. `headSha` is the full head SHA.
+   - `criteria` has at least one entry, and the `status` of each entry is `met`.
+
+   Both verdicts have the same number of criteria.
+4. Fetch the base and the head branch. `git merge-tree --write-tree` finds no conflict.
+5. Mark the pull request ready when it is a draft. Squash-merge it with the subject
+   `T (#P)` and the body `[skip ci]`. This call never deletes the branch: the worktree of the
+   card can still hold it.
+6. Read the pull request again. This read decides, not the exit code of the merge call. When
+   the pull request is not merged at the checked commit, the command stops with exit 1.
+7. Remove `.worktrees/check_<N>` and `.worktrees/check2_<N>` when they are there.
+8. Do the steps of `finish --status status:batched`.
+
+Output: the keys of `finish`, and these:
+
+```
+{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria": number of criteria}
+```
+
+A second run. After a failure in steps 6 to 8 the pull request can be merged already. Then
+the same command does steps 1 to 3 again, skips steps 4 to 6, and does steps 7 and 8. For a
+merged pull request the worker card can also be `done`. So the merge call is made once.
+
+Calls (`forge.py`: `pr_view`, `pr_of_branch`, `pr_ready`, `pr_merge_squash`):
+
+| Step | GitHub | Gitea |
+|---|---|---|
+| Read by number | `gh pr view P --json number,state,isDraft,headRefName,headRefOid,baseRefName,mergeCommit` | `tea api /repos/{owner}/{repo}/pulls/P` |
+| Read by branch | `gh pr list --head B --state all --limit 100 --json <the same fields>` | `tea api /repos/{owner}/{repo}/pulls?state=all&limit=50&page=K`, until a page is empty |
+| Mark ready | `gh pr ready P` | `tea pr edit P --ready` |
+| Merge | `gh pr merge P --squash --match-head-commit SHA --subject "T (#P)" --body "[skip ci]"` | `tea pr merge P --style squash --title "T (#P)" --message "[skip ci]"` |
+
+- `tea pr merge` cannot bind the merge to a commit. On Gitea a push between step 2 and step 5
+  can merge a commit that was not checked. Step 6 finds this and stops before the clean-up.
+- Gitea changes `head.ref` to `refs/pull/<P>/head` when the branch is deleted. `head.label`
+  keeps the branch name, so `forge.py` reads the label first.
+- When a branch has more than one pull request, `pr_of_branch` takes the open one, else the
+  one with the highest number.
+
+`finish --status status:batched` refuses when the pull request of the card's branch is not
+merged. It writes nothing then. The other forms of `finish` do not read the pull request.
+
+Messages. Exit 2, because a card is not ready:
+
+```
+cards.py: merge: card t_w is running, not review
+cards.py: merge: check card t_a is running, not done
+```
+
+Exit 1:
+
+```
+cards.py: merge: --title must be one line of text
+cards.py: merge: card t_w has the branch fix/12-x, not a branch of issue #12
+cards.py: merge: pull request #34 is CLOSED, not open
+cards.py: merge: pull request #34 has the branch issue/13-y, not issue/12-x
+cards.py: merge: pull request #34 goes into dev, not into an integration branch
+cards.py: merge: secondCheck is set; give --check2
+cards.py: merge: check card t_a belongs to if-worker, not to if-checker
+cards.py: merge: check card t_a is not "check #12 @1a2b3c4"
+cards.py: merge: check card t_a has no verdict
+cards.py: merge: check card t_a names the commit <sha>, not the head <sha>
+cards.py: merge: check card t_a has no criteria
+cards.py: merge: check card t_a has 1 criterion not met: 3 (unclear)
+cards.py: merge: check card t_a has 2 criteria not met: 3 (unclear), 5 (unmet)
+cards.py: merge: the two checks have 5 and 4 criteria
+cards.py: merge: pull request #34 conflicts with batch/9-x
+cards.py: merge: pull request #34 is not merged after the merge call; nothing was cleaned up
+cards.py: merge: pull request #34 was merged at <sha>, not at the checked commit <sha>; nothing was cleaned up
+cards.py: finish: pull request #34 of branch issue/12-x is OPEN, not merged
+cards.py: finish: branch issue/12-x has no pull request
+cards.py: finish: card t_w has no branch
+```
+
+- The number of a criterion is its place in the verdict, from 1. A criterion without a
+  status shows as `(no status)`.
+- A failed call of git or of the forge exits 1 with the step and the last line of that call.
+- The message on a pull request that is not merged does not give the reason of the forge. The
+  PM reads the pull request for it.
+
+PM rules (skill `issue-flow-pm`, Stage C1). The PM merges a member only with this command.
+`references/forge.md` says the same and gives no other merge call for a member. The PM does
+not resolve the conflict of a member. A mechanical conflict goes back to the worker of the
+member. A semantic conflict becomes `status:needs-feedback`.
+Before the checks start, it looks for a conflict with the integration branch. Two members
+that change the same file are checked one after the other. When the CI of a project does not
+honor `[skip ci]` and the operator refuses a workflow change, the members keep their pull
+requests and CI runs for each one. The older fallback, a local merge without a pull request,
+is gone: it had no gate.
+
+Tests: `MergeTest`, `MergeGiteaTest` and `FinishBatchedTest` in `tests/test_cards.py`, and
+`PullRequestTest` and `GiteaPullRequestTest` in `tests/test_forge.py`. They use real
+temporary git repositories and the fake `gh`, `tea` and `hermes`. Git records each of its
+calls (`GIT_TRACE2_EVENT`). Each refusal test asserts that there is no forge write, no board
+write and no git call other than `fetch`, `merge-tree` and `show-ref`. So a `push` that fails
+is found, too. Not run live at the time of
+writing: a merge on GitHub or on Gitea with this command.
 
 ### 12.27 Briefs that do not fit, and cards that cannot start
 
-Reserved for issue #15. Not built yet.
+**Causes.** Seen in live PM runs on 2026-12-25.
+
+- A checker brief still held `__SHA__`. The checker answered `unclear` 8 times.
+- After a reboot, briefs had a size of 0. An empty brief could go to a worker.
+- A criterion pointed at other text of the issue. The checker has only the criteria.
+- `cards.py answer` left a card in `ready`, and Hermes never started it.
+- `launch --tier light` without `modelLight` exited 0, and the card ran on another model.
+- The title `#<n> <slug>` did not tell a reader of the board what the card is.
+- The message on a long comment did not say how long the findings file may be.
+
+**Briefs.** `launch`, `check`, `check --second`, `verify` and `review-card` refuse an empty
+brief and an unfilled placeholder. They do this before any Kanban, git or forge call. A brief
+with only white space is empty. A placeholder is `__NAME__` or `@NAME@`. `NAME` holds upper
+case letters, digits and `_`. Text in backquotes does not count. The limit of 8192 characters
+stays.
+
+**Checker briefs.** `check` and `check --second` also need these two things:
+
+- A `headSha:` line that holds the full SHA of `--head-sha`. A short SHA is refused.
+- At least one numbered line (`1.` or `1)`) under a line `criteria:`. The list ends at the
+  next line that has no indentation and starts with `name:`. A deeper numbered line is part
+  of the criterion before it.
+
+A criterion with `above`, `below`, `listed here` or `this issue` gives a warning, not an
+error. The card is created. The words match whole words in any letter case. Words in
+backquotes do not count. The output then has the key `warnings`, with one text for each
+criterion and word. Without a warning the output has no `warnings` key.
+
+**Tier.** `launch --tier T` and `check --tier T` need the model of the tier in
+`.issue-flow.hermes.json`, for each of `light`, `standard` and `strong`. `--model` still wins.
+Without `--tier` and `--model` the card has no model override, as before. `verify` and
+`review-card` do not change.
+
+**Title.** The default title of a worker card is `#<n> <issue title>`. `launch` reads the
+title from the forge (`forge.issue_title`). When the read fails or gives no title, the title is
+`#<n> <slug>`. `--title` wins. `launch --fix` keeps `fix #<n> <slug>`.
+
+**Limits.** `escalate` and `step-up` name the length of the findings file and the room that
+the reason leaves for it. Both lengths are counted without white space at the two ends. A
+reason that is too long alone gives the older message on the card comment.
+
+**Cards that cannot start.** Hermes does not start a `ready` card that has a full pull request
+URL in a comment of the last 24 hours. It names this guard `active_pr`. Only a later handoff
+event lifts it. The source is Hermes commit `064c0c9df2`:
+
+| Fact | Source |
+|---|---|
+| The window is 24 hours, and the pattern is `https://github.com/<owner>/<repo>/pull/<n>` | `hermes_cli/kanban_db_respawn_guard.py` lines 39 to 45 |
+| The handoff events are `assigned`, `changes_requested` and `review_reopened`, strictly later than the comment | `hermes_cli/kanban_db_respawn_guard.py` lines 146 to 160 |
+| An `assigned` event counts only when it moves the card to a different profile. An unassign does not count. | `hermes_cli/kanban_db_respawn_guard.py` lines 202 to 214 |
+| `assign` writes `assigned` with `assignee` and `from` | `hermes_cli/kanban_db.py` lines 1425 to 1427 |
+| `unblock` writes `unblocked`, which is not a handoff | `hermes_cli/kanban_db.py` lines 3540 to 3547 |
+| `reopen-review` writes `review_reopened` | `hermes_cli/kanban_db.py` lines 3581 to 3582 |
+| `assign <id> none` removes the assignee | `hermes_cli/kanban.py` lines 40 to 42 and 573 to 579 |
+
+**The way that was built.** The card is requeued. No card is archived. The one card that is
+refused is a card that nothing can be assigned to (below).
+`answer`, and `escalate` and `step-up` from `blocked`, read the card again after their comment.
+When a comment holds such a URL, they run these calls:
+
+```
+hermes kanban --board B assign <id> none
+hermes kanban --board B assign <id> <profile>
+hermes kanban --board B unblock <id> --reason <text>
+```
+
+The second call moves the card from no profile to its profile, so it is a handoff. Hermes
+counts whole seconds, so the command first waits until the second after the newest such
+comment (1 second at most). Without such a comment, only `unblock` runs. `rework`,
+`checkpoint`, and `escalate` and `step-up` from `review` use `reopen-review`, which is a handoff
+already. They wait for the next second in the same way.
+
+The way was checked with the real CLI in a temporary `HERMES_HOME`. After a comment with a
+pull request URL and `unblock`, `dispatch --dry-run` named the card under `respawn_guarded`
+with the reason `active_pr`. After `assign <id> none` and `assign <id> <profile>`, it named the
+card under `spawned`.
+
+A rerun after a failed step completes the requeue. A card without an assignee gets the profile
+of its last run. A rerun of `escalate` continues when its own card comment is the newest one.
+
+**A card that nothing can be assigned to.** A blocked card can have no assignee and no run
+that names a profile. `unblock` would leave it in `ready`, and nothing would start it.
+`answer`, and `escalate` and `step-up` from `blocked`, refuse such a card. They do this before
+their first write to the card or the forge.
+
+`answer` refuses a text that holds a full pull request URL, before it reads the card. A write
+of that text would stop the card again. A URL in a findings file or in `--remaining` is
+allowed, because the handoff comes later than the comment.
+
+**Messages.** Exit 1, one line on stderr, and nothing is written:
+
+```
+cards.py: brief: the brief is empty
+cards.py: brief: the brief has an unfilled placeholder: __SHA__
+cards.py: brief: the brief does not name the head commit <sha>
+cards.py: brief: the brief has no numbered criteria
+cards.py: model: tier light needs modelLight in .issue-flow.hermes.json
+cards.py: model: tier standard needs modelStandard in .issue-flow.hermes.json
+cards.py: model: tier strong needs modelStrong in .issue-flow.hermes.json
+cards.py: answer: write the pull request as #34; a full URL stops the card from starting
+cards.py: escalation: the findings file has 2011 characters; with this reason the limit is 1952
+cards.py: tier step: the findings file has 2011 characters; with this reason the limit is 1953
+cards.py: answer: card t_x has no assignee and no earlier run; assign it first: hermes kanban assign t_x if-worker
+cards.py: escalation: card t_x has no assignee and no earlier run; assign it first: hermes kanban assign t_x if-worker
+cards.py: tier step: card t_x has no assignee and no earlier run; assign it first: hermes kanban assign t_x if-worker
+```
+
+The warning text in the output:
+
+```
+criterion 2 points at text that the checker does not have: "above"
+```
+
+**Tests**, in `tests/test_cards.py`: `BriefGuardTest`, `CheckBriefTest`, `CheckTierTest`,
+`LaunchTest` (tier), `TitleTest`, `FindingsLimitTest` and `RequeueTest`. `RequeueTest` uses a
+card with a recent pull request URL, one without, and one with a URL older than 24 hours. It
+also uses a card without an assignee and without a run that names a profile. The
+fake `hermes` records `assigned` and `review_reopened` events. The test applies the rule of the
+guard to them.
 
 ### 12.28 Skills: a run without an operator
 
