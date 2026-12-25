@@ -113,6 +113,15 @@ A `light` worker that fails moves to `standard` first (`cards.py step-up`). That
 not the escalation. The models behind the tiers are set for each repository in
 `.issue-flow.hermes.json`.
 
+The default model names are in `models.json`, under the keys `modelLight`, `modelStandard`,
+`modelStrong`, `secondCheck`, `designWorker`, `architect2` and `challenger`. `install.sh`
+takes the models of `if-architect-2` and `if-challenger` from the last two. To see which
+names are behind the model catalog of Hermes, run this command:
+
+```bash
+python3 scripts/models_check.py --project <your repository>
+```
+
 ## Install
 
 Requirements: Hermes Agent 0.23.5 (the version this was built and tested on), Python 3.11
