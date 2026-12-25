@@ -3362,7 +3362,7 @@ def step_release(home, request):
     slug, target = request["slug"], request["target"]
     board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
     cards = open_cards(home, board)
-    refuse_startable(home, cards)                 # a card can have started while the steps before this one ran
+    refuse_startable(home, cards)           # a card can have started while the steps before this one ran
     for card in cards:
         if text not in card_comments(home, board, card["id"]):
             run([hermes_bin(), "kanban", "--board", board, "comment", card["id"], text], env=kanban_env(home))
