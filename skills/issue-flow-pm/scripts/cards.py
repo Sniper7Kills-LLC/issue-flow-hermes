@@ -49,8 +49,10 @@ PR_URL_WINDOW = 86400
 # `wait` (contract 12.25): the statuses that end it, and the titles of a card for the operator.
 READY_STATUSES = ("review", "blocked", "done", "archived")
 PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
-# One card of the `seen` text of `wait` (contract 12.41).
-SEEN_RE = re.compile(r"([A-Za-z0-9_-]+):([a-z]+):([0-9]+)")
+# One card of the `seen` text of `wait` (contract 12.41). Hermes gives a card no other status.
+CARD_STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
+                 "done", "archived")
+SEEN_RE = re.compile(rf"([A-Za-z0-9_-]+):({'|'.join(CARD_STATUSES)}):([0-9]+)")
 # Scratch directories (contract 12.43). A card id has no hyphen, so a name has one reading.
 SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier")
 SCRATCH_NAME_RE = re.compile(r"card-([a-z0-9][a-z0-9_-]*)-(t_[a-z0-9]+)")

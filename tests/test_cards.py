@@ -1747,11 +1747,22 @@ class WaitSeenTest(WaitCase):
         for text in ("x", "t_a:blocked", "t_a:blocked:x", "t_a:blocked:0,",
                      "t_a:blocked:0, t_b:blocked:0", "t_a:blocked:0,t_a:ready:0",
                      "t_a:blocked:-1", "t_a::0", "t_b:blocked:0,t_a:blocked:0",
-                     "t_a:blocked:00"):
+                     "t_a:blocked:00", "t_a:bogus:0"):
             with self.subTest(text=text):
                 self.assertEqual(self.wait("--card", "t_one", "--seen", text), (
                     1, "", "cards.py: wait: --seen is not a value that wait printed\n"))
         self.assertEqual(self.hermes_calls(), [])
+
+    def test_a_text_with_each_status_of_a_card_is_a_baseline(self):
+        for status in ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
+                       "done", "archived"):
+            with self.subTest(status=status):
+                seen = f"t_a:{status}:0,t_b:blocked:0"
+                out = self.wait_after(seen, "--timeout", "0")
+                changed = [] if status == "blocked" else [
+                    self.change("t_a", "WILL: a key", status, "blocked")]
+                self.assertEqual(out, self.outcome(
+                    seen, changed, self.seen, reason="parked" if changed else "timeout"))
 
     def test_a_show_that_fails_is_a_failed_look(self):
         state = self.hermes()

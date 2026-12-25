@@ -2522,7 +2522,9 @@ A change has the form of 12.25. For a new comment, `from` and `to` are the same 
 `title` is null when a card of `TEXT` is no longer on the board.
 
 A `TEXT` that `wait` cannot print is refused before the first look (exit 1). So the cards are
-sorted by id, each card is there once, and a number has no leading zero:
+sorted by id, each card is there once, and a number has no leading zero. A status is one of
+`triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`, `done` and
+`archived`:
 
 ```
 cards.py: wait: --seen is not a value that wait printed
