@@ -2022,3 +2022,47 @@ with both findings. A second check without a verdict is run once more and is nev
 
 Tests: `tests/test_cards.py`, the `second` cases of `CheckTest` and `DesignLaunchTest`.
 Not run live at the time of writing: a full member with two checks.
+
+### 12.20 An owner for each project
+
+Reserved for issue #8. Not built yet.
+
+### 12.21 The status of a project on another machine
+
+Reserved for issue #9. Not built yet.
+
+### 12.22 Parked cards of another machine
+
+Reserved for issue #10. Not built yet.
+
+### 12.23 Moving a project between two machines
+
+Reserved for issue #11. Not built yet.
+
+### 12.24 The page: a project on another machine
+
+Reserved for issue #12. Not built yet.
+
+### 12.25 `cards.py wait`
+
+Reserved for issue #13. Not built yet.
+
+### 12.26 `cards.py merge`
+
+Reserved for issue #14. Not built yet.
+
+### 12.27 Briefs that do not fit, and cards that cannot start
+
+Reserved for issue #15. Not built yet.
+
+### 12.28 Skills: a run without an operator
+
+Reserved for issue #16. Not built yet.
+
+### 12.29 Skills: criteria, and what a failed check leads to
+
+Reserved for issue #17. Not built yet.
+
+### 12.30 Skills: batches with open members, stacked batches, deploy triggers
+
+Reserved for issue #18. Not built yet.
