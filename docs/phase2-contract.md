@@ -323,7 +323,8 @@ stdout: `{"card", "role", "run", "flow", "worktree", "branch", "base", "baseSha"
 - `if-pm` gets these skills side by side in its skills directory: `issue-flow-pm`,
   `spec-to-issues`, `spec-update`, `project-planner`, `project-inherit`, `project-review`,
   `repo-mirror`. A skill reaches the PM scripts as
-  `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/<name>`. Each installed skill gets the
+  `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/<name>`. In the same way `project-inherit`
+  reaches `plan-state.py` of `project-planner` (section 12.37). Each installed skill gets the
   four shared reference files in its own `references/`.
 - New card roles: `if-auditor` (`issue-flow-auditor`), `if-explorer`
   (`issue-flow-explorer`), `if-scribe` (`issue-flow-scribe`).
@@ -559,7 +560,8 @@ default `<slug>`) and binds it; exclusive with `--discord-channel`.
 
 `show` and `list` add to each project `"state": {"exists": bool, "configured": bool
 (.issue-flow.json is in the clone), "spec": bool (docs/specs/ holds a file), "specStatus":
-the `status` of the front matter of docs/specs/spec.md or null, "openCards": n|null}`. A spec
+the `status` of the front matter of docs/specs/spec.md or null, "planning": the state of the
+plan or null (section 12.37), "openCards": n|null}`. A spec
 whose status is not `approved` makes the row's next step "review the spec", not the PM loop.
 
 ### 11.5 Backend routes (added; existing ones unchanged)
@@ -3177,7 +3179,182 @@ Reserved for issue #31. Not built yet.
 
 ### 12.37 The state of a plan in a file
 
-Reserved for issue #32. Not built yet.
+Cause. The issue loop keeps its state on the forge and on the board, so each new PM session can go
+on. The planning skills kept their state in the conversation: the questions, the answers, and
+whether the spec waits for "approve" or "revise". A new session could not go on with a plan.
+Now no conversation is special. The state of a plan is in a file of the clone.
+
+**The file** is `docs/specs/planning.json`. The skills `project-planner` and `project-inherit` keep it
+when they work without a planning room. A room uses `questions.json` (section 12.8) and the registry in
+its place.
+
+```
+{"version": 1, "skill": "project-planner" or "project-inherit",
+ "stage": "survey", "interview", "writing", "review" or "approved",
+ "waitingFor": null, "answers" or "approval",
+ "questions": [{"id": "Q1", "text": "<text>", "status": "open", "answered" or "assumed",
+                "answer": null or "<text>"}],
+ "specCommit": null or "<full commit id>",
+ "next": "<one line: what the next session does first>",
+ "updatedAt": "<UTC time>"}
+```
+
+- All keys are required. An unknown key is kept.
+- `id` is `Q` and a number. An id is there once. The script never gives an id again.
+- `answer` is null for an open question, and a text for each other one.
+- `specCommit` is the last commit of `docs/specs/spec.md` that the state knows.
+- `next` is empty when nobody gave it.
+- `updatedAt` has the form `YYYY-MM-DDTHH:MM:SSZ` and is a time that exists. `2026-13-40T25:61:00Z` is
+  not valid.
+
+**The script** `skills/project-planner/scripts/plan-state.py` is the only writer. Each command takes
+`--path DIR`, the root of the clone. The default is the current directory. Each command prints one
+JSON line:
+
+| Command | What it does | stdout JSON |
+|---|---|---|
+| `show` | Read the file. | the object of the file, or `{"state": null}` without a file |
+| `set --stage S [--waiting-for answers\|approval\|nothing] [--next TEXT] [--spec-commit SHA\|none] [--skill NAME]` | Change these values. An option that is not given keeps its value. Without a file it needs `--skill`, and makes the file and its directory. | the whole new object |
+| `ask --text T` | Add an open question. | `{"id": "Q1"}` |
+| `answer --id Q1 --text T [--assumed]` | Store the answer. The status becomes `answered`, or `assumed` with `--assumed`. A second answer replaces the first. | `{"id": "Q1", "status": "answered"}` |
+| `resume` | Say the state in plain sentences for a new session. | `{"text": "<lines>"}` |
+
+- A write goes to a temporary file in the same directory and is then renamed. A lock on `docs/specs`
+  covers the read and the write, so calls at the same time lose nothing.
+- `ask` and `answer` change neither `stage` nor `waitingFor`. The skill does that with `set`.
+- A text is stored without its outer white space.
+
+**The text of `resume`** has these lines, in this order:
+
+```
+The plan is at the stage review. The spec of the skill project-planner is ready. The operator approves or revises it.
+The plan waits for the approval of the operator.
+Open questions: 1.
+Q3: Must it work offline?
+Answers so far: 2. Do not ask these questions again.
+Q1: Who uses it?
+Answer: Shop owners.
+Q2: Which database?
+Assumed answer: SQLite, because one shop is small.
+Next step: Ask the operator to approve or revise the spec.
+This state was written at 2026-01-31T12:00:00Z.
+The spec changed after this state was written.
+```
+
+- After `The plan is at the stage <stage>. ` the first line has one of these texts. `<skill>` is the
+  skill of the file:
+
+| Stage | Text |
+|---|---|
+| `survey` | `The skill <skill> looks at the repository before it asks the operator.` |
+| `interview` | `The skill <skill> asks the operator questions.` |
+| `writing` | `The skill <skill> writes the spec.` |
+| `review` | `The spec of the skill <skill> is ready. The operator approves or revises it.` |
+| `approved` | `The operator approved the spec of the skill <skill>. This plan is finished.` |
+
+- The second line is `The plan waits for the answers of the operator.`, `The plan waits for the
+  approval of the operator.` or `The plan waits for nothing.`
+- Each question and each answer is there in full.
+- With no answer, the line is `Answers so far: 0.`
+- With no next step, the line is `The next step is not recorded.`
+- The last line is there only when the last commit of `docs/specs/spec.md` is not `specCommit`. No
+  repository and no commit of the spec count as null.
+- Without a file the text is `There is no docs/specs/planning.json. No plan was started here.`
+
+**Errors.** The exit is 1, or 2 for an option that is not known or has a wrong value. Nothing is
+written:
+
+```
+plan-state.py: docs/specs/planning.json is not valid: <problem>
+plan-state.py: there is no docs/specs/planning.json; give --skill
+plan-state.py: there is no docs/specs/planning.json; run set first
+plan-state.py: no question Q9 in docs/specs/planning.json
+plan-state.py: no such directory: <DIR>
+plan-state.py: --text is empty
+plan-state.py: --text is not UTF-8 text
+plan-state.py: --next is empty
+plan-state.py: --next is not UTF-8 text
+plan-state.py: --next is not one line of text
+plan-state.py: --spec-commit is not a full commit id or none
+plan-state.py: cannot read docs/specs/planning.json: <reason of the system>
+plan-state.py: cannot write docs/specs/planning.json: <reason of the system>
+```
+
+No command overwrites a file that is not valid. `<problem>` is one of these texts. `Q1` stands for the
+id, and `1` for the place in the list:
+
+```
+it is not a regular file
+it is not JSON
+it is not a JSON object
+version is not 1
+skill is not project-planner or project-inherit
+stage is not survey, interview, writing, review or approved
+waitingFor is not null, answers or approval
+questions is not a list
+question 1 of the list is not an object
+question 1 of the list has no id such as Q1
+the id Q1 is there twice
+Q1 has no text
+the status of Q1 is not open, answered or assumed
+Q1 is open, but its answer is not null
+Q1 is answered, but has no answer
+Q1 is assumed, but has no answer
+specCommit is not null or a full commit id
+next is not one line of text
+updatedAt is not a UTC time such as 2026-01-31T12:00:00Z
+```
+
+**The skills.** Both skills call the script before the turn ends and before each `clarify` call:
+
+- Phase 0 begins with `resume`. With a stage other than `approved`, the session goes on at that stage
+  and says so in one line. It never asks an answered question again. It does the same when the user
+  says "go on with the plan", "approve" or "revise".
+- When the file names the other skill, the session loads that skill.
+- `survey` is set in Phase 0, `interview` before each round of questions, `writing` before the spec is
+  written or revised, and `review` before the user is asked to approve.
+- Each question is recorded before it is asked, and each answer at once after it.
+- On approval the skill commits the spec. Then it sets `approved` with that commit, and commits
+  `planning.json` at once. These are two commits, because a file cannot name its own commit. The skill
+  pushes both together.
+- Team mode of `project-planner` does not run the script.
+
+`issue-flow-pm`, Phase 0 step 4: a `planning.json` whose stage is not `approved` means that the project
+is still planned. The PM names the stage, offers to go on, and schedules nothing. The channel prompt
+(section 10.3) does not change. It sends a project with a file under `docs/specs/` to `issue-flow-pm`,
+and that step leads back to the planning skill.
+
+**Install.** `install.sh` puts `project-planner` and `project-inherit` side by side in `if-pm` (section
+9.2). `project-planner` runs `${HERMES_SKILL_DIR}/scripts/plan-state.py`. `project-inherit` runs
+`${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py`, as it uses `render-spec.py`. There is one
+copy. When the source is missing, `install.sh` stops before any change:
+
+```
+install.sh: missing plan-state.py
+```
+
+**`projects.py show` and `list`.** `state.planning` is `{"stage", "waitingFor", "openQuestions": n}`. It is
+null without a file and for a file that is not valid. The file is opened as section 11.7 says, so a
+link gives null. `projects.py` is installed without the skills. So it has a copy of the function
+`planning_problem`, and a test compares the two. `state.spec` does not change: `planning.json` is a file
+under `docs/specs/`, so `spec` is true for a plan that has only this file.
+
+Tests:
+
+- `tests/test_plan_state.py` `Commands`: the whole file and the output after each command; a second
+  answer; ids; `--path`; twelve calls at the same time.
+- `tests/test_plan_state.py` `Refusals`: each problem with each command, and the file unchanged; a
+  link; no file; wrong values.
+- `tests/test_plan_state.py` `Resume`: the whole text for each stage and without a file. The stage
+  `review` starts from a file alone, with two answered questions and one open question. An assumed
+  answer has a test of its own.
+- `tests/test_plan_state.py` `SpecChanged`: the last line, there and not there, in a real repository.
+- `tests/test_plan_state.py` `Skills`: the calls of each phase; each call in both skills is accepted by
+  the script; the sentence of Team mode.
+- `tests/test_install.py` `SevenSkills`: both skills run the installed script in a temporary home; a
+  missing source.
+- `tests/test_projects.py` `ProjectState`: `state.planning` in `show` and `list` for a valid, a missing
+  and an invalid file; the same rule in both scripts.
 
 ### 12.38 The page: go on with a plan in a new conversation
 

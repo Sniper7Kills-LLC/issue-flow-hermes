@@ -2863,8 +2863,72 @@ def cmd_pm_session(home, args):
 
 # ---- commands -------------------------------------------------------------------------------
 
+# skills/project-planner/scripts/plan-state.py has the same function, because it is installed with the skills and
+# without this file. A test compares both.
+def planning_problem(data):
+    """What is wrong with the parsed planning.json, or None for a valid one."""
+    if not isinstance(data, dict):
+        return "it is not a JSON object"
+    if type(data.get("version")) is not int or data["version"] != 1:
+        return "version is not 1"
+    if data.get("skill") not in ("project-planner", "project-inherit"):
+        return "skill is not project-planner or project-inherit"
+    if data.get("stage") not in ("survey", "interview", "writing", "review", "approved"):
+        return "stage is not survey, interview, writing, review or approved"
+    if "waitingFor" not in data or data["waitingFor"] not in (None, "answers", "approval"):
+        return "waitingFor is not null, answers or approval"
+    if not isinstance(data.get("questions"), list):
+        return "questions is not a list"
+    seen = set()
+    for number, question in enumerate(data["questions"], 1):
+        if not isinstance(question, dict):
+            return f"question {number} of the list is not an object"
+        name, answer = question.get("id"), question.get("answer")
+        if not isinstance(name, str) or not re.fullmatch(r"Q[1-9][0-9]{0,8}", name):
+            return f"question {number} of the list has no id such as Q1"
+        if name in seen:
+            return f"the id {name} is there twice"
+        seen.add(name)
+        if not isinstance(question.get("text"), str) or not question["text"].strip():
+            return f"{name} has no text"
+        if question.get("status") not in ("open", "answered", "assumed"):
+            return f"the status of {name} is not open, answered or assumed"
+        if question["status"] == "open":
+            if "answer" not in question or answer is not None:
+                return f"{name} is open, but its answer is not null"
+        elif not isinstance(answer, str) or not answer.strip():
+            return f"{name} is {question['status']}, but has no answer"
+    commit = data.get("specCommit")
+    if "specCommit" not in data or not (commit is None or isinstance(commit, str)
+                                        and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit)):
+        return "specCommit is not null or a full commit id"
+    if not isinstance(data.get("next"), str) or " ".join(data["next"].splitlines()) != data["next"]:
+        return "next is not one line of text"
+    try:
+        # strptime alone also takes a month or a day of one digit.
+        if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", data.get("updatedAt")):
+            raise ValueError
+        datetime.datetime.strptime(data["updatedAt"], "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return "updatedAt is not a UTC time such as 2026-01-31T12:00:00Z"
+    return None
+
+
+def planning_state(entry):
+    """`state.planning` (contract 12.37), or None for a missing file and for one that is not valid."""
+    try:
+        data = json.loads(spec_read(entry, "planning.json")[0].decode("utf-8"))
+    except (ProjectsError, OSError, ValueError, RecursionError):
+        return None
+    if planning_problem(data):
+        return None
+    return {"stage": data["stage"], "waitingFor": data["waitingFor"],
+            "openQuestions": sum(q["status"] == "open" for q in data["questions"])}
+
+
 def project_state(entry, cards=None):
-    """What the clone holds: git repository, .issue-flow.json, a file under docs/specs/, open cards."""
+    """What the clone holds: git repository, .issue-flow.json, a file under docs/specs/, the state of a plan, open
+    cards."""
     path = Path(entry["path"]) if entry.get("path") else None
     exists = bool(path) and is_git_repo(path)
     specs = path / "docs" / "specs" if path else None
@@ -2878,7 +2942,7 @@ def project_state(entry, cards=None):
         except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
             status = None
     return {"exists": exists, "configured": bool(path) and (path / ".issue-flow.json").is_file(), "spec": spec,
-            "specStatus": status,
+            "specStatus": status, "planning": planning_state(entry),
             "openCards": None if cards is None else sum(n for status, n in cards.items() if status not in CLOSED_STATUSES)}
 
 

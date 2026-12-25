@@ -72,9 +72,54 @@ never moves forward.
   `.claude/settings.json` and `.gitignore` are merged/appended and reported, never
   replaced.
 
+## The state of the plan — `docs/specs/planning.json`
+
+A conversation can end at any time, and another session then goes on with the plan. It
+knows only what is in the clone. So the state of the plan is in `docs/specs/planning.json`:
+the stage, what the plan waits for, each question with its answer, and the next step.
+
+- Only `scripts/plan-state.py` of this skill writes the file. Never edit it by hand.
+- Run the script in the root of the clone, or give `--path <root of the clone>`.
+- Call it at each step that changes the stage, asks a question, gets an answer or commits
+  the spec. Call it before your turn ends, and before each `clarify` call.
+- `--next` is one line that says what a new session does first. Give it with each `set`.
+- Put each text in single quotes, so that the shell does not change it. Write an
+  apostrophe in it as `'\''`.
+- **Never ask an answered question again.** When the user changes an answer, run `answer`
+  with the same id.
+- When the script says that the file is not valid, show the message to the user and stop.
+  Do not delete or repair the file yourself.
+
+A planning room does not use this file (see Team mode).
+
 ## Phase 0 — Survey before asking
 
-Before the first question, spend one round finding out what you can without the user:
+**First of all, read the state:**
+
+```
+python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py resume
+```
+
+Do this in each new session, and also when the user says "go on with the plan", "approve"
+or "revise".
+
+- **A state with a stage other than `approved`** → say in one line where you go on, and go
+  on at that stage. Ask only the open questions, and use the answers that are there.
+  "approve" and "revise" are the answers of Phase 4. Only at the stage `survey`, do the
+  survey again: its findings are not in the file.
+  When the state names the skill `project-inherit`, load that skill instead.
+- **`The spec changed after this state was written.`** → read what changed
+  (`git log -p -- docs/specs/spec.md`) before you go on, and tell the user in one line.
+- **The stage `approved`** → that plan is finished. A change to it is a revision (below).
+  For a revision, start the state again with the next command.
+- **No plan was started** → start the state. `--spec-commit` is the output of
+  `git log -1 --format=%H -- docs/specs/spec.md`, or `none` when it prints nothing:
+
+```
+python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py set --stage survey --skill project-planner --waiting-for nothing --spec-commit <SHA or none> --next 'Look at the repository, then start the interview.'
+```
+
+Then, before the first question, spend one round finding out what you can without the user:
 
 - Is this a git repo (`git rev-parse --git-dir`)? Is there a remote? Is the tree empty
   or an existing codebase?
@@ -84,7 +129,8 @@ Before the first question, spend one round finding out what you can without the 
   command, conventions. When the codebase is substantial — built features, real users,
   history worth documenting — offer **`/project-inherit`** instead: it reviews the
   whole repository and writes the spec backward from what exists, which this skill's
-  forward-planning interview does not.
+  forward-planning interview does not. When the user takes it, run `plan-state.py set
+  --stage survey --skill project-inherit` before you load it.
 - A `docs/specs/spec.md` already present → this is a **revision**, not a new plan. Read
   it, and interview only about what's changing. For a scoped change to an approved
   spec (one new feature, a retirement, a format refresh), **`/spec-update`** is the
@@ -101,6 +147,22 @@ answer is free text). **Loop as many rounds as the
 project needs** — but stay at product altitude. Ask about a detail only when the spec
 genuinely cannot be written without it; do not interrogate the user about anything you
 can decide from convention, infer from their stack answer, or find out yourself.
+
+**Record each round.** Before the `clarify` call, record each question of the round, then
+the stage. `ask` prints the id of the question:
+
+```
+python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py ask --text 'Who uses it?'
+python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py set --stage interview --waiting-for answers --next 'Ask the open questions, then go on with the interview.'
+```
+
+After the call, record each answer in the user's own words, before you do anything else:
+
+```
+python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py answer --id Q1 --text 'The owners of small shops.'
+```
+
+When the user leaves a question to you, record your assumption with `answer --assumed`.
 
 Cover, roughly in this order:
 
@@ -146,6 +208,14 @@ assumption; anything product-critical that is still unknown goes to
 
 ## Phase 2 — Author the spec package
 
+Record the stage first:
+
+```
+python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py set --stage writing --waiting-for nothing --next 'Write the files of docs/specs/ that are missing, then render spec.html.'
+```
+
+When a question comes up during this phase, record it and its answer as in Phase 1.
+
 **Read [`../../references/ste.md`](../../references/ste.md) now, before the first file.**
 Every word below is written to that standard, and the `## Terms` list you build in
 `spec.md` becomes the project's controlled vocabulary — `spec-to-issues` writes issue
@@ -160,6 +230,7 @@ docs/specs/
 ├── spec.html               # generated site index (Phase 3)
 ├── html/                   # generated: one page per feature and supplement page
 ├── review-comments.md      # exported review feedback, when a round produced any
+├── planning.json           # the state of the plan; only plan-state.py writes it
 ├── features/
 │   ├── 01-<feature>.md     # one file per feature set — the deep detail
 │   └── ...
@@ -192,6 +263,12 @@ format and the rules for each — including the permission floor, the hook safet
 and the mandatory `.claude/rules/ste.md` and `.claude/rules/quality.md` — are in
 **[references/scaffold.md](references/scaffold.md)**.
 
+The stage is still `writing`. When `spec.html` is rendered, record the next step:
+
+```
+python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py set --stage writing --waiting-for nothing --next 'Prepare the scaffold proposal, then start the review.'
+```
+
 Two things gate this phase, so they stay here:
 
 - **Nothing under `.claude/` is written until the user approves it** in the Phase 4
@@ -216,12 +293,25 @@ project. `references/scaffold.md` § AGENTS.md says what `AGENTS.md` holds and w
    `start ""` (Windows). If the command is unavailable, the session is
    non-interactive, or the user reads it through a chat gateway, print the absolute path instead and continue; never fail the phase
    over it. Do not publish an Artifact.
-3. Ask via `clarify`: **Approve** / **Revise** (collect what to change), plus
-   the specific items from `Risks & open questions`. Tell the user they can also
+3. Record each item of `Risks & open questions` that you will ask with `ask`. Then record
+   the stage, before you ask:
+
+   ```
+   python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py set --stage review --waiting-for approval --next 'Ask the user to approve or revise the spec.'
+   ```
+
+   Ask via `clarify`: **Approve** / **Revise** (collect what to change), plus
+   those items, and record their answers with `answer`. Tell the user they can also
    comment directly in the rendered pages (hover a heading, or the Review drawer) and
    **Export** the result as `docs/specs/review-comments.md` — feedback lands next to
    the section it is about instead of retyped in chat.
-4. On revise: read `docs/specs/review-comments.md` if it exists and act on every
+4. On revise: record what the user wants, in one line, before you edit:
+
+   ```
+   python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py set --stage writing --waiting-for nothing --next 'Revise the spec: <what the user wants>. Then start the review again.'
+   ```
+
+   Then read `docs/specs/review-comments.md` if it exists and act on every
    `status: open` comment, flipping each to `status: resolved` in place (the format
    and loop are in `references/spec-format.md` § Review comments); apply the chat
    feedback; edit the spec files and mockups; **rerun `python3
@@ -233,7 +323,19 @@ project. `references/scaffold.md` § AGENTS.md says what `AGENTS.md` holds and w
    - set `status: approved` and `approved: <date>` in `spec.md` front-matter;
    - if the project is a git repo, commit the spec package and the scaffold together;
    - if it is not a git repo yet, say so and offer `git init` — the package works
-     unzipped and un-initialised, but nothing downstream does.
+     unzipped and un-initialised, but nothing downstream does;
+   - record the approval. `<SHA or none>` is the commit of the spec, the output of
+     `git log -1 --format=%H -- docs/specs/spec.md`, or `none` without a repository:
+
+     ```
+     python3 ${HERMES_SKILL_DIR}/scripts/plan-state.py set --stage approved --waiting-for nothing --spec-commit <SHA or none> --next 'Push the spec, then run /spec-to-issues.'
+     ```
+
+   - commit `docs/specs/planning.json` at once, in a second commit. The file names the
+     commit of the spec, so it cannot be in that same commit. Push both together.
+
+When you commit the spec before the approval, give the new commit with `--spec-commit` in
+the next `set`, before your turn ends.
 
 ## Phase 5 — Handoff
 
@@ -262,6 +364,9 @@ Use this section when you run as the lead of a planning room: a group chat whose
 name an idea and a **planning folder**. There is no repository yet. The operator describes
 a rough idea; you and the other members turn it into a plan; the repositories are made
 after the operator approves. Everything above applies, with these changes.
+
+A room uses `questions.json` in place of `docs/specs/planning.json`. The registry of the
+Projects page holds the stage. Do not run `plan-state.py` in a room, also not `resume`.
 
 **Planning only — the room never builds**
 
@@ -542,3 +647,5 @@ Before you declare the planner done, verify:
 - [ ] `.gitignore` — Claude Code block and Hermes block present, spec files not ignored.
 - [ ] No absolute paths, no external asset requests, no Artifacts published.
 - [ ] `status: approved` only if the user actually approved.
+- [ ] `docs/specs/planning.json` has the stage `approved` and the commit of the spec, and it
+      is committed. Not in a planning room.

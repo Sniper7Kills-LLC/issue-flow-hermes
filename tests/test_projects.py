@@ -36,6 +36,7 @@ SCRIPT = ROOT / "scripts" / "projects.py"
 FIX = ROOT / "tests" / "fixtures" / "projects"
 CHANNEL = "123456789012345678"
 CHANNEL2 = "223456789012345678"
+PLAN_STATE = ROOT / "skills" / "project-planner" / "scripts" / "plan-state.py"
 
 
 def load_module():
@@ -1072,7 +1073,7 @@ class Owner(OwnerBase):
         self.registry.parent.mkdir(parents=True, exist_ok=True)
         self.registry.write_text(json.dumps({"version": 1, "projects": [stored]}))
         before = self.registry.read_bytes()
-        state = {"exists": False, "configured": False, "spec": False, "specStatus": None, "openCards": None}
+        state = {"exists": False, "configured": False, "spec": False, "specStatus": None, "planning": None, "openCards": None}
         self.assertEqual(self.ok("list"), {"projects": [dict(stored, owner="local", state=state)]})
         self.assertEqual(self.ok("show", "--slug", "widgets"),
                          {"project": dict(stored, owner="local", cards=None, exists=False, state=state)})
@@ -3068,7 +3069,7 @@ class ProjectState(Base):
     def test_state_of_each_kind_of_clone(self):
         bare = self.add("bare", "acme")["project"]
         self.assertEqual(self.ok("show", "--slug", "bare")["project"]["state"],
-                         {"exists": True, "configured": False, "spec": False, "specStatus": None, "openCards": 0})
+                         {"exists": True, "configured": False, "spec": False, "specStatus": None, "planning": None, "openCards": 0})
         repo = Path(bare["path"])
         (repo / ".issue-flow.json").write_text("{}")
         (repo / "docs" / "specs").mkdir(parents=True)
@@ -3079,17 +3080,66 @@ class ProjectState(Base):
         self.fake_state(cards={"if-bare": [{"status": "ready"}, {"status": "done"}, {"status": "blocked"},
                                            {"status": "archived"}]})
         state = self.ok("show", "--slug", "bare")["project"]["state"]
-        self.assertEqual(state, {"exists": True, "configured": True, "spec": True, "specStatus": None, "openCards": 2})
+        self.assertEqual(state, {"exists": True, "configured": True, "spec": True, "specStatus": None, "planning": None, "openCards": 2})
         (repo / "docs" / "specs" / "spec.md").write_text("---\ntitle: T\nstatus: draft\n---\n# T\n")
         self.assertEqual(self.ok("show", "--slug", "bare")["project"]["state"]["specStatus"], "draft")
         (repo / "docs" / "specs" / "spec.md").unlink()
         self.assertEqual(self.ok("list", "--cards")["projects"][0]["state"], state)
 
+    def planning(self):
+        """`state.planning` of the project `w`; show and list must agree."""
+        shown = self.ok("show", "--slug", "w")["project"]["state"]
+        self.assertEqual(self.ok("list", "--cards")["projects"][0]["state"], shown)
+        return shown["planning"]
+
+    def test_planning_of_a_valid_and_a_missing_file(self):
+        repo = Path(self.add("w", "acme")["project"]["path"])
+        self.assertIsNone(self.planning())
+        script = [sys.executable, "-B", str(PLAN_STATE)]
+        for args in (["set", "--stage", "interview", "--waiting-for", "answers", "--skill", "project-planner"],
+                     ["ask", "--text", "A?"], ["ask", "--text", "B?"], ["ask", "--text", "C?"],
+                     ["answer", "--id", "Q2", "--text", "b"]):
+            subprocess.run(script + args, cwd=repo, check=True, capture_output=True)
+        self.assertEqual(self.planning(), {"stage": "interview", "waitingFor": "answers", "openQuestions": 2})
+        subprocess.run(script + ["set", "--stage", "approved", "--waiting-for", "nothing"], cwd=repo, check=True,
+                       capture_output=True)
+        self.assertEqual(self.planning(), {"stage": "approved", "waitingFor": None, "openQuestions": 2})
+
+    def test_planning_of_an_invalid_file_is_null(self):
+        from tests.test_plan_state import IMPOSSIBLE_TIME, INVALID, state
+        entry = {"path": str(self.tmp)}
+        file = self.tmp / "docs" / "specs" / "planning.json"
+        file.parent.mkdir(parents=True)
+        module = load_module()
+        file.write_text(json.dumps(state()))
+        self.assertEqual(module.planning_state(entry), {"stage": "review", "waitingFor": "approval", "openQuestions": 1})
+        for text, problem in INVALID:
+            with self.subTest(problem=problem):
+                file.write_text(text)
+                self.assertIsNone(module.planning_state(entry))
+        file.write_bytes(b'{"a": "\xff"}')
+        self.assertIsNone(module.planning_state(entry))
+        file.unlink()
+        (self.tmp / "target.json").write_text(json.dumps(state()))
+        file.symlink_to(self.tmp / "target.json")
+        self.assertIsNone(module.planning_state(entry), "a link is not followed")
+        repo = Path(self.add("w", "acme")["project"]["path"])
+        (repo / "docs" / "specs").mkdir(parents=True)
+        for text in ("{", json.dumps(state(updatedAt=IMPOSSIBLE_TIME))):
+            with self.subTest(text=text):
+                (repo / "docs" / "specs" / "planning.json").write_text(text)
+                self.assertIsNone(self.planning())
+
+    def test_the_rule_for_a_valid_file_is_the_same_in_both_scripts(self):
+        rules = [re.search(r"^def planning_problem\(.*?^    return None$", path.read_text(encoding="utf-8"),
+                           re.M | re.S).group(0) for path in (SCRIPT, PLAN_STATE)]
+        self.assertEqual(rules[0], rules[1])
+
     def test_list_without_cards_has_open_cards_null_and_a_missing_clone_is_all_false(self):
         entry = self.add("w", "acme")["project"]
         shutil.rmtree(entry["path"])
         self.assertEqual(self.ok("list")["projects"][0]["state"],
-                         {"exists": False, "configured": False, "spec": False, "specStatus": None, "openCards": None})
+                         {"exists": False, "configured": False, "spec": False, "specStatus": None, "planning": None, "openCards": None})
 
     def test_an_unreadable_board_has_open_cards_null(self):
         self.add("w", "acme")
