@@ -100,8 +100,10 @@ class TransferBase(Base):
         self.git("switch", "-q", "main", cwd=self.repo)
 
     def commit(self, count=1, cwd=None):
-        for number in range(count):
-            self.git("commit", "-q", "--allow-empty", "-m", f"work {number}", cwd=cwd or self.repo)
+        for _ in range(count):
+            # Two commits with the same parent, message and second would be the same commit.
+            self.made = getattr(self, "made", 0) + 1
+            self.git("commit", "-q", "--allow-empty", "-m", f"work {self.made}", cwd=cwd or self.repo)
 
     def edit_state(self, side, **changes):
         data = json.loads(side.state.read_text())
@@ -383,6 +385,14 @@ class Refusals(TransferBase):
             self.git("push", "-q", "origin", "issue/5-x", cwd=other)
             self.refuses("branch issue/5-x and origin/issue/5-x have diverged; settle that first")
 
+    def test_a_diverged_branch_whose_commits_are_on_another_branch_of_origin(self):
+        self.begin("to")
+        self.git("push", "-q", "origin", "issue/5-x", cwd=self.repo)
+        self.branch("issue/6-y")
+        self.git("push", "-q", "origin", "issue/6-y", cwd=self.repo)
+        self.git("branch", "-f", "issue/5-x", "issue/6-y", cwd=self.repo)
+        self.refuses("branch issue/5-x and origin/issue/5-x have diverged; settle that first")
+
     def test_another_repository_on_the_target(self):
         for _ in self.both_ways():
             other = self.make_bare("acme", "gadgets")
@@ -552,6 +562,8 @@ class LeftBehind(TransferBase):
             (self.repo / "README.md").write_text("changed\n")
             (self.repo / "new dir").mkdir()
             (self.repo / "new dir" / "ü.txt").write_text("new\n")
+            with open(os.fsencode(self.repo) + b"/z\xff", "w"):
+                pass                        # a name that is not UTF-8
             (self.repo / ".env").write_text("SECRET=1\n")
             with open(self.repo / ".git" / "info" / "exclude", "a") as handle:
                 handle.write(".env\n")
@@ -566,7 +578,7 @@ class LeftBehind(TransferBase):
             commit = self.git("rev-parse", "HEAD", cwd=loose).strip()
             out = self.transfer()
             self.assertEqual(out["left"], {
-                "dirty": [{"worktree": str(self.repo), "files": ["README.md", "new dir/ü.txt"]},
+                "dirty": [{"worktree": str(self.repo), "files": ["README.md", "new dir/ü.txt", "z\ufffd"]},
                           {"worktree": str(tree), "files": ["draft.md"]}],
                 "detached": [{"worktree": str(loose), "commit": commit}], "cards": OPEN})
             self.assertEqual((self.repo / "README.md").read_text(), "changed\n")

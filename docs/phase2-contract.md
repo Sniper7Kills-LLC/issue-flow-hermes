@@ -2406,6 +2406,8 @@ target: the project is at <path> already; --dest was not used
 
 - Between step 3 and step 4 both machines hold the channel. A route applies only after a restart of
   the gateway, and `gateway` names both sides. Restart the gateway of the source first.
+- After a failed run, restart the gateway on both machines. The next run names only the routes that
+  it changes itself.
 - An ignored file such as `.env` is neither copied nor listed. Copy it by hand.
 - A stash and a tag are neither pushed nor listed.
 - An idea and its planning room do not move.
