@@ -1494,7 +1494,8 @@ class RemoteFailures(RemoteBase):
         key = str(self.user / ".ssh" / "beast_key")
         for stderr, error in (
                 (f"Warning: Identity file {key} not accessible: No such file or directory.\n"
-                 "will@10.0.0.2: Permission denied (publickey).", "will@10.0.0.2: Permission denied (publickey)."),
+                 "will@10.0.0.2: Permission denied (publickey).",
+                 "10.0.0.2 refused the key; the key must work without a prompt for this user"),
                 (f'Load key "{key}": invalid format', "ssh exit 255"),
                 (f"cannot use {key} or ~/.ssh/beast_key now", "cannot use <key> or <key> now"),
                 ("fatal: https://bot:hunter2@example.com/x token=abc123 ghp_0123456789abcdefghij",
@@ -1827,6 +1828,94 @@ class ParkedRefusals(ParkedBase):
             self.set_entry(board=None, owner=owner)
             self.no_call(self.show(), "projects.py: the project has no board\n")
             self.no_call(self.answer(), "projects.py: the project has no board\n")
+
+
+class SavedHermesPath(ParkedBase):
+    """The saved path of `hermes` on the other machine (contract 12.44)."""
+
+    def setUp(self):
+        super().setUp()
+        self.board(parked_card())
+        self.there = self.tmp / "home-there"
+        self.there.mkdir()
+        self.env["FAKE_SSH_USER_HOME"] = str(self.there)
+
+    def save(self, path):
+        self.machines(dict(self.BOX, remoteHermesPath=path))
+
+    def runs_there(self, file):
+        """Put `hermes` at `file`. Each kind of remote call then works with it."""
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.symlink_to(FIX / "hermes")
+        self.assertEqual(self.status()["counts"], {"blocked": 1})
+        self.assertEqual(json.loads(self.show().stdout)["title"], "approve the spend")
+        self.answered(self.answer())
+
+    def test_a_tilde_is_the_home_directory_of_the_other_machine(self):
+        self.save("~/x/hermes")
+        self.runs_there(self.there / "x" / "hermes")
+        for call in self.ssh_calls():
+            self.assertIn('"hermes": "~/x/hermes"', call[-1])
+
+    def test_a_tilde_path_that_does_not_exist_is_named_with_the_home_directory_there(self):
+        self.save("~/x/hermes")
+        self.assertEqual(self.status()["error"], f"[Errno 2] No such file or directory: '{self.there}/x/hermes'")
+
+    def test_a_path_with_shell_characters_is_used_as_it_is_and_nothing_in_it_runs(self):
+        path = self.tmp / "$HOME" / "it's \"a\" $(touch ran) `touch ran`" / "hermes"
+        self.save(str(path))
+        self.runs_there(path)
+        self.assertEqual([p for p in self.tmp.rglob("ran")], [])
+
+    def test_the_home_of_another_user_and_a_home_variable_are_not_expanded(self):
+        for path in ("~other/hermes", "$HOME/hermes", "x/~/hermes"):
+            with self.subTest(path=path):
+                self.board(parked_card())
+                self.save(path)
+                self.runs_there(self.tmp / path)        # a relative path starts at the current directory
+
+
+class SshReasons(RemoteBase):
+    """What the operator reads when `ssh` itself refuses (contract 12.44)."""
+
+    UNKNOWN = ("No ED25519 host key is known for 10.0.0.2 and you have requested strict checking.\n"
+               "Host key verification failed.")
+
+    def error(self, stderr, **box):
+        self.machines({key: value for key, value in dict(self.BOX, **box).items() if value is not None})
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR=stderr)
+        return self.status()["error"]
+
+    def test_an_unknown_host_key_names_the_command_that_shows_it(self):
+        for box, command in (({"port": None}, "ssh will@10.0.0.2"), ({"port": 22}, "ssh will@10.0.0.2"),
+                             ({"port": 2222}, "ssh -p 2222 will@10.0.0.2"),
+                             ({"port": None, "user": None}, "ssh 10.0.0.2")):
+            self.assertEqual(self.error(self.UNKNOWN, **box), "the host key of 10.0.0.2 is not known here; "
+                             f'run "{command}" once as this user and check the key')
+
+    def test_a_refused_key(self):
+        self.assertEqual(self.error("will@10.0.0.2: Permission denied (publickey,password)."),
+                         "10.0.0.2 refused the key; the key must work without a prompt for this user")
+
+    def test_parked_names_the_machine_before_the_reason(self):
+        self.error(self.UNKNOWN)
+        r = self.cli("parked", "show", "--slug", "widgets", "--card", "t_ab12")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (
+            1, "", "projects.py: machine 'thebeast' did not answer: the host key of 10.0.0.2 is not known here; "
+            'run "ssh -p 2222 will@10.0.0.2" once as this user and check the key\n'))
+
+    def test_the_argument_list_of_ssh_does_not_change(self):
+        self.error(self.UNKNOWN)
+        self.assertEqual([call[:-1] for call in self.ssh_calls()], [RemoteSsh.OPTIONS + [
+            "-i", str(self.user / ".ssh" / "beast_key"), "-o", "IdentitiesOnly=yes", "-p", "2222", "will@10.0.0.2"]])
+
+    def test_the_same_words_from_a_command_on_the_other_machine_do_not_change(self):
+        module = load_module()
+        machine = module.load_machines(self.home)[0]
+        for text in ("Host key verification failed.", "python3: Permission denied"):
+            with mock.patch.dict(os.environ, self.env), self.assertRaises(module.RemoteError) as caught:
+                module.ssh_json(machine, f"echo '{text}' >&2; exit 126")
+            self.assertEqual(str(caught.exception), text)
 
 
 class ParkedHere(ParkedBase):

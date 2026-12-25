@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -378,6 +379,40 @@ class TransferFrom(TransferBase):
         self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), {})
         self.assertEqual(json.loads((self.here.home / "fake-config.json").read_text())
                          ["discord.free_response_channels"], CHANNEL)
+
+
+class HermesPath(TransferBase):
+    """The saved path of `hermes` on the other machine (contract 12.44)."""
+
+    def moves_with(self, path, file):
+        """Each step on the other machine uses the `hermes` at `file` when `path` is saved."""
+        for _ in self.both_ways():
+            there = self.tmp / "home-there"
+            there.mkdir()
+            self.env["FAKE_SSH_USER_HOME"] = str(there)
+            config = self.home / "gateway-connections.json"
+            data = json.loads(config.read_text())
+            data["connections"][0]["remoteHermesPath"] = path.format(tmp=self.tmp)
+            config.write_text(json.dumps(data))
+            hermes = Path(file.format(tmp=self.tmp, there=there))
+            hermes.parent.mkdir(parents=True, exist_ok=True)
+            hermes.symlink_to(FIX / "hermes")
+            self.assertEqual(self.transfer(), self.expected())
+            self.assert_moved()
+            self.assertEqual(list(self.tmp.rglob("ran")), [])
+
+    def test_a_tilde_is_the_home_directory_of_the_other_machine(self):
+        self.moves_with("~/x/hermes", "{there}/x/hermes")
+
+    def test_a_path_with_shell_characters_is_used_as_it_is_and_nothing_in_it_runs(self):
+        path = "{tmp}/$HOME/it's \"a\" $(touch ran) `touch ran`/hermes"
+        self.moves_with(path, path)
+
+    def test_an_unknown_host_key_stops_the_transfer_with_the_command(self):
+        for _ in self.both_ways():
+            self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="Host key verification failed.")
+            self.refuses("machine 'thebeast' gave no answer: the host key of 10.0.0.2 is not known here; "
+                         'run "ssh will@10.0.0.2" once as this user and check the key')
 
 
 class Refusals(TransferBase):

@@ -407,6 +407,21 @@ def remote_json(machine, script, request, timeout=None):
     return ssh_json(machine, command, script, timeout)
 
 
+def ssh_address(machine):
+    return (machine["user"] + "@" if machine["user"] else "") + machine["host"]
+
+
+def ssh_reason(machine, reason):
+    """The error of `ssh` with what the operator must do, for an unknown host key and a refused key."""
+    if "Host key verification failed" in reason:
+        port = f"-p {machine['port']} " if machine["port"] not in (None, 22) else ""
+        return (f"the host key of {machine['host']} is not known here; run \"ssh {port}{ssh_address(machine)}\" "
+                "once as this user and check the key")
+    if "Permission denied" in reason:
+        return f"{machine['host']} refused the key; the key must work without a prompt for this user"
+    return reason
+
+
 def ssh_json(machine, command, script="", timeout=None, limit=300):
     """Return the JSON object that the shell command `command` prints last on a saved machine.
 
@@ -420,8 +435,7 @@ def ssh_json(machine, command, script="", timeout=None, limit=300):
         argv += ["-i", os.path.expanduser(machine["key"]), "-o", "IdentitiesOnly=yes"]
     if machine["port"]:
         argv += ["-p", str(machine["port"])]
-    argv.append((machine["user"] + "@" if machine["user"] else "") + machine["host"])
-    argv.append(command)
+    argv += [ssh_address(machine), command]
     try:
         result = subprocess.run(argv, input=script, capture_output=True, text=True, errors="replace",
                                 timeout=seconds)
@@ -430,8 +444,10 @@ def ssh_json(machine, command, script="", timeout=None, limit=300):
     except OSError as error:
         raise RemoteError(remote_reason(f"ssh could not start: {error}", machine["key"]))
     if result.returncode != 0:
-        raise RemoteError(remote_reason(result.stderr or result.stdout, machine["key"], limit)
-                          or f"ssh exit {result.returncode}")
+        reason = remote_reason(result.stderr or result.stdout, machine["key"], limit)
+        if result.returncode == 255:            # the exit of `ssh` itself; another one is that of the command there
+            reason = ssh_reason(machine, reason)
+        raise RemoteError(reason or f"ssh exit {result.returncode}")
     # A login shell there can print a banner before the answer.
     for line in reversed(result.stdout.splitlines()):
         if line.startswith("{"):
@@ -446,7 +462,9 @@ def ssh_json(machine, command, script="", timeout=None, limit=300):
 REMOTE_BOARD = r'''
 import json, os, shutil, subprocess, sys
 request = json.loads(sys.argv[1])
-hermes = request["hermes"] or shutil.which("hermes") or os.path.expanduser("~/.local/bin/hermes")
+hermes = request["hermes"] or shutil.which("hermes") or "~/.local/bin/hermes"
+if hermes.startswith("~/"):
+    hermes = os.path.expanduser(hermes)
 try:
     done = subprocess.run([hermes, "kanban", "--board", request["board"], "list", "--json"],
                           capture_output=True, text=True, timeout=20)
@@ -571,7 +589,9 @@ def cmd_remote_status(home, args):
 REMOTE_PARKED = r'''
 import json, os, shutil, subprocess, sys
 request = json.loads(sys.argv[1])
-hermes = request["hermes"] or shutil.which("hermes") or os.path.expanduser("~/.local/bin/hermes")
+hermes = request["hermes"] or shutil.which("hermes") or "~/.local/bin/hermes"
+if hermes.startswith("~/"):
+    hermes = os.path.expanduser(hermes)
 
 
 class Failed(Exception):
@@ -3331,10 +3351,9 @@ def cmd_transfer_step(home, args):
     if not isinstance(request, dict):
         raise ProjectsError("--request is not a JSON object")
     # A shell of `ssh` often has no ~/.local/bin on its PATH.
-    if request.get("hermes"):
-        os.environ["ISSUE_FLOW_HERMES_BIN"] = request["hermes"]
-    elif not have_executable(hermes_bin()):
-        os.environ["ISSUE_FLOW_HERMES_BIN"] = os.path.expanduser("~/.local/bin/hermes")
+    hermes = request.get("hermes") or (None if have_executable(hermes_bin()) else "~/.local/bin/hermes")
+    if hermes:
+        os.environ["ISSUE_FLOW_HERMES_BIN"] = os.path.expanduser(hermes) if hermes.startswith("~/") else hermes
     return TRANSFER_STEPS[args.step](home, request)
 
 

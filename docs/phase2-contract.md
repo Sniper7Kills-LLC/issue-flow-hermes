@@ -3212,3 +3212,99 @@ Tests:
 ### 12.43 Scratch directories of finished cards
 
 Reserved for issue #35. Not built yet.
+
+### 12.44 What a real transfer needs
+
+Cause. A review read sections 12.20 to 12.23 against two real machines. The fakes of the tests hid
+these faults:
+
+- The desktop app accepts and suggests a Hermes path that starts with `~`. No shell expands it in a
+  quoted request. So each remote call failed.
+- An unknown host key gave `Host key verification failed`. No text said what to do.
+- No text said how to install issue-flow on two machines.
+- `transfer` did not look at cards in `triage` and `review`. Hermes starts work on them by itself, with
+  `kanban.auto_decompose` and `kanban.review_dispatch`. Both are on by default. So a card could start on
+  the source after the move.
+- During a transfer, a board error said `choose another --board`. `transfer` has no such option.
+- `parked` printed the status of the other machine without the cleaning. The other machine could also
+  replace `slug`, `owner` and `card`.
+- `scrub()` ended at the first `@`. The rest of a password with an `@` stayed in the text.
+
+**The saved Hermes path.** `~/` at its start means the home directory on the other machine. The other
+machine expands it, in `remote-status`, `parked` and `transfer-step`. The request holds the path as it is
+saved. Every other path is used as it is, also `~user/x`, `$HOME/x` and a path with a space or a quote.
+No shell reads it.
+
+**The host key.** The SSH options do not change: `BatchMode=yes`, and no `StrictHostKeyChecking`. The
+operator decides about a new host key (ruling of the PM). `ssh` itself ends with exit 255. For that exit
+the reason of section 12.21 changes in two cases:
+
+| The reason holds | The reason is then |
+|---|---|
+| `Host key verification failed` | `the host key of 10.0.0.2 is not known here; run "ssh will@10.0.0.2" once as this user and check the key` |
+| `Permission denied` | `10.0.0.2 refused the key; the key must work without a prompt for this user` |
+
+- With a saved port that is not 22, the command is `ssh -p 2222 will@10.0.0.2`.
+- Without a saved user, the command is `ssh 10.0.0.2`.
+- Another exit is the exit of the command on the other machine. Its text does not change. So a `git push`
+  there that meets an unknown host key keeps its own words.
+- The words around the reason stay: `machine 'x' did not answer: <reason>` and `machine 'x' gave no
+  answer: <reason>`.
+
+**Cards that can start.** Step 1 and step 4 of `transfer` refuse these cards of the source board, in this
+order:
+
+1. A card in `running`, `ready`, `scheduled` or `triage`.
+2. A card in `review`, unless `kanban.review_dispatch` of the source is `false`. The value is the one of
+   the Hermes home that holds the registry, which is the default profile. It is read with `hermes config
+   get --json kanban.review_dispatch`, and only when a card is in `review`. A missing value is not `false`.
+
+```
+projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
+projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+```
+
+A refusal writes nothing. In step 4 the message also names the step and the side, as section 12.23 says.
+
+**Board errors of a transfer.** The step `take` checks the board of the target before it clones. An error
+there leaves the target as it was. `add` keeps its hint `choose another --board`.
+
+```
+projects.py: step take failed on the target machine: the board 'if-widgets' on the target is archived; restore or delete it there first; run the same command again to continue
+projects.py: step take failed on the target machine: the board 'if-widgets' on the target belongs to another folder: /srv/old; run the same command again to continue
+```
+
+**Values of the other machine.** The status in `card t_ab12 is <status>; it waits for no answer` goes
+through the cleaning of section 12.21. An answer without a status is `the machine gave no answer that can
+be read`. `slug`, `owner` and `card` in the output of `parked show` are always the values of this machine.
+
+**A password in a URL.** `scrub()` replaces everything between `://` and the last `@` before the next `/`
+or white space with `***`. `https://user:p@ss@host/x` becomes `https://***@host/x`. The host of a remote URL
+is read in the same way. So `cannot tell the forge for host 'host'` does not hold a part of the password.
+
+**Texts.** README has the section "Two machines". The header of `install.sh`, the note of `--uninstall`,
+the docstring of `projects.py` and `session-config.md` say what is true now. Sections 10.2, 12.20 to 12.23
+and 12.42 are changed where this section overrides them.
+
+Not in this section: the page and the routes (section 12.45), `StrictHostKeyChecking`, a pull on the
+target.
+
+Tests:
+
+- `tests/test_projects.py` `SavedHermesPath`: `~/x/hermes` for `remote-status`, `parked show` and `parked
+  answer`; paths with `$HOME`, `$(...)`, a space, a quote and `~user`.
+- `tests/test_projects.py` `SshReasons`: both texts, with and without a port and a user; the unchanged
+  argument list; the same words from a command on the other machine.
+- `tests/test_projects.py` `RemoteFailures`: a refused key with the key path in the output of `ssh`.
+- `tests/test_projects.py` `ParkedValues`: an escape sequence in the status, no status, and an answer that
+  holds `slug`, `owner` and `card`.
+- `tests/test_projects.py` `ParsingHelpers`: `scrub()` and the host of a URL with an `@` in the password.
+  `ScrubbedMessages`: three commands that print such a URL.
+- `tests/test_projects.py` `Boards`: the hint of `add`, as whole messages.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the points of the README section in their order; each
+  command of `projects.py` and `install.sh` in it is accepted by the parser of the script.
+- `tests/test_transfer.py` `HermesPath`: `~/x/hermes` and paths that are used as they are, for each step.
+- `tests/test_transfer.py` `StartableCards`: `triage` and `review` in step 1 and in step 4, in both
+  directions; `kanban.review_dispatch` missing, `true` and `false`.
+- `tests/test_transfer.py` `BoardErrors`: both texts, with and without an entry on the target.
+- `tests/test_install.py` `OversightPlugin`: the note of `--uninstall` and the header.
