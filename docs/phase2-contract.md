@@ -2513,8 +2513,8 @@ looks at the profiles `if-worker`, `if-checker` and `if-verifier`, in this order
 - `freedBytes` is the size of the regular files in the removed directories. With `--dry-run` it is
   the size that a real run frees.
 - `--dry-run` gives the same lists and changes nothing.
-- A directory that cannot be removed is in `kept`. The output then has `warnings` with the text
-  above, and the command exits 0.
+- A directory that cannot be removed is at the end of `kept`. The output then has `warnings` with
+  the text above, and the command exits 0.
 - An entry of another board, of another form or of another type is not in any list.
 
 Messages (exit 1, nothing on stdout, nothing is removed):
