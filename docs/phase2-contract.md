@@ -88,7 +88,8 @@ same commit. Every file under `U/` at the locked commit has exactly one entry.
 
 - `.issue-flow.hermes.json` (committed, flat keys): `pluginVersion`, `modelLight`,
   `modelStandard`, `modelStrong`. A missing file or key means "no model override" for
-  `light` and `standard`, and an error for `strong`.
+  `light` and `standard`, and an error for `strong`. Two optional keys hold an object
+  `{"model", "provider"}` each: `secondCheck` and `designWorker` (section 12.19).
 - `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug; and
   `notifyTarget`, optional, the `hermes send --to` target for milestone notices (read by
   the PM, not by a script).
@@ -1982,3 +1983,42 @@ different and refused the folder.
 Tests: `tests/test_projects.py` `RerunAfterFailure` (an ssh origin with the https URL and
 the reverse, `ssh://`, other case on github.com, a user part; another repository, another
 host, a longer path, other case on another host).
+
+### 12.19 A second check on another vendor, and a design worker
+
+Cause. One model checked every member and built every screen. A fault that the model family
+does not see passed the check. The operator asked for two reviewers on two vendors, and for
+visual design work on the model that does it better. A card of another vendor needs
+`--provider`: a card with only `--model gpt-...` goes to the provider of the profile and
+fails with HTTP 404 (seen live on 2026-12-25).
+
+Settings. `.issue-flow.hermes.json` takes two optional keys. Each is an object with two
+non-empty strings, `model` and `provider`:
+
+- `secondCheck`: the model of the second criteria check.
+- `designWorker`: the model of a worker for visual design work.
+
+`create_card` passes `--provider <provider>` after `--model` when a provider is given.
+
+| Command | Steps | Output |
+|---|---|---|
+| `check --second --issue N --head-sha SHA --brief-file F` | 1. Refuse a brief over 8192 characters. 2. Refuse `--tier` and `--model`. 3. Read `secondCheck`. 4. When `.worktrees/check2_<N>` exists, remove it. 5. `worktree.py create --task check2_<N> --detach SHA`. 6. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check2:<N>:<SHA>`, `--model`, `--provider`, title `check2 #<N> @<first 7 of SHA>`. No forge write. The first check's worktree and card are not touched. | `{"card", "issue", "worktree", "headSha", "model", "provider", "second": true}` |
+| `check-verdict --second --issue N --card ID` | As `check-verdict`, but it removes `.worktrees/check2_<N>` and leaves `.worktrees/check_<N>`. | as `check-verdict` |
+| `launch --design ...` | As `launch`, but the model and the provider come from `designWorker`. Refuse `--tier` and `--model`. | as `launch`, plus `"provider"` |
+
+Messages (exit 1, nothing written):
+
+```
+cards.py: --second: --second needs secondCheck with model and provider in .issue-flow.hermes.json
+cards.py: second: give --second without --tier and --model
+cards.py: --design: --design needs designWorker with model and provider in .issue-flow.hermes.json
+cards.py: design: give --design without --tier and --model
+```
+
+PM rule (skill `issue-flow-pm`, Stage C1 step 1c). With `secondCheck` set, each member gets
+both checks of the same commit. A criterion is met only when both verdicts say `met`. A
+criterion that either verdict marks `unmet` or `unclear` goes back in the one rework round
+with both findings. A second check without a verdict is run once more and is never dropped.
+
+Tests: `tests/test_cards.py`, the `second` cases of `CheckTest` and `DesignLaunchTest`.
+Not run live at the time of writing: a full member with two checks.

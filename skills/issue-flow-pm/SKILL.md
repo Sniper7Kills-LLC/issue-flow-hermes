@@ -112,6 +112,12 @@ what the issue needs:
 - `standard`: every other issue. This is the default.
 - `strong`: an issue that you judge hard at plan time.
 
+**Design work goes to the design model.** When `.issue-flow.hermes.json` has `designWorker`
+(a model and a provider), an issue whose main work is how a screen looks (layout, styling,
+components, a new page, visual polish) is launched with `cards.py launch --design` in place
+of `--tier`. State "design worker" and the reason in the plan comment. An issue that only
+touches logic behind a screen is not design work. The two checks still apply.
+
 State the tier and a one-line reason in the plan comment, and pass the same tier to
 `cards.py launch --tier`. The criteria checker never runs below `standard`, whatever the
 worker's tier: it is the guard against a cheap worker's partial fix (`cards.py check`
@@ -825,6 +831,14 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
      - **Any criterion `unmet` or `unclear`** → send the member back to the worker for **one rework round** (see "Anything that goes back to the worker" below). Quote each such criterion with the checker's `status` and `evidence`. Do not change the label. When the worker returns `ready-to-merge` again, run the whole gate again, with a new check on the new head.
      - **The re-check after that rework round still has a criterion `unmet` or `unclear`** → do not send it back a second time. Escalate the issue to the strong tier (see "Escalation to the strong tier" below), with the re-check's findings.
      - **No verdict JSON** → archive the checker card (`hermes kanban --board <slug> archive <card>`) and run `cards.py check` once more. The archive is required: at the same SHA, `cards.py check` returns the old card until it is archived, and after the archive the same command makes a new card. If the second check also returns no verdict, do not merge. Keep the member `status:in-review` and name it in the next digest.
+
+     **Second check on another vendor.** When `.issue-flow.hermes.json` has `secondCheck` (a model and a provider of another vendor), every member gets two checks of the same commit, and one model's blind spot does not decide a merge. Right after `cards.py check`, run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py check --second --issue <n> --head-sha <the same SHA> --brief-file <the same file>` (no `--tier`, no `--model`). It makes a second worktree (`.worktrees/check2_<n>`) and a second `if-checker` card, on the `secondCheck` model. Both cards run at the same time. Wait for both `completed` events, then read each: `cards.py check-verdict --issue <n> --card <first card>` and `cards.py check-verdict --second --issue <n> --card <second card>`. Apply the rules above to the two verdicts together:
+     - A criterion is `met` only when **both** verdicts say `met`. Go on to step 2 only when every criterion is `met` in both.
+     - A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the one rework round. Quote it with the `status` and `evidence` of each checker, and name the model of each.
+     - When the two verdicts disagree on a criterion, do not pick one. The rework note states both, and the worker answers the stricter one with evidence.
+     - No verdict JSON from one of the two: archive that card and run that check once more. If it fails again, do not merge on one verdict. Keep the member `status:in-review` and name it in the next digest.
+     - When the provider of the second check cannot run (rate limit, login), the card ends without a verdict: the same rule applies. Never drop the second check to keep the batch moving.
+     The re-check after a rework round is again both checks, on the new head.
 
      `cards.py check-verdict` removes the check worktree (`.worktrees/check_<n>`); Kanban does not, because the checker card's workspace is a `dir:`. In the upstream checker eval, a check cost $0.03 on the standard tier and took 20 to 30 seconds (`evals/candidates/119-criteria-check/`).
   2. **Conflict vs the integration branch** (a sibling just sub-merged): mechanical → resolve directly or via a short-lived worker; **semantic** (two intents on the same logic) → `forge.issue.status.set <n> status:needs-feedback` on both issues (each removes whichever single `status:` label it carries), park, do not guess.
