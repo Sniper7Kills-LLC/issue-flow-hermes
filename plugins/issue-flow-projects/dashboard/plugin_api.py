@@ -376,7 +376,7 @@ def parked_arguments(action, slug, card):
 
 
 def get_parked(slug, card):
-    """GET /projects/{slug}/parked/{card} (contract 12.22): one parked card of a project owned elsewhere."""
+    """GET /projects/{slug}/parked/{card} (contract 12.22): one parked card of a project, from the machine that owns it."""
     return projects_cli(parked_arguments("show", slug, card), QUICK_TIMEOUT)
 
 

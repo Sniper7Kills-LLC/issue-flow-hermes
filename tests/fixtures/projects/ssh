@@ -8,6 +8,7 @@ It logs its argument list to $FAKE_SSH_LOG, one JSON argv per line. $FAKE_SSH_MO
   fail     print $FAKE_SSH_STDERR to stderr and exit 255, as ssh does for a refused connection
   output   print $FAKE_SSH_STDOUT and exit 0
   hang     do not answer
+A `user@host` in the comma list $FAKE_SSH_DEAD refuses the connection, in every mode.
 """
 import json
 import os
@@ -19,6 +20,9 @@ argv = sys.argv[1:]
 with open(os.environ["FAKE_SSH_LOG"], "a") as handle:
     handle.write(json.dumps(argv) + "\n")
 mode = os.environ.get("FAKE_SSH_MODE", "")
+if argv[-2] in os.environ.get("FAKE_SSH_DEAD", "").split(","):
+    print(f"ssh: connect to host {argv[-2].split('@')[-1]} port 22: Connection refused", file=sys.stderr)
+    sys.exit(255)
 if mode == "fail":
     print(os.environ["FAKE_SSH_STDERR"], file=sys.stderr)
     sys.exit(255)

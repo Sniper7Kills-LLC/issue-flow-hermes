@@ -295,6 +295,41 @@ python3 $P settings get
 python3 $P discord channels
 ```
 
+### The oversight agent
+
+One agent can plan across all your projects, next to the PM of each project. The plugin
+`issue-flow-oversight` gives one Hermes profile four tools for that. They work for every
+project, on whichever machine owns it:
+
+| Tool | Does |
+|---|---|
+| `issue_flow_overview` | Lists all projects with owner, card counts and parked cards |
+| `issue_flow_parked_show` | Reads one parked card |
+| `issue_flow_request` | Hands a planning result to the PM of a project, as an issue with the label `from:oversight` |
+| `issue_flow_parked_answer` | Writes your answer to a parked card |
+
+`./install.sh --dashboard-plugin` copies the plugin to `~/.hermes/plugins/` and does not enable
+it. Enable it for one profile, here `planner`:
+
+```bash
+mkdir -p ~/.hermes/profiles/planner/plugins
+ln -s ~/.hermes/plugins/issue-flow-oversight ~/.hermes/profiles/planner/plugins/issue-flow-oversight
+hermes -p planner plugins enable issue-flow-oversight
+hermes -p planner config set plugins.entries.issue-flow-oversight.settings.profile planner
+hermes gateway restart
+```
+
+The default profile needs no link. Leave out the first two commands and `-p planner`, and give
+`default` as the name.
+
+Every other profile, every agent that `delegate_task` starts and every Kanban worker is refused.
+Each call of the two writing tools, also a refused one, is one line in
+`logs/issue-flow-oversight.jsonl` of the profile that called, here
+`~/.hermes/profiles/planner/logs/`. The agent must pass your own words to a parked card. A tool
+cannot check that, so look at the log and the card.
+
+To stop it, run `hermes -p planner plugins disable issue-flow-oversight` and restart the gateway.
+
 ### The scripts
 
 The PM does not compose `gh` or `hermes kanban` calls by hand for anything these cover.

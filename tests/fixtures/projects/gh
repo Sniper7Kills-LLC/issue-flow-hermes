@@ -6,8 +6,21 @@ makes the calls that start with those words fail.
 `repo view OWNER/NAME` succeeds when the name is in $FAKE_GH_EXISTS (comma list), else fails like gh;
 `repo create` succeeds (and prints the URL); `api user` prints {"login": $FAKE_GH_LOGIN or "me"};
 `api user/orgs` prints one {"login": ...} for each name of $FAKE_GH_ORGS (comma list).
-`issue list` is described at its branch."""
+`issue list` is described at its branch. `label list|create` and `issue create` keep their state in the JSON file
+$FAKE_GH_STATE: {"issues": {"owner/repo": [...]}, "labels": {"owner/repo": [names]}}."""
 import json, os, subprocess, sys
+
+
+def forge_state():
+    path = os.environ.get("FAKE_GH_STATE", "")
+    state = json.load(open(path)) if path and os.path.exists(path) else {}
+    return {"issues": state.get("issues", {}), "labels": state.get("labels", {})}
+
+
+def save_forge_state(state):
+    with open(os.environ["FAKE_GH_STATE"], "w") as handle:
+        json.dump(state, handle)
+
 
 argv = sys.argv[1:]
 with open(os.environ["FAKE_GH_LOG"], "a") as handle:
@@ -33,8 +46,40 @@ if argv[:2] == ["issue", "list"]:
     limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else 30
     fields = argv[argv.index("--json") + 1].split(",")
     issues = json.loads(os.environ.get("FAKE_GH_ISSUES", "{}")).get(repo, [])
+    issues += [issue for issue in forge_state()["issues"].get(repo, []) if issue["state"] == "OPEN"]
     issues.sort(key=lambda issue: issue.get(order, ""), reverse=True)
     print(json.dumps([{key: issue[key] for key in fields if key in issue} for issue in issues[:limit]]))
+    sys.exit(0)
+if argv[:2] == ["label", "list"]:
+    assert argv[2] == "--repo" and argv[4:] == ["--limit", "1000", "--json", "name"], argv
+    print(json.dumps([{"name": name} for name in forge_state()["labels"].get(argv[3], [])]))
+    sys.exit(0)
+if argv[:2] == ["label", "create"]:
+    assert argv[3] == "--repo" and argv[5] == "--color" and argv[7] == "--description", argv
+    state = forge_state()
+    names = state["labels"].setdefault(argv[4], [])
+    if argv[2].casefold() in [name.casefold() for name in names]:
+        print(f'label with name "{argv[2]}" already exists; use `--force` to update its color and description',
+              file=sys.stderr)
+        sys.exit(1)
+    names.append(argv[2])
+    save_forge_state(state)
+    sys.exit(0)
+if argv[:2] == ["issue", "create"]:
+    assert argv[2:5:2] == ["--repo", "--title"] and argv[6:9] == ["--body-file", "-", "--label"], argv
+    repo, title, label = argv[3], argv[5], argv[9]
+    state = forge_state()
+    if label not in state["labels"].get(repo, []):
+        print(f"could not add label: '{label}' not found", file=sys.stderr)
+        sys.exit(1)
+    issues = state["issues"].setdefault(repo, [])
+    number = 100 + len(issues)
+    url = f"https://github.com/{repo}/issues/{number}"
+    issues.append({"number": number, "title": title, "url": url, "state": "OPEN", "body": sys.stdin.read(),
+                   "labels": [label]})
+    save_forge_state(state)
+    print(f"\nCreating issue in {repo}\n", file=sys.stderr)
+    print(url)
     sys.exit(0)
 if argv[:2] == ["repo", "view"]:
     if argv[2] in os.environ.get("FAKE_GH_EXISTS", "").split(","):

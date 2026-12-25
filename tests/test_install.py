@@ -145,6 +145,76 @@ class InstallBase(unittest.TestCase):
         return self.profile(role) / "skills" / (skill or ROLES[role])
 
 
+class OversightPlugin(InstallBase):
+    """install.sh --dashboard-plugin copies plugins/issue-flow-oversight/ and never enables it (contract 12.42)."""
+
+    NOTE = ("NOTE: issue-flow-oversight is installed and not enabled. README.md, \"The oversight agent\", has the steps "
+            "to enable it for one profile.")
+
+    def setUp(self):
+        super().setUp()
+        self.plugin = self.home / "plugins" / "issue-flow-oversight"
+        self.src = self.repo / "plugins" / "issue-flow-oversight"
+
+    def tree(self, root):
+        return {str(p.relative_to(root)): p.read_bytes() for p in sorted(Path(root).rglob("*")) if p.is_file()}
+
+    def dashboard(self, *args):
+        r = self.run_install("--dashboard-plugin", *args)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        return r.stdout
+
+    def test_copies_the_plugin_and_does_not_enable_it(self):
+        out = self.dashboard()
+        self.assertEqual(sorted(self.tree(self.plugin)), ["__init__.py", "plugin.yaml"])
+        self.assertEqual(self.tree(self.plugin), self.tree(self.src))
+        self.assertIn(" oversight=installed\n", out)
+        self.assertIn(self.NOTE, out.splitlines())
+        self.assertEqual(self.all_calls(), [], "no hermes call")
+        self.assertFalse((self.home / "config.yaml").exists(), "config is not edited")
+        self.assertFalse((self.home / "profiles").exists(), "no profile is touched")
+        self.assertNotIn("plugins enable issue-flow-oversight", out)
+
+    def test_a_second_run_changes_nothing_and_an_edited_copy_is_replaced_whole(self):
+        self.dashboard()
+        before = snapshot(self.home)
+        self.assertIn(" oversight=unchanged\n", self.dashboard())
+        self.assertEqual(snapshot(self.home), before)
+        (self.plugin / "stray.txt").write_text("x")
+        self.assertIn(" oversight=replaced\n", self.dashboard())
+        self.assertEqual(self.tree(self.plugin), self.tree(self.src))
+
+    def test_a_dry_run_changes_nothing(self):
+        self.assertIn("[dry-run] installed plugin issue-flow-oversight", self.dashboard("--dry-run"))
+        self.assertFalse(self.plugin.exists())
+        self.dashboard()
+        self.assertIn("[dry-run] remove plugin", self.dashboard("--uninstall", "--dry-run"))
+        self.assertTrue(self.plugin.is_dir())
+
+    def test_uninstall_removes_it_and_names_the_command_that_disables_it(self):
+        self.dashboard()
+        out = self.dashboard("--uninstall")
+        self.assertFalse(self.plugin.exists())
+        self.assertIn(" oversight=removed\n", out)
+        note = "NOTE: when a profile uses issue-flow-oversight, run in that profile: " \
+               "hermes plugins disable issue-flow-oversight"
+        self.assertIn(note, out.splitlines())
+        out = self.dashboard("--uninstall")
+        self.assertIn(" oversight=absent\n", out)
+        self.assertNotIn(note, out)
+
+    def test_the_profile_install_does_not_install_it(self):
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertFalse((self.home / "plugins").exists())
+
+    def test_a_missing_source_stops_before_anything_is_written(self):
+        (self.src / "__init__.py").unlink()
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual((r.returncode, r.stderr), (1, f"install.sh: missing {self.src / '__init__.py'}\n"))
+        self.assertFalse((self.home / "plugins").exists())
+
+
 class DashboardPlugin(InstallBase):
     """install.sh --dashboard-plugin: plugins/issue-flow-projects/ and scripts/projects.py."""
 
