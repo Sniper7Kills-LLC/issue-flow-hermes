@@ -1365,7 +1365,7 @@ a second architect on another model family for an independent view.
 | Profile | Handle, display name | Model on creation | Tools | Guard |
 |---|---|---|---|---|
 | `if-interviewer` | (not a room member) | `ISSUE_FLOW_MODEL_STANDARD`, as the card roles | The row of `if-product`, except that `clarify` stays on | The planning guard in interview mode (below) |
-| `if-architect-2` | `architect-2`, "Architect 2" | provider `ISSUE_FLOW_ARCHITECT_2_PROVIDER` (default `openai-codex`), model `ISSUE_FLOW_ARCHITECT_2_MODEL` (default `gpt-6.2-sol`) | The row of `if-architect` | The read-only guard, as `if-architect` |
+| `if-architect-2` | `architect-2`, "Architect 2" | provider `ISSUE_FLOW_ARCHITECT_2_PROVIDER` (default: the provider of key `architect2` of `models.json`), model `ISSUE_FLOW_ARCHITECT_2_MODEL` (default: the model of that key, 12.39) | The row of `if-architect` | The read-only guard, as `if-architect` |
 
 Both: `SOUL.md` from `profiles/<name>/`, no skill, a description line in `install.sh`, and
 every list of roles in `install.sh` and its help text. A model is set only on a profile that
@@ -1707,7 +1707,7 @@ reported, not invented.
 
 | Profile | Handle, display name | Model on creation | Tools | Guard |
 |---|---|---|---|---|
-| `if-challenger` | `challenger`, "Challenger" | provider `ISSUE_FLOW_CHALLENGER_PROVIDER` (default `openai-codex`), model `ISSUE_FLOW_CHALLENGER_MODEL` (default `gpt-6.2-astra`) | The row of `if-architect-2` | The read-only guard, as `if-architect-2` |
+| `if-challenger` | `challenger`, "Challenger" | provider `ISSUE_FLOW_CHALLENGER_PROVIDER` (default: the provider of key `challenger` of `models.json`), model `ISSUE_FLOW_CHALLENGER_MODEL` (default: the model of that key, 12.39) | The row of `if-architect-2` | The read-only guard, as `if-architect-2` |
 
 `install.sh`: everything 12.10 says for `if-architect-2` holds for `if-challenger` with its
 own two environment variables: `SOUL.md` from `profiles/if-challenger/`, no skill, a
@@ -2522,7 +2522,130 @@ Reserved for issue #33. Not built yet.
 
 ### 12.39 Model names in one file, and a check
 
-Reserved for issue #23. Not built yet.
+#### 12.39.1 Cause
+
+The repository held three different sets of model names. The defaults of `install.sh` were older than the models in the settings of this project. The tier table of `docs/design.md` was older again. A new install got older models than the project used. Nothing said when a model name was behind.
+
+#### 12.39.2 `models.json`
+
+`models.json` is at the root of the repository. It is the only place that holds a default model name.
+
+```
+{"version": 1, "checkedAt": "<date>", "source": "<how the offered models were read>",
+ "defaults": {"<key>": {"model": "<model>", "provider": "<provider>"}, ...}}
+```
+
+The seven keys are `modelLight`, `modelStandard`, `modelStrong`, `secondCheck`, `designWorker`, `architect2` and `challenger`.
+
+Each name is the newest offered model of the family that the key uses. A family is the name without its version number, for example `claude-opus` or `gpt-astra`.
+
+The files that were read on 2026-12-25, all read only:
+
+| File | Holds |
+|---|---|
+| `<Hermes root>/cache/model_catalog.json` (`updated_at` 2026-12-21T20:05:50Z) | Models of the providers `openrouter` and `nous`, in the form `anthropic/claude-opus-5.6` |
+| `hermes_cli/codex_models.py` | The offline table of the provider `openai-codex` |
+| `hermes_cli/models_catalog_static.py` | The offline tables of the providers, `anthropic` and `openai-api` among them |
+
+Where the catalog and the source do not agree:
+
+- The catalog has no provider `anthropic` and no provider `openai-codex`. The check therefore compares names across all providers of the catalog.
+- The catalog writes `claude-opus-5.6`. The table of the provider `anthropic` writes `claude-opus-5-6`.
+- `DEFAULT_CODEX_MODELS` of `codex_models.py` holds `gpt-6-sol` and `gpt-6-luna` as its newest models. It holds no `astra` model.
+- The table of `openai-api` stops at `gpt-6.2-astra`. The catalog also offers `gpt-6.3-astra`.
+
+#### 12.39.3 `install.sh`
+
+The default provider and model of `if-architect-2` are those of the key `architect2`. Those of `if-challenger` are those of the key `challenger`. The four variables `ISSUE_FLOW_ARCHITECT_2_PROVIDER`, `ISSUE_FLOW_ARCHITECT_2_MODEL`, `ISSUE_FLOW_CHALLENGER_PROVIDER` and `ISSUE_FLOW_CHALLENGER_MODEL` still win. An empty variable means the default.
+
+An install reads `models.json` before its first write. A dry run does the same. The install needs the file also when all four variables are set. `--uninstall`, `--dashboard-plugin` and `--help` do not read it.
+
+The messages go to stderr with exit code 1:
+
+```
+install.sh: missing <repository>/models.json
+install.sh: cannot read the default models from <repository>/models.json: <reason>
+```
+
+`<reason>` is the error of the read or of the JSON parser, or `no model and provider for <key>`. A provider and a model are strings without white space.
+
+`--help` names the defaults as `default: the model of key <key> of models.json` and `default: the provider of key <key> of models.json`.
+
+#### 12.39.4 `scripts/models_check.py`
+
+```
+python3 scripts/models_check.py [--project DIR] [--catalog FILE] [--json]
+```
+
+The script writes nothing and asks no network. It compares each default of `models.json` with the catalog, in the order of the seven keys. With `--project` it then compares `modelLight`, `modelStandard`, `modelStrong`, `secondCheck` and `designWorker` of `DIR/.issue-flow.hermes.json`. A key that the project does not set gives no line.
+
+The default catalog is `<Hermes root>/cache/model_catalog.json`. The Hermes root is `HERMES_HOME`, else `~/.hermes`. When `HERMES_HOME` is a profile directory, the root is the directory above `profiles`.
+
+One line for each name. `<owner>` is `defaults` or the name of the project directory:
+
+```
+<owner> <key> <model>: current
+<owner> <key> <model>: behind, <newer model> is offered
+<owner> <key> <model>: not in the catalog
+```
+
+For example:
+
+```
+defaults modelStrong claude-opus-5-6: current
+widgets modelStandard claude-sonnet-5-5: behind, claude-sonnet-5-6 is offered
+defaults architect2 my-model: not in the catalog
+```
+
+The rules for names:
+
+- The vendor prefix (`anthropic/`) is not part of a name.
+- The version number is the first run of parts that are numbers of at most three digits. A dot and a dash are the same: `claude-opus-5.6` and `claude-opus-5-6` are the same model.
+- A version is compared number by number: 5.10 is newer than 5.6.
+- A part of four or more digits is a date. It stays in the family name.
+- A name without a version number is a family of its own.
+- `-pro`, `-mini` and other endings make families of their own: `gpt-6.2-astra-pro` is not newer than `gpt-6.2-astra`.
+- A name is `behind` when the catalog offers a higher version of its family, also when the catalog does not offer the name itself.
+- The newer name takes the form of the setting: its vendor prefix, and its dashes or dots. A `claude` name with one version number gets dashes.
+
+Exit 0 when no name is behind. Exit 1 when one is. `not in the catalog` does not change the exit code. Exit 2 when a file cannot be read, with one of these lines on stderr and nothing on stdout:
+
+```
+models_check.py: cannot read the model catalog <path>: <reason>
+models_check.py: cannot read the project settings <path>: <reason>
+models_check.py: cannot read <repository>/models.json: <reason>
+```
+
+A catalog that holds no model gives the reason `no list of models`.
+
+`--json` prints one object with the same facts. The exit codes and the messages do not change. `offered` is `null` unless the state is `behind`:
+
+```
+{"models": [{"owner": "widgets", "key": "modelStandard", "model": "claude-sonnet-5-5",
+             "state": "behind", "offered": "claude-sonnet-5-6"}]}
+```
+
+#### 12.39.5 The places that were changed
+
+| Place | Change |
+|---|---|
+| `models.json` | New: the seven defaults |
+| `scripts/models_check.py` | New: the check |
+| `install.sh`, the four default values | Read from `models.json` |
+| `install.sh`, the header comment that `--help` prints | Names the key and the file |
+| `tests/test_install.py` | Takes the two default models and providers from `models.json` |
+| `docs/design.md`, section 12 | The tier table and the last rule name the keys and the file |
+| This file, the rows of `if-architect-2` (12.10) and `if-challenger` (12.14) | Name the key and the file |
+| `README.md`, "Model tiers" | Names the file and the check |
+
+These files keep their model names: `.issue-flow.hermes.json` (the settings of this project), the dated documents (`docs/spike-*.md`, `docs/exit-test-*.md`, `docs/HANDOFF.md`), `spikes/001-planning-room/README.md` (the record of a run on 2026-12-05) and test data.
+
+A change of a model on an installed machine is not part of this section.
+
+#### 12.39.6 Tests
+
+- `tests/test_models_check.py`: the whole output for a current, a behind and an unknown model, with an invented catalog. The order of the keys. The exit codes 0, 1 and 2. The messages. The object of `--json`. The rules for names: dot and dash, 5.10 and 5.6, `-pro`, a date. The default catalog from a profile home. The script writes nothing. `models.json` holds the seven keys.
+- `tests/test_install.py`, class `DefaultModels`: the defaults come from the file. The variables win. A missing or incomplete file stops the install before any write. `--uninstall` and `--dashboard-plugin` do not need the file.
 
 ### 12.40 Checks in `install.sh` that hold under load
 

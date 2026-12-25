@@ -838,3 +838,21 @@ path = "tests/test_skill_texts.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "models.json"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "scripts/models_check.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_models_check.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
