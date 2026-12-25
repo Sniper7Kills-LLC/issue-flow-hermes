@@ -453,7 +453,10 @@ same_json() { python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1])
 # Is the guard entry in config.yaml? The interviewer's needs the flag on the line of the command.
 planning_registered() { # config mode
   if [ "$2" = interview ]; then
-    grep -F "$PLANNING_GUARD_NAME" "$1" | grep -qF -- "$INTERVIEW_FLAG"
+    # No pipe (12.40): under pipefail, a reader that ends at its match can fail the writer.
+    local lines
+    lines="$(grep -F "$PLANNING_GUARD_NAME" "$1")" || return 1
+    grep -qF -- "$INTERVIEW_FLAG" <<<"$lines"
   else
     grep -qF "$PLANNING_GUARD_NAME" "$1"
   fi
@@ -577,7 +580,7 @@ tools_wrong() { # state-lines want name...
   local state="$1" want="$2" n out=()
   shift 2
   for n in "$@"; do
-    printf '%s\n' "$state" | grep -qx "$want $n" || out+=("$n")
+    grep -qx "$want $n" <<<"$state" || out+=("$n")   # no pipe (12.40)
   done
   echo "${out[*]:-}"
 }
