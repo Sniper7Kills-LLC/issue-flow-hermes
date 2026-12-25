@@ -552,7 +552,8 @@ and `GET /clients/full`, `POST /clients`, `PATCH /clients/{slug}`, `DELETE /clie
 `GET /discord/channels`, `POST /discord/channels`, `GET /github/owners`, and `POST /projects`
 accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreate`,
 `discordName`). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
-`remote-status` (section 12.21).
+`remote-status` (section 12.21). `GET /projects/{slug}/parked/{card}` maps to `parked show` and
+`POST /projects/{slug}/parked/{card}/answer` to `parked answer` (section 12.22).
 
 ### 11.6 The page (desktop half)
 
@@ -2165,7 +2166,8 @@ a saved machine and returns its JSON answer. The argument list is, in this order
   JSON object.
 
 The script of this section runs `hermes kanban --board B list --json` and nothing else. Nothing is
-installed or written on the other machine. The issues #10 and #11 use the same function.
+installed or written on the other machine. The issues #10 and #11 use the same function. The script of
+`parked answer` (section 12.22) writes on the board there.
 
 **`remote-status --slug S`** reads and writes nothing on this machine. It prints:
 
@@ -2263,7 +2265,109 @@ Tests:
 
 ### 12.22 Parked cards of another machine
 
-Reserved for issue #10. Not built yet.
+Cause. A PM without an operator parks a decision as a blocked card. The title of that card starts
+with `WILL:`, `AIBOX:` or `OPS:`. An operator on another machine could not read or answer it.
+`remote-status` (section 12.21) only lists such a card.
+
+Both commands work on a project that another machine owns. Each command makes one SSH call with
+`remote_json` (section 12.21). The script of that call resolves `hermes` as section 12.21 says. It
+does all checks and writes in that one call. Nothing is installed there.
+
+The card id matches `t_[0-9a-f]{4,32}`.
+
+**`parked show --slug S --card ID`** writes nothing. It runs `hermes kanban --board B show ID
+--json` there and prints:
+
+```
+{"slug", "owner", "card", "kind": "WILL"|"AIBOX"|"OPS", "title", "status", "body",
+ "comments": [{"author", "body", "createdAt"}]}
+```
+
+- The card is a parked card when its title starts with one of the three prefixes. The status can
+  be any status.
+- `title` is the title without the prefix and without the outer white space.
+- `body` is the body of the card, or `""` for a card without one.
+- `comments` are in the order of `hermes`, which is oldest first. `createdAt` is the `created_at` of
+  `hermes`: seconds since 1970.
+
+**`parked answer --slug S --card ID --text-file F`** answers the card.
+
+The text is the content of `F`, read as UTF-8, with these rules:
+
+- A byte order mark is dropped. A CRLF line end becomes a newline.
+- The only control characters it can hold are newline and tab. U+2028, U+2029 and U+FEFF are
+  refused too.
+- White space at the end is dropped, because Hermes drops it from a comment.
+- The text that stays has 1 to 2000 characters. Hermes truncates a comment over 2048 characters.
+
+The comment is `Answer from the operator:`, an empty line, and the text. On the owner's machine the
+script does these steps in this order:
+
+1. It reads the card with `show ID --json`. A card without one of the prefixes is refused.
+2. A `done` card that holds exactly this comment is answered. The script writes nothing.
+3. A card that is not `blocked` is refused.
+4. When the card does not hold exactly this comment, the script runs `hermes kanban --board B comment
+   ID <comment>`.
+5. It runs `hermes kanban --board B complete ID --result "answered by the operator; see the last
+   comment"`.
+
+The output is `{"slug", "card", "answered": true}`. After a failure part-way the same command
+completes the answer, and the card gets no second comment.
+
+**Errors, exit 1.** Each one writes nothing. The one exception is a `did not answer` for a call that
+had started on the other machine. The same command then completes the answer.
+
+```
+projects.py: card id 'x' is not valid
+projects.py: cannot read the answer file: <reason>
+projects.py: the answer has a control character; only newline and tab are allowed
+projects.py: the answer is empty
+projects.py: the answer has 2001 characters; the limit is 2000
+projects.py: project 'widgets' is owned by this machine; use show
+projects.py: no saved SSH machine 'thebeast' on this host
+projects.py: the project has no board
+projects.py: card t_ab12 is not a parked card
+projects.py: card t_ab12 is done; it waits for no answer
+projects.py: machine 'thebeast' did not answer: <reason>
+```
+
+- The reason of `cannot read the answer file` is the reason of the system, or `it is not UTF-8
+  text`.
+- The reason of `did not answer` is a line of the table of section 12.21. A script there that cannot
+  run `hermes`, or cannot read its output, gives the same message with its own reason.
+- When `hermes` there ends with an error, the message is `projects.py: ` and the last line of
+  `hermes`. An unknown card gives `projects.py: no such task: t_ab12`. A failed `complete` is such
+  an error, and the comment then stays on the card.
+- A line from the other machine is cleaned as section 12.21 says.
+
+**Routes.** `GET /projects/{slug}/parked/{card}` maps to `parked show`. `POST
+/projects/{slug}/parked/{card}/answer` with the body `{"text": "..."}` maps to `parked answer`. The
+backend passes the text to the script in a file and removes the file after the call. Both routes
+answer 200 with the object of the command.
+
+| Status | Case |
+|---|---|
+| 400 | a bad slug, card id or text; an unknown field |
+| 404 | an unknown project; `no such task` |
+| 409 | `is not a parked card`; `waits for no answer`; `is owned by this machine` |
+| 502 | `did not answer` |
+| 503 | `no saved SSH machine` |
+
+Not in this section: the page (section 12.24), and the parked cards of this machine, which the
+Kanban board shows.
+
+Tests:
+
+- `tests/fixtures/projects/hermes` answers `show --json`, `comment` and `complete` on a board, with
+  the messages of the real CLI. `comment` stores the text without the outer white space.
+- `tests/test_projects.py` `ParkedShow`: the exact object for each of the three kinds, the order of
+  the comments, one SSH call, no write, an empty body, a card without a prefix, an unknown card.
+- `tests/test_projects.py` `ParkedAnswer`: the calls to `ssh` and `hermes`, the exact comment and
+  result; a text with quotes, `$(...)`, a backquote, a newline and a leading dash; 2000 characters;
+  CRLF; a second run after a failed `complete`; a `done` card with the same and with another answer;
+  each status that is not `blocked`.
+- `tests/test_projects.py` `ParkedRefusals`: each error text, with no write.
+- `tests/test_projects_plugin.py` `ParkedRoutes`: the objects of both routes and each status.
 
 ### 12.23 Moving a project between two machines
 

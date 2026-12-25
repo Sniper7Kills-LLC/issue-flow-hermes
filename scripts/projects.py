@@ -15,6 +15,7 @@
     projects.py [--hermes-home DIR] channel-prompt --slug S
     projects.py [--hermes-home DIR] machines
     projects.py [--hermes-home DIR] remote-status --slug S
+    projects.py [--hermes-home DIR] parked show --slug S --card ID | answer --slug S --card ID --text-file F
     projects.py [--hermes-home DIR] pm-session --slug S
     projects.py [--hermes-home DIR] settings get | set --key K --value V [--key K --value V ...]
     projects.py [--hermes-home DIR] client list | add --slug S [--name N] [--github-owner O]
@@ -48,6 +49,9 @@ another owner refuses every write but `set --owner`.
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
 over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`.
+
+`parked show` and `parked answer` (contract 12.22) read and answer one parked card of a project that another machine
+owns, with one SSH call. `parked answer` comments the card there and completes it.
 
 `spec` (contract 11.7) reads the package `<clone>/docs/specs` and writes exactly one file there, `review-comments.md`
 (atomically, existing text kept byte for byte, a file it cannot parse never rewritten), plus `<hermes home>/issue-flow/
@@ -117,6 +121,11 @@ VISIBILITIES = ("private", "internal", "public")
 CLOSED_STATUSES = ("done", "archived")
 SHOWN_STATUSES = ("running", "review", "blocked")     # the cards of `remote-status`, in this order
 PARKED = ("WILL", "AIBOX", "OPS")                      # `<prefix>:` starts the title of a parked card
+CARD_ID = re.compile(r"t_[0-9a-f]{4,32}")
+ANSWER_HEADER = "Answer from the operator:\n\n"
+ANSWER_RESULT = "answered by the operator; see the last comment"
+ANSWER_MAX = 2000            # with the header it stays below the 2048 characters that Hermes keeps of a comment
+ANSWER_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")   # all but tab and newline
 SSH_SECONDS = 25             # one SSH call, the connection included
 GH_SECONDS = 25
 DIGEST_MAX = 6000
@@ -491,14 +500,21 @@ def cmd_machines(home, args):
     return {"machines": [{"id": m["id"], "label": m["label"], "host": m["host"]} for m in load_machines(home)]}
 
 
-def cmd_remote_status(home, args):
-    entry = find(load_registry(home), args.slug)
+def owner_machine(home, entry):
+    """The saved SSH machine that owns the project. Refuses a project of this machine."""
     owner = owner_of(entry)
     if owner == "local":
         raise ProjectsError(f"project {entry.get('slug')!r} is owned by this machine; use show")
     machine = next((m for m in load_machines(home) if m["id"] == owner), None)
     if machine is None:
         raise ProjectsError(f"no saved SSH machine {owner!r} on this host")
+    return machine
+
+
+def cmd_remote_status(home, args):
+    entry = find(load_registry(home), args.slug)
+    machine = owner_machine(home, entry)
+    owner = owner_of(entry)
     out = {"slug": entry.get("slug"), "owner": owner, "ok": True, "error": None, "fetchedAt": now(),
            "counts": None, "cards": []}
     try:
@@ -507,6 +523,128 @@ def cmd_remote_status(home, args):
         out.update(ok=False, error=str(error))
     out["digest"], out["digestError"] = forge_digest(entry.get("forge"))
     return out
+
+
+# ---- parked cards of another machine (contract 12.22) ----------------------------------------
+
+# Runs on the other machine. With `comment` null it only reads. All checks and writes are in this one run,
+# so the card cannot change between two SSH calls.
+REMOTE_PARKED = r'''
+import json, os, shutil, subprocess, sys
+request = json.loads(sys.argv[1])
+hermes = request["hermes"] or shutil.which("hermes") or os.path.expanduser("~/.local/bin/hermes")
+
+
+class Failed(Exception):
+    pass
+
+
+def kanban(*args):
+    done = subprocess.run([hermes, "kanban", "--board", request["board"], *args],
+                          capture_output=True, text=True, errors="replace", timeout=20)
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout).strip().splitlines()
+        raise Failed(lines[-1] if lines else "hermes exit %d" % done.returncode)
+    return done.stdout
+
+
+def parked():
+    shown = json.loads(kanban("show", request["card"], "--json"))
+    task, comments = shown["task"], shown["comments"]
+    title, status = str(task["title"]), task["status"]
+    kind = next((p for p in request["prefixes"] if title.startswith(p + ":")), None)
+    if kind is None:
+        return {"refused": "parked"}
+    comment = request["comment"]
+    if comment is None:
+        return {"card": {"kind": kind, "title": title[len(kind) + 1:].strip(), "status": status,
+                         "body": task.get("body") or "",
+                         "comments": [{"author": c["author"], "body": c["body"], "createdAt": c["created_at"]}
+                                      for c in comments]}}
+    held = any(c["body"] == comment for c in comments)
+    if status == "done" and held:
+        return {"answered": True}
+    if status != "blocked":
+        return {"refused": "status", "status": status}
+    if not held:
+        kanban("comment", request["card"], comment)
+    kanban("complete", request["card"], "--result", request["result"])
+    return {"answered": True}
+
+
+try:
+    print(json.dumps(parked()))
+except Failed as error:
+    print(json.dumps({"error": str(error)}))
+except Exception as error:
+    print(json.dumps({"broken": str(error)}))
+'''
+
+
+def check_card_id(value):
+    if not CARD_ID.fullmatch(value):
+        raise ProjectsError(f"card id {value!r} is not valid")
+    return value
+
+
+def remote_parked(home, slug, card, comment=None):
+    """Return (the registry entry, the answer of REMOTE_PARKED). `comment` None reads the card.
+
+    Raises ProjectsError for every refusal, with the last line of `hermes` for a failed `hermes` call.
+    """
+    entry = find(load_registry(home), slug)
+    machine = owner_machine(home, entry)
+    if not entry.get("board"):
+        raise ProjectsError("the project has no board")
+    silent = f"machine {machine['id']!r} did not answer: "
+    try:
+        answer = remote_json(machine, REMOTE_PARKED, {"board": entry["board"], "card": card, "prefixes": PARKED,
+                                                      "comment": comment, "result": ANSWER_RESULT})
+    except RemoteError as error:
+        raise ProjectsError(silent + str(error))
+    if "error" in answer:
+        raise ProjectsError(remote_reason(str(answer["error"]), machine["key"]) or NO_ANSWER)
+    if "broken" in answer:
+        raise ProjectsError(silent + (remote_reason(str(answer["broken"]), machine["key"]) or NO_ANSWER))
+    if answer.get("refused") == "parked":
+        raise ProjectsError(f"card {card} is not a parked card")
+    if answer.get("refused") == "status":
+        raise ProjectsError(f"card {card} is {answer.get('status')}; it waits for no answer")
+    if not (answer.get("answered") is True if comment is not None else isinstance(answer.get("card"), dict)):
+        raise ProjectsError(silent + NO_ANSWER)
+    return entry, answer
+
+
+def read_answer(path):
+    """Return the answer text of the file, without white space at its end. Raises ProjectsError."""
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise ProjectsError("cannot read the answer file: it is not UTF-8 text")
+    except OSError as error:
+        raise ProjectsError(f"cannot read the answer file: {error.strerror}")
+    if ANSWER_CONTROL.search(text):
+        raise ProjectsError("the answer has a control character; only newline and tab are allowed")
+    # Hermes stores a comment without white space at its end. A second run compares the stored text.
+    text = text.rstrip()
+    if not text:
+        raise ProjectsError("the answer is empty")
+    if len(text) > ANSWER_MAX:
+        raise ProjectsError(f"the answer has {len(text)} characters; the limit is {ANSWER_MAX}")
+    return text
+
+
+def cmd_parked_show(home, args):
+    card = check_card_id(args.card)
+    entry, answer = remote_parked(home, args.slug, card)
+    return {"slug": entry.get("slug"), "owner": owner_of(entry), "card": card, **answer["card"]}
+
+
+def cmd_parked_answer(home, args):
+    card = check_card_id(args.card)
+    comment = ANSWER_HEADER + read_answer(args.text_file)
+    entry, _ = remote_parked(home, args.slug, card, comment)
+    return {"slug": entry.get("slug"), "card": card, "answered": True}
 
 
 # ---- validation -----------------------------------------------------------------------------
@@ -4281,6 +4419,13 @@ def build_parser():
     command("machines")
     p = command("remote-status")
     p.add_argument("--slug", required=True)
+    g = group("parked")
+    for name in ("show", "answer"):
+        p = command(name, g)
+        p.add_argument("--slug", required=True)
+        p.add_argument("--card", required=True)
+        if name == "answer":
+            p.add_argument("--text-file", required=True)
     p = command("channel-prompt")
     p.add_argument("--slug", required=True)
 
@@ -4394,6 +4539,7 @@ def build_parser():
 COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("show", None): cmd_show, ("add", None): cmd_add, ("set", None): cmd_set,
             ("remove", None): cmd_remove, ("channel-prompt", None): cmd_channel_prompt,
             ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
+            ("parked", "show"): cmd_parked_show, ("parked", "answer"): cmd_parked_answer,
             ("settings", "get"): cmd_settings_get, ("settings", "set"): cmd_settings_set,
             ("client", "list"): cmd_client_list, ("client", "add"): cmd_client_add,
             ("client", "set"): cmd_client_set, ("client", "remove"): cmd_client_remove,
