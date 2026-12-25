@@ -3051,6 +3051,7 @@ JSON line:
 - A write goes to a temporary file in the same directory and is then renamed. A lock on `docs/specs`
   covers the read and the write, so calls at the same time lose nothing.
 - `ask` and `answer` change neither `stage` nor `waitingFor`. The skill does that with `set`.
+- A text is stored without its outer white space.
 
 **The text of `resume`** has these lines, in this order:
 
