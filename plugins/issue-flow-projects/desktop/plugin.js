@@ -1833,6 +1833,58 @@ function cardAge(card) {
   return Math.floor(seconds / 3600) + ' h'
 }
 
+function ParkedCard({ card, slug, base, api, onSent }) {
+  const [detail, setDetail] = useState(null)
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const asking = useRef(false)
+  const path = base + '/parked/' + encodeURIComponent(card.id)
+  const id = 'ifp-answer-' + slug + '-' + card.id
+  const count = Array.from(text).length
+  const invalid = !text.trim() || count > 2000
+  const title = card.title.startsWith(card.parked + ':') ? card.title : card.parked + ': ' + card.title
+
+  async function request(send) {
+    if (asking.current || (send && invalid)) return
+    asking.current = true
+    setBusy(true)
+    setError('')
+    try {
+      if (send) {
+        await api.call('POST', path + '/answer', { text }, QUICK_MS)
+        onSent(card.id)
+      } else {
+        setDetail(await api.call('GET', path, undefined, QUICK_MS))
+        setOpen(true)
+      }
+    } catch (err) {
+      setError(messageOf(err, QUICK_MS))
+    } finally {
+      asking.current = false
+      setBusy(false)
+    }
+  }
+
+  return div(S.comment,
+    div(S.row,
+      h('button', { type: 'button', style: { ...S.plain, textAlign: 'left', cursor: 'pointer' }, disabled: busy,
+        'aria-expanded': open, onClick: () => open ? setOpen(false) : request(false) }, title),
+      span(S.quiet, card.status + ' · ' + cardAge(card))),
+    busy && !open ? span(S.quiet, 'loading') : null,
+    open ? div({ ...S.panel, gap: '8px', padding: '8px 0' },
+      div(S.text, detail.body),
+      ...detail.comments.map((comment, i) => h('div', { key: i, style: S.comment },
+        span(S.quiet, comment.author), div(S.text, comment.body))),
+      h('label', { htmlFor: id }, 'Your answer'),
+      h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 }, disabled: busy,
+        value: text, onChange: e => setText(e.target.value), 'aria-describedby': id + '-count' }),
+      div(S.row, btn('Send answer', () => request(true), invalid || busy),
+        h('span', { id: id + '-count', style: count > 2000 ? S.problem : S.quiet }, count + ' / 2000'))) : null,
+    h(ErrorBox, { text: error }))
+}
+
 function RemotePanel({ project, api, active, stamp }) {
   const [specOpen, setSpecOpen] = useState(false)
   const { slug, owner, state, forge } = project
@@ -1840,13 +1892,25 @@ function RemotePanel({ project, api, active, stamp }) {
   const [loading, setLoading] = useState(false)
   const asking = useRef(false)
   const base = '/projects/' + encodeURIComponent(slug)
+  // Keep each editor mounted during a read, even if the owner does not answer.
+  const [parked, setParked] = useState([])
+  const [sent, setSent] = useState(false)
+  const answered = useRef(new Set())
+
+  function onSent(id) {
+    answered.current.add(id)
+    setParked(old => old.filter(card => card.id !== id))
+    setSent(true)
+  }
 
   async function load() {
     if (asking.current) return
     asking.current = true
     setLoading(true)
     try {
-      setReport(await api.call('GET', base + '/remote', undefined, QUICK_MS))
+      const result = await api.call('GET', base + '/remote', undefined, QUICK_MS)
+      setReport(result)
+      if (result.ok) setParked(result.cards.filter(card => card.parked && !answered.current.has(card.id)))
     } catch (err) {
       setReport({ ok: false, error: messageOf(err, QUICK_MS) })
     } finally {
@@ -1862,10 +1926,13 @@ function RemotePanel({ project, api, active, stamp }) {
       state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
     div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
       span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
+    sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
+    parked.length ? span(S.title, 'Waiting for you') : null,
+    ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, base, api, onSent })),
     loading || !report ? span(S.quiet, 'loading') : report.ok
       ? div(S.row, h(CardCounts, { cards: report.counts, state: 'done' }))
       : div(S.row, h(ErrorBox, { text: owner + ' did not answer: ' + report.error }), sbtn('Try again', load)),
-    ...(report && report.ok && !loading ? report.cards : []).map(card =>
+    ...(report && report.ok && !loading ? report.cards.filter(card => !card.parked) : []).map(card =>
       h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
     !loading && report && report.fetchedAt ? span(S.quiet, 'Read at ' + report.fetchedAt) : null,
     digest ? h('details', null,

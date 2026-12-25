@@ -1898,6 +1898,54 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.ok(pageText().includes(line), line)
   }
   Date.now = now
+
+  const cards = ['OPS', 'WILL', 'AIBOX'].map((parked, i) => ({ id: 't_123' + i, parked, status: 'blocked', title: parked + ': Choose ' + html }))
+  const board = { ...status, cards: [...status.cards, ...cards], counts: { ...status.counts, blocked: 4 } }
+  async function refresh() {
+    await click('Refresh')
+    assert.ok(!pending(h, path))
+    await reply(h, '/projects?cards=false', { projects })
+    assert.ok(pending(h, path))
+    await reply(h, '/projects?cards=true', { projects })
+    await reply(h, path, board)
+  }
+  await refresh()
+  assert.ok(pageText().includes('Waiting for you') && pageText().indexOf('Waiting for you') < pageText().indexOf('Build'))
+  for (const card of cards) {
+    const show = '/projects/gadgets/parked/' + card.id
+    const open = button(card.title).props.onClick
+    const before = h.calls.length
+    open(); open(); render()
+    assert.deepEqual(summary(h, before).map(c => c.slice(0, 3)), [['GET', show, null]])
+    await reply(h, show, { body: 'Body ' + html, comments: [{ author: 'PM', body: 'Comment ' + html }] })
+    for (const text of ['Body ', 'Comment ']) assert.ok(pageText().includes(text + html))
+    assert.equal(findAll('img').length, 0)
+    const id = findAll('textarea')[0].props.id
+    assert.ok(buttonDisabled('Send answer'))
+    await type(id, '😀'.repeat(2000))
+    assert.ok(!buttonDisabled('Send answer'))
+    await type(id, 'a'.repeat(2001))
+    assert.ok(buttonDisabled('Send answer') && pageText().includes('2001 / 2000'))
+    const text = '  Go ahead.\nThanks.  '
+    await type(id, text)
+    if (card === cards[0]) {
+      await refresh()
+      assert.equal(val(id), text)
+      await click('Send answer')
+      await fail(h, show + '/answer', new Error('Cannot send.'))
+      assert.equal(val(id), text)
+      assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'Cannot send.')
+    }
+    const send = button('Send answer').props.onClick
+    const start = h.calls.length
+    send(); send(); render()
+    assert.ok(buttonDisabled('Send answer'))
+    assert.deepEqual(summary(h, start).map(c => c.slice(0, 3)), [['POST', show + '/answer', { text }]])
+    await reply(h, show + '/answer', { card: card.id, status: 'done' })
+    assert.ok(!pageText().includes(card.title))
+    assert.equal(textOf(findAll('div', n => n.props.role === 'status')[0]), 'Answer sent to thebeast.')
+  }
+  assert.ok(!pageText().includes('Waiting for you'))
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()
