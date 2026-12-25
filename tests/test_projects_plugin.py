@@ -896,7 +896,8 @@ class RouterLayer(PluginBase):
                  ("POST", "/ideas/{slug}/start"), ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake"), ("POST", "/ideas/{slug}/members"),
                  ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
                  ("POST", "/ideas/{slug}/spec/comments"), ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")}
-        self.assertEqual(found, first_version | added | spec | pm | ideas)
+        remote = {("GET", "/projects/{slug}/remote")}        # contract 12.21
+        self.assertEqual(found, first_version | added | spec | pm | ideas | remote)
 
     def test_full_round_trip_over_http(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
