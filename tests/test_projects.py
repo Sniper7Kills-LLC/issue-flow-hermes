@@ -146,7 +146,7 @@ class Base(unittest.TestCase):
 
     def created(self, **kw):
         base = {"clone": False, "board": False, "channelPrompt": False, "repo": False, "route": False,
-                "freeResponse": False}
+                "freeResponse": False, "hermesProject": True}
         base.update(kw)
         return base
 
@@ -391,8 +391,89 @@ class AddFromPath(Base):
 
     def test_hermes_calls_are_made_with_the_given_home(self):
         self.add()
-        homes = {json.loads(l)["home"] for l in self.log.read_text().splitlines()}
-        self.assertEqual(homes, {str(self.home)})
+        homes = {json.loads(l)["home"] for l in self.log.read_text().splitlines() if json.loads(l)["argv"][0] != "project"}
+        self.assertEqual(homes, {str(self.home)})       # `project` calls use the PM profile's home (HermesProject)
+
+
+class HermesProject(Base):
+    """Contract 12.17: `add` gives the PM profile a Hermes project for the folder."""
+
+    def project_calls(self):
+        return [c for c in self.calls() if c[0] == "project"]
+
+    def pm_projects(self):
+        return json.loads(self.state.read_text()).get("projects", {}).get(str(self.home / "profiles" / "if-pm"), {})
+
+    def test_add_creates_it_in_the_pm_profile_with_the_board(self):
+        repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        out = self.add("widgets", "acme", repo)
+        self.assertIs(out["created"]["hermesProject"], True)
+        self.assertNotIn("warnings", out)
+        self.assertEqual(self.project_calls(), [["project", "show", "widgets"],
+                                                ["project", "create", "widgets", str(repo), "--slug", "widgets", "--board", "if-widgets"]])
+        homes = {json.loads(l)["home"] for l in self.log.read_text().splitlines() if json.loads(l)["argv"][0] == "project"}
+        self.assertEqual(homes, {str(self.home / "profiles" / "if-pm")}, "the project is attached to the agent that makes it")
+        self.assertEqual(self.pm_projects(), {"widgets": {"primary": str(repo), "board": "if-widgets"}})
+        self.assertNotIn("hermesProject", out["project"], "the registry entry is as before")
+
+    def test_the_pm_profile_of_the_settings_is_used(self):
+        (self.home / "profiles" / "lead").mkdir()
+        self.ok("settings", "set", "--key", "pmProfile", "--value", "lead")
+        self.add("widgets", "acme", self.make_repo("w", remote="https://github.com/acme/w.git"))
+        self.assertEqual(list(json.loads(self.state.read_text())["projects"]), [str(self.home / "profiles" / "lead")])
+
+    def test_a_project_that_is_there_is_kept_and_its_board_is_bound(self):
+        repo = self.make_repo("w", remote="https://github.com/acme/w.git")
+        pm = str(self.home / "profiles" / "if-pm")
+        self.fake_state(projects={pm: {"widgets": {"primary": str(repo), "board": None}}})
+        out = self.add("widgets", "acme", repo)
+        self.assertIs(out["created"]["hermesProject"], False)
+        self.assertNotIn("warnings", out)
+        self.assertEqual(self.project_calls(), [["project", "show", "widgets"], ["project", "bind-board", "widgets", "if-widgets"]])
+        other = self.make_repo("g", remote="https://github.com/acme/g.git")
+        self.fake_state(projects={pm: {"gadgets": {"primary": str(other), "board": "if-gadgets"}}})
+        self.log.unlink()
+        self.assertIs(self.add("gadgets", "acme", other)["created"]["hermesProject"], False)
+        self.assertEqual(self.project_calls(), [["project", "show", "gadgets"]], "the right board: nothing to do")
+
+    def test_a_project_with_another_folder_is_a_warning_and_the_add_succeeds(self):
+        repo = self.make_repo("w", remote="https://github.com/acme/w.git")
+        self.fake_state(projects={str(self.home / "profiles" / "if-pm"): {"widgets": {"primary": "/elsewhere", "board": "x"}}})
+        out = self.add("widgets", "acme", repo)
+        self.assertIs(out["created"]["hermesProject"], False)
+        self.assertEqual(out["warnings"], ["the Hermes project widgets of profile if-pm has another primary folder "
+                                           "(/elsewhere); it was not changed"])
+        self.assertEqual([e["slug"] for e in self.entries()], ["widgets"])
+        self.assertEqual(self.project_calls(), [["project", "show", "widgets"]])
+
+    def test_a_folder_that_belongs_to_another_project_is_a_warning(self):
+        repo = self.make_repo("w", remote="https://github.com/acme/w.git")
+        self.fake_state(projects={str(self.home / "profiles" / "if-pm"): {"old": {"primary": str(repo), "board": None}}})
+        out = self.add("widgets", "acme", repo)
+        self.assertIs(out["created"]["hermesProject"], False)
+        self.assertEqual(out["warnings"], ["no Hermes project was made: project: folder already belongs to project 'old' "
+                                           "(p_fake); switch to it instead of creating a duplicate"])
+        self.assertEqual([e["slug"] for e in self.entries()], ["widgets"])
+
+    def test_a_failing_command_is_a_warning(self):
+        self.fake_state(fail=["project create"])
+        out = self.add("widgets", "acme", self.make_repo("w", remote="https://github.com/acme/w.git"))
+        self.assertEqual((out["created"]["hermesProject"], out["warnings"]), (False, ["no Hermes project was made: boom"]))
+        self.assertEqual([e["slug"] for e in self.entries()], ["widgets"])
+
+    def test_without_the_pm_profile_nothing_is_called(self):
+        (self.home / "profiles" / "if-pm").rmdir()
+        out = self.add("widgets", "acme", self.make_repo("w", remote="https://github.com/acme/w.git"))
+        self.assertIs(out["created"]["hermesProject"], False)
+        self.assertNotIn("warnings", out)
+        self.assertEqual(self.project_calls(), [])
+
+    def test_remove_leaves_the_hermes_project(self):
+        repo = self.make_repo("w", remote="https://github.com/acme/w.git")
+        self.add("widgets", "acme", repo)
+        self.ok("remove", "--slug", "widgets")
+        self.assertEqual(self.pm_projects(), {"widgets": {"primary": str(repo), "board": "if-widgets"}})
+        self.assertIs(self.add("widgets", "acme", repo)["created"]["hermesProject"], False, "added again: the project is found")
 
 
 class AddByClone(Base):
@@ -520,7 +601,7 @@ class RerunAfterFailure(Base):
         self.registry.write_text(json.dumps(data))
         self.log.unlink()
         out = self.ok("add", "--slug", "w", "--client", "acme", "--path", str(repo), "--discord-channel", CHANNEL)
-        self.assertEqual(out["created"], self.created())
+        self.assertEqual(out["created"], self.created(hermesProject=False))
         writes = [c for c in self.calls() if c[:2] == ["config", "set"] or c[2:3] == ["create"]
                   or "set-default-workdir" in c]
         self.assertEqual(writes, [])

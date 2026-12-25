@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Fake `hermes` for the projects tests: `kanban boards ...`, `kanban --board B list --json`, and
-`config get|set|unset` (see the comment at the `config` branch).
+`config get|set|unset` (see the comment at the `config` branch), and `project show|create|bind-board`
+(state "projects": {profile home: {slug: {"primary", "board"}}}, one set for each $HERMES_HOME as the real
+CLI shows a project only to the agents it is attached to).
 
 State: JSON file $FAKE_HERMES_STATE {"boards": {slug: meta}, "cards": {slug: [task, ...]},
 "fail": ["<words>", ...]}; every call is logged to $FAKE_HERMES_LOG as {"argv", "home"}. The config
@@ -134,6 +136,38 @@ if argv[:3] == ["gateway", "tickets", "--serve"]:
         print(json.dumps({"id": json.loads(request).get("id"), "ok": True,
                           "ticket": os.environ.get("FAKE_GATEWAY_TICKET", "tkt-fake-secret"), "expires_in": 30}))
     sys.exit(0)
+
+if argv[0] == "project":
+    mine = state.setdefault("projects", {}).setdefault(os.environ.get("HERMES_HOME") or "", {})
+    op, slug = argv[1], argv[2]
+    if op == "show":
+        if slug not in mine:
+            print(f"project: no such project: {slug}", file=sys.stderr)
+            sys.exit(1)
+        p = mine[slug]
+        print(f"{slug}  [p_fake]\n  name:    {slug}")
+        if p.get("board"):
+            print(f"  board:   {p['board']}")
+        if p.get("primary"):
+            print(f"  primary: {p['primary']}\n  folders:\n    * {p['primary']}")
+        sys.exit(0)
+    if op == "create":
+        folder = argv[3]
+        owner = next((s for s, p in mine.items() if p.get("primary") == folder), None)
+        if owner:
+            print(f"project: folder already belongs to project '{owner}' (p_fake); switch to it instead of creating a duplicate", file=sys.stderr)
+            sys.exit(2)
+        assert argv[4] == "--slug" and argv[6] == "--board", argv
+        mine[argv[5]] = {"primary": folder, "board": argv[7]}
+        save()
+        print(f"Created project {argv[5]}")
+        sys.exit(0)
+    if op == "bind-board":
+        mine[slug]["board"] = argv[3]
+        save()
+        sys.exit(0)
+    print("fake hermes: unsupported " + joined, file=sys.stderr)
+    sys.exit(2)
 
 assert argv[0] == "kanban", argv
 rest = argv[1:]

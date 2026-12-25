@@ -1921,3 +1921,38 @@ action `publish`: the page showed nothing to do. The skill told the lead no limi
 Tests: `tests/test_ideas.py` (the limits, the process in the stage `plan` with an invalid
 file and without a file, the request message with and without the line);
 `tests/test_projects_plugin.py` (the sentence and the stage chip of that case).
+
+### 12.17 `add` gives the PM profile a Hermes project
+
+Cause (project `1mc`, 2026-12-24): Hermes 1.1.0 keeps one project store for the
+installation and shows a project under the agents it is attached to. A project made by
+`hermes project create` is attached only to the agent that made it. The registry made no
+Hermes project, so the folder of `1mc` showed under the agent that had run the command by
+hand, not under the PM.
+
+- `add`, after the registry is written: when the profile `pmProfile` is installed, the
+  script runs `hermes project show <slug>` with `HERMES_HOME` set to the home of that
+  profile.
+  - No such project: `hermes project create <slug> <path> --slug <slug> --board <board>`.
+    `created.hermesProject` is `true`.
+  - A project with the same primary folder: it is kept. When its board is not `<board>`,
+    `hermes project bind-board <slug> <board>`.
+  - A project with another primary folder: nothing is changed. Warning: `the Hermes project
+    <slug> of profile <pm> has another primary folder (<folder>); it was not changed`.
+- A command that fails is a warning (`no Hermes project was made: <last line of the
+  output>`), never an error of `add`: the registry entry is written already.
+- Without the profile `pmProfile` nothing is called and nothing is warned.
+- `created` gains `"hermesProject": bool`. The registry entry does not change.
+- `remove` leaves the Hermes project (its chats and folder stay). `add` of the same slug
+  and folder finds it again.
+- The page needs no change: it shows the warnings of `add`.
+
+Not in this section: a project of the registry that was added before (run
+`hermes -p <pm> project create <slug> <path> --slug <slug> --board <board>` once); other
+agents (attach them in the app, or with the gateway method `projects.set_agents`); a
+project of another agent with the same slug (Hermes gives the new one a suffix).
+
+Tests: `tests/test_projects.py` `HermesProject` (the calls and their home, the profile of
+the settings, a project that is there with and without the board, another folder, a folder
+of another project, a failing command, no profile, remove and add again). The fake
+`hermes` gains `project show|create|bind-board`.
