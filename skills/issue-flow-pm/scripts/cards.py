@@ -5,7 +5,7 @@
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
 answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait.
-See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25 and 12.26.
+See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26 and 12.27.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -35,6 +35,14 @@ RUN_ID_RE = re.compile(r"\d{4}-\d{2}-\d{2}-[a-z0-9-]+")
 SLUG_RE = re.compile(r"[a-z0-9-]+")
 BROWSER_ASSIGNEES = ("if-explorer", "if-verifier")
 TIER_KEYS = {"light": "modelLight", "standard": "modelStandard", "strong": "modelStrong"}
+# Contract 12.27. A brief field that nobody filled, and words that point outside a criterion.
+CODE_RE = re.compile(r"(?s:```.*?```)|``[^\n]*?``|`[^`\n]*`")
+PLACEHOLDER_RE = re.compile(r"__(?=_*[A-Z0-9])[A-Z0-9_]+?__|@[A-Z0-9_]+@")
+CRITERION_RE = re.compile(r"([ \t]*)(\d+)[.)][ \t]+(.*)")
+POINTER_WORDS = ("above", "below", "listed here", "this issue")
+# The pattern and the window of the respawn guard `active_pr` of Hermes (contract 12.27).
+PR_URL_RE = re.compile(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/(\d+)", re.IGNORECASE)
+PR_URL_WINDOW = 86400
 # `wait` (contract 12.25): the statuses that end it, and the titles of a card for the operator.
 READY_STATUSES = ("review", "blocked", "done", "archived")
 PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
@@ -128,7 +136,11 @@ class Ctx:
     def setting(self, key):
         return read_json_file(self.project / ".issue-flow.hermes.json").get(key)
 
-    def model_for(self, tier, model):
+    def model_for(self, tier, model, required=False):
+        """Return `model`, else the model of `tier`, else None.
+
+        A missing key is an error for `strong`, and for every tier when `required`.
+        """
         if model:
             return model
         if not tier:
@@ -137,8 +149,8 @@ class Ctx:
         value = read_json_file(self.project / ".issue-flow.hermes.json").get(key)
         if value:
             return value
-        if tier == "strong":
-            fail("model", f"tier strong needs {key} in .issue-flow.hermes.json")
+        if required or tier == "strong":
+            fail("model", f"tier {tier} needs {key} in .issue-flow.hermes.json")
         return None
 
     def worktree_script(self, *args):
@@ -223,9 +235,114 @@ class Ctx:
 
 
 def check_brief(path):
+    """Return the text of a brief that can go on a card. Refuse a long, empty or unfilled one."""
     text = read_text("brief", path)
     if len(text) > BODY_LIMIT:
         fail("brief", f"brief is {len(text)} characters; the limit is {BODY_LIMIT}")
+    if not text.strip():
+        fail("brief", "the brief is empty")
+    mark = PLACEHOLDER_RE.search(CODE_RE.sub(" ", text))
+    if mark:
+        fail("brief", f"the brief has an unfilled placeholder: {mark.group()}")
+    return text
+
+
+def brief_criteria(text):
+    """Return `[number, text]` for each numbered line under `criteria:`.
+
+    A line with no number belongs to the criterion before it. The list ends at the next
+    field of the brief: a line without indentation that starts with `name:`.
+    """
+    criteria, inside, indent = [], False, None
+    for line in text.splitlines():
+        if re.match(r"criteria:\s*$", line):
+            inside = True
+        elif inside and re.match(r"[A-Za-z]\w*:", line):
+            break
+        elif inside:
+            item = CRITERION_RE.match(line)
+            # A deeper numbered line is a step of one criterion, not a criterion.
+            if item and (indent is None or len(item.group(1)) <= indent):
+                indent = len(item.group(1))
+                criteria.append([item.group(2), item.group(3)])
+            elif criteria:
+                criteria[-1][1] += "\n" + line
+    return criteria
+
+
+def check_card_brief(path, head_sha):
+    """Check a checker brief and return its warnings (contract 12.27)."""
+    text = check_brief(path)
+    named = re.search(r"(?m)^[ \t]*headSha:(.*)$", text)
+    if (not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head_sha) or not named
+            or head_sha not in named.group(1).replace("`", " ").split()):
+        fail("brief", f"the brief does not name the head commit {head_sha}")
+    criteria = brief_criteria(text)
+    if not criteria:
+        fail("brief", "the brief has no numbered criteria")
+    warnings = []
+    for number, criterion in criteria:
+        words = " ".join(CODE_RE.sub(" ", criterion).split())
+        warnings += [f"criterion {number} points at text that the checker does not have: "
+                     f"\"{word}\"" for word in POINTER_WORDS
+                     if re.search(rf"\b{word}\b", words, re.IGNORECASE)]
+    return warnings
+
+
+def newest_pr_url(comments):
+    """Return the time of the newest comment that the guard `active_pr` sees, or None."""
+    now = int(time.time())
+    # A comment without a time counts as new: to assign a card again does no harm.
+    times = [c.get("created_at") or now for c in comments or []
+             if PR_URL_RE.search(c.get("body") or "")]
+    return max((t for t in times if t >= now - PR_URL_WINDOW), default=None)
+
+
+def requeue(ctx, card, status, reason):
+    """Send a card from `review` or `blocked` to `ready` so that Hermes starts it.
+
+    Hermes does not start a `ready` card with a recent pull request URL in a comment, until a
+    later event hands the card over. `reopen-review` writes such an event, `unblock` does not.
+    So a blocked card with such a URL is unassigned and assigned again (contract 12.27).
+    """
+    data = ctx.show(card)
+    newest = newest_pr_url(data.get("comments"))
+    if newest is not None:
+        # The event must be later than the comment, and Hermes counts whole seconds.
+        pause(max(0, min(1, newest + 1 - time.time())))
+    if status == "review":
+        ctx.kanban("reopen-review", "reopen-review", card, "--reason", reason)
+        return
+    assigned = data["task"].get("assignee")
+    # A run that failed between the two calls left the card without an assignee.
+    profile = assigned or next((r["profile"] for r in reversed(data.get("runs") or [])
+                                if r.get("profile")), None)
+    if profile and (newest is not None or not assigned):
+        if assigned:
+            ctx.kanban("assign", "assign", card, "none")
+        ctx.kanban("assign", "assign", card, profile)
+    ctx.kanban("unblock", "unblock", card, "--reason", reason)
+
+
+def card_note(step, header, findings_file):
+    """Return the card comment of `escalate` or `step-up`: the header and the findings."""
+    findings = read_text("findings", findings_file).strip() if findings_file else None
+    text = header if findings is None else f"{header}\n\n{findings}"
+    if len(text) > COMMENT_LIMIT:
+        room = COMMENT_LIMIT - len(header) - 2
+        if findings is not None and room >= 0:
+            fail(step, f"the findings file has {len(findings)} characters; "
+                       f"with this reason the limit is {room}")
+        fail(step, f"card comment is {len(text)} characters; the limit is {COMMENT_LIMIT}")
+    return text
+
+
+def issue_title(ctx, n, slug):
+    """Return the title of the issue, or the slug when the forge does not give it."""
+    try:
+        return forge.issue_title(ctx.project, n) or slug
+    except forge.ForgeError:
+        return slug  # The title is for the reader of the board. A launch does not need it.
 
 
 def cmd_launch(ctx, args):
@@ -238,7 +355,7 @@ def cmd_launch(ctx, args):
         note = "fix worker launched: "
     else:
         branch, task = f"issue/{n}-{args.slug}", f"worker_{n}"
-        key, title = f"if-issue:{n}", f"#{n} {args.slug}"
+        key, title = f"if-issue:{n}", None
         note = "worker launched: "
     provider = None
     if args.design:
@@ -246,9 +363,10 @@ def cmd_launch(ctx, args):
             fail("design", "give --design without --tier and --model")
         model, provider = ctx.other_vendor("designWorker", "--design")
     else:
-        model = ctx.model_for(args.tier, args.model)
+        model = ctx.model_for(args.tier, args.model, required=True)
+    title = args.title or title or f"#{n} {issue_title(ctx, n, args.slug)}"
     path, base_sha = ctx.ensure_worktree(task, branch, args.base, args.remote)
-    card = ctx.create_card(args.title or title, "if-worker", f"worktree:{path}",
+    card = ctx.create_card(title, "if-worker", f"worktree:{path}",
                            args.brief_file, "issue-flow-worker", key, model,
                            branch=branch, max_runtime=args.max_runtime, provider=provider)
     # The idempotency key returns an earlier card of this issue. A finished one cannot run again.
@@ -275,8 +393,9 @@ def remove_check_tree(ctx, n, second=False):
 def cmd_check(ctx, args):
     if args.tier == "light":
         fail("tier", "tier light is not allowed for a check")
-    check_brief(args.brief_file)
     n, sha = args.issue, args.head_sha
+    warnings = check_card_brief(args.brief_file, sha)
+    extra = {"warnings": warnings} if warnings else {}
     if args.second:
         # The same check on the model of another vendor (contract 12.19): its own worktree,
         # card and key, so that it runs beside the first check of the same commit.
@@ -289,13 +408,14 @@ def cmd_check(ctx, args):
                                args.brief_file, "issue-flow-checker", f"if-check2:{n}:{sha}",
                                model, provider=provider)
         return {"card": card, "issue": n, "worktree": info["path"], "headSha": sha,
-                "model": model, "provider": provider, "second": True}
-    model = ctx.model_for(args.tier, args.model)
+                "model": model, "provider": provider, "second": True, **extra}
+    model = ctx.model_for(args.tier, args.model, required=True)
     remove_check_tree(ctx, n)
     info = ctx.worktree_script("create", "--task", f"check_{n}", "--detach", sha)
     card = ctx.create_card(f"check #{n} @{sha[:7]}", "if-checker", f"dir:{info['path']}",
                            args.brief_file, "issue-flow-checker", f"if-check:{n}:{sha}", model)
-    return {"card": card, "issue": n, "worktree": info["path"], "headSha": sha, "model": model}
+    return {"card": card, "issue": n, "worktree": info["path"], "headSha": sha, "model": model,
+            **extra}
 
 
 def cmd_check_verdict(ctx, args):
@@ -324,7 +444,7 @@ def cmd_rework(ctx, args):
     if len(findings) > COMMENT_LIMIT:
         fail("findings", f"{len(findings)} characters; the limit is {COMMENT_LIMIT}")
     ctx.card_comment(args.card, findings, data.get("comments"))
-    ctx.kanban("reopen-review", "reopen-review", args.card, "--reason", "rework round")
+    requeue(ctx, args.card, "review", "rework round")
     return {"card": args.card, "issue": args.issue, "requeued": True}
 
 
@@ -346,7 +466,7 @@ def cmd_checkpoint(ctx, args):
                f"checkpoint {k}: {text}, replacement spawned", once=True)
     ctx.card_comment(args.card, f"checkpoint {k}: continue from the pushed branch. "
                                 f"Remaining: {text}", data.get("comments"))
-    ctx.kanban("reopen-review", "reopen-review", args.card, "--reason", f"checkpoint {k}")
+    requeue(ctx, args.card, "review", f"checkpoint {k}")
     return {"card": args.card, "issue": args.issue, "k": k}
 
 
@@ -354,26 +474,23 @@ def cmd_escalate(ctx, args):
     done = forge_call(forge.comments, ctx.project, args.issue,
                       ("escalated: ", "escalated to Opus: "))
     data = ctx.show(args.card)
-    # A rerun after a failure part-way finds its own issue comment and no card comment yet.
-    # Any other escalation comment means the issue had its one escalation.
+    text = card_note("escalation", f"escalation: {args.reason}", args.findings_file)
+    # A rerun after a failure part-way finds its own issue comment, and either no card comment
+    # yet or this call's card comment as the newest one: the card is not requeued yet, because
+    # `reopen-review` and `unblock` add a comment. Any other escalation comment means the issue
+    # had its one escalation.
+    notes = data.get("comments") or []
     resumed = (len(done) == 1 and done[0]["body"].strip() == f"escalated: {args.reason}"
-               and not any((c.get("body") or "").startswith("escalation: ")
-                           for c in data.get("comments") or []))
+               and (not any((c.get("body") or "").startswith("escalation: ") for c in notes)
+                    or (notes[-1].get("body") or "").strip() == text.strip()))
     if done and not resumed:
         raise CardsError(f"forge: issue {args.issue} was already escalated", 3)
     status = require_status(data, args.card, ("review", "blocked"))
     model = args.model or ctx.model_for("strong", None)
-    text = f"escalation: {args.reason}"
-    if args.findings_file:
-        text += "\n\n" + read_text("findings", args.findings_file).strip()
-    if len(text) > COMMENT_LIMIT:
-        fail("escalation", f"card comment is {len(text)} characters; "
-                           f"the limit is {COMMENT_LIMIT}")
     forge_call(forge.comment, ctx.project, args.issue, f"escalated: {args.reason}", once=True)
     ctx.kanban("set-model", "set-model", args.card, model)
     ctx.card_comment(args.card, text, data.get("comments"))
-    verb = "reopen-review" if status == "review" else "unblock"
-    ctx.kanban(verb, verb, args.card, "--reason", "escalated")
+    requeue(ctx, args.card, status, "escalated")
     return {"card": args.card, "issue": args.issue, "model": model, "requeued": True}
 
 
@@ -383,11 +500,7 @@ def cmd_step_up(ctx, args):
         fail("model", "step-up needs modelLight and modelStandard in .issue-flow.hermes.json")
     data = ctx.show(args.card)
     status = require_status(data, args.card, ("review", "blocked"))
-    text = f"tier step: {args.reason}"
-    if args.findings_file:
-        text += "\n\n" + read_text("findings", args.findings_file).strip()
-    if len(text) > COMMENT_LIMIT:
-        fail("tier step", f"card comment is {len(text)} characters; the limit is {COMMENT_LIMIT}")
+    text = card_note("tier step", f"tier step: {args.reason}", args.findings_file)
     note = f"worker moved to the standard tier: {args.reason}"
     model = data["task"].get("model_override")
     # Resume rule: a rerun after a failure part-way finds the card already on the standard
@@ -409,14 +522,17 @@ def cmd_step_up(ctx, args):
     if model != standard:
         ctx.kanban("set-model", "set-model", args.card, standard)
     ctx.card_comment(args.card, text, data.get("comments"))
-    verb = "reopen-review" if status == "review" else "unblock"
-    ctx.kanban(verb, verb, args.card, "--reason", "tier step")
+    requeue(ctx, args.card, status, "tier step")
     return {"card": args.card, "issue": args.issue, "model": standard, "requeued": True}
 
 
 def cmd_answer(ctx, args):
-    data = ctx.show(args.card)
     text = read_text("answer", args.text_file).strip()
+    url = PR_URL_RE.search(text)
+    if url:
+        fail("answer", f"write the pull request as #{url.group(1)}; a full URL stops the card "
+                       "from starting")
+    data = ctx.show(args.card)
     if len(text) > COMMENT_LIMIT:
         fail("answer", f"{len(text)} characters; the limit is {COMMENT_LIMIT}")
     status = data["task"]["status"]
@@ -428,7 +544,7 @@ def cmd_answer(ctx, args):
     if not left_over:
         require_status(data, args.card, ("blocked",))
         ctx.card_comment(args.card, text, existing)
-        ctx.kanban("unblock", "unblock", args.card, "--reason", "answered")
+        requeue(ctx, args.card, "blocked", "answered")
     if args.status:
         forge_call(forge.status_set, ctx.project, args.issue, args.status)
     return {"card": args.card, "issue": args.issue, "requeued": True, "status": args.status}
@@ -457,9 +573,7 @@ def cmd_block_reason(ctx, args):
 def cmd_verify(ctx, args):
     if args.tier == "light":
         fail("tier", "tier light is not allowed for a verify")
-    brief = read_text("brief", args.brief_file)
-    if len(brief) > BODY_LIMIT:
-        fail("brief", f"brief is {len(brief)} characters; the limit is {BODY_LIMIT}")
+    brief = check_brief(args.brief_file)
     if args.url not in brief:
         fail("brief", f"the brief does not contain the URL {args.url}")
     model = ctx.model_for(args.tier, args.model)

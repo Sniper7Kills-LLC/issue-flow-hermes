@@ -2259,7 +2259,115 @@ writing: a merge on GitHub or on Gitea with this command.
 
 ### 12.27 Briefs that do not fit, and cards that cannot start
 
-Reserved for issue #15. Not built yet.
+**Causes.** Seen in live PM runs on 2026-12-25.
+
+- A checker brief still held `__SHA__`. The checker answered `unclear` 8 times.
+- After a reboot, briefs had a size of 0. An empty brief could go to a worker.
+- A criterion pointed at other text of the issue. The checker has only the criteria.
+- `cards.py answer` left a card in `ready`, and Hermes never started it.
+- `launch --tier light` without `modelLight` exited 0, and the card ran on another model.
+- The title `#<n> <slug>` did not tell a reader of the board what the card is.
+- The message on a long comment did not say how long the findings file may be.
+
+**Briefs.** `launch`, `check`, `check --second`, `verify` and `review-card` refuse an empty
+brief and an unfilled placeholder. They do this before any Kanban, git or forge call. A brief
+with only white space is empty. A placeholder is `__NAME__` or `@NAME@`. `NAME` holds upper
+case letters, digits and `_`. Text in backquotes does not count. The limit of 8192 characters
+stays.
+
+**Checker briefs.** `check` and `check --second` also need these two things:
+
+- A `headSha:` line that holds the full SHA of `--head-sha`. A short SHA is refused.
+- At least one numbered line (`1.` or `1)`) under a line `criteria:`. The list ends at the
+  next line that has no indentation and starts with `name:`. A deeper numbered line is part
+  of the criterion before it.
+
+A criterion with `above`, `below`, `listed here` or `this issue` gives a warning, not an
+error. The card is created. The words match whole words in any letter case. Words in
+backquotes do not count. The output then has the key `warnings`, with one text for each
+criterion and word. Without a warning the output has no `warnings` key.
+
+**Tier.** `launch --tier T` and `check --tier T` need the model of the tier in
+`.issue-flow.hermes.json`, for each of `light`, `standard` and `strong`. `--model` still wins.
+Without `--tier` and `--model` the card has no model override, as before. `verify` and
+`review-card` do not change.
+
+**Title.** The default title of a worker card is `#<n> <issue title>`. `launch` reads the
+title from the forge (`forge.issue_title`). When the read fails or gives no title, the title is
+`#<n> <slug>`. `--title` wins. `launch --fix` keeps `fix #<n> <slug>`.
+
+**Limits.** `escalate` and `step-up` name the length of the findings file and the room that
+the reason leaves for it. Both lengths are counted without white space at the two ends. A
+reason that is too long alone gives the older message on the card comment.
+
+**Cards that cannot start.** Hermes does not start a `ready` card that has a full pull request
+URL in a comment of the last 24 hours. It names this guard `active_pr`. Only a later handoff
+event lifts it. The source is Hermes commit `064c0c9df2`:
+
+| Fact | Source |
+|---|---|
+| The window is 24 hours, and the pattern is `https://github.com/<owner>/<repo>/pull/<n>` | `hermes_cli/kanban_db_respawn_guard.py` lines 39 to 45 |
+| The handoff events are `assigned`, `changes_requested` and `review_reopened`, strictly later than the comment | `hermes_cli/kanban_db_respawn_guard.py` lines 146 to 160 |
+| An `assigned` event counts only when it moves the card to a different profile. An unassign does not count. | `hermes_cli/kanban_db_respawn_guard.py` lines 202 to 214 |
+| `assign` writes `assigned` with `assignee` and `from` | `hermes_cli/kanban_db.py` lines 1425 to 1427 |
+| `unblock` writes `unblocked`, which is not a handoff | `hermes_cli/kanban_db.py` lines 3540 to 3547 |
+| `reopen-review` writes `review_reopened` | `hermes_cli/kanban_db.py` lines 3581 to 3582 |
+| `assign <id> none` removes the assignee | `hermes_cli/kanban.py` lines 40 to 42 and 573 to 579 |
+
+**The way that was built.** The card is requeued. Nothing is refused and no card is archived.
+`answer`, and `escalate` and `step-up` from `blocked`, read the card again after their comment.
+When a comment holds such a URL, they run these calls:
+
+```
+hermes kanban --board B assign <id> none
+hermes kanban --board B assign <id> <profile>
+hermes kanban --board B unblock <id> --reason <text>
+```
+
+The second call moves the card from no profile to its profile, so it is a handoff. Hermes
+counts whole seconds, so the command first waits until the second after the newest such
+comment (1 second at most). Without such a comment, only `unblock` runs. `rework`,
+`checkpoint`, and `escalate` and `step-up` from `review` use `reopen-review`, which is a handoff
+already. They wait for the next second in the same way.
+
+The way was checked with the real CLI in a temporary `HERMES_HOME`. After a comment with a
+pull request URL and `unblock`, `dispatch --dry-run` named the card under `respawn_guarded`
+with the reason `active_pr`. After `assign <id> none` and `assign <id> <profile>`, it named the
+card under `spawned`.
+
+A rerun after a failed step completes the requeue. A card without an assignee gets the profile
+of its last run. A rerun of `escalate` continues when its own card comment is the newest one.
+
+`answer` refuses a text that holds a full pull request URL, before it reads the card. A write
+of that text would stop the card again. A URL in a findings file or in `--remaining` is
+allowed, because the handoff comes later than the comment.
+
+**Messages.** Exit 1, one line on stderr, and nothing is written:
+
+```
+cards.py: brief: the brief is empty
+cards.py: brief: the brief has an unfilled placeholder: __SHA__
+cards.py: brief: the brief does not name the head commit <sha>
+cards.py: brief: the brief has no numbered criteria
+cards.py: model: tier light needs modelLight in .issue-flow.hermes.json
+cards.py: model: tier standard needs modelStandard in .issue-flow.hermes.json
+cards.py: model: tier strong needs modelStrong in .issue-flow.hermes.json
+cards.py: answer: write the pull request as #34; a full URL stops the card from starting
+cards.py: escalation: the findings file has 2011 characters; with this reason the limit is 1952
+cards.py: tier step: the findings file has 2011 characters; with this reason the limit is 1953
+```
+
+The warning text in the output:
+
+```
+criterion 2 points at text that the checker does not have: "above"
+```
+
+**Tests**, in `tests/test_cards.py`: `BriefGuardTest`, `CheckBriefTest`, `CheckTierTest`,
+`LaunchTest` (tier), `TitleTest`, `FindingsLimitTest` and `RequeueTest`. `RequeueTest` uses a
+card with a recent pull request URL, one without, and one with a URL older than 24 hours. The
+fake `hermes` records `assigned` and `review_reopened` events. The test applies the rule of the
+guard to them.
 
 ### 12.28 Skills: a run without an operator
 
