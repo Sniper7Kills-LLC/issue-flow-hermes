@@ -305,6 +305,72 @@ class GiteaTest(ForgeTest):
         self.assertEqual(self.calls(), [])
 
 
+def pull(state="OPEN", branch="issue/7-x", **fields):
+    return {"state": state, "draft": False, "branch": branch, "headSha": "a" * 40,
+            "base": "batch/9-x", "mergeSha": "f" * 40 if state == "MERGED" else None, **fields}
+
+
+class PullRequestTest(ForgeTest):
+    """The functions for pull requests that `cards.py merge` uses (contract 12.26)."""
+
+    list_calls = [["pr", "list", "--head", "issue/7-x", "--state", "all", "--limit", "100",
+                   "--json", forge.GITHUB_PR_FIELDS]]
+
+    def argvs(self):
+        return [c["argv"] for c in self.calls()]
+
+    def test_view_gives_one_form_for_each_state(self):
+        for state in ("OPEN", "CLOSED", "MERGED"):
+            with self.subTest(state=state):
+                self.set_state(prs={"34": pull(state)})
+                self.assertEqual(forge.pr_view(self.project, 34), {"number": 34, **pull(state)})
+
+    def test_view_gives_a_draft(self):
+        self.set_state(prs={"34": pull(draft=True)})
+        self.assertTrue(forge.pr_view(self.project, 34)["draft"])
+
+    def test_view_fails_for_an_unknown_number(self):
+        self.set_state(prs={})
+        with self.assertRaises(forge.ForgeError):
+            forge.pr_view(self.project, 34)
+
+    def test_no_pull_request_of_a_branch(self):
+        self.set_state(prs={"1": pull(branch="issue/7-xy")})
+        self.assertIsNone(forge.pr_of_branch(self.project, "issue/7-x"))
+
+    def test_an_open_pull_request_wins_over_a_newer_one(self):
+        self.set_state(prs={"1": pull(), "2": pull("CLOSED"), "3": pull(branch="issue/8-y")})
+        self.assertEqual(forge.pr_of_branch(self.project, "issue/7-x"), {"number": 1, **pull()})
+        self.assertEqual(self.argvs(), self.list_calls)
+
+    def test_the_newest_one_counts_when_none_is_open(self):
+        self.set_state(prs={"9": pull("CLOSED"), "10": pull("MERGED")})
+        self.assertEqual(forge.pr_of_branch(self.project, "issue/7-x")["number"], 10)
+
+
+class GiteaPullRequestTest(PullRequestTest):
+    kind = "gitea"
+    # The fake server puts two pull requests on a page. Only the empty page is the end.
+    list_calls = [["api", f"/repos/{{owner}}/{{repo}}/pulls?state=all&limit=50&page={page}"]
+                  for page in (1, 2, 3)]
+
+    def test_a_deleted_head_branch_keeps_its_name(self):
+        self.set_state(prs={"34": pull("MERGED", gone=True)})
+        self.assertEqual(forge.pr_view(self.project, 34)["branch"], "issue/7-x")
+        self.assertEqual(forge.pr_of_branch(self.project, "issue/7-x")["number"], 34)
+
+    def test_an_api_error_is_no_empty_list(self):
+        with unittest.mock.patch.object(forge, "run", return_value='{"message": "not found"}'):
+            with self.assertRaises(forge.ForgeError):
+                forge.pr_of_branch(self.project, "issue/7-x")
+
+    def test_a_title_prefix_makes_a_draft_without_the_draft_field(self):
+        data = {"number": 1, "state": "open", "merged": False, "title": "WIP: x",
+                "head": {"label": "b", "ref": "b", "sha": "a"}, "base": {"ref": "c"}}
+        self.assertTrue(forge.gitea_pr(data)["draft"])
+        self.assertFalse(forge.gitea_pr({**data, "title": "x"})["draft"])
+
+
 class DetectTest(unittest.TestCase):
     def setUp(self):
         self.work = Path(tempfile.mkdtemp(prefix="forge-detect-"))
