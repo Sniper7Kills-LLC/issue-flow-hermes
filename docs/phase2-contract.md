@@ -240,7 +240,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 | `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
 | `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
-| `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
+| `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43), unless it holds the `verdictFile` of the verdict (12.46). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 | `sweep [--dry-run]` | Remove the scratch directories of cards of this board that are `done` or `archived`. See 12.43. | `{"removed", "kept", "unknown", "freedBytes", "dryRun"}`, and `warnings` when a removal fails |
 
 `finish` deletes a branch that starts with `issue/` or `fix/`.
@@ -3414,7 +3414,8 @@ idle hours.
 ```
 
 The worker, the checker and the deploy verifier make it at startup with this one command. The
-agent types its card id in place of `<card id>`:
+auditor of a project review does, too (12.46). The agent types its card id in place of
+`<card id>`:
 
 ```
 export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
@@ -3436,7 +3437,8 @@ the limit of 108 bytes of Linux.
 **`check-verdict`, `verify-verdict`, `finish` and `merge`** remove the directory of their card as
 the last step, when the card is `done`. `merge` removes the directory of the worker card.
 `check-verdict` removes the one of a check card. The profile is the assignee of the card, else
-the profile of its last run.
+the profile of its last run. `verify-verdict` keeps a directory that holds the `verdictFile` of
+the verdict (12.46).
 
 - The output has the key `scratchRemoved`, true or false. It is false when there was no directory.
 - A failure to remove it does not fail the command. The output then also has `warnings`. Without
@@ -3454,7 +3456,8 @@ The Hermes root comes from `HERMES_HOME`, else it is `~/.hermes`. When `HERMES_H
 `<root>/profiles/<name>`, the root is `<root>`.
 
 **`cards.py sweep [--dry-run]`** removes the directories of this board that no live card needs. It
-looks at the profiles `if-worker`, `if-checker` and `if-verifier`, in this order.
+looks at the profiles `if-worker`, `if-checker`, `if-verifier` and `if-auditor` (12.46), in this
+order.
 
 1. Read the cards of the board with `list --json --archived`.
 2. A directory of a card that is `done` or `archived` is removed. A card in another status keeps
@@ -3492,7 +3495,8 @@ and not removed.
 
 **Skills.**
 
-- `issue-flow-worker`, `issue-flow-checker` and `issue-flow-verifier` give the startup command.
+- `issue-flow-worker`, `issue-flow-checker`, `issue-flow-verifier` and `issue-flow-auditor`
+  (12.46) give the startup command.
 - The verifier leaves its screenshot at the path that `capture_screenshot()` prints. That path is
   outside the directory, so the PM can still read it after `verify-verdict`.
 - `issue-flow-checker` allows at most one copy of the repository for one run. The guard blocks
@@ -3673,3 +3677,64 @@ Tests:
   and on this machine.
 - `tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run`: the sentences of the Spec view
   for another owner, and none for a local project.
+
+### 12.46 Scratch directories of the review cards, and the host of a forge URL
+
+**Causes.** Two faults that 12.43 and 12.44 left.
+
+1. The auditor of a project review is a card, too. `issue-flow-auditor` said `mktemp -d`. Its
+   directory had a random name, so `cards.py sweep` did not remove it.
+2. `forge.py` ended the user part of a remote URL at the first `@`. With an `@` in the password, it
+   took a part of the password as the host. The text `cannot tell the forge for host` then showed
+   that part. 12.44 fixed the same fault in `projects.py`.
+
+**Roles of a project review.**
+
+| Role | Scratch files | Change |
+|---|---|---|
+| `if-auditor` | `verdict.json` | It runs the startup command of 12.43 and writes the file into that directory. |
+| `if-explorer` | none of its own | Not changed. The brief names the paths of the notes and the screenshots, and the verdict file lies next to the notes. The PM owns these paths. |
+| `if-scribe` | none | Not changed. It writes only in its worktree, on the review branch. |
+
+- The other roles with a card have no skill that writes scratch files. They are the planning roles,
+  and they have no skill of this repository. They are not changed.
+- `SCRATCH_PROFILES` in `cards.py` is `if-worker`, `if-checker`, `if-verifier`, `if-auditor`. So
+  `sweep` removes the directory of an auditor card that is `done` or `archived`.
+- The read-only guard already allows the command and a `write_file` into the directory. The guard is
+  not changed.
+- The command makes the only directory that the auditor makes with `terminal`.
+
+**`verify-verdict` and the verdict file.** The review PM reads a verdict with `verify-verdict`, and
+only then reads the `verdictFile`. So the command keeps the scratch directory of the card when the
+`verdictFile` of the verdict lies below it.
+
+- The output then has `scratchRemoved` false and no `warnings`. The keys do not change.
+- A verdict without a `verdictFile`, or with a file in another place, changes nothing. The command
+  removes the directory, as 12.43 says.
+- `sweep` removes a kept directory, because the card is `done`.
+
+Limit: `sweep` does not know whether the PM has read the file. A `sweep` that runs on the same board
+between `verify-verdict` and that read removes the file. The PM skill runs `sweep` only in Phase 0.
+
+**The host of a URL.** `forge.py` ends the user part of a URL with a scheme at the last `@` before
+the next `/`. So the host of `https://user:***@ss@host.example/o/r.git` is `host.example`. The forms
+without a password give the same host as before. No message text changes. For another host than
+`github.com` without `forge.type`, the line is:
+
+```
+forge.py: cannot tell the forge for host 'host.example'; set forge.type to github or gitea in .issue-flow.json
+```
+
+The plugin version does not change.
+
+Tests:
+
+- `tests/test_forge.py` `DetectTest`: the host of each URL form, with and without a password. The
+  whole line of `forge.py` for a URL with an `@` in the password.
+- `tests/test_cards.py` `ScratchSkillTest`: the command text of each skill, then `sweep`; the skills
+  with the command are the profiles of `sweep`; `verify-verdict` with and without a verdict file in
+  the directory.
+- `tests/test_cards.py` `SweepTest`: for each profile, `sweep` removes the directory of a `done`
+  card and keeps the one of a `running` card.
+- `tests/test_readonly_guard.py` `ScratchCommands`: the guard allows the command of the auditor and
+  its `write_file` there.
