@@ -1641,6 +1641,8 @@ class DesktopHalf(unittest.TestCase):
             seen.add((method, path))
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
                                 ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
+                                ("GET", "/projects/{}/remote"), ("GET", "/projects/{}/parked/{}"),
+                                ("POST", "/projects/{}/parked/{}/answer"),
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
                                 ("DELETE", "/clients/{}"), ("GET", "/settings"), ("PUT", "/settings"),
                                 ("GET", "/discord/channels"), ("POST", "/discord/channels"),
@@ -1710,6 +1712,10 @@ class DesktopHalf(unittest.TestCase):
         self.check_idea_restart_wake()
         self.check_idea_challenger()
         self.check_transport()
+        self.assertEqual(self.sc["ownership"], {
+            "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": 0},
+            "remote": {"buttons": ["Spec"], "next": False, "owner": 1},
+        })
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
 
