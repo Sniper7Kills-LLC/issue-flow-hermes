@@ -140,7 +140,7 @@
  },
  "rule-global-2c0b3c04": {
   "class": "reworded",
-  "alias": "**Workers cannot prompt and start from tracked files only.** They run headless: the approval settings of the `if-worker` profile must allow every command they need, and the repo's `.worktreeinclude` must list the gitignored files a build needs — `worktree.py` copies those in when `cards.py launch` creates each worktree. A permission refusal or a missing env file is a `blocked` verdict to fix at the source, never something to work around."
+  "alias": "**Workers cannot prompt and start from tracked files only.** They run headless: the approval settings of the `if-worker` profile must allow every command they need, and the repo's `.worktreeinclude` must list the gitignored files a build needs — `worktree.py` copies those in when `cards.py launch` creates each worktree. A permission refusal that stops the issue, or a missing env file, is a `blocked` verdict to fix at the source, never something to work around."
  },
  "rule-global-2a26da9e": {
   "class": "replaced",

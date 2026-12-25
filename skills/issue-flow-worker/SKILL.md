@@ -364,7 +364,8 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
   ask. **A refused command stays refused.** Never reach the same result another way, also not
   for your own temporary file: leave the file and name it in `notesForPM`. If the issue cannot
   be finished without the command, return `blocked` naming the exact command, so the PM can
-  get it allowed in your profile's approval settings. Otherwise go on without it.
+  get it allowed in your profile's approval settings. Otherwise go on without it, and name the
+  command in `notesForPM`.
 - **`execute_code` and inline interpreter code are refused in a headless run** (`python3 -c`,
   `node -e`, a heredoc into an interpreter or into a script). Do not try them, also not for a
   probe. Edit files with `patch` and `write_file`. A test in the suite is the evidence for a
@@ -600,7 +601,8 @@ This section runs on every run of the card, continuation runs included. The brie
      **The same rule holds for any command that resets, restores or deletes files** —
      `git checkout -- <paths>`, `git restore`, `git clean`, `rm`: start the call with
      `cd <your worktree root> || exit 1`. Nothing refuses `git` aimed at the
-     shared checkout (`cd` into it, or `git -C` it), or `rm`, or a command inside a script.
+     shared checkout (`cd` into it, or `git -C` it), or a command inside a script. The policy
+     can refuse a delete: then it stays refused (Worktree boundary).
      A relative path acts on whatever tree the shell is in.
      A failure by import or missing-symbol error counts: failure is failure. Record the
      result in `localChecks` (`pre-patch: 4 new tests fail as expected`) — the PM's gate
@@ -634,7 +636,7 @@ This section runs on every run of the card, continuation runs included. The brie
      wait and re-read before you act. Neither is a failure to fix in code. Follow *Recovering from `no-run-registered`* in
      forge.md; if it ends at "runner or workflow file", return `blocked` naming that —
      substituting a local gate is the PM's call. On failure, read failing logs
-     (`forge.run.log`; fan out a `delegate_task` child per job if many), fix in the worktree,
+     (`forge.run.log`; fan out a `delegate_task` child per job if many, within your number of children), fix in the worktree,
      push, re-watch. CI red for reasons unrelated to your change (broken on base too,
      flaky infra) → return `blocked` naming it.
 
@@ -750,7 +752,7 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
   "question": "<required when outcome=needs-feedback: the exact decision needed>",
   "blocker": "<required when outcome=blocked: what is blocking, named>",
   "openThreads": 0,
-  "notesForPM": "<findings outside this issue that you did not file and did not repair — a stale record in a file your change never touched, a wider prose drift. One line each. null when there are none.>"
+  "notesForPM": "<findings outside this issue that you did not file and did not repair — a stale record in a file your change never touched, a wider prose drift. Also each refused command, and each file that you had to leave. One line each. null when there are none.>"
 }
 ```
 

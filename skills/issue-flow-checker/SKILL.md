@@ -49,8 +49,9 @@ criteria:
   `mktemp -d` in a `terminal` call of its own, and put every probe input and output there.
 - **A refused command stays refused.** Never reach the same result another way. Name the
   command in `notes`. A criterion that you then cannot observe is `unclear`. Inline
-  interpreter code is always refused (`python3 -c`, `node -e`, a heredoc into an interpreter
-  or into a script): do not try it.
+  interpreter code is always refused (`execute_code`, `python3 -c`, `node -e`, a heredoc into
+  an interpreter or into a script): do not try it. Write a probe input with a plain
+  `printf '<text>' > <scratch file>`.
 - **A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch
   directory, and leave it there. The policy refuses a delete, and then nothing of that command
   runs.
@@ -86,7 +87,8 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
 2. **Run the tests.** Run `testCommand` once, in the worktree, and keep the summary line
    for `testsRun`. A test that fails is evidence. Read which criterion it concerns.
    **When a test fails with a time limit, run that test again alone.** The load of the
-   machine alone can cause such a failure. The evidence reports both runs.
+   machine alone can cause such a failure. The evidence reports both runs. A test that passes
+   alone does not contradict the criterion. A test that fails again does.
 3. **Check each criterion by itself.** For each one:
    - Find the code that delivers it, as `file:line`.
    - Find a test that asserts it. Read the test. A test that passes is evidence only for

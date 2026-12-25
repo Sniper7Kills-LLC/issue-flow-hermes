@@ -2412,7 +2412,7 @@ operator stay. The changed files:
 | `skills/issue-flow-pm/references/session-config.md`, `parallelism.md` | A pointer to the section |
 | `skills/issue-flow-worker/SKILL.md` | The worker rules below |
 | `skills/issue-flow-checker/SKILL.md` | The checker rules below |
-| `docs/pm-port-aliases.json` | The new text of one sentence: a headless run refuses a command that needs an approval |
+| `docs/pm-port-aliases.json` | The new text of two sentences on refused commands |
 | `tests/test_skill_texts.py`, `upstream.lock` | The tests, and the entry of the new file |
 
 **PM: the section `Unattended run`.** It wins over each sentence that asks the operator, calls
@@ -2421,7 +2421,8 @@ the file that it names. A tracker comment or a card is never one. The five point
 
 1. The PM does not call `clarify` and does not end the turn to wait. It waits with
    `cards.py wait` (12.25). A statement in the run instructions counts as an answer of the
-   operator. A step that needs a missing answer does not run.
+   operator. A step that needs a missing answer does not run. The one exception is the check
+   for a second session of the same login: it ends by itself after 30 minutes.
 2. A refused command stays refused. A file is written with `write_file` or `patch`. Logic goes
    into a script file that a plain `bash <file>` or `python3 <file>` runs. The PM reports a
    refusal with the file tool.
@@ -2431,7 +2432,7 @@ the file that it names. A tracker comment or a card is never one. The five point
 
    | Kind | What the PM does |
    |---|---|
-   | A. An engineering ruling | Decides at once, when the run instructions give it the right. Records it with the reason on the issue, under the label `decided:pm`. Lists it in the next digest under "Decided by the PM". |
+   | A. An engineering ruling, such as how an ambiguous criterion is read | Decides at once, when the run instructions give it the right. Records it with the reason on the issue, under the label `decided:pm`. Lists it in the next digest under "Decided by the PM". |
    | B. An operator step | Parks it as a card `OPS: <step>` |
    | C. A question of product, price, promise or roadmap | Parks it as a card `WILL: <decision>` |
    | Other work for another machine | Parks it as a card `AIBOX: <task>` |
@@ -2467,7 +2468,8 @@ the file that it names. A tracker comment or a card is never one. The five point
   `reason` of `kanban_block`, too, because Hermes adds it as a comment.
 
 **Checker.** A test that fails with a time limit is run again alone, and the evidence reports
-both runs. The rules on refused commands and on proofs hold here, too.
+both runs. A test that passes alone does not contradict the criterion. The rules on refused
+commands and on proofs hold here, too. The checker writes a probe input with a plain `printf`.
 
 **Tests**, in `tests/test_skill_texts.py`: `PmUnattendedTest`, `WorkerUnattendedTest` and
 `CheckerUnattendedTest`. They assert the sentences of the rules. One test reads each rule of the

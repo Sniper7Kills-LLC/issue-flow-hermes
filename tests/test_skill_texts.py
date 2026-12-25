@@ -138,7 +138,8 @@ class CheckerUnattendedTest(TextCase):
     def test_the_rules_on_time_limits_refused_commands_and_proofs(self):
         self.assert_rules(read("issue-flow-checker/SKILL.md"), [
             "**When a test fails with a time limit, run that test again alone.**",
-            "The evidence reports both runs.",
+            "The evidence reports both runs. A test that passes alone does not contradict the "
+            "criterion. A test that fails again does.",
             "**A refused command stays refused.** Never reach the same result another way.",
             "**A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch "
             "directory, and leave it there.",
