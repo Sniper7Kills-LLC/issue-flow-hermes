@@ -569,7 +569,7 @@ def cmd_wait(ctx, args):
     if args.timeout < 0:
         fail("wait", "--timeout must be 0 or more")
     start = clock()
-    cards = first_parked = None
+    first_parked = None
     failures = 0
     while True:
         try:
