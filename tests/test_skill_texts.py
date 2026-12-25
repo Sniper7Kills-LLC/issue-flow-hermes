@@ -361,6 +361,144 @@ class FailedCheckTest(TextCase):
         self.assertIn(aliases["rule-global-2a26da9e"]["alias"], flat(self.skill))
 
 
+class BatchGateTest(TextCase):
+    """The three rules of Stage C2 (contract 12.30)."""
+
+    @classmethod
+    def setUpClass(cls):
+        gate = between(read("issue-flow-pm/SKILL.md"), "### C2", "## Stage D")
+        cls.stack = between(gate, "**More than one finished batch waits", "1. Open ")
+        cls.trigger = between(gate, "4c. ", "5. ")
+        cls.merge = between(gate, "5. ", "6. ")
+        cls.teardown = between(gate, "7. Tear down", "8. ")
+
+    def test_the_merge_changes_the_base_of_open_pull_requests_first(self):
+        self.assert_rules(self.merge, [
+            "5. **First, change the base of each open pull request on the integration branch.**",
+            "GitHub can close such a pull request without a message when its base branch is "
+            "deleted.",
+            "`gh pr list --state open --base <integration-branch> --limit 100 --json number "
+            "--jq '.[].number'`",
+            "`gh pr edit <pr> --base <dev or the next integration branch>`",
+            "Delete the integration branch only when no open pull request has it as its base.",
+            "A member that moves to another batch has the same order: first change the base of "
+            "its pull request to the integration branch of that batch.",
+            "push the old branch again (`git push <remote> <headRefOid of the batch "
+            "PR>:refs/heads/<integration-branch>`), reopen the pull request (`gh pr reopen "
+            "<pr>`), change its base, and delete the branch.",
+            "`references/forge.md` has no command that changes the base of a pull request. Do "
+            "not invent one.",
+            "Ask the operator to change the base of each one in the web page of Gitea "
+            "(*Unattended run*: an operator step), and hold the batch until it is done.",
+            "Then list them again, merge the batch PR, and delete the integration branch only "
+            "when no open pull request has it as its base.",
+            "A batch without such a pull request does not wait.",
+            "`forge.pr.merge.commit` (on Gitea plus `forge.branch.delete`, only when no open "
+            "pull request has the integration branch as its base)",
+        ])
+        self.assertLess(self.merge.index("change the base of each open pull request"),
+                        self.merge.index("forge.pr.merge.commit"))
+        self.assertLess(self.merge.index("Ask the operator to change the base"),
+                        self.merge.index("merge the batch PR"))
+
+    def test_the_teardown_keeps_a_branch_that_is_still_a_base(self):
+        self.assert_rules(self.teardown, [
+            "delete the integration branch, but only when no open pull request has it as its "
+            "base (step 5)",
+        ])
+
+    def test_finished_batches_are_stacked_and_the_tree_is_compared(self):
+        self.assert_rules(self.stack, [
+            "**More than one finished batch waits: stack them.**",
+            "Do this before step 1 starts CI, and before you ask for an approval.",
+            "Merge one branch into another only through a pull request, from a copy of the source "
+            "branch.",
+            "`git push <remote> <remote>/<source>:refs/heads/stack/<tracking issue>`",
+            "`gh pr create --head stack/<tracking issue> --base <target-branch>`",
+            "`gh pr merge <pr> --merge --subject \"<title> (#<pr>)\" --body \"[skip ci]\"`",
+            "merge dev into the lowest branch first.",
+            "Merge each integration branch into the next one, from the lowest up.",
+            "Run the suite once, on the top branch.",
+            "Then start CI for all of the batches (step 1).",
+            "A batch merges only after each batch below it is merged. When a lower batch is held, "
+            "hold each batch above it, too",
+            "`git merge-tree --write-tree <remote>/<dev> <sha>` prints exactly the tree that "
+            "`git rev-parse <sha>^{tree}` prints",
+            "`<sha>` is the head that was tested",
+            "Another tree, or a conflict: test that batch again.",
+            "A new head needs a new approval.",
+        ])
+
+    def test_a_changed_deploy_trigger_is_read_before_the_merge(self):
+        self.assert_rules(self.trigger, [
+            "4c. **A batch that changes the trigger or the branches of a workflow that "
+            "deploys.** Read what the merge itself starts, before the merge.",
+            "A push event reads the workflow file of the pushed commit",
+            "When the merge starts a deploy, it needs the approval that a deploy needs.",
+        ])
+
+
+class BatchingReferenceTest(TextCase):
+    def test_the_checklist_agrees_with_stage_c2(self):
+        text = read("issue-flow-pm/references/batching.md")
+        checklist = between(text, "## Batch gate checklist", "## ")
+        self.assert_rules(checklist, [
+            "**More than one finished batch waits: stack them** before step 1",
+            "merge each integration branch into the next one, run the suite once on the top "
+            "one, and start CI for all of them",
+            "`git merge-tree --write-tree` gives exactly the tree that was tested",
+            "**A changed trigger or branch list of a deploy workflow:** read what the merge "
+            "itself starts, before the merge. A deploy needs the approval that a deploy needs.",
+            "**Before the merge, change the base of each open pull request** that has the "
+            "integration branch as its base.",
+            "Delete the branch only when no open pull request has it as its base.",
+            "A member that moves to another batch has the same order.",
+            "On Gitea, the operator changes the base before the merge, and the batch is held "
+            "until it is done.",
+        ])
+        self.assert_rules(between(text, "## Branch lifecycle", "## "), [
+            "the integration branch is deleted at batch merge, but only when no open pull "
+            "request has it as its base",
+        ])
+
+
+class DeployBuildTest(TextCase):
+    def test_step_6_asks_where_the_build_of_the_deploy_runs(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "6. **Deploy target detection.**",
+                       "7. **CI check.**")
+        self.assert_rules(step, [
+            "**Does the build command of the deploy run somewhere without credentials**, in CI "
+            "or locally?",
+            "When it does not, file an issue for it: a guard that guards nothing.",
+        ])
+
+
+class ReviewWithoutSignInTest(TextCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("project-review/SKILL.md")
+
+    def test_only_the_auditor_half_runs(self):
+        self.assert_rules(between(self.skill, "# Phase 0", "# Phase 1"), [
+            "**A sign-in that this machine cannot do.**",
+            "When the walk needs such a sign-in, only the auditor half runs.",
+            "Launch no explorer card and no scribe card, and skip Phase 1 and Phase 4.",
+        ])
+
+    def test_the_report_says_it_first_and_the_run_is_not_a_full_review(self):
+        report = between(self.skill, "# Phase 5", "# Hard rules")
+        self.assert_rules(report, [
+            "The first lines of the summary issue and of the digest are:",
+            "`Not a full review: this machine cannot do the sign-in. Only the code audit ran.`",
+            "`Flows that nobody walked: <flow>, <flow>.`",
+            "Phase 0 step 4 skips a run whose summary issue starts with the first line.",
+        ])
+        self.assert_rules(self.skill, [
+            "A run without a sign-in does not count as a full review.",
+            "Skip each run whose summary issue starts with `Not a full review:`",
+        ])
+
+
 class PlanProjectPmTest(TextCase):
     @classmethod
     def setUpClass(cls):

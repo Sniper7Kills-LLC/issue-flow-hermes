@@ -381,6 +381,11 @@ is an accelerator, never a dependency.
    5. **Ask when it is ambiguous.** Two candidates, or a platform with no status command
       wired, is a question for the user — not a guess.
 
+   **Does the build command of the deploy run somewhere without credentials**, in CI or
+   locally? Ask this for each deploy target, and read the workflows and the scripts to
+   answer it. A build that runs only in the deploy can stay broken while every check is
+   green. When it does not, file an issue for it: a guard that guards nothing.
+
    Record the answers in the run configuration's `deploy` block (step 11). No deploy
    target found → skip Stage D, and tell the user once that deployments are not
    monitored.
@@ -1084,6 +1089,19 @@ ship the sub-merged members now if they stand alone (comment the decision on the
 tracking issue; move the parked members to a future batch), or hold the batch if the
 parked work is entangled. That call is the PM's.
 
+**More than one finished batch waits: stack them.** Each merge into dev makes the CI result of each other waiting batch old. Do this before step 1 starts CI, and before you ask for an approval. An approval names one head, and the stack moves the head.
+
+- Choose the order of the merges.
+- Merge one branch into another only through a pull request, from a copy of the source branch. Push the copy (`git push <remote> <remote>/<source>:refs/heads/stack/<tracking issue>`). Open the pull request with `gh pr create --head stack/<tracking issue> --base <target-branch>`, with a title and a body file (`forge.pr.create`). Merge it with a merge commit and the body `[skip ci]`: `gh pr merge <pr> --merge --subject "<title> (#<pr>)" --body "[skip ci]"` (`--title`/`--message` on `tea`). Then delete the copy. A repository can delete the head branch on a merge, and the copy keeps the source branch safe.
+- When dev has commits that the lowest branch does not have, merge dev into the lowest branch first.
+- Merge each integration branch into the next one, from the lowest up.
+- A conflict goes to a fix worker, with the brief of step 4. The source branch takes the place of dev in that brief.
+- Run the suite once, on the top branch.
+- Then start CI for all of the batches (step 1).
+- Merge the batches in the order of the stack. A batch merges only after each batch below it is merged. When a lower batch is held, hold each batch above it, too: an upper branch contains the lower ones.
+- Before each merge, fetch and compare two trees. `<sha>` is the head that was tested: CI ran on it, or with no CI the suite ran on it. Merge only when `git merge-tree --write-tree <remote>/<dev> <sha>` prints exactly the tree that `git rev-parse <sha>^{tree}` prints. This comparison takes the place of **No CI, and dev moved** in step 3.
+- Another tree, or a conflict: test that batch again. First merge dev, or the changed lower branch, into this branch and into each branch above it. Then run the suite and CI on the new heads, and compare again. A new head needs a new approval.
+
 1. Open **one PR: integration branch → dev.** Title `Epic #<n>: <title>` / `Batch #<n>: <summary>`; body lists every member with `Closes #<m>` lines. Push an empty commit **without** the skip token to make CI run (`git commit --allow-empty -m "ci: run full suite for batch #<n>"` — one `-m`, subject only, **no body**). When the repository has no CI workflow at all, push no trigger commit: nothing would start. Say so on the PR, and the local suite run of step 3 is then the gate.
 
    **Verify the trigger commit before you push it.** Both providers scan the *whole* commit message — subject **and body** — for the skip token, so a body that merely *explains* the token still suppresses the run. Measured in a live run: a trigger commit whose body contained a sentence describing that batch members carry the token registered no CI at all; the explanation performed the suppression. The check is one line, and it runs in the integration-branch worktree before the push:
@@ -1204,7 +1222,18 @@ parked work is entangled. That call is the PM's.
    A push to the PR after the approval voids it. Never infer an approval from silence, from an
    earlier session, or from the age of a `status:awaiting-review` label. This rule applies to
    every PR that the authority gate holds (C1 step 3 and the standalone gate in C1 too).
-5. Merge: `forge.pr.merge.commit` (plus `forge.branch.delete` on Gitea) for batch PRs (preserves the per-issue squashed commits; use `--squash` only if the project's visible style demands it). Standalone/hotfix PRs: `--squash`.
+4c. **A batch that changes the trigger or the branches of a workflow that deploys.** Read what the merge itself starts, before the merge. A push event reads the workflow file of the pushed commit, so the new trigger already applies to the merge commit. When the merge starts a deploy, it needs the approval that a deploy needs. The operator gives that approval. `prAuthority` covers the merge and not this deploy. Without the approval, do not merge (*Unattended run*: an operator step).
+5. **First, change the base of each open pull request on the integration branch.** A batch that ships without a member leaves such a pull request. GitHub can close such a pull request without a message when its base branch is deleted.
+
+   - List them: `gh pr list --state open --base <integration-branch> --limit 100 --json number --jq '.[].number'`.
+   - Change each one: `gh pr edit <pr> --base <dev or the next integration branch>`.
+   - List them again. Delete the integration branch only when no open pull request has it as its base.
+   - A member that moves to another batch has the same order: first change the base of its pull request to the integration branch of that batch. `cards.py merge` refuses a pull request into dev, so a base that is dev changes again before the sub-merge.
+   - When GitHub already closed one: push the old branch again (`git push <remote> <headRefOid of the batch PR>:refs/heads/<integration-branch>`), reopen the pull request (`gh pr reopen <pr>`), change its base, and delete the branch.
+
+   On Gitea, list them with the paged list of [../../references/forge.md](../../references/forge.md) (*`forge.pr.view` by branch*), and select on `.base.ref`. `references/forge.md` has no command that changes the base of a pull request. Do not invent one. Ask the operator to change the base of each one in the web page of Gitea (*Unattended run*: an operator step), and hold the batch until it is done. Then list them again, merge the batch PR, and delete the integration branch only when no open pull request has it as its base. A batch without such a pull request does not wait.
+
+   Then merge: `forge.pr.merge.commit` (on Gitea plus `forge.branch.delete`, only when no open pull request has the integration branch as its base) for batch PRs (preserves the per-issue squashed commits; use `--squash` only if the project's visible style demands it). Standalone/hotfix PRs: `--squash`.
 
    **Write the merge message, and check `dev`'s head afterwards — every time, whatever the style.** Pass the subject and an **empty** body, keeping the merge style this step already chose — `gh pr merge <pr> --merge --subject "<title> (#<pr>)" --body ""` for a batch PR, and the same flags with `--squash` for a standalone or a project whose visible style demands it (`--title`/`--message` on `tea`; `title`/`message` on the MCP — see [../../references/forge.md](../../references/forge.md)). **Do not copy a `--squash` example onto a batch PR**: it collapses the per-issue commits this step exists to preserve, and that is not undoable after the branch is deleted. The default squash message on GitHub folds in every commit on the branch, so a batch PR carries every member's `[skip ci]` onto `dev`, the post-merge push registers no run, and any push-triggered deploy never starts — Stage D then waits on a deployment nothing will begin. `forge.pr.merge.commit` does not fold *the branch's commits*, which is one reason it is the default for batch PRs, but it is not immune: a repository configured to build merge-commit messages from the pull request title and description folds the batch PR **body** in instead, and that body lists members and routinely discusses the token. So the check is unconditional, not squash-only:
 
@@ -1234,7 +1263,7 @@ parked work is entangled. That call is the PM's.
    `status:` label and closes the issue. An issue that is already closed is not an error.
    A member that `Closes #` closed keeps its `status:batched` label: clear it with
    `python3 ${HERMES_SKILL_DIR}/scripts/forge.py status-clear <m>`.
-7. Tear down: sweep for leftovers with `git worktree list --porcelain`. For each tree under `.worktrees/` on this batch's `issue/*` branches, find its card. A card that is still open owns its tree: run `cards.py finish` on it when its issue is `status:batched`, and leave it when its issue is parked (list it in the digest). A tree whose card is `done` or `archived` is one Hermes kept because it held uncommitted or unpushed work: inspect it, then remove it with `worktree.py remove --task worker_<n> --merged` once its work is merged. Remove a leftover `.worktrees/check_<n>` with `git worktree remove -f -f` (`-f -f`: a killed run leaves a lock). Then `git worktree prune`, delete any member branch that `cards.py merge` or `cards.py finish` reported as kept, and delete the integration branch (the merge did if `--delete-branch`). This is `forge.branch.delete`: on GitHub, when the merge did not delete it, run `git push <remote> --delete <integration-branch>`; on Gitea, `tea pr clean <pr>` or the same `git push`.
+7. Tear down: sweep for leftovers with `git worktree list --porcelain`. For each tree under `.worktrees/` on this batch's `issue/*` branches, find its card. A card that is still open owns its tree: run `cards.py finish` on it when its issue is `status:batched`, and leave it when its issue is parked (list it in the digest). A tree whose card is `done` or `archived` is one Hermes kept because it held uncommitted or unpushed work: inspect it, then remove it with `worktree.py remove --task worker_<n> --merged` once its work is merged. Remove a leftover `.worktrees/check_<n>` with `git worktree remove -f -f` (`-f -f`: a killed run leaves a lock). Then `git worktree prune`, delete any member branch that `cards.py merge` or `cards.py finish` reported as kept, and delete the integration branch, but only when no open pull request has it as its base (step 5). The merge did it already if `--delete-branch`. This is `forge.branch.delete`: on GitHub, when the merge did not delete it, run `git push <remote> --delete <integration-branch>`; on Gitea, `tea pr clean <pr>` or the same `git push`.
 8. **Keep the spec honest** (when the project has one — see [spec-maintenance.md](references/spec-maintenance.md)): append a dated line to `docs/specs/spec.md` § Changelog for every scope decision this batch involved (ship-partial, an answered product question, a hotfix that changed behaviour), advance any fully-closed feature to `status: built`, and file a `type:spec-update` issue when the **documented behaviour** anywhere under `docs/specs/` actually diverged from what shipped — a `features/*.md`, or `spec.md`'s Terms, data model or cross-cutting concerns, which every worker and `spec-to-issues` read the same way. **Record any decision with lasting technical rationale as an ADR** in `docs/adr/` — a gate dispute resolved one way over another, an approach chosen against a considered alternative, a worker finding flagged `adr-worthy` — per [spec-maintenance.md](references/spec-maintenance.md); a `Carried forward` comment dies with the batch, an ADR does not, and ADRs apply even on a project with no spec. What does **not** earn one: a routine implementation choice, a decision already in the spec, anything with no alternative that was seriously considered — an ADR per batch is the churn signal, not the goal. Commit it all with the batch.
 9. Post a **status digest** (Stage E reporting). Hand off to **Stage D** if a deploy target exists.
 
