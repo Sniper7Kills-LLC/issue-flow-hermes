@@ -173,8 +173,10 @@ class ProjectsError(Exception):
 # ---- process helpers ------------------------------------------------------------------------
 
 def scrub(text):
-    """Hide credentials in a URL (`https://user:token@host`) before the text is printed."""
-    return re.sub(r"(://)[^/@\s]+@", r"\1***@", text)
+    """Hide credentials in a URL (`https://user:token@host`) before the text is printed.
+
+    The user part ends at the last `@` before the path: a password can hold an `@` that is not escaped."""
+    return re.sub(r"(://)[^/\s]+@", r"\1***@", text)
 
 
 def hermes_bin():
@@ -689,7 +691,10 @@ def owner_parked(home, slug, card, comment=None):
     if answer.get("refused") == "parked":
         raise ProjectsError(f"card {card} is not a parked card")
     if answer.get("refused") == "status":
-        raise ProjectsError(f"card {card} is {answer.get('status')}; it waits for no answer")
+        status = remote_reason(str(answer.get("status") or ""), key)
+        if not status:
+            raise ProjectsError(silent + NO_ANSWER)
+        raise ProjectsError(f"card {card} is {status}; it waits for no answer")
     if not (answer.get("answered") is True if comment is not None else isinstance(answer.get("card"), dict)):
         raise ProjectsError(silent + NO_ANSWER)
     return entry, answer
@@ -719,7 +724,8 @@ def read_text(path, what, limit):
 def cmd_parked_show(home, args):
     card = check_card_id(args.card)
     entry, answer = owner_parked(home, args.slug, card)
-    return {"slug": entry.get("slug"), "owner": owner_of(entry), "card": card, **answer["card"]}
+    # The keys of this machine are last, so the other machine cannot replace them.
+    return {**answer["card"], "slug": entry.get("slug"), "owner": owner_of(entry), "card": card}
 
 
 def cmd_parked_answer(home, args):
@@ -935,7 +941,7 @@ def cmd_settings_set(home, args):
 
 def remote_host(url):
     url = url.strip()
-    match = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+)", url, re.I)
+    match = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^/]*@)?(\[[^\]]+\]|[^:/]+)", url, re.I)
     if match:
         return match.group(1).lower()
     match = re.match(r"^(?:[^@/]+@)?([^:/]+):", url)  # scp form: git@host:owner/repo.git
@@ -1066,6 +1072,12 @@ def list_boards(home):
         raise ProjectsError(f"unexpected output from 'hermes kanban boards list': {error}")
 
 
+def other_workdir(meta, path):
+    """The default workdir of a board that belongs to another folder than `path`, else None."""
+    workdir = meta.get("default_workdir")
+    return workdir if workdir and os.path.abspath(workdir) != str(path) else None
+
+
 def ensure_board(home, board, path):
     """Create the board when missing; its default workdir is the clone. Returns True when created."""
     boards = list_boards(home)
@@ -1074,13 +1086,13 @@ def ensure_board(home, board, path):
     if meta is None:
         run([hermes_bin(), "kanban", "boards", "create", board], env=kanban_env(home))
         created = True
+        meta = {}
     elif meta.get("archived"):
         raise ProjectsError(f"board {board!r} exists and is archived; choose another --board")
-    workdir = (meta or {}).get("default_workdir")
-    if workdir and not created and os.path.abspath(workdir) != str(path):
-        raise ProjectsError(f"board {board!r} exists with default workdir {workdir}, not {path}; "
+    if other_workdir(meta, path):
+        raise ProjectsError(f"board {board!r} exists with default workdir {other_workdir(meta, path)}, not {path}; "
                             "choose another --board")
-    if created or workdir != str(path):
+    if created or meta.get("default_workdir") != str(path):
         run([hermes_bin(), "kanban", "boards", "set-default-workdir", board, str(path)], env=kanban_env(home))
     return created
 
@@ -3281,12 +3293,25 @@ def step_push(home, request):
     return {"pushed": names}
 
 
+def check_target_board(home, board, path):
+    """Refuse a board that `ensure_board` would refuse. A transfer has no --board, so the text is another one."""
+    meta = list_boards(home).get(board) or {}
+    if meta.get("archived"):
+        raise ProjectsError(f"the board {board!r} on the target is archived; restore or delete it there first")
+    if other_workdir(meta, path):
+        raise ProjectsError(f"the board {board!r} on the target belongs to another folder: {other_workdir(meta, path)}")
+
+
 def step_take(home, request):
     """Make this machine the owner: the steps of `add --clone`, or those of `set --owner local`."""
     slug, origin, dest, project = request["slug"], request["origin"], request["dest"], request["project"]
     channel, notify = project["discordChannel"], project["notifyTarget"]
-    entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
+    data = load_registry(home)
+    entry = next((e for e in data["projects"] if e.get("slug") == slug), None)
     if entry is None:
+        client = ensure_client(data, check_name(project["client"], "client"))
+        check_target_board(home, project["board"],
+                           absolute(dest) if dest else default_dest(client, slug, load_settings(home)[1]))
         argv = ["add", f"--slug={slug}", f"--client={project['client']}", f"--clone={origin}",
                 f"--board={project['board']}"]
         argv += [f"{option}={value}" for option, value in
@@ -3298,6 +3323,7 @@ def step_take(home, request):
             cmd_set(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
         return take_output(out, out["created"], [])
     path = Path(entry["path"])
+    check_target_board(home, entry["board"], path)
     warnings = []
     if dest and absolute(dest) != path:
         warnings.append(f"the project is at {path} already; --dest was not used")

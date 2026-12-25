@@ -116,7 +116,7 @@ class TransferBase(Base):
             self.git("commit", "-q", "--allow-empty", "-m", f"work {self.made}", cwd=cwd or self.repo)
 
     def edit_state(self, side, **changes):
-        data = json.loads(side.state.read_text())
+        data = json.loads(side.state.read_text()) if side.state.exists() else {}
         data.update(changes)
         side.state.write_text(json.dumps(data))
 
@@ -494,6 +494,50 @@ class StartableCards(TransferBase):
 
     def test_step_4_refuses_a_card_in_review_when_the_setting_changed(self):
         self.changes_during_the_push(self.IN_REVIEW.format("t_b"), True, t_a="blocked", t_b="review")
+
+
+class BoardErrors(TransferBase):
+    """The board of the target stops the step `take` before it changes anything (contract 12.44)."""
+
+    def stops(self, text, **board):
+        for _ in self.both_ways():
+            for known in (False, True):
+                if known:
+                    self.had_before()
+                meta = {"slug": "if-widgets", "name": "If-Widgets", "archived": False, "default_workdir": None}
+                self.edit_state(self.target, boards={"if-widgets": dict(meta, **board)})
+                files = [self.target.home / "issue-flow" / "projects.json", self.target.state,
+                         self.target.home / "config.yaml"]
+                before = [file.read_bytes() if file.exists() else None for file in files]
+                self.assertEqual(self.fails(*self.args),
+                                 f"projects.py: step take failed on the target machine: {text}{AGAIN}")
+                self.assertEqual([file.read_bytes() if file.exists() else None for file in files], before)
+                self.assertEqual(self.copy.exists(), known)
+                self.assertEqual(self.entry(self.source)["owner"], "local")
+                self.edit_state(self.target, boards={})
+
+    def test_an_archived_board(self):
+        self.stops("the board 'if-widgets' on the target is archived; restore or delete it there first",
+                   archived=True)
+
+    def test_a_board_of_another_folder(self):
+        self.stops("the board 'if-widgets' on the target belongs to another folder: /srv/old",
+                   default_workdir="/srv/old")
+
+    def moves_to_the_board_of(self, folder, *extra):
+        self.edit_state(self.target, boards={"if-widgets": {
+            "slug": "if-widgets", "name": "If-Widgets", "archived": False, "default_workdir": str(folder)}})
+        target = self.transfer(*extra)["target"]
+        self.assertEqual((target["path"], target["created"]["board"]), (str(folder), False))
+
+    def test_a_board_of_the_folder_of_the_client_is_taken(self):
+        self.begin("to")
+        self.on(self.target, "client", "add", "--slug", "acme", "--data-dir", str(self.tmp / "data"))
+        self.moves_to_the_board_of(self.tmp / "data" / "acme" / "widgets")
+
+    def test_a_board_of_the_folder_of_dest_is_taken(self):
+        self.begin("to")
+        self.moves_to_the_board_of(self.tmp / "chosen", "--dest", str(self.tmp / "chosen"))
 
 
 class Refusals(TransferBase):

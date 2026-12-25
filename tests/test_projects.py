@@ -376,15 +376,17 @@ class AddFromPath(Base):
         repo = self.make_repo("w", remote="https://github.com/acme/w.git")
         self.fake_state(boards={"default": {"slug": "default", "archived": False, "default_workdir": None},
                                 "mine": {"slug": "mine", "archived": False, "default_workdir": "/elsewhere"}})
-        self.fails("add", "--slug", "w", "--client", "a", "--path", str(repo), "--board", "mine",
-                   text="default workdir /elsewhere")
+        err = self.fails("add", "--slug", "w", "--client", "a", "--path", str(repo), "--board", "mine")
+        self.assertEqual(err, f"projects.py: board 'mine' exists with default workdir /elsewhere, not {repo}; "
+                         "choose another --board\n")
         self.assertFalse(self.registry.exists())
 
     def test_archived_board_is_refused(self):
         repo = self.make_repo("w", remote="https://github.com/acme/w.git")
         self.fake_state(boards={"default": {"slug": "default", "archived": False, "default_workdir": None},
                                 "if-w": {"slug": "if-w", "archived": True, "default_workdir": None}})
-        self.fails("add", "--slug", "w", "--client", "a", "--path", str(repo), text="archived")
+        err = self.fails("add", "--slug", "w", "--client", "a", "--path", str(repo))
+        self.assertEqual(err, "projects.py: board 'if-w' exists and is archived; choose another --board\n")
 
     def test_no_labels_and_no_issue_flow_json_are_written(self):
         repo = self.make_repo("w", remote="https://github.com/acme/w.git")
@@ -1918,6 +1920,62 @@ class SshReasons(RemoteBase):
             self.assertEqual(str(caught.exception), text)
 
 
+class ParkedValues(ParkedBase):
+    """The other machine cannot change what this machine knows (contract 12.44)."""
+
+    def says(self, answer):
+        self.env.update(FAKE_SSH_MODE="output", FAKE_SSH_STDOUT=json.dumps(answer))
+
+    def test_an_escape_sequence_in_the_status_is_not_in_the_error(self):
+        self.says({"refused": "status", "status": "ready\x1b[31mred\n\x9b2J token=abc123"})
+        self.refused_with(self.answer(), "projects.py: card t_ab12 is  2J token=***; it waits for no answer\n")
+        self.says({"refused": "status", "status": "ready\x1b[31mred"})
+        self.refused_with(self.answer(), "projects.py: card t_ab12 is ready [31mred; it waits for no answer\n")
+
+    def test_an_answer_without_a_status_cannot_be_read(self):
+        for answer in ({"refused": "status"}, {"refused": "status", "status": " \n"}):
+            self.says(answer)
+            self.refused_with(self.answer(), "projects.py: machine 'thebeast' did not answer: "
+                              "the machine gave no answer that can be read\n")
+
+    def test_slug_owner_and_card_are_the_values_of_this_machine(self):
+        card = {"kind": "WILL", "title": "t", "status": "blocked", "body": "", "comments": []}
+        self.says({"card": dict(card, slug="other", owner="local", card="t_ffff")})
+        r = self.show()
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(json.loads(r.stdout), dict(card, slug="widgets", owner="thebeast", card="t_ab12"))
+
+
+class ScrubbedMessages(RemoteBase):
+    """A password with an `@` that is not escaped (contract 12.44)."""
+
+    URL = "https://user:p" + "@ss@host.example/{}"
+
+    def test_the_forge_of_an_unknown_host(self):
+        repo = self.make_repo("r", remote=self.URL.format("a/b.git"))
+        self.assertEqual(self.fails("add", "--slug", "r", "--client", "a", "--path", str(repo)),
+                         "projects.py: cannot tell the forge for host 'host.example'; "
+                         "set forge.type to github or gitea in .issue-flow.json of the repository\n")
+
+    def test_a_url_without_an_owner(self):
+        repo = self.make_repo("r", remote=self.URL.format("x"))
+        self.assertEqual(self.fails("add", "--slug", "r", "--client", "a", "--path", str(repo)),
+                         "projects.py: cannot read owner and repository from the remote URL "
+                         "'https://***@host.example/x'\n")
+
+    def test_a_clone_of_another_repository(self):
+        repo = self.make_repo("r", remote=self.URL.format("a/b.git"))
+        self.assertEqual(self.fails("add", "--slug", "r", "--client", "a", "--clone", self.URL.format("a/c.git"),
+                                    "--dest", str(repo)),
+                         f"projects.py: clone destination {repo} exists and is not empty: it is a clone of "
+                         "https://***@host.example/a/b.git, not of https://***@host.example/a/c.git; the clone at "
+                         f"{repo} was left in place, run the same command again to continue\n")
+
+    def test_a_line_of_another_machine(self):
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR=f"fatal: cannot open {self.URL.format('x')} now")
+        self.assertEqual(self.status()["error"], "fatal: cannot open https://***@host.example/x now")
+
+
 class ParkedHere(ParkedBase):
     """A parked card of a project that this machine owns (contract 12.42). No call uses `ssh`."""
 
@@ -2136,6 +2194,18 @@ class ParsingHelpers(unittest.TestCase):
     def test_scrub_hides_credentials(self):
         m = load_module()
         self.assertEqual(m.scrub("clone https://u:tok@github.com/a/b failed"), "clone https://***@github.com/a/b failed")
+
+    def test_scrub_hides_a_password_with_an_at_sign(self):
+        m = load_module()
+        for text, shown in (("https://user:p" + "@ss@host/x", "https://***@host/x"),
+                            ("a https://u:p" + "@s@s@h/x b://k" + "@h/y@z c@d", "a https://***@h/x b://***@h/y@z c@d"),
+                            ("https://host/a@b", "https://host/a@b"), ("git@host:a/b.git", "git@host:a/b.git")):
+            self.assertEqual(m.scrub(text), shown)
+
+    def test_the_host_of_a_url_with_an_at_sign_in_the_password(self):
+        m = load_module()
+        self.assertEqual(m.remote_host("https://user:p" + "@ss@host:8443/a/b.git"), "host")
+        self.assertTrue(m.same_url("https://user:p" + "@ss@github.com/a/b", "git@github.com:a/b.git"))
 
 
 class ConfigEdit(unittest.TestCase):
