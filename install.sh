@@ -181,6 +181,8 @@ check_sources() {
     [ -f "$REPO/references/$f" ] || die "missing $REPO/references/$f"
   done
   [ -f "$REPO/skills/issue-flow-pm/scripts/gitea-ci-watch.sh" ] || die "missing gitea-ci-watch.sh"
+  # project-inherit runs this one from the project-planner skill beside it (contract 12.37).
+  [ -f "$REPO/skills/project-planner/scripts/plan-state.py" ] || die "missing plan-state.py"
   [ -f "$REPO/hooks/$GUARD_NAME" ] || die "missing $REPO/hooks/$GUARD_NAME"
   [ -f "$REPO/hooks/$PLANNING_GUARD_NAME" ] || die "missing $REPO/hooks/$PLANNING_GUARD_NAME"
 }

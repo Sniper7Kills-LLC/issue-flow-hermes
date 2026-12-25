@@ -239,6 +239,12 @@ is an accelerator, never a dependency.
    command, a CI workflow. A repo with none of these cannot support a feature issue —
    workers land with nothing to run, `practices` are unenforceable, and the batch CI gate
    is a no-op.
+   - `docs/specs/planning.json` exists and its `stage` is not `approved` → the project is
+     still planned. Say so, name the stage, and offer to go on with the plan. Schedule
+     nothing. To go on, load the skill that the file names in `skill` (`project-planner` or
+     `project-inherit`). It begins with `plan-state.py resume`. When the user already said
+     "go on with the plan", "approve" or "revise", load it without an offer. When the file
+     cannot be read, say so and ask the user.
    - Spec-driven project → the spec's **`Epic 0: Foundation`** is the answer. Schedule it
      first and let nothing else start until it merges.
    - No spec, or a spec without a foundation epic → say so plainly and offer to generate
