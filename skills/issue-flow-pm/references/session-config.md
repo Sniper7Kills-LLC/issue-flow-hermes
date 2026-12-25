@@ -140,6 +140,9 @@ the first digest, and asks only when detection is ambiguous. The mechanics are i
 
 ## The startup prompt (Phase 0)
 
+This file uses `clarify` in three places: here, in `planReview` and in `review.when`. In a run
+with no operator, SKILL.md, *Unattended run*, replaces each of them.
+
 Ask in **two batched `clarify` rounds** — four questions each, at most four choices per
 question, saved values listed as the first choice and labeled `(saved)`. Never more than two rounds;
 anything unresolved falls back to the saved/default value and is stated in the digest.

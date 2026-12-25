@@ -44,7 +44,7 @@
  },
  "rule-0-6c45ee6d": {
   "class": "replaced",
-  "alias": "Hermes has no per-repository allow-list: the approval settings of the `if-worker` profile decide what a worker may run (how a headless worker handles a destructive command is not yet verified).",
+  "alias": "Hermes has no per-repository allow-list: the approval settings of the `if-worker` profile decide what a worker may run (a command that needs an approval is refused in a headless run).",
   "mechanism": "Approval settings of the `if-worker` profile (design 4.2; exact setting not verified, design section 9 item 2)."
  },
  "rule-0-f9bdc95c": {

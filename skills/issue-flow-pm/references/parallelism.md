@@ -11,7 +11,8 @@ point here.
 non-interactive: a child has no `clarify`, and a card runs headless with nobody to answer.
 Anything that needs a human judgment call (product behavior, ambiguous requirement,
 irreversible choice) must be resolved on the **main thread**, where you can `clarify` or
-park the issue `status:needs-feedback` immediately.
+park the issue `status:needs-feedback` immediately. In a run with no operator there is no
+`clarify`, and the number of children is small: see SKILL.md, *Unattended run*.
 
 A child is a **pure, decision-free executor**. If a child encounters a real decision, it
 does **not** guess: it returns `{ needsFeedback: true, question: "<the specific question>" }`

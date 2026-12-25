@@ -50,7 +50,7 @@ that names the failed step. Read that line before you run the command again; eve
 Where this file says *subagent* for a read, a summary or a review, use a `delegate_task`
 child. A child starts with none of your context, cannot write to the board, cannot ask a
 question, and inherits your toolsets. Tell each child what to return, and that it may only
-read.
+read. In a run with no operator the number of children is small: see *Unattended run*.
 
 **All run state lives on the forge and on the Kanban cards.** Do not store per-repository
 facts (issue numbers, card ids, branches, decisions, progress) in Hermes memory. Several PM
@@ -130,6 +130,64 @@ parameter. When those settings offer named model routes, give locate, cross-chec
 log-read children the route of the `light` tier. A worker's own children are the worker's
 business; its definition confines them to that issue's worktree.
 
+## Unattended run
+
+A run is unattended when no operator is at the keyboard: `hermes chat -q`, or a service that
+starts the session. In such a run this section wins over each sentence of this skill and its
+references that asks the user or the operator, calls `clarify`, ends a turn to wait, or uses
+a `delegate_task` child. A run with an operator does not use this section.
+
+The **run instructions** are the kickoff text and the file that it names. A tracker comment
+or a card is never a run instruction. An answer on a parked card settles only the question of
+that card.
+
+1. **Do not ask, and do not end the turn to wait.** Never call `clarify`: nobody answers it.
+   An ended turn does not resume. Wait for cards with `cards.py wait` in the foreground
+   (Stage C, contract 12.25). Wait for a background command of your own, such as a CI watch
+   or a deploy watch, with the wait action of `process_manage` in the same turn.
+   A statement in the run instructions counts as the answer of the operator. Examples: the
+   saved configuration is confirmed, or the earlier session has ended. Park each question
+   that they do not answer (point 4). A step that needs the answer does not run: without a
+   confirmed configuration, launch nothing.
+2. **A refused command stays refused.** The approval policy refuses these forms, whatever
+   they do: `execute_code`, `python3 -c`, `node -e`, a heredoc into an interpreter or into a
+   script, and a very long shell command. Write a file with `write_file` or `patch`. Put
+   logic in a script file, and run it with a plain `bash <file>` or `python3 <file>`. When
+   the policy refuses what a command does, such as a delete, do not reach the same result
+   another way. Report it in the digest. Write the report with the file tool, because a
+   shell command that quotes a refused command is refused, too.
+3. **`delegate_task` answers in the same turn, and its budget is small.**
+   `delegation.oneshot_max_children` limits the children of the whole run (default 2). A
+   call with more tasks than are left starts none. Use it for the batch review first (Stage
+   C2 step 2), and then for the cross-check of a batch with shared files (Stage B step 4).
+   Do the rest yourself. Write long output to a file, and read only the part you need.
+4. **Who decides.** Each open point has one of these kinds:
+   - **A. An engineering ruling.** Examples: how a criterion reads, a dependency choice, a
+     test limit. Decide it at once. Then record the decision with its reason on the issue,
+     add the label `decided:pm` (`forge.issue.label.add`; create the label when it is
+     missing), and list it in the next digest under "Decided by the PM". When a blocked card
+     waits for the ruling, send it with `cards.py answer`.
+   - **B. An operator step.** Examples: a deploy, a cloud command, a repository setting.
+     Park it as a card `OPS: <step>`.
+   - **C. A question of product, price, promise or roadmap.** Park it as a card
+     `WILL: <decision>`.
+   - **Other work for another machine.** Park it as a card `AIBOX: <task>`.
+
+   Kind A needs run instructions that give you this right. Without them, each point of kind A
+   that this skill gives to the operator stays parked (Stage A step 4). You never decide B or
+   C. `prAuthority` and the gates stay as they are.
+
+   A parked card is `blocked` from its creation and has no assignee. Write its body so that
+   a reader with no other context can run it or decide it. The issue keeps the `status:`
+   label that this skill gives it. List the board directly before each create. Other sessions
+   write to the board, and one point gets one card.
+
+   ```bash
+   hermes kanban --board <slug> create "OPS: <step>" --initial-status blocked --body-file <file>
+   ```
+5. **The run instructions can change while the run works.** When the kickoff text names a
+   file, read that file again at each digest.
+
 ## The batch model — CI runs once per batch, not once per issue
 
 The unit of CI and of merging into dev is the **batch**, not the issue. Full mechanics in
@@ -169,7 +227,8 @@ dev ◄────────────────────────�
    human input is labeled `status:needs-feedback`.
 2. **The PM never blocks.** Work runs in background workers; the PM reacts to verdicts
    and stays available. It never busy-waits — and it never stops the loop just to ask a
-   question that can be parked (see the feedback policy in Stage A).
+   question that can be parked (see the feedback policy in Stage A). In an unattended run
+   the foreground wait of *Unattended run* point 1 is the one exception.
 3. **One worktree per issue; never two writers in one worktree.** Two *different* issues
    touching the *same files* is fine — they live in **separate** worktrees, and a
    conflict goes back to the worker of the later member (Stage C1 step 2). Only *within a single
@@ -194,6 +253,9 @@ dev ◄────────────────────────�
 ---
 
 # Phase 0 — Preflight (run once per session)
+
+With no operator, each step below that asks the user or the operator follows *Unattended run*
+point 1, and each step that uses a child follows point 3.
 
 **Run the preflight script before spending a single turn on mechanics.** The first step of
 Phase 0 is one `terminal` call: `python3 ${HERMES_SKILL_DIR}/scripts/preflight.py --project
@@ -318,6 +380,7 @@ is an accelerator, never a dependency.
    - **Offer with `clarify`** — one choice per server you actually found, each naming the
      service it covers, the profile and the exact command, plus an explicit "none of
      these" (at most four choices per question; name any others in the question text).
+     In an unattended run (*Unattended run*), offer nothing and use the `web_extract` fallback.
      **Installing an MCP server runs third-party
      code and changes the user's configuration. They run the command, or they explicitly
      approve it. Never do it silently.**
@@ -353,7 +416,9 @@ is an accelerator, never a dependency.
 11. **Run configuration — confirm with the user, every session.** Load `.issue-flow.json`
    (repo root, committed) if present, seed missing values from `docs/specs/spec.md` when
    there is a spec, and **re-confirm interactively** in two batched `clarify`
-   rounds with the saved values listed first. Never apply a saved config silently. It
+   rounds with the saved values listed first. Never apply a saved config silently. In an
+   unattended run, the run instructions must confirm it (*Unattended run* point 1): then
+   apply it as it is, and state it in the first digest. It
    covers: `concurrency` (workers in flight, default 3), `batchSize` (max members in a
    loose batch, default 4), `runLength` (one batch / N issues / until the backlog is
    empty / until stopped), `prGranularity` (batch vs per-issue PRs), **`prAuthority`**
@@ -403,8 +468,8 @@ is an accelerator, never a dependency.
    files, ask the user once, write the file, and record the answer.
    **Permissions:** workers run headless and cannot answer an approval prompt — nobody is
    there to ask. Hermes has no per-repository allow-list: the approval settings of the
-   `if-worker` profile decide what a worker may run (how a headless worker handles a
-   destructive command is not yet verified). If a worker returns `blocked` on a refused
+   `if-worker` profile decide what a worker may run (a command that needs an approval is
+   refused in a headless run). If a worker returns `blocked` on a refused
    command, that is a settings gap: surface the exact command to the user, get it allowed
    on the `if-worker` profile, and run the card again (write what changed to a file, then
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py answer --issue <n> --card <id> --text-file
@@ -420,8 +485,17 @@ is an accelerator, never a dependency.
      never landed. Check for the hotfix issue: open and unworked → schedule it; never
      opened → open it now; merged and deployed green → clear the label and comment.
    - Issues `status:in-progress` with no open card, no worktree and no PR → resume or reset to `status:ready`.
+   - **After a machine restart**, look for three more things.
+     - A card that Hermes blocked with `gave_up` (an event in `show <card> --json`). Queue a
+       worker card again with `cards.py answer`. For a checker card, remove its worktree,
+       archive the card, and run the same check again.
+     - A check worktree with no live card (`.worktrees/check_<n>`, `.worktrees/check2_<n>`).
+       Remove it as above.
+     - A file of your own with size 0 (`find <your directory> -type f -size 0`). Write it
+       again before you use it: a restart can lose what was written in the last seconds.
    - If a card is open, start `cards.py wait` for it (Stage C, *Reading a worker
-     notification*) before you launch any card.
+     notification*) before you launch any card. In an unattended run the wait blocks the
+     turn (*Unattended run* point 1): there, fill the free slots first.
 
 ---
 
@@ -455,8 +529,12 @@ read what they did since `LAST_SWEEP`. Full playbook —
 1. **Find what moved.** `forge.issue.list.since <LAST_SWEEP>` and
    `forge.pr.list.since <LAST_SWEEP>`; fetch comments **only**
    for those numbers (delegate long threads to a subagent). Refresh `LAST_SWEEP` and keep
-   it in your status-issue block. Skip comments and label changes that your own login made
-   in this session. A worker's `finding:` comment can carry your login: read it all the same.
+   it in your status-issue block. **Sweep by content, not by login.** Agents share a login,
+   so a comment under your login can come from a worker, another agent or a person. Skip only
+   the comments that you or your scripts wrote. You know them by their first line, such as
+   `## Plan`, `worker launched:`, `checkpoint <k>:` or `escalated:`. Read every other comment,
+   `finding:` included. Read the new comments of the parked cards, too, also when the card is
+   `done`: an answer comes back there (*Unattended run* point 4).
 2. **Apply what humans said.** Answers to parked questions → record, apply, clear
    `status:needs-feedback`. New instructions or scope changes on an issue → authoritative,
    update and re-triage; if one contradicts the spec, say so and ask which wins. PR
@@ -544,7 +622,8 @@ every single verdict buys nothing and costs a full-context pass each time.
      question per item, each with an explicit "Defer (not now)" option) only when:** (a) the pipeline is **starving** —
      fewer workable issues remain than open questions would unlock; or (b) the user has
      just interacted (they're at the keyboard anyway); or (c) an answer gates an
-     already-built batch (members done, batch PR held on a semantic question).
+     already-built batch (members done, batch PR held on a semantic question). In an
+     unattended run, never ask: *Unattended run* point 4 says who decides.
    - **Answered** → record the answer as an issue comment, apply it (relabel
      `status:ready`, adjust scope/priority, or close as declined), remove
      `status:needs-feedback`. **Deferred** → leave the label; don't re-ask this session
@@ -613,7 +692,7 @@ back in `notesForPM`.
    - Branch creation and naming details: [references/batching.md](references/batching.md).
 2. **Fill the pipeline up to `concurrency` workers** (across all live batches). Count the slots from the board, not from memory: this repository's worker cards (assignee `if-worker`) in `running` or `ready`, plus those in `review` whose issue is not parked (`status:needs-feedback`, `status:blocked`, `status:awaiting-review`). Read them with `hermes kanban --board <slug> list --json`. You enforce `concurrency` yourself: `kanban.max_in_progress` is host-wide, across every repository, and is only a backstop. Prefer finishing an in-flight batch over opening a new one — fewer live integration branches means fewer batch-level conflicts. **Overlapping file sets are fine** — isolation comes from per-issue worktrees, and the worker of the later member resolves a conflict (Stage C1 step 2).
 3. **Plan + claim, per issue (PM):**
-   - **Locate (read-only, parallel):** fan out `delegate_task` children (one call, one task per area; [parallelism.md](references/parallelism.md)) to map the files/call-sites the issue touches; take back a short summary. **Tell every locate agent the batch's base branch and require it to read that ref**, not the default branch: for an epic batch, earlier members are already sub-merged into the integration branch and exist *nowhere else*. An agent that greps `main` will truthfully report a helper "does not exist anywhere" when a sibling built it an hour ago, and the worker then rebuilds it. **`git fetch` before you locate**, and have the agents read the fetched remote ref rather than whatever the working tree happens to be on — naming the right branch is not enough if the checkout behind it is stale. Both failures were measured in live runs: one locate pass read `origin/main` and missed a UUIDv5 helper a merged sibling had added, which would have produced a second id scheme against a unique column; a later one read a working tree that was a single merge behind `origin/main` and reported its issue's whole premise as fiction. The symptom is identical either way — a truthful "this does not exist anywhere" about code that does — so treat any such report from a locate pass as suspect until the ref it read is confirmed current. Verify it rather than accept it: `python3 "${HERMES_SKILL_DIR}/scripts/verify_claim.py" --repo . --remote <remote> --ref <the exact ref the agent was told to read> --pattern <symbol> --json` — `--remote` fetches before resolving `--ref`, closing the same stale-checkout gap this check exists to catch, and the resolved SHA it grepped is reported back as `resolved_sha`. Don't also pass `--expect-sha` resolved by your own shell (e.g. `$(git rev-parse <remote>/<branch>)`): that command substitution runs before the script's fetch, so it captures the *pre-fetch* tracking ref — in the exact stale-checkout case this check exists for, the script then reports `stale: true` against its own fresh fetch and the grep never runs at all. `--remote` alone already pins the check to a SHA it resolved itself. A nonzero exit (bad ref, `stale: true`, or a fetch failure) means the claim's input was wrong — investigate before believing the "does not exist." The primary fix is **the fetch itself, done before the locate pass reads anything** — `verify_claim.py` is the mechanized backstop for when that discipline is skipped or forgotten under a `git fetch` you believed you already ran, not a replacement for it. The same exposure exists one layer later, where a worker's worktree is created. In this port it is closed mechanically: `worktree.py create`, which `cards.py launch` and `cards.py check` run, fetches `<remote>` before it resolves the base, so a worker's branch starts from the fetched ref.
+   - **Locate (read-only, parallel):** fan out `delegate_task` children (one call, one task per area; [parallelism.md](references/parallelism.md)) to map the files/call-sites the issue touches; take back a short summary. In an unattended run, keep the children for the reviews and locate the files yourself (*Unattended run* point 3). **Tell every locate agent the batch's base branch and require it to read that ref**, not the default branch: for an epic batch, earlier members are already sub-merged into the integration branch and exist *nowhere else*. An agent that greps `main` will truthfully report a helper "does not exist anywhere" when a sibling built it an hour ago, and the worker then rebuilds it. **`git fetch` before you locate**, and have the agents read the fetched remote ref rather than whatever the working tree happens to be on — naming the right branch is not enough if the checkout behind it is stale. Both failures were measured in live runs: one locate pass read `origin/main` and missed a UUIDv5 helper a merged sibling had added, which would have produced a second id scheme against a unique column; a later one read a working tree that was a single merge behind `origin/main` and reported its issue's whole premise as fiction. The symptom is identical either way — a truthful "this does not exist anywhere" about code that does — so treat any such report from a locate pass as suspect until the ref it read is confirmed current. Verify it rather than accept it: `python3 "${HERMES_SKILL_DIR}/scripts/verify_claim.py" --repo . --remote <remote> --ref <the exact ref the agent was told to read> --pattern <symbol> --json` — `--remote` fetches before resolving `--ref`, closing the same stale-checkout gap this check exists to catch, and the resolved SHA it grepped is reported back as `resolved_sha`. Don't also pass `--expect-sha` resolved by your own shell (e.g. `$(git rev-parse <remote>/<branch>)`): that command substitution runs before the script's fetch, so it captures the *pre-fetch* tracking ref — in the exact stale-checkout case this check exists for, the script then reports `stale: true` against its own fresh fetch and the grep never runs at all. `--remote` alone already pins the check to a SHA it resolved itself. A nonzero exit (bad ref, `stale: true`, or a fetch failure) means the claim's input was wrong — investigate before believing the "does not exist." The primary fix is **the fetch itself, done before the locate pass reads anything** — `verify_claim.py` is the mechanized backstop for when that discipline is skipped or forgotten under a `git fetch` you believed you already ran, not a replacement for it. The same exposure exists one layer later, where a worker's worktree is created. In this port it is closed mechanically: `worktree.py create`, which `cards.py launch` and `cards.py check` run, fetches `<remote>` before it resolves the base, so a worker's branch starts from the fetched ref.
    - **If the issue calls an external service, confirm the interface before you plan it.** Delegate a read of the vendor's current documentation (or the CLI's own `help`) and put the doc URL + pinned version in the plan. Never plan against a remembered API shape — see [references/external-apis.md](../../references/external-apis.md). Cannot confirm it → `status:needs-feedback`, not a guess.
    - Comment a short plan on the issue: approach, files, **build order as vertical
      slices** (the thin end-to-end path first, then what deepens it — migration, real
@@ -664,7 +743,8 @@ back in `notesForPM`.
    plan comments — not the code, not the diffs. Ask it for exactly this: which plans claim
    the **same file, function, interface, migration, config key or route**, and where one
    plan **assumes** a shape another plan is changing. It reports pairs with evidence and
-   proposes an owner; it decides nothing.
+   proposes an owner; it decides nothing. When an unattended run has no child left
+   (*Unattended run* point 3), compare the plans yourself, and say so in the comment.
 
    Then act on each pair, on the main thread:
    - **Same file, disjoint intent** → leave it. Worktrees isolate the edits, and the
@@ -697,7 +777,8 @@ back in `notesForPM`.
    same correction at the batch gate costs built branches — a bad line of a plan becomes
    hundreds of bad lines of code. This gate is the one place the loop *does* wait on the
    user, because they switched it on to be asked; under the default `planReview: false`
-   skip it entirely — the plans are still on the issues for anyone watching.
+   skip it entirely — the plans are still on the issues for anyone watching. In an unattended
+   run nobody can approve: park the approval (*Unattended run* point 4), and hold the batch.
 
 5. **Hand off to a worker.** For a batch starting more than one member, the brief's
    **`crossCheck` field is the URL of step 4's comment**, and it is required — you cannot fill
@@ -734,6 +815,10 @@ back in `notesForPM`.
 
 ## Stage C — Integrate (two gates)
 
+In an unattended run, Stages C and D differ in two things. Do not end a turn to wait for an
+event (*Unattended run* point 1). When no child is left, do the review, the suite run or the log
+read yourself (point 3).
+
 ### Reading a worker notification (every worker: C1 members, C2 fix workers)
 
 A worker's result reaches you as an event on its card. The events that matter are
@@ -766,8 +851,8 @@ the session (verified in the exit test of 2026-12-01). `cards.py wait` is the on
 - With an operator at the keyboard: run it in the background,
   `terminal(background=true, notify=true)`, and end your turn. Its exit notice starts your
   next turn. Start it again after each exit while cards are open.
-- In a run with no operator, where an ended turn may not resume: run it in the foreground,
-  again and again. Give the `terminal` call a timeout of 600 seconds. `timeout` as the
+- In an unattended run (*Unattended run*) an ended turn does not resume. Run it in the
+  foreground, again and again. Give the `terminal` call a timeout of 600 seconds. `timeout` as the
   `reason` is not an event.
 - Name only cards whose result is not handled yet. Your own board commands on other cards
   do not end it. A parked card that you create or change does end it.
@@ -777,9 +862,10 @@ the session (verified in the exit test of 2026-12-01). `cards.py wait` is the on
   (`hermes kanban --board <slug> show <card> --json`).
 - For each card whose `ready` is true, read its verdict as below. Never poll the board a
   turn at a time.
-- A `delegate_task` child is different: its result arrives when your turn ends, and it does
-  resume a session with no operator at the keyboard (observed on 2026-12-02). So after you
-  dispatch a child, end your turn. Do not run a foreground wait at the same time.
+- A `delegate_task` child is different. With an operator at the keyboard, its result arrives
+  when your turn ends. So end your turn after you dispatch a child, and do not run a
+  foreground wait at the same time. In an unattended run the result comes back in the same
+  call (*Unattended run* point 3).
 - When no card is open and none will be launched, stop the wait.
 
 Read each event in this order:
@@ -811,7 +897,11 @@ Read each event in this order:
 
 ### C1 — Sub-merge gate (on each worker verdict)
 
-Triggered by a worker's verdict on its card — read it as above. Act on its `outcome`:
+Triggered by a worker's verdict on its card — read it as above.
+
+**Read `notesForPM` first, on every outcome.** The most serious finding of a run can stand
+there, also when the card is `blocked` on something else. When it holds a security claim,
+reproduce that claim before anything else of this card. Then act on the `outcome`:
 
 - **`needs-feedback`** → `forge.issue.status.set <n> status:needs-feedback` (removes whichever single `status:` label the issue is carrying — the outcome arrives from either `status:in-progress` or `status:in-review`), post the worker's `question` as an issue comment, park per the feedback policy. The card stays `blocked` and keeps its worktree and branch: do not remove the tree ([worktrees.md](references/worktrees.md#parked-standalone-worktrees)). When the answer arrives (Stage A0 step 2, Stage A step 4), record it on the issue first, then send it to the same card when a slot is free: write the answer, or a link to it, to a file (at most 2048 characters) and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py answer --issue <n> --card <id> --text-file <file> --status <label>`, with `--status` the status label the worker had (`status:in-review` when its PR is open, `status:in-progress` otherwise). It adds the answer as a card comment, queues the card again with `unblock`, and sets the label. The card must be `blocked` (exit 2 otherwise). The same card runs again in the same worktree and reads the answer. Free the slot → Stage A/B. **Never escalate a `needs-feedback` verdict to the strong tier.** It is a product question for the operator, and a stronger model cannot answer it.
 - **`blocked`** → **first, is this your own bookkeeping?** If the `blocker` names a missing,
@@ -1083,7 +1173,8 @@ recovery commit instead whenever C2 step 5's head check made you push one on top
 deployment carries the head SHA it built, not the merge commit you meant) — and launch
 the watch loop from [references/deploy.md](references/deploy.md) with
 `terminal(background=true, notify=true)`, anchored to that SHA. The shell exits with one verdict line;
-between launch and exit, keep orchestrating — never poll it a turn at a time.
+between launch and exit, keep orchestrating — never poll it a turn at a time. In an
+unattended run its exit starts no turn: wait for it as *Unattended run* point 1 says.
 
 On the watch's verdict:
 
@@ -1209,6 +1300,8 @@ Between milestones, stay quiet. Never let reporting block scheduling.
 If the session's `review.when` trigger fires (after each batch, after every N batches, or
 end of session), offer to run `project-review` — it is a long, browser-driving pass, so
 ask (`clarify`) before launching unless the user already chose it for this session.
+In an unattended run, launch it only when the run instructions or the confirmed
+configuration ask for it (*Unattended run* point 1).
 To launch it, load the `project-review` skill with `skill_view` and follow it in this session.
 Wait for its cards with `cards.py wait` (Stage C). Issues it files
 land back in Stage A triage.
@@ -1263,7 +1356,8 @@ to the merge, not to the stage).
 **If `filed >= closed` *and* `filed >= 3` at three consecutive gates, stop and report
 it.** State the three pairs, the net, and name the issues that drove `filed`. This is a
 stop, not a pause: ask whether to continue, tighten the filing gate, or end the session.
-Never continue silently on the reasoning that the next gate will clear it.
+Never continue silently on the reasoning that the next gate will clear it. In an unattended
+run, park the question (*Unattended run* point 4) and end the session.
 The `filed >= 3` floor exists because a tie is not divergence: under `per-issue`
 granularity a healthy gate closes exactly one issue, so a worker filing one genuine
 behavior bug per issue reads `1f/1c` forever — net-zero backlog, every filing legitimate —
@@ -1327,6 +1421,7 @@ business.
 
 # Hard rules
 
+- **With no operator, *Unattended run* says how to wait, what to park and who decides.** It replaces a question to the user in the rules below. It weakens no gate.
 - **The PM never implements inline.** Every issue is built by a background worker; the PM only grooms, batches, schedules, gates, monitors deploys, and reports. It never resolves a merge conflict by hand: a mechanical one goes to a worker, a semantic one is parked.
 - **The PM never blocks** waiting on a worker, a deploy, or an answer — questions are parked and notified by default; interactive asks only when starving, when the user is present, or when an answer gates a built batch.
 - **CI runs once per batch.** Sub-issue PRs are drafts with `[skip ci]` into the integration branch; only batch PRs and urgent standalone PRs trigger provider CI. Never open a CI-running PR per sub-issue.
