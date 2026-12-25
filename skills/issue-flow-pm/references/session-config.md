@@ -140,9 +140,14 @@ the first digest, and asks only when detection is ambiguous. The mechanics are i
 
 ## The startup prompt (Phase 0)
 
+This file uses `clarify` in three places: here, in `planReview` and in `review.when`. In a run
+with no operator, SKILL.md, *Unattended run*, replaces each of them.
+
 Ask in **two batched `clarify` rounds** — four questions each, at most four choices per
 question, saved values listed as the first choice and labeled `(saved)`. Never more than two rounds;
-anything unresolved falls back to the saved/default value and is stated in the digest.
+anything unresolved falls back to the saved/default value and is stated in the digest. In an
+unattended run, ask nothing: the run instructions must confirm the saved configuration
+(SKILL.md, *Unattended run* point 1).
 
 ### Round 1 — how this run should behave
 
@@ -228,7 +233,8 @@ Hotfixes are `per-issue` regardless of this setting.
 Off by default. When `true`, the PM holds each multi-member batch after the Stage B
 cross-check and presents the member plans to the operator — one line per member with the
 plan-comment link — via `clarify`: approve, revise named plans, or proceed
-without review this batch (SKILL.md Stage B step 4b).
+without review this batch (SKILL.md Stage B step 4b). In an unattended run, park the approval
+and hold the batch (SKILL.md, *Unattended run* point 4).
 
 Why it exists: under the default `batch-review`, the human's first contact with a batch
 is the finished multi-issue diff — the most expensive possible review point. The plans
@@ -326,7 +332,9 @@ servers the PM offered, which the user installed, and whether they declined.
 When the trigger fires, the PM **asks** (`clarify`) before launching `project-review` (it is a long,
 browser-driving run) unless the user chose it explicitly for this session. The PM launches
 it by loading the `project-review` skill with `skill_view` in the same session. A review that
-files issues feeds straight back into Stage A triage.
+files issues feeds straight back into Stage A triage. In an unattended run, launch it only when
+the run instructions or the confirmed configuration ask for it (SKILL.md, *Unattended run*
+point 1).
 
 ## practices — how they reach the workers
 

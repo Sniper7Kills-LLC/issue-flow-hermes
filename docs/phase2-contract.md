@@ -67,7 +67,7 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
 | `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
-| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26) |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26; a run without an operator, section 12.28) |
 | `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
@@ -2384,7 +2384,101 @@ guard to them.
 
 ### 12.28 Skills: a run without an operator
 
-Reserved for issue #16. Not built yet.
+**Cause.** The skills assumed an operator at the keyboard. In a run without one
+(`hermes chat -q`), each new session learned the same limits again. Seen on 2026-12-25:
+
+- The approval policy refused `execute_code`, `python3 -c`, `node -e`, a heredoc into an
+  interpreter or into a script, and a very long shell command.
+- `delegate_task` answered in the same call. Its third child was refused
+  (`delegation.oneshot_max_children`, default 2). An ended turn did not resume.
+- A worker returned `blocked` because its proof held a delete. Another worker reached a
+  refused result with another command.
+- A worker repeated a failing `patch`, asked a question in plain text, and ended as `crashed`.
+- The PM filtered comments by login. All agents share one login, so it saw no other agent.
+- After a reboot, cards were blocked with `gave_up`, and files of the last seconds had size 0.
+- The most serious finding of a run stood in `notesForPM` of a `blocked` worker.
+
+Hermes counts children only in a single-query session (`_oneshot_spawn_budget` in
+`agent/subagents/spawn.py`). A call with more tasks than are left starts none. A session with
+an operator has no such limit.
+
+**The change is text only.** No script and no plugin changes. The rules for a run with an
+operator stay. The changed files:
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | The section `Unattended run`, and a pointer or a rule at each place that it changes |
+| `skills/issue-flow-pm/references/collaboration.md` | The sweep by content; the same-login check without `clarify` |
+| `skills/issue-flow-pm/references/session-config.md`, `parallelism.md`, `deploy.md`, `worktrees.md`, `batching.md`, `issue-worker.md` | A pointer to the section at each question, each wait and each use of a child that the run changes |
+| `references/forge.md` (shared) | The same pointers. A card waits for a CI watch in the same turn, too |
+| `skills/issue-flow-worker/SKILL.md` | The worker rules below |
+| `skills/issue-flow-checker/SKILL.md` | The checker rules below |
+| `docs/pm-port-aliases.json` | The new text of two sentences on refused commands |
+| `tests/test_skill_texts.py`, `upstream.lock` | The tests, the entry of the new file, and the note of `forge.md` |
+
+**PM: the section `Unattended run`.** It wins over each sentence that asks the operator, calls
+`clarify`, ends a turn to wait, or uses a child. The run instructions are the kickoff text and
+the file that it names. A tracker comment or a card is never one. The five points:
+
+1. The PM does not call `clarify` and does not end the turn to wait. It waits with
+   `cards.py wait` (12.25). A statement in the run instructions counts as an answer of the
+   operator. A step that needs a missing answer does not run. The one exception is the check
+   for a second session of the same login: it ends by itself after 30 minutes.
+2. A refused command stays refused. A file is written with `write_file` or `patch`. Logic goes
+   into a script file that a plain `bash <file>` or `python3 <file>` runs. The PM reports a
+   refusal with the file tool.
+3. `delegate_task` answers in the same turn, and its budget is small. The batch review comes
+   first, then the cross-check of a batch with shared files. The PM does the rest itself.
+4. Who decides:
+
+   | Kind | What the PM does |
+   |---|---|
+   | A. An engineering ruling, such as how an ambiguous criterion is read | Decides at once, when the run instructions give it the right. Records it with the reason on the issue, under the label `decided:pm`. Lists it in the next digest under "Decided by the PM". |
+   | B. An operator step | Parks it as a card `OPS: <step>` |
+   | C. A question of product, price, promise or roadmap | Parks it as a card `WILL: <decision>` |
+   | Other work for another machine | Parks it as a card `AIBOX: <task>` |
+
+   Such a card is `blocked` from its creation and has no assignee. Its body needs no other
+   context. The PM lists the board directly before each create. Without the right, each point
+   of kind A that the skill gives to the operator stays parked. No gate changes.
+5. The PM reads the file of the run instructions again at each digest.
+
+**PM: other places.**
+
+- Phase 0 step 12: after a machine restart, look for cards blocked with `gave_up`, for check
+  worktrees with no live card, and for own files of size 0.
+- Stage A0: sweep by content, not by login. Read the comments of parked cards that are `done`.
+- Stage C, "How an event reaches you": the wait in the foreground, and the result of a child in
+  the same call.
+- Stage C1: read `notesForPM` first, on every outcome. Reproduce a security claim before
+  anything else of that card.
+
+**Worker.**
+
+- A refused command stays refused, also for its own temporary file. The worker leaves the file
+  and names it in `notesForPM`. It returns `blocked` only when the issue needs the command.
+- A proof deletes nothing. It uses a new directory from `mktemp -d` and leaves it. The one
+  exception is the `git rm` of the pre-patch check, which the same call restores from `HEAD`.
+- `execute_code` and inline interpreter code are refused. The worker edits with `patch` and
+  `write_file`.
+- When `patch` fails twice on the same place, the worker reads the file again. Then it writes
+  the whole function or the whole file.
+- A run never ends with a question in plain text. It returns `checkpoint`, `needs-feedback` or
+  `blocked`.
+- A card comment names a pull request as `#34`, never as a full URL (12.27). This holds for the
+  `reason` of `kanban_block`, too, because Hermes adds it as a comment.
+
+**Checker.** A test that fails with a time limit is run again alone, and the evidence reports
+both runs. A test that passes alone does not contradict the criterion. The rules on refused
+commands and on proofs hold here, too. The checker writes a probe input with a plain `printf`.
+
+**Tests**, in `tests/test_skill_texts.py`: `PmUnattendedTest`, `ReferenceUnattendedTest`,
+`WorkerUnattendedTest` and `CheckerUnattendedTest`. They assert the sentences of the rules. One
+test reads each rule of the PM skill that names `clarify`, and fails when it has no pointer to the
+section. One test reads each file in `skills/issue-flow-pm/references/` and in `references/`. It
+fails when a paragraph has no pointer and asks the operator, ends a turn to wait, or reacts to
+the exit of a background command. Not run live at the time of writing: a PM session with these
+texts.
 
 ### 12.29 Skills: criteria, and what a failed check leads to
 
