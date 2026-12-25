@@ -570,7 +570,8 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   channels bound to another project shown as taken), "new channel" (name default = slug,
   under the client's category). A failing Discord or GitHub lookup shows its error beside
   that part and leaves the rest of the form usable.
-- **After a project is added**, and on each project row: a "Next step" text that depends on
+- For a project on another machine, see section 12.24.
+- **After a project is added**, and on each local project row: a "Next step" text that depends on
   `state`: no `.issue-flow.json` and no spec: planning. It shows the prompt to give the PM
   ("Load the skill project-planner and plan this project. Repository: <path>. Board:
   <board>." for an empty repository, "project-inherit" wording for one with code) with a
@@ -592,7 +593,8 @@ Webapp has no way to open those files, and the comment layer keeps its state in
 `localStorage`, which a sandboxed frame does not have.
 
 Design: the page shows the rendered spec read-only in the SDK's `SandboxedFrame`, and has
-its own comment panel that writes `docs/specs/review-comments.md` in the format the
+its own comment panel. For a project on another machine the panel only shows comments (12.24).
+For a local project it writes `docs/specs/review-comments.md` in the format the
 planner already reads (`skills/project-planner/references/spec-format.md`, section Review
 comments, and the parser in `scripts/render-spec.py`: the file written here must
 round-trip through that parser; a test proves it with the real parser). Nothing here runs
@@ -2378,7 +2380,41 @@ Reserved for issue #11. Not built yet.
 
 ### 12.24 The page: a project on another machine
 
-Reserved for issue #12. Not built yet.
+Cause. The page showed local counts for a project that another machine owns. It offered
+actions that the owner check refuses.
+
+If `owner` is absent or `local`, the row stays as before. Otherwise it shows
+`Runs on <owner>` beside the name. It omits `Edit channel`, `Remove`, `Usage` and
+`Next step`. `Spec` shows the pages and comments without the comment form or remove
+controls. It says `This project runs on <owner>. Add comments there.`
+
+When the Projects tab appears and on `Refresh`, the page shows the registry first.
+Each row with another owner asks `GET /projects/{slug}/remote` (12.21) independently.
+It shows `loading` until the reply. Then it shows:
+
+- Parked cards first, under `Waiting for you`, with the kind and title.
+- Counts by status. Each running, review or blocked card shows its title, status and age.
+  Age starts at `startedAt`, else `createdAt`. Without either time it says `age unknown`.
+- `Read at <fetchedAt>` and the newest `PM digest` if present. The digest starts closed.
+  It opens in place with its text, `updatedAt` and a link to the issue.
+
+If `ok` is false, the row says `<owner> did not answer: <error>`. `Try again` repeats
+the request for that row. The row still shows the digest if present.
+
+Open a parked card to ask `GET /projects/{slug}/parked/{card}` (12.22). The page shows
+the body and comments as plain text. Every kind has an answer box and a character count.
+`Send answer` posts `{"text": "<exact input>"}` to `/projects/{slug}/parked/{card}/answer`.
+The control stays disabled for blank text, above 2000 characters and during the request.
+On success the row drops the card and says `Answer sent to <owner>.` On failure the box
+keeps the text and shows the error beside it. A refresh keeps an unsent answer.
+
+The cleanup rules of 11.6 apply. Each control has a label. The page uses the theme
+variables and wraps text at 400 pixels and at full width. It never treats remote text as HTML.
+
+Tests. `DesktopHalf.test_stub_sdk_run` runs the page with the fake SDK in Node. It compares
+local and remote controls. It checks the request order, counts, ages, digest, retry and spec.
+It opens parked cards and checks the input limits, double click, exact post, error, refresh
+and success. It checks HTML as text in a title, body, comment and digest.
 
 ### 12.25 `cards.py wait`
 

@@ -1824,16 +1824,30 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
   ]
 }
 
+function RemotePanel({ project, api }) {
+  const [specOpen, setSpecOpen] = useState(false)
+  const { slug, owner, state, forge } = project
+  return div(S.box,
+    div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + owner),
+      state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
+    div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
+      span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
+    specOpen ? h(SpecView, { project, api, onClose: () => setSpecOpen(false) }) : null)
+}
+
 function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged }) {
+  const local = projects.filter(p => !p.owner || p.owner === 'local')
+  const remote = projects.filter(p => p.owner && p.owner !== 'local')
   return div(
     S.box,
     span(S.title, client + ' (' + projects.length + ')'),
-    h(
+    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api })),
+    local.length ? h(
       'table',
       { style: S.table },
       h('thead', null, h('tr', null, ...['Project', 'Repository', 'Board', 'Cards by status', 'Discord channel', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
-      h('tbody', null, ...projects.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged })))
-    )
+      h('tbody', null, ...local.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged })))
+    ) : null
   )
 }
 

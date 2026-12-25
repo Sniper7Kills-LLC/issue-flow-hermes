@@ -1847,6 +1847,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   out.scenarios.transport = t
 }
 
+{
+  startTab = 'projects'
+  const remote = { ...REGISTRY[1], owner: 'thebeast' }
+  const local = { ...REGISTRY[1], owner: 'local' }
+  const controls = () => ({ buttons: findButtons(isButton).map(textOf).filter(x => ['Edit channel', 'Remove', 'Usage', 'Spec'].includes(x)),
+    next: pageText().includes('Next step'), owner: findAll('span', n => textOf(n) === 'Runs on thebeast').length })
+  await loaded([local])
+  const rows = out.scenarios.ownership = { local: controls() }
+  await loaded([remote])
+  rows.remote = controls()
+}
+
 out.hostTouched = [...globalThis.__hostTouched].sort()
 out.ctxTouched = [...globalThis.__ctxTouched].sort()
 console.log(JSON.stringify(out))
