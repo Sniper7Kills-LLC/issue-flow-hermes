@@ -4,8 +4,8 @@
     python3 cards.py [--project DIR] [--board SLUG] <command> ...
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
-answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep.
-See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27 and 12.43.
+answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
+See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41 and 12.43.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -49,9 +49,15 @@ PR_URL_WINDOW = 86400
 # `wait` (contract 12.25): the statuses that end it, and the titles of a card for the operator.
 READY_STATUSES = ("review", "blocked", "done", "archived")
 PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
+# The form of a card id (contracts 12.41 and 12.43).
+CARD_ID = r"t_[a-z0-9]+"
+# One card of the `seen` text of `wait` (contract 12.41). Hermes gives a card no other status.
+CARD_STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
+                 "done", "archived")
+SEEN_RE = re.compile(rf"({CARD_ID}):({'|'.join(CARD_STATUSES)}):(0|[1-9][0-9]*)")
 # Scratch directories (contract 12.43). A card id has no hyphen, so a name has one reading.
 SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier")
-SCRATCH_NAME_RE = re.compile(r"card-([a-z0-9][a-z0-9_-]*)-(t_[a-z0-9]+)")
+SCRATCH_NAME_RE = re.compile(rf"card-([a-z0-9][a-z0-9_-]*)-({CARD_ID})")
 PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 # A test replaces both, so that no test sleeps.
 clock = time.monotonic
@@ -122,13 +128,13 @@ class Ctx:
     def kanban(self, step, *args):
         return run(step, [self.hermes_bin, "kanban", "--board", self.board, *args], self.project)
 
-    def show(self, card):
-        out = self.kanban("show", "show", card, "--json")
+    def show(self, card, step="show"):
+        out = self.kanban(step, "show", card, "--json")
         try:
             data = json.loads(out)
             data["task"]["status"]
         except (ValueError, KeyError, TypeError):
-            fail("show", f"unexpected output for card {card}")
+            fail(step, f"unexpected output for card {card}")
         return data
 
     def card_comment(self, card, text, existing=None):
@@ -305,25 +311,45 @@ def newest_pr_url(comments):
     return max((t for t in times if t >= now - PR_URL_WINDOW), default=None)
 
 
+def is_handoff(event):
+    """Return True when the event lifts the guard `active_pr` (contract 12.27)."""
+    if event.get("kind") in ("review_reopened", "changes_requested"):
+        return True
+    payload = event.get("payload") or {}
+    # An unassign, a no-op assign and the default assignee of the board hand nothing over.
+    return (event.get("kind") == "assigned" and bool(payload.get("assignee"))
+            and "from" in payload and payload["from"] != payload["assignee"]
+            and payload.get("source") != "kanban.default_assignee")
+
+
+def guard_holds(data):
+    """Return True when the guard `active_pr` holds this `ready` card (contract 12.41)."""
+    newest = newest_pr_url(data.get("comments"))
+    # Hermes needs a handoff strictly later than the comment.
+    return newest is not None and not any(
+        (e.get("created_at") or 0) > newest and is_handoff(e) for e in data.get("events") or [])
+
+
 def card_profile(data):
     """Return the assignee of the card, else the profile of its last run, else None."""
     return data["task"].get("assignee") or next(
         (r["profile"] for r in reversed(data.get("runs") or []) if r.get("profile")), None)
 
 
-def require_profile(data, card, step):
-    """Refuse a blocked card that `requeue` cannot assign, because no run would start it."""
+def require_profile(ctx, data, card, step):
+    """Refuse a card that `requeue` cannot assign, because no run would start it."""
     if not card_profile(data):
         fail(step, f"card {card} has no assignee and no earlier run; assign it first: "
-                   f"hermes kanban assign {card} if-worker")
+                   f"hermes kanban --board {ctx.board} assign {card} if-worker")
 
 
 def requeue(ctx, card, status, reason):
-    """Send a card from `review` or `blocked` to `ready` so that Hermes starts it.
+    """Make Hermes start a card that is in `review`, `blocked` or `ready`.
 
     Hermes does not start a `ready` card with a recent pull request URL in a comment, until a
     later event hands the card over. `reopen-review` writes such an event, `unblock` does not.
-    So a blocked card with such a URL is unassigned and assigned again (contract 12.27).
+    So a blocked or ready card with such a URL is unassigned and assigned again (contracts
+    12.27 and 12.41). Only a blocked card needs `unblock`, and only it uses `reason` there.
     """
     data = ctx.show(card)
     newest = newest_pr_url(data.get("comments"))
@@ -340,7 +366,8 @@ def requeue(ctx, card, status, reason):
         if assigned:
             ctx.kanban("assign", "assign", card, "none")
         ctx.kanban("assign", "assign", card, profile)
-    ctx.kanban("unblock", "unblock", card, "--reason", reason)
+    if status == "blocked":
+        ctx.kanban("unblock", "unblock", card, "--reason", reason)
 
 
 def card_note(step, header, findings_file):
@@ -409,6 +436,20 @@ def remove_check_tree(ctx, n, second=False):
         ctx.git("remove check worktree", "worktree", "remove", "-f", "-f", str(tree))
 
 
+def refuse_changed_brief(ctx, title, brief_file):
+    """Fail when a card of `title` holds another text than the brief (contract 12.41).
+
+    `create` gives such a card back and drops the new brief without a word.
+    """
+    # `create` drops a byte order mark, so the mark is not a change.
+    brief = read_text("brief", brief_file).removeprefix("\ufeff")
+    for card, task in look(ctx, "brief").items():
+        if task.get("title") == title and task["status"] != "archived" \
+                and task.get("body") != brief:
+            fail("brief", f"card {card} checks this commit with another brief; archive it "
+                          f"first: hermes kanban --board {ctx.board} archive {card}")
+
+
 def cmd_check(ctx, args):
     if args.tier == "light":
         fail("tier", "tier light is not allowed for a check")
@@ -421,17 +462,21 @@ def cmd_check(ctx, args):
         if args.tier or args.model:
             fail("second", "give --second without --tier and --model")
         model, provider = ctx.other_vendor("secondCheck", "--second")
+        title = f"check2 #{n} @{sha[:7]}"
+        refuse_changed_brief(ctx, title, args.brief_file)
         remove_check_tree(ctx, n, second=True)
         info = ctx.worktree_script("create", "--task", f"check2_{n}", "--detach", sha)
-        card = ctx.create_card(f"check2 #{n} @{sha[:7]}", "if-checker", f"dir:{info['path']}",
+        card = ctx.create_card(title, "if-checker", f"dir:{info['path']}",
                                args.brief_file, "issue-flow-checker", f"if-check2:{n}:{sha}",
                                model, provider=provider)
         return {"card": card, "issue": n, "worktree": info["path"], "headSha": sha,
                 "model": model, "provider": provider, "second": True, **extra}
     model = ctx.model_for(args.tier, args.model, required=True)
+    title = f"check #{n} @{sha[:7]}"
+    refuse_changed_brief(ctx, title, args.brief_file)
     remove_check_tree(ctx, n)
     info = ctx.worktree_script("create", "--task", f"check_{n}", "--detach", sha)
-    card = ctx.create_card(f"check #{n} @{sha[:7]}", "if-checker", f"dir:{info['path']}",
+    card = ctx.create_card(title, "if-checker", f"dir:{info['path']}",
                            args.brief_file, "issue-flow-checker", f"if-check:{n}:{sha}", model)
     return {"card": card, "issue": n, "worktree": info["path"], "headSha": sha, "model": model,
             **extra}
@@ -507,7 +552,7 @@ def cmd_escalate(ctx, args):
         raise CardsError(f"forge: issue {args.issue} was already escalated", 3)
     status = require_status(data, args.card, ("review", "blocked"))
     if status == "blocked":
-        require_profile(data, args.card, "escalation")
+        require_profile(ctx, data, args.card, "escalation")
     model = args.model or ctx.model_for("strong", None)
     forge_call(forge.comment, ctx.project, args.issue, f"escalated: {args.reason}", once=True)
     ctx.kanban("set-model", "set-model", args.card, model)
@@ -523,7 +568,7 @@ def cmd_step_up(ctx, args):
     data = ctx.show(args.card)
     status = require_status(data, args.card, ("review", "blocked"))
     if status == "blocked":
-        require_profile(data, args.card, "tier step")
+        require_profile(ctx, data, args.card, "tier step")
     text = card_note("tier step", f"tier step: {args.reason}", args.findings_file)
     note = f"worker moved to the standard tier: {args.reason}"
     model = data["task"].get("model_override")
@@ -567,12 +612,21 @@ def cmd_answer(ctx, args):
                  and any((c.get("body") or "").strip() == text for c in existing or []))
     if not left_over:
         require_status(data, args.card, ("blocked",))
-        require_profile(data, args.card, "answer")
+        require_profile(ctx, data, args.card, "answer")
         ctx.card_comment(args.card, text, existing)
         requeue(ctx, args.card, "blocked", "answered")
     if args.status:
         forge_call(forge.status_set, ctx.project, args.issue, args.status)
     return {"card": args.card, "issue": args.issue, "requeued": True, "status": args.status}
+
+
+def cmd_requeue(ctx, args):
+    """Free a `ready` card that the guard `active_pr` holds (contract 12.41)."""
+    data = ctx.show(args.card)
+    require_status(data, args.card, ("ready",))
+    require_profile(ctx, data, args.card, "requeue")
+    requeue(ctx, args.card, "ready", "requeued")
+    return {"card": args.card, "requeued": True}
 
 
 def cmd_block_reason(ctx, args):
@@ -823,20 +877,27 @@ def finish_card(ctx, data, card, issue, remote, status=None, summary=None,
 
 
 def cmd_wait(ctx, args):
-    """Block until a named card is ready, a parked card changes, or the timeout ends.
+    """Block until a named card is ready or held, a parked card changes, or the timeout ends.
 
-    Read only (contract 12.25). Fails on an unknown card and after three failed looks in a row.
+    Read only (contracts 12.25 and 12.41). Fails on an unknown card and after three failed
+    looks in a row.
     """
     if args.interval < 1:
         fail("wait", "--interval must be 1 or more")
     if args.timeout < 0:
         fail("wait", "--timeout must be 0 or more")
+    baseline = None if args.seen is None else parse_seen(args.seen)
     start = clock()
-    first_parked = None
+    named = None
+    titles = {}
     failures = 0
     while True:
         try:
             cards = look(ctx)
+            parked = parked_state(ctx, cards)
+            # `list` gives no comments or events, so each named `ready` card needs one `show`.
+            shown = {c: ctx.show(c, "wait") for c in args.card
+                     if c in cards and cards[c]["status"] == "ready"}
         except CardsError as error:
             failures += 1
             if failures == 3:
@@ -847,20 +908,28 @@ def cmd_wait(ctx, args):
             for card in args.card:
                 if card not in cards:
                     fail("wait", f"no card {card} on board {ctx.board}")
-            parked = parked_cards(cards)
-            if first_parked is None:
-                first_parked = parked
+            if baseline is None:
+                baseline = parked
+            # A card that is gone from the board keeps the title of an earlier look.
+            titles.update({cid: card.get("title") for cid, card in cards.items()})
             named = [{"id": c, "status": cards[c]["status"], "title": cards[c].get("title"),
                       "ready": cards[c]["status"] in READY_STATUSES} for c in args.card]
-            changed = parked_changes(first_parked, parked)
+            for entry in named:
+                data = shown.get(entry["id"])
+                # The card can have left `ready` between the two calls.
+                if data and data["task"]["status"] == "ready" and guard_holds(data):
+                    entry["held"] = True
+            changed = parked_changes(baseline, parked, titles)
+            seen = seen_text(parked)
         waited = clock() - start
         # A timeout needs one good look, else there is nothing to report.
-        if first_parked is not None:
+        if named is not None:
             reason = ("card" if any(c["ready"] for c in named)
+                      else "held" if any(c.get("held") for c in named)
                       else "parked" if changed
                       else "timeout" if waited >= args.timeout else None)
             if reason:
-                return {"reason": reason, "cards": named, "parked": changed,
+                return {"reason": reason, "cards": named, "parked": changed, "seen": seen,
                         "waited": int(waited)}
         left = args.timeout - waited
         pause(min(args.interval, left) if left > 0 else args.interval)
@@ -885,17 +954,44 @@ def parked_cards(cards):
             if not card.get("assignee") and (card.get("title") or "").startswith(PARKED_PREFIXES)}
 
 
-def parked_changes(before, after):
-    """Return one `{id, title, from, to}` for each parked card that is new, gone or moved.
+def parked_state(ctx, cards):
+    """Return `{id: (status, number of comments)}` of the parked cards of one look.
+
+    The number is text, because `int` fails on a `--seen` text with thousands of digits.
+    """
+    # `list` gives no comments, so each parked card needs one `show`.
+    return {cid: (card["status"], str(len(ctx.show(cid, "wait").get("comments") or [])))
+            for cid, card in parked_cards(cards).items()}
+
+
+def seen_text(parked):
+    """Return the `seen` text of a parked state (contract 12.41)."""
+    return ",".join(f"{cid}:{status}:{count}" for cid, (status, count) in sorted(parked.items()))
+
+
+def parse_seen(text):
+    """Return the parked state of a `--seen` text. Fail on a text of another form (12.41)."""
+    matches = [SEEN_RE.fullmatch(item) for item in (text.split(",") if text else [])]
+    parked = {m[1]: (m[2], m[3]) for m in matches if m}
+    # An item of another form, a wrong order and a card named twice all show as another text.
+    if seen_text(parked) != text:
+        fail("wait", "--seen is not a value that wait printed")
+    return parked
+
+
+def parked_changes(before, after, titles):
+    """Return one `{id, title, from, to}` for each parked card that is new, gone or changed.
 
     `from` is null for a new card. `to` is null for a card that is no longer a parked card.
+    Both hold the same status when only the number of comments changed. `title` is null when
+    `titles` does not have the card.
     """
     changes = []
     for cid in {**before, **after}:
         old, new = before.get(cid), after.get(cid)
-        was, now = (c["status"] if c else None for c in (old, new))
-        if was != now:
-            changes.append({"id": cid, "title": (new or old)["title"], "from": was, "to": now})
+        if old != new:
+            changes.append({"id": cid, "title": titles.get(cid),
+                            "from": old[0] if old else None, "to": new[0] if new else None})
     return changes
 
 
@@ -1021,6 +1117,7 @@ def build_parser():
     add("answer", issue=req_int, card=req, text_file=req,
         status={"choices": ("status:in-progress", "status:in-review")})
     add("block-reason", card=req)
+    add("requeue", card=req)
     add("verify", issue=req_int, sha=req, url=req, brief_file=req,
         tier={"choices": tiers}, model={})
     add("verify-verdict", card=req)
@@ -1032,7 +1129,7 @@ def build_parser():
     add("finish", issue=req_int, card=req, summary={}, status={},
         keep_remote_branch={"action": "store_true"}, remote={"default": "origin"})
     add("wait", card={"action": "append", "required": True},
-        timeout={"type": int, "default": 520}, interval={"type": int, "default": 20})
+        timeout={"type": int, "default": 520}, interval={"type": int, "default": 20}, seen={})
     add("sweep", dry_run={"action": "store_true"})
     return parser
 
@@ -1042,7 +1139,7 @@ COMMANDS = {"launch": cmd_launch, "check": cmd_check, "check-verdict": cmd_check
             "step-up": cmd_step_up, "answer": cmd_answer, "block-reason": cmd_block_reason,
             "verify": cmd_verify, "verify-verdict": cmd_verify_verdict, "finish": cmd_finish,
             "review-card": cmd_review_card, "wait": cmd_wait, "merge": cmd_merge,
-            "sweep": cmd_sweep}
+            "sweep": cmd_sweep, "requeue": cmd_requeue}
 
 
 def main(argv=None):

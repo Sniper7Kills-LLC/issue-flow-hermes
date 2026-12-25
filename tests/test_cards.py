@@ -290,7 +290,7 @@ class CheckTest(CardsTest):
         self.assertEqual(out, {"card": "t_00000001", "issue": 19, "worktree": str(tree),
                                "headSha": sha, "model": "m-std"})
         self.assertEqual(git(tree, "rev-parse", "HEAD"), sha)
-        self.assertEqual(self.hermes_calls(), [[
+        self.assertEqual(self.hermes_calls(), [["list", "--json", "--archived"], [
             "create", f"check #19 @{sha[:7]}", "--assignee", "if-checker", "--workspace",
             f"dir:{tree}", "--body-file", str(self.brief), "--skill", "issue-flow-checker",
             "--idempotency-key", f"if-check:19:{sha}", "--model", "m-std", "--json"]])
@@ -729,6 +729,17 @@ class CardExtras:
         state = self.hermes()
         state["cards"][card].update(fields)
         self.set_hermes(**state)
+
+    def held(self, card):
+        """The guard `active_pr` of Hermes: a recent URL with no later handoff event."""
+        data = self.hermes()["cards"][card]
+        urls = [c["created_at"] for c in data["comments"]
+                if "/pull/" in c["body"] and c["created_at"] >= time.time() - 86400]
+        handoffs = [e["created_at"] for e in data.get("events", [])
+                    if e["kind"] in ("review_reopened", "changes_requested")
+                    or (e["kind"] == "assigned" and e["payload"]["assignee"]
+                        and e["payload"]["assignee"] != e["payload"]["from"])]
+        return bool(urls) and not any(t > max(urls) for t in handoffs)
 
     def issue_comments(self, *bodies):
         self.set_gh(labels=[], comments=[{"author": "pm", "body": b,
@@ -1417,7 +1428,7 @@ def load_cards():
     return module
 
 
-class WaitTest(CardExtras, CardsTest):
+class WaitCase(CardExtras, CardsTest):
     """`wait` with a replaced clock and pause: each pause applies the next board change."""
 
     def setUp(self):
@@ -1476,6 +1487,8 @@ class WaitTest(CardExtras, CardsTest):
     def named(self, cid, status, title, ready):
         return {"id": cid, "status": status, "title": title, "ready": ready}
 
+
+class WaitTest(WaitCase):
     def test_ends_at_once_for_each_ready_status(self):
         for status in ("review", "blocked", "done", "archived"):
             with self.subTest(status):
@@ -1484,7 +1497,7 @@ class WaitTest(CardExtras, CardsTest):
                 self.assertEqual(self.result("--card", "t_one"), {
                     "reason": "card",
                     "cards": [self.named("t_one", status, "#19 demo", True)],
-                    "parked": [], "waited": 0})
+                    "parked": [], "seen": "", "waited": 0})
                 self.assertEqual(self.pauses, [])
 
     def test_ends_when_a_named_card_reaches_each_ready_status(self):
@@ -1499,14 +1512,14 @@ class WaitTest(CardExtras, CardsTest):
                     "reason": "card",
                     "cards": [self.named("t_two", "ready", "#20 demo", False),
                               self.named("t_one", status, "#19 demo", True)],
-                    "parked": [], "waited": 40})
+                    "parked": [], "seen": "", "waited": 40})
                 self.assertEqual(self.pauses, [20, 20])
 
     def test_the_command_line_prints_one_json_line(self):
         self.card("t_one", "review", "#19 demo")
         self.assertEqual(self.ok("wait", "--card", "t_one"), {
             "reason": "card", "cards": [self.named("t_one", "review", "#19 demo", True)],
-            "parked": [], "waited": 0})
+            "parked": [], "seen": "", "waited": 0})
 
     def test_a_card_that_is_not_named_and_not_parked_does_not_end_it(self):
         self.card("t_one", "running", "#19 demo")
@@ -1518,7 +1531,7 @@ class WaitTest(CardExtras, CardsTest):
         self.assertEqual(self.result("--card", "t_one", "--timeout", "100"), {
             "reason": "timeout",
             "cards": [self.named("t_one", "running", "#19 demo", False)],
-            "parked": [], "waited": 100})
+            "parked": [], "seen": "", "waited": 100})
         self.assertEqual(self.changes, [])
 
     def parked_result(self, change):
@@ -1526,12 +1539,12 @@ class WaitTest(CardExtras, CardsTest):
         self.changes = [change]
         return self.result("--card", "t_one")
 
-    def assert_parked(self, out, cid, title, before, after):
+    def assert_parked(self, out, cid, title, before, after, seen):
         self.assertEqual(out, {
             "reason": "parked",
             "cards": [self.named("t_one", "running", "#19 demo", False)],
             "parked": [{"id": cid, "title": title, "from": before, "to": after}],
-            "waited": 20})
+            "seen": seen, "waited": 20})
 
     def test_a_new_parked_card_ends_it(self):
         for prefix in ("WILL:", "OPS:", "AIBOX:"):
@@ -1540,22 +1553,25 @@ class WaitTest(CardExtras, CardsTest):
                 self.now, self.pauses = 1000.0, []
                 out = self.parked_result(
                     lambda p=prefix: self.card("t_park", "blocked", f"{p} a key", assignee=None))
-                self.assert_parked(out, "t_park", f"{prefix} a key", None, "blocked")
+                self.assert_parked(out, "t_park", f"{prefix} a key", None, "blocked",
+                                   "t_park:blocked:0")
 
     def test_a_changed_parked_card_ends_it(self):
         self.card("t_park", "blocked", "WILL: pick a name", assignee=None)
         out = self.parked_result(lambda: self.set_task("t_park", status="ready"))
-        self.assert_parked(out, "t_park", "WILL: pick a name", "blocked", "ready")
+        self.assert_parked(out, "t_park", "WILL: pick a name", "blocked", "ready",
+                           "t_park:ready:0")
 
     def test_an_archived_parked_card_is_a_changed_card(self):
         self.card("t_park", "blocked", "OPS: restart", assignee=None)
         out = self.parked_result(lambda: self.set_task("t_park", status="archived"))
-        self.assert_parked(out, "t_park", "OPS: restart", "blocked", "archived")
+        self.assert_parked(out, "t_park", "OPS: restart", "blocked", "archived",
+                           "t_park:archived:0")
 
     def test_a_vanished_parked_card_ends_it(self):
         self.card("t_park", "todo", "AIBOX: a model", assignee=None)
         out = self.parked_result(lambda: self.remove_card("t_park"))
-        self.assert_parked(out, "t_park", "AIBOX: a model", "todo", None)
+        self.assert_parked(out, "t_park", "AIBOX: a model", "todo", None, "")
 
     def test_a_parked_title_with_an_assignee_is_not_a_parked_card(self):
         self.card("t_one", "running", "#19 demo")
@@ -1579,14 +1595,14 @@ class WaitTest(CardExtras, CardsTest):
             "reason": "card",
             "cards": [self.named("t_one", "review", "#19 demo", True)],
             "parked": [{"id": "t_park", "title": "WILL: a key", "from": None, "to": "blocked"}],
-            "waited": 20})
+            "seen": "t_park:blocked:0", "waited": 20})
 
     def test_the_default_timeout_is_520_and_the_default_interval_is_20(self):
         self.card("t_one", "running", "#19 demo")
         self.assertEqual(self.result("--card", "t_one"), {
             "reason": "timeout",
             "cards": [self.named("t_one", "running", "#19 demo", False)],
-            "parked": [], "waited": 520})
+            "parked": [], "seen": "", "waited": 520})
         self.assertEqual(self.pauses, [20] * 26)
 
     def test_the_last_pause_stops_at_the_timeout(self):
@@ -1602,7 +1618,7 @@ class WaitTest(CardExtras, CardsTest):
                         lambda: self.set_task("t_one", status="done")]
         self.assertEqual(self.result("--card", "t_one"), {
             "reason": "card", "cards": [self.named("t_one", "done", "#19 demo", True)],
-            "parked": [], "waited": 100})
+            "parked": [], "seen": "", "waited": 100})
 
     def test_failed_looks_at_the_start_are_tried_again_past_the_timeout(self):
         self.card("t_one", "running", "#19 demo")
@@ -1610,7 +1626,7 @@ class WaitTest(CardExtras, CardsTest):
         self.assertEqual(self.result("--card", "t_one", "--timeout", "0"), {
             "reason": "timeout",
             "cards": [self.named("t_one", "running", "#19 demo", False)],
-            "parked": [], "waited": 40})
+            "parked": [], "seen": "", "waited": 40})
 
     def test_three_failed_looks_end_it(self):
         self.card("t_one", "running", "#19 demo")
@@ -1644,6 +1660,140 @@ class WaitTest(CardExtras, CardsTest):
         self.changes = [lambda: self.set_task("t_one", status="review")]
         self.result("--card", "t_one")
         self.assertEqual(self.hermes_calls(), [["list", "--json", "--archived"]] * 2)
+        self.assertEqual(self.gh_calls(), [])
+
+
+class WaitSeenTest(WaitCase):
+    """contract 12.41: parked cards between two waits."""
+
+    def setUp(self):
+        super().setUp()
+        self.card("t_one", "running", "#19 demo")
+        self.card("t_b", "blocked", "OPS: restart", assignee=None)
+        self.card("t_a", "blocked", "WILL: a key", assignee=None)
+        self.seen = "t_a:blocked:0,t_b:blocked:0"
+
+    def comment(self, cid, body="use B"):
+        comments = self.hermes()["cards"][cid]["comments"]
+        self.patch_card(cid, comments=[*comments, {"author": "op", "body": body,
+                                                   "created_at": int(time.time())}])
+
+    def outcome(self, seen, parked, after, reason="parked", waited=0):
+        return {"reason": reason,
+                "cards": [self.named("t_one", "running", "#19 demo", False)],
+                "parked": parked, "seen": after, "waited": waited}
+
+    def change(self, cid, title, before, after):
+        return {"id": cid, "title": title, "from": before, "to": after}
+
+    def wait_after(self, seen, *args):
+        self.pauses = []
+        return self.result("--card", "t_one", "--seen", seen, *args)
+
+    def test_seen_holds_each_parked_card_sorted_by_id_with_its_comments(self):
+        self.comment("t_b")
+        self.assertEqual(self.result("--card", "t_one", "--timeout", "0"), self.outcome(
+            None, [], "t_a:blocked:0,t_b:blocked:1", reason="timeout"))
+
+    def test_an_unchanged_board_does_not_end_it(self):
+        self.assertEqual(self.wait_after(self.seen, "--timeout", "40"), self.outcome(
+            self.seen, [], self.seen, reason="timeout", waited=40))
+
+    def test_a_status_change_between_two_waits_ends_it_at_the_first_look(self):
+        self.set_task("t_a", status="ready")
+        self.assertEqual(self.wait_after(self.seen), self.outcome(
+            self.seen, [self.change("t_a", "WILL: a key", "blocked", "ready")],
+            "t_a:ready:0,t_b:blocked:0"))
+        self.assertEqual(self.pauses, [])
+
+    def test_a_new_comment_between_two_waits_ends_it_at_the_first_look(self):
+        self.comment("t_b")
+        self.assertEqual(self.wait_after(self.seen), self.outcome(
+            self.seen, [self.change("t_b", "OPS: restart", "blocked", "blocked")],
+            "t_a:blocked:0,t_b:blocked:1"))
+        self.assertEqual(self.pauses, [])
+
+    def test_a_new_comment_during_one_wait_ends_it(self):
+        self.changes = [lambda: self.comment("t_a")]
+        self.assertEqual(self.result("--card", "t_one"), self.outcome(
+            None, [self.change("t_a", "WILL: a key", "blocked", "blocked")],
+            "t_a:blocked:1,t_b:blocked:0", waited=20))
+
+    def test_a_card_that_is_not_in_the_text_is_new(self):
+        for seen in ("t_b:blocked:0", ""):
+            with self.subTest(seen=seen):
+                out = self.wait_after(seen)
+                new = [self.change("t_a", "WILL: a key", None, "blocked")]
+                if not seen:
+                    new.insert(0, self.change("t_b", "OPS: restart", None, "blocked"))
+                self.assertEqual(out, self.outcome(seen, new, self.seen))
+
+    def test_a_card_that_left_the_parked_cards_ends_it(self):
+        self.set_task("t_a", assignee="if-worker")
+        self.remove_card("t_b")
+        self.assertEqual(self.wait_after(self.seen), self.outcome(
+            self.seen, [self.change("t_a", "WILL: a key", "blocked", None),
+                        self.change("t_b", None, "blocked", None)], ""))
+
+    def test_the_text_of_one_wait_is_the_baseline_of_the_next(self):
+        first = self.result("--card", "t_one", "--timeout", "0")
+        self.comment("t_a")
+        second = self.wait_after(first["seen"])
+        self.assertEqual((second["reason"], second["waited"]), ("parked", 0))
+        third = self.wait_after(second["seen"], "--timeout", "0")
+        self.assertEqual((third["reason"], third["parked"]), ("timeout", []))
+
+    def test_a_bad_text_is_refused_before_the_first_look(self):
+        bad = {
+            "card id": ("t_bad-id:blocked:0", "t_bad_id:blocked:0", "t_A:blocked:0",
+                        "T_a:blocked:0", "a:blocked:0", "t_:blocked:0", ":blocked:0"),
+            "status": ("t_a:bogus:0", "t_a:Blocked:0", "t_a::0"),
+            "number": ("t_a:blocked:x", "t_a:blocked:", "t_a:blocked:-1", "t_a:blocked:+1",
+                       "t_a:blocked:00", "t_a:blocked:01"),
+            "three parts": ("x", "t_a:blocked", "t_a:blocked:0:0"),
+            "commas": (",", "t_a:blocked:0,", ",t_a:blocked:0", "t_a:blocked:0,,t_b:blocked:0",
+                       "t_a:blocked:0 t_b:blocked:0"),
+            "spaces": (" ", "t_a:blocked:0, t_b:blocked:0", "t_a:blocked:0\n"),
+            "order": ("t_b:blocked:0,t_a:blocked:0",),
+            "each card once": ("t_a:blocked:0,t_a:blocked:0", "t_a:blocked:0,t_a:ready:0"),
+        }
+        for part, texts in bad.items():
+            for text in texts:
+                with self.subTest(part=part, text=text):
+                    self.assertEqual(self.wait("--card", "t_one", "--seen", text), (
+                        1, "", "cards.py: wait: --seen is not a value that wait printed\n"))
+        self.assertEqual(self.hermes_calls(), [])
+
+    def test_a_number_of_any_length_is_a_baseline(self):
+        # Python refuses to convert a text of more than 4300 digits to a number.
+        for number in ("10", "9" * 5000):
+            with self.subTest(digits=len(number)):
+                seen = f"t_a:blocked:{number},t_b:blocked:0"
+                self.assertEqual(self.wait_after(seen), self.outcome(
+                    seen, [self.change("t_a", "WILL: a key", "blocked", "blocked")], self.seen))
+
+    def test_a_text_with_each_status_of_a_card_is_a_baseline(self):
+        for status in ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
+                       "done", "archived"):
+            with self.subTest(status=status):
+                seen = f"t_a:{status}:0,t_b:blocked:0"
+                out = self.wait_after(seen, "--timeout", "0")
+                changed = [] if status == "blocked" else [
+                    self.change("t_a", "WILL: a key", status, "blocked")]
+                self.assertEqual(out, self.outcome(
+                    seen, changed, self.seen, reason="parked" if changed else "timeout"))
+
+    def test_a_show_that_fails_is_a_failed_look(self):
+        state = self.hermes()
+        state["failOn"] = "show t_a --json"
+        self.set_hermes(**state)
+        out = self.result("--card", "t_one", "--timeout", "0")
+        self.assertEqual((out["seen"], out["waited"]), (self.seen, 20))
+
+    def test_makes_no_write_with_parked_cards(self):
+        self.comment("t_a")
+        self.wait_after(self.seen)
+        self.assertEqual(self.hermes_writes(), [])
         self.assertEqual(self.gh_calls(), [])
 
 
@@ -2355,17 +2505,6 @@ class RequeueTest(GuardCase):
         self.ok(*self.argv(command, card))
         return [c for c in self.hermes_writes() if c[0] in ("assign", "unblock", "reopen-review")]
 
-    def held(self, card):
-        """The guard `active_pr` of Hermes: a recent URL with no later handoff event."""
-        data = self.hermes()["cards"][card]
-        urls = [c["created_at"] for c in data["comments"]
-                if "/pull/" in c["body"] and c["created_at"] >= time.time() - 86400]
-        handoffs = [e["created_at"] for e in data.get("events", [])
-                    if e["kind"] == "review_reopened"
-                    or (e["kind"] == "assigned" and e["payload"]["assignee"]
-                        and e["payload"]["assignee"] != e["payload"]["from"])]
-        return bool(urls) and not any(t > max(urls) for t in handoffs)
-
     def reason(self, command):
         return {"answer": "answered", "escalate": "escalated", "step-up": "tier step"}[command]
 
@@ -2416,8 +2555,8 @@ class RequeueTest(GuardCase):
                         result = self.cli(*self.argv(command, card), *extra)
                         self.assert_fails(
                             result, f"{steps[command]}: card {card} has no assignee and no "
-                                    f"earlier run; assign it first: hermes kanban assign {card} "
-                                    "if-worker")
+                                    f"earlier run; assign it first: hermes kanban --board {BOARD} "
+                                    f"assign {card} if-worker")
                         self.assertEqual(self.hermes_writes(), [])
                         self.assertEqual(self.gh_writes(), [])
                         self.assertEqual((self.gh()["labels"], self.gh()["comments"]), ([], []))
@@ -2744,6 +2883,282 @@ class ScratchSkillTest(ScratchCase):
         self.assertTrue((path / "node_modules").is_symlink())
         self.assertTrue(self.ok("verify-verdict", "--card", card)["scratchRemoved"])
         self.assertEqual((self.project / "node_modules" / "keep").read_text(), "k")
+
+
+# contract 12.41: a changed brief for a commit that has a card
+class ChangedBriefTest(GuardCase):
+    FORMS = (("check", ()), ("check2", ("--second",)))
+
+    def setUp(self):
+        super().setUp()
+        self.write_settings(modelStandard="m-std",
+                            secondCheck={"model": "g-model", "provider": "g-vendor"})
+        self.sha = git(self.project, "rev-parse", "origin/main")
+        self.write_check_brief()
+
+    def check(self, *extra):
+        return self.cli("check", "--issue", "19", "--head-sha", self.sha,
+                        "--brief-file", str(self.brief), *extra)
+
+    def message(self, card):
+        return (f"brief: card {card} checks this commit with another brief; archive it first: "
+                f"hermes kanban --board {BOARD} archive {card}")
+
+    def test_refuses_a_changed_brief_and_changes_nothing(self):
+        for prefix, extra in self.FORMS:
+            with self.subTest(command=prefix):
+                self.write_check_brief()
+                card = json.loads(self.check(*extra).stdout)["card"]
+                tree = self.project / ".worktrees" / f"{prefix}_19"
+                (tree / "probe").write_text("p")
+                cards, writes = self.hermes(), self.hermes_writes()
+                self.write_check_brief(criteria="  1. the demo works twice\n")
+                self.assert_fails(self.check(*extra), self.message(card))
+                self.assertEqual((tree / "probe").read_text(), "p")
+                self.assertEqual(self.hermes(), cards)
+                self.assertEqual(self.hermes_writes(), writes)
+                self.assertEqual(self.gh_calls(), [])
+
+    def test_the_same_brief_gives_the_card_back(self):
+        for _, extra in self.FORMS:
+            with self.subTest(extra=extra):
+                first = json.loads(self.check(*extra).stdout)
+                again = self.check(*extra)
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertEqual(json.loads(again.stdout), first)
+
+    def test_a_byte_order_mark_is_not_a_change(self):
+        self.brief.write_text("\ufeffissue: #19\n" + self.brief.read_text(), encoding="utf-8")
+        first = json.loads(self.check().stdout)
+        again = self.check()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(json.loads(again.stdout), first)
+
+    def test_an_archived_card_does_not_refuse_a_changed_brief(self):
+        card = json.loads(self.check().stdout)["card"]
+        state = self.hermes()
+        state["cards"][card]["task"]["status"] = "archived"
+        state["keys"] = {}  # the real `create` skips an archived card
+        self.set_hermes(**state)
+        self.write_check_brief(criteria="  1. the demo works twice\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(json.loads(result.stdout)["card"], card)
+
+
+# contract 12.41: a card in `ready` that the guard `active_pr` holds
+class WaitHeldTest(WaitCase):
+    def setUp(self):
+        super().setUp()
+        self.card("t_one", "ready", "#19 demo")
+        self.then = int(time.time()) - 60
+
+    def url_comment(self, age=0, card="t_one"):
+        self.patch_card(card, comments=[{"author": "w", "body": f"opened {PR_URL}",
+                                         "created_at": self.then - age}])
+
+    def event(self, kind, after=1, **payload):
+        self.patch_card("t_one", events=[{"kind": kind, "payload": payload or None,
+                                          "created_at": self.then + after}])
+
+    def reason(self, *args):
+        self.pauses = []
+        return self.result("--card", "t_one", "--timeout", "0", *args)["reason"]
+
+    def held_entry(self):
+        return {**self.named("t_one", "ready", "#19 demo", False), "held": True}
+
+    def test_a_held_card_ends_it(self):
+        self.url_comment()
+        self.card("t_two", "running", "#20 demo")
+        self.assertTrue(self.held("t_one"))
+        self.assertEqual(self.result("--card", "t_two", "--card", "t_one"), {
+            "reason": "held",
+            "cards": [self.named("t_two", "running", "#20 demo", False), self.held_entry()],
+            "parked": [], "seen": "", "waited": 0})
+        self.assertEqual(self.hermes_writes(), [])
+
+    def test_a_card_that_becomes_held_during_the_wait_ends_it(self):
+        self.changes = [self.url_comment]
+        out = self.result("--card", "t_one")
+        self.assertEqual((out["reason"], out["cards"], out["waited"]),
+                         ("held", [self.held_entry()], 20))
+
+    def test_a_card_without_a_url_is_not_held(self):
+        self.assertFalse(self.held("t_one"))
+        self.assertEqual(self.result("--card", "t_one", "--timeout", "0"), {
+            "reason": "timeout", "cards": [self.named("t_one", "ready", "#19 demo", False)],
+            "parked": [], "seen": "", "waited": 0})
+
+    def test_a_url_older_than_24_hours_does_not_hold(self):
+        self.url_comment(age=86400)
+        self.assertEqual(self.reason(), "timeout")
+
+    def test_a_later_handoff_lifts_the_guard(self):
+        self.url_comment()
+        for kind, payload in (("review_reopened", {}), ("changes_requested", {}),
+                              ("assigned", {"assignee": "if-worker", "from": None}),
+                              ("assigned", {"assignee": "if-worker", "from": "if-checker"})):
+            with self.subTest(kind=kind, payload=payload):
+                self.event(kind, **payload)
+                self.assertEqual(self.reason(), "timeout")
+
+    def test_an_event_that_is_no_later_handoff_does_not_lift_it(self):
+        self.url_comment()
+        worker = {"assignee": "if-worker", "from": None}
+        for name, kind, after, payload in (
+                ("same second", "review_reopened", 0, {}),
+                ("earlier", "assigned", -5, worker),
+                ("unassign", "assigned", 1, {"assignee": None, "from": "if-worker"}),
+                ("same profile", "assigned", 1, {"assignee": "if-worker", "from": "if-worker"}),
+                ("no from", "assigned", 1, {"assignee": "if-worker"}),
+                ("default assignee", "assigned", 1,
+                 {**worker, "source": "kanban.default_assignee"}),
+                ("unblock", "unblocked", 1, {})):
+            with self.subTest(name):
+                self.event(kind, after, **payload)
+                self.assertEqual(self.reason(), "held")
+
+    def test_only_a_named_card_in_ready_is_held(self):
+        self.url_comment()
+        self.card("t_two", "running", "#20 demo")
+        out = self.result("--card", "t_two", "--timeout", "0")
+        self.assertEqual(out["reason"], "timeout")
+        for status in ("running", "todo"):
+            with self.subTest(status):
+                self.set_task("t_one", status=status)
+                self.assertEqual(self.reason(), "timeout")
+
+    def test_a_ready_card_comes_before_a_held_card_and_held_before_parked(self):
+        self.url_comment()
+        self.card("t_park", "blocked", "WILL: a key", assignee=None)
+        out = self.result("--card", "t_one", "--seen", "")
+        self.assertEqual((out["reason"], len(out["parked"])), ("held", 1))
+        self.card("t_two", "review", "#20 demo")
+        out = self.result("--card", "t_one", "--card", "t_two", "--seen", "")
+        self.assertEqual((out["reason"], out["cards"][0]["held"]), ("card", True))
+
+
+class RequeueCommandTest(GuardCase):
+    def make(self, age=0, url=True, **task):
+        self.set_hermes(cards={}, keys={})
+        if self.hermes_log.exists():
+            self.hermes_log.unlink()
+        card = self.add_card(**{"status": "ready", "assignee": "if-worker", **task})
+        self.patch_card(card, comments=[{
+            "author": "w", "body": f"opened {PR_URL}" if url else "no link",
+            "created_at": int(time.time()) - age}])
+        return card
+
+    def test_frees_a_held_card_without_unblock(self):
+        card = self.make()
+        self.assertTrue(self.held(card))
+        self.assertEqual(self.ok("requeue", "--card", card), {"card": card, "requeued": True})
+        self.assertEqual(self.hermes_writes(), [["assign", card, "none"],
+                                                ["assign", card, "if-worker"]])
+        self.assertFalse(self.held(card))
+        self.assertEqual(self.gh_calls(), [])
+        out = self.ok("wait", "--card", card, "--timeout", "0")
+        self.assertEqual(out["reason"], "timeout")
+
+    def test_uses_the_profile_of_the_last_run_for_a_card_without_an_assignee(self):
+        card = self.make(assignee=None)
+        self.patch_card(card, runs=[{"profile": "if-worker"}])
+        self.ok("requeue", "--card", card)
+        self.assertEqual(self.hermes_writes(), [["assign", card, "if-worker"]])
+        self.assertFalse(self.held(card))
+
+    def test_a_card_that_is_not_held_by_a_url_gets_no_call(self):
+        for name, age, url in (("none", 0, False), ("old", 86500, True)):
+            with self.subTest(name):
+                card = self.make(age=age, url=url)
+                self.assertEqual(self.ok("requeue", "--card", card),
+                                 {"card": card, "requeued": True})
+                self.assertEqual(self.hermes_writes(), [])
+
+    def test_a_rerun_completes_after_a_failed_step(self):
+        for failed in ("assign {} none", "assign {} if-worker"):
+            with self.subTest(failed=failed):
+                card = self.make()
+                self.patch_card(card, runs=[{"profile": "if-worker"}])
+                state = self.hermes()
+                state["failOn"] = failed.format(card)
+                self.set_hermes(**state)
+                self.assertEqual(self.cli("requeue", "--card", card).returncode, 1)
+                self.ok("requeue", "--card", card)
+                self.assertEqual(self.hermes()["cards"][card]["task"]["assignee"], "if-worker")
+                self.assertFalse(self.held(card))
+
+    def test_refuses_another_status_with_exit_2(self):
+        for status in ("running", "blocked", "review", "done"):
+            with self.subTest(status):
+                card = self.make(status=status)
+                self.assert_fails(self.cli("requeue", "--card", card),
+                                  f"show: card {card} is {status}; expected ready", code=2)
+                self.assertEqual(self.hermes_writes(), [])
+
+    def test_refuses_a_card_that_nothing_can_be_assigned_to(self):
+        card = self.make(assignee=None)
+        self.assert_fails(
+            self.cli("requeue", "--card", card),
+            f"requeue: card {card} has no assignee and no earlier run; assign it first: "
+            f"hermes kanban --board {BOARD} assign {card} if-worker")
+        self.assertEqual(self.hermes_writes(), [])
+
+
+# contract 12.41: the sentences of the PM texts
+class FollowUpTextTest(unittest.TestCase):
+    def text(self, *parts):
+        path = ROOT / "skills" / "issue-flow-pm" / Path(*parts)
+        return " ".join(path.read_text().split())
+
+    def assert_in(self, text, *sentences):
+        for sentence in sentences:
+            with self.subTest(sentence=sentence):
+                self.assertIn(sentence, text)
+
+    def assert_not_in(self, text, *sentences):
+        for sentence in sentences:
+            with self.subTest(sentence=sentence):
+                self.assertNotIn(sentence, text)
+
+    def test_the_pm_skill_has_no_out_of_date_sentence(self):
+        self.assert_not_in(
+            self.text("SKILL.md"), "the three direct pushes",
+            "the checker card's `completed` event is your next turn",
+            "Wait for both `completed` events",
+            "Hermes removes the tree when the card completes (`cards.py finish`)",
+            "delete any member branch `cards.py finish` reported as kept")
+
+    def test_the_pm_skill_states_the_corrected_texts(self):
+        self.assert_in(
+            self.text("SKILL.md"),
+            "none of the two direct pushes that the Hard rules allow",
+            "Wait for it with `cards.py wait --card <checker card>`",
+            "The wait ends at the first card, so wait once more for the second card.",
+            "when the card completes (`cards.py merge` for a member, `cards.py finish` for "
+            "the others)",
+            "delete any member branch that `cards.py merge` or `cards.py finish` reported as "
+            "kept")
+
+    def test_stage_c_names_seen_and_held(self):
+        self.assert_in(
+            self.text("SKILL.md"),
+            "Give the `seen` text of the last wait to the next one with `--seen`.",
+            "- `reason` `held`: a named card is in `ready`, and Hermes does not start it.",
+            "`cards.py requeue --card <id>`")
+
+    def test_the_pm_skill_says_what_to_do_after_a_merge_at_another_commit(self):
+        self.assert_in(
+            self.text("SKILL.md"),
+            "was merged at <sha>, not at the checked commit <sha>",
+            "Start both checks on the merged commit",
+            "a fix pull request on the integration branch")
+
+    def test_the_worktree_reference_names_requeue_after_reclaim(self):
+        text = self.text("references", "worktrees.md")
+        self.assert_in(text, "`cards.py requeue --card <card>`")
+        self.assertLess(text.index("reclaim <card>"), text.index("cards.py requeue"))
 
 
 if __name__ == "__main__":

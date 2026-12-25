@@ -174,12 +174,13 @@ missing steps. On failure the stderr line names the step that failed.
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
 | `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
-| `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
+| `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). Then refuse a card of this commit that has another brief (12.41). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 | `rework --issue N --card ID --findings-file F` | 1. Card status must be `review`, else exit 2. 2. Refuse findings over 2048 characters. 3. Card comment: the findings. 4. `reopen-review ID --reason "rework round"`, one second later when a comment holds a PR URL (12.27). No label change, no issue comment (the PM has already posted the findings on the forge). | `{"card", "issue", "requeued": true}` |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `, or this call's card comment as the newest one (12.27); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
-| `wait --card ID [--card ID ...] [--timeout S] [--interval S]` | Read only. See 12.25. | `{"reason", "cards", "parked", "waited"}` |
+| `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
+| `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
 | `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
 | `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 
@@ -2012,7 +2013,7 @@ non-empty strings, `model` and `provider`:
 
 | Command | Steps | Output |
 |---|---|---|
-| `check --second --issue N --head-sha SHA --brief-file F` | 1. Refuse a brief over 8192 characters, and the briefs that `check` refuses (12.27). 2. Refuse `--tier` and `--model`. 3. Read `secondCheck`. 4. When `.worktrees/check2_<N>` exists, remove it. 5. `worktree.py create --task check2_<N> --detach SHA`. 6. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check2:<N>:<SHA>`, `--model`, `--provider`, title `check2 #<N> @<first 7 of SHA>`. No forge write. The first check's worktree and card are not touched. | `{"card", "issue", "worktree", "headSha", "model", "provider", "second": true}`, and `warnings` when there is one (12.27) |
+| `check --second --issue N --head-sha SHA --brief-file F` | 1. Refuse a brief over 8192 characters, and the briefs that `check` refuses (12.27). 2. Refuse `--tier` and `--model`. 3. Read `secondCheck`. Refuse a card of this commit that has another brief (12.41). 4. When `.worktrees/check2_<N>` exists, remove it. 5. `worktree.py create --task check2_<N> --detach SHA`. 6. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check2:<N>:<SHA>`, `--model`, `--provider`, title `check2 #<N> @<first 7 of SHA>`. No forge write. The first check's worktree and card are not touched. | `{"card", "issue", "worktree", "headSha", "model", "provider", "second": true}`, and `warnings` when there is one (12.27) |
 | `check-verdict --second --issue N --card ID` | As `check-verdict`, but it removes `.worktrees/check2_<N>` and leaves `.worktrees/check_<N>`. | as `check-verdict` |
 | `launch --design ...` | As `launch`, but the model and the provider come from `designWorker`. Refuse `--tier` and `--model`. | as `launch`, plus `"provider"` |
 
@@ -2061,16 +2062,18 @@ had a shell loop that compared the whole board. It ended on each `finish`, `answ
 that brought nothing. An answer to a parked card must still reach the PM. Two live PM
 sessions each wrote their own script for this.
 
-    cards.py wait --card ID [--card ID ...] [--timeout SECONDS] [--interval SECONDS]
+    cards.py wait --card ID [--card ID ...] [--timeout SECONDS] [--interval SECONDS] [--seen TEXT]
 
 The command only reads. It blocks until one of these is true, then prints one JSON line and
 exits 0:
 
 - A named card is in `review`, `blocked`, `done` or `archived`. This also ends it when the
   card is so at the start.
+- A named card is in `ready`, and the guard `active_pr` holds it (12.41).
 - A parked card changed. A parked card has no assignee, and its title starts with `WILL:`,
-  `OPS:` or `AIBOX:`. It changed when it has another status than at the start of the
-  command, is new, or is gone.
+  `OPS:` or `AIBOX:`. It changed when it has another status or another number of comments
+  than in the baseline, is new, or is gone. The baseline is `--seen`, else the first look
+  (12.41).
 - `--timeout` is over. The default is 520 seconds, so that the command fits in one
   foreground `terminal` call of 600 seconds.
 
@@ -2079,33 +2082,36 @@ A change of another card does not end the command.
 Output:
 
 ```
-{"reason": "card"|"parked"|"timeout",
+{"reason": "card"|"held"|"parked"|"timeout",
  "cards": [{"id", "status", "title", "ready": bool}],
  "parked": [{"id", "title", "from": status or null, "to": status or null}],
+ "seen": text,
  "waited": seconds}
 ```
 
 - `cards` holds each named card, in the order given. `ready` says whether the card has one
-  of the four statuses.
+  of the four statuses. A held card also has `"held": true` (12.41).
 - `parked` holds only the changed parked cards. `from` is null for a new card. `to` is null
   for a card that is gone. A card that gets an assignee is no longer a parked card, so it
   counts as gone.
-- When a named card and a parked card change in the same look, `reason` is `card` and
-  `parked` is filled.
+- `seen` holds the parked cards of the last good look (12.41).
+- When a named card and a parked card change in the same look, `reason` is `card` or `held`
+  and `parked` is filled.
 - `waited` is a whole number of seconds.
 
-A look is one `hermes kanban --board B list --json --archived`. The real CLI has the flag
-`--archived` (checked with `hermes kanban list --help` on 2026-12-25), so the command makes
-no `show` call. The command sends no write. The real `list` itself moves a card whose
-dependencies are clear to `ready` (`recompute_ready` in Hermes).
+A look is one `hermes kanban --board B list --json --archived`, and one `show <id> --json` for
+each parked card and each named card in `ready` (12.41). The real CLI has the flag
+`--archived` (checked with `hermes kanban list --help` on 2026-12-25). The command sends no
+write. The real `list` itself moves a card whose dependencies are clear to `ready`
+(`recompute_ready` in Hermes).
 
 `--interval` is the pause between two looks. The default is 20 seconds, the minimum is 1.
 The last pause is shorter when the timeout is nearer.
 
-A failed look is one where `list` fails or prints no JSON list. The command tries again
-after the interval. Three failed looks in a row are an error. A look that succeeds resets
-the count. A timeout needs one good look: until then the command tries again. After the
-timeout it prints the cards of the last good look.
+A failed look is one where `list` or `show` fails, or prints no JSON of the expected form. The
+command tries again after the interval. Three failed looks in a row are an error. A look that
+succeeds resets the count. A timeout needs one good look: until then the command tries again.
+After the timeout it prints the cards of the last good look.
 
 Messages (exit 1, nothing on stdout):
 
@@ -2114,10 +2120,11 @@ cards.py: wait: the board could not be read three times: <reason>
 cards.py: wait: no card <id> on board <board>
 cards.py: wait: --interval must be 1 or more
 cards.py: wait: --timeout must be 0 or more
+cards.py: wait: --seen is not a value that wait printed
 ```
 
-`<reason>` is the last line that the failed `list` printed. For output that is no JSON
-list, it is this text:
+`<reason>` is the last line that the failed `list` or `show` printed. For output of `list`
+that is no JSON list, it is this text:
 
 ```
 `list --json` printed no JSON list
@@ -2126,13 +2133,14 @@ list, it is this text:
 PM rules (skill `issue-flow-pm`, Stage C). With an operator, the PM runs the command in the
 background with a notification, and starts it again after each exit while cards are open. In
 a run with no operator, it runs the command in the foreground again and again, and `timeout`
-is not an event. It names only cards whose result it has not handled. After `parked` it reads
-the last comment of that card.
+is not an event. It names only cards whose result it has not handled. It passes `seen` to the
+next wait with `--seen`. After `parked` it reads the last comment of that card. After `held`
+it runs `cards.py requeue` (12.41).
 
-Tests: `WaitTest` in `tests/test_cards.py`, with the fake `hermes` and a replaced clock and
-pause, so that no test sleeps. The fake `list` leaves archived cards out without
-`--archived`, as the real CLI does. Not run live at the time of writing: a PM session that
-waits with this command.
+Tests: `WaitTest`, `WaitSeenTest` and `WaitHeldTest` in `tests/test_cards.py`, with the fake
+`hermes` and a replaced clock and pause, so that no test sleeps. The fake `list` leaves
+archived cards out without `--archived`, as the real CLI does. Not run live at the time of
+writing: a PM session that waits with this command.
 
 ### 12.26 `cards.py merge`
 
@@ -2306,7 +2314,8 @@ reason that is too long alone gives the older message on the card comment.
 
 **Cards that cannot start.** Hermes does not start a `ready` card that has a full pull request
 URL in a comment of the last 24 hours. It names this guard `active_pr`. Only a later handoff
-event lifts it. The source is Hermes commit `064c0c9df2`:
+event lifts it. `wait` reports such a card, and `requeue` frees it (12.41). The source is
+Hermes commit `064c0c9df2`:
 
 | Fact | Source |
 |---|---|
@@ -2333,7 +2342,8 @@ The second call moves the card from no profile to its profile, so it is a handof
 counts whole seconds, so the command first waits until the second after the newest such
 comment (1 second at most). Without such a comment, only `unblock` runs. `rework`,
 `checkpoint`, and `escalate` and `step-up` from `review` use `reopen-review`, which is a handoff
-already. They wait for the next second in the same way.
+already. They wait for the next second in the same way. `requeue` runs the two `assign` calls
+for a card in `ready` (12.41).
 
 The way was checked with the real CLI in a temporary `HERMES_HOME`. After a comment with a
 pull request URL and `unblock`, `dispatch --dry-run` named the card under `respawn_guarded`
@@ -2365,10 +2375,12 @@ cards.py: model: tier strong needs modelStrong in .issue-flow.hermes.json
 cards.py: answer: write the pull request as #34; a full URL stops the card from starting
 cards.py: escalation: the findings file has 2011 characters; with this reason the limit is 1952
 cards.py: tier step: the findings file has 2011 characters; with this reason the limit is 1953
-cards.py: answer: card t_x has no assignee and no earlier run; assign it first: hermes kanban assign t_x if-worker
-cards.py: escalation: card t_x has no assignee and no earlier run; assign it first: hermes kanban assign t_x if-worker
-cards.py: tier step: card t_x has no assignee and no earlier run; assign it first: hermes kanban assign t_x if-worker
+cards.py: answer: card t_x has no assignee and no earlier run; assign it first: hermes kanban --board B assign t_x if-worker
+cards.py: escalation: card t_x has no assignee and no earlier run; assign it first: hermes kanban --board B assign t_x if-worker
+cards.py: tier step: card t_x has no assignee and no earlier run; assign it first: hermes kanban --board B assign t_x if-worker
 ```
+
+The repair command names the board (12.41).
 
 The warning text in the output:
 
@@ -2469,7 +2481,113 @@ lines and adds several hundred kilobytes after it, so the old code fails on ever
 
 ### 12.41 Follow-ups of `cards.py wait`, `check` and the requeue
 
-Reserved for issue #41. Not built yet.
+**Causes.** The review of batch #19 found these faults.
+
+- `check` and `check --second` got the old card back for a commit that had a card. A corrected
+  brief was dropped without a word, and the PM merged on a verdict about the old text.
+- Each `wait` took a new baseline at its first look. No later `wait` reported a parked card
+  that the operator moved while the PM handled another event. A comment never ended a wait.
+- A card in `ready` that the guard `active_pr` holds (12.27) counted as in flight. An
+  unattended PM then waited for ever.
+- The repair command of 12.27 had no `--board`. On a machine with several boards it could act
+  on the wrong one.
+- Some sentences of the PM skill were out of date.
+
+**A changed brief.** `check` and `check --second` read the board before they touch a worktree.
+The card of the commit is a card that is not archived and has the title of this call
+(`check #<N> @<first 7 of SHA>`, or `check2 ...`). When the body of that card is not the text
+of the brief, the command exits 1 and changes nothing:
+
+```
+cards.py: brief: card t_x checks this commit with another brief; archive it first: hermes kanban --board B archive t_x
+```
+
+With the same brief the command behaves as before. A byte order mark at the start of the brief
+does not count, because `hermes kanban create` drops it.
+
+**Parked cards between two waits.** A look of `wait` now also reads each parked card with
+`show --json`, for the number of its comments. A parked card changed when it has another status
+or another number of comments than in the baseline, is new, or is gone.
+
+The output has the key `seen`, from the last good look. It holds each parked card as
+`<id>:<status>:<comments>`, sorted by id and joined with `,`, for example
+`t_a:blocked:1,t_b:blocked:0`. It is empty without a parked card.
+
+`wait --seen TEXT` takes `TEXT` as the baseline in place of the first look. So a change between
+two waits ends the next one at its first look, with the reason `parked`. A parked card that is
+not in `TEXT` is new. An empty `TEXT` names no card. Without `--seen` the first look is the
+baseline.
+
+A change has the form of 12.25. For a new comment, `from` and `to` are the same status.
+`title` is null when a card of `TEXT` is no longer on the board.
+
+`TEXT` is empty, or a list of `<card id>:<status>:<number>` joined with `,`:
+
+- A card id is `t_` with lower case letters and digits, as in 12.43.
+- A status is one of `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`,
+  `done` and `archived`.
+- The number has no sign and no leading zero.
+- The cards are sorted by id, and each card is there once.
+
+Every other text is refused before the first look (exit 1):
+
+```
+cards.py: wait: --seen is not a value that wait printed
+```
+
+**A held card.** A named card is held when it is in `ready` and the guard `active_pr` holds it.
+The rule is the rule of 12.27, from the comments and the events of the card:
+
+- A comment of the last 24 hours holds a full pull request URL.
+- No handoff event is strictly later than the newest such comment.
+- A handoff event is `review_reopened`, `changes_requested`, or an `assigned` event that moves
+  the card to a different profile.
+
+`wait` then ends with the reason `held`. The entry of that card in `cards` has `"held": true`.
+No other entry has the key. When a named card is ready, the reason is `card`. `held` comes
+before `parked`.
+
+**`requeue`.**
+
+    cards.py requeue --card ID
+
+The command frees a held card. The card must be in `ready`, else exit 2:
+
+```
+cards.py: show: card t_x is running; expected ready
+```
+
+It runs the calls of 12.27 for a card in `ready`, without `unblock`: `assign <id> none`, then
+`assign <id> <profile>`, one second after the newest such comment. The profile is the assignee,
+else the profile of the last run. Without such a comment, a card with an assignee gets no call.
+Without an assignee and without such a run, exit 1:
+
+```
+cards.py: requeue: card t_x has no assignee and no earlier run; assign it first: hermes kanban --board B assign t_x if-worker
+```
+
+The output is `{"card", "requeued": true}`. The command writes nothing on the forge.
+
+**The repair command** of 12.27 names the board, for `answer`, `escalate`, `step-up` and
+`requeue`.
+
+**PM texts.**
+
+- The PM skill (Stage C) says to pass `--seen` from one wait to the next, and to run
+  `requeue` for the reason `held`. It names the two direct pushes that the Hard rules allow.
+- It waits for a checker card with `cards.py wait`. That wait ends at the first card, so the
+  second check needs one more wait.
+- It names `cards.py merge` where `merge` finishes a member.
+- `references/worktrees.md` names `cards.py requeue` after `reclaim`.
+- A member can be merged at another commit than the checked one. The PM then starts both
+  checks on the merged commit. A finding there becomes a fix pull request on the integration
+  branch.
+
+**Tests**, in `tests/test_cards.py`: `ChangedBriefTest`, `WaitTest`, `WaitSeenTest`,
+`WaitHeldTest`, `RequeueCommandTest`, `RequeueTest` and `FollowUpTextTest`. The fake `hermes`
+keeps the body of a card. `WaitHeldTest` and `RequeueCommandTest` apply the rule of the guard
+to the events of the fake. Not run live at the time of writing: a PM session that passes
+`--seen`, and `requeue` on a real held card.
 
 ### 12.42 An oversight agent
 
