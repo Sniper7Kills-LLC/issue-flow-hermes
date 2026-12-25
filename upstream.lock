@@ -95,9 +95,9 @@ upstream_path = "issue-flow/references/finding-policy.md"
 
 [[file]]
 path = "references/forge.md"
-mode = "verbatim"
+mode = "patched"
 upstream_sha256 = "9eb251d90ce79eb5edf9fcb457b264fa9c250a303997def9311129eae9211e7c"
-notes = ""
+notes = "A batch member merges only through cards.py merge (contract 12.26). A worker resolves a conflict, not the PM."
 upstream_path = "issue-flow/references/forge.md"
 
 [[file]]
@@ -811,6 +811,24 @@ notes = "Port-only file."
 
 [[file]]
 path = "profiles/if-interviewer/SOUL.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = ".issue-flow.hermes.json"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = ".issue-flow.json"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "profiles/if-challenger/SOUL.md"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

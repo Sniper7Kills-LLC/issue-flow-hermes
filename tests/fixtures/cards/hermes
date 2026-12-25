@@ -65,6 +65,9 @@ elif cmd in ("reopen-review", "unblock"):
 elif cmd == "set-model":
     card["task"]["model_override"] = rest[1]
 elif cmd == "complete":
+    if state.get("failComplete"):
+        print("fake hermes: the board is locked", file=sys.stderr)
+        sys.exit(1)
     card["task"]["status"] = "done"
 else:
     print("fake hermes: unsupported " + cmd, file=sys.stderr)

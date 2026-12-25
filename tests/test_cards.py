@@ -616,6 +616,11 @@ class FinishTest(CardsTest):
         self.hermes_log.unlink()
         self.gh_log.unlink()
 
+    def set_pr(self):
+        self.set_gh(**{**self.gh(), "prs": {"34": {
+            "state": "MERGED", "draft": False, "branch": BRANCH, "headSha": "a" * 40,
+            "base": "batch/9-x", "mergeSha": "f" * 40}}})
+
     def finish(self, *extra):
         return self.cli("finish", "--issue", "19", "--card", self.card, *extra)
 
@@ -673,6 +678,7 @@ class FinishTest(CardsTest):
         self.assertNotEqual(self.remote_branch(), "")
 
     def test_applies_status(self):
+        self.set_pr()
         self.remove_tree()
         out = self.ok("finish", "--issue", "19", "--card", self.card, "--status",
                       "status:batched")
@@ -680,6 +686,7 @@ class FinishTest(CardsTest):
         self.assertEqual(self.gh()["labels"], ["status:batched"])
 
     def test_safe_on_an_already_done_card_and_on_rerun(self):
+        self.set_pr()
         self.remove_tree()
         self.ok("finish", "--issue", "19", "--card", self.card, "--status", "status:batched")
         self.hermes_log.unlink()
@@ -1611,6 +1618,468 @@ class WaitTest(CardExtras, CardsTest):
         self.result("--card", "t_one")
         self.assertEqual(self.hermes_calls(), [["list", "--json", "--archived"]] * 2)
         self.assertEqual(self.gh_calls(), [])
+
+
+PR_FIELDS = "number,state,isDraft,headRefName,headRefOid,baseRefName,mergeCommit"
+FINISH_SUMMARY = "sub-merge verified by the PM"
+
+
+class MemberCase(CardExtras, CardsTest):
+    """A member of batch/9-x with an open draft pull request #34 and two green checks.
+
+    The fake forge and the fake `hermes` write one log, so a test sees the order of all calls.
+    """
+
+    BASE = "batch/9-x"
+    forge = "github"
+    reads = (["pr", "view"], ["pr", "list"], ["issue", "view"])
+
+    def setUp(self):
+        super().setUp()
+        (self.project / ".issue-flow.json").write_text(json.dumps({"forge": {"type": self.forge}}))
+        self.env["ISSUE_FLOW_TEA_BIN"] = str(FAKE_GH.parent / "tea")
+        self.env["FAKE_HERMES_LOG"] = str(self.gh_log)
+        # Git writes each call to this file itself, also a call that fails.
+        self.git_log = self.work / "git.log"
+        self.env["GIT_TRACE2_EVENT"] = str(self.git_log)
+        self.write_settings(secondCheck={"model": "m-2", "provider": "p-2"})
+        git(self.project, "push", "-q", "origin", f"HEAD:refs/heads/{self.BASE}")
+        self.head = self.commit(BRANCH, "b.txt", "member\n")
+        self.trees = [self.project / ".worktrees" / name for name in ("check_19", "check2_19")]
+        for tree in self.trees:
+            git(self.project, "worktree", "add", "-q", "--detach", str(tree), self.head)
+        self.set_gh(labels=["status:in-review", "bug"], comments=[], prs={"34": {
+            "state": "OPEN", "draft": True, "branch": BRANCH, "headSha": self.head,
+            "base": self.BASE, "mergeSha": None}})
+        self.add_card("t_w", "review", title="#19 demo", assignee="if-worker",
+                      workspace_path=str(self.work / "gone"))
+        self.add_card("t_a", "done", title=f"check #19 @{self.head[:7]}", assignee="if-checker")
+        self.add_card("t_b", "done", title=f"check2 #19 @{self.head[:7]}", assignee="if-checker")
+        for card in ("t_a", "t_b"):
+            self.verdict(card, *["met"] * 5)
+
+    def commit(self, branch, name, text):
+        """Push one commit on `branch`, from the start of the repository. Return its SHA."""
+        start = git(self.project, "branch", "--show-current")
+        git(self.project, "checkout", "-q", "-B", branch)
+        (self.project / name).write_text(text)
+        git(self.project, "add", name)
+        git(self.project, "commit", "-q", "-m", f"change {name}")
+        git(self.project, "push", "-q", "origin", f"{branch}:refs/heads/{branch}")
+        sha = git(self.project, "rev-parse", "HEAD")
+        git(self.project, "checkout", "-q", start)
+        return sha
+
+    def verdict(self, card, *states, **fields):
+        self.patch_card(card, runs=[{"metadata": {"headSha": "0" * 40, "criteria": []}}, {
+            "metadata": {"headSha": self.head,
+                         "criteria": [{"text": "c", "status": s, "evidence": "e"} for s in states],
+                         **fields}}])
+
+    def set_task(self, cid, **fields):
+        state = self.hermes()
+        state["cards"][cid]["task"].update(fields)
+        self.set_hermes(**state)
+
+    def set_board(self, **fields):
+        self.set_hermes(**{**self.hermes(), **fields})
+
+    def set_forge(self, **fields):
+        self.set_gh(**{**self.gh(), **fields})
+
+    def set_pr(self, **fields):
+        state = self.gh()
+        state["prs"]["34"].update(fields)
+        self.set_gh(**state)
+
+    def calls(self):
+        """Every call in order: (tool, argv), without the board flags of `hermes`."""
+        if not self.gh_log.exists():
+            return []
+        lines = [json.loads(x) for x in self.gh_log.read_text().splitlines()]
+        return [(x["tool"], x["argv"]) if "tool" in x else ("hermes", x["argv"][3:])
+                for x in lines]
+
+    def writes(self):
+        return [argv for tool, argv in self.calls()
+                if not (argv[0] == "show" if tool == "hermes"
+                        else argv[:2] in self.reads or argv[0] == "api" and "-X" not in argv)]
+
+    def git_writes(self):
+        """Every git call of the command that is not a known read, in order, without `-C <dir>`.
+
+        A failed `push --delete` changes no ref, so a look at the refs does not find it.
+        """
+        if not self.git_log.exists():
+            return []
+        events = [json.loads(x) for x in self.git_log.read_text().splitlines()]
+        # A `/` in the session id marks a process that git itself started.
+        calls = [e["argv"][3:] for e in events if e["event"] == "start" and "/" not in e["sid"]]
+        return [argv for argv in calls if argv[0] not in ("fetch", "merge-tree", "show-ref")]
+
+    def merges(self):
+        return [argv for argv in self.writes() if argv[:2] == ["pr", "merge"]]
+
+    def merge(self, *extra, checks=("--check", "t_a", "--check2", "t_b"), title="Add the demo"):
+        return self.cli("merge", "--issue", "19", "--card", "t_w", "--pr", "34", *checks,
+                        "--title", title, *extra)
+
+    def merged(self, **kw):
+        result = self.merge(**kw)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        return json.loads(result.stdout)
+
+    def output(self, **changes):
+        return {"card": "t_w", "issue": 19, "pr": 34, "headSha": self.head, "mergeSha": "f" * 40,
+                "base": self.BASE, "criteria": 5, "worktreeRemoved": True, "branchDeleted": True,
+                "remoteBranchDeleted": True, "status": "status:batched", **changes}
+
+    def world(self):
+        """All that a refusal must leave alone."""
+        return (self.gh(), self.hermes(), git(self.project, "ls-remote", "--heads", "origin"),
+                git(self.project, "branch", "--list"), [tree.exists() for tree in self.trees])
+
+    def assert_fails(self, result, message, code=1):
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (code, "", f"cards.py: {message}\n"))
+
+    def assert_refused(self, message, code=1, **kw):
+        before = self.world()
+        self.assert_fails(self.merge(**kw), f"merge: {message}", code)
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.git_writes(), [])
+        self.assertEqual(self.world(), before)
+
+    def assert_finished(self):
+        self.assertEqual(self.gh()["labels"], ["bug", "status:batched"])
+        self.assertEqual(self.hermes()["cards"]["t_w"]["task"]["status"], "done")
+        self.assertEqual([tree.exists() for tree in self.trees], [False, False])
+        self.assertEqual(git(self.project, "branch", "--list", BRANCH), "")
+        self.assertEqual(git(self.project, "ls-remote", "--heads", "origin", BRANCH), "")
+
+
+class MergeTest(MemberCase):
+    ready = ["pr", "ready"]
+
+    def test_merges_a_member_with_two_green_checks(self):
+        self.assertEqual(self.merged(), self.output())
+        view = ("gh", ["pr", "view", "34", "--json", PR_FIELDS])
+        issue = ("gh", ["issue", "view", "19", "--json", "labels,comments,state"])
+        self.assertEqual(self.calls(), [
+            ("hermes", ["show", "t_w", "--json"]),
+            view,
+            ("hermes", ["show", "t_a", "--json"]),
+            ("hermes", ["show", "t_b", "--json"]),
+            ("gh", ["pr", "ready", "34"]),
+            ("gh", ["pr", "merge", "34", "--squash", "--match-head-commit", self.head,
+                    "--subject", "Add the demo (#34)", "--body", "[skip ci]"]),
+            view,
+            ("hermes", ["complete", "t_w", "--summary", FINISH_SUMMARY]),
+            issue,
+            ("gh", ["issue", "edit", "19", "--add-label", "status:batched",
+                    "--remove-label", "status:in-review"]),
+            issue])
+        self.assert_finished()
+
+    def test_cleans_up_with_these_git_calls(self):
+        self.merged()
+        self.assertEqual(self.git_writes(), [
+            ["worktree", "remove", "-f", "-f", str(self.trees[0])],
+            ["worktree", "remove", "-f", "-f", str(self.trees[1])],
+            ["worktree", "prune"],
+            ["branch", "-D", BRANCH],
+            ["push", "origin", "--delete", BRANCH]])
+
+    def test_one_check_is_enough_without_second_check(self):
+        self.write_settings(modelStandard="m-std")
+        self.assertEqual(self.merged(checks=("--check", "t_a")), self.output())
+        self.assert_finished()
+
+    def test_reads_a_second_check_that_is_given_without_the_setting(self):
+        self.write_settings(modelStandard="m-std")
+        self.verdict("t_b", "met", "unmet")
+        self.assert_refused("check card t_b has 1 criterion not met: 2 (unmet)")
+
+    def test_does_not_mark_a_ready_pull_request_ready(self):
+        self.set_pr(draft=False)
+        self.merged()
+        self.assertEqual([argv[:2] for argv in self.writes()],
+                         [["pr", "merge"], ["complete", "t_w"], ["issue", "edit"]])
+
+    def test_an_epic_branch_is_an_integration_branch(self):
+        git(self.project, "push", "-q", "origin", "HEAD:refs/heads/epic/7-y")
+        self.set_pr(base="epic/7-y")
+        self.assertEqual(self.merged(), self.output(base="epic/7-y"))
+
+    def test_keeps_the_branch_while_the_worktree_is_there(self):
+        self.set_task("t_w", workspace_path=str(self.work))
+        self.assertEqual(self.merged(), self.output(
+            worktreeRemoved=False, branchDeleted=False, remoteBranchDeleted=False))
+        self.assertNotEqual(git(self.project, "ls-remote", "--heads", "origin", BRANCH), "")
+
+    # Refusals: the worker card and the pull request
+    def test_refuses_a_worker_card_that_is_not_in_review(self):
+        for status in ("running", "blocked", "done", "archived"):
+            with self.subTest(status=status):
+                self.set_task("t_w", status=status)
+                self.assert_refused(f"card t_w is {status}, not review", 2)
+
+    def test_refuses_a_branch_of_another_issue_or_of_a_fix(self):
+        for branch in ("fix/19-demo", "issue/190-demo", None):
+            with self.subTest(branch=branch):
+                self.set_task("t_w", branch_name=branch)
+                self.assert_refused(f"card t_w has the branch {branch or 'none'}, "
+                                    "not a branch of issue #19")
+
+    def test_refuses_a_closed_pull_request(self):
+        self.set_pr(state="CLOSED")
+        self.assert_refused("pull request #34 is CLOSED, not open")
+
+    def test_refuses_the_pull_request_of_another_branch(self):
+        self.set_pr(branch="issue/20-other")
+        self.assert_refused("pull request #34 has the branch issue/20-other, not issue/19-demo")
+
+    def test_refuses_a_base_that_is_no_integration_branch(self):
+        self.set_pr(base="dev")
+        self.assert_refused("pull request #34 goes into dev, not into an integration branch")
+
+    def test_refuses_a_title_that_is_not_one_line(self):
+        for title in ("", " ", "one\ntwo"):
+            with self.subTest(title=title):
+                self.assert_refused("--title must be one line of text", title=title)
+
+    # Refusals: the checks. Each one is tried on the first and on the second check card.
+    def each_check(self):
+        for card, prefix in (("t_a", "check"), ("t_b", "check2")):
+            with self.subTest(card=card):
+                saved = self.hermes()
+                yield card, f"{prefix} #19 @{self.head[:7]}"
+                self.set_hermes(**saved)
+
+    def test_refuses_without_the_second_check(self):
+        self.assert_refused("secondCheck is set; give --check2", checks=("--check", "t_a"))
+
+    def test_refuses_a_check_card_that_is_not_done(self):
+        for card, _ in self.each_check():
+            self.set_task(card, status="running")
+            self.assert_refused(f"check card {card} is running, not done", 2)
+
+    def test_refuses_a_card_of_another_role(self):
+        for card, _ in self.each_check():
+            self.set_task(card, assignee="if-worker")
+            self.assert_refused(f"check card {card} belongs to if-worker, not to if-checker")
+
+    def test_refuses_a_check_of_another_issue_or_commit(self):
+        for card, title in self.each_check():
+            for other in (title.replace("#19", "#20"), title[:-7] + "0000000"):
+                self.set_task(card, title=other)
+                self.assert_refused(f'check card {card} is not "{title}"')
+
+    def test_refuses_the_same_card_for_both_checks(self):
+        self.assert_refused(f'check card t_a is not "check2 #19 @{self.head[:7]}"',
+                            checks=("--check", "t_a", "--check2", "t_a"))
+
+    def test_refuses_a_check_card_without_a_verdict(self):
+        for card, _ in self.each_check():
+            for runs in ([], [{"metadata": None}], [{"metadata": {"headSha": self.head}}],
+                         [{"metadata": {"criteria": [{"status": "met"}]}}]):
+                self.patch_card(card, runs=runs)
+                self.assert_refused(f"check card {card} has no verdict")
+
+    def test_refuses_a_verdict_on_another_commit_or_a_short_sha(self):
+        for card, _ in self.each_check():
+            for sha in ("1" * 40, self.head[:7]):
+                self.verdict(card, "met", headSha=sha)
+                self.assert_refused(f"check card {card} names the commit {sha}, "
+                                    f"not the head {self.head}")
+
+    def test_refuses_a_verdict_without_criteria(self):
+        for card, _ in self.each_check():
+            self.verdict(card)
+            self.assert_refused(f"check card {card} has no criteria")
+
+    def test_refuses_one_criterion_not_met_in_only_one_check(self):
+        for card, _ in self.each_check():
+            for state in ("unmet", "unclear"):
+                self.verdict(card, "met", "met", state, "met", "met")
+                self.assert_refused(f"check card {card} has 1 criterion not met: 3 ({state})")
+
+    def test_names_each_criterion_that_is_not_met(self):
+        self.verdict("t_a", "met", "met", "unclear", "met", "unmet")
+        self.assert_refused("check card t_a has 2 criteria not met: 3 (unclear), 5 (unmet)")
+
+    def test_a_criterion_without_a_status_is_not_met(self):
+        self.verdict("t_a", "met", None)
+        self.assert_refused("check card t_a has 1 criterion not met: 2 (no status)")
+
+    def test_refuses_two_checks_with_different_counts(self):
+        self.verdict("t_b", *["met"] * 4)
+        self.assert_refused("the two checks have 5 and 4 criteria")
+
+    def test_refuses_a_conflict_that_only_the_remote_base_has(self):
+        self.commit(self.BASE, "b.txt", "sibling\n")
+        git(self.project, "branch", "-D", self.BASE)
+        git(self.project, "update-ref", f"refs/remotes/origin/{self.BASE}", "origin/main")
+        self.assert_refused(f"pull request #34 conflicts with {self.BASE}")
+
+    # The merge call and the second run
+    def test_stops_when_the_merge_call_did_not_merge(self):
+        for code in (0, 1):
+            with self.subTest(exit=code):
+                self.set_forge(merge_does="nothing", merge_exit=code)
+                board, refs, trees = self.world()[1], *self.world()[2:5:2]
+                self.assert_fails(self.merge(), "merge: pull request #34 is not merged after the "
+                                                "merge call; nothing was cleaned up")
+                self.assertEqual(self.gh()["labels"], ["status:in-review", "bug"])
+                self.assertEqual((self.world()[1], *self.world()[2:5:2]), (board, refs, trees))
+        self.assertEqual([argv[:2] for argv in self.writes()],
+                         [self.ready, ["pr", "merge"], ["pr", "merge"]])
+        self.assertEqual(self.git_writes(), [])
+
+    def test_goes_on_when_the_merge_call_fails_after_the_merge(self):
+        self.set_forge(merge_exit=1)
+        self.assertEqual(self.merged(), self.output())
+        self.assert_finished()
+
+    def test_stops_when_another_commit_was_merged(self):
+        self.set_forge(merge_does="other_head")
+        board = self.hermes()
+        self.assert_fails(self.merge(), f"merge: pull request #34 was merged at {'e' * 40}, not at "
+                                        f"the checked commit {self.head}; nothing was cleaned up")
+        self.assertEqual(self.gh()["labels"], ["status:in-review", "bug"])
+        self.assertEqual(self.hermes(), board)
+        self.assertEqual(self.git_writes(), [])
+        self.assertNotEqual(git(self.project, "ls-remote", "--heads", "origin", BRANCH), "")
+
+    def assert_second_run(self, message, repair):
+        self.assert_fails(self.merge(), message)
+        repair()
+        self.assertEqual(self.merged(), self.output())
+        self.assert_finished()
+        self.assertEqual(len(self.merges()), 1)
+
+    def test_second_run_after_a_check_worktree_that_stays(self):
+        git(self.project, "worktree", "remove", "-f", str(self.trees[1]))
+        self.trees[1].mkdir()
+        self.assert_second_run(
+            f"remove check worktree: fatal: '{self.trees[1]}' is not a working tree",
+            self.trees[1].rmdir)
+
+    def test_second_run_after_a_card_that_does_not_complete(self):
+        self.set_board(failComplete=True)
+        self.assert_second_run("complete: fake hermes: the board is locked",
+                               lambda: self.set_board(failComplete=False))
+
+    def test_second_run_after_a_remote_branch_that_stays(self):
+        git(self.bare, "config", "receive.denyDeletes", "true")
+        self.assert_second_run(
+            f"delete remote branch: error: failed to push some refs to '{self.bare}'",
+            lambda: git(self.bare, "config", "receive.denyDeletes", "false"))
+
+    def test_second_run_after_a_label_that_stays(self):
+        self.set_forge(fail_on="edit 19")
+        self.assert_second_run(self.label_error, lambda: self.set_forge(fail_on=None))
+
+    @property
+    def label_error(self):
+        return f"forge: {FAKE_GH} issue edit failed: boom"
+
+    def test_a_run_after_a_complete_run_changes_nothing(self):
+        self.merged()
+        before, count = self.world(), len(self.writes())
+        self.assertEqual(self.merged(), self.output())
+        self.assertEqual(self.world(), before)
+        self.assertEqual(len(self.writes()), count)
+
+
+class MergeGiteaTest(MergeTest):
+    """Every case of MergeTest on Gitea, and the calls of `tea`."""
+
+    forge = "gitea"
+    ready = ["pr", "edit"]
+
+    @property
+    def label_error(self):
+        return f"forge: {FAKE_GH.parent / 'tea'} issues edit failed: boom"
+
+    def test_merges_a_member_with_two_green_checks(self):
+        self.assertEqual(self.merged(), self.output())
+        repo = "/repos/{owner}/{repo}"
+        view = ("tea", ["api", f"{repo}/pulls/34"])
+        issue = [("tea", ["api", f"{repo}/issues/19"]),
+                 ("tea", ["api", f"{repo}/issues/19/comments"])]
+        self.assertEqual(self.calls(), [
+            ("hermes", ["show", "t_w", "--json"]),
+            view,
+            ("hermes", ["show", "t_a", "--json"]),
+            ("hermes", ["show", "t_b", "--json"]),
+            ("tea", ["pr", "edit", "34", "--ready"]),
+            ("tea", ["pr", "merge", "34", "--style", "squash", "--title", "Add the demo (#34)",
+                     "--message", "[skip ci]"]),
+            view,
+            ("hermes", ["complete", "t_w", "--summary", FINISH_SUMMARY]),
+            *issue,
+            ("tea", ["issues", "edit", "19", "--add-labels", "status:batched",
+                     "--remove-labels", "status:in-review"]),
+            *issue])
+        self.assert_finished()
+
+    def test_does_not_mark_a_ready_pull_request_ready(self):
+        self.set_pr(draft=False)
+        self.merged()
+        self.assertEqual([argv[:2] for argv in self.writes()],
+                         [["pr", "merge"], ["complete", "t_w"], ["issues", "edit"]])
+
+    def test_second_run_when_the_branch_is_gone(self):
+        # Gitea then gives refs/pull/34/head as the `ref` of the head.
+        self.set_forge(fail_on="edit 19")
+        self.assert_second_run(self.label_error, lambda: (self.set_forge(fail_on=None),
+                                                          self.set_pr(gone=True)))
+
+
+class FinishBatchedTest(MemberCase):
+    """`finish --status status:batched` needs a merged pull request; the other forms do not."""
+
+    def finish(self, *extra):
+        return self.cli("finish", "--issue", "19", "--card", "t_w", *extra)
+
+    def assert_finish_refused(self, message):
+        before = self.world()
+        self.assert_fails(self.finish("--status", "status:batched"), f"finish: {message}")
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.git_writes(), [])
+        self.assertEqual(self.world(), before)
+
+    def test_refuses_an_open_and_a_closed_pull_request(self):
+        for state in ("OPEN", "CLOSED"):
+            with self.subTest(state=state):
+                self.set_pr(state=state)
+                self.assert_finish_refused(
+                    f"pull request #34 of branch issue/19-demo is {state}, not merged")
+
+    def test_refuses_a_branch_without_a_pull_request(self):
+        self.set_forge(prs={})
+        self.assert_finish_refused("branch issue/19-demo has no pull request")
+
+    def test_refuses_a_card_without_a_branch(self):
+        self.set_task("t_w", branch_name=None)
+        self.assert_finish_refused("card t_w has no branch")
+
+    def test_finishes_a_member_that_is_merged(self):
+        self.set_pr(state="MERGED")
+        result = self.finish("--status", "status:batched")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "card": "t_w", "issue": 19, "worktreeRemoved": True, "branchDeleted": True,
+            "remoteBranchDeleted": True, "status": "status:batched"})
+        self.assertEqual(self.gh()["labels"], ["bug", "status:batched"])
+
+    def test_the_other_forms_do_not_read_the_pull_request(self):
+        for extra in ((), ("--status", "status:blocked")):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.finish(*extra).returncode, 0)
+        self.assertEqual([argv for _, argv in self.calls() if argv[0] == "pr"], [])
 
 
 if __name__ == "__main__":

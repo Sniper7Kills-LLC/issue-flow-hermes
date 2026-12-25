@@ -4,8 +4,8 @@
     python3 cards.py [--project DIR] [--board SLUG] <command> ...
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
-answer, block-reason, finish, verify, verify-verdict, review-card, wait.
-See docs/phase2-contract.md sections 5, 8.1, 9.1 and 12.25.
+answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait.
+See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25 and 12.26.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -528,15 +528,132 @@ def cmd_review_card(ctx, args):
             "model": model}
 
 
-def cmd_finish(ctx, args):
-    data = ctx.show(args.card)
+def check_card_criteria(ctx, card, title, head):
+    """Return the number of criteria of a green check card of the commit `head`, else fail."""
+    data = ctx.show(card)
     task = data["task"]
     if task["status"] != "done":
-        ctx.kanban("complete", "complete", args.card, "--summary",
-                   args.summary or "sub-merge verified by the PM")
+        fail("merge", f"check card {card} is {task['status']}, not done", 2)
+    if task.get("assignee") != "if-checker":
+        fail("merge", f"check card {card} belongs to {task.get('assignee')}, not to if-checker")
+    if task.get("title") != title:
+        fail("merge", f'check card {card} is not "{title}"')
+    runs = data.get("runs") or []
+    verdict = runs[-1].get("metadata") if runs else None
+    if (not isinstance(verdict, dict) or not isinstance(verdict.get("headSha"), str)
+            or not isinstance(verdict.get("criteria"), list)):
+        fail("merge", f"check card {card} has no verdict")
+    if verdict["headSha"] != head:
+        fail("merge", f"check card {card} names the commit {verdict['headSha']}, "
+                      f"not the head {head}")
+    criteria = verdict["criteria"]
+    if not criteria:
+        fail("merge", f"check card {card} has no criteria")
+    states = [c.get("status") if isinstance(c, dict) else None for c in criteria]
+    bad = [f"{i} ({state or 'no status'})" for i, state in enumerate(states, 1) if state != "met"]
+    if bad:
+        fail("merge", f"check card {card} has {len(bad)} "
+                      f"{'criterion' if len(bad) == 1 else 'criteria'} not met: {', '.join(bad)}")
+    return len(criteria)
+
+
+def check_conflict(ctx, pr, remote):
+    base = f"refs/remotes/{remote}/{pr['base']}"
+    ctx.git("merge", "fetch", "-q", remote, f"+refs/heads/{pr['base']}:{base}",
+            f"refs/heads/{pr['branch']}")
+    result = ctx.git_ok("merge-tree", "--write-tree", base, pr["headSha"])
+    if result.returncode == 1:
+        fail("merge", f"pull request #{pr['number']} conflicts with {pr['base']}")
+    if result.returncode != 0:
+        detail = result.stderr.strip().splitlines()
+        fail("merge", detail[-1] if detail else "git merge-tree failed")
+
+
+def cmd_merge(ctx, args):
+    """Merge one member with green checks on its head commit, then finish it (contract 12.26)."""
+    n, number = args.issue, args.pr
+    if len(args.title.splitlines()) != 1 or not args.title.strip():
+        fail("merge", "--title must be one line of text")
+    task = ctx.show(args.card)["task"]
+    # `done` is for a second run after a failure in the clean-up of a merged pull request.
+    if task["status"] not in ("review", "done"):
+        fail("merge", f"card {args.card} is {task['status']}, not review", 2)
+    branch = task.get("branch_name") or ""
+    if not branch.startswith(f"issue/{n}-"):
+        fail("merge", f"card {args.card} has the branch {branch or 'none'}, "
+                      f"not a branch of issue #{n}")
+
+    pr = forge_call(forge.pr_view, ctx.project, number)
+    merged, head = pr["state"] == "MERGED", pr["headSha"]
+    if task["status"] == "done" and not merged:
+        fail("merge", f"card {args.card} is done, not review", 2)
+    if pr["state"] not in ("OPEN", "MERGED"):
+        fail("merge", f"pull request #{number} is {pr['state']}, not open")
+    if pr["branch"] != branch:
+        fail("merge", f"pull request #{number} has the branch {pr['branch']}, not {branch}")
+    if not pr["base"].startswith(("epic/", "batch/")):
+        fail("merge", f"pull request #{number} goes into {pr['base']}, "
+                      "not into an integration branch")
+
+    if ctx.setting("secondCheck") is not None and not args.check2:
+        fail("merge", "secondCheck is set; give --check2")
+    count = check_card_criteria(ctx, args.check, f"check #{n} @{head[:7]}", head)
+    if args.check2:
+        second = check_card_criteria(ctx, args.check2, f"check2 #{n} @{head[:7]}", head)
+        if second != count:
+            fail("merge", f"the two checks have {count} and {second} criteria")
+
+    if not merged:
+        check_conflict(ctx, pr, args.remote)
+        if pr["draft"]:
+            forge_call(forge.pr_ready, ctx.project, number)
+        try:
+            forge.pr_merge_squash(ctx.project, number, f"{args.title} (#{number})", "[skip ci]",
+                                  head)
+        except forge.ForgeError:
+            pass  # The call can fail after the forge merged. Only the next read decides.
+        pr = forge_call(forge.pr_view, ctx.project, number)
+        if pr["state"] != "MERGED":
+            fail("merge", f"pull request #{number} is not merged after the merge call; "
+                          "nothing was cleaned up")
+        if pr["headSha"] != head:
+            fail("merge", f"pull request #{number} was merged at {pr['headSha']}, not at the "
+                          f"checked commit {head}; nothing was cleaned up")
+
+    remove_check_tree(ctx, n)
+    remove_check_tree(ctx, n, second=True)
+    return {"pr": number, "headSha": head, "mergeSha": pr["mergeSha"], "base": pr["base"],
+            "criteria": count,
+            **finish_card(ctx, task, args.card, n, args.remote, status="status:batched")}
+
+
+def cmd_finish(ctx, args):
+    task = ctx.show(args.card)["task"]
+    if args.status == "status:batched":
+        # A member that is not merged would lose its remote branch, and that closes its
+        # pull request (contract 12.26).
+        branch = task.get("branch_name")
+        if not branch:
+            fail("finish", f"card {args.card} has no branch")
+        pr = forge_call(forge.pr_of_branch, ctx.project, branch)
+        if pr is None:
+            fail("finish", f"branch {branch} has no pull request")
+        if pr["state"] != "MERGED":
+            fail("finish", f"pull request #{pr['number']} of branch {branch} is {pr['state']}, "
+                           "not merged")
+    return finish_card(ctx, task, args.card, args.issue, args.remote, args.status, args.summary,
+                       args.keep_remote_branch)
+
+
+def finish_card(ctx, task, card, issue, remote, status=None, summary=None,
+                keep_remote_branch=False):
+    """Complete the card, delete its member branch once the worktree is gone, set the label."""
+    if task["status"] != "done":
+        ctx.kanban("complete", "complete", card, "--summary",
+                   summary or "sub-merge verified by the PM")
     branch = task.get("branch_name") or ""
     tree_path = task.get("workspace_path") or str(ctx.project / ".worktrees"
-                                                   / f"worker_{args.issue}")
+                                                   / f"worker_{issue}")
     tree_gone = not Path(tree_path).exists()
     branch_deleted = remote_deleted = False
     # Only a member branch is deleted. Any other branch name on the card is left alone;
@@ -546,17 +663,17 @@ def cmd_finish(ctx, args):
         if ctx.git_ok("show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
             ctx.git("delete local branch", "branch", "-D", branch)
         branch_deleted = True
-        if not args.keep_remote_branch:
-            result = ctx.git_ok("push", args.remote, "--delete", branch)
+        if not keep_remote_branch:
+            result = ctx.git_ok("push", remote, "--delete", branch)
             if result.returncode != 0 and "remote ref does not exist" not in result.stderr:
                 detail = result.stderr.strip().splitlines()
                 fail("delete remote branch", detail[-1] if detail else "git push failed")
             remote_deleted = True
-    if args.status:
-        forge_call(forge.status_set, ctx.project, args.issue, args.status)
-    return {"card": args.card, "issue": args.issue, "worktreeRemoved": tree_gone,
+    if status:
+        forge_call(forge.status_set, ctx.project, issue, status)
+    return {"card": card, "issue": issue, "worktreeRemoved": tree_gone,
             "branchDeleted": branch_deleted, "remoteBranchDeleted": remote_deleted,
-            "status": args.status}
+            "status": status}
 
 
 def cmd_wait(ctx, args):
@@ -668,6 +785,8 @@ def build_parser():
     add("review-card", role={"required": True, "choices": ("auditor", "explorer", "scribe")},
         run=req, brief_file=req, flow={}, base={}, round={"type": int, "default": 1},
         tier={"choices": tiers}, model={}, title={}, max_runtime={}, remote={"default": "origin"})
+    add("merge", issue=req_int, card=req, pr=req_int, check=req, check2={}, title=req,
+        remote={"default": "origin"})
     add("finish", issue=req_int, card=req, summary={}, status={},
         keep_remote_branch={"action": "store_true"}, remote={"default": "origin"})
     add("wait", card={"action": "append", "required": True},
@@ -679,7 +798,7 @@ COMMANDS = {"launch": cmd_launch, "check": cmd_check, "check-verdict": cmd_check
             "rework": cmd_rework, "checkpoint": cmd_checkpoint, "escalate": cmd_escalate,
             "step-up": cmd_step_up, "answer": cmd_answer, "block-reason": cmd_block_reason,
             "verify": cmd_verify, "verify-verdict": cmd_verify_verdict, "finish": cmd_finish,
-            "review-card": cmd_review_card, "wait": cmd_wait}
+            "review-card": cmd_review_card, "wait": cmd_wait, "merge": cmd_merge}
 
 
 def main(argv=None):
