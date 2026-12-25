@@ -1171,6 +1171,13 @@ class Owner(OwnerBase):
         self.fails("set", "--slug", "widgets", "--owner", "thebeast", text="put back")
         self.assertEqual(self.snapshot(self.repo), before)
 
+    def test_a_bad_local_file_stops_set_owner_before_config_yaml_changes(self):
+        self.bound()
+        (self.repo / self.LOCAL).write_text("[1]")
+        before = self.snapshot(self.repo)
+        self.fails("set", "--slug", "widgets", "--owner", "thebeast", text="is not a JSON object")
+        self.assertEqual(self.snapshot(self.repo), before)
+
     def test_set_owner_stands_alone(self):
         self.bound()
         before = self.snapshot(self.repo)

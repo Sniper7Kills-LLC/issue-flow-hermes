@@ -90,14 +90,16 @@ same commit. Every file under `U/` at the locked commit has exactly one entry.
   `modelStandard`, `modelStrong`. A missing file or key means "no model override" for
   `light` and `standard`, and an error for `strong`. Two optional keys hold an object
   `{"model", "provider"}` each: `secondCheck` and `designWorker` (section 12.19).
-- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug; and
+- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug;
   `notifyTarget`, optional, the `hermes send --to` target for milestone notices (read by
-  the PM, not by a script).
+  the PM, not by a script); and `owner`, optional, the machine that owns the project
+  (section 12.20).
 - Board resolution in `cards.py`: `--board`, then the environment variable
   `ISSUE_FLOW_BOARD`, then the local file. None of them: exit 1.
 - `.issue-flow.json` `forge.type` (`github` or `gitea`) is read by `forge.py` (section 4).
 
-No script writes any of these files.
+`projects.py` writes the local file (sections 10.2 and 12.20). No script writes the other two
+files.
 
 ## 4. `skills/issue-flow-pm/scripts/forge.py`
 
@@ -2040,7 +2042,7 @@ this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,
 
 - An entry without the key is owned by `local`.
 - `add` writes `"owner": "local"`. It removes an `owner` key that the local file of the clone
-  still has.
+  still has. `set` of a project that `local` owns does the same.
 - `list` and `show` always print `owner`, also for an entry without the key.
 - A read command never writes the registry.
 
@@ -2077,7 +2079,8 @@ An id that breaks the pattern exits 1:
 projects.py: machine id 'a b' is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{0,63}
 ```
 
-The function `change_owner` does these steps in this order:
+The function `change_owner` first reads the local file of the clone. A file that is not a JSON
+object stops the command before any write. Then the function does these steps in this order:
 
 1. The channel. When `M` is another machine, it removes the route, the channel prompt and the
    free response entry of the project's channel. When `M` is `local` and the entry has a
@@ -2087,7 +2090,7 @@ The function `change_owner` does these steps in this order:
    `notifyTarget` of the entry, as `set` does.
 3. The registry. It stores `owner`. `discordChannel` and `notifyTarget` stay in the entry.
 
-The registry is written last. After a failure the old owner stays, and the same command
+The function writes the registry last. After a failure the old owner stays, and the same command
 completes the change. The same owner again gives the same end state and exit 0.
 
 The output is that of `set`. `gateway` is there when the route changed, also when the command
@@ -2101,8 +2104,8 @@ no saved SSH machine 'aibox' on this host; its status cannot be read here
 **Saved SSH machines.** `load_machines(home)` reads the `connections` list of
 `<hermes home>/gateway-connections.json`, the file of the Hermes desktop app. It gives
 `{id, label, host, user, port, key, hermes}` for each `kind: ssh` entry. It leaves out an entry
-whose `host` or `user` `ssh` could read as an option. A missing or unreadable file gives no
-machines.
+whose `host` or `user` is not a plain name of letters, digits, `.`, `_` and `-`. So no value
+can reach `ssh` as an option. A missing or unreadable file gives no machines.
 
 **`cards.py`.** `.issue-flow.hermes.local.json` of `--project` can have an `owner` other than
 `local`. Then every command except `block-reason`, `check-verdict` and `verify-verdict` writes

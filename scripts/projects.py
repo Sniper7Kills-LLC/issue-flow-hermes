@@ -2547,12 +2547,15 @@ def change_owner(home, settings, data, entry, owner):
     """Give the project to `owner` and return the output of `set`. The caller holds the registry lock.
 
     The channel is bound only on the owner, so another owner removes the three writes and `local`
-    makes them again. The registry is written last: after a failure the old owner stays, and the
-    same call completes the change.
+    makes them again. This function writes the registry last: after a failure the old owner stays,
+    and the same call completes the change.
     """
     check_machine(owner)
     channel = entry.get("discordChannel")
     path = Path(entry["path"])
+    clone = is_git_repo(path)
+    if clone and (path / LOCAL_FILE).exists():
+        read_json_object(path / LOCAL_FILE, "local settings file")  # a bad file must stop before config.yaml changes
     warnings, change = [], {}
     if owner == "local" and channel:
         need_pm_profile(home, settings)
@@ -2561,7 +2564,7 @@ def change_owner(home, settings, data, entry, owner):
         change = bind_channel(home, settings, entry, guild)
     elif channel:
         change = unbind_channel(home, entry["slug"], channel)
-    if is_git_repo(path):
+    if clone:
         write_local_file(path, entry["board"], entry.get("notifyTarget"), owner)
         ensure_excluded(path)
     entry["owner"] = owner
