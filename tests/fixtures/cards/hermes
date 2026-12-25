@@ -53,7 +53,10 @@ if cmd == "create":
                                     "title": rest[0],
                                     "branch_name": opt("--branch"),
                                     "workspace_path": ws.split(":", 1)[1] if ws else None,
-                                    "model_override": opt("--model")},
+                                    "model_override": opt("--model"),
+                                    # As the real CLI, which drops a byte order mark.
+                                    "body": open(opt("--body-file"),
+                                                 encoding="utf-8-sig").read()},
                            "comments": [], "runs": []}
     state["keys"][key] = cid
     save()

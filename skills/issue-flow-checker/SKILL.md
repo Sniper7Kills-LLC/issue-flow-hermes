@@ -45,8 +45,26 @@ criteria:
   merge, stash, reset a branch, or change a tracked file. Never write to the tracker: no
   comment, no label, no PR change. `gh` and `tea` are not part of this job. Your profile
   has a guard hook that blocks these calls, but do not depend on it.
-- **Your scratch files go in a directory of your own, outside the worktree.** Make it with
-  `mktemp -d` in a `terminal` call of its own, and put every probe input and output there.
+- **Your scratch files go in the directory of your card, outside the worktree.** Make it at
+  startup, in a `terminal` call of its own. Type your card id in place of `<card id>`; no
+  shell variable holds it:
+  ```bash
+  export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
+  ```
+  Put every probe input, output, log and copy there. `TMPDIR` stays set in your shell, so
+  `mktemp -d` and the test runs use the directory, too. Do not delete it: the PM's `cards.py`
+  removes it after your verdict.
+- **Make at most one copy of the repository in one run**, and only when a probe must build or
+  change the code. Use that copy for every probe. Run these commands in your worktree root:
+  ```bash
+  mkdir -p "$TMPDIR/copy" && git archive HEAD | tar -x -C "$TMPDIR/copy"
+  ln -s "$PWD/node_modules" "$TMPDIR/copy/node_modules"
+  ```
+  The copy holds the tracked files of `headSha`, without `.git`. The guard blocks `git clone`
+  and `git worktree add`. Never copy the dependencies: the second command links them. Write
+  the dependency directory of the project in place of `node_modules`, and leave the command
+  out when the project has none. Never change a file below the link, because it is the
+  directory of your worktree.
 - **A refused command stays refused.** Never reach the same result another way. Name the
   command in `notes`. A criterion that you then cannot observe is `unclear`. Inline
   interpreter code is always refused (`execute_code`, `python3 -c`, `node -e`, a heredoc into
