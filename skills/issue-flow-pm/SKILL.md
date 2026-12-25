@@ -35,8 +35,8 @@ wrong by hand. Run them as `python3 ${HERMES_SKILL_DIR}/scripts/<name>`:
   with `forge.py sublink <epic> <child>` (GitHub only).
 - `cards.py`: `launch` (and `launch --fix`), `check`, `check-verdict`, `rework`,
   `checkpoint`, `escalate`, `step-up`, `answer`, `block-reason`, `verify`,
-  `verify-verdict`, `merge`, `finish`. Each command makes the Kanban change and its forge trace (label and comment)
-  together. It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
+  `verify-verdict`, `merge`, `finish`, `sweep`, `requeue`. Each command makes the Kanban change and its forge trace (label and comment)
+  together (`requeue` has no forge trace). It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
   `board` in `.issue-flow.hermes.local.json`.
 - `preflight.py`, `worktree.py`, `state_cas.py`, `verify_claim.py`, `verify_ci_ran.py`
   and `gitea-ci-watch.sh`, named where they are used.
@@ -397,7 +397,7 @@ is an accelerator, never a dependency.
    escalation are new runs of the same card in the same tree. The path is
    `workspace_path` in `hermes kanban --board <slug> show <card> --json`, and the worker
    also reports its `pwd` as `worktree` in its verdict. Hermes removes the tree when the
-   card completes (`cards.py finish`) and the tree is clean and fully pushed. You pass no
+   card completes (`cards.py merge` for a member, `cards.py finish` for the others) and the tree is clean and fully pushed. You pass no
    path in. See [references/worktrees.md](references/worktrees.md).
    Plain `git worktree add` stays available to you for integration-branch work
    (CI trigger commits, suite runs) — drive it with `git -C <path>`, and put the tree under
@@ -428,6 +428,10 @@ is an accelerator, never a dependency.
    - Issues `status:in-progress` with no open card, no worktree and no PR → resume or reset to `status:ready`.
    - If a card is open, start `cards.py wait` for it (Stage C, *Reading a worker
      notification*) before you launch any card.
+13. **Remove old scratch directories.** After the state recovery, run
+    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py sweep` once. It removes the scratch
+    directories of the cards of this board that are `done` or `archived`. It keeps the ones of
+    live cards. Put a text under `warnings` in the digest.
 
 ---
 
@@ -763,12 +767,20 @@ the session (verified in the exit test of 2026-12-01). `cards.py wait` is the on
 
   It only reads the board. It prints one JSON line and exits 0 when one of these is true:
   - `reason` `card`: a named card is in `review`, `blocked`, `done` or `archived`;
-  - `reason` `parked`: a parked card is new, gone or in another status. A parked card has
-    no assignee, and its title starts with `WILL:`, `OPS:` or `AIBOX:`;
+  - `reason` `held`: a named card is in `ready`, and Hermes does not start it. A comment
+    with a full PR URL holds it (the guard `active_pr`);
+  - `reason` `parked`: a parked card is new, gone, in another status, or has a new comment.
+    A parked card has no assignee, and its title starts with `WILL:`, `OPS:` or `AIBOX:`;
   - `reason` `timeout`: 520 seconds are over (`--timeout`).
 
   `cards` holds each named card with its `status`. Its `ready` is true when that status is
-  one of the four above. `parked` holds the changed parked cards with `from` and `to`.
+  `review`, `blocked`, `done` or `archived`. A held card has `held`. `parked` holds the
+  changed parked cards with `from` and `to`.
+- Give the `seen` text of the last wait to the next one with `--seen`. A change between the
+  two waits then ends the next wait at once. Without it, that change is lost. The first wait
+  of a session has no `--seen`.
+- After `held` as the `reason`, run `cards.py requeue --card <id>` for each card with
+  `held`. Then wait again.
 - With an operator at the keyboard: run it in the background,
   `terminal(background=true, notify=true)`, and end your turn. Its exit notice starts your
   next turn. Start it again after each exit while cards are open.
@@ -842,13 +854,13 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
 - **`ready-to-merge`** → sub-merge below (never on the worker's word alone):
   1. Verify: all PR threads resolved, PR targets the **integration branch**, worker reported the **local checks green** (`localChecks` in its verdict), and the session's `practices` were met (tests-first evidence, E2E where required, coverage threshold, commit style, docs — see [session-config.md](references/session-config.md)). When the PR adds or changes tests, `localChecks` must also carry the **pre-patch check** — the new tests were run against the pre-patch code and failed (the `issue-flow-worker` runbook, Verify): a test that already passed before the change is evidence of nothing, and its green is permanent. Missing or unstated goes back to the worker like any other unevidenced practice. A practice missed without a stated reason goes back to the worker; it is not waived at the gate. No provider CI to wait for.
   1b. **Acceptance criteria gate.** The worker returns `criteria: [{text, met, evidence}]` — one entry per acceptance criterion in the issue body. Check the list is **complete** (every criterion in the issue appears) and that each `met: true` carries real evidence (a test name, a command output, a file:line). Any criterion `met: false`, missing, or evidenced only by "implemented" goes **back to the worker** with the specific criterion quoted; a criterion the worker argues is wrong or unbuildable is a product question → `forge.issue.status.set <n> status:needs-feedback` (removes `status:in-review`), not a waiver. Acceptance criteria are the definition of done that `spec-to-issues` wrote down — this is where they are enforced, not months later in `project-review`. **Send a member back from this step once.** That send-back is the member's one rework round. When the next verdict arrives, run the independent check of step 1c on its head whatever the verdict claims, and act on the check's result: a criterion still `unmet` or `unclear` is the re-check failure of *Escalation* below, not a second send-back.
-  1c. **Independent criteria check.** The worker's `criteria` list is its own claim, and step 1b checks only that each claim has evidence. In the batch #115 eval, a standard-tier worker on `worker-hard-error-lines` changed 2 of the 3 files its fix needed, and 3 of 4 hidden tests failed. Its verdict still said "4 criteria met", and step 1b passed it. So when steps 1 and 1b pass, run the criteria checker before any merge. **First look for a conflict with the integration branch**: `git fetch <remote>`, then `git merge-tree --write-tree <remote>/<integration-branch> <PR head SHA>`. Exit 1 is a conflict: do step 2 now, because a check of this head is lost. **Check two members that change the same file one after the other**: start the checks of the second one after the first one is merged and the second one has no conflict. Two such members checked at the same time can conflict after the checks, and that costs both checks again. Then write the checker's brief to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py check --issue <n> --head-sha <PR head SHA> --brief-file <file> --tier standard` (or `--tier strong`; never lower). It makes a worktree detached at that SHA (`.worktrees/check_<n>`) and a card for the `if-checker` profile in it. Its runbook is the `issue-flow-checker` skill (installed in the `if-checker` profile). The brief holds `issue`, `head` (`<remote>/issue/<n>-<slug>`), `headSha` (the PR head SHA), `base` (the integration branch), `remote`, `testCommand`, and `criteria`: the acceptance criteria quoted from the issue body, numbered. **Never put the worker's verdict, its `criteria` or its `localChecks` in the brief.** The check is independent only while the checker cannot read the worker's claims. Do not wait in a turn for it: the checker card's `completed` event is your next turn (*Reading a worker notification*). Then run `cards.py check-verdict --issue <n> --card <checker card>` (exit 2: the card is not `done` yet), which prints the verdict and removes the check worktree, and act on its `criteria`:
+  1c. **Independent criteria check.** The worker's `criteria` list is its own claim, and step 1b checks only that each claim has evidence. In the batch #115 eval, a standard-tier worker on `worker-hard-error-lines` changed 2 of the 3 files its fix needed, and 3 of 4 hidden tests failed. Its verdict still said "4 criteria met", and step 1b passed it. So when steps 1 and 1b pass, run the criteria checker before any merge. **First look for a conflict with the integration branch**: `git fetch <remote>`, then `git merge-tree --write-tree <remote>/<integration-branch> <PR head SHA>`. Exit 1 is a conflict: do step 2 now, because a check of this head is lost. **Check two members that change the same file one after the other**: start the checks of the second one after the first one is merged and the second one has no conflict. Two such members checked at the same time can conflict after the checks, and that costs both checks again. Then write the checker's brief to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py check --issue <n> --head-sha <PR head SHA> --brief-file <file> --tier standard` (or `--tier strong`; never lower). It makes a worktree detached at that SHA (`.worktrees/check_<n>`) and a card for the `if-checker` profile in it. Its runbook is the `issue-flow-checker` skill (installed in the `if-checker` profile). The brief holds `issue`, `head` (`<remote>/issue/<n>-<slug>`), `headSha` (the PR head SHA), `base` (the integration branch), `remote`, `testCommand`, and `criteria`: the acceptance criteria quoted from the issue body, numbered. **Never put the worker's verdict, its `criteria` or its `localChecks` in the brief.** The check is independent only while the checker cannot read the worker's claims. Wait for it with `cards.py wait --card <checker card>` (*Reading a worker notification*). Then run `cards.py check-verdict --issue <n> --card <checker card>` (exit 2: the card is not `done` yet), which prints the verdict and removes the check worktree, and act on its `criteria`:
      - **Every criterion `met`** → go on to step 2. Merge only the commit the checker checked: if the PR head is no longer its `headSha`, run the check again.
      - **Any criterion `unmet` or `unclear`** → send the member back to the worker for **one rework round** (see "Anything that goes back to the worker" below). Quote each such criterion with the checker's `status` and `evidence`. Do not change the label. When the worker returns `ready-to-merge` again, run the whole gate again, with a new check on the new head.
      - **The re-check after that rework round still has a criterion `unmet` or `unclear`** → do not send it back a second time. Escalate the issue to the strong tier (see "Escalation to the strong tier" below), with the re-check's findings.
      - **No verdict JSON** → archive the checker card (`hermes kanban --board <slug> archive <card>`) and run `cards.py check` once more. The archive is required: at the same SHA, `cards.py check` returns the old card until it is archived, and after the archive the same command makes a new card. If the second check also returns no verdict, do not merge. Keep the member `status:in-review` and name it in the next digest.
 
-     **Second check on another vendor.** When `.issue-flow.hermes.json` has `secondCheck` (a model and a provider of another vendor), every member gets two checks of the same commit, and one model's blind spot does not decide a merge. Right after `cards.py check`, run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py check --second --issue <n> --head-sha <the same SHA> --brief-file <the same file>` (no `--tier`, no `--model`). It makes a second worktree (`.worktrees/check2_<n>`) and a second `if-checker` card, on the `secondCheck` model. Both cards run at the same time. Wait for both `completed` events, then read each: `cards.py check-verdict --issue <n> --card <first card>` and `cards.py check-verdict --second --issue <n> --card <second card>`. Apply the rules above to the two verdicts together:
+     **Second check on another vendor.** When `.issue-flow.hermes.json` has `secondCheck` (a model and a provider of another vendor), every member gets two checks of the same commit, and one model's blind spot does not decide a merge. Right after `cards.py check`, run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py check --second --issue <n> --head-sha <the same SHA> --brief-file <the same file>` (no `--tier`, no `--model`). It makes a second worktree (`.worktrees/check2_<n>`) and a second `if-checker` card, on the `secondCheck` model. Both cards run at the same time. Name both in `cards.py wait`. The wait ends at the first card, so wait once more for the second card. Then read each: `cards.py check-verdict --issue <n> --card <first card>` and `cards.py check-verdict --second --issue <n> --card <second card>`. Apply the rules above to the two verdicts together:
      - A criterion is `met` only when **both** verdicts say `met`. Go on to step 2 only when every criterion is `met` in both.
      - A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the one rework round. Quote it with the `status` and `evidence` of each checker, and name the model of each.
      - When the two verdicts disagree on a criterion, do not pick one. The rework note states both, and the worker answers the stricter one with evidence.
@@ -892,6 +904,19 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
      forge refused the merge: read the PR to find out why. Never finish such a member with
      `cards.py finish` or a label by hand: that would delete the branch of an open PR.
      `cards.py finish --status status:batched` refuses a member whose PR is not merged.
+
+     `pull request #<pr> was merged at <sha>, not at the checked commit <sha>` means that
+     a commit that no check saw is on the integration branch. Start both checks on the
+     merged commit (step 1c, with the first `<sha>` as `--head-sha` and as `headSha`).
+     Without `secondCheck` there is one check. When every criterion is `met`, run
+     `cards.py merge` again with the new check cards. It does the clean-up. When a check has
+     a finding, do not send the member back: its PR is closed. Launch a fix worker (C2 step
+     3) with `--slug check-<member>`, so that the finding becomes a fix pull request on the
+     integration branch. Its brief lists each such criterion with the `evidence` of the
+     checker under `plan:`. Before you merge that PR, run the suite on its head
+     ([worktrees.md](references/worktrees.md#suite-runs)). Do not re-trigger CI: the batch
+     is not complete. After that PR is merged, run `cards.py finish --issue <member> --card
+     <id> --status status:batched`.
   6. **Then the bookkeeping.** Tick its checkbox
      on the epic/batch tracking issue (edit only your own marker block — see [collaboration.md](references/collaboration.md)). Then read what `cards.py merge` printed. `"worktreeRemoved": false` means Hermes kept the tree because it holds uncommitted or unpushed work, and nothing was deleted: look at it (`git -C <worktree> status --short`). Once you know the merged PR holds the work, remove it with `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n> --merged` (it still refuses uncommitted changes: list those in the digest and ask the user) and run `cards.py finish` again to delete the branches ([worktrees.md](references/worktrees.md#teardown-is-still-the-pms-job)). Launch any member that was sequenced behind it. Free the slot → Stage A/B.
 
@@ -977,7 +1002,7 @@ parked work is entangled. That call is the PM's.
 4. **Conflict vs dev** (another batch landed first): resolve once, at this level — mechanical through a fix worker, semantic → park per policy.
 
    In this port you do not resolve a conflict by hand. You write no product code, and none of
-   the three direct pushes that the Hard rules allow is a conflict resolution. Find the conflict with
+   the two direct pushes that the Hard rules allow is a conflict resolution. Find the conflict with
    `git merge-tree --write-tree <remote>/<dev> <remote>/<integration-branch>` (exit 1 and a
    `CONFLICT` line mean a conflict). `<dev>` is the name of the dev branch (`main` on trunk).
    A conflict is mechanical when both sides add or change different things in the same
@@ -1073,7 +1098,7 @@ parked work is entangled. That call is the PM's.
    `status:` label and closes the issue. An issue that is already closed is not an error.
    A member that `Closes #` closed keeps its `status:batched` label: clear it with
    `python3 ${HERMES_SKILL_DIR}/scripts/forge.py status-clear <m>`.
-7. Tear down: sweep for leftovers with `git worktree list --porcelain`. For each tree under `.worktrees/` on this batch's `issue/*` branches, find its card. A card that is still open owns its tree: run `cards.py finish` on it when its issue is `status:batched`, and leave it when its issue is parked (list it in the digest). A tree whose card is `done` or `archived` is one Hermes kept because it held uncommitted or unpushed work: inspect it, then remove it with `worktree.py remove --task worker_<n> --merged` once its work is merged. Remove a leftover `.worktrees/check_<n>` with `git worktree remove -f -f` (`-f -f`: a killed run leaves a lock). Then `git worktree prune`, delete any member branch `cards.py finish` reported as kept, and delete the integration branch (the merge did if `--delete-branch`). This is `forge.branch.delete`: on GitHub, when the merge did not delete it, run `git push <remote> --delete <integration-branch>`; on Gitea, `tea pr clean <pr>` or the same `git push`.
+7. Tear down: sweep for leftovers with `git worktree list --porcelain`. For each tree under `.worktrees/` on this batch's `issue/*` branches, find its card. A card that is still open owns its tree: run `cards.py finish` on it when its issue is `status:batched`, and leave it when its issue is parked (list it in the digest). A tree whose card is `done` or `archived` is one Hermes kept because it held uncommitted or unpushed work: inspect it, then remove it with `worktree.py remove --task worker_<n> --merged` once its work is merged. Remove a leftover `.worktrees/check_<n>` with `git worktree remove -f -f` (`-f -f`: a killed run leaves a lock). Then `git worktree prune`, delete any member branch that `cards.py merge` or `cards.py finish` reported as kept, and delete the integration branch (the merge did if `--delete-branch`). This is `forge.branch.delete`: on GitHub, when the merge did not delete it, run `git push <remote> --delete <integration-branch>`; on Gitea, `tea pr clean <pr>` or the same `git push`.
 8. **Keep the spec honest** (when the project has one — see [spec-maintenance.md](references/spec-maintenance.md)): append a dated line to `docs/specs/spec.md` § Changelog for every scope decision this batch involved (ship-partial, an answered product question, a hotfix that changed behaviour), advance any fully-closed feature to `status: built`, and file a `type:spec-update` issue when the **documented behaviour** anywhere under `docs/specs/` actually diverged from what shipped — a `features/*.md`, or `spec.md`'s Terms, data model or cross-cutting concerns, which every worker and `spec-to-issues` read the same way. **Record any decision with lasting technical rationale as an ADR** in `docs/adr/` — a gate dispute resolved one way over another, an approach chosen against a considered alternative, a worker finding flagged `adr-worthy` — per [spec-maintenance.md](references/spec-maintenance.md); a `Carried forward` comment dies with the batch, an ADR does not, and ADRs apply even on a project with no spec. What does **not** earn one: a routine implementation choice, a decision already in the spec, anything with no alternative that was seriously considered — an ADR per batch is the churn signal, not the goal. Commit it all with the batch.
 9. Post a **status digest** (Stage E reporting). Hand off to **Stage D** if a deploy target exists.
 

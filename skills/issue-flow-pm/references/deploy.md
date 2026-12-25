@@ -236,7 +236,7 @@ turn.
 
 The PM names the card in `cards.py wait`, which ends when the card is `done` (SKILL.md Stage C,
 *Reading a worker notification*). Then `cards.py verify-verdict --card <id>` prints
-`{"card", "verdict", "summary"}`, where `verdict` is the verifier's JSON (exit 2 while the
+`{"card", "verdict", "summary", "scratchRemoved"}`, where `verdict` is the verifier's JSON (exit 2 while the
 card is not `done`). Its `screenshot` field is a path on this machine.
 
 When the browser does not start, the verifier itself falls back to an HTTP/content check
