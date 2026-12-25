@@ -552,6 +552,36 @@ def ensure_board(home, board, path):
     return created
 
 
+# ---- the Hermes project of a registered project (contract 12.17) ----------------------------
+
+def hermes_project(home, settings, slug, path, board):
+    """Give the PM profile a Hermes project for the folder: the group its chats and cards show under in
+    the app. (created, warning or None). Never raises: the registry entry is written already."""
+    pm_home = pm_profile_home(home, settings)
+    if not pm_home.is_dir():
+        return False, None                  # no profiles on this home: nothing to attach a project to
+    env = dict(os.environ, HERMES_HOME=str(pm_home))
+    try:
+        shown = run([hermes_bin(), "project", "show", slug], env=env, check=False)
+        if shown.returncode == 0:
+            primary = re.search(r"(?m)^\s+primary:\s+(.+)$", shown.stdout)
+            bound = re.search(r"(?m)^\s+board:\s+(.+)$", shown.stdout)
+            if not primary or os.path.abspath(primary.group(1).strip()) != str(path):
+                return False, (f"the Hermes project {slug} of profile {settings['pmProfile']} has another primary "
+                               f"folder ({primary.group(1).strip() if primary else 'none'}); it was not changed")
+            if not bound or bound.group(1).strip() != board:
+                run([hermes_bin(), "project", "bind-board", slug, board], env=env)
+            return False, None
+        made = run([hermes_bin(), "project", "create", slug, str(path), "--slug", slug, "--board", board],
+                   env=env, check=False)
+        if made.returncode != 0:
+            lines = (made.stderr or made.stdout or "").strip().splitlines()
+            return False, f"no Hermes project was made: {lines[-1] if lines else 'hermes project create failed'}"
+        return True, None
+    except ProjectsError as error:
+        return False, f"no Hermes project was made: {error}"
+
+
 def card_counts(home, board):
     """{status: count} from `hermes kanban --board B list --json`; None when it cannot be read."""
     result = run([hermes_bin(), "kanban", "--board", board, "list", "--json"], env=kanban_env(home),
@@ -2353,7 +2383,7 @@ def cmd_add(home, args):
         if channel or args.discord_create:
             need_pm_profile(home, settings)
         created = {"clone": False, "board": False, "channelPrompt": False, "repo": False,
-                   "route": False, "freeResponse": False}
+                   "route": False, "freeResponse": False, "hermesProject": False}
         url = None
         if args.create_repo:
             owner, name = repo_owner_name(args.create_repo, client, settings)
@@ -2405,6 +2435,8 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
         created.update(done)
     data["projects"].append(entry)
     write_json_atomic(registry_path(home), data)
+    created["hermesProject"], warning = hermes_project(home, settings, slug, path, board)
+    warnings += [warning] if warning else []
     out = {"project": entry, "created": created}
     if channel and gateway_note(created):
         out["gateway"] = gateway_note(created)
