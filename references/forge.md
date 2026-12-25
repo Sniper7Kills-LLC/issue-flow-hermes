@@ -168,6 +168,9 @@ On Gitea the JSON file holds the fields; build it with `jq -n --rawfile body <fi
 '{title: "WIP: <t>", head: "<branch>", base: "<base>", body: $body}' > <json>` so quoting
 cannot break it.
 
+**The merge rows are not for a batch member.** A member merges only through
+`cards.py merge` (see *Never let a merge write its own commit message* below).
+
 **Both merge rows are incomplete on purpose: always add the explicit message** (and check
 the branch afterwards) — see *Never let a merge write its own commit message* below. The
 default message decides whether the merged-into branch runs CI, and it differs per forge.
@@ -250,13 +253,21 @@ the integration branch starts a full run, so a batch of four members burns four 
 the "one CI run per batch" invariant is gone — visible only as runs nobody explains.
 
 State the message explicitly at every merge, with the token when the result must stay
-CI-free (sub-merge) and without it when the result must be tested (batch merge):
+CI-free (sub-merge) and without it when the result must be tested (batch merge).
 
-| | CI-free result (sub-merge into the integration branch) | CI-visible result (batch merge into dev) |
+**A batch member merges only through `cards.py merge`** (skill `issue-flow-pm`, Stage C1
+step 4). Never merge a member with `gh`, `tea` or the MCP: those calls do not read the
+criteria checks. The command writes the subject `<title> (#<pr>)` and the body `[skip ci]`
+itself, and it deletes the member branch only after the merge is confirmed.
+
+| | CI-free result (a member into the integration branch) | CI-visible result (batch merge into dev) |
 |---|---|---|
-| GitHub | `gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" --delete-branch` | `gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "" --delete-branch` |
-| Gitea | `tea pr merge <pr> --style squash --title "<title> (#<pr>)" --message "[skip ci]"`, then `forge.branch.delete` | same with `--message ""` |
-| Gitea MCP | `pull_request_write(method: "merge", merge_style: "squash", title: "<title> (#<pr>)", message: "[skip ci]", delete_branch: true)` | same with `message: ""` |
+| GitHub | `cards.py merge` | `gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "" --delete-branch` |
+| Gitea | `cards.py merge` | `tea pr merge <pr> --style squash --title "<title> (#<pr>)" --message ""`, then `forge.branch.delete` |
+| Gitea MCP | none: `cards.py merge` needs the CLI | `pull_request_write(method: "merge", merge_style: "squash", title: "<title> (#<pr>)", message: "", delete_branch: true)` |
+
+The pull request of a fix worker is not a member, and `cards.py merge` refuses it. Stage C2
+of the skill gives its merge call, with `[skip ci]` in the body.
 
 Then verify the **branch you merged into**, not the pull request, and do it after **every**
 merge whatever the style — a repository can be configured to build its merge-commit message
@@ -500,9 +511,10 @@ workflow triggered on `pull_request` to `[dev, main]`:
 So read `gh pr view <pr> --json mergeable`. `UNKNOWN` means GitHub has not computed it
 yet — read it again after a few seconds.
 
-- **`CONFLICTING`** → resolve the conflict by pushing to the PR's head branch (for a batch
-  PR, that is the C2 conflict step, done now). The push is the event, so the run starts
-  on its own; watch the new head SHA.
+- **`CONFLICTING`** → the worker of the PR resolves the conflict and pushes to the head
+  branch (for a batch PR, that is the fix worker of the C2 conflict step, started now). The
+  PM does not resolve it. The push is the event, so the run starts on its own; watch the
+  new head SHA.
 - **`MERGEABLE`** → close and reopen the PR once (`gh pr close <pr> && gh pr reopen <pr>`),
   then watch again. Do not try to tell *why* first: a base change shows only in the PR
   timeline, and a conflict cleared from the base side shows nowhere — the table's third
