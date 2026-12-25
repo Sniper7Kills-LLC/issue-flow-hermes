@@ -2509,6 +2509,7 @@ The rules for names:
 - The version number is the first run of parts that are numbers of at most three digits. A dot and a dash are the same: `claude-opus-5.6` and `claude-opus-5-6` are the same model.
 - A version is compared number by number: 5.10 is newer than 5.6.
 - A part of four or more digits is a date. It stays in the family name.
+- A name without a version number is a family of its own.
 - `-pro`, `-mini` and other endings make families of their own: `gpt-6.2-astra-pro` is not newer than `gpt-6.2-astra`.
 - A name is `behind` when the catalog offers a higher version of its family, also when the catalog does not offer the name itself.
 - The newer name takes the form of the setting: its vendor prefix, and its dashes or dots. A `claude` name with one version number gets dashes.

@@ -127,6 +127,9 @@ class Names(Base):
         self.assertEqual(self.state("claude-opus-5-5-20251101"),
                          "defaults modelStrong claude-opus-5-5-20251101: not in the catalog\n")
 
+    def test_a_name_without_a_version_number_is_a_family_of_its_own(self):
+        self.assertEqual(self.state("claude-opus"), "defaults modelStrong claude-opus: not in the catalog\n")
+
     def test_an_unknown_model_does_not_change_the_exit_code(self):
         self.defaults({"modelStrong": "my-model"})
         self.assertEqual(self.check().returncode, 0)

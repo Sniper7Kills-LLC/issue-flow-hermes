@@ -50,10 +50,15 @@ def split_name(name):
 
 
 def parse(name):
-    """Return (family, version): `claude-opus-5.6` and `claude-opus-5-6` give the same pair."""
+    """Return (family, version): `claude-opus-5.6` and `claude-opus-5-6` give the same pair.
+
+    A name without a version number is a family of its own.
+    """
     segments, start, end = split_name(name)
     version = tuple(int(n) for part in segments[start:end] for n in part.split("."))
-    return tuple(segments[:start] + [""] + segments[end:]), version
+    # The empty part marks the place of the number. `claude-opus` must not get that mark.
+    mark = [""] if version else []
+    return tuple(segments[:start] + mark + segments[end:]), version
 
 
 def written_as(offered, setting):
