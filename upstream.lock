@@ -838,3 +838,9 @@ path = "tests/test_skill_texts.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "skills/issue-flow-pm/references/criteria.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

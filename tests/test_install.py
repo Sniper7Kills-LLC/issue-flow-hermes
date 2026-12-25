@@ -471,6 +471,8 @@ class FreshInstall(InstallBase):
         pm = self.installed("if-pm")
         for rel in ("scripts/cards.py", "scripts/forge.py", "scripts/gitea-ci-watch.sh", "references/batching.md"):
             self.assertTrue((pm / rel).is_file(), rel)
+        self.assertEqual((pm / "references/criteria.md").read_bytes(),
+                         (self.repo / "skills/issue-flow-pm/references/criteria.md").read_bytes())
         self.assertNotIn("__pycache__", [p.name for p in pm.rglob("*")])
         # the worker gets the CI watcher; the checker does not
         watcher = self.installed("if-worker") / "scripts" / "gitea-ci-watch.sh"

@@ -95,7 +95,7 @@ and the open PR first, and change nothing that a prior attempt already pushed.
 
 ## Escalation — when your brief carries `escalation:`
 
-A lower-tier worker already tried this issue and failed: its re-check after one rework round
+A lower-tier worker already tried this issue and failed: its re-check after the rework
 still found an unmet criterion, or it returned `blocked` for a technical reason. You are
 the one strong-tier attempt. There is no second one: if your work also fails the PM's criteria
 check, the issue goes to `status:blocked` for the operator.

@@ -69,7 +69,7 @@ sequenceDiagram
     alt all criteria met
         PM->>F: cards.py merge (squash into the batch branch, status:batched)
     else a criterion is unmet
-        PM->>W: cards.py rework (one round)
+        PM->>W: cards.py rework (one round, a second for one small gap)
         W-->>PM: new verdict
         PM->>C: check again
         Note over PM,C: still unmet: cards.py escalate (strong tier, once)
