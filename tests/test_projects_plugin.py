@@ -708,6 +708,20 @@ class ParkedRoutes(PluginBase, RemoteBase):
                              ("a\x07", "the answer has a control character; only newline and tab are allowed")):
             self.check(400, "projects.py: " + detail, self.api.answer_parked, "widgets", "t_ab12", {"text": text})
 
+    def test_a_lone_carriage_return_is_a_400_without_an_ssh_call(self):
+        detail = "projects.py: the answer has a control character; only newline and tab are allowed"
+        self.check(400, detail, self.api.answer_parked, "widgets", "t_ab12", {"text": "a\rb"})
+        if self.api.router is not None:
+            self.assertEqual(self.api.dispatch("POST", "/projects/widgets/parked/t_ab12/answer", {"text": "a\rb"}),
+                             (400, {"detail": detail}))
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_a_crlf_arrives_as_one_newline(self):
+        self.assertEqual(self.api.answer_parked("widgets", "t_ab12", {"text": "one\r\ntwo"}),
+                         {"slug": "widgets", "card": "t_ab12", "answered": True})
+        self.assertEqual(self.api.get_parked("widgets", "t_ab12")["comments"][1]["body"],
+                         "Answer from the operator:\n\none\ntwo")
+
     def test_bad_input_is_a_400_before_any_process_starts(self):
         with mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started")):
             for card_id in ("x", "t_abc", "t_ABCD", "t_ab12\n", None):

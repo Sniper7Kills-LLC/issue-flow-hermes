@@ -1690,6 +1690,11 @@ class ParkedAnswer(ParkedBase):
         self.answered(self.answer(b"one\r\ntwo"))
         self.assertEqual(self.cards()[0]["comments"][0]["body"], HEADER + "one\ntwo")
 
+    def test_drops_a_carriage_return_at_the_end(self):
+        self.board(parked_card())
+        self.answered(self.answer(b"Yes.\r"))
+        self.assertEqual(self.cards()[0]["comments"][0]["body"], HEADER + "Yes.")
+
     def test_a_second_run_after_a_failed_complete_completes_without_a_second_comment(self):
         self.board(parked_card())
         state = json.loads(self.remote_state.read_text())
@@ -1749,6 +1754,10 @@ class ParkedRefusals(ParkedBase):
     def test_refuses_a_control_character(self):
         for character in ("\x00", "\x07", "\x0c", "\x1b", "\x7f", "\x9b", "\u2028"):
             self.no_call(self.answer(f"a{character}b"), BAD_CHARACTER)
+
+    def test_refuses_a_lone_carriage_return_inside_the_text(self):
+        for text in (b"a\rb", b"a\r\r\nb", b"one\r\ntwo\rthree"):
+            self.no_call(self.answer(text), BAD_CHARACTER)
 
     def test_refuses_a_text_file_that_cannot_be_read(self):
         r = self.cli("parked", "answer", "--slug", "widgets", "--card", "t_ab12", "--text-file",

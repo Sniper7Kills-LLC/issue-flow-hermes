@@ -2298,8 +2298,8 @@ The text is the content of `F`, read as UTF-8, with these rules:
 - White space at the end is dropped first, because Hermes drops it from a comment. The checks
   below then run on the text that stays, in this order.
 - It is not empty.
-- The only control characters it can hold are newline and tab. U+2028, U+2029 and U+FEFF are
-  refused too.
+- The only control characters it can hold are newline and tab. A lone CR, which is not part of a
+  CRLF line end, is refused. U+2028, U+2029 and U+FEFF are refused too.
 - It has at most 2000 characters. Hermes truncates a comment over 2048 characters.
 
 The comment is `Answer from the operator:`, an empty line, and the text. On the owner's machine the
@@ -2368,8 +2368,9 @@ Tests:
   result; a text with quotes, `$(...)`, a backquote, a newline and a leading dash; 2000 characters;
   CRLF; a second run after a failed `complete`; a `done` card with the same and with another answer;
   each status that is not `blocked`.
-- `tests/test_projects.py` `ParkedRefusals`: each error text, with no write.
-- `tests/test_projects_plugin.py` `ParkedRoutes`: the objects of both routes and each status.
+- `tests/test_projects.py` `ParkedRefusals`: each error text, with no write; a lone CR.
+- `tests/test_projects_plugin.py` `ParkedRoutes`: the objects of both routes and each status; a lone
+  CR and a CRLF in the body.
 
 ### 12.23 Moving a project between two machines
 

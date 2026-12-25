@@ -618,7 +618,8 @@ def remote_parked(home, slug, card, comment=None):
 def read_answer(path):
     """Return the answer text of the file, without white space at its end. Raises ProjectsError."""
     try:
-        text = Path(path).read_text(encoding="utf-8-sig")
+        # Text mode would also turn a lone CR into a newline. Only a CRLF line end becomes one.
+        text = Path(path).read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
     except UnicodeDecodeError:
         raise ProjectsError("cannot read the answer file: it is not UTF-8 text")
     except OSError as error:
