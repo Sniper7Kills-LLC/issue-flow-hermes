@@ -284,9 +284,20 @@ ALLOWED = [
 ]
 
 
+def base_dir():
+    """A new directory outside /tmp and /var/tmp: the guard always allows those two, so a test of what it
+    refuses outside a scratch root must not sit below them (the system temporary directory often does)."""
+    system = Path(tempfile.gettempdir()).resolve()
+    if any(system == Path(root) or Path(root) in system.parents for root in ("/tmp", "/var/tmp")):
+        parent = Path.home() / ".cache" / "issue-flow-tests"
+        parent.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix="guard-test-", dir=parent)).resolve()
+    return Path(tempfile.mkdtemp(prefix="guard-test-")).resolve()
+
+
 class GuardCase(unittest.TestCase):
     def setUp(self):
-        self.base = Path(tempfile.mkdtemp(prefix="guard-test-")).resolve()
+        self.base = base_dir()
         self.addCleanup(shutil.rmtree, self.base)
         self.work = self.base / "work"
         self.work.mkdir()
