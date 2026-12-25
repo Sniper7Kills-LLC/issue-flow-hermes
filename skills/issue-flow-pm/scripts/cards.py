@@ -49,13 +49,15 @@ PR_URL_WINDOW = 86400
 # `wait` (contract 12.25): the statuses that end it, and the titles of a card for the operator.
 READY_STATUSES = ("review", "blocked", "done", "archived")
 PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
+# The form of a card id (contracts 12.41 and 12.43).
+CARD_ID = r"t_[a-z0-9]+"
 # One card of the `seen` text of `wait` (contract 12.41). Hermes gives a card no other status.
 CARD_STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
                  "done", "archived")
-SEEN_RE = re.compile(rf"([A-Za-z0-9_-]+):({'|'.join(CARD_STATUSES)}):([0-9]+)")
+SEEN_RE = re.compile(rf"({CARD_ID}):({'|'.join(CARD_STATUSES)}):(0|[1-9][0-9]*)")
 # Scratch directories (contract 12.43). A card id has no hyphen, so a name has one reading.
 SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier")
-SCRATCH_NAME_RE = re.compile(r"card-([a-z0-9][a-z0-9_-]*)-(t_[a-z0-9]+)")
+SCRATCH_NAME_RE = re.compile(rf"card-([a-z0-9][a-z0-9_-]*)-({CARD_ID})")
 PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 # A test replaces both, so that no test sleeps.
 clock = time.monotonic
@@ -953,9 +955,12 @@ def parked_cards(cards):
 
 
 def parked_state(ctx, cards):
-    """Return `{id: (status, number of comments)}` of the parked cards of one look."""
+    """Return `{id: (status, number of comments)}` of the parked cards of one look.
+
+    The number is text, because `int` fails on a `--seen` text with thousands of digits.
+    """
     # `list` gives no comments, so each parked card needs one `show`.
-    return {cid: (card["status"], len(ctx.show(cid, "wait").get("comments") or []))
+    return {cid: (card["status"], str(len(ctx.show(cid, "wait").get("comments") or [])))
             for cid, card in parked_cards(cards).items()}
 
 
@@ -965,10 +970,10 @@ def seen_text(parked):
 
 
 def parse_seen(text):
-    """Return the parked state of a `--seen` text. Fail on a text that `wait` cannot print."""
+    """Return the parked state of a `--seen` text. Fail on a text of another form (12.41)."""
     matches = [SEEN_RE.fullmatch(item) for item in (text.split(",") if text else [])]
-    parked = {m[1]: (m[2], int(m[3])) for m in matches if m}
-    # The order, a card named twice and a number such as `01` all show as another text.
+    parked = {m[1]: (m[2], m[3]) for m in matches if m}
+    # An item of another form, a wrong order and a card named twice all show as another text.
     if seen_text(parked) != text:
         fail("wait", "--seen is not a value that wait printed")
     return parked

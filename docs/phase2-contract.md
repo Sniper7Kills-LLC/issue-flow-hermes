@@ -2521,10 +2521,15 @@ baseline.
 A change has the form of 12.25. For a new comment, `from` and `to` are the same status.
 `title` is null when a card of `TEXT` is no longer on the board.
 
-A `TEXT` that `wait` cannot print is refused before the first look (exit 1). So the cards are
-sorted by id, each card is there once, and a number has no leading zero. A status is one of
-`triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`, `done` and
-`archived`:
+`TEXT` is empty, or a list of `<card id>:<status>:<number>` joined with `,`:
+
+- A card id is `t_` with lower case letters and digits, as in 12.43.
+- A status is one of `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`,
+  `done` and `archived`.
+- The number has no sign and no leading zero.
+- The cards are sorted by id, and each card is there once.
+
+Every other text is refused before the first look (exit 1):
 
 ```
 cards.py: wait: --seen is not a value that wait printed

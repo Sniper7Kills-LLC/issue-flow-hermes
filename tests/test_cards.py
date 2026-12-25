@@ -1744,14 +1744,33 @@ class WaitSeenTest(WaitCase):
         self.assertEqual((third["reason"], third["parked"]), ("timeout", []))
 
     def test_a_bad_text_is_refused_before_the_first_look(self):
-        for text in ("x", "t_a:blocked", "t_a:blocked:x", "t_a:blocked:0,",
-                     "t_a:blocked:0, t_b:blocked:0", "t_a:blocked:0,t_a:ready:0",
-                     "t_a:blocked:-1", "t_a::0", "t_b:blocked:0,t_a:blocked:0",
-                     "t_a:blocked:00", "t_a:bogus:0"):
-            with self.subTest(text=text):
-                self.assertEqual(self.wait("--card", "t_one", "--seen", text), (
-                    1, "", "cards.py: wait: --seen is not a value that wait printed\n"))
+        bad = {
+            "card id": ("t_bad-id:blocked:0", "t_bad_id:blocked:0", "t_A:blocked:0",
+                        "T_a:blocked:0", "a:blocked:0", "t_:blocked:0", ":blocked:0"),
+            "status": ("t_a:bogus:0", "t_a:Blocked:0", "t_a::0"),
+            "number": ("t_a:blocked:x", "t_a:blocked:", "t_a:blocked:-1", "t_a:blocked:+1",
+                       "t_a:blocked:00", "t_a:blocked:01"),
+            "three parts": ("x", "t_a:blocked", "t_a:blocked:0:0"),
+            "commas": (",", "t_a:blocked:0,", ",t_a:blocked:0", "t_a:blocked:0,,t_b:blocked:0",
+                       "t_a:blocked:0 t_b:blocked:0"),
+            "spaces": (" ", "t_a:blocked:0, t_b:blocked:0", "t_a:blocked:0\n"),
+            "order": ("t_b:blocked:0,t_a:blocked:0",),
+            "each card once": ("t_a:blocked:0,t_a:blocked:0", "t_a:blocked:0,t_a:ready:0"),
+        }
+        for part, texts in bad.items():
+            for text in texts:
+                with self.subTest(part=part, text=text):
+                    self.assertEqual(self.wait("--card", "t_one", "--seen", text), (
+                        1, "", "cards.py: wait: --seen is not a value that wait printed\n"))
         self.assertEqual(self.hermes_calls(), [])
+
+    def test_a_number_of_any_length_is_a_baseline(self):
+        # Python refuses to convert a text of more than 4300 digits to a number.
+        for number in ("10", "9" * 5000):
+            with self.subTest(digits=len(number)):
+                seen = f"t_a:blocked:{number},t_b:blocked:0"
+                self.assertEqual(self.wait_after(seen), self.outcome(
+                    seen, [self.change("t_a", "WILL: a key", "blocked", "blocked")], self.seen))
 
     def test_a_text_with_each_status_of_a_card_is_a_baseline(self):
         for status in ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
