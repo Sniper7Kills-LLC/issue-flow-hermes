@@ -1746,7 +1746,8 @@ class WaitSeenTest(WaitCase):
     def test_a_bad_text_is_refused_before_the_first_look(self):
         for text in ("x", "t_a:blocked", "t_a:blocked:x", "t_a:blocked:0,",
                      "t_a:blocked:0, t_b:blocked:0", "t_a:blocked:0,t_a:ready:0",
-                     "t_a:blocked:-1", "t_a::0"):
+                     "t_a:blocked:-1", "t_a::0", "t_b:blocked:0,t_a:blocked:0",
+                     "t_a:blocked:00"):
             with self.subTest(text=text):
                 self.assertEqual(self.wait("--card", "t_one", "--seen", text), (
                     1, "", "cards.py: wait: --seen is not a value that wait printed\n"))

@@ -964,12 +964,11 @@ def seen_text(parked):
 
 def parse_seen(text):
     """Return the parked state of a `--seen` text. Fail on a text that `wait` cannot print."""
-    parked = {}
-    for item in text.split(",") if text else []:
-        match = SEEN_RE.fullmatch(item)
-        if not match or match[1] in parked:
-            fail("wait", "--seen is not a value that wait printed")
-        parked[match[1]] = (match[2], int(match[3]))
+    matches = [SEEN_RE.fullmatch(item) for item in (text.split(",") if text else [])]
+    parked = {m[1]: (m[2], int(m[3])) for m in matches if m}
+    # The order, a card named twice and a number such as `01` all show as another text.
+    if seen_text(parked) != text:
+        fail("wait", "--seen is not a value that wait printed")
     return parked
 
 

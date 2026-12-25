@@ -2521,8 +2521,8 @@ baseline.
 A change has the form of 12.25. For a new comment, `from` and `to` are the same status.
 `title` is null when a card of `TEXT` is no longer on the board.
 
-A `TEXT` that does not have this form, or that names a card twice, is refused before the first
-look (exit 1):
+A `TEXT` that `wait` cannot print is refused before the first look (exit 1). So the cards are
+sorted by id, each card is there once, and a number has no leading zero:
 
 ```
 cards.py: wait: --seen is not a value that wait printed
