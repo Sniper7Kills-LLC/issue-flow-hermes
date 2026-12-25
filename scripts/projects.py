@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Registry of issue-flow projects: one clone, one Kanban board and one Discord channel each.
 
-    projects.py [--hermes-home DIR] list [--client C] [--cards]
+    projects.py [--hermes-home DIR] list [--client C] [--cards] [--parked]
     projects.py [--hermes-home DIR] show --slug S
     projects.py [--hermes-home DIR] add --slug S --client C
                     (--path DIR | --clone URL [--dest DIR] | --create-repo [OWNER/]NAME [--visibility V]
@@ -16,6 +16,7 @@
     projects.py [--hermes-home DIR] machines
     projects.py [--hermes-home DIR] remote-status --slug S
     projects.py [--hermes-home DIR] parked show --slug S --card ID | answer --slug S --card ID --text-file F
+    projects.py [--hermes-home DIR] request --slug S --title T --text-file F [--from NAME]
     projects.py [--hermes-home DIR] pm-session --slug S
     projects.py [--hermes-home DIR] settings get | set --key K --value V [--key K --value V ...]
     projects.py [--hermes-home DIR] client list | add --slug S [--name N] [--github-owner O]
@@ -50,8 +51,11 @@ another owner refuses every write but `set --owner`.
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
 over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`.
 
-`parked show` and `parked answer` (contract 12.22) read and answer one parked card of a project that another machine
-owns, with one SSH call. `parked answer` comments the card there and completes it.
+`parked show` and `parked answer` (contract 12.22) read and answer one parked card on the machine that owns the project.
+For another machine they make one SSH call. `parked answer` comments the card there and completes it.
+
+`request` (contract 12.42) makes one issue with the label `from:NAME` on the repository of a project, with `gh`. An open
+issue with the same title is returned instead. It works for every owner, because the forge is the same.
 
 `spec` (contract 11.7) reads the package `<clone>/docs/specs` and writes exactly one file there, `review-comments.md`
 (atomically, existing text kept byte for byte, a file it cannot parse never rewritten), plus `<hermes home>/issue-flow/
@@ -128,6 +132,10 @@ ANSWER_MAX = 2000            # with the header it stays below the 2048 character
 ANSWER_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")   # all but tab and newline
 SSH_SECONDS = 25             # one SSH call, the connection included
 GH_SECONDS = 25
+TITLE_MAX = 256              # GitHub refuses a longer issue title
+REQUEST_MAX = 65536          # GitHub refuses a longer issue body
+OPEN_ISSUES_MAX = 10000      # `gh issue list` reads pages of 100 up to this number
+REQUEST_SENDER = "oversight"
 DIGEST_MAX = 6000
 DIGEST = re.compile(r"<!-- issue-flow:begin\b[^>]*-->(.*?)<!-- issue-flow:end\b[^>]*-->", re.S)
 NO_ANSWER = "the machine gave no answer that can be read"
@@ -446,6 +454,11 @@ def remote_cards(machine, board):
     rows = answer.get("cards")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise RemoteError(NO_ANSWER)
+    return board_view(rows)
+
+
+def board_view(rows):
+    """(counts by status, the shown cards) from the objects of `hermes kanban list --json`."""
     counts, cards = {}, []
     for row in rows:
         status, title = str(row.get("status")), row.get("title")
@@ -460,6 +473,22 @@ def remote_cards(machine, board):
     return counts, cards
 
 
+def run_gh(args, text=None):
+    """The output of one `gh` call. `text` goes in through stdin. Raises RemoteError with one clean line."""
+    feed = {"stdin": subprocess.DEVNULL} if text is None else {"input": text}
+    try:
+        result = subprocess.run([gh_bin(), *args], capture_output=True, encoding="utf-8", errors="replace",
+                                timeout=GH_SECONDS, **feed)
+    except subprocess.TimeoutExpired:
+        raise RemoteError(f"gh did not answer within {GH_SECONDS} seconds")
+    except OSError as error:
+        raise RemoteError("gh failed: " + remote_reason(str(error), ""))
+    if result.returncode != 0:
+        reason = remote_reason(result.stderr or result.stdout, "") or f"gh exit {result.returncode}"
+        raise RemoteError(f"gh failed: {reason}")
+    return result.stdout
+
+
 def forge_digest(forge):
     """(digest, None) or (None, the reason): the newest PM digest of the repository, read from the forge.
 
@@ -468,22 +497,15 @@ def forge_digest(forge):
     kind = forge.get("type") if isinstance(forge, dict) else None
     if kind != "github":
         return None, f"no digest: the forge is {'gitea' if kind == 'gitea' else 'not known'}"
-    argv = [gh_bin(), "issue", "list", "--repo", f"{forge.get('owner')}/{forge.get('repo')}", "--state", "open",
-            # gh sorts by creation, so the limit could drop the issue that was updated last.
-            "--label", "flow:status", "--search", "sort:updated-desc", "--limit", "100",
-            "--json", "body,updatedAt,url"]
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, errors="replace",
-                                stdin=subprocess.DEVNULL, timeout=GH_SECONDS)
-    except subprocess.TimeoutExpired:
-        return None, f"no digest: gh did not answer within {GH_SECONDS} seconds"
-    except OSError as error:
-        return None, "no digest: gh failed: " + remote_reason(str(error), "")
-    if result.returncode != 0:
-        reason = remote_reason(result.stderr or result.stdout, "") or f"gh exit {result.returncode}"
-        return None, f"no digest: gh failed: {reason}"
+        # gh sorts by creation, so the limit could drop the issue that was updated last.
+        text = run_gh(["issue", "list", "--repo", f"{forge.get('owner')}/{forge.get('repo')}", "--state", "open",
+                       "--label", "flow:status", "--search", "sort:updated-desc", "--limit", "100",
+                       "--json", "body,updatedAt,url"])
+    except RemoteError as error:
+        return None, f"no digest: {error}"
     try:
-        issues = json.loads(result.stdout)
+        issues = json.loads(text)
         if not isinstance(issues, list):
             raise ValueError
         newest = max(issues, key=lambda issue: issue["updatedAt"], default=None)
@@ -525,10 +547,10 @@ def cmd_remote_status(home, args):
     return out
 
 
-# ---- parked cards of another machine (contract 12.22) ----------------------------------------
+# ---- parked cards (contract 12.22) -----------------------------------------------------------
 
-# Runs on the other machine. With `comment` null it only reads. All checks and writes are in this one run,
-# so the card cannot change between two SSH calls.
+# Runs on the machine that owns the project. With `comment` null it only reads. All checks and writes are in
+# this one run, so the card cannot change between two SSH calls.
 REMOTE_PARKED = r'''
 import json, os, shutil, subprocess, sys
 request = json.loads(sys.argv[1])
@@ -587,25 +609,45 @@ def check_card_id(value):
     return value
 
 
-def remote_parked(home, slug, card, comment=None):
-    """Return (the registry entry, the answer of REMOTE_PARKED). `comment` None reads the card.
+def local_json(home, script, request):
+    """Return the JSON object that a script for `remote_json` prints when it runs on this machine, without SSH."""
+    request = dict(request, hermes=os.environ.get("ISSUE_FLOW_HERMES_BIN") or "")
+    try:
+        result = subprocess.run([sys.executable or "python3", "-", json.dumps(request)], input=script,
+                                capture_output=True, text=True, errors="replace", env=kanban_env(home),
+                                timeout=SSH_SECONDS)
+        return json.loads(result.stdout)
+    except subprocess.TimeoutExpired:
+        raise RemoteError(f"no answer within {SSH_SECONDS} seconds")
+    except OSError as error:
+        raise RemoteError(remote_reason(str(error), ""))
+    except ValueError:
+        raise RemoteError(NO_ANSWER)
+
+
+def owner_parked(home, slug, card, comment=None):
+    """Return (the registry entry, the answer of REMOTE_PARKED from the owner). `comment` None reads the card.
 
     Raises ProjectsError for every refusal, with the last line of `hermes` for a failed `hermes` call.
     """
     entry = find(load_registry(home), slug)
-    machine = owner_machine(home, entry)
+    owner = owner_of(entry)
+    machine = None if owner == "local" else owner_machine(home, entry)
+    key = machine["key"] if machine else ""
     if not entry.get("board"):
         raise ProjectsError("the project has no board")
-    silent = f"machine {machine['id']!r} did not answer: "
+    silent = f"machine {owner!r} did not answer: "
+    request = {"board": entry["board"], "card": card, "prefixes": PARKED, "comment": comment,
+               "result": ANSWER_RESULT}
     try:
-        answer = remote_json(machine, REMOTE_PARKED, {"board": entry["board"], "card": card, "prefixes": PARKED,
-                                                      "comment": comment, "result": ANSWER_RESULT})
+        answer = (remote_json(machine, REMOTE_PARKED, request) if machine
+                  else local_json(home, REMOTE_PARKED, request))
     except RemoteError as error:
         raise ProjectsError(silent + str(error))
     if "error" in answer:
-        raise ProjectsError(remote_reason(str(answer["error"]), machine["key"]) or NO_ANSWER)
+        raise ProjectsError(remote_reason(str(answer["error"]), key) or NO_ANSWER)
     if "broken" in answer:
-        raise ProjectsError(silent + (remote_reason(str(answer["broken"]), machine["key"]) or NO_ANSWER))
+        raise ProjectsError(silent + (remote_reason(str(answer["broken"]), key) or NO_ANSWER))
     if answer.get("refused") == "parked":
         raise ProjectsError(f"card {card} is not a parked card")
     if answer.get("refused") == "status":
@@ -615,38 +657,91 @@ def remote_parked(home, slug, card, comment=None):
     return entry, answer
 
 
-def read_answer(path):
-    """Return the answer text of the file, without white space at its end. Raises ProjectsError."""
+def read_text(path, what, limit):
+    """Return the text of the file, without white space at its end. Raises ProjectsError, which names `what`."""
     try:
         # Text mode would also turn a lone CR into a newline. Only a CRLF line end becomes one.
         text = Path(path).read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
     except UnicodeDecodeError:
-        raise ProjectsError("cannot read the answer file: it is not UTF-8 text")
+        raise ProjectsError(f"cannot read the {what} file: it is not UTF-8 text")
     except OSError as error:
-        raise ProjectsError(f"cannot read the answer file: {error.strerror}")
+        raise ProjectsError(f"cannot read the {what} file: {error.strerror}")
     # Hermes stores a comment without white space at its end. A second run compares the stored text.
     # Drop it before the checks: a form feed at the end is white space, not a bad character.
     text = text.rstrip()
     if not text:
-        raise ProjectsError("the answer is empty")
+        raise ProjectsError(f"the {what} is empty")
     if ANSWER_CONTROL.search(text):
-        raise ProjectsError("the answer has a control character; only newline and tab are allowed")
-    if len(text) > ANSWER_MAX:
-        raise ProjectsError(f"the answer has {len(text)} characters; the limit is {ANSWER_MAX}")
+        raise ProjectsError(f"the {what} has a control character; only newline and tab are allowed")
+    if len(text) > limit:
+        raise ProjectsError(f"the {what} has {len(text)} characters; the limit is {limit}")
     return text
 
 
 def cmd_parked_show(home, args):
     card = check_card_id(args.card)
-    entry, answer = remote_parked(home, args.slug, card)
+    entry, answer = owner_parked(home, args.slug, card)
     return {"slug": entry.get("slug"), "owner": owner_of(entry), "card": card, **answer["card"]}
 
 
 def cmd_parked_answer(home, args):
     card = check_card_id(args.card)
-    comment = ANSWER_HEADER + read_answer(args.text_file)
-    entry, _ = remote_parked(home, args.slug, card, comment)
+    comment = ANSWER_HEADER + read_text(args.text_file, "answer", ANSWER_MAX)
+    entry, _ = owner_parked(home, args.slug, card, comment)
     return {"slug": entry.get("slug"), "card": card, "answered": True}
+
+
+# ---- a request to the PM of a project (contract 12.42) ---------------------------------------
+
+def check_title(value):
+    title = value.strip()
+    if not title:
+        raise ProjectsError("the title is empty")
+    if ODD_CHARS.search(title) or "\n" in title:
+        raise ProjectsError("the title has a control character")
+    if len(title) > TITLE_MAX:
+        raise ProjectsError(f"the title has {len(title)} characters; the limit is {TITLE_MAX}")
+    return title
+
+
+def gh_objects(args, what):
+    """The list of objects that a `gh ... --json` call prints."""
+    try:
+        rows = json.loads(run_gh(args))
+    except ValueError:
+        rows = None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ProjectsError(f"gh printed no list of {what}")
+    return rows
+
+
+def cmd_request(home, args):
+    sender = check_name(args.sender, "sender")
+    title = check_title(args.title)
+    text = read_text(args.text_file, "text", REQUEST_MAX)
+    entry = find(load_registry(home), args.slug)
+    forge = entry.get("forge") if isinstance(entry.get("forge"), dict) else {}
+    if forge.get("type") != "github":
+        kind = "gitea" if forge.get("type") == "gitea" else "not known"
+        raise ProjectsError(f"cannot make the issue: the forge is {kind}")
+    repo = ["--repo", f"{forge.get('owner')}/{forge.get('repo')}"]
+    # No --search: the search index of GitHub lags, and a second call would make a second issue.
+    issues = gh_objects(["issue", "list", *repo, "--state", "open", "--limit", str(OPEN_ISSUES_MAX),
+                         "--json", "number,title,url"], "issues")
+    for issue in issues:
+        if str(issue.get("title")).strip().casefold() == title.casefold():
+            return {"slug": entry.get("slug"), "issue": issue.get("number"), "url": issue.get("url"),
+                    "created": False}
+    label = f"from:{sender}"
+    labels = gh_objects(["label", "list", *repo, "--limit", "1000", "--json", "name"], "labels")
+    if not any(str(row.get("name")).casefold() == label for row in labels):
+        run_gh(["label", "create", label, *repo, "--color", "C5DEF5",
+                "--description", f"A request from {sender}"])
+    printed = run_gh(["issue", "create", *repo, "--title", title, "--body-file", "-", "--label", label], text)
+    made = re.search(r"https://\S+/issues/([0-9]+)\s*$", printed)
+    if not made:
+        raise ProjectsError("gh printed no address of the new issue; run the same command again to find it")
+    return {"slug": entry.get("slug"), "issue": int(made.group(1)), "url": made.group(0).strip(), "created": True}
 
 
 # ---- validation -----------------------------------------------------------------------------
@@ -982,21 +1077,20 @@ def hermes_project(home, settings, slug, path, board):
         return False, f"no Hermes project was made: {error}"
 
 
-def card_counts(home, board):
-    """{status: count} from `hermes kanban --board B list --json`; None when it cannot be read."""
+def local_cards(home, board):
+    """(counts by status, the shown cards) from `hermes kanban --board B list --json`; (None, None) when it
+    cannot be read."""
     result = run([hermes_bin(), "kanban", "--board", board, "list", "--json"], env=kanban_env(home),
                  check=False)
     if result.returncode != 0:
-        return None
+        return None, None
     try:
-        tasks = json.loads(result.stdout)
-        counts = {}
-        for task in tasks:
-            status = str(task["status"])
-            counts[status] = counts.get(status, 0) + 1
-        return counts
-    except (ValueError, KeyError, TypeError):
-        return None
+        rows = json.loads(result.stdout)
+    except ValueError:
+        return None, None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) and "status" in row for row in rows):
+        return None, None
+    return board_view(rows)
 
 
 def has_local_board(entry):
@@ -1004,13 +1098,17 @@ def has_local_board(entry):
     return bool(entry.get("board")) and owner_of(entry) == "local"
 
 
-def with_cards(home, entries):
+def with_cards(home, entries, parked=False):
+    """The entries with `cards`, the counts by status. With `parked` also `parkedCards`, the blocked cards
+    with a prefix, as `remote-status` shows them."""
     entries = [dict(e) for e in entries]
     with concurrent.futures.ThreadPoolExecutor(max_workers=KANBAN_JOBS) as pool:
-        results = list(pool.map(lambda e: card_counts(home, e["board"]) if has_local_board(e) else None,
+        results = list(pool.map(lambda e: local_cards(home, e["board"]) if has_local_board(e) else (None, None),
                                 entries))
-    for entry, cards in zip(entries, results):
-        entry["cards"] = cards
+    for entry, (counts, cards) in zip(entries, results):
+        entry["cards"] = counts
+        if parked:
+            entry["parkedCards"] = None if cards is None else [c for c in cards if c["parked"]]
     return entries
 
 
@@ -2735,13 +2833,14 @@ def with_state(entries):
 def cmd_list(home, args):
     entries = [dict(e, owner=owner_of(e)) for e in load_registry(home)["projects"]
                if not args.client or e.get("client") == args.client]
-    return {"projects": with_state(with_cards(home, entries) if args.cards else entries)}
+    return {"projects": with_state(with_cards(home, entries, args.parked) if args.cards or args.parked
+                                   else entries)}
 
 
 def cmd_show(home, args):
     entry = dict(find(load_registry(home), args.slug))
     entry["owner"] = owner_of(entry)
-    entry["cards"] = card_counts(home, entry["board"]) if has_local_board(entry) else None
+    entry["cards"] = local_cards(home, entry["board"])[0] if has_local_board(entry) else None
     entry["exists"] = is_git_repo(Path(entry.get("path", "")))
     return {"project": with_state([entry])[0]}
 
@@ -4393,6 +4492,7 @@ def build_parser():
     p = command("list")
     p.add_argument("--client")
     p.add_argument("--cards", action="store_true")
+    p.add_argument("--parked", action="store_true")
     p = command("show")
     p.add_argument("--slug", required=True)
     p = command("add")
@@ -4428,6 +4528,11 @@ def build_parser():
         p.add_argument("--card", required=True)
         if name == "answer":
             p.add_argument("--text-file", required=True)
+    p = command("request")
+    p.add_argument("--slug", required=True)
+    p.add_argument("--title", required=True)
+    p.add_argument("--text-file", required=True)
+    p.add_argument("--from", dest="sender", default=REQUEST_SENDER)
     p = command("channel-prompt")
     p.add_argument("--slug", required=True)
 
@@ -4542,6 +4647,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("remove", None): cmd_remove, ("channel-prompt", None): cmd_channel_prompt,
             ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
             ("parked", "show"): cmd_parked_show, ("parked", "answer"): cmd_parked_answer,
+            ("request", None): cmd_request,
             ("settings", "get"): cmd_settings_get, ("settings", "set"): cmd_settings_set,
             ("client", "list"): cmd_client_list, ("client", "add"): cmd_client_add,
             ("client", "set"): cmd_client_set, ("client", "remove"): cmd_client_remove,

@@ -1251,7 +1251,7 @@ class RemoteBase(OwnerBase):
         self.env.update(ISSUE_FLOW_SSH_BIN=str(FIX / "ssh"), FAKE_SSH_LOG=str(self.ssh_log),
                         FAKE_SSH_HOME=str(self.tmp / "remote-home"), FAKE_SSH_STATE=str(self.remote_state),
                         FAKE_SSH_HERMES_LOG=str(self.remote_log), FAKE_SSH_PATH=str(self.remote_bin))
-        for key in ("FAKE_SSH_MODE", "FAKE_GH_ISSUES", "FAKE_GH_STDOUT"):
+        for key in ("FAKE_SSH_MODE", "FAKE_GH_ISSUES", "FAKE_GH_STDOUT", "FAKE_GH_STATE"):
             self.env.pop(key, None)
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.add("widgets", "acme", self.repo)
@@ -1564,6 +1564,25 @@ class OwnedElsewhereCards(RemoteBase):
         self.assertEqual(self.ok("show", "--slug", "mine")["project"]["cards"], {"ready": 1})
         self.assertEqual(self.ssh_calls(), [])
 
+    def test_list_parked_gives_the_parked_cards_of_the_projects_of_this_machine(self):
+        self.fake_state(cards={"if-mine": [
+            card(1, "blocked", 50, "OPS: restart the gateway"), card(2, "blocked", 40, "WILL: approve the spend"),
+            card(3, "blocked", 30), card(4, "running", 20, "WILL: not parked")]})
+        self.log.unlink(missing_ok=True)
+        out = {p["slug"]: p for p in self.ok("list", "--parked")["projects"]}
+        self.assertEqual((out["widgets"]["cards"], out["widgets"]["parkedCards"]), (None, None))
+        self.assertEqual((out["mine"]["cards"], out["mine"]["parkedCards"]), ({"blocked": 3, "running": 1}, [
+            shown(2, "blocked", 40, "WILL: approve the spend", "WILL"),
+            shown(1, "blocked", 50, "OPS: restart the gateway", "OPS")]))
+        self.assertEqual(self.boards_read(), ["if-mine"])
+        self.assertEqual(self.ssh_calls(), [])
+        self.assertNotIn("parkedCards", self.ok("list", "--cards")["projects"][0])
+
+    def test_list_parked_gives_null_for_a_board_that_cannot_be_read(self):
+        self.fake_state(fail=["--board if-mine"])
+        out = {p["slug"]: p for p in self.ok("list", "--parked")["projects"]}
+        self.assertEqual((out["mine"]["cards"], out["mine"]["parkedCards"]), (None, None))
+
 
 HEADER = "Answer from the operator:\n\n"
 RESULT = "answered by the operator; see the last comment"
@@ -1798,20 +1817,190 @@ class ParkedRefusals(ParkedBase):
         self.assertEqual(r.stderr, "projects.py: machine 'thebeast' did not answer: [Errno 2] No such file or "
                                    f"directory: '{self.tmp / 'no-hermes'}'\n")
 
-    def test_refuses_a_project_of_this_machine(self):
-        self.set_entry(owner="local")
-        self.no_call(self.show(), OWNED_HERE)
-        self.no_call(self.answer(), OWNED_HERE)
-
     def test_refuses_an_owner_without_a_saved_machine(self):
         self.machines()
         self.no_call(self.show(), NOT_SAVED)
         self.no_call(self.answer(), NOT_SAVED)
 
     def test_refuses_a_project_without_a_board(self):
-        self.set_entry(board=None)
-        self.no_call(self.show(), "projects.py: the project has no board\n")
-        self.no_call(self.answer(), "projects.py: the project has no board\n")
+        for owner in ("thebeast", "local"):
+            self.set_entry(board=None, owner=owner)
+            self.no_call(self.show(), "projects.py: the project has no board\n")
+            self.no_call(self.answer(), "projects.py: the project has no board\n")
+
+
+class ParkedHere(ParkedBase):
+    """A parked card of a project that this machine owns (contract 12.42). No call uses `ssh`."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_entry(owner="local")
+        self.log.unlink()
+
+    def here(self, *cards):
+        self.fake_state(cards={"if-widgets": list(cards)})
+
+    def cards_here(self):
+        return json.loads(self.state.read_text())["cards"]["if-widgets"]
+
+    def tearDown(self):
+        self.assertEqual((self.ssh_calls(), self.board_calls()), ([], []))
+
+    def test_show_gives_the_object_of_12_22_with_the_owner_local(self):
+        self.here(parked_card(comments=[note("first")]))
+        before = self.state.read_bytes()
+        r = self.show()
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(json.loads(r.stdout), {
+            "slug": "widgets", "owner": "local", "card": "t_ab12", "kind": "WILL", "title": "approve the spend",
+            "status": "blocked", "body": "Spend 20 USD?\nSay yes or no.",
+            "comments": [{"author": "if-pm", "body": "first", "createdAt": 100}]})
+        self.assertEqual(self.calls(), [self.show_call()])
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertEqual({json.loads(l)["home"] for l in self.log.read_text().splitlines()}, {str(self.home)})
+
+    def test_answer_writes_the_comment_and_then_completes_the_card(self):
+        self.here(parked_card())
+        self.answered(self.answer("Yes, 'spend' $(it).\n"))
+        self.assertEqual(self.calls(),
+                         [self.show_call(), self.comment_call("Yes, 'spend' $(it)."), self.COMPLETE])
+        self.assertEqual(self.cards_here(), [parked_card(status="done", result=RESULT, comments=[
+            note(HEADER + "Yes, 'spend' $(it).", author="user", created=500)])])
+        self.answered(self.answer("Yes, 'spend' $(it).\n"))
+        self.assertEqual(self.calls()[3:], [self.show_call()])
+
+    def test_the_refusals_have_the_texts_of_12_22(self):
+        self.here(parked_card(title="no prefix"))
+        self.refused_with(self.show(), NOT_PARKED)
+        self.refused_with(self.answer(), NOT_PARKED)
+        self.here(parked_card(status="done"))
+        self.refused_with(self.answer(), NO_WAIT.format("done"))
+        self.here()
+        self.refused_with(self.show(), "projects.py: no such task: t_ab12\n")
+        self.refused_with(self.answer(""), EMPTY)
+
+    def test_a_missing_hermes_is_named(self):
+        self.env["ISSUE_FLOW_HERMES_BIN"] = str(self.tmp / "no-hermes")
+        self.refused_with(self.show(), "projects.py: machine 'local' did not answer: [Errno 2] No such file or "
+                                       f"directory: '{self.tmp / 'no-hermes'}'\n")
+
+
+class Request(RemoteBase):
+    """`request` makes one issue on the repository of a project (contract 12.42)."""
+
+    LIST = ["issue", "list", "--repo", "acme/widgets", "--state", "open", "--limit", "10000",
+            "--json", "number,title,url"]
+    LABELS = ["label", "list", "--repo", "acme/widgets", "--limit", "1000", "--json", "name"]
+    URL = "https://github.com/acme/widgets/issues/100"
+
+    def setUp(self):
+        super().setUp()
+        self.forge = self.tmp / "forge.json"
+        self.env["FAKE_GH_STATE"] = str(self.forge)
+        self.log.unlink()
+
+    def create_label(self, name="oversight"):
+        return ["label", "create", f"from:{name}", "--repo", "acme/widgets", "--color", "C5DEF5",
+                "--description", f"A request from {name}"]
+
+    def create(self, title="Add a report", name="oversight"):
+        return ["issue", "create", "--repo", "acme/widgets", "--title", title, "--body-file", "-",
+                "--label", f"from:{name}"]
+
+    def gh_calls(self):
+        return [json.loads(l) for l in self.gh_log.read_text().splitlines()] if self.gh_log.exists() else []
+
+    def request(self, title="Add a report", text="What and why.\n", *more):
+        path = self.tmp / "text.md"
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        return self.cli("request", "--slug", "widgets", f"--title={title}", "--text-file", str(path), *more)
+
+    def gives(self, result, **changes):
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout),
+                         dict({"slug": "widgets", "issue": 100, "url": self.URL, "created": True}, **changes))
+
+    def refused_with(self, result, message, calls=()):
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", message))
+        self.assertEqual(self.gh_calls(), list(calls))
+
+    def test_makes_the_label_and_one_issue_for_each_owner_without_a_hermes_or_ssh_call(self):
+        for owner in ("thebeast", "local"):
+            with self.subTest(owner=owner):
+                self.set_entry(owner=owner)
+                self.forge.unlink(missing_ok=True)
+                self.gh_log.unlink(missing_ok=True)
+                before = self.snapshot(self.repo)
+                self.gives(self.request(" Add a report ", "What `x` and\r\n$(why).\n"))
+                self.assertEqual(self.gh_calls(), [self.LIST, self.LABELS, self.create_label(), self.create()])
+                self.assertEqual(json.loads(self.forge.read_text()), {
+                    "labels": {"acme/widgets": ["from:oversight"]},
+                    "issues": {"acme/widgets": [{"number": 100, "title": "Add a report", "url": self.URL,
+                                                 "state": "OPEN", "body": "What `x` and\n$(why).",
+                                                 "labels": ["from:oversight"]}]}})
+                self.assertEqual((self.calls(), self.ssh_calls()), ([], []))
+                self.assertEqual(self.snapshot(self.repo), before)
+
+    def test_an_open_issue_with_the_same_title_is_returned_and_none_is_made(self):
+        self.gives(self.request())
+        before = self.forge.read_bytes()
+        self.gh_log.unlink()
+        self.gives(self.request("  ADD a Report "), created=False)
+        self.assertEqual(self.gh_calls(), [self.LIST])
+        self.assertEqual(self.forge.read_bytes(), before)
+
+    def test_a_closed_issue_with_the_same_title_does_not_count(self):
+        self.gives(self.request())
+        state = json.loads(self.forge.read_text())
+        state["issues"]["acme/widgets"][0]["state"] = "CLOSED"
+        self.forge.write_text(json.dumps(state))
+        self.gh_log.unlink()
+        self.gives(self.request(), issue=101, url="https://github.com/acme/widgets/issues/101")
+        self.assertEqual(self.gh_calls(), [self.LIST, self.LABELS, self.create()])
+
+    def test_from_names_another_sender(self):
+        self.gives(self.request("Add a report", "x", "--from", "gadgets"))
+        self.assertEqual(self.gh_calls()[2:], [self.create_label("gadgets"), self.create(name="gadgets")])
+
+    def test_a_title_that_starts_with_a_dash_and_the_longest_values_are_accepted(self):
+        self.gives(self.request("--web"))
+        self.gives(self.request("t" * 256, "x" * 65536), issue=101,
+                   url="https://github.com/acme/widgets/issues/101")
+
+    def test_refuses_bad_input_before_any_call(self):
+        for title, message in ((" ", "the title is empty"), ("a\nb", "the title has a control character"),
+                               ("a\x07", "the title has a control character"),
+                               ("t" * 257, "the title has 257 characters; the limit is 256")):
+            self.refused_with(self.request(title), f"projects.py: {message}\n")
+        for text, message in (("\n", "the text is empty"), (b"\xff", "cannot read the text file: it is not UTF-8 text"),
+                              ("a\x07b", "the text has a control character; only newline and tab are allowed"),
+                              ("x" * 65537, "the text has 65537 characters; the limit is 65536")):
+            self.refused_with(self.request(text=text), f"projects.py: {message}\n")
+        self.refused_with(self.request("t", "x", "--from", "A b"),
+                          "projects.py: sender 'A b' is not valid: use [a-z0-9][a-z0-9-]{0,40}\n")
+        r = self.cli("request", "--slug", "ghost", "--title", "t", "--text-file", str(self.repo / "README.md"))
+        self.refused_with(r, "projects.py: no project with slug 'ghost'\n")
+
+    def test_refuses_a_forge_that_is_not_github(self):
+        self.set_entry(forge={"type": "gitea", "owner": "acme", "repo": "widgets"})
+        self.refused_with(self.request(), "projects.py: cannot make the issue: the forge is gitea\n")
+        self.set_entry(forge=None)
+        self.refused_with(self.request(), "projects.py: cannot make the issue: the forge is not known\n")
+
+    def test_a_failing_gh_is_named_without_a_credential(self):
+        self.env["FAKE_GH_FAIL_ON"] = "issue create"
+        self.refused_with(self.request(), "projects.py: gh failed: gh: boom on issue create\n",
+                          [self.LIST, self.LABELS, self.create_label(), self.create()])
+        fake = self.tmp / "gh-token"
+        fake.write_text("#!/bin/sh\necho 'bad token: ghp_abcdefghijklmnop1234' >&2\nexit 1\n")
+        fake.chmod(0o755)
+        self.env["ISSUE_FLOW_GH_BIN"] = str(fake)
+        self.gh_log.unlink()
+        self.refused_with(self.request(), "projects.py: gh failed: bad token: ***\n")
+
+    def test_output_of_gh_that_cannot_be_read_is_named(self):
+        self.env["FAKE_GH_STDOUT"] = "nothing"
+        self.refused_with(self.request(), "projects.py: gh printed no list of issues\n", [self.LIST])
 
 
 class ParsingHelpers(unittest.TestCase):
