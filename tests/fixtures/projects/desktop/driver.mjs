@@ -1921,6 +1921,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     for (const text of ['Body ', 'Comment ']) assert.ok(pageText().includes(text + html))
     assert.equal(findAll('img').length, 0)
     const id = findAll('textarea')[0].props.id
+    assert.equal(findAll('label', n => n.props.htmlFor === id).map(textOf).join(''), 'Your answer')
+    assert.equal(button(card.title).props.style.overflowWrap, 'anywhere')
+    assert.equal(textOf(byId(byId(id).props['aria-describedby'])), '0 / 2000')
     assert.ok(buttonDisabled('Send answer'))
     await type(id, '😀'.repeat(2000))
     assert.ok(!buttonDisabled('Send answer'))
@@ -1939,6 +1942,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const send = button('Send answer').props.onClick
     const start = h.calls.length
     send(); send(); render()
+    assert.ok(!pageText().includes('Answer sent to thebeast.'))
     assert.ok(buttonDisabled('Send answer'))
     assert.deepEqual(summary(h, start).map(c => c.slice(0, 3)), [['POST', show + '/answer', { text }]])
     await reply(h, show + '/answer', { card: card.id, status: 'done' })

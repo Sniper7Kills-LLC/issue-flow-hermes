@@ -1835,9 +1835,8 @@ function cardAge(card) {
   return Math.floor(seconds / 3600) + ' h'
 }
 
-function ParkedCard({ card, slug, api, onSent }) {
+function ParkedCard({ card, slug, api, onSend, onSent }) {
   const [detail, setDetail] = useState(null)
-  const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1855,11 +1854,11 @@ function ParkedCard({ card, slug, api, onSent }) {
     setError('')
     try {
       if (send) {
+        onSend()
         await api.call('POST', '/projects/' + projectId + '/parked/' + cardId + '/answer', { text }, QUICK_MS)
         onSent(card.id)
       } else {
         setDetail(await api.call('GET', '/projects/' + projectId + '/parked/' + cardId, undefined, QUICK_MS))
-        setOpen(true)
       }
     } catch (err) {
       setError(messageOf(err, QUICK_MS))
@@ -1871,11 +1870,11 @@ function ParkedCard({ card, slug, api, onSent }) {
 
   return div(S.comment,
     div(S.row,
-      h('button', { type: 'button', style: { ...S.plain, textAlign: 'left', cursor: 'pointer' }, disabled: busy,
-        'aria-expanded': open, onClick: () => open ? setOpen(false) : request(false) }, card.title),
+      h('button', { type: 'button', style: { ...S.plain, textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer' }, disabled: busy,
+        'aria-expanded': !!detail, onClick: () => detail ? setDetail(null) : request(false) }, card.title),
       span(S.quiet, card.status + ' · ' + cardAge(card))),
-    busy && !open ? span(S.quiet, 'loading') : null,
-    open ? div({ ...S.panel, gap: '8px', padding: '8px 0' },
+    busy && !detail ? span(S.quiet, 'loading') : null,
+    detail ? div({ ...S.panel, gap: '8px', padding: '8px 0' },
       div(S.text, detail.body),
       ...detail.comments.map((comment, i) => h('div', { key: i, style: S.comment },
         span(S.quiet, comment.author), div(S.text, comment.body))),
@@ -1908,6 +1907,9 @@ function RemotePanel({ project, api, active, stamp }) {
     if (asking.current) return
     asking.current = true
     setLoading(true)
+    setSent(false)
+    // Only answers sent during this read can make its snapshot stale.
+    answered.current.clear()
     try {
       const result = await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/remote', undefined, QUICK_MS)
       setReport(result)
@@ -1922,14 +1924,14 @@ function RemotePanel({ project, api, active, stamp }) {
   useEffect(() => { if (active) load() }, [active, stamp])
   const digest = !loading && report && report.digest
 
-  return div(S.box,
+  return div({ ...S.box, overflowWrap: 'anywhere', minWidth: 0 },
     div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + owner),
       state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
     div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
       span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
     sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
     parked.length ? span(S.title, 'Waiting for you') : null,
-    ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, api, onSent })),
+    ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, api, onSend: () => setSent(false), onSent })),
     loading || !report ? span(S.quiet, 'loading') : report.ok
       ? div(S.row, h(CardCounts, { cards: report.counts, state: 'done' }))
       : div(S.row, h(ErrorBox, { text: owner + ' did not answer: ' + report.error }), sbtn('Try again', load)),
@@ -1952,12 +1954,12 @@ function ClientTable({ client, projects, cardsState, channelNames, api, pmProfil
     S.box,
     span(S.title, client + ' (' + projects.length + ')'),
     ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp })),
-    local.length ? h(
+    local.length ? div({ overflowX: 'auto' }, h(
       'table',
       { style: S.table },
       h('thead', null, h('tr', null, ...['Project', 'Repository', 'Board', 'Cards by status', 'Discord channel', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
       h('tbody', null, ...local.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged })))
-    ) : null
+    )) : null
   )
 }
 
