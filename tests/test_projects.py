@@ -9,15 +9,18 @@ HERMES_HOME and is skipped when `hermes` is not on PATH.
 """
 
 import base64
+import contextlib
 import datetime
 import html
 import importlib.util
+import io
 import json
 import http.server
 import posixpath
 import threading
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1222,6 +1225,344 @@ class Owner(OwnerBase):
         for text in ("{not json", "[1]", '{"connections": 5}'):
             (self.home / "gateway-connections.json").write_text(text)
             self.assertEqual(module.load_machines(self.home), [], text)
+
+
+OWNED_HERE = "projects.py: project 'widgets' is owned by this machine; use show\n"
+NOT_SAVED = "projects.py: no saved SSH machine 'thebeast' on this host\n"
+BEGIN, END = "<!-- issue-flow:begin @bot -->", "<!-- issue-flow:end @bot -->"
+
+
+class RemoteBase(OwnerBase):
+    """`widgets` is owned by machine `thebeast`. The fake `ssh` runs its command here, with the state of
+    another machine (contract 12.21)."""
+
+    BOX = {"id": "thebeast", "kind": "ssh", "label": "The Beast", "host": "10.0.0.2", "user": "will",
+           "port": 2222, "keyPath": "~/.ssh/beast_key", "remoteHermesPath": str(FIX / "hermes")}
+
+    def setUp(self):
+        super().setUp()
+        (FIX / "ssh").chmod(0o755)
+        self.ssh_log = self.tmp / "ssh.log"
+        self.remote_state = self.tmp / "remote-state.json"
+        self.remote_log = self.tmp / "remote-hermes.log"
+        self.remote_bin = self.tmp / "remote-bin"
+        self.remote_bin.mkdir()
+        (self.remote_bin / "python3").symlink_to(sys.executable)
+        self.env.update(ISSUE_FLOW_SSH_BIN=str(FIX / "ssh"), FAKE_SSH_LOG=str(self.ssh_log),
+                        FAKE_SSH_HOME=str(self.tmp / "remote-home"), FAKE_SSH_STATE=str(self.remote_state),
+                        FAKE_SSH_HERMES_LOG=str(self.remote_log), FAKE_SSH_PATH=str(self.remote_bin))
+        for key in ("FAKE_SSH_MODE", "FAKE_GH_ISSUES", "FAKE_GH_STDOUT"):
+            self.env.pop(key, None)
+        self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        self.add("widgets", "acme", self.repo)
+        self.give_away(self.repo)
+        self.machines(self.BOX)
+        self.remote_board([])
+
+    def machines(self, *connections):
+        (self.home / "gateway-connections.json").write_text(json.dumps(
+            {"version": 2, "connections": list(connections)}))
+
+    def remote_board(self, cards, board="if-widgets"):
+        self.remote_state.write_text(json.dumps(
+            {"boards": {board: {"slug": board, "archived": False}}, "cards": {board: cards}}))
+
+    def set_entry(self, **changes):
+        data = json.loads(self.registry.read_text())
+        data["projects"][0].update(changes)
+        self.registry.write_text(json.dumps(data))
+
+    def ssh_calls(self):
+        return [json.loads(l) for l in self.ssh_log.read_text().splitlines()] if self.ssh_log.exists() else []
+
+    def status(self):
+        out = self.ok("remote-status", "--slug", "widgets")
+        self.assertRegex(out["fetchedAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        return out
+
+    def expected(self, fetched, **changes):
+        return dict({"slug": "widgets", "owner": "thebeast", "ok": True, "error": None, "fetchedAt": fetched,
+                     "counts": {}, "cards": [], "digest": None, "digestError": None}, **changes)
+
+
+class Machines(RemoteBase):
+    def test_prints_id_label_and_host_of_each_usable_ssh_entry(self):
+        self.machines({"id": "local", "kind": "local", "label": "This device"}, self.BOX,
+                      {"kind": "ssh", "host": "bare.example"},
+                      {"id": "a", "kind": "ssh", "host": "-oProxyCommand=x"},
+                      {"id": "b", "kind": "ssh", "host": "h", "user": "-l"},
+                      {"id": "c", "kind": "ssh", "host": "h h"},
+                      {"id": "d", "kind": "ssh", "host": "h", "user": "a b"})
+        self.assertEqual(self.ok("machines"), {"machines": [
+            {"id": "thebeast", "label": "The Beast", "host": "10.0.0.2"},
+            {"id": "bare.example", "label": "bare.example", "host": "bare.example"}]})
+
+    def test_no_file_gives_an_empty_list(self):
+        (self.home / "gateway-connections.json").unlink()
+        self.assertEqual(self.ok("machines"), {"machines": []})
+
+
+class RemoteSsh(RemoteBase):
+    OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10"]
+
+    def test_the_whole_argument_list_with_key_port_and_user(self):
+        self.status()
+        request = {"board": "if-widgets", "hermes": str(FIX / "hermes")}
+        self.assertEqual(self.ssh_calls(), [self.OPTIONS + [
+            "-i", str(self.user / ".ssh" / "beast_key"), "-o", "IdentitiesOnly=yes", "-p", "2222",
+            "will@10.0.0.2", "python3 - " + shlex.quote(json.dumps(request))]])
+
+    def test_a_machine_without_key_port_and_user(self):
+        self.machines({"id": "thebeast", "kind": "ssh", "host": "beast.example"})
+        (self.remote_bin / "hermes").symlink_to(FIX / "hermes")
+        self.status()
+        request = {"board": "if-widgets", "hermes": ""}
+        self.assertEqual(self.ssh_calls(), [self.OPTIONS + [
+            "beast.example", "python3 - " + shlex.quote(json.dumps(request))]])
+
+    def test_a_request_with_a_quote_and_a_space_arrives_unchanged(self):
+        module = load_module()
+        text = "it's a \"quoted\" text; $(false) `false` \\ \n ü"
+        script = "import json, sys\nprint('a banner')\nprint(json.dumps(json.loads(sys.argv[1])))\n"
+        with mock.patch.dict(os.environ, self.env):
+            answer = module.remote_json(module.load_machines(self.home)[0], script, {"text": text})
+        self.assertEqual(answer, {"text": text, "hermes": str(FIX / "hermes")})
+
+    def test_hermes_on_the_path_is_used_without_a_saved_path(self):
+        self.machines(dict(self.BOX, remoteHermesPath=""))
+        (self.remote_bin / "hermes").symlink_to(FIX / "hermes")
+        self.remote_board([{"id": "t_1", "status": "done"}])
+        self.assertEqual(self.status()["counts"], {"done": 1})
+
+    def test_hermes_in_the_local_bin_of_the_user_is_the_last_choice(self):
+        self.machines(dict(self.BOX, remoteHermesPath=""))
+        local = self.user / ".local" / "bin"
+        local.mkdir(parents=True)
+        (local / "hermes").symlink_to(FIX / "hermes")
+        self.remote_board([{"id": "t_1", "status": "ready"}])
+        self.assertEqual(self.status()["counts"], {"ready": 1})
+
+    def test_the_only_remote_call_reads_the_board(self):
+        self.status()
+        calls = [json.loads(l)["argv"] for l in self.remote_log.read_text().splitlines()]
+        self.assertEqual(calls, [["kanban", "--board", "if-widgets", "list", "--json"]])
+
+
+def card(number, status, created, title=None, **more):
+    return dict({"id": f"t_{number}", "title": title or f"card {number}", "assignee": "if-worker",
+                 "status": status, "created_at": created, "started_at": None, "body": "not sent"}, **more)
+
+
+def shown(number, status, created, title=None, parked=None, assignee="if-worker", started=None):
+    return {"id": f"t_{number}", "title": title or f"card {number}", "assignee": assignee, "status": status,
+            "createdAt": created, "startedAt": started, "parked": parked}
+
+
+class RemoteStatus(RemoteBase):
+    def test_the_exact_object_for_a_board_with_cards_in_every_status(self):
+        self.remote_board([
+            card(1, "blocked", 50, "OPS: restart the gateway"),
+            card(2, "blocked", 40, "AIBOX: pick a model"),
+            card(3, "blocked", 30, "WILL: approve the spend"),
+            card(4, "blocked", 60, "waits on WILL: something"),
+            card(5, "review", 90), card(6, "review", 20),
+            card(7, "running", 80, started_at=85), card(8, "running", 10, "WILL: not parked", assignee=None),
+            card(9, "triage", 1), card(10, "todo", 2), card(11, "scheduled", 3), card(12, "ready", 4),
+            card(13, "ready", 5), card(14, "done", 6), card(15, "archived", 7)])
+        out = self.status()
+        self.assertEqual(out, self.expected(
+            out["fetchedAt"],
+            counts={"blocked": 4, "review": 2, "running": 2, "triage": 1, "todo": 1, "scheduled": 1,
+                    "ready": 2, "done": 1},
+            cards=[shown(8, "running", 10, "WILL: not parked", assignee=None),
+                   shown(7, "running", 80, started=85),
+                   shown(6, "review", 20), shown(5, "review", 90),
+                   shown(3, "blocked", 30, "WILL: approve the spend", "WILL"),
+                   shown(2, "blocked", 40, "AIBOX: pick a model", "AIBOX"),
+                   shown(1, "blocked", 50, "OPS: restart the gateway", "OPS"),
+                   shown(4, "blocked", 60, "waits on WILL: something")]))
+
+    def test_the_board_is_the_board_of_the_registry_entry(self):
+        self.set_entry(board="other")
+        self.remote_board([card(1, "done", 1)], board="other")
+        self.assertEqual(self.status()["counts"], {"done": 1})
+
+    def test_it_writes_nothing(self):
+        before = self.snapshot(self.repo)
+        self.log.unlink()
+        self.status()
+        self.assertEqual(self.snapshot(self.repo), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_project_of_this_machine_is_refused(self):
+        self.set_entry(owner="local")
+        r = self.cli("remote-status", "--slug", "widgets")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", OWNED_HERE))
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_an_owner_without_a_saved_machine_is_refused(self):
+        self.machines(dict(self.BOX, id="aibox"))
+        r = self.cli("remote-status", "--slug", "widgets")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", NOT_SAVED))
+        self.assertEqual(self.ssh_calls(), [])
+
+
+class RemoteDigest(RemoteBase):
+    def issue(self, number, updated, body):
+        return {"url": f"https://github.com/acme/widgets/issues/{number}", "updatedAt": updated, "body": body}
+
+    def read(self, *issues):
+        self.env["FAKE_GH_ISSUES"] = json.dumps({"acme/widgets": list(issues)})
+        out = self.status()
+        return out["digest"], out["digestError"]
+
+    def test_the_marked_text_of_the_issue_updated_last(self):
+        old = self.issue(1, "2026-12-01T00:00:00Z", f"{BEGIN}\nold\n{END}")
+        new = self.issue(2, "2026-12-02T00:00:00Z", f"# status\n\n{BEGIN}\n**Digest**\nnew\n{END}\nafter")
+        self.gh_log.unlink(missing_ok=True)
+        self.assertEqual(self.read(old, new), (
+            {"text": "**Digest**\nnew", "url": "https://github.com/acme/widgets/issues/2",
+             "updatedAt": "2026-12-02T00:00:00Z"}, None))
+        self.assertEqual([json.loads(l) for l in self.gh_log.read_text().splitlines()], [
+            ["issue", "list", "--repo", "acme/widgets", "--state", "open", "--label", "flow:status",
+             "--search", "sort:updated-desc", "--limit", "100", "--json", "body,updatedAt,url"]])
+
+    def test_the_issue_updated_last_is_found_among_more_issues_than_the_limit(self):
+        oldest = dict(self.issue(1, "2026-12-03T00:00:00Z", f"{BEGIN}\nlast update\n{END}"),
+                      createdAt="2026-01-01T00:00:00Z")
+        newer = [dict(self.issue(n, "2026-12-01T00:00:00Z", f"{BEGIN}\nstale\n{END}"),
+                      createdAt="2026-02-01T00:00:00Z") for n in range(2, 102)]
+        self.assertEqual(self.read(oldest, *newer), (
+            {"text": "last update", "url": "https://github.com/acme/widgets/issues/1",
+             "updatedAt": "2026-12-03T00:00:00Z"}, None))
+
+    def test_no_such_issue(self):
+        self.assertEqual(self.read(), (None, None))
+
+    def test_a_body_without_markers_gives_no_digest_and_no_older_one(self):
+        old = self.issue(1, "2026-12-01T00:00:00Z", f"{BEGIN}\nold\n{END}")
+        for body in ("no markers", f"{BEGIN}\nno end", None):
+            self.assertEqual(self.read(old, self.issue(2, "2026-12-02T00:00:00Z", body)), (None, None), body)
+
+    def test_a_long_text_is_cut_at_6000_characters(self):
+        digest, error = self.read(self.issue(1, "2026-12-01T00:00:00Z", f"{BEGIN}\n{'a' * 5999}bcd\n{END}"))
+        self.assertEqual((digest["text"], error), ("a" * 5999 + "b", None))
+
+    def test_a_failing_gh_is_named_and_the_cards_stay(self):
+        self.env["FAKE_GH_FAIL"] = "1"
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"], digestError="no digest: gh failed: gh: boom"))
+
+    def test_output_of_gh_that_is_not_a_list_of_issues(self):
+        for text in ("nonsense", "{}", "[1]"):
+            self.env["FAKE_GH_STDOUT"] = text
+            out = self.status()
+            self.assertEqual((out["digest"], out["digestError"]),
+                             (None, "no digest: gh printed no list of issues"), text)
+
+    def test_a_missing_gh_is_named(self):
+        self.env["ISSUE_FLOW_GH_BIN"] = str(self.tmp / "no-gh")
+        self.assertRegex(self.status()["digestError"], r"^no digest: gh failed: .*No such file or directory")
+
+    def test_a_gitea_project_and_a_project_without_a_forge(self):
+        for forge, text in (({"type": "gitea", "owner": "acme", "repo": "widgets"}, "gitea"), (None, "not known")):
+            self.set_entry(forge=forge)
+            self.gh_log.unlink(missing_ok=True)
+            out = self.status()
+            self.assertEqual((out["ok"], out["digest"], out["digestError"]),
+                             (True, None, f"no digest: the forge is {text}"))
+            self.assertFalse(self.gh_log.exists())
+
+
+class RemoteFailures(RemoteBase):
+    def failed(self):
+        self.env["FAKE_GH_ISSUES"] = json.dumps({"acme/widgets": [
+            {"url": "u", "updatedAt": "2026-12-01T00:00:00Z", "body": f"{BEGIN}\nstill read\n{END}"}]})
+        out = self.status()
+        self.assertEqual(out, self.expected(
+            out["fetchedAt"], ok=False, error=out["error"], counts=None,
+            digest={"text": "still read", "url": "u", "updatedAt": "2026-12-01T00:00:00Z"}))
+        self.assertEqual(len(out["error"].splitlines()), 1)
+        return out["error"]
+
+    def test_a_refused_connection(self):
+        self.env.update(FAKE_SSH_MODE="fail",
+                        FAKE_SSH_STDERR="ssh: connect to host 10.0.0.2 port 2222: Connection refused")
+        self.assertEqual(self.failed(), "ssh: connect to host 10.0.0.2 port 2222: Connection refused")
+
+    def test_no_key_path_and_no_credential_is_in_the_error(self):
+        key = str(self.user / ".ssh" / "beast_key")
+        for stderr, error in (
+                (f"Warning: Identity file {key} not accessible: No such file or directory.\n"
+                 "will@10.0.0.2: Permission denied (publickey).", "will@10.0.0.2: Permission denied (publickey)."),
+                (f'Load key "{key}": invalid format', "ssh exit 255"),
+                (f"cannot use {key} or ~/.ssh/beast_key now", "cannot use <key> or <key> now"),
+                ("fatal: https://bot:hunter2@example.com/x token=abc123 ghp_0123456789abcdefghij",
+                 "fatal: https://***@example.com/x token=*** ***"),
+                ("GH_TOKEN=abc123 was refused; Authorization: Bearer abc.def",
+                 "GH_TOKEN=*** was refused; Authorization: Bearer ***")):
+            self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR=stderr)
+            self.assertEqual(self.failed(), error)
+
+    def test_output_that_is_not_json(self):
+        for text in ("Welcome to the box", "{not json", '{"ok": true, "cards": 5}', '{"ok": true, "cards": [1]}'):
+            self.env.update(FAKE_SSH_MODE="output", FAKE_SSH_STDOUT=text)
+            self.assertEqual(self.failed(), "the machine gave no answer that can be read", text)
+
+    def test_an_unknown_board_there(self):
+        self.remote_board([], board="another")
+        self.assertEqual(self.failed(), "kanban: board 'if-widgets' does not exist")
+
+    def test_no_hermes_there(self):
+        self.machines(dict(self.BOX, remoteHermesPath="/nope/hermes"))
+        self.assertRegex(self.failed(), r"^.*No such file or directory: '/nope/hermes'$")
+
+    def test_an_entry_without_a_board(self):
+        self.set_entry(board=None)
+        self.assertEqual(self.failed(), "the project has no board")
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_ssh_cannot_start(self):
+        self.env["ISSUE_FLOW_SSH_BIN"] = str(self.tmp / "no-ssh")
+        self.assertRegex(self.failed(), r"^ssh could not start: .*No such file or directory")
+
+    def test_a_machine_that_does_not_answer_in_time_gives_exit_0(self):
+        module = load_module()
+        self.assertEqual(module.SSH_SECONDS, 25)
+        self.env["FAKE_SSH_MODE"] = "hang"
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(module, "SSH_SECONDS", 1), \
+                contextlib.redirect_stdout(out):
+            module.main(["--hermes-home", str(self.home), "remote-status", "--slug", "widgets"])
+        answer = json.loads(out.getvalue())
+        self.assertEqual((answer["ok"], answer["error"], answer["counts"], answer["cards"]),
+                         (False, "no answer within 1 seconds", None, []))
+
+
+class OwnedElsewhereCards(RemoteBase):
+    """`list --cards` and `show` do not read the old board of this machine for a project owned elsewhere."""
+
+    def setUp(self):
+        super().setUp()
+        self.add("mine", "acme")
+        self.fake_state(cards={"if-widgets": [{"status": "running"}], "if-mine": [{"status": "ready"}]})
+        self.log.unlink()
+
+    def boards_read(self):
+        return [c[2] for c in self.calls() if c[:2] == ["kanban", "--board"]]
+
+    def test_list_cards(self):
+        out = {p["slug"]: p for p in self.ok("list", "--cards")["projects"]}
+        self.assertEqual((out["widgets"]["cards"], out["widgets"]["state"]["openCards"]), (None, None))
+        self.assertEqual((out["mine"]["cards"], out["mine"]["state"]["openCards"]), ({"ready": 1}, 1))
+        self.assertEqual(self.boards_read(), ["if-mine"])
+
+    def test_show(self):
+        out = self.ok("show", "--slug", "widgets")["project"]
+        self.assertEqual((out["cards"], out["state"]["openCards"]), (None, None))
+        self.assertEqual(self.boards_read(), [])
+        self.assertEqual(self.ok("show", "--slug", "mine")["project"]["cards"], {"ready": 1})
+        self.assertEqual(self.ssh_calls(), [])
 
 
 class ParsingHelpers(unittest.TestCase):

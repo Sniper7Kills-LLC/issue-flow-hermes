@@ -13,6 +13,8 @@
     projects.py [--hermes-home DIR] set --slug S --owner local|MACHINE
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
+    projects.py [--hermes-home DIR] machines
+    projects.py [--hermes-home DIR] remote-status --slug S
     projects.py [--hermes-home DIR] pm-session --slug S
     projects.py [--hermes-home DIR] settings get | set --key K --value V [--key K --value V ...]
     projects.py [--hermes-home DIR] client list | add --slug S [--name N] [--github-owner O]
@@ -43,6 +45,9 @@ starts a PM.
 
 Each project has an owner (contract 12.20): `local` or the id of another machine. A project of
 another owner refuses every write but `set --owner`.
+
+`machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
+over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`.
 
 `spec` (contract 11.7) reads the package `<clone>/docs/specs` and writes exactly one file there, `review-comments.md`
 (atomically, existing text kept byte for byte, a file it cannot parse never rewritten), plus `<hermes home>/issue-flow/
@@ -78,6 +83,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import shutil
 import sqlite3
 import stat
@@ -109,6 +115,15 @@ MACHINE_HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")  # never starts w
 MACHINE_USER = re.compile(r"[A-Za-z_][A-Za-z0-9._-]{0,63}")
 VISIBILITIES = ("private", "internal", "public")
 CLOSED_STATUSES = ("done", "archived")
+SHOWN_STATUSES = ("running", "review", "blocked")     # the cards of `remote-status`, in this order
+PARKED = ("WILL", "AIBOX", "OPS")                      # `<prefix>:` starts the title of a parked card
+SSH_SECONDS = 25             # one SSH call, the connection included
+GH_SECONDS = 25
+DIGEST_MAX = 6000
+DIGEST = re.compile(r"<!-- issue-flow:begin\b[^>]*-->(.*?)<!-- issue-flow:end\b[^>]*-->", re.S)
+NO_ANSWER = "the machine gave no answer that can be read"
+TOKENS = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|sk-[A-Za-z0-9_-]{16,})")
+SECRET_VALUES = re.compile(r"(?i)((?:token|password|secret|api[_-]?key)\s*[=:]\s*|bearer\s+)\S+")
 RATE_LIMIT_WAIT_MAX = 10.0
 PM_SESSION_WAIT = 2.0        # seconds a busy state.db is retried before pm-session answers null with a warning
 GATEWAY_RESTART = ("gateway.profile_routes is read once when the gateway starts (gateway/config.py "
@@ -149,6 +164,10 @@ def gh_bin():
 
 def git_bin():
     return os.environ.get("ISSUE_FLOW_GIT_BIN") or "git"
+
+
+def ssh_bin():
+    return os.environ.get("ISSUE_FLOW_SSH_BIN") or "ssh"
 
 
 def run(argv, cwd=None, env=None, check=True):
@@ -325,6 +344,169 @@ def load_machines(home):
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---- a project on another machine (contract 12.21) -------------------------------------------
+
+class RemoteError(ProjectsError):
+    """Another machine gave no usable answer. The text is one line without a key path or a credential."""
+
+
+def remote_reason(text, key):
+    """One printable line from the output of `ssh`, `hermes` or `gh`, or `""` when there is none.
+
+    It removes the path of the saved key and anything that looks like a credential.
+    """
+    # OpenSSH names the key file in these warnings. A later line states why the call failed.
+    lines = [line.strip() for line in text.splitlines()
+             if line.strip() and not line.strip().startswith(("Load key ", "Warning: Identity file ",
+                                                              "no such identity"))]
+    if not lines:
+        return ""
+    line = lines[-1]
+    if key:
+        for form in sorted({key, os.path.expanduser(key)}, key=len, reverse=True):
+            line = line.replace(form, "<key>")
+    line = TOKENS.sub("***", SECRET_VALUES.sub(r"\1***", scrub(line)))
+    return ODD_CHARS.sub(" ", line)[:300]
+
+
+def remote_json(machine, script, request, timeout=None):
+    """Return the JSON object that the Python `script` prints last on a saved machine.
+
+    `machine` is one entry of `load_machines`. The script goes in through stdin. It reads `request` from
+    `sys.argv[1]`, with the added key `hermes` (the saved path of `hermes` there, or `""`).
+    Raises RemoteError when `ssh` cannot start, ends with an error, gives no answer in `timeout`
+    seconds (default SSH_SECONDS) or prints no JSON object.
+    """
+    seconds = timeout or SSH_SECONDS
+    argv = [ssh_bin(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10"]
+    if machine["key"]:
+        argv += ["-i", os.path.expanduser(machine["key"]), "-o", "IdentitiesOnly=yes"]
+    if machine["port"]:
+        argv += ["-p", str(machine["port"])]
+    argv.append((machine["user"] + "@" if machine["user"] else "") + machine["host"])
+    # ssh gives the last argument to a shell on the other machine, so the request is quoted.
+    argv.append("python3 - " + shlex.quote(json.dumps(dict(request, hermes=machine["hermes"]))))
+    try:
+        result = subprocess.run(argv, input=script, capture_output=True, text=True, errors="replace",
+                                timeout=seconds)
+    except subprocess.TimeoutExpired:
+        raise RemoteError(f"no answer within {seconds} seconds")
+    except OSError as error:
+        raise RemoteError(remote_reason(f"ssh could not start: {error}", machine["key"]))
+    if result.returncode != 0:
+        raise RemoteError(remote_reason(result.stderr or result.stdout, machine["key"])
+                          or f"ssh exit {result.returncode}")
+    # A login shell there can print a banner before the answer.
+    for line in reversed(result.stdout.splitlines()):
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                break
+    raise RemoteError(NO_ANSWER)
+
+
+# Runs on the other machine. It only reads.
+REMOTE_BOARD = r'''
+import json, os, shutil, subprocess, sys
+request = json.loads(sys.argv[1])
+hermes = request["hermes"] or shutil.which("hermes") or os.path.expanduser("~/.local/bin/hermes")
+try:
+    done = subprocess.run([hermes, "kanban", "--board", request["board"], "list", "--json"],
+                          capture_output=True, text=True, timeout=20)
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout).strip().splitlines()
+        raise RuntimeError(lines[-1] if lines else "hermes exit %d" % done.returncode)
+    keep = ("id", "title", "assignee", "status", "created_at", "started_at")
+    cards = [{key: row.get(key) for key in keep} for row in json.loads(done.stdout)]
+    print(json.dumps({"ok": True, "cards": cards}))
+except Exception as error:
+    print(json.dumps({"ok": False, "error": str(error)}))
+'''
+
+
+def remote_cards(machine, board):
+    """(counts by status, the shown cards) of a board on another machine. Raises RemoteError."""
+    if not board:
+        raise RemoteError("the project has no board")
+    answer = remote_json(machine, REMOTE_BOARD, {"board": board})
+    if answer.get("ok") is not True:
+        raise RemoteError(remote_reason(str(answer.get("error") or ""), machine["key"]) or NO_ANSWER)
+    rows = answer.get("cards")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise RemoteError(NO_ANSWER)
+    counts, cards = {}, []
+    for row in rows:
+        status, title = str(row.get("status")), row.get("title")
+        counts[status] = counts.get(status, 0) + 1
+        if status not in SHOWN_STATUSES:
+            continue
+        parked = next((p for p in PARKED if status == "blocked" and str(title).startswith(p + ":")), None)
+        cards.append({"id": row.get("id"), "title": title, "assignee": row.get("assignee"), "status": status,
+                      "createdAt": row.get("created_at"), "startedAt": row.get("started_at"), "parked": parked})
+    cards.sort(key=lambda c: (SHOWN_STATUSES.index(c["status"]),
+                              c["createdAt"] if isinstance(c["createdAt"], (int, float)) else 0))
+    return counts, cards
+
+
+def forge_digest(forge):
+    """(digest, None) or (None, the reason): the newest PM digest of the repository, read from the forge.
+
+    (None, None) means that the repository has none.
+    """
+    kind = forge.get("type") if isinstance(forge, dict) else None
+    if kind != "github":
+        return None, f"no digest: the forge is {'gitea' if kind == 'gitea' else 'not known'}"
+    argv = [gh_bin(), "issue", "list", "--repo", f"{forge.get('owner')}/{forge.get('repo')}", "--state", "open",
+            # gh sorts by creation, so the limit could drop the issue that was updated last.
+            "--label", "flow:status", "--search", "sort:updated-desc", "--limit", "100",
+            "--json", "body,updatedAt,url"]
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, errors="replace",
+                                stdin=subprocess.DEVNULL, timeout=GH_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None, f"no digest: gh did not answer within {GH_SECONDS} seconds"
+    except OSError as error:
+        return None, "no digest: gh failed: " + remote_reason(str(error), "")
+    if result.returncode != 0:
+        reason = remote_reason(result.stderr or result.stdout, "") or f"gh exit {result.returncode}"
+        return None, f"no digest: gh failed: {reason}"
+    try:
+        issues = json.loads(result.stdout)
+        if not isinstance(issues, list):
+            raise ValueError
+        newest = max(issues, key=lambda issue: issue["updatedAt"], default=None)
+        found = DIGEST.search(newest.get("body") or "") if newest else None
+        if not found:
+            return None, None
+        return {"text": found.group(1).strip()[:DIGEST_MAX], "url": newest["url"],
+                "updatedAt": newest["updatedAt"]}, None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None, "no digest: gh printed no list of issues"
+
+
+def cmd_machines(home, args):
+    return {"machines": [{"id": m["id"], "label": m["label"], "host": m["host"]} for m in load_machines(home)]}
+
+
+def cmd_remote_status(home, args):
+    entry = find(load_registry(home), args.slug)
+    owner = owner_of(entry)
+    if owner == "local":
+        raise ProjectsError(f"project {entry.get('slug')!r} is owned by this machine; use show")
+    machine = next((m for m in load_machines(home) if m["id"] == owner), None)
+    if machine is None:
+        raise ProjectsError(f"no saved SSH machine {owner!r} on this host")
+    out = {"slug": entry.get("slug"), "owner": owner, "ok": True, "error": None, "fetchedAt": now(),
+           "counts": None, "cards": []}
+    try:
+        out["counts"], out["cards"] = remote_cards(machine, entry.get("board"))
+    except RemoteError as error:
+        out.update(ok=False, error=str(error))
+    out["digest"], out["digestError"] = forge_digest(entry.get("forge"))
+    return out
 
 
 # ---- validation -----------------------------------------------------------------------------
@@ -677,10 +859,15 @@ def card_counts(home, board):
         return None
 
 
+def has_local_board(entry):
+    """The board of a project owned elsewhere is on that machine. The board of the same name here is old."""
+    return bool(entry.get("board")) and owner_of(entry) == "local"
+
+
 def with_cards(home, entries):
     entries = [dict(e) for e in entries]
     with concurrent.futures.ThreadPoolExecutor(max_workers=KANBAN_JOBS) as pool:
-        results = list(pool.map(lambda e: card_counts(home, e.get("board")) if e.get("board") else None,
+        results = list(pool.map(lambda e: card_counts(home, e["board"]) if has_local_board(e) else None,
                                 entries))
     for entry, cards in zip(entries, results):
         entry["cards"] = cards
@@ -2414,7 +2601,7 @@ def cmd_list(home, args):
 def cmd_show(home, args):
     entry = dict(find(load_registry(home), args.slug))
     entry["owner"] = owner_of(entry)
-    entry["cards"] = card_counts(home, entry["board"]) if entry.get("board") else None
+    entry["cards"] = card_counts(home, entry["board"]) if has_local_board(entry) else None
     entry["exists"] = is_git_repo(Path(entry.get("path", "")))
     return {"project": with_state([entry])[0]}
 
@@ -4091,6 +4278,9 @@ def build_parser():
     p = command("remove")
     p.add_argument("--slug", required=True)
     p.add_argument("--archive-board", action="store_true")
+    command("machines")
+    p = command("remote-status")
+    p.add_argument("--slug", required=True)
     p = command("channel-prompt")
     p.add_argument("--slug", required=True)
 
@@ -4203,6 +4393,7 @@ def build_parser():
 
 COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("show", None): cmd_show, ("add", None): cmd_add, ("set", None): cmd_set,
             ("remove", None): cmd_remove, ("channel-prompt", None): cmd_channel_prompt,
+            ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
             ("settings", "get"): cmd_settings_get, ("settings", "set"): cmd_settings_set,
             ("client", "list"): cmd_client_list, ("client", "add"): cmd_client_add,
             ("client", "set"): cmd_client_set, ("client", "remove"): cmd_client_remove,
