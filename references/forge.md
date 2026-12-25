@@ -24,7 +24,8 @@ Work out the forge once, in Phase 0, and record it.
    probe from it directly — use the `tea logins list` check instead.
 4. **Ambiguous means ask.** A host you cannot confirm, or two plausible answers, is an
    `AskUserQuestion` — never a guess. Defaulting silently to GitHub against a Gitea
-   remote produces a session of failing commands.
+   remote produces a session of failing commands. In an unattended run, the PM parks the
+   question (`issue-flow-pm`, *Unattended run* point 4).
 
 ## Interfaces
 
@@ -347,7 +348,9 @@ the ceiling stops applying and the cost is **one turn to launch, one to read the
 regardless of how long CI takes**. That is strictly better than the foreground call on both
 axes. Both waiting paths — this one and the Stage D deploy watch
 ([../skills/issue-flow/references/deploy.md](../skills/issue-flow/references/deploy.md)) —
-use it, and they use it the same way:
+use it, and they use it the same way. The exit starts a turn only with an operator at the
+keyboard. A card and an unattended PM run (`issue-flow-pm`, *Unattended run* point 1) wait for
+the shell in the same turn (step 2):
 
 1. Launch the watch (the `gh pr checks <pr> --watch` call, or the Gitea watch script
    below) with `run_in_background: true`. Do not pass a `timeout`; do not `sleep` in the
@@ -355,7 +358,9 @@ use it, and they use it the same way:
    file** — keep it; that file is where the verdict lands.
 2. **Wait for that shell to exit.** Do other in-scope work if you have any; otherwise end
    your turn. The harness wakes you when the shell exits, and the notification carries
-   the same output path.
+   the same output path. In a run with no operator an ended turn does not resume. Wait for
+   the shell in the same turn, with the wait action of `process_manage`. This holds for each
+   card, and for an unattended PM run (`issue-flow-pm`, *Unattended run* point 1).
 3. Read the output file, take the one-line verdict, and only then act on it or return it.
 
 **A subagent must not return its verdict before the shell exits.** This applies to the
@@ -368,7 +373,8 @@ becomes its result. But the harness also notifies the caller at once, marked int
 subagent last said. So end that turn with a one-line status that cannot be read as a
 verdict — `waiting on CI for PR #<n>` — and send the verdict only after reading the
 finished shell's output. The PM ignores the interim notification (SKILL.md, *Reading a
-worker notification*). A watch
+worker notification*). A Hermes card is different: its run ends with its turn, so it never ends
+a turn to wait (step 2; `issue-flow-pm`, *Unattended run* point 1). A watch
 you launched and walked away from is not a watch.
 
 The loop's own `sleep` interval and iteration count are unchanged — they bound the *watch*,

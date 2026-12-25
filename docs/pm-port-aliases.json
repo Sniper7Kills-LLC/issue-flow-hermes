@@ -44,7 +44,7 @@
  },
  "rule-0-6c45ee6d": {
   "class": "replaced",
-  "alias": "Hermes has no per-repository allow-list: the approval settings of the `if-worker` profile decide what a worker may run (how a headless worker handles a destructive command is not yet verified).",
+  "alias": "Hermes has no per-repository allow-list: the approval settings of the `if-worker` profile decide what a worker may run (a command that needs an approval is refused in a headless run).",
   "mechanism": "Approval settings of the `if-worker` profile (design 4.2; exact setting not verified, design section 9 item 2)."
  },
  "rule-0-f9bdc95c": {
@@ -140,7 +140,7 @@
  },
  "rule-global-2c0b3c04": {
   "class": "reworded",
-  "alias": "**Workers cannot prompt and start from tracked files only.** They run headless: the approval settings of the `if-worker` profile must allow every command they need, and the repo's `.worktreeinclude` must list the gitignored files a build needs — `worktree.py` copies those in when `cards.py launch` creates each worktree. A permission refusal or a missing env file is a `blocked` verdict to fix at the source, never something to work around."
+  "alias": "**Workers cannot prompt and start from tracked files only.** They run headless: the approval settings of the `if-worker` profile must allow every command they need, and the repo's `.worktreeinclude` must list the gitignored files a build needs — `worktree.py` copies those in when `cards.py launch` creates each worktree. A permission refusal that stops the issue, or a missing env file, is a `blocked` verdict to fix at the source, never something to work around."
  },
  "rule-global-2a26da9e": {
   "class": "replaced",

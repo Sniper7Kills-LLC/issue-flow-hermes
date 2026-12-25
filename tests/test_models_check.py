@@ -108,7 +108,8 @@ class Names(Base):
         self.assertEqual(self.state("claude-opus-5-10"), "defaults modelStrong claude-opus-5-10: current\n")
 
     def test_a_pro_model_is_not_newer_than_the_model_without_the_ending(self):
-        self.write_catalog(self.catalog, ["openai/gpt-6.2-astra", "openai/gpt-6.2-astra-pro",
+        # No `gpt-6.3-astra`: a check that puts `-pro` into the same family reports "behind".
+        self.write_catalog(self.catalog, ["openai/gpt-6.2-astra", "openai/gpt-6.3-astra-pro",
                                           "openai/gpt-6.9-astra-mini"])
         self.assertEqual(self.state("gpt-6.2-astra"), "defaults modelStrong gpt-6.2-astra: current\n")
 
