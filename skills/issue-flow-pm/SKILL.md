@@ -36,7 +36,7 @@ wrong by hand. Run them as `python3 ${HERMES_SKILL_DIR}/scripts/<name>`:
 - `cards.py`: `launch` (and `launch --fix`), `check`, `check-verdict`, `rework`,
   `checkpoint`, `escalate`, `step-up`, `answer`, `block-reason`, `verify`,
   `verify-verdict`, `merge`, `finish`, `sweep`, `requeue`. Each command makes the Kanban change and its forge trace (label and comment)
-  together. It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
+  together (`requeue` has no forge trace). It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
   `board` in `.issue-flow.hermes.local.json`.
 - `preflight.py`, `worktree.py`, `state_cas.py`, `verify_claim.py`, `verify_ci_ran.py`
   and `gitea-ci-watch.sh`, named where they are used.
@@ -901,12 +901,16 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
 
      `pull request #<pr> was merged at <sha>, not at the checked commit <sha>` means that
      a commit that no check saw is on the integration branch. Start both checks on the
-     merged commit (step 1c, with the first `<sha>` as `--head-sha` and as `headSha`). When
-     every criterion is `met`, run `cards.py merge` again with the new check cards. It does
-     the clean-up. When a check has a finding, do not send the member back: its PR is
-     closed. Launch a fix worker (C2 step 3), so that the finding becomes a fix pull request
-     on the integration branch. After that PR is merged, run `cards.py finish --issue
-     <member> --card <id> --status status:batched`.
+     merged commit (step 1c, with the first `<sha>` as `--head-sha` and as `headSha`).
+     Without `secondCheck` there is one check. When every criterion is `met`, run
+     `cards.py merge` again with the new check cards. It does the clean-up. When a check has
+     a finding, do not send the member back: its PR is closed. Launch a fix worker (C2 step
+     3) with `--slug check-<member>`, so that the finding becomes a fix pull request on the
+     integration branch. Its brief lists each such criterion with the `evidence` of the
+     checker under `plan:`. Before you merge that PR, run the suite on its head
+     ([worktrees.md](references/worktrees.md#suite-runs)). Do not re-trigger CI: the batch
+     is not complete. After that PR is merged, run `cards.py finish --issue <member> --card
+     <id> --status status:batched`.
   6. **Then the bookkeeping.** Tick its checkbox
      on the epic/batch tracking issue (edit only your own marker block — see [collaboration.md](references/collaboration.md)). Then read what `cards.py merge` printed. `"worktreeRemoved": false` means Hermes kept the tree because it holds uncommitted or unpushed work, and nothing was deleted: look at it (`git -C <worktree> status --short`). Once you know the merged PR holds the work, remove it with `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n> --merged` (it still refuses uncommitted changes: list those in the digest and ask the user) and run `cards.py finish` again to delete the branches ([worktrees.md](references/worktrees.md#teardown-is-still-the-pms-job)). Launch any member that was sequenced behind it. Free the slot → Stage A/B.
 
