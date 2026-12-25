@@ -2862,7 +2862,7 @@ class SweepTest(ScratchCase):
 
     def test_removes_finished_keeps_live_and_lists_unknown(self):
         finished = []
-        for profile in ("if-worker", "if-checker", "if-verifier"):
+        for profile in ("if-worker", "if-checker", "if-verifier", "if-auditor"):
             for card, status in (("t_00000001", "done"), ("t_00000002", "archived")):
                 self.add_card(card, status)
                 finished.append(self.scratch(card, profile, size=100))
@@ -2870,13 +2870,29 @@ class SweepTest(ScratchCase):
                 for i, status in enumerate(self.STATUSES)]
         unknown = [self.scratch("t_ffffffff", "if-verifier")]
         self.assertEqual(self.ok("sweep", "--dry-run"),
-                         self.output(finished, kept, unknown, 600, True))
+                         self.output(finished, kept, unknown, 800, True))
         self.assertTrue(all(p.exists() for p in finished))
-        self.assertEqual(self.ok("sweep"), self.output(finished, kept, unknown, 600))
+        self.assertEqual(self.ok("sweep"), self.output(finished, kept, unknown, 800))
         self.assertEqual([p.exists() for p in finished + kept + unknown],
-                         [False] * 6 + [True] * 8)
+                         [False] * 8 + [True] * 8)
         self.assertEqual(self.ok("sweep"), self.output((), kept, unknown))
         self.assertEqual((self.hermes_writes(), self.gh_calls()), ([], []))
+
+    def test_each_profile_loses_the_done_directory_and_keeps_the_running_one(self):
+        done = self.done("t_00000001")
+        running = self.add_card("t_00000002", "running")
+        for profile in ("if-worker", "if-checker", "if-verifier", "if-auditor"):
+            with self.subTest(profile):
+                gone, stays = self.scratch(done, profile), self.scratch(running, profile)
+                self.assertEqual(self.ok("sweep"),
+                                 self.output([gone], self.kept_before(profile) + [stays],
+                                             freed=10))
+                self.assertEqual((gone.exists(), stays.exists()), (False, True))
+
+    def kept_before(self, profile):
+        """Return the running directories of the profiles that `sweep` reads before `profile`."""
+        order = ("if-worker", "if-checker", "if-verifier", "if-auditor")
+        return [self.root(p) / f"card-{BOARD}-t_00000002" for p in order[:order.index(profile)]]
 
     def test_leaves_other_entries_alone_and_does_not_list_them(self):
         card = self.done("t_00000001")
@@ -2884,7 +2900,7 @@ class SweepTest(ScratchCase):
         target = self.work / "target"
         target.mkdir()
         others = [self.scratch(card, board="other"), self.scratch(card, board=f"{BOARD}-2"),
-                  self.scratch(card, "if-auditor")]
+                  self.scratch(card, "if-explorer"), self.scratch(card, "if-scribe")]
         for name in ("tmp.abc", f"card-{BOARD}", f"card-{BOARD}-", f"card-{BOARD}-{card}.bak",
                      f"card-{BOARD}-{card}-2", f"card-{BOARD}-T_00000001",
                      f"xcard-{BOARD}-{card}"):
@@ -2958,6 +2974,45 @@ class ScratchSkillTest(ScratchCase):
         lines = skill_lines(f"issue-flow-{role}", "export TMPDIR=")
         self.assertEqual(len(lines), 1)
         return lines[0].replace("<card id>", card)
+
+    def test_sweep_removes_the_directory_that_each_skill_makes(self):
+        made, profiles = [], load_cards().SCRATCH_PROFILES
+        for number, profile in enumerate(profiles):
+            card = self.done(f"t_0000000{number}", profile)
+            start = self.start(profile.removeprefix("if-"), card)
+            made += self.shell(profile, start)
+        self.assertEqual(self.ok("sweep")["removed"], made)
+        self.assertEqual(len(made), 4)
+
+    def test_the_skills_with_the_command_are_the_profiles_of_sweep(self):
+        names = {f"if-{path.parent.name.removeprefix('issue-flow-')}"
+                 for path in (ROOT / "skills").glob("*/SKILL.md")
+                 if skill_lines(path.parent.name, "export TMPDIR=")}
+        self.assertEqual(names, set(load_cards().SCRATCH_PROFILES))
+
+    def test_the_verdict_command_keeps_the_verdict_file_of_the_auditor(self):
+        card = self.done("t_0000000b", "if-auditor")
+        path = Path(self.shell("if-auditor", self.start("auditor", card))[0])
+        (path / "verdict.json").write_text("{}")
+        verdict = {"outcome": "complete", "verdictFile": str(path / "verdict.json")}
+        self.patch_card(card, runs=[{"profile": "if-auditor", "metadata": verdict,
+                                     "summary": "audited"}])
+        self.assertEqual(self.ok("verify-verdict", "--card", card),
+                         {"card": card, "verdict": verdict, "summary": "audited",
+                          "scratchRemoved": False})
+        self.assertEqual((path / "verdict.json").read_text(), "{}")
+        self.assertEqual(self.ok("sweep")["removed"], [str(path)])
+
+    def test_the_verdict_command_removes_a_directory_without_the_verdict_file(self):
+        outside = str(self.work / "verdict.json")
+        for number, name in enumerate((None, outside)):
+            with self.subTest(verdictFile=name):
+                card = self.done(f"t_0000000{number}", "if-auditor")
+                path = Path(self.shell("if-auditor", self.start("auditor", card))[0])
+                self.patch_card(card, runs=[{"profile": "if-auditor",
+                                             "metadata": {"verdictFile": name}}])
+                self.assertTrue(self.ok("verify-verdict", "--card", card)["scratchRemoved"])
+                self.assertFalse(path.exists())
 
     def test_each_skill_makes_the_directory_that_the_command_removes(self):
         for number, role in enumerate(("worker", "checker", "verifier")):
