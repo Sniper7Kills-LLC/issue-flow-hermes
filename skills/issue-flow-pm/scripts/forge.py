@@ -10,6 +10,9 @@
     python3 forge.py [--project DIR] close <n> [--reason completed|not-planned]
                                      [--body TEXT | --body-file PATH]
 
+`cards.py` also imports the functions for pull requests (`pr_view`, `pr_of_branch`,
+`pr_ready`, `pr_merge_squash`). They have no command here.
+
 Success: exit 0 and one JSON object on one line. Failure: exit 1 and one line on stderr
 that starts with `forge.py: `. The forge is `forge.type` in `.issue-flow.json`, else the
 host of `git remote get-url origin` (`github.com` is GitHub); any other host is an error.
@@ -27,6 +30,7 @@ import tempfile
 from pathlib import Path
 
 GITEA_REPO = "/repos/{owner}/{repo}"
+GITHUB_PR_FIELDS = "number,state,isDraft,headRefName,headRefOid,baseRefName,mergeCommit"
 
 
 class ForgeError(Exception):
@@ -208,6 +212,81 @@ def sublink(project, parent, child):
     run([gh_bin(), "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{parent}/sub_issues",
          "-F", f"sub_issue_id={sid}"], project)
     return {"parent": parent, "child": child, "linked": True}
+
+
+def github_pr(data):
+    return {"number": data["number"], "state": data["state"], "draft": data["isDraft"],
+            "branch": data["headRefName"], "headSha": data["headRefOid"],
+            "base": data["baseRefName"], "mergeSha": (data.get("mergeCommit") or {}).get("oid")}
+
+
+def gitea_pr(data):
+    head, merged = data["head"], data["merged"]
+    return {"number": data["number"], "state": "MERGED" if merged else data["state"].upper(),
+            # An older Gitea has no `draft` field. The title prefix is what makes a draft.
+            "draft": bool(data.get("draft")) or data["title"].upper().startswith(("WIP:", "[WIP]")),
+            # Gitea changes `ref` to refs/pull/<n>/head when the branch is deleted.
+            "branch": head.get("label") or head["ref"], "headSha": head["sha"],
+            "base": data["base"]["ref"],
+            "mergeSha": data.get("merge_commit_sha") if merged else None}
+
+
+def pr_view(project, pr):
+    """Return {number, state, draft, branch, headSha, base, mergeSha} of one pull request.
+
+    `state` is OPEN, CLOSED or MERGED on both forges.
+    """
+    github = detect_forge(project) == "github"
+    argv = ([gh_bin(), "pr", "view", str(pr), "--json", GITHUB_PR_FIELDS] if github
+            else [tea_bin(), "api", f"{GITEA_REPO}/pulls/{pr}"])
+    out = run(argv, project)
+    try:
+        return (github_pr if github else gitea_pr)(json.loads(out))
+    except (ValueError, KeyError, AttributeError, TypeError) as error:
+        raise ForgeError(f"unexpected output for pull request {pr}: {error!r}")
+
+
+def pr_of_branch(project, branch):
+    """Return the pull request of a head branch in the form of `pr_view`, or None.
+
+    An open pull request wins. Else the newest one counts.
+    """
+    try:
+        if detect_forge(project) == "github":
+            found = [github_pr(item) for item in json.loads(run(
+                [gh_bin(), "pr", "list", "--head", branch, "--state", "all", "--limit", "100",
+                 "--json", GITHUB_PR_FIELDS], project))]
+        else:
+            found, page = [], 1
+            # Gitea has no filter for the head branch, and only an empty page is the last one.
+            while items := json.loads(run(
+                    [tea_bin(), "api", f"{GITEA_REPO}/pulls?state=all&limit=50&page={page}"],
+                    project)):
+                found += [pr for pr in map(gitea_pr, items) if pr["branch"] == branch]
+                page += 1
+    except (ValueError, KeyError, AttributeError, TypeError) as error:
+        raise ForgeError(f"unexpected output for the pull requests of {branch}: {error!r}")
+    return max(found, key=lambda pr: (pr["state"] == "OPEN", pr["number"]), default=None)
+
+
+def pr_ready(project, pr):
+    if detect_forge(project) == "github":
+        run([gh_bin(), "pr", "ready", str(pr)], project)
+    else:
+        run([tea_bin(), "pr", "edit", str(pr), "--ready"], project)
+
+
+def pr_merge_squash(project, pr, subject, body, head_sha):
+    """Squash-merge a pull request and keep its branch.
+
+    GitHub refuses the merge when the head is not `head_sha`. `tea` has no such flag.
+    """
+    if detect_forge(project) == "github":
+        run([gh_bin(), "pr", "merge", str(pr), "--squash", "--match-head-commit", head_sha,
+             "--subject", subject, "--body", body], project)
+    else:
+        run([tea_bin(), "pr", "merge", str(pr), "--style", "squash", "--title", subject,
+             "--message", body], project)
 
 
 def main(argv=None):

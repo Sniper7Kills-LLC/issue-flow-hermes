@@ -3,12 +3,28 @@ import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fakeforge as f
 
+def gh_pr(number, pr):
+    return {"number": int(number), "state": pr["state"], "isDraft": pr["draft"],
+            "headRefName": pr["branch"], "headRefOid": pr["headSha"], "baseRefName": pr["base"],
+            "mergeCommit": {"oid": pr["mergeSha"]} if pr["mergeSha"] else None}
+
+
 argv = sys.argv[1:]
 f.log("gh", argv)
 state = f.load()
 if state.get("fail_on") and state["fail_on"] in " ".join(argv):
     print("boom", file=sys.stderr); sys.exit(1)
-if argv[:2] == ["issue", "view"]:
+if argv[:2] == ["pr", "view"]:
+    print(json.dumps(gh_pr(argv[2], state["prs"][argv[2]])))
+elif argv[:2] == ["pr", "list"]:
+    print(json.dumps([gh_pr(n, pr) for n, pr in state.get("prs", {}).items()
+                      if pr["branch"] == f.option(argv, "--head")]))
+elif argv[:2] == ["pr", "ready"]:
+    state["prs"][argv[2]]["draft"] = False
+    f.save(state)
+elif argv[:2] == ["pr", "merge"]:
+    f.merge(state, state["prs"][argv[2]])
+elif argv[:2] == ["issue", "view"]:
     print(json.dumps({"labels": [{"name": x} for x in state["labels"]],
                       "comments": [{"author": {"login": c["author"]}, "body": c["body"],
                                     "createdAt": c["createdAt"]} for c in state["comments"]],

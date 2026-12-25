@@ -75,12 +75,12 @@ whose card is gone passes the issue's **own published branch** as the base
   to each card's events as issues complete (SKILL.md, *Reading a worker notification*).
 
 Cleanup on merge (or abandonment) — Hermes removes a card's worktree when the card
-completes and the tree is clean and fully pushed. The PM completes the card after a
-verified sub-merge and deletes the member branch once the tree is gone, both with one
-command, and sweeps for leftovers from earlier sessions:
+completes and the tree is clean and fully pushed. The PM merges the member, completes the
+card and deletes the member branch once the tree is gone, all with one command, and sweeps
+for leftovers from earlier sessions:
 
 ```bash
-python3 ${HERMES_SKILL_DIR}/scripts/cards.py finish --issue <n> --card <id> --status status:batched
+python3 ${HERMES_SKILL_DIR}/scripts/cards.py merge --issue <n> --card <id> --pr <pr> --check <card> --check2 <card> --title "<title>"
 git worktree list --porcelain                                       # leftovers under .worktrees/
 python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n> --merged   # a kept tree, after the merge
 git worktree prune

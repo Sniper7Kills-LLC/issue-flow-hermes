@@ -123,7 +123,9 @@ Commands for both forges, per `references/forge.md`:
 
 Module functions with the same names in snake case (`status_set(project, n, label)`,
 `comment(project, n, body, once=False)`, `comments(project, n, prefixes=())`,
-`labels(project, n)`), which raise `ForgeError`. `cards.py` imports them.
+`labels(project, n)`), which raise `ForgeError`. `cards.py` imports them. The functions for
+pull requests have no command: `pr_view`, `pr_of_branch`, `pr_ready`, `pr_merge_squash`
+(12.26).
 
 Reading on GitHub: `gh issue view <n> --json labels,comments`. Reading on Gitea:
 `tea api /repos/{owner}/{repo}/issues/<n>` and
@@ -175,7 +177,8 @@ missing steps. On failure the stderr line names the step that failed.
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"`. No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `; then continue. 2. Card status must be `review` or `blocked`, else exit 2. 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S]` | Read only. See 12.25. | `{"reason", "cards", "parked", "waited"}` |
-| `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after the PM has verified the sub-merge. 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status"}` |
+| `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it. See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
+| `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status"}` |
 
 Exit codes of `cards.py`: 0 done, 1 error, 2 the card is not in a state the command
 accepts, 3 the issue was already escalated.
@@ -2128,7 +2131,124 @@ waits with this command.
 
 ### 12.26 `cards.py merge`
 
-Reserved for issue #14. Not built yet.
+Cause. A member merges only when its checks are green on the same commit. This rule was a
+text for the PM, and the PM ran it with shell lines. Seen live on 2026-12-25:
+
+- A pipe hid the exit code of the script that read the verdicts. A member merged with one
+  criterion that was not met.
+- A merge failed on a conflict, and `cards.py finish` ran after it. It set `status:batched`
+  and deleted the remote branch. That closed the pull request.
+- Two members were checked at the same time and then conflicted. That cost two more checks.
+
+Two PMs each wrote their own script with the same refusals.
+
+    cards.py merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]
+
+The command merges one member of a batch into its integration branch. It does not merge a
+batch pull request, a standalone pull request or the pull request of a fix worker. Steps, in
+order. A refusal in steps 1 to 4 makes no forge write, no board write and no branch change.
+Step 4 updates only the tracking branch of the base.
+
+1. The worker card is in `review`. Its branch starts with `issue/<N>-`.
+2. Read the pull request. It is open, its head branch is the branch of the card, and its base
+   starts with `epic/` or `batch/`. Its head SHA is the checked commit.
+3. Read the check cards. `--check2` is required when `.issue-flow.hermes.json` has
+   `secondCheck`. Without `secondCheck` one check is enough, but a `--check2` that is given
+   is read, too. For each check card:
+   - It is `done` and belongs to `if-checker`.
+   - Its title is `check #<N> @<first 7 of the head SHA>`. The title of the second one starts
+     with `check2`.
+   - The verdict is the `metadata` of its last run. `headSha` is the full head SHA.
+   - `criteria` has at least one entry, and the `status` of each entry is `met`.
+
+   Both verdicts have the same number of criteria.
+4. Fetch the base and the head branch. `git merge-tree --write-tree` finds no conflict.
+5. Mark the pull request ready when it is a draft. Squash-merge it with the subject
+   `T (#P)` and the body `[skip ci]`. This call never deletes the branch: the worktree of the
+   card can still hold it.
+6. Read the pull request again. This read decides, not the exit code of the merge call. When
+   the pull request is not merged at the checked commit, the command stops with exit 1.
+7. Remove `.worktrees/check_<N>` and `.worktrees/check2_<N>` when they are there.
+8. Do the steps of `finish --status status:batched`.
+
+Output: the keys of `finish`, and these:
+
+```
+{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria": number of criteria}
+```
+
+A second run. After a failure in steps 6 to 8 the pull request can be merged already. Then
+the same command does steps 1 to 3 again, skips steps 4 to 6, and does steps 7 and 8. For a
+merged pull request the worker card can also be `done`. So the merge call is made once.
+
+Calls (`forge.py`: `pr_view`, `pr_of_branch`, `pr_ready`, `pr_merge_squash`):
+
+| Step | GitHub | Gitea |
+|---|---|---|
+| Read by number | `gh pr view P --json number,state,isDraft,headRefName,headRefOid,baseRefName,mergeCommit` | `tea api /repos/{owner}/{repo}/pulls/P` |
+| Read by branch | `gh pr list --head B --state all --limit 100 --json <the same fields>` | `tea api /repos/{owner}/{repo}/pulls?state=all&limit=50&page=K`, until a page is empty |
+| Mark ready | `gh pr ready P` | `tea pr edit P --ready` |
+| Merge | `gh pr merge P --squash --match-head-commit SHA --subject "T (#P)" --body "[skip ci]"` | `tea pr merge P --style squash --title "T (#P)" --message "[skip ci]"` |
+
+- `tea pr merge` cannot bind the merge to a commit. On Gitea a push between step 2 and step 5
+  can merge a commit that was not checked. Step 6 finds this and stops before the clean-up.
+- Gitea changes `head.ref` to `refs/pull/<P>/head` when the branch is deleted. `head.label`
+  keeps the branch name, so `forge.py` reads the label first.
+- When a branch has more than one pull request, `pr_of_branch` takes the open one, else the
+  one with the highest number.
+
+`finish --status status:batched` refuses when the pull request of the card's branch is not
+merged. It writes nothing then. The other forms of `finish` do not read the pull request.
+
+Messages. Exit 2, because a card is not ready:
+
+```
+cards.py: merge: card t_w is running, not review
+cards.py: merge: check card t_a is running, not done
+```
+
+Exit 1:
+
+```
+cards.py: merge: --title must be one line of text
+cards.py: merge: card t_w has the branch fix/12-x, not a branch of issue #12
+cards.py: merge: pull request #34 is CLOSED, not open
+cards.py: merge: pull request #34 has the branch issue/13-y, not issue/12-x
+cards.py: merge: pull request #34 goes into dev, not into an integration branch
+cards.py: merge: secondCheck is set; give --check2
+cards.py: merge: check card t_a belongs to if-worker, not to if-checker
+cards.py: merge: check card t_a is not "check #12 @1a2b3c4"
+cards.py: merge: check card t_a has no verdict
+cards.py: merge: check card t_a names the commit <sha>, not the head <sha>
+cards.py: merge: check card t_a has no criteria
+cards.py: merge: check card t_a has 1 criterion not met: 3 (unclear)
+cards.py: merge: check card t_a has 2 criteria not met: 3 (unclear), 5 (unmet)
+cards.py: merge: the two checks have 5 and 4 criteria
+cards.py: merge: pull request #34 conflicts with batch/9-x
+cards.py: merge: pull request #34 is not merged after the merge call; nothing was cleaned up
+cards.py: merge: pull request #34 was merged at <sha>, not at the checked commit <sha>; nothing was cleaned up
+cards.py: finish: pull request #34 of branch issue/12-x is OPEN, not merged
+cards.py: finish: branch issue/12-x has no pull request
+cards.py: finish: card t_w has no branch
+```
+
+- The number of a criterion is its place in the verdict, from 1. A criterion without a
+  status shows as `(no status)`.
+- A failed call of git or of the forge exits 1 with the step and the last line of that call.
+- The message on a pull request that is not merged does not give the reason of the forge. The
+  PM reads the pull request for it.
+
+PM rules (skill `issue-flow-pm`, Stage C1). The PM merges a member only with this command.
+Before the checks start, it looks for a conflict with the integration branch. Two members
+that change the same file are checked one after the other. When the CI of a project does not
+honor `[skip ci]` and the operator refuses a workflow change, the members keep their pull
+requests and CI runs for each one. The older fallback, a local merge without a pull request,
+is gone: it had no gate.
+
+Tests: `MergeTest`, `MergeGiteaTest` and `FinishBatchedTest` in `tests/test_cards.py`, and
+`PullRequestTest` and `GiteaPullRequestTest` in `tests/test_forge.py`. They use real
+temporary git repositories and the fake `gh`, `tea` and `hermes`. Not run live at the time of
+writing: a merge on GitHub or on Gitea with this command.
 
 ### 12.27 Briefs that do not fit, and cards that cannot start
 
