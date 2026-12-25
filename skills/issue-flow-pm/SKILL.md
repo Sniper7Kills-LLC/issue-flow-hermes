@@ -1061,12 +1061,15 @@ parked work is entangled. That call is the PM's.
 **More than one finished batch waits: stack them.** Each merge into dev makes the CI result of each other waiting batch old. Do this before step 1 starts CI, and before you ask for an approval. An approval names one head, and the stack moves the head.
 
 - Choose the order of the merges.
+- Merge one branch into another only through a pull request, from a copy of the source branch. Push the copy (`git push <remote> <remote>/<source>:refs/heads/stack/<tracking issue>`). Open the pull request with `gh pr create --head stack/<tracking issue> --base <target-branch>`, with a title and a body file (`forge.pr.create`). Merge it with a merge commit and the body `[skip ci]`: `gh pr merge <pr> --merge --subject "<title> (#<pr>)" --body "[skip ci]"` (`--title`/`--message` on `tea`). Then delete the copy. A repository can delete the head branch on a merge, and the copy keeps the source branch safe.
 - When dev has commits that the lowest branch does not have, merge dev into the lowest branch first.
-- Merge each integration branch into the next one, through a pull request: `gh pr create --head <lower-branch> --base <upper-branch>`, with a title and a body file (`forge.pr.create`). Merge it with a merge commit and the body `[skip ci]`: `gh pr merge <pr> --merge --subject "<title> (#<pr>)" --body "[skip ci]"` (`--title`/`--message` on `tea`). Do not delete the lower branch.
-- A conflict goes to a fix worker, with the brief of step 4. The lower branch takes the place of dev in that brief.
+- Merge each integration branch into the next one, from the lowest up.
+- A conflict goes to a fix worker, with the brief of step 4. The source branch takes the place of dev in that brief.
 - Run the suite once, on the top branch.
 - Then start CI for all of the batches (step 1).
-- Merge the batches in the order of the stack. Before each merge, fetch and compare two trees. `<sha>` is the head that was tested. Merge only when `git merge-tree --write-tree <remote>/<dev> <sha>` prints exactly the tree that `git rev-parse <sha>^{tree}` prints. Another tree, or a conflict: test that batch again.
+- Merge the batches in the order of the stack. A batch merges only after each batch below it is merged. When a lower batch is held, hold each batch above it, too: an upper branch contains the lower ones.
+- Before each merge, fetch and compare two trees. `<sha>` is the head that was tested: CI ran on it, or with no CI the suite ran on it. Merge only when `git merge-tree --write-tree <remote>/<dev> <sha>` prints exactly the tree that `git rev-parse <sha>^{tree}` prints. This comparison takes the place of **No CI, and dev moved** in step 3.
+- Another tree, or a conflict: test that batch again. First merge dev, or the changed lower branch, into this branch and into each branch above it. Then run the suite and CI on the new heads, and compare again. A new head needs a new approval.
 
 1. Open **one PR: integration branch → dev.** Title `Epic #<n>: <title>` / `Batch #<n>: <summary>`; body lists every member with `Closes #<m>` lines. Push an empty commit **without** the skip token to make CI run (`git commit --allow-empty -m "ci: run full suite for batch #<n>"` — one `-m`, subject only, **no body**). When the repository has no CI workflow at all, push no trigger commit: nothing would start. Say so on the PR, and the local suite run of step 3 is then the gate.
 
@@ -1194,7 +1197,7 @@ parked work is entangled. That call is the PM's.
    - List them: `gh pr list --state open --base <integration-branch> --limit 100 --json number --jq '.[].number'`.
    - Change each one: `gh pr edit <pr> --base <dev or the next integration branch>`.
    - List them again. Delete the integration branch only when no open pull request has it as its base.
-   - A member that moves to another batch has the same order: first change the base of its pull request to the integration branch of that batch.
+   - A member that moves to another batch has the same order: first change the base of its pull request to the integration branch of that batch. `cards.py merge` refuses a pull request into dev, so a base that is dev changes again before the sub-merge.
    - When GitHub already closed one: push the old branch again (`git push <remote> <headRefOid of the batch PR>:refs/heads/<integration-branch>`), reopen the pull request (`gh pr reopen <pr>`), change its base, and delete the branch.
 
    On Gitea, list them with the paged list of [../../references/forge.md](../../references/forge.md) (*`forge.pr.view` by branch*), and select on `.base.ref`. `references/forge.md` has no command that changes the base of a pull request. Do not invent one. Merge the batch PR, keep the integration branch, and ask the operator to change the base (*Unattended run*: an operator step).

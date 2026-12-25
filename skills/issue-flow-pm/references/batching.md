@@ -229,8 +229,10 @@ Batch complete = every member `status:batched` or terminally parked.
   Entangled → hold the batch and surface per the feedback policy.
 - **More than one finished batch waits: stack them** before step 1 (SKILL.md Stage C2).
   In short: merge each integration branch into the next one, run the suite once on the top
-  one, and start CI for all of them. Merge a batch only when `git merge-tree --write-tree`
-  gives exactly the tree that was tested. Otherwise test that batch again.
+  one, and start CI for all of them. Each of these merges goes through a pull request with a
+  merge commit and the body `[skip ci]`. Merge the batches from the lowest up, and hold each
+  batch above a held one. Merge a batch only when `git merge-tree --write-tree` gives
+  exactly the tree that was tested. Otherwise test that batch again.
 
 1. Open **one PR integration branch → dev**. Title `Epic #<n>: <title>` /
    `Batch #<n>: <summary>`. Body: member table + one `Closes #<m>` line per member.

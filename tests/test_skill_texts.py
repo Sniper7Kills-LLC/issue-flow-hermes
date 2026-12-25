@@ -404,16 +404,22 @@ class BatchGateTest(TextCase):
         self.assert_rules(self.stack, [
             "**More than one finished batch waits: stack them.**",
             "Do this before step 1 starts CI, and before you ask for an approval.",
-            "Merge each integration branch into the next one",
-            "`gh pr create --head <lower-branch> --base <upper-branch>`",
+            "Merge one branch into another only through a pull request, from a copy of the source "
+            "branch.",
+            "`git push <remote> <remote>/<source>:refs/heads/stack/<tracking issue>`",
+            "`gh pr create --head stack/<tracking issue> --base <target-branch>`",
             "`gh pr merge <pr> --merge --subject \"<title> (#<pr>)\" --body \"[skip ci]\"`",
-            "Do not delete the lower branch.",
+            "merge dev into the lowest branch first.",
+            "Merge each integration branch into the next one, from the lowest up.",
             "Run the suite once, on the top branch.",
             "Then start CI for all of the batches (step 1).",
+            "A batch merges only after each batch below it is merged. When a lower batch is held, "
+            "hold each batch above it, too",
             "`git merge-tree --write-tree <remote>/<dev> <sha>` prints exactly the tree that "
             "`git rev-parse <sha>^{tree}` prints",
-            "`<sha>` is the head that was tested.",
+            "`<sha>` is the head that was tested",
             "Another tree, or a conflict: test that batch again.",
+            "A new head needs a new approval.",
         ])
 
     def test_a_changed_deploy_trigger_is_read_before_the_merge(self):

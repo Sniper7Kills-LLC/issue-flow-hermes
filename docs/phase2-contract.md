@@ -2618,11 +2618,14 @@ time of writing: a second rework round.
    base. The skill says so and invents none. The PM keeps the integration branch and asks the
    operator to change the base.
 3. More than one finished batch waits: the PM stacks them before CI starts and before it asks for
-   an approval. It merges each integration branch into the next one through a pull request, with a
-   merge commit and the body `[skip ci]`. So no new direct push exists. The suite runs once, on the
-   top branch. Then CI starts for all batches. A batch merges only when
+   an approval. It merges one branch into another only through a pull request from a copy of the
+   source branch (`stack/<tracking issue>`), with a merge commit and the body `[skip ci]`. So no new
+   direct push to an integration branch exists. When the lowest branch is behind dev, dev is merged
+   into it first. Then each integration branch is merged into the next one. The suite runs once, on
+   the top branch. Then CI starts for all batches. The batches merge from the lowest up, and a held
+   batch holds each batch above it. A batch merges only when
    `git merge-tree --write-tree <remote>/<dev> <sha>` prints the tree of `<sha>`, the head that was
-   tested. Otherwise the batch is tested again.
+   tested. Otherwise dev or the changed lower branch is merged upward, and the new heads are tested.
 4. A batch changes the trigger or the branches of a workflow that deploys: the PM reads what the
    merge itself starts, before the merge. A deploy that it starts needs the approval of the
    operator. `prAuthority` covers the merge only.
