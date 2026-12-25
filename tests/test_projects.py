@@ -2208,6 +2208,46 @@ class ParsingHelpers(unittest.TestCase):
         self.assertTrue(m.same_url("https://user:p" + "@ss@github.com/a/b", "git@github.com:a/b.git"))
 
 
+class ReadmeTwoMachines(unittest.TestCase):
+    """The README section "Two machines" (contract 12.44)."""
+
+    def setUp(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.section = text.split("\n### Two machines\n")[1].split("\n### ")[0]
+        self.lines = [re.sub(r"\s+#.*$", "", line).strip() for block in
+                      re.findall(r"```bash\n(.*?)```", self.section, re.S) for line in block.splitlines() if line.strip()]
+
+    def test_the_six_steps_are_in_their_order(self):
+        self.assertEqual(re.findall(r"(?m)^(\d)\. \*\*(.+?)\*\*", self.section), [
+            ("1", "Install this version on both machines."), ("2", "Prepare the machine that calls."),
+            ("3", "Prepare the target"), ("4", "Look first, then transfer."),
+            ("5", "Restart both gateways, the source first."), ("6", "To go back")])
+
+    def test_each_command_of_projects_py_is_accepted(self):
+        module = load_module()
+        calls = [shlex.split(line.replace("<server id>", CHANNEL))[2:] for line in self.lines
+                 if line.startswith("python3 $P ")]
+        for call in calls:
+            args = module.build_parser().parse_args(call)
+            self.assertIn((args.command, getattr(args, "action", None)), module.COMMANDS)
+        self.assertEqual([" ".join(call) for call in calls], [
+            f"settings set --key discord.guildId --value {CHANNEL}", "machines", "remote-status --slug gadgets",
+            "transfer --slug widgets --to thebeast --dry-run", "transfer --slug widgets --to thebeast",
+            "transfer --slug widgets --from thebeast --dry-run", "transfer --slug widgets --from thebeast"])
+        self.assertIn("discord.guildId", module.SETTINGS)
+
+    def test_every_other_command_is_a_known_one(self):
+        install = (ROOT / "install.sh").read_text(encoding="utf-8")
+        others = [line for line in self.lines if not line.startswith("python3 $P ")]
+        self.assertEqual(others, [
+            "./install.sh --create-profiles", "./install.sh --dashboard-plugin",
+            "ssh -o BatchMode=yes will@10.0.0.2 true", "hermes -p default config set kanban.review_dispatch false",
+            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
+            "P=~/.hermes/issue-flow/projects.py"])
+        for option in ("--create-profiles", "--dashboard-plugin"):
+            self.assertIn(f"\n    {option}) ", install)
+
+
 class ConfigEdit(unittest.TestCase):
     """edit_channel_prompt on config.yaml text: only the one mapping changes, odd shapes fail closed."""
 

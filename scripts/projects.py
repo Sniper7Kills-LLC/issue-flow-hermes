@@ -44,11 +44,12 @@ bot): a `gateway.profile_routes` entry and `discord.free_response_channels` thro
 `hermes config set` CLI, `discord.channel_prompts.<id>` by a text edit of that one mapping (the CLI
 cannot store the text; see `edit_channel_prompt`). Every write is read back through `hermes config
 get` and the file is put back as it was when the read-back differs. `remove` never deletes the clone
-or the Discord channel. This script never creates labels, never writes `.issue-flow.json` and never
-starts a PM.
+or the Discord channel. Only `request` creates a label. This script never writes `.issue-flow.json` and
+never starts a PM.
 
 Each project has an owner (contract 12.20): `local` or the id of another machine. A project of
-another owner refuses every write but `set --owner`.
+another owner refuses each write to its entry, its clone and its channel. These commands work for every owner:
+`set --owner`, `request`, `parked answer`, `transfer`, and the internal `transfer-step`.
 
 `transfer` (contract 12.23) moves a project to or from a saved SSH machine. It runs the other half there as
 the internal command `transfer-step` of the installed projects.py. A second run continues after a failure.
