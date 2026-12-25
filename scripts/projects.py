@@ -11,6 +11,8 @@
     projects.py [--hermes-home DIR] set --slug S [--client C] [--discord-channel ID|none]
                                         [--notify-target T|none]
     projects.py [--hermes-home DIR] set --slug S --owner local|MACHINE
+    projects.py [--hermes-home DIR] transfer --slug S (--to MACHINE | --from MACHINE) [--dest DIR]
+                                        [--as NAME] [--dry-run]
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
     projects.py [--hermes-home DIR] machines
@@ -46,6 +48,9 @@ starts a PM.
 
 Each project has an owner (contract 12.20): `local` or the id of another machine. A project of
 another owner refuses every write but `set --owner`.
+
+`transfer` (contract 12.23) moves a project to or from a saved SSH machine. It runs the other half there as
+the internal command `transfer-step` of the installed projects.py. A second run continues after a failure.
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
 over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`.
@@ -89,6 +94,7 @@ import posixpath
 import re
 import shlex
 import shutil
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -182,8 +188,9 @@ def ssh_bin():
 def run(argv, cwd=None, env=None, check=True):
     """Run an argument list; return the CompletedProcess. With check, a nonzero exit raises."""
     try:
+        # A file name can hold bytes that are not UTF-8.
         result = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env, capture_output=True,
-                                text=True, stdin=subprocess.DEVNULL)
+                                text=True, errors="replace", stdin=subprocess.DEVNULL)
     except OSError as error:
         raise ProjectsError(scrub(f"cannot run {argv[0]}: {error}"))
     if check and result.returncode != 0:
@@ -361,10 +368,10 @@ class RemoteError(ProjectsError):
     """Another machine gave no usable answer. The text is one line without a key path or a credential."""
 
 
-def remote_reason(text, key):
+def remote_reason(text, key, limit=300):
     """One printable line from the output of `ssh`, `hermes` or `gh`, or `""` when there is none.
 
-    It removes the path of the saved key and anything that looks like a credential.
+    It removes the path of the saved key and anything that looks like a credential, and cuts at `limit`.
     """
     # OpenSSH names the key file in these warnings. A later line states why the call failed.
     lines = [line.strip() for line in text.splitlines()
@@ -377,7 +384,7 @@ def remote_reason(text, key):
         for form in sorted({key, os.path.expanduser(key)}, key=len, reverse=True):
             line = line.replace(form, "<key>")
     line = TOKENS.sub("***", SECRET_VALUES.sub(r"\1***", scrub(line)))
-    return ODD_CHARS.sub(" ", line)[:300]
+    return ODD_CHARS.sub(" ", line)[:limit]
 
 
 def remote_json(machine, script, request, timeout=None):
@@ -385,8 +392,19 @@ def remote_json(machine, script, request, timeout=None):
 
     `machine` is one entry of `load_machines`. The script goes in through stdin. It reads `request` from
     `sys.argv[1]`, with the added key `hermes` (the saved path of `hermes` there, or `""`).
+    Raises RemoteError as `ssh_json` does.
+    """
+    # ssh gives the last argument to a shell on the other machine, so the request is quoted.
+    command = "python3 - " + shlex.quote(json.dumps(dict(request, hermes=machine["hermes"])))
+    return ssh_json(machine, command, script, timeout)
+
+
+def ssh_json(machine, command, script="", timeout=None, limit=300):
+    """Return the JSON object that the shell command `command` prints last on a saved machine.
+
+    `script` goes in through stdin. The caller quotes the values in `command`.
     Raises RemoteError when `ssh` cannot start, ends with an error, gives no answer in `timeout`
-    seconds (default SSH_SECONDS) or prints no JSON object.
+    seconds (default SSH_SECONDS) or prints no JSON object. Its text has at most `limit` characters.
     """
     seconds = timeout or SSH_SECONDS
     argv = [ssh_bin(), "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10"]
@@ -395,8 +413,7 @@ def remote_json(machine, script, request, timeout=None):
     if machine["port"]:
         argv += ["-p", str(machine["port"])]
     argv.append((machine["user"] + "@" if machine["user"] else "") + machine["host"])
-    # ssh gives the last argument to a shell on the other machine, so the request is quoted.
-    argv.append("python3 - " + shlex.quote(json.dumps(dict(request, hermes=machine["hermes"]))))
+    argv.append(command)
     try:
         result = subprocess.run(argv, input=script, capture_output=True, text=True, errors="replace",
                                 timeout=seconds)
@@ -405,7 +422,7 @@ def remote_json(machine, script, request, timeout=None):
     except OSError as error:
         raise RemoteError(remote_reason(f"ssh could not start: {error}", machine["key"]))
     if result.returncode != 0:
-        raise RemoteError(remote_reason(result.stderr or result.stdout, machine["key"])
+        raise RemoteError(remote_reason(result.stderr or result.stdout, machine["key"], limit)
                           or f"ssh exit {result.returncode}")
     # A login shell there can print a banner before the answer.
     for line in reversed(result.stdout.splitlines()):
@@ -2959,6 +2976,336 @@ def cmd_set(home, args):
     return out
 
 
+# ---- a move between two machines (contract 12.23) --------------------------------------------
+# One machine runs both halves. Each step is one function of TRANSFER_STEPS: the local half calls it, and
+# the other half runs it over SSH as the internal command `transfer-step`. Each step is safe to repeat.
+
+TRANSFER_SECONDS = 900       # one step on the other machine: it can clone or push a large repository
+TRANSFER_REASON_MAX = 2000   # a refusal can name many cards
+STARTABLE = ("running", "ready", "scheduled")
+LEFT_FILES = 50
+AGAIN = "run the same command again to continue"
+MOVED = "Moved: this project now runs on machine '{}'. This card stays here as a record; do not run it."
+
+
+def short_host_name():
+    return socket.gethostname().split(".")[0].lower()
+
+
+def url_without_user(url):
+    """The remote URL without the user part of an http(s) URL, which can hold a password."""
+    return re.sub(r"^(https?://)[^/]*@", r"\1", url, flags=re.I)
+
+
+def git_text(path, *args):
+    return run([git_bin(), "-C", str(path), *args]).stdout
+
+
+def open_cards(home, board):
+    """The cards of a local board that are not `done` or `archived`. Raises when the board cannot be read."""
+    text = run([hermes_bin(), "kanban", "--board", board, "list", "--json"], env=kanban_env(home)).stdout
+    try:
+        return [{"id": str(c["id"]), "status": str(c["status"])} for c in json.loads(text)
+                if c["status"] not in CLOSED_STATUSES]
+    except (ValueError, KeyError, TypeError):
+        raise ProjectsError(f"unexpected output from 'hermes kanban --board {board} list'")
+
+
+def card_comments(home, board, card):
+    text = run([hermes_bin(), "kanban", "--board", board, "show", card, "--json"], env=kanban_env(home)).stdout
+    try:
+        return [str(c["body"]).strip() for c in json.loads(text)["comments"]]
+    except (ValueError, KeyError, TypeError):
+        raise ProjectsError(f"unexpected output from 'hermes kanban --board {board} show {card}'")
+
+
+def branches_to_push(path):
+    """(names, commits): the local branches with commits that no branch of `origin` has, and every commit
+    that `origin` has after a push of them.
+
+    Raises when the default branch is ahead of `origin` or a branch has diverged. It changes no ref.
+    """
+    default, origin = None, {}
+    for line in git_text(path, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*").splitlines():
+        value, _, ref = line.partition("\t")
+        if ref == "HEAD" and value.startswith("ref: refs/heads/"):
+            default = value[len("ref: refs/heads/"):]
+        elif ref.startswith("refs/heads/"):
+            origin[ref[len("refs/heads/"):]] = value
+    if default is None:
+        raise ProjectsError(f"origin of {path} names no default branch")
+    # With --dry-run, git downloads the commits that the comparison needs and writes no ref and no FETCH_HEAD.
+    git_text(path, "fetch", "--dry-run", "--quiet", "--no-tags", "--no-auto-gc", "--no-recurse-submodules", "origin",
+             "+refs/heads/*:refs/remotes/origin/*")
+    known = sorted(set(origin.values()))
+    local = {}
+    for line in git_text(path, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads").splitlines():
+        commit, _, ref = line.partition(" ")
+        local[ref[len("refs/heads/"):]] = commit
+
+    def missing(commit, there):
+        return int(git_text(path, "rev-list", "--count", commit, "--not", *there))
+
+    if default in local:
+        ahead = missing(local[default], [origin[default]] if default in origin else [])
+        if ahead:
+            raise ProjectsError(f"branch {default} is ahead of origin/{default} by {ahead} commit(s); "
+                                "a transfer never pushes the default branch")
+    names = []
+    for name, commit in local.items():
+        there = origin.get(name)
+        if name == default or commit == there:
+            continue
+        if there and missing(commit, [there]) and missing(there, [commit]):
+            raise ProjectsError(f"branch {name} and origin/{name} have diverged; settle that first")
+        if missing(commit, known):
+            names.append(name)
+    return names, known + [local[name] for name in names]
+
+
+def left_in_worktrees(path, on_origin):
+    """(dirty, detached, warnings): what a transfer leaves behind in the main checkout and each worktree."""
+    trees = []
+    for block in git_text(path, "worktree", "list", "--porcelain").split("\n\n"):
+        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
+        if "worktree" in fields and not {"bare", "prunable"} & set(fields) and os.path.isdir(fields["worktree"]):
+            trees.append(fields)
+    folders = {tree["worktree"] for tree in trees}
+    dirty, detached, warnings = [], [], []
+    for tree in trees:
+        folder = tree["worktree"]
+        # Without the optional locks, `git status` does not write the index.
+        text = run([git_bin(), "--no-optional-locks", "-C", folder, "status", "--porcelain", "-z", "--no-renames",
+                    "--untracked-files=all"]).stdout
+        files = [record[3:] for record in text.split("\0") if record]
+        # git shows a worktree inside another one as an untracked folder.
+        files = [name for name in files if os.path.join(folder, name).rstrip("/") not in folders]
+        if files:
+            dirty.append({"worktree": folder, "files": files[:LEFT_FILES]})
+        if len(files) > LEFT_FILES:
+            warnings.append(f"{folder} has {len(files)} changed files; the list holds the first {LEFT_FILES}")
+        if "detached" in tree and int(git_text(path, "rev-list", "--count", tree["HEAD"], "--not", *on_origin)):
+            detached.append({"worktree": folder, "commit": tree["HEAD"]})
+    return dirty, detached, warnings
+
+
+def refuse_startable(cards):
+    startable = [c["id"] for c in cards if c["status"] in STARTABLE]
+    if startable:
+        raise ProjectsError(f"these cards are running or can start: {', '.join(startable)}; "
+                            "wait for them or block them first")
+
+
+def inspect_source(home, request):
+    slug, target = request["slug"], request["target"]
+    entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
+    if entry is None:
+        raise ProjectsError(f"no project with slug {slug!r} on the source machine")
+    owner = owner_of(entry)
+    if owner not in ("local", target):
+        raise ProjectsError(f"project {slug!r} is not owned by the source machine; its owner there is {owner!r}")
+    cards = open_cards(home, entry["board"])
+    refuse_startable(cards)
+    path = Path(entry["path"])
+    forge_of(path)                          # raises for a folder that is not a clone with an `origin`
+    push, on_origin = branches_to_push(path)
+    dirty, detached, warnings = left_in_worktrees(path, on_origin)
+    return {"origin": url_without_user(origin_url(path)), "given": owner == target, "push": push,
+            "project": {key: entry.get(key) for key in ("client", "board", "discordChannel", "notifyTarget")},
+            "left": {"dirty": dirty, "detached": detached, "cards": [c["id"] for c in cards]}, "warnings": warnings}
+
+
+def inspect_target(home, request):
+    """{"done": whether an earlier transfer gave the project to this machine already}."""
+    slug = request["slug"]
+    entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
+    if entry is None:
+        return {"done": False}
+    origin = origin_url(Path(entry["path"])) if is_git_repo(Path(entry["path"])) else None
+    if origin:
+        same = same_url(url_without_user(origin), request["origin"])
+    else:
+        forge = entry.get("forge") or {}
+        same = (forge.get("owner"), forge.get("repo")) == owner_repo(request["origin"])
+    if not same or entry.get("board") != request["board"]:
+        raise ProjectsError(f"project {slug!r} on the target is another project")
+    # The source gave the project away in an earlier transfer. Its registry does not know a later owner.
+    if request["given"] and owner_of(entry) != "local":
+        raise ProjectsError(f"project {slug!r} on the target is owned by {owner_of(entry)!r}; "
+                            "the source gave it away before")
+    return {"done": request["given"]}
+
+
+def step_inspect(home, request):
+    return inspect_source(home, request) if request["side"] == "source" else inspect_target(home, request)
+
+
+def step_push(home, request):
+    path = Path(find(load_registry(home), request["slug"])["path"])
+    names = branches_to_push(path)[0]
+    if names:
+        # A second run leaves out a branch whose commits are on another branch of origin. With --atomic, origin takes
+        # all branches or none, so the next run finds the same list.
+        done = run([git_bin(), "-C", str(path), "push", "--atomic", "--no-follow-tags", "origin",
+                    *(f"refs/heads/{name}:refs/heads/{name}" for name in names)], check=False)
+        if done.returncode != 0:
+            lines = [" ".join(line.split()) for line in done.stderr.splitlines() if line.strip()]
+            refused = [line for line in lines if line.startswith("! ")]
+            raise ProjectsError(scrub("git push failed: " + ("; ".join(refused) or (lines or ["no output"])[-1])))
+    return {"pushed": names}
+
+
+def step_take(home, request):
+    """Make this machine the owner: the steps of `add --clone`, or those of `set --owner local`."""
+    slug, origin, dest, project = request["slug"], request["origin"], request["dest"], request["project"]
+    channel, notify = project["discordChannel"], project["notifyTarget"]
+    entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
+    if entry is None:
+        argv = ["add", f"--slug={slug}", f"--client={project['client']}", f"--clone={origin}",
+                f"--board={project['board']}"]
+        argv += [f"{option}={value}" for option, value in
+                 (("--dest", dest), ("--discord-channel", channel), ("--notify-target", notify)) if value]
+        out = cmd_add(home, build_parser().parse_args(argv))
+        if not out["created"]["clone"]:     # a clone of an earlier run lacks what the source pushed since
+            git_text(out["project"]["path"], "fetch", "--quiet", "origin")
+        if channel and not notify:          # `add` takes the channel as the notify target when none is given
+            cmd_set(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
+        return take_output(out, out["created"], [])
+    path = Path(entry["path"])
+    warnings = []
+    if dest and absolute(dest) != path:
+        warnings.append(f"the project is at {path} already; --dest was not used")
+    created = {"clone": clone_repository(origin, path), "board": False}
+    git_text(path, "fetch", "--quiet", "origin")
+    with registry_lock(home):
+        data = load_registry(home)
+        entry = find(data, slug)
+        if request["keep"]:                 # after a complete transfer the entry of the target is the newer one
+            project = dict(entry)
+            channel, notify = entry.get("discordChannel"), entry.get("notifyTarget")
+        for other in data["projects"]:
+            if channel and other is not entry and other.get("discordChannel") == channel:
+                raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
+        created["board"] = ensure_board(home, entry["board"], path)
+        old_channel, change = entry.get("discordChannel"), {}
+        if old_channel and old_channel != channel:
+            change = unbind_channel(home, slug, old_channel, keep_route=bool(channel))
+        ensure_client(data, check_name(project["client"], "client"))
+        entry.update(client=project["client"], discordChannel=check_channel(channel) if channel else None,
+                     notifyTarget=check_notify(notify) if notify else None)
+        out = change_owner(home, load_settings(home)[1], data, entry, "local")
+    if gateway_note(change):
+        out["gateway"] = gateway_note(change)
+    return take_output(out, created, warnings)
+
+
+def take_output(out, created, warnings):
+    return {"target": {"path": out["project"]["path"], "board": out["project"]["board"], "created": created},
+            "gateway": out.get("gateway"), "warnings": warnings + out.get("warnings", [])}
+
+
+def step_release(home, request):
+    """Comment on the open cards, then give the project to the target. The owner is written last."""
+    slug, target = request["slug"], request["target"]
+    board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
+    cards = open_cards(home, board)
+    refuse_startable(cards)                 # a card can have started while the steps before this one ran
+    for card in cards:
+        if text not in card_comments(home, board, card["id"]):
+            run([hermes_bin(), "kanban", "--board", board, "comment", card["id"], text], env=kanban_env(home))
+            commented.append(card["id"])
+    with registry_lock(home):
+        data = load_registry(home)
+        out = change_owner(home, load_settings(home)[1], data, find(data, slug), target)
+    return {"commented": commented, "gateway": out.get("gateway"), "warnings": out.get("warnings", [])}
+
+
+TRANSFER_STEPS = {"inspect": step_inspect, "push": step_push, "take": step_take, "release": step_release}
+
+
+def cmd_transfer_step(home, args):
+    try:
+        request = json.loads(args.request)
+    except ValueError:
+        request = None
+    if not isinstance(request, dict):
+        raise ProjectsError("--request is not a JSON object")
+    # A shell of `ssh` often has no ~/.local/bin on its PATH.
+    if request.get("hermes"):
+        os.environ["ISSUE_FLOW_HERMES_BIN"] = request["hermes"]
+    elif not have_executable(hermes_bin()):
+        os.environ["ISSUE_FLOW_HERMES_BIN"] = os.path.expanduser("~/.local/bin/hermes")
+    return TRANSFER_STEPS[args.step](home, request)
+
+
+def remote_step(machine, step, request):
+    """Run one step of a transfer with the installed projects.py of another machine."""
+    request = json.dumps(dict(request, hermes=machine["hermes"]))
+    command = ('python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step '
+               f"{step} --request {shlex.quote(request)}")
+    try:
+        return ssh_json(machine, command, timeout=TRANSFER_SECONDS, limit=TRANSFER_REASON_MAX)
+    except RemoteError as error:
+        text = str(error)
+        if "invalid choice: 'transfer-step'" in text:
+            raise ProjectsError(f"the projects.py on machine {machine['id']!r} is too old for a transfer; "
+                                "install this version there first")
+        if text.startswith("projects.py: "):
+            raise ProjectsError(text[len("projects.py: "):])
+        raise ProjectsError(f"machine {machine['id']!r} gave no answer: {text}")
+
+
+def cmd_transfer(home, args):
+    slug = check_name(args.slug, "slug")
+    if (args.to is None) == (args.source is None):
+        raise ProjectsError("give exactly one of --to and --from")
+    if args.as_name is not None and args.to is not None:
+        raise ProjectsError("--as goes with --from")
+    other = args.source if args.to is None else args.to
+    machine = next((m for m in load_machines(home) if m["id"] == other != "local"), None)
+    if machine is None:
+        raise ProjectsError(f"no saved SSH machine {other!r} on this host")
+
+    def here(step, request):
+        return TRANSFER_STEPS[step](home, request)
+
+    def there(step, request):
+        return remote_step(machine, step, request)
+
+    if args.to is None:
+        source, target, ends = there, here, (other, "local")
+        name = check_machine(short_host_name() if args.as_name is None else args.as_name)
+        if name == "local":
+            raise ProjectsError("the name 'local' means the machine itself; give another name with --as")
+    else:
+        source, target, ends, name = here, there, ("local", other), check_machine(other)
+
+    found = source("inspect", {"side": "source", "slug": slug, "target": name})
+    checked = target("inspect", {"side": "target", "slug": slug, "origin": found["origin"],
+                                 "board": found["project"]["board"], "given": found["given"]})
+    out = {"slug": slug, "from": ends[0], "to": ends[1]}
+    warnings = [f"source: {text}" for text in found["warnings"]]
+    if args.dry_run:
+        return {**out, "dryRun": True, "pushed": found["push"], "left": found["left"], "warnings": warnings}
+
+    def do(step, side, where, request):
+        try:
+            return side(step, {"slug": slug, **request})
+        except (ProjectsError, OSError) as error:
+            reason = str(error).removesuffix(f", {AGAIN}")       # `add --clone` ends its errors with the same words
+            raise ProjectsError(f"step {step} failed on the {where} machine: {reason}; {AGAIN}")
+
+    pushed = do("push", source, "source", {})
+    taken = do("take", target, "target", {"origin": found["origin"], "project": found["project"], "dest": args.dest,
+                                          "keep": checked["done"]})
+    released = do("release", source, "source", {"target": name})
+    warnings += [f"target: {text}" for text in taken["warnings"]]
+    warnings += [f"source: {text}" for text in released["warnings"]]
+    return {**out, "pushed": pushed["pushed"], "target": taken["target"], "commented": released["commented"],
+            "left": found["left"], "gateway": {"source": released["gateway"], "target": taken["gateway"]},
+            "warnings": warnings}
+
+
 def cmd_remove(home, args):
     archived = False
     with registry_lock(home):
@@ -4415,6 +4762,16 @@ def build_parser():
     p.add_argument("--discord-channel")
     p.add_argument("--notify-target")
     p.add_argument("--owner")
+    p = command("transfer")
+    p.add_argument("--slug", required=True)
+    p.add_argument("--to")
+    p.add_argument("--from", dest="source")
+    p.add_argument("--dest")
+    p.add_argument("--as", dest="as_name")
+    p.add_argument("--dry-run", action="store_true")
+    p = command("transfer-step")
+    p.add_argument("step", choices=TRANSFER_STEPS)
+    p.add_argument("--request", required=True)
     p = command("remove")
     p.add_argument("--slug", required=True)
     p.add_argument("--archive-board", action="store_true")
@@ -4540,6 +4897,7 @@ def build_parser():
 
 COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("show", None): cmd_show, ("add", None): cmd_add, ("set", None): cmd_set,
             ("remove", None): cmd_remove, ("channel-prompt", None): cmd_channel_prompt,
+            ("transfer", None): cmd_transfer, ("transfer-step", None): cmd_transfer_step,
             ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
             ("parked", "show"): cmd_parked_show, ("parked", "answer"): cmd_parked_answer,
             ("settings", "get"): cmd_settings_get, ("settings", "set"): cmd_settings_set,

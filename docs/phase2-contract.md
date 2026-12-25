@@ -369,6 +369,7 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
+| `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). | the object of section 12.23 |
 | `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
 
@@ -2080,7 +2081,8 @@ projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that
 projects.py: project 'widgets' already exists and is owned by machine 'thebeast'
 ```
 
-**`set --slug S --owner M`.** This command is the only way to change the owner by hand. It is
+**`set --slug S --owner M`.** This command is the only way to change the owner by hand. `transfer`
+(section 12.23) uses the same steps on both machines. `set --owner` is
 allowed for every owner. It stands alone. With `--client`, `--discord-channel` or
 `--notify-target` it exits 1:
 
@@ -2172,13 +2174,15 @@ a saved machine and returns its JSON answer. The argument list is, in this order
 - The function adds `hermes` to the request: the saved `remoteHermesPath`, or `""`.
 - The script takes that `hermes`, else the one on `PATH`, else `~/.local/bin/hermes`.
 - The answer is the last line of stdout that starts with `{`.
-- A call ends after 25 seconds.
+- A call ends after 25 seconds, or after `timeout` seconds when the caller gives it.
 - A failure raises `RemoteError` with one line: no `ssh`, a nonzero exit, no answer in time, or no
   JSON object.
 
-The script of this section runs `hermes kanban --board B list --json` and nothing else. Nothing is
-installed or written on the other machine. The issues #10 and #11 use the same function. The script of
-`parked answer` (section 12.22) writes on the board there.
+The script of this section runs `hermes kanban --board B list --json` and nothing else. It installs
+and writes nothing on the other machine. `parked show` and `parked answer` (section 12.22) use the
+same function. The script of `parked answer` writes on the board there. `transfer` (section 12.23)
+uses its inner function `ssh_json(machine, command, script="", timeout=None, limit=300)`, which takes
+any last argument and does write there.
 
 **`remote-status --slug S`** reads and writes nothing on this machine. It prints:
 
@@ -2240,7 +2244,8 @@ No key path and no credential is in `error` or `digestError`:
 - The saved key path, as written and expanded, becomes `<key>`.
 - The user part of a URL, a GitHub or `sk-` token, the word after `Bearer`, and the value after
   `token=`, `password=`, `secret=` or `api_key=` become `***`.
-- Control characters become spaces. The line is cut at 300 characters.
+- Control characters become spaces. The line is cut at 300 characters. A caller of `ssh_json` can
+  give another `limit` for the output of a failed command.
 
 **Errors, exit 1:**
 
@@ -2385,7 +2390,178 @@ Tests:
 
 ### 12.23 Moving a project between two machines
 
-Reserved for issue #11. Not built yet.
+Cause. The operator moved a project by hand: clone, board, registry entry, channel prompt and
+free response entry on the new machine, then the removal on the old one. A forgotten step gives
+two PMs, or two answers to one message.
+
+Decisions (architect and PM, 2026-12-25):
+
+- The machine that holds the SSH entry of the other one runs both halves. The other machine needs
+  no key.
+- The board is not copied. The target gets a new board with the same slug. The work continues from
+  the forge.
+- Uncommitted files are listed and never copied.
+- The project moves in both directions from the calling machine. A second run after a failure must
+  still know the other side, so there is no `--to local`.
+
+```
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--dry-run]
+```
+
+- `--to M` sends a project that is here. `--from M` fetches one that is there. With `--from` the
+  registry entry may be missing here. `M` is the id of a saved SSH machine (section 12.20).
+- `--dest` is the clone folder on the target. The default is the rule of `add` on that machine. A
+  target that has an entry keeps its folder, and `warnings` says so.
+- `--as` is the name that the source stores for this machine. It goes with `--from` only. The
+  default is the short host name in lower case.
+
+**The other half.** The local half and the other half are the same functions. The other half runs
+over SSH, with the argument list of section 12.21 and this last argument:
+
+```
+python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STEP --request JSON
+```
+
+- `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `take` or `release`.
+- The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
+  there. Without it the step takes the `hermes` of section 12.21.
+- A call ends after 900 seconds. The line of a failed command is cut at 2000 characters, because a
+  refusal can name many cards.
+- An `http` or `https` URL loses its user part before it goes to the other machine.
+
+**Steps**, in this order. Each one is safe to run again.
+
+1. **`inspect`**, on the source and then on the target. It writes nothing. It asks `origin` for its
+   branches, and it downloads their commits into the object store of the clone. No ref and no file
+   changes. It refuses in these cases, checked in this order:
+   - The source does not own the project. A project that the source gave to this target already is
+     allowed, and the steps that are left are done.
+   - A card of the source board is in `running`, `ready` or `scheduled`.
+   - The local default branch has commits that the default branch of `origin` lacks.
+   - A branch and its counterpart on `origin` both have commits that the other one lacks.
+   - The target has the slug with another repository or another board.
+   - The source gave the project away already, and the target gave it to a third machine. A second
+     run of an old transfer must not make a second owner.
+2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
+   has, to the same name. It never uses force. It never pushes the default branch. It checks the
+   branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
+   the next run finds the same list. Without it, a refused branch whose commits are on another
+   pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
+3. **`take`**, on the target.
+   - Without an entry it does the steps of `add --clone`, with the `origin` URL, the client, the
+     board, the channel and the notify target of the source.
+   - With an entry it makes the clone and the board again when they are missing. It runs `git fetch
+     origin` in the clone. It takes the client, the channel and the notify target of the source,
+     because an old entry can name an old channel. Then it does the steps of `set --owner local`.
+     When an earlier transfer was complete, the target keeps its own three values.
+   - A clone that is there already gets `git fetch origin` in both cases.
+4. **`release`**, on the source. It refuses cards that can start again, with the text of step 1: a
+   card can have started since. It comments on each card that is not `done` or `archived`. A card
+   that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
+   the owner last, so the owner marks the end of the transfer. The comment is:
+
+```
+Moved: this project now runs on machine 'thebeast'. This card stays here as a record; do not run it.
+```
+
+**Output:**
+
+```
+{"slug", "from", "to", "pushed": ["issue/5-x"],
+ "target": {"path", "board", "created": {...}}, "commented": ["t_a"],
+ "left": {"dirty": [{"worktree", "files": ["..."]}], "detached": [{"worktree", "commit"}],
+          "cards": ["t_a"]},
+ "gateway": {"source": {...} or null, "target": {...} or null}, "warnings": [...]}
+```
+
+- `from` and `to` are the machine id, and `local` for the calling machine.
+- `created` is that of `add`. For a target with an entry it is `{"clone": bool, "board": bool}`.
+- `commented` holds the cards that got the comment in this run. `left.cards` holds every card of
+  the source board that is not `done` or `archived`.
+- `dirty` holds the modified and untracked files that no ignore rule covers, for the main checkout
+  and each worktree. It holds at most 50 files for each one.
+- `detached` holds each worktree with a detached `HEAD` whose commit is on no branch of `origin`
+  and on no branch that this command pushes.
+- `gateway` holds the `gateway` object of `set` for each side, or null when no route changed.
+- Each text of `warnings` starts with `source: ` or `target: `.
+
+With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun": true, "pushed",
+"left", "warnings"}`. `pushed` holds the branches that a run would push.
+
+**Messages.** Each one is an error with exit 1. The refusals of step 1:
+
+```
+projects.py: project 'widgets' is not owned by the source machine; its owner there is 'x'
+projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
+projects.py: branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch
+projects.py: branch issue/5-x and origin/issue/5-x have diverged; settle that first
+projects.py: project 'widgets' on the target is another project
+projects.py: project 'widgets' on the target is owned by 'x'; the source gave it away before
+projects.py: the projects.py on machine 'M' is too old for a transfer; install this version there first
+```
+
+Other errors before step 2:
+
+```
+projects.py: give exactly one of --to and --from
+projects.py: --as goes with --from
+projects.py: no saved SSH machine 'x' on this host
+projects.py: the name 'local' means the machine itself; give another name with --as
+projects.py: no project with slug 'widgets' on the source machine
+projects.py: origin of <path> names no default branch
+projects.py: machine 'M' gave no answer: <reason of section 12.21>
+```
+
+A failure in step 2, 3 or 4 names the step and the side:
+
+```
+projects.py: step push failed on the source machine: <reason>; run the same command again to continue
+projects.py: step take failed on the target machine: <reason>; run the same command again to continue
+projects.py: step release failed on the source machine: <reason>; run the same command again to continue
+```
+
+The warnings of this section, next to those of `add` and `set`:
+
+```
+source: <worktree> has 51 changed files; the list holds the first 50
+target: the project is at <path> already; --dest was not used
+```
+
+**Limits:**
+
+- Between step 3 and step 4 both machines hold the channel. A route applies only after a restart of
+  the gateway, and `gateway` names both sides. Restart the gateway of the source first.
+- After a failed run, restart the gateway on both machines. The next run names only the routes that
+  it changes itself.
+- An ignored file such as `.env` is neither copied nor listed. Copy it by hand.
+- A stash and a tag are neither pushed nor listed.
+- A target that had the project before keeps its old board and the old cards on it. Look at them
+  before the PM starts there.
+- `--dry-run` does not try the steps of `add` on the target. An archived board or a folder that is
+  not empty stops the step `take`.
+- An idea and its planning room do not move.
+- The settings of the client (name, GitHub owner, Discord category, data folder) do not move.
+- The Projects page has no control for a transfer.
+
+Tests, in `tests/test_transfer.py`. The fake `ssh` of section 12.21 runs the command here with a
+second Hermes home. The repositories are real, with a local bare `origin`. The fake `hermes` of
+section 12.22 answers `kanban show` and `kanban comment`.
+
+- `TransferTo`: the exact output, and the state of both homes; a second run, also after a change of
+  the channel on the target; the notify target `none`; a target that had the project before;
+  `--dest`; the SSH argument list.
+- `TransferFrom`: the same without and with an entry here; the `--as` name and the default name.
+- `Refusals`: each refusal of step 1 in both directions where it applies, with its exact text and
+  an unchanged state of both homes, both clones and `origin`.
+- `Pushes`: which branches are pushed, and that the default branch and force are never used. One
+  test asserts the exact arguments of `git push`, with `--atomic`.
+- `Comments`: one comment for each open card, none for `done` and `archived`, also after two runs.
+- `Continues`: a failure forced in each of the steps 2, 3 and 4, then the same command again. The
+  end state equals that of a run without a failure. In one test `origin` refuses only the lower of
+  two stacked branches: the first run leaves neither on `origin`, and the second pushes both.
+- `LeftBehind`: modified and untracked files, ignored files, the limit of 50, a detached commit.
+- `DryRun`: the exact output and no write on either side.
+- `Usage`: each error of the options.
 
 ### 12.24 The page: a project on another machine
 
