@@ -236,6 +236,23 @@ class TransferTo(TransferBase):
         self.assertEqual({k: v for k, v in after.items() if k != fetched},
                          {k: v for k, v in before.items() if k != fetched})
 
+    def test_a_second_run_keeps_a_later_channel_of_the_target(self):
+        self.begin("to")
+        self.transfer()
+        self.on(self.box, "set", "--slug", "widgets", "--discord-channel", CHANNEL2, "--client", "globex")
+        entry, config = self.entry(self.box), (self.box.home / "config.yaml").read_bytes()
+        self.transfer()
+        self.assertEqual((self.entry(self.box), (self.box.home / "config.yaml").read_bytes()), (entry, config))
+
+    def test_a_target_that_loses_its_route_has_a_gateway_object(self):
+        self.begin("to")
+        self.edit_state(self.source, fail=["comment t_a"])
+        self.fails(*self.args)
+        self.edit_state(self.source, fail=[])
+        self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+        self.assertEqual(self.transfer()["gateway"], {"source": None, "target": GATEWAY})
+        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), {})
+
     def test_a_target_with_an_entry_takes_the_project_back(self):
         self.begin("to")
         self.had_before()
@@ -309,7 +326,8 @@ class TransferTo(TransferBase):
                    "notifyTarget": f"discord:{CHANNEL}"}
         requests = [("inspect", {"side": "target", "slug": "widgets", "origin": str(self.origin),
                                  "board": "if-widgets", "given": False}),
-                    ("take", {"slug": "widgets", "origin": str(self.origin), "project": project, "dest": None})]
+                    ("take", {"slug": "widgets", "origin": str(self.origin), "project": project, "dest": None,
+                              "keep": False})]
         self.assertEqual(calls, [options + [f"{script}{step} --request {shlex.quote(json.dumps(dict(r, **hermes)))}"]
                                  for step, r in requests])
 
@@ -317,6 +335,7 @@ class TransferTo(TransferBase):
         module = load_module()
         for url, sent in (("https://user:secret@example.com/a/b.git", "https://example.com/a/b.git"),
                           ("HTTP://token@example.com/a/b", "HTTP://example.com/a/b"),
+                          ("https://user:pa@ss@example.com/a/b", "https://example.com/a/b"),
                           ("ssh://git@example.com/a/b", "ssh://git@example.com/a/b"),
                           ("git@example.com:a/b.git", "git@example.com:a/b.git"), ("/srv/a@b/c.git", "/srv/a@b/c.git")):
             self.assertEqual(module.url_without_user(url), sent)
@@ -524,6 +543,28 @@ class Continues(TransferBase):
             self.assertEqual(self.transfer(), self.expected(pushed=[], target={
                 "path": str(self.copy), "board": "if-widgets", "created": self.created(clone=False)}))
             self.assert_moved()
+
+    def test_work_pushed_after_a_failure_in_the_step_take_reaches_the_target(self):
+        self.begin("to")
+        self.target.state.write_text(json.dumps({"fail": ["boards create"]}))
+        self.fails(*self.args)
+        self.edit_state(self.target, fail=[])
+        self.git("switch", "-q", "issue/5-x", cwd=self.repo)
+        self.commit()
+        self.assertEqual(self.transfer()["pushed"], ["issue/5-x"])
+        self.assert_moved()
+
+    def test_a_card_that_started_before_the_step_release_stops_it(self):
+        self.begin("to")
+        self.edit_state(self.source, fail=["comment t_a"])
+        self.fails(*self.args)
+        self.cards(self.source, t_a="ready")
+        module = load_module()
+        with mock.patch.dict(os.environ, self.env), self.assertRaises(module.ProjectsError) as caught:
+            module.step_release(self.source.home, {"slug": "widgets", "target": "thebeast"})
+        self.assertEqual(str(caught.exception), "these cards are running or can start: t_a; "
+                         "wait for them or block them first")
+        self.assertEqual((self.comments(self.source), self.entry(self.source)["owner"]), ({}, "local"))
 
     def test_after_a_failure_in_the_step_take_with_an_entry(self):
         self.begin("to")

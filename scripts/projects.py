@@ -2854,7 +2854,7 @@ def short_host_name():
 
 def url_without_user(url):
     """The remote URL without the user part of an http(s) URL, which can hold a password."""
-    return re.sub(r"^(https?://)[^/@]*@", r"\1", url, flags=re.I)
+    return re.sub(r"^(https?://)[^/]*@", r"\1", url, flags=re.I)
 
 
 def git_text(path, *args):
@@ -2928,7 +2928,7 @@ def left_in_worktrees(path, on_origin):
     trees = []
     for block in git_text(path, "worktree", "list", "--porcelain").split("\n\n"):
         fields = dict(line.partition(" ")[::2] for line in block.splitlines())
-        if "worktree" in fields and "bare" not in fields and os.path.isdir(fields["worktree"]):
+        if "worktree" in fields and not {"bare", "prunable"} & set(fields) and os.path.isdir(fields["worktree"]):
             trees.append(fields)
     folders = {tree["worktree"] for tree in trees}
     dirty, detached, warnings = [], [], []
@@ -2949,6 +2949,13 @@ def left_in_worktrees(path, on_origin):
     return dirty, detached, warnings
 
 
+def refuse_startable(cards):
+    startable = [c["id"] for c in cards if c["status"] in STARTABLE]
+    if startable:
+        raise ProjectsError(f"these cards are running or can start: {', '.join(startable)}; "
+                            "wait for them or block them first")
+
+
 def inspect_source(home, request):
     slug, target = request["slug"], request["target"]
     entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
@@ -2958,10 +2965,7 @@ def inspect_source(home, request):
     if owner not in ("local", target):
         raise ProjectsError(f"project {slug!r} is not owned by the source machine; its owner there is {owner!r}")
     cards = open_cards(home, entry["board"])
-    startable = [c["id"] for c in cards if c["status"] in STARTABLE]
-    if startable:
-        raise ProjectsError(f"these cards are running or can start: {', '.join(startable)}; "
-                            "wait for them or block them first")
+    refuse_startable(cards)
     path = Path(entry["path"])
     forge_of(path)                          # raises for a folder that is not a clone with an `origin`
     push, on_origin = branches_to_push(path)
@@ -2972,10 +2976,11 @@ def inspect_source(home, request):
 
 
 def inspect_target(home, request):
+    """{"done": whether an earlier transfer gave the project to this machine already}."""
     slug = request["slug"]
     entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
     if entry is None:
-        return {}
+        return {"done": False}
     origin = origin_url(Path(entry["path"])) if is_git_repo(Path(entry["path"])) else None
     if origin:
         same = same_url(url_without_user(origin), request["origin"])
@@ -2988,7 +2993,7 @@ def inspect_target(home, request):
     if request["given"] and owner_of(entry) != "local":
         raise ProjectsError(f"project {slug!r} on the target is owned by {owner_of(entry)!r}; "
                             "the source gave it away before")
-    return {}
+    return {"done": request["given"]}
 
 
 def step_inspect(home, request):
@@ -3019,6 +3024,8 @@ def step_take(home, request):
         argv += [f"{option}={value}" for option, value in
                  (("--dest", dest), ("--discord-channel", channel), ("--notify-target", notify)) if value]
         out = cmd_add(home, build_parser().parse_args(argv))
+        if not out["created"]["clone"]:     # a clone of an earlier run lacks what the source pushed since
+            git_text(out["project"]["path"], "fetch", "--quiet", "origin")
         if channel and not notify:          # `add` takes the channel as the notify target when none is given
             cmd_set(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
         return take_output(out, out["created"], [])
@@ -3031,17 +3038,22 @@ def step_take(home, request):
     with registry_lock(home):
         data = load_registry(home)
         entry = find(data, slug)
+        if request["keep"]:                 # after a complete transfer the entry of the target is the newer one
+            project = dict(entry)
+            channel, notify = entry.get("discordChannel"), entry.get("notifyTarget")
         for other in data["projects"]:
             if channel and other is not entry and other.get("discordChannel") == channel:
                 raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
         created["board"] = ensure_board(home, entry["board"], path)
-        old_channel = entry.get("discordChannel")
+        old_channel, change = entry.get("discordChannel"), {}
         if old_channel and old_channel != channel:
-            unbind_channel(home, slug, old_channel, keep_route=bool(channel))
+            change = unbind_channel(home, slug, old_channel, keep_route=bool(channel))
         ensure_client(data, check_name(project["client"], "client"))
         entry.update(client=project["client"], discordChannel=check_channel(channel) if channel else None,
                      notifyTarget=check_notify(notify) if notify else None)
         out = change_owner(home, load_settings(home)[1], data, entry, "local")
+    if gateway_note(change):
+        out["gateway"] = gateway_note(change)
     return take_output(out, created, warnings)
 
 
@@ -3054,7 +3066,9 @@ def step_release(home, request):
     """Comment on the open cards, then give the project to the target. The owner is written last."""
     slug, target = request["slug"], request["target"]
     board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
-    for card in open_cards(home, board):
+    cards = open_cards(home, board)
+    refuse_startable(cards)                 # a card can have started while the steps before this one ran
+    for card in cards:
         if text not in card_comments(home, board, card["id"]):
             run([hermes_bin(), "kanban", "--board", board, "comment", card["id"], text], env=kanban_env(home))
             commented.append(card["id"])
@@ -3125,8 +3139,8 @@ def cmd_transfer(home, args):
         source, target, ends, name = here, there, ("local", other), check_machine(other)
 
     found = source("inspect", {"side": "source", "slug": slug, "target": name})
-    target("inspect", {"side": "target", "slug": slug, "origin": found["origin"],
-                       "board": found["project"]["board"], "given": found["given"]})
+    checked = target("inspect", {"side": "target", "slug": slug, "origin": found["origin"],
+                                 "board": found["project"]["board"], "given": found["given"]})
     out = {"slug": slug, "from": ends[0], "to": ends[1]}
     warnings = [f"source: {text}" for text in found["warnings"]]
     if args.dry_run:
@@ -3140,7 +3154,8 @@ def cmd_transfer(home, args):
             raise ProjectsError(f"step {step} failed on the {where} machine: {reason}; {AGAIN}")
 
     pushed = do("push", source, "source", {})
-    taken = do("take", target, "target", {"origin": found["origin"], "project": found["project"], "dest": args.dest})
+    taken = do("take", target, "target", {"origin": found["origin"], "project": found["project"], "dest": args.dest,
+                                          "keep": checked["done"]})
     released = do("release", source, "source", {"target": name})
     warnings += [f"target: {text}" for text in taken["warnings"]]
     warnings += [f"source: {text}" for text in released["warnings"]]

@@ -2331,7 +2331,10 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    - With an entry it makes the clone and the board again when they are missing. It runs `git fetch
      origin` in the clone. It takes the client, the channel and the notify target of the source,
      because an old entry can name an old channel. Then it does the steps of `set --owner local`.
-4. **`release`**, on the source. It comments on each card that is not `done` or `archived`. A card
+     When an earlier transfer was complete, the target keeps its own three values.
+   - A clone that is there already gets `git fetch origin` in both cases.
+4. **`release`**, on the source. It refuses cards that can start again, with the text of step 1: a
+   card can have started since. It comments on each card that is not `done` or `archived`. A card
    that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
    the owner last, so the owner marks the end of the transfer. The comment is:
 
@@ -2410,6 +2413,10 @@ target: the project is at <path> already; --dest was not used
   it changes itself.
 - An ignored file such as `.env` is neither copied nor listed. Copy it by hand.
 - A stash and a tag are neither pushed nor listed.
+- A target that had the project before keeps its old board and the old cards on it. Look at them
+  before the PM starts there.
+- `--dry-run` does not try the steps of `add` on the target. An archived board or a folder that is
+  not empty stops the step `take`.
 - An idea and its planning room do not move.
 - The settings of the client (name, GitHub owner, Discord category, data folder) do not move.
 - The Projects page has no control for a transfer.
@@ -2418,8 +2425,9 @@ Tests, in `tests/test_transfer.py`. The fake `ssh` of section 12.21 runs the com
 second Hermes home. The repositories are real, with a local bare `origin`. The fake `hermes` gains
 `kanban show` and `kanban comment`.
 
-- `TransferTo`: the exact output, and the state of both homes; a second run; the notify target
-  `none`; a target that had the project before; `--dest`; the SSH argument list.
+- `TransferTo`: the exact output, and the state of both homes; a second run, also after a change of
+  the channel on the target; the notify target `none`; a target that had the project before;
+  `--dest`; the SSH argument list.
 - `TransferFrom`: the same without and with an entry here; the `--as` name and the default name.
 - `Refusals`: each refusal of step 1 in both directions where it applies, with its exact text and
   an unchanged state of both homes, both clones and `origin`.
