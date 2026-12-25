@@ -623,12 +623,13 @@ def read_answer(path):
         raise ProjectsError("cannot read the answer file: it is not UTF-8 text")
     except OSError as error:
         raise ProjectsError(f"cannot read the answer file: {error.strerror}")
-    if ANSWER_CONTROL.search(text):
-        raise ProjectsError("the answer has a control character; only newline and tab are allowed")
     # Hermes stores a comment without white space at its end. A second run compares the stored text.
+    # Drop it before the checks: a form feed at the end is white space, not a bad character.
     text = text.rstrip()
     if not text:
         raise ProjectsError("the answer is empty")
+    if ANSWER_CONTROL.search(text):
+        raise ProjectsError("the answer has a control character; only newline and tab are allowed")
     if len(text) > ANSWER_MAX:
         raise ProjectsError(f"the answer has {len(text)} characters; the limit is {ANSWER_MAX}")
     return text

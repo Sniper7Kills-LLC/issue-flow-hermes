@@ -1739,15 +1739,16 @@ class ParkedRefusals(ParkedBase):
         self.assertEqual(self.ssh_calls(), [])
 
     def test_refuses_an_empty_text(self):
-        for text in ("", " \n\t\n"):
+        for text in ("", " \n\t\n", "\x0c"):
             self.no_call(self.answer(text), EMPTY)
 
     def test_refuses_a_text_of_2001_characters(self):
-        self.no_call(self.answer("x" * 2001), TOO_LONG)
+        for end in ("", "\x0c"):
+            self.no_call(self.answer("x" * 2001 + end), TOO_LONG)
 
     def test_refuses_a_control_character(self):
         for character in ("\x00", "\x07", "\x0c", "\x1b", "\x7f", "\x9b", "\u2028"):
-            self.no_call(self.answer(f"a{character}"), BAD_CHARACTER)
+            self.no_call(self.answer(f"a{character}b"), BAD_CHARACTER)
 
     def test_refuses_a_text_file_that_cannot_be_read(self):
         r = self.cli("parked", "answer", "--slug", "widgets", "--card", "t_ab12", "--text-file",

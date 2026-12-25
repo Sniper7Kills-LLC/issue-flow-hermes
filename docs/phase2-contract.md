@@ -2295,10 +2295,12 @@ The card id matches `t_[0-9a-f]{4,32}`.
 The text is the content of `F`, read as UTF-8, with these rules:
 
 - A byte order mark is dropped. A CRLF line end becomes a newline.
+- White space at the end is dropped first, because Hermes drops it from a comment. The checks
+  below then run on the text that stays, in this order.
+- It is not empty.
 - The only control characters it can hold are newline and tab. U+2028, U+2029 and U+FEFF are
   refused too.
-- White space at the end is dropped, because Hermes drops it from a comment.
-- The text that stays has 1 to 2000 characters. Hermes truncates a comment over 2048 characters.
+- It has at most 2000 characters. Hermes truncates a comment over 2048 characters.
 
 The comment is `Answer from the operator:`, an empty line, and the text. On the owner's machine the
 script does these steps in this order:
