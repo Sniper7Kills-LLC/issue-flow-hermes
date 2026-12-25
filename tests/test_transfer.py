@@ -173,8 +173,10 @@ class TransferBase(Base):
                      "gateway": {"source": GATEWAY, "target": GATEWAY},
                      "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
 
-    def assert_moved(self):
-        """The whole end state of a transfer. A run after a failure must give the same one."""
+    def assert_moved(self, *others):
+        """The whole end state of a transfer. A run after a failure must give the same one.
+
+        `others` are the branches that `origin` gets next to `issue/5-x`."""
         stored = {"slug": "widgets", "client": "acme", "board": "if-widgets",
                   "forge": {"type": "gitea", "owner": "acme", "repo": "widgets"},
                   "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
@@ -202,7 +204,7 @@ class TransferBase(Base):
         self.assertEqual(self.comments(self.target), {})
         self.assertEqual(self.git("remote", "get-url", "origin", cwd=self.copy).strip(), str(self.origin))
         self.assertEqual(self.git("rev-parse", "origin/issue/5-x", cwd=self.copy).strip(), self.tip("issue/5-x"))
-        self.assertEqual(self.heads(), {"main": self.tip("main"), "issue/5-x": self.tip("issue/5-x")})
+        self.assertEqual(self.heads(), {name: self.tip(name) for name in ("main", "issue/5-x", *others)})
 
     def board(self, side):
         return json.loads(side.state.read_text())["boards"]["if-widgets"]
@@ -498,7 +500,8 @@ class Pushes(TransferBase):
         self.env["ISSUE_FLOW_GIT_BIN"] = str(wrapper)
         self.transfer()
         self.assertEqual([line for line in log.read_text().splitlines() if " push " in line],
-                         [f"-C {self.repo} push --no-follow-tags origin refs/heads/issue/5-x:refs/heads/issue/5-x"])
+                         [f"-C {self.repo} push --atomic --no-follow-tags origin "
+                          "refs/heads/issue/5-x:refs/heads/issue/5-x"])
 
 
 class Comments(TransferBase):
@@ -532,6 +535,22 @@ class Continues(TransferBase):
             hook.unlink()
             self.assertEqual(self.transfer(), self.expected())
             self.assert_moved()
+
+    def test_after_origin_refuses_the_lower_of_two_stacked_branches(self):
+        for _ in self.both_ways():
+            self.branch("issue/6-y", start="issue/5-x")
+            before = self.heads()
+            hook = self.origin / "hooks" / "update"
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text('#!/bin/sh\n[ "$1" != refs/heads/issue/5-x ]\n')
+            hook.chmod(0o755)
+            self.stops("step push failed on the source machine: git push failed: ! [remote rejected] "
+                       "issue/5-x -> issue/5-x (hook declined); ! [remote rejected] "
+                       "issue/6-y -> issue/6-y (atomic push failure)")
+            self.assertEqual(self.heads(), before)
+            hook.unlink()
+            self.assertEqual(self.transfer(), self.expected(pushed=["issue/5-x", "issue/6-y"]))
+            self.assert_moved("issue/6-y")
 
     def test_after_a_failure_in_the_step_take(self):
         for _ in self.both_ways():

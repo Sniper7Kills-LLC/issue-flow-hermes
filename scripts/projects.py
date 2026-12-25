@@ -3144,7 +3144,9 @@ def step_push(home, request):
     path = Path(find(load_registry(home), request["slug"])["path"])
     names = branches_to_push(path)[0]
     if names:
-        done = run([git_bin(), "-C", str(path), "push", "--no-follow-tags", "origin",
+        # A second run leaves out a branch whose commits are on another branch of origin. With --atomic, origin takes
+        # all branches or none, so the next run finds the same list.
+        done = run([git_bin(), "-C", str(path), "push", "--atomic", "--no-follow-tags", "origin",
                     *(f"refs/heads/{name}:refs/heads/{name}" for name in names)], check=False)
         if done.returncode != 0:
             lines = [" ".join(line.split()) for line in done.stderr.splitlines() if line.strip()]

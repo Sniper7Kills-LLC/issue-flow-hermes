@@ -2442,7 +2442,9 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
      run of an old transfer must not make a second owner.
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch. It checks the
-   branches again first.
+   branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
+   the next run finds the same list. Without it, a refused branch whose commits are on another
+   pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
 3. **`take`**, on the target.
    - Without an entry it does the steps of `add --clone`, with the `origin` URL, the client, the
      board, the channel and the notify target of the source.
@@ -2549,10 +2551,12 @@ section 12.22 answers `kanban show` and `kanban comment`.
 - `TransferFrom`: the same without and with an entry here; the `--as` name and the default name.
 - `Refusals`: each refusal of step 1 in both directions where it applies, with its exact text and
   an unchanged state of both homes, both clones and `origin`.
-- `Pushes`: which branches are pushed, and that the default branch and force are never used.
+- `Pushes`: which branches are pushed, and that the default branch and force are never used. One
+  test asserts the exact arguments of `git push`, with `--atomic`.
 - `Comments`: one comment for each open card, none for `done` and `archived`, also after two runs.
 - `Continues`: a failure forced in each of the steps 2, 3 and 4, then the same command again. The
-  end state equals that of a run without a failure.
+  end state equals that of a run without a failure. In one test `origin` refuses only the lower of
+  two stacked branches: the first run leaves neither on `origin`, and the second pushes both.
 - `LeftBehind`: modified and untracked files, ignored files, the limit of 50, a detached commit.
 - `DryRun`: the exact output and no write on either side.
 - `Usage`: each error of the options.
