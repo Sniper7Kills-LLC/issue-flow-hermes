@@ -3153,7 +3153,7 @@ one escalation. The second rework round uses `cards.py rework`. The changed file
 
 | File | What it says now |
 |---|---|
-| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example |
+| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example. 12.60 adds point 9 |
 | `skills/issue-flow-pm/SKILL.md` | Stage A step 2 and Stage B step 3 name the list. Stage C1 steps 1b and 1c, the standalone gate, "Escalation to the strong tier" and the hard rule on tiers have the rules below |
 | `skills/issue-flow-pm/references/issue-worker.md` | "How the PM reacts to each verdict" says the same as Stage C1 |
 | `skills/spec-to-issues/SKILL.md` | Step 3 names the list. A criterion that breaks a point is the one exception to the verbatim quote |
@@ -3161,7 +3161,7 @@ one escalation. The second rework round uses `cards.py rework`. The changed file
 | `docs/pm-port-aliases.json`, `upstream.lock` | The new text of the hard rule, and the entry of the new file |
 | `tests/test_skill_texts.py`, `tests/test_install.py` | The tests |
 
-**How to write criteria.** `criteria.md` has these points:
+**How to write criteria.** `criteria.md` has these points, and point 9 of 12.60:
 
 1. Each criterion can be judged from the branch alone. What must be stated or measured has a
    place in the repository: a document, a comment, a test name.
@@ -3221,7 +3221,7 @@ So a failed check leads to these steps, in this order:
 Who may decide does not change: Stage C1 step 1b, and 12.28 for a run without an operator.
 
 **Tests.** In `tests/test_skill_texts.py`: `CriteriaListTest` and `FailedCheckTest`. They assert
-the eight points, the places that name the list, the seven rules, and the same steps in each
+the points (12.60 has the ninth), the places that name the list, the seven rules, and the same steps in each
 text. One test fails when a text again allows only one rework round. In `tests/test_install.py`,
 the test of the installed files compares `criteria.md` with the repository. Not run live at the
 time of writing: a second rework round.
@@ -3268,6 +3268,9 @@ time of writing: a second rework round.
 4. A batch changes the trigger or the branches of a workflow that deploys: the PM reads what the
    merge itself starts, before the merge. A deploy that it starts needs the approval of the
    operator. `prAuthority` covers the merge only.
+
+12.60 extends these rules: the merge of a batch names the tested head, and the promotion to live has
+rules of its own.
 
 **Phase 0 step 6** asks whether the build command of the deploy runs somewhere without
 credentials, in CI or locally. When it does not, the PM files an issue: a guard that guards
@@ -6388,3 +6391,75 @@ The plugin version does not change.
 - `tests/test_ideas.py` `ApproveTests`: the whole entry over two amendments, from an entry with only
   `approvedCommit`. The first approval, and the same commit approved again.
 - `tests/test_skill_texts.py` `ReadmeHandOffTest`: the sentence of README.
+
+### 12.60 Skills: who can read a result, and the way from dev to live
+
+This section extends 12.29 and 12.30. It is text of skills only. No script and no plugin changes, and
+the plugin version does not change.
+
+**Causes** (issue #110, from the PM runs of 2026-12-25 and 2026-12-26):
+
+- A hand-off put the whole plan into each repository. Every check against the criteria confirmed it,
+  so public repositories got private text. A check against criteria cannot find a wrong criterion.
+- The PM wrote a wrong sentence about the present code into three issues. Each worker lost a round.
+- Another session pushed to `dev` while a reader looked at a finished batch.
+- An audit of the end state of `dev` found faults between two parts that no member check could see.
+- A reviewer found ways to a leak by making the case. The skill had one sentence on the promotion and
+  no rule for the reviewed head.
+
+**Rules before the first launch** (`SKILL.md`, Stage B step 3).
+
+1. An issue that pushes, publishes, uploads or sends something has this line in its plan comment:
+   `Readers: <who can read the result>; must not see: <what>`. The PM writes the same demand into the
+   issue as an acceptance criterion before the launch. When the PM cannot say who may read the result,
+   that is a product question (Stage A step 4), and the issue does not start.
+2. Before an issue or a plan says "as today" or "with the present message", the PM fetches, opens that
+   function at the base branch and quotes what is there.
+
+**Criteria** (`references/criteria.md`). Point 9: one criterion says who can read a published result,
+and what is not in it. It has one bad and one good example. No text of a skill names eight points.
+
+**The merge of a batch** (Stage C2 step 5). The merge names the head that was tested. On GitHub the
+merge gets `--match-head-commit <sha>`. GitHub refuses it when the head is another commit. Then the PM
+runs steps 1 and 3 again on the new head. `references/forge.md` has no such option for Gitea. There the
+PM reads the head directly before the merge with `tea api /repos/{owner}/{repo}/pulls/<pr> | jq -r
+.head.sha`, and stops when it differs. The rule of step 3 for a `dev` that moved does not change.
+
+Verified against: https://cli.github.com/manual/gh_pr_merge (`--match-head-commit <SHA>`) and
+https://github.com/go-gitea/gitea/blob/main/modules/structs/pull.go (`head.sha`), retrieved
+2026-12-26.
+
+**Promotion to live** is a section of its own, `### Promotion to live`, after Stage C2. The promotion
+is never automatic, and its pull request goes through the same gates.
+
+1. One open promotion pull request for the project. The PM updates it and opens no second one.
+2. Before the review, one auditor card reads the end state of dev, from a checkout at the head of dev.
+   Its brief names the issues that closed since the last promotion, asks only for faults between two
+   parts, and names what an earlier auditor read. The command is `cards.py review-card --role auditor
+   --run <YYYY-MM-DD>-<slug> --brief-file <file> --tier standard`. A project without an app needs this
+   card, too.
+3. The request for the review names the exact head. It asks the reviewer to reproduce each finding, to
+   run the reproductions of an earlier review again, and to say for each finding "fix before the merge"
+   or "can wait".
+4. While a review runs, or while the merge waits for its approval, nothing is merged into dev or pushed
+   to it. The hard rule on direct pushes says the same.
+5. A finding that must be fixed goes into dev through the usual gates, and the new head gets a new
+   review. A finding that can wait becomes an issue, when it passes the filing gate, on an integration
+   branch that stays out of dev until the promotion is merged.
+6. The merge is a merge commit that names the reviewed head. Dev is not deleted. The head of live is
+   checked for the skip token. The operator allows the merge. In an unattended run it is an operator
+   step.
+
+**Changed files.**
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | Stage B step 3, Stage C2 step 5, the section "Promotion to live", the hard rule on direct pushes |
+| `skills/issue-flow-pm/references/criteria.md` | Point 9 |
+| `skills/issue-flow-pm/references/batching.md` | The batch gate checklist names the tested head |
+| `tests/test_skill_texts.py` | The tests |
+
+**Tests.** In `tests/test_skill_texts.py`: `PlanRulesTest`, `PromotionTest`, `CriteriaListTest`,
+`BatchGateTest` and `BatchingReferenceTest`. `PromotionTest` reads the auditor command with the parser
+of `cards.py`. `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing:
+a refused merge, and a promotion.

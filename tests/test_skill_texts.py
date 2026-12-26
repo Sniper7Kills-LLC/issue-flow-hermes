@@ -365,6 +365,12 @@ class PromotionTest(TextCase):
         self.assertEqual(order, sorted(order))
         self.assertNotIn("**Promotion to live** (dev ≠ live)", self.skill)
 
+    def test_the_hard_rule_on_direct_pushes_keeps_the_reviewed_head(self):
+        self.assert_rules(self.skill, [
+            "Nothing else. While a promotion is reviewed or waits for its approval, none of them "
+            "goes to dev (*Promotion to live* point 4).",
+        ])
+
     def test_the_section_has_its_rules(self):
         self.assert_rules(self.section, [
             "The promotion is never automatic.",
