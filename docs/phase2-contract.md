@@ -8205,8 +8205,8 @@ An `update.json` without `open` shows no such notice. The page never shows `open
   them. `off` posts nothing. An open point is not posted. The new restart text.
 - The other classes of 12.67 and 12.68 assert `open` in each whole object, and the new restart text in the output and in `update.json`.
 
-`tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: `waiting`, one open point below the restart, two open points, `off` without and with a restart, and an empty
-list. The loads of 12.68 have an `update.json` without `open`. `Manifest` has the version of both files.
+`tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: `waiting`, one open point below the restart, two open points, `off` without and
+with a restart, and an empty list. The loads of 12.68 have an `update.json` without `open`. `Manifest` has the version of both files.
 
 `tests/test_self_update.py` runs the real `install.sh` and the real `projects.py` together. Its fake `hermes` now answers the call for the list of
 boards.
