@@ -25,7 +25,8 @@ as one JSON line on stdin with --ticket-stdin: a ticket is never on a command li
 Four routes (contract 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /ideas/{slug}) map to
 `projects.py idea list|show|add|remove`. Five more (contract 12.8: GET /ideas/{slug}/questions, POST /ideas/{slug}/questions/request,
 POST /ideas/{slug}/answers, POST /ideas/{slug}/plan, POST /ideas/{slug}/approve, POST /ideas/{slug}/continue) map to
-`idea questions [--request]|answer|plan|approve|continue`.
+`idea questions [--request]|answer|plan|approve|continue`. POST /ideas/{slug}/hand-off (contract 12.32) maps to
+`idea hand-off [--only=...] [--dry-run|--discord-create]`.
 
 The route logic is in plain functions (`list_projects`, `add_project`, ...) that raise
 `PluginError`; the FastAPI `router` at the bottom is a thin layer over them. The handlers are
@@ -140,6 +141,19 @@ def child_env():
 def status_for(message):
     # First, because the reason of the other machine can hold any words.
     if re.match(r"projects\.py: machine '[^']*' did not answer: ", message):
+        return 502
+    # The hand-off (contracts 12.31 and 12.32). A reason of `git` or `gh` and a layout can hold any words, too.
+    if re.search(r"; \d+ of \d+ repositories are done; run the same command again to continue$", message):
+        return 500
+    if re.match(r"projects\.py: (idea '[^']*' is '[^']*'; approve the plan first$|there is no planning folder at |"
+                r"the spec of idea '|the planning folder has uncommitted changes: |the repository layout has \d+ problem|"
+                r"a hand-off of idea '[^']*' runs already$)", message) or re.search(
+                r": the clients .* name the GitHub owner |exists and has commits; it is not a project of this idea|"
+                r": the slug '[^']*' belongs to another project|: the path .* belongs to the project '", message):
+        return 409
+    if re.match(r"projects\.py: no repository named .* in the layout$", message):
+        return 400
+    if message.startswith("projects.py: cannot read the repository "):
         return 502
     if re.match(r"projects\.py: card t_[0-9a-f]+ is (not a parked card|\S+; it waits for no answer)$", message):
         return 409
@@ -810,6 +824,35 @@ def approve_idea(slug):
     return projects_cli(["idea", "approve", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
 
 
+def hand_off_idea(slug, body):
+    """POST /ideas/{slug}/hand-off (contract 12.32), body {"dryRun": bool, "only": [names], "discordCreate": bool}.
+
+    A real run gets the time limit of `add` for each entry. Without `only`, a dry run counts the entries first.
+    """
+    slug, body = need_name(slug, "slug"), need_body(body)
+    unknown = set(body) - {"dryRun", "only", "discordCreate"}
+    if unknown:
+        raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
+    flags = {}
+    for key in ("dryRun", "discordCreate"):
+        flags[key] = False if body.get(key) is None else body[key]
+        if not isinstance(flags[key], bool):
+            raise PluginError(400, f"{key} is not valid: true or false")
+    args, only = ["idea", "hand-off", "--slug", slug], body.get("only")
+    if only is not None:
+        if not isinstance(only, list) or not only or not all(
+                isinstance(name, str) and name.strip() and len(name) <= 200 and "," not in name
+                and not CONTROL.search(name) for name in only):
+            raise PluginError(400, "only is not valid: a list of repository names of the layout")
+        args.append("--only=" + ",".join(only))
+    if flags["dryRun"]:
+        return projects_cli([*args, "--dry-run"])
+    count = len(only) if only else len(projects_cli([*args, "--dry-run"])["repositories"])
+    if flags["discordCreate"]:
+        args.append("--discord-create")
+    return projects_cli(args, SCRIPT_TIMEOUT * count)
+
+
 def start_idea(slug):
     return projects_cli(["idea", "start", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
 
@@ -949,6 +992,10 @@ else:
     @router.post("/ideas/{slug}/approve")
     def route_idea_approve(slug: str):
         return _call(approve_idea, slug)
+
+    @router.post("/ideas/{slug}/hand-off")
+    def route_idea_hand_off(slug: str, body: dict):
+        return _call(hand_off_idea, slug, body)
 
     @router.post("/ideas/{slug}/start")
     def route_idea_start(slug: str):

@@ -9,14 +9,15 @@ hooks/readonly-guard.py:
 
 1. Only a room turn is checked: the `sessions` row of <profile home>/state.db whose id is the
    payload's session_id has source `bot_room`. Another source, no row, no session_id or no
-   state.db: exit 0 at once (the PM's normal work is not this guard's business). A database
-   that cannot be read after 3 tries blocks.
+   state.db: only `write_file` and `patch` below docs/specs/program/ are blocked (contract 12.32),
+   and every other call exits 0 at once (the PM's normal work is not this guard's business). A
+   database that cannot be read after 3 tries blocks.
 2. In a room turn: execute_code, skill_manage, delegate_task and cronjob are blocked.
 3. Writes (write_file, patch, and every write the engine finds in a terminal command) must land
    in a planning folder (the `ideas` of <Hermes home>/issue-flow/projects.json that are not
    handed off) at idea.md, open-questions.md, docs/specs/**.{md,json,html,css,svg,png,jpg,jpeg,
    gif,webp}, docs/specs/render-spec.py or docs/specs/assets/mermaid.min.js, or under a scratch
-   root ($TMPDIR, /tmp, /var/tmp). Nothing under .git/.
+   root ($TMPDIR, /tmp, /var/tmp). Nothing under .git/ and nothing in docs/specs/program/.
 4. An .html or .svg written by write_file/patch has no <script, javascript: or on...= handler.
 5. terminal commands go through the engine of readonly-guard.py (loaded from this directory)
    with the planning differences: git add/commit/mv/rm/restore/init in a planning folder; build,
@@ -85,6 +86,9 @@ MESSAGE = ("issue-flow planning guard: %s. A planning room writes the plan only 
            "scaffold, no repository, no install, no deploy. Describe the behaviour in the spec; a "
            "mockup is static HTML and CSS with no script. Building starts after the hand-off.")
 INTERVIEW_FLAG = "--interview"
+# The copy of the main plan that `idea hand-off` puts into each project (contract 12.32).
+COPY_BELOW = re.compile(r"(^|/)docs/specs/program(/|$)")
+COPY_REASON = "docs/specs/program/ is a read-only copy of the main plan; change the plan with idea amend"
 INTERVIEW_PLAN_FILES = {"idea.md"}
 INTERVIEW_GIT = {"add", "commit"}
 INTERVIEW_MESSAGE = ("issue-flow planning guard: %s. An interview writes idea.md only. It never plans and "
@@ -236,6 +240,8 @@ def make_guard_class(E):
 
         def plan_target(self, p, what, directory=False):
             """None when p may be written, else the reason."""
+            if not self.interview and COPY_BELOW.search(p):
+                return "%s: %s" % (what, COPY_REASON)
             f = self.folder_of(p)
             if f is None:
                 if self.in_scratch(p):
@@ -663,6 +669,26 @@ def room_rules(payload, environ, roots, profile_home, interview=False):
         return "command too deeply nested to inspect"
 
 
+def copy_rule(payload):
+    """COPY_REASON for a `write_file` or `patch` below docs/specs/program/ outside a room turn, else None.
+
+    Every other call is allowed. An error allows the call too: the PM's normal work must not stop here.
+    """
+    args = payload.get("tool_input")
+    if payload.get("tool_name") not in ("write_file", "patch") or not isinstance(args, dict):
+        return None
+    try:
+        engine = load_engine()
+        cwd = payload.get("cwd")
+        for path in engine.patch_paths(args) if engine else []:
+            full = os.path.join(cwd if isinstance(cwd, str) else "", os.path.expanduser(path))
+            if COPY_BELOW.search(posixpath.normpath(full)) or COPY_BELOW.search(os.path.realpath(full)):
+                return COPY_REASON
+    except Exception:
+        pass
+    return None
+
+
 def evaluate(payload, environ=None, roots=None, profile_home=None, interview=False):
     """None to allow, else the block reason. interview: every session is checked (contract 12.10)."""
     environ = os.environ if environ is None else environ
@@ -676,7 +702,7 @@ def evaluate(payload, environ=None, roots=None, profile_home=None, interview=Fal
             return "guard error (%s: %s)" % (type(exc).__name__, exc)
     sid = payload.get("session_id")
     if not isinstance(sid, str) or not sid:
-        return None
+        return copy_rule(payload)
     try:
         source = session_source(profile_home, sid)
     except DbError as exc:
@@ -685,7 +711,7 @@ def evaluate(payload, environ=None, roots=None, profile_home=None, interview=Fal
     except Exception as exc:
         return "guard error reading the session database (%s: %s)" % (type(exc).__name__, exc)
     if source != ROOM_SOURCE:
-        return None
+        return copy_rule(payload)
     try:
         return room_rules(payload, environ, roots, profile_home)
     except Exception as exc:  # fail closed inside a room turn
@@ -707,7 +733,8 @@ def main(argv=None):
             reason = "guard error (%s: %s)" % (type(exc).__name__, exc)
     if reason is None:
         return 0
-    message = (INTERVIEW_MESSAGE if interview else MESSAGE) % reason
+    # Outside a room the text about planning rooms would be wrong.
+    message = reason if reason == COPY_REASON else (INTERVIEW_MESSAGE if interview else MESSAGE) % reason
     sys.stdout.write(json.dumps({"action": "block", "message": message}) + "\n")
     sys.stderr.write(message + "\n")
     return BLOCK_EXIT

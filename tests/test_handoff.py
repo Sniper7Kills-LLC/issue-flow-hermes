@@ -1,12 +1,19 @@
-"""Tests for `projects.py idea hand-off` (contract section 12.31).
+"""Tests for `projects.py idea hand-off` (contract sections 12.31 and 12.32).
 
 The invented idea below is also the fixture of the later hand-off sections: `invented_idea` makes a planning
 folder with three repositories in two organisations. Every run uses a temporary Hermes home and HOME, the
 fake `gh` of tests/fixtures/projects/ and real temporary git repositories. Nothing touches a real idea.
+The classes from `WriteBase` on make the repositories: GitHub is a folder of bare repositories.
 """
 
+import datetime
+import fcntl
 import importlib.util
 import json
+import os
+import re
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -34,6 +41,7 @@ def layout_entries():
     """The invented layout: two repositories of `acme`, one of `acme-labs`, and a cycle in `needs`."""
     return [
         {"name": "inventory-api", "repository": "acme/inventory-api", "features": [FEATURES[0], FEATURES[1]],
+         "purpose": "Keeps the stock.", "stack": "Python 3.14\n\n- PostgreSQL",
          "branch_model": "dev-and-live", "visibility": "internal",
          "needs": [{"from": "inventory-web", "what": "the screens"}]},
         {"name": "inventory-web", "owner": "acme", "features": [FEATURES[0], FEATURES[2]],
@@ -162,10 +170,6 @@ class DryRun(HandOffBase):
         self.assertEqual(self.refused(*self.ARGS, "--only", "inventory-web,x"),
                          "projects.py: no repository named x in the layout\n")
         self.assertEqual(self.gh_calls(), [])
-
-    def test_without_dry_run_the_hand_off_is_not_built(self):
-        self.assertEqual(self.refused("idea", "hand-off", "--slug", "inventory"),
-                         "projects.py: the hand-off is not built yet; use --dry-run\n")
 
 
 class Refusals(HandOffBase):
@@ -404,6 +408,490 @@ class States(HandOffBase):
         self.assertEqual(self.refused(env={"FAKE_GH_FAIL_ON": "api repos/"}),
                          "projects.py: cannot read the repository acme/inventory-api: gh failed: "
                          "gh: boom on api repos/\n")
+
+    def test_a_repository_with_only_the_seed_of_this_idea_is_empty(self):
+        self.write_layout([{"name": "tool", "owner": "acme"}])
+        for message, state in (("spec: seed from inventory at 0123abc", "empty"),
+                               ("spec: seed from inventory at 0123abc\n\nMore.", "empty"),
+                               ("spec: seed from inventory-2 at 0123abc", "refused"),
+                               ("spec: seed from inventory at 0123abcd", "refused")):
+            with self.subTest(message=message):
+                self.assertEqual(self.one(commits=2, message=message, login="octo"), state)
+
+
+# ---- the writes (contract 12.32) --------------------------------------------------------------
+
+NAMES = ["inventory-api", "inventory-web", "Stock Scanner"]
+SLUGS = ["inventory-api", "inventory-web", "stock-scanner"]
+REPOSITORIES = ["acme/inventory-api", "acme/inventory-web", "acme-labs/stock-scanner"]
+RENDER = ROOT / "skills" / "project-planner" / "scripts" / "render-spec.py"
+MAIN_SPEC = """---
+name: Inventory
+status: approved
+features:
+  - id: foundation
+    file: features/00-foundation.md
+---
+
+# Inventory
+
+## Overview
+
+The whole plan.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| stock | What is on the shelf. |
+
+```
+## not a heading
+```
+
+## Goals
+
+Count the stock.
+"""
+
+
+class WriteBase(HandOffBase):
+    """GitHub is <tmp>/github/<owner>/<name>.git, and `git` finds a github.com URL there."""
+
+    RUN = ("idea", "hand-off", "--slug", "inventory")
+
+    def setUp(self):
+        super().setUp()
+        specs = self.folder / "docs" / "specs"
+        (specs / "spec.md").write_text(MAIN_SPEC)
+        (specs / FEATURES[0]).write_text("---\nid: foundation\nstatus: planned\n---\n\n## Purpose\n\nThe start.\n")
+        (specs / FEATURES[1]).write_text("---\nid: stock\n---\n\n## Purpose\n\nThe stock.\n")
+        (specs / FEATURES[2]).write_text("## Purpose\n\nThe screens.\n")
+        (specs / "pages").mkdir()
+        (specs / "pages" / "costs.md").write_text("# Costs\n")
+        (specs / "mockups").mkdir()
+        (specs / "mockups" / "list.html").write_text("<p>x</p>\n")
+        self.commit()
+        self.github_root = self.tmp / "github"
+        self.github_root.mkdir()
+        git = self.tmp / "git"
+        # `git remote get-url` shows a URL after `insteadOf`, so that call must not have it.
+        git.write_text('#!/bin/sh\ncase " $* " in *" remote get-url "*) exec git "$@";; esac\n'
+                       f'exec git -c "url.{self.github_root}/.insteadOf=https://github.com/" "$@"\n')
+        git.chmod(0o755)
+        self.env.update(FAKE_GH_ROOT=str(self.github_root), ISSUE_FLOW_GIT_BIN=str(git))
+
+    def head(self):
+        return self.git("rev-parse", "HEAD", cwd=self.folder).strip()
+
+    def bare(self, repository):
+        return self.github_root / f"{repository}.git"
+
+    def show(self, repository, path, ref="HEAD"):
+        return self.git("show", f"{ref}:{path}", cwd=self.bare(repository))
+
+    def files(self, repository, ref="HEAD"):
+        return self.git("ls-tree", "-r", "--name-only", ref, cwd=self.bare(repository)).splitlines()
+
+    def messages(self, repository, ref="HEAD"):
+        return self.git("log", "--format=%s", ref, cwd=self.bare(repository)).splitlines()
+
+    def clone(self, number):
+        return self.tmp / "data" / REPOSITORIES[number].split("/")[0] / SLUGS[number]
+
+    def idea(self):
+        return json.loads(self.registry.read_text())["ideas"][0]
+
+    def output(self, **more):
+        return {"slug": "inventory", "commit": self.head(), "status": "handed-off", "done": [], "updated": [],
+                "skipped": [], "failed": None, "projects": SLUGS, "warnings": [], **more}
+
+    def fails_after(self, name, reason, count, *args, total=3, **more):
+        """A run that stops at `name`: exit 1, the output on stdout and the exact line on stderr."""
+        r = self.cli(*(args or self.RUN))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.stderr, f"projects.py: {name}: {reason}; {count} of {total} repositories are done; "
+                                   "run the same command again to continue\n")
+        self.assertEqual(json.loads(r.stdout), self.output(failed={"name": name, "reason": reason}, **more))
+
+    def reached(self):
+        """What a hand-off leaves, without times and commit ids."""
+        data = json.loads(self.registry.read_text())
+        for project in data["projects"]:
+            project.pop("addedAt")
+        boards = json.loads(self.state.read_text())
+        boards.pop("fail", None)
+        return {"registry": data, "hermes": boards,
+                "github": {r: (self.messages(r), self.git("rev-parse", "HEAD^{tree}", cwd=self.bare(r)))
+                           for r in REPOSITORIES},
+                "clones": {str(self.clone(n)): (self.git("status", "--porcelain", "--branch", cwd=self.clone(n)),
+                                                self.git("worktree", "list", cwd=self.clone(n)).count("\n"),
+                                                self.git("branch", "--format=%(refname)", cwd=self.clone(n)))
+                           for n in range(3)}}
+
+
+class HandOff(WriteBase):
+    def test_each_entry_becomes_a_project(self):
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+        data = json.loads(self.registry.read_text())
+        self.assertEqual([{k: v for k, v in p.items() if k != "addedAt"} for p in data["projects"]], [
+            {"slug": slug, "client": repository.split("/")[0], "path": str(self.clone(n)), "board": f"if-{slug}",
+             "forge": {"type": "github", "owner": repository.split("/")[0], "repo": repository.split("/")[1]},
+             "discordChannel": None, "notifyTarget": None, "owner": "local", "idea": "inventory", "component": name}
+            for n, (name, slug, repository) in enumerate(zip(NAMES, SLUGS, REPOSITORIES))])
+        self.assertEqual(data["clients"][1:], [{"slug": "acme-labs", "name": "acme-labs", "githubOwner": "acme-labs",
+                                                "discordCategory": None, "dataDir": None}])
+        self.assertEqual(self.idea(), {
+            "slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
+            "status": "handed-off", "projects": SLUGS, "handedOffCommit": self.head()})
+        self.assertEqual([c for c in self.gh_calls() if c[:2] == ["repo", "create"]], [
+            ["repo", "create", repository, f"--{visibility}", "--add-readme"]
+            for repository, visibility in zip(REPOSITORIES, ("internal", "private", "private"))])
+
+    def test_the_seed_commit(self):
+        self.ok(*self.RUN)
+        sha = self.head()
+        copy = [f"docs/specs/program/{name}" for name in
+                ("README.md", *FEATURES, "pages/costs.md", "repositories.json", "spec.md")]
+        for repository, features in zip(REPOSITORIES, (FEATURES[:2], (FEATURES[0], FEATURES[2]), ())):
+            with self.subTest(repository=repository):
+                self.assertEqual(self.messages(repository), [f"spec: seed from inventory at {sha[:7]}", "Initial commit"])
+                self.assertEqual(self.files(repository), ["README.md", *(f"docs/specs/{f}" for f in features), *copy,
+                                                          "docs/specs/spec.md"])
+                self.assertEqual(self.show(repository, "docs/specs/program/README.md"),
+                                 f'This is a read-only copy of the plan "Inventory" at commit {sha}. Do not change it '
+                                 'here. The plan is changed with "idea amend" on the machine that holds the idea.\n')
+                for name in (*FEATURES, "pages/costs.md", "repositories.json", "spec.md"):
+                    self.assertEqual(self.show(repository, f"docs/specs/program/{name}"),
+                                     (self.folder / "docs" / "specs" / name).read_text())
+        self.assertEqual(self.show(REPOSITORIES[0], f"docs/specs/{FEATURES[0]}"),
+                         "---\nid: foundation\nstatus: planned\n---\n\nShared with: inventory-web. This repository "
+                         "builds only its own part.\n\n## Purpose\n\nThe start.\n")
+        self.assertEqual(self.show(REPOSITORIES[0], f"docs/specs/{FEATURES[1]}"),
+                         (self.folder / "docs" / "specs" / FEATURES[1]).read_text())
+        for n in range(3):
+            self.assertEqual(self.git("status", "--porcelain", "--branch", cwd=self.clone(n)), "## main...origin/main\n")
+            self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.clone(n)),
+                             self.git("rev-parse", "HEAD", cwd=self.bare(REPOSITORIES[n])))
+
+    def test_the_seeded_spec(self):
+        self.ok(*self.RUN)
+        sha, today = self.head(), datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        self.assertEqual(self.show(REPOSITORIES[0], "docs/specs/spec.md"), f"""---
+name: inventory-api
+slug: inventory-api
+repo: acme/inventory-api
+status: draft
+spec_version: 2
+created: {today}
+approved: null
+html_generated: null
+branch_model: dev-and-live
+visibility: internal
+parent: {{idea: inventory, commit: {sha}}}
+features:
+  - id: foundation
+    file: features/00-foundation.md
+  - id: stock
+    file: features/01-stock.md
+---
+
+# inventory-api
+
+## Overview
+
+Keeps the stock.
+
+This repository is one part of the plan "Inventory". The main plan is in [program/spec.md](program/spec.md).
+That copy is read-only.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| stock | What is on the shelf. |
+
+```
+## not a heading
+```
+
+## Architecture & stack
+
+Python 3.14
+
+- PostgreSQL
+
+## Needs from other repositories
+
+- `inventory-web` (acme/inventory-web): the screens
+
+## Needed by other repositories
+
+- `inventory-web` (acme/inventory-web): the stock API
+- `Stock Scanner` (acme-labs/stock-scanner): the stock API
+
+## Changelog
+
+- {today}: Seeded from the plan "Inventory" at commit {sha[:7]}.
+""")
+        web = self.show(REPOSITORIES[1], "docs/specs/spec.md")
+        self.assertIn("\nvisibility: mirrored\n", web)
+        self.assertIn("\n  - id: 02-screens\n    file: features/02-screens.md\n", web)
+        scanner = self.show(REPOSITORIES[2], "docs/specs/spec.md")
+        self.assertIn("\nfeatures: []\n---\n\n# Stock Scanner\n", scanner)
+        self.assertIn("\nThe main plan names no purpose for this repository.\n", scanner)
+        self.assertIn("\nThe main plan names no stack for this repository.\n", scanner)
+        self.assertIn("\n## Needed by other repositories\n\nNone.\n", scanner)
+
+    def test_the_real_render_script_renders_each_seeded_spec(self):
+        self.ok(*self.RUN)
+        for n, features in enumerate((2, 2, 0)):
+            specs = self.clone(n) / "docs" / "specs"
+            shutil.copy(RENDER, specs)
+            r = subprocess.run([sys.executable, str(specs / "render-spec.py")], capture_output=True, text=True,
+                               env=self.env)
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            self.assertIn(f"{features} feature page", r.stdout)
+            self.assertIn("Needed by other repositories", (specs / "spec.html").read_text())
+
+    def test_a_repository_without_a_commit(self):
+        self.bare("acme/inventory-web").parent.mkdir()
+        self.git("init", "-q", "--bare", "-b", "main", str(self.bare("acme/inventory-web")))
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+        self.assertEqual(self.messages("acme/inventory-web"), [f"spec: seed from inventory at {self.head()[:7]}"])
+        self.assertEqual(self.git("status", "--porcelain", "--branch", cwd=self.clone(1)), "## main...origin/main\n")
+
+    def test_a_refused_entry_stops_the_command_before_any_write(self):
+        web = self.bare("acme/inventory-web")
+        self.git("clone", "-q", "--bare", str(self.folder), str(web))
+        before = self.snapshot()
+        self.assertEqual(self.refused(*self.RUN), "projects.py: inventory-web: acme/inventory-web exists and has "
+                                                  "commits; it is not a project of this idea\n")
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.ok(*self.RUN, "--only", "inventory-api,Stock Scanner"),
+                         self.output(status="approved", done=[NAMES[0], NAMES[2]], projects=[SLUGS[0], SLUGS[2]]))
+        self.assertNotIn("handedOffCommit", self.idea())
+
+    def test_the_last_entry_with_only_ends_the_hand_off(self):
+        self.ok(*self.RUN, "--only", "inventory-api,Stock Scanner")
+        self.assertEqual(self.ok(*self.RUN, "--only", "inventory-web"),
+                         self.output(done=["inventory-web"], projects=[SLUGS[0], SLUGS[2], SLUGS[1]]))
+        self.assertEqual(self.idea()["handedOffCommit"], self.head())
+
+    def test_a_second_run_writes_nothing(self):
+        self.ok(*self.RUN)
+        before = self.snapshot()
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
+        after = self.snapshot()
+        self.assertEqual({k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}, set())
+
+    def test_one_hand_off_at_a_time(self):
+        fd = os.open(self.folder, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.assertEqual(self.refused(*self.RUN), "projects.py: a hand-off of idea 'inventory' runs already\n")
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_discord_create_needs_the_token_before_any_write(self):
+        before = self.snapshot()
+        self.assertEqual(self.refused(*self.RUN, "--discord-create"),
+                         "projects.py: no Discord bot token: DISCORD_BOT_TOKEN is not in the environment of this "
+                         "process and not in the .env file of the Hermes home\n")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_discord_create_makes_a_channel_for_each_project(self):
+        discord = projects_tests.FakeDiscord()
+        self.addCleanup(discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=projects_tests.TOKEN, ISSUE_FLOW_DISCORD_API=discord.url)
+        out = self.ok(*self.RUN, "--discord-create")
+        self.assertEqual(out["done"], NAMES)
+        self.assertEqual(out["warnings"], [
+            f"{name}: gateway.profile_routes is read once when the gateway starts (gateway/config.py "
+            "GatewayConfig.from_dict); a new or removed route applies after `hermes gateway restart`" for name in NAMES])
+        self.assertEqual(len({p["discordChannel"] for p in self.entries()} - {None}), 3)
+
+
+class Failures(WriteBase):
+    def check(self, pattern, repair, creations=1):
+        """The run stops at the second entry. After `repair` the next run ends as a run without a failure.
+
+        `creations`: how often the two runs ask GitHub for the second repository.
+        """
+        r = self.cli(*self.RUN)
+        reason = json.loads(r.stdout)["failed"]["reason"]
+        self.assertRegex(reason, rf"\A{pattern}\Z")
+        self.assertEqual((r.returncode, r.stderr),
+                         (1, f"projects.py: inventory-web: {reason}; 1 of 3 repositories are done; "
+                             "run the same command again to continue\n"))
+        self.assertEqual(json.loads(r.stdout), self.output(status="approved", done=NAMES[:1], projects=SLUGS[:1],
+                                                           failed={"name": "inventory-web", "reason": reason}))
+        self.assertEqual(self.idea()["status"], "approved")
+        self.assertEqual([p["slug"] for p in self.entries()], SLUGS[:1])
+        repair()
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES[1:], skipped=NAMES[:1]))
+        found = self.reached()
+        self.assertEqual([p["slug"] for p in self.entries()], SLUGS)
+        self.assertEqual([c[2] for c in self.gh_calls() if c[:2] == ["repo", "create"]],
+                         [REPOSITORIES[0], *REPOSITORIES[1:2] * creations, REPOSITORIES[2]])
+        # The same hand-off without a failure, in the same place.
+        for path in (self.tmp / "data" / "acme" / SLUGS[0], self.tmp / "data" / "acme" / SLUGS[1],
+                     self.tmp / "data" / "acme-labs", self.github_root):
+            path.rename(self.tmp / f"first-{path.name}")
+        self.github_root.mkdir()
+        self.state.unlink()
+        self.registry.write_text(self.first_registry)
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+        self.assertEqual(found, self.reached())
+
+    def setUp(self):
+        super().setUp()
+        self.first_registry = self.registry.read_text()
+
+    def test_at_the_creation(self):
+        self.env["FAKE_GH_FAIL_ON"] = "repo create acme/inventory-web"
+        self.check(re.escape(f"{self.env['ISSUE_FLOW_GH_BIN']} repo create failed: "
+                             "gh: boom on repo create acme/inventory-web"),
+                   lambda: self.env.pop("FAKE_GH_FAIL_ON"), creations=2)
+
+    def test_at_the_push(self):
+        # The hook template of git reaches the bare repository that the fake `gh` makes.
+        template = self.tmp / "template"
+        (template / "hooks").mkdir(parents=True)
+        hook = template / "hooks" / "pre-receive"
+        hook.write_text('#!/bin/sh\ncase "$PWD" in */inventory-web.git) echo no >&2; exit 1;; esac\n')
+        hook.chmod(0o755)
+        self.env["GIT_TEMPLATE_DIR"] = str(template)
+
+        def repair():
+            self.assertEqual(self.messages("acme/inventory-web"), ["Initial commit"])
+            self.env.pop("GIT_TEMPLATE_DIR")
+            (self.bare("acme/inventory-web") / "hooks" / "pre-receive").unlink()
+
+        self.check(r"git push failed: ! \[remote rejected\] [0-9a-f]{40} -> main \(pre-receive hook declined\)", repair)
+
+    def test_at_the_registration(self):
+        self.fake_state(fail=["boards create if-inventory-web"])
+        self.check(re.escape(f"{self.env['ISSUE_FLOW_HERMES_BIN']} kanban boards failed: boom"),
+                   lambda: self.fake_state(fail=[]))
+
+    def test_a_newer_plan_after_a_failure_at_the_registration(self):
+        self.fake_state(fail=["boards create if-inventory-web"])
+        self.assertEqual(self.cli(*self.RUN).returncode, 1)
+        old = self.head()
+        self.fake_state(fail=[])
+        self.commit()
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[:1], done=NAMES[1:]))
+        self.assertEqual(self.messages("acme/inventory-web"), [
+            f"spec: main plan of inventory at {self.head()[:7]} [skip ci]",
+            f"spec: seed from inventory at {old[:7]}", "Initial commit"])
+
+    def test_without_a_git_identity(self):
+        config = self.tmp / "gitconfig"
+        text = config.read_text()
+        config.write_text("[init]\n\tdefaultBranch = main\n")
+        # The fake GitHub needs an identity for its own commit, so the repository is there before the run.
+        env = {f"GIT_{who}_{what}": "t@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--internal",
+                        "--add-readme"], env={**self.env, **env}, check=True, capture_output=True)
+        self.fails_after("inventory-api", f"the clone at {self.clone(0)} has no git identity; set user.name and "
+                                          "user.email for git", 0, status="approved", projects=[])
+        config.write_text(text)
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+
+
+class NewCommitOfThePlan(WriteBase):
+    def setUp(self):
+        super().setUp()
+        self.ok(*self.RUN)
+        self.old = self.head()
+        specs = self.folder / "docs" / "specs"
+        (specs / "pages" / "costs.md").unlink()
+        (specs / FEATURES[0]).write_text("---\nid: foundation\n---\n\n## Purpose\n\nAnother start.\n")
+        self.commit()
+        self.edit_registry(lambda data: data["ideas"][0].update(status="approved"))
+
+    def own_spec(self, repository, ref="HEAD"):
+        names = [f for f in self.files(repository, ref) if not f.startswith("docs/specs/program/")]
+        return {name: self.show(repository, name, ref) for name in names}
+
+    def test_the_copy_is_replaced_on_dev_or_on_the_default_branch(self):
+        api = self.bare(REPOSITORIES[0])
+        self.git("branch", "dev", cwd=api)
+        clone = self.clone(1)               # another branch, with a change in the index and one outside it
+        self.git("checkout", "-q", "-b", "work", cwd=clone)
+        (clone / "docs" / "specs" / "spec.md").write_text("mine\n")
+        (clone / "new.txt").write_text("mine\n")
+        self.git("add", "new.txt", cwd=clone)
+        (clone / "docs" / "specs" / "program" / "spec.md").write_text("mine too\n")
+        before = {r: self.own_spec(r) for r in REPOSITORIES}
+        clones = [self.clone_state(n) for n in range(3)]
+        main = self.git("rev-parse", "main", cwd=api)
+
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES))
+
+        sha = self.head()
+        message = f"spec: main plan of inventory at {sha[:7]} [skip ci]"
+        seed = f"spec: seed from inventory at {self.old[:7]}"
+        self.assertEqual(self.git("rev-parse", "main", cwd=api), main, "the default branch stays when there is a dev")
+        for repository, ref in zip(REPOSITORIES, ("dev", "main", "main")):
+            self.assertEqual(self.messages(repository, ref), [message, seed, "Initial commit"])
+            self.assertEqual([f for f in self.files(repository, ref) if f.startswith("docs/specs/program/")],
+                             [f"docs/specs/program/{name}" for name in
+                              ("README.md", *FEATURES, "repositories.json", "spec.md")])
+            self.assertIn(f" at commit {sha}. ", self.show(repository, "docs/specs/program/README.md", ref))
+            self.assertIn("Another start.", self.show(repository, f"docs/specs/program/{FEATURES[0]}", ref))
+            self.assertEqual(self.own_spec(repository, ref), before[repository])
+        self.assertEqual([self.clone_state(n) for n in range(3)], clones)
+        self.assertEqual((self.idea()["status"], self.idea()["handedOffCommit"]), ("handed-off", sha))
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
+
+    def clone_state(self, number):
+        """The checkout, the index, the branches and the worktrees of a clone."""
+        clone = self.clone(number)
+        return ({str(p): p.read_bytes() for p in clone.rglob("*") if p.is_file() and ".git" not in p.parts},
+                self.git("status", "--porcelain", cwd=clone), self.git("diff", "--cached", cwd=clone),
+                self.git("symbolic-ref", "HEAD", cwd=clone),
+                self.git("for-each-ref", "refs/heads", cwd=clone), self.git("worktree", "list", cwd=clone))
+
+    def test_a_new_entry_is_made_and_the_others_are_updated(self):
+        self.write_layout(layout_entries() + [{"name": "docs", "owner": "acme"}])
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES, done=["docs"], projects=[*SLUGS, "docs"]))
+
+    def test_a_project_that_left_the_layout_gets_the_new_copy(self):
+        self.write_layout(layout_entries()[:2])
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES))
+        self.write_layout([dict(entry, needs=[]) for entry in layout_entries()[:1]])
+        self.assertEqual(self.ok(*self.RUN, "--only", NAMES[0]), self.output(updated=NAMES[:1]))
+
+    def test_a_project_of_another_machine_is_skipped_with_a_warning(self):
+        self.edit_registry(lambda data: data["projects"][1].update(owner="aibox"))
+        self.assertEqual(self.ok(*self.RUN), self.output(
+            updated=[NAMES[0], NAMES[2]], skipped=[NAMES[1]],
+            warnings=["inventory-web: the project is owned by machine 'aibox'; its copy of the main plan was not "
+                      "checked"]))
+        self.assertEqual(len(self.messages(REPOSITORIES[1])), 2)
+
+    def test_a_missing_clone_is_a_failure(self):
+        self.clone(1).rename(self.tmp / "away")
+        self.fails_after("inventory-web", f"there is no clone at {self.clone(1)}", 1, status="approved",
+                         updated=NAMES[:1])
+        self.assertEqual(self.idea()["handedOffCommit"], self.old)
+        (self.tmp / "away").rename(self.clone(1))
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[1:], skipped=NAMES[:1]))
+
+    def test_a_link_in_the_repository_is_not_followed(self):
+        clone, outside = self.clone(0), self.tmp / "outside"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("x")
+        self.git("rm", "-rq", "docs/specs/program", cwd=clone)
+        (clone / "docs" / "specs" / "program").symlink_to(outside)
+        self.git("add", "-A", cwd=clone)
+        self.git("commit", "-q", "-m", "link", cwd=clone)
+        self.git("push", "-q", str(self.bare(REPOSITORIES[0])), "main", cwd=clone)
+        self.fails_after("inventory-api", "docs/specs/program is a symbolic link in the repository", 0,
+                         status="approved")
+        self.assertEqual([p.name for p in outside.iterdir()], ["keep.txt"])
 
 
 if __name__ == "__main__":

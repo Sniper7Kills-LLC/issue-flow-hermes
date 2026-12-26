@@ -175,6 +175,48 @@ class NotARoomTurn(Base):
         self.assertEqual(sorted(p.name for p in self.profile.iterdir()), ["hooks", "state.db"])
 
 
+class CopyOfTheMainPlan(Base):
+    """Contract 12.32: nobody of the PM profile edits docs/specs/program/ by hand."""
+
+    TEXT = "docs/specs/program/ is a read-only copy of the main plan; change the plan with idea amend"
+
+    def test_a_room_turn_writes_nothing_below_it(self):
+        for name in ("spec.md", "features/a.md", "README.md"):
+            path = str(self.F / "docs/specs/program" / name)
+            self.assertEqual(self.ev("write_file", path=path, content="x"), "write_file: " + self.TEXT)
+            self.assertEqual(self.ev("patch", path=path, old_string="a", new_string="b"), "patch: " + self.TEXT)
+        for command in ("echo x > F/docs/specs/program/a.md", "cp F/idea.md F/docs/specs/program/a.md",
+                        "mkdir -p F/docs/specs/program", "cd F && tee docs/specs/program/a.md < idea.md"):
+            with self.subTest(command=command):
+                self.assertIn(self.TEXT, self.term(command) or "")
+        self.assertIsNone(self.ev("write_file", path=str(self.F / "docs/specs/programme.md"), content="x"))
+
+    def test_another_session_of_the_pm(self):
+        (self.O / "docs" / "specs" / "program").mkdir()
+        (self.O / "link").symlink_to(self.O / "docs" / "specs" / "program")
+        path = str(self.O / "docs/specs/program/spec.md")
+        body = "*** Begin Patch\n*** Update File: %s\n@@\n-a\n+b\n*** End Patch"
+        for session in ("cli-1", "tg-1", "no-such-session", None):
+            with self.subTest(session=session):
+                for tool, kw in (("write_file", dict(path=path, content="x")),
+                                 ("patch", dict(path=path, old_string="a", new_string="b")),
+                                 ("patch", dict(patch=body % path)),
+                                 ("patch", dict(patch=body % "docs/specs/program/spec.md")),
+                                 ("write_file", dict(path="docs/specs/x/../program/a.md", content="x")),
+                                 ("write_file", dict(path="link/a.md", content="x"))):
+                    self.assertEqual(self.ev(tool, session=session, cwd=self.O, **kw), self.TEXT, kw)
+                self.assertEqual(self.ev("write_file", session=session, cwd=self.O / "docs" / "specs",
+                                         path="program/a.md", content="x"), self.TEXT)
+
+    def test_every_other_write_outside_a_room_is_allowed(self):
+        for path in ("docs/specs/spec.md", "docs/specs/programs/a.md", "docs/program/a.md", "src/program/a.py"):
+            self.assertIsNone(self.ev("write_file", session="cli-1", path=str(self.O / path), content="x"))
+        self.assertIsNone(self.term("echo x > O/docs/specs/program/a.md", session="cli-1"))
+        for tool_input in ({}, {"path": 5}, {"patch": ["x"]}):
+            self.assertIsNone(self.ev("patch", session="cli-1", **tool_input))
+        self.assertIsNone(pg.evaluate({"tool_name": "write_file", "tool_input": "x"}, profile_home=str(self.profile)))
+
+
 class UnreadableDatabase(Base):
     def test_garbage_database_blocks_after_three_tries(self):
         self.db.write_bytes(b"this is not a database" * 100)
@@ -819,6 +861,17 @@ class Wire(Base):
         self.assertEqual(out["action"], "block")
         self.assertTrue(out["message"].startswith("issue-flow planning guard: npm is blocked"), out["message"])
         self.assertTrue(out["message"].endswith(". " + TAIL), out["message"])
+
+    def test_the_message_for_the_copy_of_the_main_plan(self):
+        call = dict(path=str(self.F / "docs/specs/program/a.md"), content="x")
+        r = self.run_hook(self.payload("write_file", session="cli-1", **call))
+        self.assertEqual((r.returncode, json.loads(r.stdout)),
+                         (2, {"action": "block", "message": CopyOfTheMainPlan.TEXT}))
+        r = self.run_hook(self.payload("write_file", **call))
+        self.assertEqual((r.returncode, json.loads(r.stdout)),
+                         (2, {"action": "block", "message": pg.MESSAGE % ("write_file: " + CopyOfTheMainPlan.TEXT)}))
+        (self.profile / "hooks" / "readonly-guard.py").unlink()
+        self.assertEqual(self.run_hook(self.payload("write_file", session="cli-1", **call)).returncode, 0)
 
     def test_the_message_text_exactly(self):
         self.assertEqual(pg.MESSAGE % "R", "issue-flow planning guard: R. " + TAIL)
