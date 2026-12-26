@@ -3116,6 +3116,8 @@ def cmd_set(home, args):
 TRANSFER_SECONDS = 900       # one step on the other machine: it can clone or push a large repository
 TRANSFER_REASON_MAX = 2000   # a refusal can name many cards
 STARTABLE = ("running", "ready", "scheduled", "triage")   # `kanban.auto_decompose` starts work on a card in `triage`
+SHARED_BRANCHES = ("main", "master", "dev", "develop", "development")   # pull requests merge into them (contract 12.47)
+NEVER_SHARED = "a transfer never pushes a branch that pull requests merge into"
 LEFT_FILES = 50
 AGAIN = "run the same command again to continue"
 MOVED = "Moved: this project now runs on machine '{}'. This card stays here as a record; do not run it."
@@ -3156,7 +3158,8 @@ def branches_to_push(path):
     """(names, commits): the local branches with commits that no branch of `origin` has, and every commit
     that `origin` has after a push of them.
 
-    Raises when the default branch is ahead of `origin` or a branch has diverged. It changes no ref.
+    Raises when the default branch or a branch of SHARED_BRANCHES holds a commit that must not be pushed, or
+    when a branch has diverged. It changes no ref.
     """
     default, origin = None, {}
     for line in git_text(path, "ls-remote", "--symref", "origin", "HEAD", "refs/heads/*").splitlines():
@@ -3184,6 +3187,15 @@ def branches_to_push(path):
         if ahead:
             raise ProjectsError(f"branch {default} is ahead of origin/{default} by {ahead} commit(s); "
                                 "a transfer never pushes the default branch")
+    for name, commit in local.items():
+        if name == default or name not in SHARED_BRANCHES:
+            continue
+        there = origin.get(name)
+        own = missing(commit, [there] if there else known)
+        if own:
+            state = (f"is ahead of origin/{name} by {own} commit(s)" if there
+                     else f"is not on origin and holds {own} commit(s) that origin lacks")
+            raise ProjectsError(f"branch {name} {state}; {NEVER_SHARED}")
     names = []
     for name, commit in local.items():
         there = origin.get(name)
@@ -3233,6 +3245,12 @@ def refuse_startable(home, cards):
     if review and config_get_json(home, "kanban.review_dispatch")[1] is not False:
         raise ProjectsError(f"these cards are in review and Hermes can start them: {', '.join(review)}; "
                             "set kanban.review_dispatch to false on the source machine first")
+    # Hermes moves such a card to `ready` when all of its parents are `done` or `archived`. A card in `blocked`
+    # stays until somebody acts on it (contract 12.47).
+    todo = [c["id"] for c in cards if c["status"] == "todo"]
+    if todo:
+        raise ProjectsError(f"these cards are in todo and Hermes starts them when their parents are done: "
+                            f"{', '.join(todo)}; archive them on the source machine first")
 
 
 def inspect_source(home, request):
