@@ -6879,6 +6879,8 @@ def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
     path = home / "issue-flow" / "update.json"
     stored = read_quiet(path)
     told, to_tell = told_part(stored, "told"), told_part(stored, "toTell")
+    if state == "applied" and restart:
+        told = told_part({}, "told")        # each restart is a new one, also when the text is the one of the last time
     in_use = commit if state == "applied" else applied
     text = TELL_RESTART.format(in_use[:7]) if in_use else None
     again = state in ("current", "waiting") and text is not None and to_tell["message"] == text

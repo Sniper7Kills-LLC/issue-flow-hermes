@@ -205,6 +205,7 @@ class WholeWay(OneRunBase):
         self.git("clone", "-q", f"file://{self.repo}", str(self.clone))
         self.install = self.clone / "install.sh"
         self.ok("--all", "--create-profiles", env={"HERMES_HOME": str(self.home)})
+        self.approve()
         (self.home / "issue-flow" / "projects.json").write_text(json.dumps(
             {"version": 1, "projects": [{"slug": "one", "board": "if-one"}], "clients": []}))
         self.card("done")
