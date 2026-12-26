@@ -15,7 +15,7 @@ set -euo pipefail
 
 live=/home/hermes
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-plugin="$(cd "$here/../../plugins/issue-flow-channels" && pwd)"     # the plugin of the product makes the threads (12.79)
+plugin="$(cd "$here/../../plugins/issue-flow-channels" && pwd)"     # the plugin of the product makes the threads (12.79) and files the chats (12.83)
 
 # The real path counts: a link can lead into the live folder.
 refuse_live() { # name path
