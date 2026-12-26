@@ -7523,3 +7523,7 @@ line, the exit code, the whole `update.json`, and that no folder of the `--befor
   checkout, no `applied.json`, a stored `update.json`, broken files, and no `git`.
 
 The tests do not run the real `install.sh`. A later issue tests both together. The plugin version does not change.
+
+### 12.68 The page and the channels say which version is in use, and when a restart is needed
+
+Reserved for issue #132. Not built yet.
