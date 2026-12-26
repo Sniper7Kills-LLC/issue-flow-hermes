@@ -31,7 +31,7 @@ FILES = {"skills/issue-flow-worker/SKILL.md": "profiles/if-worker/skills/issue-f
          "scripts/projects.py": "issue-flow/projects.py",
          "plugins/issue-flow-projects/dashboard/plugin_api.py": "plugins/issue-flow-projects/dashboard/plugin_api.py"}
 RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
-           "the Projects page still runs the old version.")
+           "a plugin of issue-flow still runs the old version.")
 
 
 class FakeContext:
@@ -261,7 +261,7 @@ class WholeWay(OneRunBase):
         self.assert_in_use(self.first)
         stored = self.stored()
         self.assertEqual(stored, {"version": 1, "at": stored["at"], "state": "waiting", "checkout": new,
-                                  "message": message, "restartSince": None})
+                                  "message": message, "restartSince": None, "open": []})
         self.card("done")
         self.assertEqual(self.task(), [("INFO", f"issue-flow {new[:7]} is in use." + RESTART)])
         self.assert_in_use(new)
@@ -285,7 +285,7 @@ class WholeWay(OneRunBase):
             "applied": self.first, "checkout": self.first, "pinned": True, "mainAhead": None, "latest": None,
             "message": message + " The install is pinned.", "update": stored})
         self.assertEqual(stored, {"version": 1, "at": stored["at"], "state": "current", "checkout": self.first,
-                                  "message": message, "restartSince": None})
+                                  "message": message, "restartSince": None, "open": []})
 
 
 if __name__ == "__main__":

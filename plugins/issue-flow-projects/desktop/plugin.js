@@ -2471,13 +2471,21 @@ const TABS = [{ key: 'ideas', label: 'Ideas' }, { key: 'projects', label: 'Proje
 
 const RESTART = 'Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: this page still runs the old version.'
 
-// What the operator must know about the version in use (contract 12.68), from GET /version.
+// What the operator must know about the version in use (contract 12.68 and 12.72), from GET /version.
 function noticesOf(version) {
   const update = (version && version.update) || {}
+  const open = Array.isArray(update.open) ? update.open : [] // an older update.json has no `open`
   const notices = []
   if (version && version.restart === true) notices.push(RESTART)
   if ((update.state === 'stopped' || update.state === 'failed') && update.message) notices.push(update.message)
+  if (open.length) notices.push((open.length === 1 ? '1 point needs' : open.length + ' points need') + ' a person: ' + open.join('; ') + '.')
   return notices
+}
+
+// The quiet line at the foot of the list: the version, and why a new one waits.
+function footOf(version) {
+  const update = (version && version.update) || {}
+  return [version && version.message, update.state === 'waiting' && update.message].filter(Boolean).join(' ')
 }
 
 function ProjectsPage({ api }) {
@@ -2711,7 +2719,7 @@ function ProjectsPage({ api }) {
         : null,
       ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile,
         active: tab === 'projects', stamp: registryStamp, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
-      version && version.message ? span(S.quiet, version.message) : null
+      footOf(version) ? span(S.quiet, footOf(version)) : null
     ),
     panel(
       'clients',
