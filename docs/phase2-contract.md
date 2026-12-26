@@ -1011,7 +1011,8 @@ Best effort, not a sandbox, as the read-only guard: it does not see what
 when identical) and register one `pre_tool_call` entry: matcher
 `terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob`, command
 `python3 <pm profile>/hooks/planning-guard.py`, timeout 10, `fail_closed: true`; other
-entries of the profile's `hooks.pre_tool_call` are kept. `--uninstall` removes the entry
+entries of the profile's `hooks.pre_tool_call` are kept. When Hermes does not give them as
+they stand in the file, the entry is a step by hand (section 12.73). `--uninstall` removes the entry
 and both files. The PM's SUMMARY line reports it (`guard=planning:<state>,<registered>`),
 `--dry-run` changes nothing, a second run changes nothing, and the closing notes say that
 the hook needs consent as the read-only guard does. `--all` and `--update` compare the whole entry (section 12.71).
@@ -7252,6 +7253,7 @@ The order of the steps:
 1. The checks of the sources, of `models.json` and of the profiles, with the texts and exit codes of the older runs.
 2. The lock. The build of everything. After the build, the run reads no file from the repository. Then `hermes` gives the
    list `hooks.pre_tool_call` of each profile whose `config.yaml` names its guard. These calls only read (section 12.71).
+   For the PM and the interviewer, a `config.yaml` that has `pre_tool_call` is enough (section 12.73).
 3. The unfinished `applied.json`, below.
 4. With `--create-profiles`: each missing profile, with its files and its calls of `hermes`, before the next one.
 5. All files of the other roles, then those of the dashboard run. A skill that is gone is removed here (section 12.71).
@@ -7280,6 +7282,7 @@ the keys `guards` and `skills`, and says when an older run writes a file that is
   the run kept, it has the older checksum. Without an older one, the profile is not in `souls`. A profile that is no role
   any more keeps its checksum (section 12.71).
 - `--uninstall` with `--all` removes the file and says `remove <target>/issue-flow/applied.json`. When the tracked plugin is there, section 12.71 holds instead.
+  Before that, the run removes the skills that the file names (section 12.73).
 
 **A run that stops halfway.** Directly before the first rename, and before a new profile, `--all` and `--update` write
 `applied.json` without a commit and with the key `unfinished`. Section 12.71 adds the keys `guards` and `skills` to the file
@@ -7315,6 +7318,7 @@ install.sh: the files are in place, but a call of hermes failed. Run it again. N
 ```
 
 A profile with other `pre_tool_call` hooks is not a failed call. The run prints the step by hand, as before, and a line `OPEN: ` (section 12.71).
+For the PM and the interviewer, this holds only for a list that must not be written back (section 12.73).
 
 #### `--update`
 
@@ -8127,11 +8131,11 @@ command is the one of the guard. The whole entry is compared: `matcher`, `comman
 | Different, and `guards` or `unfinished.guards` has its checksum | It is replaced |
 | Different, with `--all` by hand | It is replaced |
 | Different and not recorded, with `--update` | It stays, with its line `OPEN: ` |
-| Not there | As in the older runs. The read-only guard does not touch a list with other hooks, and then prints its line `OPEN: ` |
+| Not there | The entry is added. The read-only guard does not touch a list with other hooks, and then prints its line `OPEN: `. The other two guards do so when the list must not be written back (section 12.73) |
 
 - **Only this entry is written**, with `hermes config set hooks.pre_tool_call.<number> <entry>`. The other entries and their order stay. The list is
-  not written back whole, because `hermes config get` masks a credential and fills in a `${VARIABLE}`. Read from the source of Hermes:
-  `get_config_value`, `_set_nested` and `load_config` in `hermes_cli/config.py`.
+  not written back whole, because `hermes config get` fills in a `${VARIABLE}` and masks the value of a key with a secret name. It does not
+  mask a credential inside a command. Section 12.73 has the places in the source of Hermes.
 - After the write, the list is read back and compared.
 - A warning of `hermes` on stderr beside the list is no failure.
 - The lists are read before the file of `--before-write` runs, so the first write follows that file directly. A stop can therefore come after
@@ -8161,6 +8165,7 @@ if-pm: remove skill old-name
 
 - It goes away by one rename into the build folder (12.65). The new skills are in place before that.
 - A skill that the record does not name is never touched.
+- `--uninstall` removes the skills of the record too (section 12.73).
 - A record that somebody broke leads to no other folder. A name counts only when the whole of it matches `[a-z0-9][a-z0-9_-]*`, and a profile
   only when it matches `if-[a-z0-9-]+`. Any other name is left out.
 
@@ -8200,6 +8205,7 @@ ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p 
 
 - `--all` installs, and its `applied.json` has no `uninstalled`.
 - Without the tracked plugin, `--uninstall` behaves as in 12.65.
+- Section 12.73 changes how each run with `--uninstall` removes a guard entry and the skills.
 
 #### The restart
 
@@ -8409,4 +8415,116 @@ boards.
 
 ### 12.73 install.sh: the hooks of the operator stay as they are, and uninstall knows the recorded skills
 
-Reserved for issue #143. Not built yet.
+This section extends 12.6, 12.65 and 12.71. It holds for the planning guard of `if-pm` and the interview guard of `if-interviewer`. The read-only
+guard does not change: it touches no list with other hooks (12.71).
+
+**Causes** (issue #143):
+
+1. The installer read the list `hooks.pre_tool_call` with `hermes config get --json`, added its entry and wrote the whole list back. Hermes had
+   filled in each `${VARIABLE}` and masked some values. So a hook of the operator could be written back damaged. The read-back did not see it, because Hermes
+   changes the value in the same way each time.
+2. `--uninstall` wrote the rest of the list back in the same way.
+3. `--uninstall` removed only the skills that this version has. A skill that only `applied.json` names stayed in the profile, and the record of it was
+   gone afterwards.
+
+#### What Hermes does with a list
+
+Read in the source of Hermes at commit `064c0c9df2`. None of it was run against the real `hermes`. The lines are those of `hermes_cli/config.py`,
+when no other file is named.
+
+| Question | Answer | Place |
+|---|---|---|
+| Can `hermes config set hooks.pre_tool_call.<n>` add an entry? | No. "the index must already exist (lists are never grown)". With `<n>` equal to the length of the list, the assignment raises an `IndexError`. No caller catches it, and it comes before the write | 681, 701. The callers catch other errors: 3048, 3197 |
+| What does it do to the other entries? | It replaces the entry `<n>` of the list from the file. The others stay | 701, 1698-1702 |
+| Does `hermes config unset hooks.pre_tool_call.<n>` remove one entry? | Yes. It deletes the entry from the list that it read from the file, and writes the file. An empty list stays. A number without an entry gives `Config key not set: <key>` and exit 1 | 826, 817, 3163, 3175 |
+| What does `hermes config get` fill in? | Each `${NAME}` and `${env:NAME}` in a text value, when the variable has a value | 1334, 1379, 3084 |
+| What does it mask? | The value of a key whose name says that it is a secret, for example `token`, `password` or `x_api_key`, at each depth. It looks at the name only. A credential inside a `command` is not masked | 2519-2525, 2532, 3098, and `hermes_cli/config_secret_display.py:20-35` |
+| Which keys does it read in a hook? | `command`, `matcher`, `timeout`, `fail_closed`, `failClosed`, `async_rewake`, `asyncRewake`, `max_consecutive_wakes`. None has a secret name | `agent/shell_hooks/spec.py:139-195` |
+
+`hermes config set` can also refuse a masked value (`hermes_cli/config_credential_values.py:176`). The installer does not rely on it. Nothing
+stops a variable that was filled in.
+
+#### How an entry is added
+
+Hermes has no way to add one entry. So the whole list is written back, and then read back and compared, only when it is certain that Hermes gave each value as
+it stands in the file. That is so in two cases:
+
+- The list is empty or not there. Then there is no hook to damage.
+- The text of the `config.yaml` has no `${` anywhere. And each entry has only the eight keys of the table above, and none of their values is a list or a mapping.
+
+The guard is then the last entry, and the output is the one of before:
+
+```
+if-pm: planning guard registered (hooks.pre_tool_call has 2 entries)
+```
+
+Otherwise nothing is written to `config.yaml`. The run prints the step by hand:
+
+```
+if-pm: config.yaml already has other pre_tool_call hooks; not replacing them.
+if-pm: ACTION NEEDED: add the planning guard to hooks.pre_tool_call in <profile>/config.yaml, keeping the other entries:
+    hooks:
+      pre_tool_call:
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
+          command: "python3 <profile>/hooks/planning-guard.py"
+          timeout: 10
+          fail_closed: true
+```
+
+`--all` and `--update` also print the line of 12.71:
+
+```
+OPEN: the guard of if-pm is not registered, because its config.yaml has other pre_tool_call hooks
+```
+
+- For the interviewer, the name of the profile is `if-interviewer`, the label is `interview guard`, and the command ends with `--interview`.
+- In the SUMMARY line, `guard=` ends with `NOT-registered`. This is no failed call of `hermes`, so the run ends well.
+- `./install.sh` without `--all` follows the same rule. It prints the step by hand and no line `OPEN: `, as before.
+- While the guard is not in the list, a run reads the list of the PM and of the interviewer when the `config.yaml` has `pre_tool_call`. A dry run reads it too.
+- The rule is checked again directly before the write. When the list changed in between and must not be written, the run says
+  `registering the planning guard through 'hermes config get/set' failed or did not read back.` The next run prints the line `OPEN: `.
+- No line of the output shows a hook of the operator.
+- After the step by hand, the next run finds the entry, and the open point is gone.
+
+#### How an entry is removed
+
+`--uninstall` calls `hermes config unset hooks.pre_tool_call.<n>` for each entry that has `planning-guard.py` in its command. The highest number goes
+first, because a removal moves the entries after it. Then the list is read back and compared. The run never writes a value that `hermes config get`
+gave. The texts stay:
+
+```
+if-pm: planning guard entry removed from hooks.pre_tool_call
+if-pm: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call in <profile>/config.yaml, then run --uninstall again. The guard files are kept until then: with fail_closed: true an entry whose script is gone blocks every matched tool call of this profile.
+```
+
+- The second text comes when a call fails or when the list does not read back.
+- When only a comment has the name, nothing is called to write, and `guard=` ends with `not-registered`.
+
+#### The skills of the record
+
+`--uninstall` and `--all --uninstall` read `applied.json` before they replace or remove it. For each role, they remove its skills of this version, and
+each skill that `skills` or `unfinished.skills` names. The line is the one of the other skills:
+
+```
+if-pm: remove skill <profile>/skills/old-name
+```
+
+- The name check is the one of 12.71. A record with `../x` or an empty name removes nothing. A skill that the record does not name stays.
+- `skills=` and `removed=` in the SUMMARY line count such a skill when its folder is there.
+- A profile that is no role any more keeps its skills, as in 12.71.
+- `--dashboard-plugin --uninstall` removes no skill. Beside the tracked plugin it replaces the record (12.71), so a later `--uninstall` does not know
+  the recorded skills. `--all --uninstall` does both in one run.
+
+#### Tests
+
+`tests/test_install.py`. The fake `hermes` fills in a variable, masks by the name of the key, fails for a number without an entry, and has `config unset`.
+
+- `OperatorHooks`: what the fake gives. For the PM and the interviewer, a hook with `${HOME}` in its command and one with a key `token`: `config.yaml` byte
+  for byte, the whole step by hand, the line `OPEN: ` and no call that writes, with `--all`, `--update`, a dry run of each, and the older run. A mapping
+  below `matcher`, and an entry that is only a text. A variable elsewhere in the file. A plain hook, and one with more keys of Hermes: the guard is
+  the second entry. An empty list beside a variable. The run after the step by hand. `--uninstall` and `--all --uninstall` with two guard entries between three hooks:
+  the file, the exact calls, and no `hermes config set`. A removal that fails. A name in a comment.
+- `UninstallTheRecordedSkills`: a skill of `skills`, one of `unfinished.skills` and one of a role without a skill, with both runs, a dry run, and with and
+  without the tracked plugin. A skill of the operator stays. A record with `../x`, an empty name and other broken names. A profile that is no role.
+
+The plugin version does not change.

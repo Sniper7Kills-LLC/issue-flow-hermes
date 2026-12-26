@@ -3699,6 +3699,205 @@ class UninstallBesideTheTrackedPlugin(RecordBase):
         self.assertFalse(self.applied.exists())
 
 
+class OperatorHooks(RecordBase):
+    """Contract 12.73. The PM and the interviewer: no value that hermes filled in or masked is written back."""
+
+    LABELS = {PM: "planning guard", INTERVIEWER: "interview guard"}
+    MODES = {PM: "planning", INTERVIEWER: "interview"}
+    TOKEN = "tok-0123456789-secret"
+    VARIABLE = {"matcher": "terminal", "command": "${HOME}/bin/audit.sh", "timeout": 5}
+    KEY = {"command": "/usr/local/bin/audit.sh", "token": TOKEN}
+    PLAIN = {"matcher": "terminal", "command": "/usr/local/bin/audit.sh", "timeout": 5, "fail_closed": False}
+
+    def config(self, role):
+        return (self.profile(role) / "config.yaml").read_bytes()
+
+    def by_hand(self, role):
+        """The lines that a run prints for a list that it does not write."""
+        return """\
+%s: config.yaml already has other pre_tool_call hooks; not replacing them.
+%s: ACTION NEEDED: add the %s to hooks.pre_tool_call in %s/config.yaml, keeping the other entries:
+    hooks:
+      pre_tool_call:
+        - matcher: "%s"
+          command: "%s"
+          timeout: 10
+          fail_closed: true
+""" % (role, role, self.LABELS[role], self.profile(role), PLANNING_MATCHER, self.guard_entry(role)["command"])
+
+    def open_line(self, role):
+        return "OPEN: the guard of %s is not registered, because its config.yaml has other pre_tool_call hooks" % role
+
+    def writes(self):
+        return [c for c in self.calls() if " config set " in c or " config unset " in c]
+
+    def assert_stays(self, role, option):
+        """The run writes nothing to the config, and says what is left to do."""
+        before, record = self.config(role), self.record()
+        self.log.unlink(missing_ok=True)
+        out = self.ok(*option)
+        self.assertEqual(self.config(role), before)
+        self.assertEqual(self.writes(), [])
+        self.assertIn(self.by_hand(role), out)
+        self.assertNotIn(self.TOKEN, out)
+        self.assertIn(" guard=%s:unchanged,NOT-registered " % self.MODES[role],
+                      [l for l in out.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
+        self.assertEqual(self.open_lines(out), [self.open_line(role)] if option else [])
+        if "--dry-run" not in option and option:
+            self.assertEqual(out.splitlines()[-2:], [self.open_line(role), self.installed_line()])
+        self.assertEqual(self.record(), record)
+
+    def test_the_fake_hermes_fills_in_and_masks_as_the_real_one(self):
+        self.set_hooks(PM, [self.VARIABLE, self.KEY, {"command": "x --token=abc", "token": "short", "token_count": 3}])
+        r = subprocess.run([str(FAKE), "config", "get", "--json", "hooks.pre_tool_call"], capture_output=True,
+                           text=True, env=dict(self.env, HERMES_HOME=str(self.profile(PM)), HOME="/home/op"))
+        self.assertEqual(json.loads(r.stdout), [
+            dict(self.VARIABLE, command="/home/op/bin/audit.sh"), dict(self.KEY, token="tok-...cret"),
+            {"command": "x --token=abc", "token": "***", "token_count": 3}])
+
+    def test_a_list_that_hermes_changes_is_not_written(self):
+        nested = {"command": "/usr/local/bin/audit.sh", "matcher": {"token": self.TOKEN}}
+        every = (("--all",), ("--update",), ("--all", "--dry-run"), ("--update", "--dry-run"), ())
+        for role in self.LABELS:
+            for hook, options in ((self.VARIABLE, every), (self.KEY, every), (nested, every[:1]), ("audit.sh", every[:1])):
+                for option in options:
+                    with self.subTest(role=role, hook=hook, option=option):
+                        self.set_hooks(role, [hook])
+                        self.assert_stays(role, option)
+            self.set_hooks(role, [self.guard_entry(role)])
+
+    def test_a_variable_anywhere_in_the_file_counts(self):
+        self.set_hooks(PM, [self.PLAIN])
+        path = self.profile(PM) / "config.yaml"
+        path.write_text("base: ${HOME}\n" + path.read_text())
+        self.assert_stays(PM, ("--update",))
+
+    def test_a_list_of_plain_hooks_gets_the_guard_as_its_last_entry(self):
+        more = dict(self.PLAIN, async_rewake=False, max_consecutive_wakes=3)
+        for role in self.LABELS:
+            for option in (("--all",), ("--update",), ()):
+                for hook in (self.PLAIN, more):
+                    with self.subTest(role=role, option=option, hook=hook):
+                        self.set_hooks(role, [hook])
+                        out = self.ok(*option)
+                        self.assertEqual(self.hooks(role), [hook, self.guard_entry(role)])
+                        self.assertIn("%s: %s registered (hooks.pre_tool_call has 2 entries)"
+                                      % (role, self.LABELS[role]), out.splitlines())
+                        self.assertEqual(self.open_lines(out), [])
+
+    def test_an_empty_list_gets_the_guard_beside_a_variable(self):
+        # There is no hook that the write can damage.
+        for text in ("base: ${HOME}\n", "base: ${HOME}\nhooks:\n  pre_tool_call: []\n"):
+            with self.subTest(text):
+                (self.profile(PM) / "config.yaml").write_text(text)
+                self.assertEqual(self.open_lines(self.ok("--update")), [])
+                self.assertEqual(self.hooks(PM), [self.guard_entry(PM)])
+                self.assertIn(b"base: ${HOME}\n", self.config(PM))
+
+    def test_the_step_by_hand_closes_the_open_point(self):
+        self.set_hooks(PM, [self.VARIABLE])
+        self.assertEqual(self.open_lines(self.ok("--update")), [self.open_line(PM)])
+        self.set_hooks(PM, [self.VARIABLE, self.guard_entry(PM)])
+        self.assertEqual(self.open_lines(self.ok("--update")), [])
+        self.assertEqual(self.record(), self.finished(self.sha))
+
+    def test_uninstall_takes_out_its_own_entry_only(self):
+        for role in self.LABELS:
+            for option in (("--uninstall",), ("--all", "--uninstall")):
+                with self.subTest(role=role, option=option):
+                    self.ok("--all")
+                    own = self.guard_entry(role)
+                    self.set_hooks(role, [self.VARIABLE, self.KEY, self.PLAIN])
+                    want = self.config(role)
+                    self.set_hooks(role, [own, self.VARIABLE, dict(own, timeout=60), self.KEY, self.PLAIN])
+                    self.log.unlink(missing_ok=True)
+                    out = self.ok(*option)
+                    self.assertEqual(self.config(role), want)
+                    self.assertEqual([c for c in self.writes() if c.startswith("HERMES_HOME=%s " % self.profile(role))],
+                                     ["HERMES_HOME=%s config unset hooks.pre_tool_call.%d" % (self.profile(role), n)
+                                      for n in (2, 0)])
+                    self.assertEqual([c for c in self.calls() if " config set " in c], [])
+                    self.assertIn("%s: planning guard entry removed from hooks.pre_tool_call" % role, out.splitlines())
+                    self.assertNotIn(self.TOKEN, out)
+                    self.assertEqual(list((self.profile(role) / "hooks").iterdir()), [])
+
+    def test_uninstall_keeps_the_guard_files_when_hermes_does_not_remove_the_entry(self):
+        self.set_hooks(PM, [self.VARIABLE, self.guard_entry(PM)])
+        before = self.config(PM)
+        r = self.run_install("--uninstall", env={"FAKE_CONFIG_FAIL": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("if-pm: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call in %s/config.yaml, "
+                      % self.profile(PM), r.stdout)
+        self.assertIn(" guard=planning:kept,config-entry-remains ", r.stdout)
+        self.assertEqual(self.config(PM), before)
+        self.assertTrue((self.profile(PM) / "hooks" / "planning-guard.py").is_file())
+
+    def test_uninstall_writes_nothing_for_a_name_in_a_comment(self):
+        path = self.profile(PM) / "config.yaml"
+        self.set_hooks(PM, [self.VARIABLE])
+        path.write_text("# planning-guard.py\n" + path.read_text())
+        before = self.config(PM)
+        self.assertIn(" guard=planning:removed,not-registered ", self.ok("--uninstall"))
+        self.assertEqual(self.config(PM), before)
+
+
+class UninstallTheRecordedSkills(RecordBase):
+    """Contract 12.73. --uninstall removes the skills that only applied.json names."""
+
+    RUNS = (("--uninstall",), ("--all", "--uninstall"))
+
+    def folder(self, name, role=PM):
+        path = self.profile(role) / "skills" / name
+        path.mkdir(parents=True)
+        (path / "SKILL.md").write_text(name + "\n")
+        return path
+
+    def test_a_recorded_skill_goes_and_the_one_of_the_operator_stays(self):
+        mine = self.folder("mine")
+        for tracked in (False, True):
+            for args in self.RUNS:
+                with self.subTest(args=args, tracked=tracked):
+                    self.ok("--all")
+                    if tracked:
+                        (self.home / "plugins" / "issue-flow").mkdir(exist_ok=True)
+                    old, unfinished = self.folder("old-skill"), self.folder("half-skill")
+                    roleless = self.folder("ux-skill", "if-ux")
+                    self.change_record(skills=dict(ROLE_SKILLS, **{PM: PM_SKILLS + ["old-skill"], "if-ux": ["ux-skill"]}),
+                                       unfinished={"restart": False, "skills": {PM: ["half-skill", "not-there"]}})
+                    before = snapshot(self.home)
+                    line = "if-pm: remove skill %s" % old
+                    self.assertIn("[dry-run] " + line, self.ok(*args, "--dry-run").splitlines())
+                    self.assertEqual(snapshot(self.home), before)
+                    out = self.ok(*args).splitlines()
+                    self.assertIn(line, out)
+                    self.assertIn("if-ux: remove skill %s" % roleless, out)
+                    summary = [l for l in out if l.startswith("SUMMARY if-pm:")][0]
+                    self.assertIn(" skill=removed skills=%s,old-skill,half-skill removed=9/9 " % ",".join(PM_SKILLS), summary)
+                    self.assertFalse(old.exists() or unfinished.exists() or roleless.exists())
+                    self.assertEqual([p.name for p in (self.profile(PM) / "skills").iterdir()], ["mine"])
+                    self.assertEqual((mine / "SKILL.md").read_text(), "mine\n")
+
+    def test_a_broken_record_removes_nothing_else(self):
+        mine, outside = self.folder("mine"), self.profile(PM) / "x"
+        outside.mkdir()
+        names = ["../x", "", ".", "..", "/", "mine/SKILL.md", "*", str(outside), None, ["mine"]]
+        for args in self.RUNS:
+            for skills in ({PM: names}, {PM: "mine"}, {"../profiles/if-pm": ["mine"]}, None):
+                with self.subTest(args=args, skills=skills):
+                    self.ok("--all")
+                    self.change_record(skills=skills)
+                    self.ok(*args)
+                    self.assertTrue(outside.is_dir())
+                    self.assertEqual([p.name for p in (self.profile(PM) / "skills").iterdir()], ["mine"])
+                    self.assertEqual((mine / "SKILL.md").read_text(), "mine\n")
+
+    def test_a_profile_that_is_no_role_any_more_keeps_its_skills(self):
+        old = self.folder("old-skill", "if-old")
+        self.change_record(skills=dict(ROLE_SKILLS, **{"if-old": ["old-skill"]}))
+        self.ok("--all", "--uninstall")
+        self.assertTrue(old.is_dir())
+
+
 class RestartLine(RecordBase):
     """The .py files of both plugins count."""
 
