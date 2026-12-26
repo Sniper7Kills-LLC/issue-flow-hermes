@@ -964,3 +964,9 @@ path = "tests/test_self_update.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "skills/issue-flow-pm/references/operator-answers.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
