@@ -31,9 +31,13 @@
 #   --create-profiles  create a missing profile with `hermes profile create` (else stop)
 #   --force-soul       overwrite a non-empty SOUL.md that differs from the repository's
 #   --dry-run          print every action, change nothing
-#   --uninstall        remove every installed skill and the guards; keep SOUL.md and the profiles
+#   --uninstall        remove every installed skill, also one that only applied.json names, and the guards;
+#                      keep SOUL.md and the profiles
 #                      (toolsets and models are not touched). With --dashboard-plugin it removes what
 #                      that option installs, plugins/issue-flow-oversight/ too, and nothing else.
+#                      When <target>/plugins/issue-flow is there, Hermes updates it and would install all
+#                      of this again. Then applied.json says "uninstalled", and the last line names the
+#                      command that removes that plugin.
 #   --dashboard-plugin install only the two plugins and their scripts (no profile is needed or touched):
 #                      plugins/issue-flow-projects/ -> <target>/plugins/issue-flow-projects/ and
 #                      plugins/issue-flow-oversight/ -> <target>/plugins/issue-flow-oversight/ and
@@ -50,7 +54,32 @@
 #                      .hermes-package.json marker, when the app or the gateway next scans (Rescan).
 #                      A second ACTION line says what to switch on in the app; an existing copy is
 #                      only inspected, never written.
+#   --all              the run for the roles and the one of --dashboard-plugin in one run. It builds
+#                      everything before the first write. It takes --create-profiles, --force-soul,
+#                      --dry-run and --uninstall, and not --dashboard-plugin. A run that succeeded writes
+#                      <target>/issue-flow/applied.json last: the commit that is installed (null when the
+#                      source is no Git checkout or has uncommitted changes), the time, the checksum of
+#                      each SOUL.md and of each guard entry in config.yaml, and the names of the skills.
+#                      While it writes, and after a run that failed halfway, the commit is null and the key
+#                      "unfinished" says what is open. It removes a skill that applied.json names and that
+#                      this version does not have. It replaces a guard entry that differs, and a skill of
+#                      yours that has the name of one of issue-flow. Directly before
+#                      its last line it prints a line "OPEN: ..." for each point that needs a person.
+#                      With --uninstall it removes applied.json too.
+#   --update           --all for a run without a person. It takes --dry-run and --before-write only. It
+#                      stops with exit 3 before the first write when another run is at work, issue-flow was
+#                      uninstalled, a profile is missing, the source is not a Git checkout without changes,
+#                      a plugin declares something new, or the source moved during the run. It replaces a
+#                      SOUL.md and a guard entry that have the checksum in applied.json, and keeps one that
+#                      was edited. A skill of yours stays, also when this version has one with the same
+#                      name. It enables no plugin and never restarts the gateway.
+#   --before-write FILE  only with --update: run this executable, without arguments, after the build and
+#                      the checks and directly before the first write. When it does not exit with 0, the
+#                      run stops with exit 3.
 #   -h, --help
+#
+# One run at a time: each run but a dry run takes a lock. When another run is at work, it stops with exit 3
+# and changes nothing.
 #
 # Environment: HERMES_HOME, ISSUE_FLOW_HERMES_BIN (default: hermes).
 #   ISSUE_FLOW_MODEL_STANDARD  model for the card roles of a profile this run creates
@@ -71,7 +100,7 @@
 # models.json (at the root of the repository) holds the default model names. An install without it
 # stops before any write. --uninstall and --dashboard-plugin do not read it.
 # Needs: bash, coreutils, python3; the hermes CLI only for --create-profiles, for registering
-# the guards (`hermes config get|set`) and for the per-role toolsets (`hermes tools ...`, platform cli).
+# the guards (`hermes config get|set|unset`) and for the per-role toolsets (`hermes tools ...`, platform cli).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -122,23 +151,49 @@ declare -A TOOLS_ON=([if-pm]="kanban" [if-worker]="" [if-checker]="" [if-verifie
                      [if-product]="" [if-architect]="" [if-ux]="" [if-qa]=""
                      [if-architect-2]="" [if-challenger]="" [if-interviewer]="clarify")
 
-CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0 DASHBOARD=0
+CREATE=0 FORCE_SOUL=0 DRY=0 UNINSTALL=0 DASHBOARD=0 ALL=0 UPDATE=0 BEFORE_WRITE=""
+SRC="$REPO"                       # where the guards, SOUL.md and the scripts are read; build_all sets it to its copy
+STATE_DIR="$HERMES_ROOT/issue-flow"
+APPLIED="$STATE_DIR/applied.json"
+RUN_LOCK="$STATE_DIR/.install.lock"
+CALL_FAILED=0                     # 1 when a call of hermes failed: then applied.json gets no commit
 
 usage() { awk 'NR > 1 { if (/^#/) { sub(/^# ?/, ""); print } else exit }' "${BASH_SOURCE[0]}"; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
-for arg in "$@"; do
-  case "$arg" in
+stop() { echo "install.sh: stopped, nothing was changed: $*" >&2; exit 3; }
+# Descriptors 8 and 9 hold the locks. A process that hermes leaves running must not keep them.
+at_home() { HERMES_HOME="$1" "$HERMES_BIN" "${@:2}" 8<&- 9<&-; } # home, arguments of hermes
+change_at_home() { before_change; at_home "$@"; }                # the same for a call that writes
+
+while [ $# -gt 0 ]; do
+  case "$1" in
     --create-profiles) CREATE=1 ;;
     --force-soul) FORCE_SOUL=1 ;;
     --dry-run) DRY=1 ;;
     --uninstall) UNINSTALL=1 ;;
     --dashboard-plugin) DASHBOARD=1 ;;
+    --all) ALL=1 ;;
+    --update) UPDATE=1 ;;
+    --before-write)
+      [ -n "${2:-}" ] || die "--before-write needs a file"
+      BEFORE_WRITE="$2"
+      shift ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown option: $arg (see --help)" ;;
+    *) die "unknown option: $1 (see --help)" ;;
   esac
+  shift
 done
+if [ "$UPDATE" = 1 ]; then
+  [ "$CREATE$FORCE_SOUL$UNINSTALL" = 000 ] || die "--update does not take --create-profiles, --force-soul or --uninstall"
+  ALL=1
+fi
+if [ "$ALL" = 1 ] && [ "$DASHBOARD" = 1 ]; then die "--all and --update include --dashboard-plugin; leave it out"; fi
+if [ -n "$BEFORE_WRITE" ]; then
+  [ "$UPDATE" = 1 ] || die "--before-write works only with --update"
+  { [ -f "$BEFORE_WRITE" ] && [ -x "$BEFORE_WRITE" ]; } || die "--before-write: not an executable file: $BEFORE_WRITE"
+fi
 
 skills_for() { # profile -> its skill names, space separated
   case "$1" in
@@ -154,6 +209,8 @@ skills_for() { # profile -> its skill names, space separated
 }
 card_role() { local r; for r in "${CARD_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
 guarded() { local r; for r in "${GUARDED_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
+has_guard() { guarded "$1" || [ "$1" = "$PM_ROLE" ] || [ "$1" = "$INTERVIEW_ROLE" ]; }   # one of the three guards
+is_role() { local r; for r in "${ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
 description_for() {
   case "$1" in
     if-pm) echo "issue-flow project manager: plans, launches and gates work cards." ;;
@@ -243,14 +300,214 @@ PY
 
 nonempty_text() { [ -s "$1" ] && grep -q '[^[:space:]]' "$1"; }
 
-# ---- staging: the exact tree each skill must have ---------------------------------------
-STAGE=""
-cleanup() { [ -n "$STAGE" ] && rm -rf "$STAGE"; return 0; }
+# ---- the way into place (contract 12.65) --------------------------------------------------
+# Everything is built in a folder of this run at the top of the target, and then renamed into place.
+# That folder is on the file system of the target, and not below a skills/ or plugins/ folder,
+# where Hermes would find a skill or a plugin in it.
+BUILD_NAME=.issue-flow-install
+BUILD="" NEAR="" STEP=0 SWAP_OLD="" SWAP_DST="" MADE_STATE_DIR=0 LOCKED=0
+
+cleanup() {
+  # A run that ends between the two renames of a folder puts the old one back.
+  if [ -n "$SWAP_DST" ] && [ ! -e "$SWAP_DST" ] && { [ -e "$SWAP_OLD" ] || [ -L "$SWAP_OLD" ]; }; then
+    mv -T "$SWAP_OLD" "$SWAP_DST" || return 0
+  fi
+  if [ -n "$BUILD" ]; then rm -rf "$HERMES_ROOT"/profiles/*/"${BUILD##*/}" "$BUILD" || true; fi
+  if [ "$LOCKED" = 1 ]; then rmdir "$RUN_LOCK" 2>/dev/null || true; fi
+  if [ "$MADE_STATE_DIR" = 1 ]; then rmdir "$STATE_DIR" 2>/dev/null || true; fi
+  return 0
+}
 trap cleanup EXIT
 
-build_skill() { # $1 skill name -> $STAGE/$1
+# Lock the folder that an open descriptor stands for. Exit 1 when another run holds it, or when the path is
+# another folder by now. Exit 2 when this file system has no locks. The lock ends with the run, so a run
+# that was killed leaves none.
+lock_folder() { # descriptor folder
+  python3 - "$1" "$2" <<'PY'
+import fcntl, os, sys
+fd, path = int(sys.argv[1]), sys.argv[2]
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(1)
+except OSError:
+    sys.exit(2)
+try:
+    held, there = os.fstat(fd), os.stat(path)
+except OSError:
+    sys.exit(1)
+sys.exit(0 if (held.st_dev, held.st_ino) == (there.st_dev, there.st_ino) else 1)
+PY
+}
+
+sweep() { # remove the build folders of runs that stopped halfway
+  local d
+  for d in "$HERMES_ROOT/$BUILD_NAME".*; do
+    [ -d "$d" ] || continue
+    { lock_folder 7 "$d" && rm -rf "$d"; } 7<"$d" || true   # a run at work holds the lock of its own
+  done
+  for d in "$HERMES_ROOT"/profiles/*/"$BUILD_NAME".*; do
+    [ -d "$d" ] || continue
+    [ -e "$HERMES_ROOT/${d##*/}" ] || rm -rf "$d" || true
+  done
+}
+
+open_build() {
+  local rc
+  if [ "$DRY" = 1 ]; then BUILD="$(mktemp -d)"; return; fi
+  mkdir -p "$HERMES_ROOT"
+  sweep
+  while :; do
+    BUILD="$(mktemp -d "$HERMES_ROOT/$BUILD_NAME.XXXXXX")"
+    rc=0
+    { exec 8<"$BUILD"; } 2>/dev/null || continue
+    lock_folder 8 "$BUILD" || rc=$?
+    # 1: a sweep of another run took the folder before it had its lock, so take a new one.
+    # 2: no locks on this file system, and then no run sweeps either.
+    [ "$rc" = 1 ] || return 0
+  done
+}
+
+# The device and the mount: a rename fails between two mounts of one file system, too.
+device() { stat -Lc '%d %m' "$1"; }
+
+# Set NEAR to a build folder on the file system of a place. A profile can be on another one than the target.
+near() { # folder of the place, folder that can hold a build folder
+  NEAR="$BUILD"
+  if [ "$(device "$1")" != "$(device "$BUILD")" ]; then
+    NEAR="$2/${BUILD##*/}"
+    mkdir -p "$NEAR"
+  fi
+}
+
+one_file_system() { # folder of places, folder that can hold a build folder
+  [ ! -d "$1" ] || [ "$(device "$1")" = "$(device "$2")" ] \
+    || die "$1 is on another file system than $2, so nothing can be renamed into it"
+}
+
+check_role_places() {
+  local p pd
+  for p in "${ROLES[@]}"; do
+    pd="$(profile_dir "$p")"
+    one_file_system "$pd/skills" "$pd"
+    one_file_system "$pd/hooks" "$pd"
+  done
+}
+
+check_dashboard_places() {
+  one_file_system "$HERMES_ROOT/plugins" "$HERMES_ROOT"
+  one_file_system "$STATE_DIR" "$HERMES_ROOT"
+}
+
+# The older runs can bring other files into place than those of the commit in applied.json. So that commit
+# goes out of the file directly before their first change, and the next look of projects.py update brings its
+# own version back (contract 12.71).
+FORGET_COMMIT=0                   # 1 in an older run until its first change
+before_change() {
+  [ "$FORGET_COMMIT" = 1 ] || return 0
+  FORGET_COMMIT=0
+  edit_applied
+}
+
+# Nothing: take the commit out. Else three words for each thing to add, as in ROWS. Everything else stays.
+edit_applied() {
+  local forget="$FORGET_COMMIT"
+  [ -f "$APPLIED" ] || return 0
+  python3 - "$APPLIED" "$@" >"$BUILD/applied.json" <<'PY' || return 0   # exit 1: there is nothing to write
+import json, sys
+path, rows = sys.argv[1], sys.argv[2:]
+try:
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(1)
+if not isinstance(data, dict):
+    sys.exit(1)
+before = json.dumps(data)
+def part(record, key, kind):
+    if not isinstance(record.get(key), kind):
+        record[key] = kind()
+    return record[key]
+for key, name, value in zip(rows[::3], rows[1::3], rows[2::3]):
+    prefix, _, kind = key.rpartition(".")
+    found = part(part(data, prefix, dict) if prefix else data, kind, dict)
+    if kind != "skills":
+        found[name] = value
+    elif value not in part(found, name, list):
+        found[name].append(value)
+if not rows and data.get("commit") is not None:
+    data["commit"] = None
+if json.dumps(data) == before:
+    sys.exit(1)
+print(json.dumps(data))
+PY
+  FORGET_COMMIT=0   # the record is no change of the target, so the commit stays when nothing else changes
+  place_file "$BUILD/applied.json" "$APPLIED" keep "$HERMES_ROOT"
+  FORGET_COMMIT="$forget"
+}
+
+# Between the two renames the place is empty for a very short moment. The old folder goes at the end of the run.
+place_folder() { # built folder, its place, folder that can hold a build folder
+  local new="$1" dst="$2"
+  before_change
+  mkdir -p "$(dirname "$dst")"
+  near "$(dirname "$dst")" "$3"
+  STEP=$((STEP + 1))
+  if [ "$NEAR" != "$BUILD" ]; then
+    new="$NEAR/new.$STEP"
+    cp -R "$1" "$new"
+  fi
+  if [ -e "$dst" ] || [ -L "$dst" ]; then
+    SWAP_OLD="$NEAR/old.$STEP"
+    SWAP_DST="$dst"
+    mv -T "$dst" "$SWAP_OLD"
+  fi
+  mv -T "$new" "$dst"
+  SWAP_DST=""
+}
+
+place_file() { # source, its place, mode (755, keep, or exec: keep and executable), folder that can hold a build folder
+  local dst="$2" new
+  before_change
+  mkdir -p "$(dirname "$dst")"
+  near "$(dirname "$dst")" "$4"
+  STEP=$((STEP + 1))
+  new="$NEAR/file.$STEP"
+  cp "$1" "$new"
+  if [ "$3" = 755 ]; then chmod 755 "$new"
+  elif [ -e "$dst" ]; then chmod --reference="$dst" "$new"
+  fi
+  if [ "$3" = exec ]; then chmod +x "$new"; fi
+  mv -fT "$new" "$dst"
+}
+
+# ---- the build: the exact tree of each skill and plugin ------------------------------------
+build_plugin() { # plugin name -> $BUILD/plugin.$1
+  mkdir -p "$BUILD/plugin.$1"
+  cp -R "$REPO/plugins/$1/." "$BUILD/plugin.$1/"
+  find "$BUILD/plugin.$1" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} + 2>/dev/null || true
+}
+
+# Everything that a run with --all or --update writes. After it, the run reads nothing from the
+# repository, because Hermes can replace the checkout at any time.
+build_all() {
+  local p s
+  for p in "${ROLES[@]}"; do
+    for s in $(skills_for "$p"); do build_skill "$s"; done
+    mkdir -p "$BUILD/source/profiles/$p"
+    cp "$REPO/profiles/$p/SOUL.md" "$BUILD/source/profiles/$p/"
+  done
+  build_plugin "$PLUGIN_NAME"
+  build_plugin "$OVERSIGHT_NAME"
+  mkdir -p "$BUILD/source/hooks" "$BUILD/source/scripts"
+  cp "$REPO/hooks/$GUARD_NAME" "$REPO/hooks/$PLANNING_GUARD_NAME" "$BUILD/source/hooks/"
+  cp "$REPO/scripts/projects.py" "$REPO/scripts/room_client.py" "$BUILD/source/scripts/"
+  SRC="$BUILD/source"
+}
+
+build_skill() { # $1 skill name -> $BUILD/skill.$1
   local skill="$1" dest f
-  dest="$STAGE/$skill"
+  dest="$BUILD/skill.$skill"
   mkdir -p "$dest"
   cp -R "$REPO/skills/$skill/." "$dest/"
   find "$dest" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} + 2>/dev/null || true
@@ -286,6 +543,16 @@ PY
 
 # ---- per-profile steps; each sets a status word used by the summary ---------------------
 declare -A S_SKILL S_SKILLS S_SOUL S_GUARD S_TOOLS S_MODEL
+declare -A SOULS OLD_SOULS UNFINISHED_SOULS   # checksum of SOUL.md by profile: for applied.json, and from it
+declare -A GUARDS OLD_GUARDS UNFINISHED_GUARDS  # the same for the guard entry in config.yaml (contract 12.71)
+declare -A GUARD_STATE NEW_GUARDS             # plan_guard: what to do with the entry, and its checksum in this version
+declare -A GUARD_LIST GUARD_TIMING            # plan_guard: the list with an edited entry; 1 for a new timeout or fail_closed
+declare -A OLD_SKILLS                         # names of the skills by profile, from applied.json
+declare -A FOREIGN                            # find_foreign: skills by profile that issue-flow did not place
+HAS_SKILLS=0                                  # 1 when applied.json has the key skills
+LEFT=()                                       # profiles in applied.json that are no role any more
+UNINSTALLED=0                                 # 1 when applied.json says that issue-flow was uninstalled
+UNFINISHED_RESTART=0                          # 1 when a run that stopped halfway changed a plugin
 
 install_skill() { # profile: every skill of the profile, one status word for the summary
   local p="$1" skill pd target state word seen="" names=()
@@ -297,9 +564,11 @@ install_skill() { # profile: every skill of the profile, one status word for the
   fi
   for skill in $(skills_for "$p"); do
     target="$pd/skills/$skill"
-    names+=("$skill")
-    build_skill "$skill"
-    if same_tree "$STAGE/$skill" "$target"; then
+    [ -d "$BUILD/skill.$skill" ] || build_skill "$skill"
+    if [ "$UPDATE" = 1 ] && foreign "$p" "$skill"; then
+      say "$p: skill $skill is not from issue-flow and stays"
+      word=kept
+    elif same_tree "$BUILD/skill.$skill" "$target"; then
       say "$p: skill $skill unchanged"
       word=unchanged
     else
@@ -307,45 +576,107 @@ install_skill() { # profile: every skill of the profile, one status word for the
       [ -e "$target" ] && word=replaced
       say "$p: $word skill $skill -> $target"
       if [ "$DRY" = 0 ]; then
-        mkdir -p "$pd/skills"
-        rm -rf "$target"
-        cp -R "$STAGE/$skill" "$target"
+        place_folder "$BUILD/skill.$skill" "$target" "$pd"
+        # write_unfinished left it out. From here on the folder is the one of issue-flow.
+        if foreign "$p" "$skill"; then edit_applied unfinished.skills "$p" "$skill"; fi
       fi
     fi
+    if [ "$word" != kept ]; then names+=("$skill"); fi
     case "+$seen+" in *"+$word+"*) ;; *) seen="${seen:+$seen+}$word" ;; esac
   done
   S_SKILL[$p]="$seen"
-  S_SKILLS[$p]="$(IFS=,; echo "${names[*]}")"
+  S_SKILLS[$p]="$(IFS=,; echo "${names[*]:--}")"
 }
 
-install_soul() { # profile
-  local p="$1" src dst created="${2:-0}"
-  src="$REPO/profiles/$p/SOUL.md"; dst="$(profile_dir "$p")/SOUL.md"
-  if [ -e "$dst" ] && cmp -s "$src" "$dst"; then
-    say "$p: SOUL.md unchanged"
-    S_SOUL[$p]=unchanged
-  elif [ -e "$dst" ] && nonempty_text "$dst" && [ "$FORCE_SOUL" = 0 ] && [ "$created" = 0 ]; then
-    say "$p: SOUL.md kept: $dst is non-empty and differs from profiles/$p/SOUL.md (use --force-soul to overwrite)"
-    S_SOUL[$p]=kept
-  else
-    local state=installed
-    nonempty_text "$dst" 2>/dev/null && state=overwritten
-    say "$p: $state SOUL.md -> $dst"
-    if [ "$DRY" = 0 ]; then
-      mkdir -p "$(profile_dir "$p")"
-      cp "$src" "$dst"
-    fi
-    S_SOUL[$p]=$state
+# A folder with the name of a skill of this version that differs from it, and that applied.json does not name.
+# An applied.json without the key skills says nothing about it (contract 12.75).
+find_foreign() { # after read_applied and build_all: sets FOREIGN
+  local p skill target
+  [ "$HAS_SKILLS" = 1 ] || return 0
+  for p in "${ROLES[@]}"; do
+    for skill in $(skills_for "$p"); do
+      case " ${OLD_SKILLS[$p]:-} " in *" $skill "*) continue ;; esac
+      target="$(profile_dir "$p")/skills/$skill"
+      if [ ! -e "$target" ] && [ ! -L "$target" ]; then continue; fi
+      if ! same_tree "$BUILD/skill.$skill" "$target"; then FOREIGN[$p]="${FOREIGN[$p]:-} $skill"; fi
+    done
+  done
+}
+foreign() { case " ${FOREIGN[$1]:-} " in *" $2 "*) return 0 ;; esac; return 1; } # profile, skill
+known_skills() { # profile -> its skills in this version without the ones of the operator
+  local s
+  for s in $(skills_for "$1"); do foreign "$1" "$s" || echo "$s"; done
+}
+
+# Only read_applied fills OLD_SKILLS, and it takes nothing but names of one folder below skills/.
+remove_gone_skills() { # profile: the skills that an earlier run installed and that this version does not have
+  local p="$1" pd skill target
+  pd="$(profile_dir "$p")"
+  for skill in ${OLD_SKILLS[$p]:-}; do
+    case " $(skills_for "$p") " in *" $skill "*) continue ;; esac
+    target="$pd/skills/$skill"
+    [ -e "$target" ] || [ -L "$target" ] || continue
+    say "$p: remove skill $skill"
+    [ "$DRY" = 0 ] || continue
+    near "$pd/skills" "$pd"
+    STEP=$((STEP + 1))
+    mv -T "$target" "$NEAR/gone.$STEP"
+  done
+}
+
+checksum() { local out; out="$(sha256sum <"$1")" && echo "${out%% *}"; }
+
+not_edited() { # profile, its SOUL.md: with --update, is it a file that an earlier run wrote?
+  [ "$UPDATE" = 1 ] && [ -n "${OLD_SOULS[$1]:-}" ] && [ "$(checksum "$2")" = "${OLD_SOULS[$1]}" ]
+}
+
+soul_state() { # profile, 1 when this run created it -> unchanged|kept|installed|overwritten
+  local src="$SRC/profiles/$1/SOUL.md" dst
+  dst="$(profile_dir "$1")/SOUL.md"
+  if [ -e "$dst" ] && cmp -s "$src" "$dst"; then echo unchanged
+  elif [ ! -e "$dst" ] || ! nonempty_text "$dst"; then echo installed
+  elif [ "$FORCE_SOUL" = 1 ] || [ "$2" = 1 ] || not_edited "$1" "$dst"; then echo overwritten
+  else echo kept
   fi
+}
+
+install_soul() { # profile, 1 when this run created it
+  local p="$1" src dst state
+  src="$SRC/profiles/$p/SOUL.md"; dst="$(profile_dir "$p")/SOUL.md"
+  state="$(soul_state "$p" "$2")"
+  S_SOUL[$p]=$state
+  SOULS[$p]="$(checksum "$src")"
+  case "$state" in
+    unchanged) say "$p: SOUL.md unchanged" ;;
+    kept)
+      say "$p: SOUL.md kept: $dst is non-empty and differs from profiles/$p/SOUL.md (use --force-soul to overwrite)"
+      SOULS[$p]="${OLD_SOULS[$p]:-}" ;;
+    *)
+      say "$p: $state SOUL.md -> $dst"
+      if [ "$DRY" = 0 ]; then place_file "$src" "$dst" keep "$(profile_dir "$p")"; fi ;;
+  esac
 }
 
 guard_command() { python3 -c 'import shlex,sys; print("python3 " + shlex.quote(sys.argv[1]))' "$1"; }
 
-guard_json() { # command -> JSON list for hooks.pre_tool_call
+guard_label() { # profile
+  case "$1" in "$PM_ROLE") echo "planning guard" ;; "$INTERVIEW_ROLE") echo "interview guard" ;; *) echo guard ;; esac
+}
+guard_name() { if guarded "$1"; then echo "$GUARD_NAME"; else echo "$PLANNING_GUARD_NAME"; fi; } # profile
+
+guard_call() { # profile -> the command of its guard entry
+  local flag=""
+  if [ "$1" = "$INTERVIEW_ROLE" ]; then flag=" $INTERVIEW_FLAG"; fi
+  echo "$(guard_command "$(profile_dir "$1")/hooks/$(guard_name "$1")")$flag"
+}
+
+guard_entry() { # profile -> its entry of hooks.pre_tool_call in this version, as JSON
+  local matcher="$PLANNING_MATCHER"
+  if guarded "$1"; then matcher="$GUARD_MATCHER"; fi
   python3 -c '
 import json, sys
-print(json.dumps([{"matcher": sys.argv[1], "command": sys.argv[2], "timeout": 10, "fail_closed": True}]))
-' "$GUARD_MATCHER" "$1"
+print(json.dumps({"matcher": sys.argv[1], "command": sys.argv[2], "timeout": 10, "fail_closed": True}))
+' "$matcher" "$(guard_call "$1")"
 }
 
 print_guard_manual() { # profile command
@@ -360,10 +691,9 @@ $1: ACTION NEEDED: register the read-only guard in $(profile_dir "$1")/config.ya
 EOF
 }
 
-install_guard() { # profile (a guarded role)
-  local p="$1" pd src dst cmd cfg json
-  pd="$(profile_dir "$p")"; src="$REPO/hooks/$GUARD_NAME"; dst="$pd/hooks/$GUARD_NAME"
-  cmd="$(guard_command "$dst")"
+place_guard() { # profile (a guarded role)
+  local p="$1" pd src dst
+  pd="$(profile_dir "$p")"; src="$SRC/hooks/$GUARD_NAME"; dst="$pd/hooks/$GUARD_NAME"
   if [ -f "$dst" ] && cmp -s "$src" "$dst" && [ -x "$dst" ]; then
     say "$p: guard $GUARD_NAME unchanged"
     S_GUARD[$p]=unchanged
@@ -371,57 +701,254 @@ install_guard() { # profile (a guarded role)
     local state=installed
     [ -e "$dst" ] && state=replaced
     say "$p: $state guard -> $dst"
-    if [ "$DRY" = 0 ]; then
-      mkdir -p "$pd/hooks"
-      cp "$src" "$dst"
-      chmod +x "$dst"
-    fi
+    if [ "$DRY" = 0 ]; then place_file "$src" "$dst" exec "$pd"; fi
     S_GUARD[$p]=$state
   fi
-  # Registration lives in config.yaml (hooks.pre_tool_call). `hermes config set` replaces the
-  # whole list, so it is used only when the profile has no pre_tool_call hooks yet.
-  cfg="$pd/config.yaml"
-  if [ -f "$cfg" ] && grep -q "$GUARD_NAME" "$cfg"; then
-    say "$p: guard already registered in config.yaml"
-    S_GUARD[$p]="${S_GUARD[$p]},registered"
-  elif [ -f "$cfg" ] && grep -Eq '^[[:space:]]*pre_tool_call:' "$cfg" \
-       && ! grep -Eq '^[[:space:]]*pre_tool_call:[[:space:]]*(\[\]|null|~)[[:space:]]*$' "$cfg"; then
-    S_GUARD[$p]="${S_GUARD[$p]},NOT-registered"
-    echo "$p: config.yaml already has other pre_tool_call hooks; not replacing them."
-    print_guard_manual "$p" "$cmd"
+}
+
+# ---- the guard entry in config.yaml (contract 12.71) ----------------------------------------
+# Set GUARD_STATE of a profile with a guard:
+#   equal       the entry is there
+#   absent      it is not there and can be added
+#   others      it is not there, and the list has other hooks: the read-only guard touches no such list, and the
+#               other two guards only one that hermes gives as it stands in the file
+#   replace     --all and --update: there is another one, and it may be replaced
+#   edited      --update: there is another one that no run wrote
+#   unreadable  hermes did not give the list: --all and --update, and each run for a read-only guard
+# The older runs look for the name of the file only. --all and --update compare the whole entry.
+plan_guard() { # profile
+  local p="$1" cfg name cur="[]" state=absent new timing old there=0
+  cfg="$(profile_dir "$p")/config.yaml"
+  name="$(guard_name "$p")"
+  GUARD_TIMING[$p]=0
+  if [ -f "$cfg" ] && grep -qF "$name" "$cfg"; then there=1; fi
+  if [ "$ALL" = 0 ]; then
+    if [ "$p" = "$INTERVIEW_ROLE" ] && [ "$there" = 1 ] && ! interview_registered "$cfg"; then there=0; fi
+    if [ "$there" = 1 ]; then state=equal; fi
   else
-    json="$(guard_json "$cmd")"
-    say "$p: register guard: HERMES_HOME=$pd $HERMES_BIN config set hooks.pre_tool_call '$json'"
-    if [ "$DRY" = 0 ]; then
-      if HERMES_HOME="$pd" "$HERMES_BIN" config set hooks.pre_tool_call "$json" >/dev/null; then
-        S_GUARD[$p]="${S_GUARD[$p]},registered"
-      else
-        S_GUARD[$p]="${S_GUARD[$p]},NOT-registered"
-        echo "$p: 'hermes config set' failed."
-        print_guard_manual "$p" "$cmd"
+    if [ "$there" = 1 ] && ! cur="$(read_pre_tool_call "$(profile_dir "$p")")"; then
+      GUARD_STATE[$p]=unreadable
+      return
+    fi
+    read -r state new timing old < <(compare_guard "$cur" "$(guard_entry "$p")" "$name" "${OLD_GUARDS[$p]:-}" "${UNFINISHED_GUARDS[$p]:-}")
+    NEW_GUARDS[$p]="$new"
+    OLD_GUARDS[$p]="$old"
+    GUARD_LIST[$p]="$cur"
+    if [ "$state" = edited ] && [ "$UPDATE" = 0 ]; then state=replace; fi
+    if [ "$state" = replace ]; then GUARD_TIMING[$p]="$timing"; fi
+  fi
+  if [ "$state" = absent ]; then
+    if guarded "$p"; then
+      # Only hermes reads each YAML form of the list (contract 12.74). cur has the list already when the file
+      # has the name of the guard.
+      if [ "$there" = 0 ] && [ -f "$cfg" ] && grep -qF pre_tool_call "$cfg" \
+         && ! cur="$(read_pre_tool_call "$(profile_dir "$p")")"; then
+        state=unreadable
+      elif [ "$cur" != "[]" ]; then
+        state=others
       fi
-    else
-      S_GUARD[$p]="${S_GUARD[$p]},would-register"
+    elif [ -f "$cfg" ] && grep -qF pre_tool_call "$cfg"; then
+      # When hermes does not give the list, add_planning_entry asks again and reports the failed call.
+      if cur="$(read_pre_tool_call "$(profile_dir "$p")")" && ! as_in_file "$cfg" "$cur"; then state=others; fi
     fi
   fi
+  GUARD_STATE[$p]="$state"
+  if [ "$ALL" = 0 ]; then older_guard_checksum "$p" "$name"; fi
+}
+
+# The older runs take an entry with the name of the file for the guard. It goes into applied.json only when it is
+# equal to the one of this version. hermes gives the list for that, and only when the record would change.
+older_guard_checksum() { # profile, name of the guard file: sets NEW_GUARDS
+  local p="$1" entry new cur state="${GUARD_STATE[$1]}"
+  if [ "$DRY" = 1 ] || [ ! -f "$APPLIED" ]; then return 0; fi
+  entry="$(guard_entry "$p")"
+  read -r _ new _ < <(compare_guard "[]" "$entry" "$2" "" "")
+  if [ "$state" = equal ] && [ "$new" != "${OLD_GUARDS[$p]:-}" ]; then
+    cur="$(read_pre_tool_call "$(profile_dir "$p")")" || return 0
+    read -r state _ < <(compare_guard "$cur" "$entry" "$2" "" "")
+    [ "$state" = equal ] || return 0
+  fi
+  NEW_GUARDS[$p]="$new"
+}
+
+# Did `hermes config get` give each value of the list as it stands in the file? It fills in a ${VARIABLE}, and it
+# masks the value of a key whose name says that it is a secret. Only a list without both may be written back
+# (contract 12.73). These are the keys that Hermes reads in a hook (agent/shell_hooks/spec.py). None is masked.
+as_in_file() { # config.yaml, list that hermes gave
+  [ "$2" != "[]" ] || return 0
+  python3 - "$1" "$2" 2>/dev/null <<'PY'
+import json, sys
+KEYS = {"matcher", "command", "timeout", "fail_closed", "failClosed", "async_rewake", "asyncRewake", "max_consecutive_wakes"}
+with open(sys.argv[1], "rb") as fh:
+    variable = b"${" in fh.read()
+def plain(entry):
+    return isinstance(entry, dict) and set(entry) <= KEYS and not any(isinstance(v, (dict, list)) for v in entry.values())
+sys.exit(0 if not variable and all(map(plain, json.loads(sys.argv[2]))) else 1)
+PY
+}
+
+# -> the state, the checksum of the entry of this version, 1 when an entry has another timeout or fail_closed than
+# this version and else 0, and the recorded checksum or nothing. An entry that an unfinished run wrote takes the
+# place of the older one in the record, as a SOUL.md does.
+compare_guard() { # list, entry, name of the guard file, checksum in guards, checksum in unfinished.guards
+  python3 - "$@" <<'PY'
+import hashlib, json, sys
+hooks, entry, name, old, unfinished = json.loads(sys.argv[1]), json.loads(sys.argv[2]), *sys.argv[3:]
+def checksum(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+new = checksum(entry)
+own = [e for e in hooks if isinstance(e, dict) and name in str(e.get("command", ""))]
+found = [checksum(e) for e in own]
+timing = any(e.get(key) != entry.get(key) for e in own for key in ("timeout", "fail_closed"))
+if not found:
+    state = "absent"
+elif set(found) == {new}:
+    state = "equal"
+elif set(found) <= {new, old, unfinished}:
+    state = "replace"
+else:
+    state = "edited"
+print(state, new, int(timing), unfinished if unfinished in found else old)
+PY
+}
+
+register_guard() { # profile, after plan_guard and the files of the guard
+  local p="$1" label word=registered
+  label="$(guard_label "$p")"
+  GUARDS[$p]="${NEW_GUARDS[$p]:-}"
+  case "${GUARD_STATE[$p]}" in
+    equal) say "$p: $label already registered in config.yaml" ;;
+    edited)
+      say "$p: $label entry in config.yaml was edited and stays"
+      GUARDS[$p]="${OLD_GUARDS[$p]:-}"
+      word=edited ;;
+    others)
+      echo "$p: config.yaml already has other pre_tool_call hooks; not replacing them."
+      print_manual "$p" "$label"
+      GUARDS[$p]="${OLD_GUARDS[$p]:-}"
+      word=NOT-registered ;;
+    unreadable)
+      echo "$p: 'hermes config get hooks.pre_tool_call' failed, so the $label entry was not compared."
+      # A run without --all has no next run that does this by itself, so it prints the step by hand.
+      if [ "$ALL" = 0 ]; then print_manual "$p" "$label"; fi
+      GUARDS[$p]="${OLD_GUARDS[$p]:-}"
+      word=NOT-compared
+      CALL_FAILED=1 ;;
+    *)
+      if ! write_guard_entry "$p" "$label"; then
+        GUARDS[$p]="${OLD_GUARDS[$p]:-}"
+        word=NOT-registered
+        CALL_FAILED=1
+      elif [ "$DRY" = 1 ]; then word=would-register
+      fi ;;
+  esac
+  S_GUARD[$p]="${S_GUARD[$p]},$word"
+}
+
+# ---- the consent for a guard (contract 12.75) -----------------------------------------------
+# A gateway serves these: the roles of a planning room and the interviewer. The other guarded roles only run
+# cards, and Hermes approves the hooks of a card itself.
+gateway_role() {
+  case "$1" in "$PM_ROLE"|"$INTERVIEW_ROLE"|if-product|if-architect|if-ux|if-qa|"$ARCHITECT2_ROLE"|"$CHALLENGER_ROLE") return 0 ;; esac
+  return 1
+}
+
+# Would a gateway run the guard entry of the profile? As agent/shell_hooks/consent.py: the event and the command are
+# in the allowlist, or the setting accepts each hook. What cannot be read is no consent.
+guard_approved() { # profile, after register_guard
+  local pd list value
+  pd="$(profile_dir "$1")"
+  if [ "${GUARD_STATE[$1]}" = edited ]; then list="${GUARD_LIST[$1]}"; else list="[$(guard_entry "$1")]"; fi
+  python3 - "$list" "$(guard_name "$1")" "$pd/shell-hooks-allowlist.json" <<'PY' && return 0
+import json, sys
+hooks, name, path = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+try:
+    with open(path, encoding="utf-8-sig") as fh:
+        data = json.load(fh)
+except (OSError, ValueError):
+    data = None
+found = data.get("approvals") if isinstance(data, dict) else None
+approved = [e.get("command") for e in (found if isinstance(found, list) else ())
+            if isinstance(e, dict) and e.get("event") == "pre_tool_call"]
+own = [str(e.get("command")).strip() for e in hooks if isinstance(e, dict) and name in str(e.get("command", ""))]
+sys.exit(0 if all(command in approved for command in own) else 1)
+PY
+  value="$(at_home "$pd" config get --json hooks_auto_accept 2>/dev/null)" || return 1
+  python3 - "$value" <<'PY'
+import json, sys
+try:
+    value = json.loads(sys.argv[1])
+except ValueError:
+    value = None
+if isinstance(value, str):
+    value = value.strip().lower() in ("1", "true", "yes", "on")
+sys.exit(0 if value is True else 1)
+PY
+}
+
+write_guard_entry() { # profile label
+  if [ "${GUARD_STATE[$1]}" = replace ]; then replace_guard_entry "$1" "$2"
+  elif guarded "$1"; then first_guard_entry "$1"
+  else add_planning_entry "$1" "$2"
+  fi
+}
+
+# `hermes config set` replaces the whole list, so this is only for a profile without pre_tool_call hooks.
+first_guard_entry() { # profile
+  local p="$1" pd json
+  pd="$(profile_dir "$p")"
+  json="[$(guard_entry "$p")]"
+  say "$p: register guard: HERMES_HOME=$pd $HERMES_BIN config set hooks.pre_tool_call '$json'"
+  [ "$DRY" = 0 ] || return 0
+  change_at_home "$pd" config set hooks.pre_tool_call "$json" >/dev/null && return 0
+  echo "$p: 'hermes config set' failed."
+  print_guard_manual "$p" "$(guard_call "$p")"
+  return 1
+}
+
+# Only the one entry is written, by its number in the list. `hermes config get` fills in a ${VARIABLE} and masks the
+# value of a key with a secret name, so a list that it gave must not be written back over the hooks of the operator.
+replace_guard_entry() { # profile label
+  local p="$1" pd entry cur back i ok=1 rows=()
+  pd="$(profile_dir "$p")"
+  entry="$(guard_entry "$p")"
+  if [ "$DRY" = 0 ]; then
+    if cur="$(read_pre_tool_call "$pd")"; then mapfile -t rows < <(replaced_guard "$cur" "$entry" "$(guard_name "$p")"); fi
+    [ "${#rows[@]}" -gt 1 ] || ok=0
+    for i in "${rows[@]:1}"; do
+      change_at_home "$pd" config set "hooks.pre_tool_call.$i" "$entry" >/dev/null || ok=0
+    done
+    if [ "$ok" = 0 ] || ! back="$(read_pre_tool_call "$pd")" || ! same_json "${rows[0]}" "$back"; then
+      echo "$p: registering the $2 through 'hermes config get/set' failed or did not read back."
+      print_manual "$p" "$2"
+      return 1
+    fi
+  fi
+  say "$p: $2 entry replaced in config.yaml"
+}
+
+replaced_guard() { # list, entry, name of the guard file -> the new list, then the number of each entry to replace
+  python3 - "$@" <<'PY'
+import json, sys
+hooks, entry, name = json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3]
+numbers = [i for i, e in enumerate(hooks)
+           if isinstance(e, dict) and name in str(e.get("command", "")) and e != entry]
+print(json.dumps([entry if i in numbers else e for i, e in enumerate(hooks)]), *numbers, sep="\n")
+PY
 }
 
 # ---- the planning guard (contract 12.6): the PM profile only --------------------------------
 # Two files in <pm>/hooks/ (the guard and its engine), replaced whole, mode 755, unchanged when
-# identical; one hooks.pre_tool_call entry. The entry is merged into the profile's list read with
-# `hermes config get --json` (other entries are kept), written with `hermes config set` and read
-# back. A second run finds the entry in config.yaml and calls nothing.
-planning_json() { # command -> the entry as JSON
-  python3 -c '
-import json, sys
-print(json.dumps({"matcher": sys.argv[1], "command": sys.argv[2], "timeout": 10, "fail_closed": True}))
-' "$PLANNING_MATCHER" "$1"
-}
+# identical; one hooks.pre_tool_call entry. Hermes cannot add one entry to a list. So the list is read with
+# `hermes config get --json`, the entry is added, and the whole list is written with `hermes config set` and
+# read back, when as_in_file allows it. A second older run finds the entry in config.yaml and calls nothing.
 
 # hooks.pre_tool_call of a profile as a JSON list on stdout ("[]" when not set); fails otherwise.
 read_pre_tool_call() { # profile-dir
   local out rc=0
-  out="$(HERMES_HOME="$1" "$HERMES_BIN" config get --json hooks.pre_tool_call 2>&1)" || rc=$?
+  # A warning on stderr is no part of the list. Only a call that failed is made again, to see why.
+  out="$(at_home "$1" config get --json hooks.pre_tool_call 2>/dev/null)" || rc=$?
+  if [ "$rc" != 0 ]; then out="$(at_home "$1" config get --json hooks.pre_tool_call 2>&1)" || true; fi
   python3 - "$rc" "$out" <<'PY'
 import json, sys
 rc, out = int(sys.argv[1]), sys.argv[2]
@@ -442,30 +969,35 @@ print(json.dumps(value))
 PY
 }
 
-# $1 current list, $2 entry JSON or "" -> the list without planning-guard entries, plus the entry.
+# $1 current list, $2 entry JSON -> the list without planning-guard entries, plus the entry.
 planning_merge() {
   python3 - "$1" "$2" "$PLANNING_GUARD_NAME" <<'PY'
 import json, sys
-cur, entry, name = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+cur, entry, name = json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3]
 keep = [e for e in cur if not (isinstance(e, dict) and name in str(e.get("command", "")))]
-if entry:
-    keep.append(json.loads(entry))
-print(json.dumps(keep))
+print(json.dumps(keep + [entry]))
+PY
+}
+
+# -> the list without planning-guard entries, then the number of each such entry, the highest first: a removal
+# moves the entries after it.
+planning_numbers() { # list
+  python3 - "$1" "$PLANNING_GUARD_NAME" <<'PY'
+import json, sys
+cur, name = json.loads(sys.argv[1]), sys.argv[2]
+own = [i for i, e in enumerate(cur) if isinstance(e, dict) and name in str(e.get("command", ""))]
+print(json.dumps([e for i, e in enumerate(cur) if i not in own]), *reversed(own), sep="\n")
 PY
 }
 
 same_json() { python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]) == json.loads(sys.argv[2]) else 1)' "$1" "$2"; }
 
-# Is the guard entry in config.yaml? The interviewer's needs the flag on the line of the command.
-planning_registered() { # config mode
-  if [ "$2" = interview ]; then
-    # No pipe (12.40): under pipefail, a reader that ends at its match can fail the writer.
-    local lines
-    lines="$(grep -F "$PLANNING_GUARD_NAME" "$1")" || return 1
-    grep -qF -- "$INTERVIEW_FLAG" <<<"$lines"
-  else
-    grep -qF "$PLANNING_GUARD_NAME" "$1"
-  fi
+# For the older runs: has a line with the interviewer's guard the flag too?
+interview_registered() { # config
+  # No pipe (12.40): under pipefail, a reader that ends at its match can fail the writer.
+  local lines
+  lines="$(grep -F "$PLANNING_GUARD_NAME" "$1")" || return 1
+  grep -qF -- "$INTERVIEW_FLAG" <<<"$lines"
 }
 
 print_planning_manual() { # profile command [label]
@@ -480,6 +1012,12 @@ $1: ACTION NEEDED: add the ${3:-planning guard} to hooks.pre_tool_call in $(prof
 EOF
 }
 
+print_manual() { # profile label: the step by hand for its guard
+  if guarded "$1"; then print_guard_manual "$1" "$(guard_call "$1")"
+  else print_planning_manual "$1" "$(guard_call "$1")" "$2"
+  fi
+}
+
 hook_file_state() { # src dst -> installed|replaced|unchanged
   if [ -f "$2" ] && cmp -s "$1" "$2" && [ "$(stat -c %a "$2")" = 755 ]; then echo unchanged
   elif [ -e "$2" ] || [ -L "$2" ]; then echo replaced
@@ -487,69 +1025,77 @@ hook_file_state() { # src dst -> installed|replaced|unchanged
   fi
 }
 
-install_planning_guard() { # profile (the PM, or the interviewer with mode interview)
-  local p="$1" mode="${2:-planning}" pd f src dst st state="" words=() cmd cfg cur merged back label="planning guard" flag=""
-  if [ "$mode" = interview ]; then label="interview guard"; flag=" $INTERVIEW_FLAG"; fi
+place_planning_guard() { # profile (the PM, or the interviewer with mode interview)
+  local p="$1" mode="${2:-planning}" pd f src dst st state="" words=() label="planning guard"
+  if [ "$mode" = interview ]; then label="interview guard"; fi
   pd="$(profile_dir "$p")"
   for f in "$PLANNING_GUARD_NAME" "$GUARD_NAME"; do
-    src="$REPO/hooks/$f"; dst="$pd/hooks/$f"
+    src="$SRC/hooks/$f"; dst="$pd/hooks/$f"
     st="$(hook_file_state "$src" "$dst")"
     words+=("$st")
     if [ "$st" = unchanged ]; then
       say "$p: $label file $f unchanged"
     else
       say "$p: $st $label file -> $dst"
-      if [ "$DRY" = 0 ]; then
-        mkdir -p "$pd/hooks"
-        cp "$src" "$dst.new.$$"
-        chmod 755 "$dst.new.$$"
-        mv -f "$dst.new.$$" "$dst"
-      fi
+      if [ "$DRY" = 0 ]; then place_file "$src" "$dst" 755 "$pd"; fi
     fi
   done
   if [ "${words[0]}" = unchanged ] && [ "${words[1]}" = unchanged ]; then state=unchanged
   elif [ "${words[0]}" = installed ] && [ "${words[1]}" = installed ]; then state=installed
   else state=replaced
   fi
-  cmd="$(guard_command "$pd/hooks/$PLANNING_GUARD_NAME")$flag"
-  cfg="$pd/config.yaml"
-  if [ -f "$cfg" ] && planning_registered "$cfg" "$mode"; then
-    say "$p: $label already registered in config.yaml"
-    S_GUARD[$p]="$mode:$state,registered"
-    return
-  fi
+  S_GUARD[$p]="$mode:$state"
+}
+
+add_planning_entry() { # profile label
+  local p="$1" label="$2" pd cmd cur merged back
+  pd="$(profile_dir "$p")"
+  cmd="$(guard_call "$p")"
   if [ "$DRY" = 1 ]; then
     say "$p: register $label: read hooks.pre_tool_call, add {matcher: $PLANNING_MATCHER, command: $cmd, timeout: 10, fail_closed: true}, keep the other entries, HERMES_HOME=$pd $HERMES_BIN config set hooks.pre_tool_call <list>"
-    S_GUARD[$p]="$mode:$state,would-register"
-    return
+    return 0
   fi
-  if cur="$(read_pre_tool_call "$pd")" \
-     && merged="$(planning_merge "$cur" "$(planning_json "$cmd")")" \
-     && HERMES_HOME="$pd" "$HERMES_BIN" config set hooks.pre_tool_call "$merged" >/dev/null \
+  # The list is looked at again: the operator can have changed it since plan_guard.
+  if cur="$(read_pre_tool_call "$pd")" && as_in_file "$pd/config.yaml" "$cur" \
+     && merged="$(planning_merge "$cur" "$(guard_entry "$p")")" \
+     && change_at_home "$pd" config set hooks.pre_tool_call "$merged" >/dev/null \
      && back="$(read_pre_tool_call "$pd")" && same_json "$merged" "$back"; then
     say "$p: $label registered (hooks.pre_tool_call has $(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$merged") entries)"
-    S_GUARD[$p]="$mode:$state,registered"
   else
     echo "$p: registering the $label through 'hermes config get/set' failed or did not read back."
     print_planning_manual "$p" "$cmd" "$label"
-    S_GUARD[$p]="$mode:$state,NOT-registered"
+    return 1
   fi
+}
+
+# Hermes takes each entry out of its file by its number, so no value that `hermes config get` gave is written.
+REMOVED=""                        # unregistered, or not-registered when the list has no such entry
+remove_planning_entry() { # profile-dir; exit 1 when the entry can still be there
+  local cur back i rows=()
+  cur="$(read_pre_tool_call "$1")" || return 1
+  mapfile -t rows < <(planning_numbers "$cur")
+  [ "${#rows[@]}" -gt 0 ] || return 1
+  REMOVED=not-registered
+  [ "${#rows[@]}" -gt 1 ] || return 0
+  for i in "${rows[@]:1}"; do
+    at_home "$1" config unset "hooks.pre_tool_call.$i" >/dev/null || return 1
+  done
+  REMOVED=unregistered
+  back="$(read_pre_tool_call "$1")" && same_json "${rows[0]}" "$back"
 }
 
 uninstall_planning_guard() { # profile (the PM, or the interviewer: mode interview); sets PLAN_GD for the summary
   # The entry goes first: when it cannot be removed, the files stay, because an entry with
   # fail_closed: true whose script is gone blocks every matched tool call of the PM.
-  local p="$1" mode="${2:-planning}" pd f files=absent entry="" cur merged back
+  local p="$1" mode="${2:-planning}" pd f files=absent entry=""
   pd="$(profile_dir "$p")"
   if [ -f "$pd/config.yaml" ] && grep -qF "$PLANNING_GUARD_NAME" "$pd/config.yaml"; then
     if [ "$DRY" = 1 ]; then
       say "$p: remove the planning guard entry from hooks.pre_tool_call (the other entries stay)"
       entry=would-unregister
-    elif cur="$(read_pre_tool_call "$pd")" && merged="$(planning_merge "$cur" "")" \
-         && HERMES_HOME="$pd" "$HERMES_BIN" config set hooks.pre_tool_call "$merged" >/dev/null \
-         && back="$(read_pre_tool_call "$pd")" && same_json "$merged" "$back"; then
-      say "$p: planning guard entry removed from hooks.pre_tool_call"
-      entry=unregistered
+    elif remove_planning_entry "$pd"; then
+      entry="$REMOVED"
+      if [ "$entry" = unregistered ]; then say "$p: planning guard entry removed from hooks.pre_tool_call"; fi
     else
       echo "$p: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call in $pd/config.yaml," \
            "then run --uninstall again. The guard files are kept until then: with fail_closed: true an" \
@@ -577,7 +1123,7 @@ uninstall_planning_guard() { # profile (the PM, or the interviewer: mode intervi
 # command fails.
 tools_state() { # profile
   local out
-  out="$(HERMES_HOME="$(profile_dir "$1")" "$HERMES_BIN" tools list --platform "$TOOLS_PLATFORM" 2>/dev/null)" || return 1
+  out="$(at_home "$(profile_dir "$1")" tools list --platform "$TOOLS_PLATFORM" 2>/dev/null)" || return 1
   printf '%s\n' "$out" | awk '($1=="✓" && $2=="enabled") || ($1=="✗" && $2=="disabled") {print $2, $3}'
 }
 
@@ -611,11 +1157,11 @@ install_tools() { # profile
   local ok=1
   if [ -n "$d" ]; then
     # shellcheck disable=SC2086
-    HERMES_HOME="$pd" "$HERMES_BIN" tools disable --platform "$TOOLS_PLATFORM" $d >/dev/null || ok=0
+    change_at_home "$pd" tools disable --platform "$TOOLS_PLATFORM" $d >/dev/null || ok=0
   fi
   if [ -n "$e" ]; then
     # shellcheck disable=SC2086
-    HERMES_HOME="$pd" "$HERMES_BIN" tools enable --platform "$TOOLS_PLATFORM" $e >/dev/null || ok=0
+    change_at_home "$pd" tools enable --platform "$TOOLS_PLATFORM" $e >/dev/null || ok=0
   fi
   # `hermes tools` exits 0 on an unknown toolset name, so read the state back.
   state="$(tools_state "$p")" || state=""
@@ -626,6 +1172,7 @@ install_tools() { # profile
   else
     echo "$p: toolsets NOT set as intended; check: HERMES_HOME=$pd $HERMES_BIN tools list"
     S_TOOLS[$p]=FAILED
+    CALL_FAILED=1
   fi
 }
 
@@ -642,13 +1189,14 @@ install_model_own() { # profile: provider and model of their own, two calls (con
   if [ "$DRY" = 1 ]; then
     say "$p: set model: HERMES_HOME=$pd $HERMES_BIN config set model.default $mod; HERMES_HOME=$pd $HERMES_BIN config set model.provider $prov"
     S_MODEL[$p]="would-set:$both"
-  elif HERMES_HOME="$pd" "$HERMES_BIN" config set model.default "$mod" >/dev/null \
-       && HERMES_HOME="$pd" "$HERMES_BIN" config set model.provider "$prov" >/dev/null; then
+  elif at_home "$pd" config set model.default "$mod" >/dev/null \
+       && at_home "$pd" config set model.provider "$prov" >/dev/null; then
     say "$p: model set to $both"
     S_MODEL[$p]="$both"
   else
     echo "$p: ACTION NEEDED: setting the model failed. Run: $HERMES_BIN -p $p config set model.default $mod && $HERMES_BIN -p $p config set model.provider $prov"
     S_MODEL[$p]="FAILED:$both"
+    CALL_FAILED=1
   fi
 }
 
@@ -663,12 +1211,13 @@ install_model() { # profile
   elif [ "$DRY" = 1 ]; then
     say "$p: set model: HERMES_HOME=$pd $HERMES_BIN config set model $MODEL_STANDARD"
     S_MODEL[$p]=would-set
-  elif HERMES_HOME="$pd" "$HERMES_BIN" config set model "$MODEL_STANDARD" >/dev/null; then
+  elif at_home "$pd" config set model "$MODEL_STANDARD" >/dev/null; then
     say "$p: model set to $MODEL_STANDARD"
     S_MODEL[$p]=set
   else
     echo "$p: ACTION NEEDED: 'hermes config set model' failed. Run: $HERMES_BIN -p $p config set model $MODEL_STANDARD"
     S_MODEL[$p]=FAILED
+    CALL_FAILED=1
   fi
 }
 
@@ -679,7 +1228,7 @@ ensure_profile() { # profile
   CREATED_NOW[$p]=1
   say "$p: create profile: $HERMES_BIN profile create $p --no-alias --description \"$(description_for "$p")\""
   if [ "$DRY" = 0 ]; then
-    HERMES_HOME="$HERMES_ROOT" "$HERMES_BIN" profile create "$p" --no-alias \
+    change_at_home "$HERMES_ROOT" profile create "$p" --no-alias \
       --description "$(description_for "$p")" >/dev/null \
       || die "'$HERMES_BIN profile create $p' failed"
     [ -d "$pd" ] || die "profile $p was not created at $pd"
@@ -695,9 +1244,14 @@ uninstall_profile() { # profile
     echo "SUMMARY $p: profile=absent skill=- guard=- tools=left-alone"
     return
   fi
+  # read_applied gives nothing but names of one folder below skills/ (contract 12.73).
+  for skill in ${OLD_SKILLS[$p]:-}; do
+    case " ${names[*]:-} " in *" $skill "*) continue ;; esac
+    if [ -e "$pd/skills/$skill" ] || [ -L "$pd/skills/$skill" ]; then names+=("$skill"); fi
+  done
   for skill in ${names[@]+"${names[@]}"}; do
     target="$pd/skills/$skill"
-    if [ -e "$target" ]; then
+    if [ -e "$target" ] || [ -L "$target" ]; then
       say "$p: remove skill $target"
       [ "$DRY" = 1 ] || rm -rf "$target"
       removed=$((removed+1))
@@ -737,13 +1291,11 @@ declare -A CREATED_NOW
 PLUGIN_NAME=issue-flow-projects
 PLUGIN_SRC="$REPO/plugins/$PLUGIN_NAME"
 PLUGIN_DST="$HERMES_ROOT/plugins/$PLUGIN_NAME"
-SCRIPT_SRC="$REPO/scripts/projects.py"
-SCRIPT_DST="$HERMES_ROOT/issue-flow/projects.py"
+SCRIPT_DST="$STATE_DIR/projects.py"
 OVERSIGHT_NAME=issue-flow-oversight
 OVERSIGHT_SRC="$REPO/plugins/$OVERSIGHT_NAME"
 OVERSIGHT_DST="$HERMES_ROOT/plugins/$OVERSIGHT_NAME"
-ROOM_SRC="$REPO/scripts/room_client.py"
-ROOM_DST="$HERMES_ROOT/issue-flow/room_client.py"
+ROOM_DST="$STATE_DIR/room_client.py"
 DESKTOP_COPY="$HERMES_ROOT/desktop-plugins/$PLUGIN_NAME"   # Hermes' own copy of desktop/plugin.js
 PACKAGE_MARKER=.hermes-package.json
 
@@ -771,80 +1323,63 @@ check_dashboard_sources() {
   for f in plugin.yaml __init__.py; do
     [ -f "$OVERSIGHT_SRC/$f" ] || die "missing $OVERSIGHT_SRC/$f"
   done
-  [ -f "$SCRIPT_SRC" ] || die "missing $SCRIPT_SRC"
-  [ -f "$ROOM_SRC" ] || die "missing $ROOM_SRC"
+  for f in projects.py room_client.py; do
+    [ -f "$REPO/scripts/$f" ] || die "missing $REPO/scripts/$f"
+  done
 }
 
-install_dashboard() {
-  local pstate sstate rstate
-  mkdir -p "$STAGE/plugin"
-  cp -R "$PLUGIN_SRC/." "$STAGE/plugin/"
-  find "$STAGE/plugin" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} + 2>/dev/null || true
-  if same_tree "$STAGE/plugin" "$PLUGIN_DST"; then
+place_dashboard() { # after build_plugin for both plugins; sets D_LINE and D_DESKTOP for report_dashboard
+  local pstate sstate rstate script="$SRC/scripts/projects.py" room="$SRC/scripts/room_client.py"
+  if same_tree "$BUILD/plugin.$PLUGIN_NAME" "$PLUGIN_DST"; then
     pstate=unchanged
     say "dashboard plugin $PLUGIN_NAME unchanged: $PLUGIN_DST"
   else
     pstate=installed
     [ -e "$PLUGIN_DST" ] && pstate=replaced
     say "$pstate dashboard plugin $PLUGIN_NAME -> $PLUGIN_DST"
-    if [ "$DRY" = 0 ]; then
-      mkdir -p "$HERMES_ROOT/plugins"
-      rm -rf "$PLUGIN_DST"
-      cp -R "$STAGE/plugin" "$PLUGIN_DST"
-    fi
+    if [ "$DRY" = 0 ]; then place_folder "$BUILD/plugin.$PLUGIN_NAME" "$PLUGIN_DST" "$HERMES_ROOT"; fi
   fi
-  if [ -f "$SCRIPT_DST" ] && cmp -s "$SCRIPT_SRC" "$SCRIPT_DST" && [ -x "$SCRIPT_DST" ]; then
+  if [ -f "$SCRIPT_DST" ] && cmp -s "$script" "$SCRIPT_DST" && [ -x "$SCRIPT_DST" ]; then
     sstate=unchanged
     say "projects.py unchanged: $SCRIPT_DST"
   else
     sstate=installed
     [ -e "$SCRIPT_DST" ] && sstate=replaced
     say "$sstate projects.py -> $SCRIPT_DST"
-    if [ "$DRY" = 0 ]; then
-      mkdir -p "$(dirname "$SCRIPT_DST")"
-      cp "$SCRIPT_SRC" "$SCRIPT_DST.new.$$"
-      chmod 755 "$SCRIPT_DST.new.$$"
-      mv -f "$SCRIPT_DST.new.$$" "$SCRIPT_DST"
-    fi
+    if [ "$DRY" = 0 ]; then place_file "$script" "$SCRIPT_DST" 755 "$HERMES_ROOT"; fi
   fi
-  if [ -f "$ROOM_DST" ] && cmp -s "$ROOM_SRC" "$ROOM_DST" && [ -x "$ROOM_DST" ]; then
+  if [ -f "$ROOM_DST" ] && cmp -s "$room" "$ROOM_DST" && [ -x "$ROOM_DST" ]; then
     rstate=unchanged
     say "room_client.py unchanged: $ROOM_DST"
   else
     rstate=installed
     [ -e "$ROOM_DST" ] && rstate=replaced
     say "$rstate room_client.py -> $ROOM_DST"
-    if [ "$DRY" = 0 ]; then
-      mkdir -p "$(dirname "$ROOM_DST")"
-      cp "$ROOM_SRC" "$ROOM_DST.new.$$"
-      chmod 755 "$ROOM_DST.new.$$"
-      mv -f "$ROOM_DST.new.$$" "$ROOM_DST"
-    fi
+    if [ "$DRY" = 0 ]; then place_file "$room" "$ROOM_DST" 755 "$HERMES_ROOT"; fi
   fi
   local dstate
   dstate="$(desktop_copy_state)"
   say "desktop half: desktop/plugin.js is in $PLUGIN_DST/desktop/ ($dstate at $DESKTOP_COPY); Hermes copies it, this script does not"
   local ostate
-  mkdir -p "$STAGE/oversight"
-  cp -R "$OVERSIGHT_SRC/." "$STAGE/oversight/"
-  find "$STAGE/oversight" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} + 2>/dev/null || true
-  if same_tree "$STAGE/oversight" "$OVERSIGHT_DST"; then
+  if same_tree "$BUILD/plugin.$OVERSIGHT_NAME" "$OVERSIGHT_DST"; then
     ostate=unchanged
     say "plugin $OVERSIGHT_NAME unchanged: $OVERSIGHT_DST"
   else
     ostate=installed
     [ -e "$OVERSIGHT_DST" ] && ostate=replaced
     say "$ostate plugin $OVERSIGHT_NAME -> $OVERSIGHT_DST"
-    if [ "$DRY" = 0 ]; then
-      mkdir -p "$HERMES_ROOT/plugins"
-      rm -rf "$OVERSIGHT_DST"
-      cp -R "$STAGE/oversight" "$OVERSIGHT_DST"
-    fi
+    if [ "$DRY" = 0 ]; then place_folder "$BUILD/plugin.$OVERSIGHT_NAME" "$OVERSIGHT_DST" "$HERMES_ROOT"; fi
   fi
-  echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate oversight=$ostate"
+  D_LINE="SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate oversight=$ostate"
+  D_DESKTOP="$dstate"
+}
+
+report_dashboard() { # after place_dashboard
+  echo "$D_LINE"
+  [ "$UPDATE" = 0 ] || return 0   # nobody reads the steps by hand after a run without a person
   echo "ACTION NEEDED: enable the dashboard plugin (Hermes serves a user plugin only while enabled; config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins enable $PLUGIN_NAME"
   echo "ACTION NEEDED: in the Hermes desktop app or the Webapp open Capabilities > Plugins, press Rescan, then switch on both columns of the $PLUGIN_NAME row (Desktop: a package's desktop half starts off; Agent: serves its backend), restart the gateway, and open Projects in the sidebar."
-  if [ "$dstate" = hand-installed ]; then
+  if [ "$D_DESKTOP" = hand-installed ]; then
     echo "ACTION NEEDED: $DESKTOP_COPY holds a plugin.js that Hermes did not put there (no $PACKAGE_MARKER). Hermes never overwrites it, so the Projects page of this package will not load. Remove that folder, then press Rescan."
   fi
   echo "NOTE: for the web dashboard instead: restart the dashboard (stop it, run: HERMES_HOME=$HERMES_ROOT $HERMES_BIN dashboard) and reload the page; the tab is called Projects."
@@ -887,53 +1422,458 @@ uninstall_dashboard() {
   fi
 }
 
-# ---- main ---------------------------------------------------------------------------------
-if [ "$DASHBOARD" = 1 ]; then
-  if [ "$UNINSTALL" = 1 ]; then
-    uninstall_dashboard
-  else
-    check_dashboard_sources
-    STAGE="$(mktemp -d)"
-    install_dashboard
+# ---- one role, in three steps --------------------------------------------------------------
+start_role() { # profile
+  CREATED_NOW[$1]=0
+  S_SKILL[$1]="" S_SOUL[$1]="" S_GUARD[$1]="-" S_TOOLS[$1]="-" S_MODEL[$1]="-"
+  ensure_profile "$1"
+}
+
+place_role() { # profile: its files
+  install_skill "$1"
+  remove_gone_skills "$1"
+  install_soul "$1" "${CREATED_NOW[$1]}"
+  if guarded "$1"; then place_guard "$1"; fi
+  if [ "$1" = "$PM_ROLE" ]; then place_planning_guard "$1"; fi
+  if [ "$1" = "$INTERVIEW_ROLE" ]; then place_planning_guard "$1" interview; fi
+}
+
+configure_role() { # profile: the calls of hermes
+  if has_guard "$1"; then
+    # run_all planned the guards of the profiles that were there before its first write.
+    if [ "$ALL" = 0 ] || [ "${CREATED_NOW[$1]}" = 1 ]; then plan_guard "$1"; fi
+    register_guard "$1"
   fi
-  exit 0
-fi
+  install_tools "$1"
+  if [ "${CREATED_NOW[$1]}" = 1 ]; then install_model "$1"; fi
+}
 
-check_sources
-[ "$UNINSTALL" = 1 ] || load_models
-STAGE="$(mktemp -d)"
+# An older run adds what it wrote or found equal to an applied.json that is there. Without that, the next update
+# would keep it as if the operator had made it (contract 12.75).
+record_role() { # profile
+  [ "$DRY" = 0 ] || return 0
+  ROWS=()
+  add_row souls "$1" "${SOULS[$1]:-}"
+  add_row guards "$1" "${GUARDS[$1]:-}"
+  add_rows skills "$1" $(skills_for "$1")
+  if [ "${#ROWS[@]}" -gt 0 ]; then edit_applied "${ROWS[@]}"; fi
+}
 
-if [ "$UNINSTALL" = 1 ]; then
+# ---- --all and --update (contract 12.65) ---------------------------------------------------
+repo_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_OPTIONAL_LOCKS=0 git -C "$REPO" "$@" 2>/dev/null; }
+
+source_commit() { # the full id of the commit of a checkout without changes, else nothing
+  local top changes
+  top="$(repo_git rev-parse --show-toplevel)" || return 0
+  # A copy without .git can stand inside another repository. The commit of that one says nothing.
+  [ "$top" = "$(cd "$REPO" 2>/dev/null && pwd -P)" ] || return 0
+  changes="$(repo_git status --porcelain --untracked-files=normal)" || return 0
+  [ -z "$changes" ] || return 0
+  repo_git rev-parse --verify HEAD || true
+}
+
+# The lock is on an empty folder of its own: projects.py locks <target>/issue-flow/ itself for each
+# write of the registry. The run that holds the lock removes the folder at its end.
+take_lock() {
+  local rc=0
+  [ "$DRY" = 0 ] || return 0
+  if [ "$UNINSTALL" = 1 ] && [ ! -d "$HERMES_ROOT" ]; then return 0; fi   # there is nothing to remove
+  mkdir -p "$HERMES_ROOT"
+  if mkdir "$STATE_DIR" 2>/dev/null; then MADE_STATE_DIR=1; fi
+  mkdir -p "$RUN_LOCK"
+  if { exec 9<"$RUN_LOCK"; } 2>/dev/null; then lock_folder 9 "$RUN_LOCK" || rc=$?; else rc=1; fi
+  if [ "$rc" = 2 ]; then
+    LOCKED=1   # nobody can hold it, so this run removes the folder
+    stop "$RUN_LOCK cannot be locked on this file system"
+  elif [ "$rc" != 0 ]; then
+    MADE_STATE_DIR=0
+    stop "another run of install.sh is at work"
+  fi
+  LOCKED=1
+}
+
+# Read what the last run with --all or --update left in applied.json. A file that cannot be read gives
+# nothing, and then each edited or older SOUL.md stays. A file without guards and skills (contract 12.65) is
+# read as one with empty ones. A name that is no profile or no skill is left out, because a skill of the
+# record can be removed.
+read_applied() {
+  local kind p value dst cur
+  [ -f "$APPLIED" ] || return 0
+  while read -r kind p value; do
+    case "$kind" in
+      souls) OLD_SOULS[$p]="$value" ;;
+      guards) OLD_GUARDS[$p]="$value" ;;
+      skills) OLD_SKILLS[$p]="${OLD_SKILLS[$p]:-} $value" ;;
+      unfinished.souls) UNFINISHED_SOULS[$p]="$value" ;;
+      unfinished.guards) UNFINISHED_GUARDS[$p]="$value" ;;
+      restart) UNFINISHED_RESTART=1 ;;
+      uninstalled) UNINSTALLED=1 ;;
+      has-skills) HAS_SKILLS=1 ;;
+    esac
+  done < <(python3 - "$APPLIED" <<'PY'
+import json, re, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        data = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(0)
+data = data if isinstance(data, dict) else {}
+unfinished = data.get("unfinished")
+unfinished = unfinished if isinstance(unfinished, dict) else {}
+if unfinished.get("restart") is True:
+    print("restart")
+if data.get("uninstalled") is True:
+    print("uninstalled")
+if "skills" in data:
+    print("has-skills")
+def profiles(record, key):
+    found = record.get(key)
+    return [(name, value) for name, value in found.items() if re.fullmatch(r"if-[a-z0-9-]+", name)] \
+        if isinstance(found, dict) else []
+for prefix, record in (("", data), ("unfinished.", unfinished)):
+    for key in ("souls", "guards"):
+        for name, value in profiles(record, key):
+            if re.fullmatch(r"[0-9a-f]{64}", str(value)):
+                print(prefix + key, name, value)
+skills = {}
+for record in (data, unfinished):
+    for name, value in profiles(record, "skills"):
+        for skill in value if isinstance(value, list) else ():
+            if isinstance(skill, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]*", skill):
+                skills.setdefault(name, {})[skill] = True
+for name, found in skills.items():
+    for skill in found:
+        print("skills", name, skill)
+PY
+)
+  # A SOUL.md that an unfinished run wrote takes the place of the older one in the record. Otherwise
+  # a second run that fails would forget it, and the third one would take it for an edited file.
+  for p in "${!UNFINISHED_SOULS[@]}"; do
+    dst="$(profile_dir "$p")/SOUL.md"
+    if [ -f "$dst" ] && [ "$(checksum "$dst")" = "${UNFINISHED_SOULS[$p]}" ]; then OLD_SOULS[$p]="${UNFINISHED_SOULS[$p]}"; fi
+  done
+  # plan_guard does the same for the guard entry of a role. A profile that is no role any more has no plan.
+  for p in "${!UNFINISHED_GUARDS[@]}"; do
+    if is_role "$p" || [ ! -d "$(profile_dir "$p")" ]; then continue; fi
+    cur="$(read_pre_tool_call "$(profile_dir "$p")")" || continue
+    read -r _ _ _ value < <(compare_guard "$cur" '{}' -guard.py "${OLD_GUARDS[$p]:-}" "${UNFINISHED_GUARDS[$p]}")
+    OLD_GUARDS[$p]="$value"
+  done
+  while read -r p; do
+    if [ -n "$p" ] && ! is_role "$p" && [ -d "$(profile_dir "$p")" ]; then LEFT+=("$p"); fi
+  done < <(printf '%s\n' "${!OLD_SOULS[@]}" "${!OLD_GUARDS[@]}" "${!OLD_SKILLS[@]}" | sort -u)
+}
+
+# ROWS holds what goes into applied.json, three words for each: the key, the profile, the checksum or the skill.
+ROWS=()
+add_row() { if [ -n "$3" ]; then ROWS+=("$1" "$2" "$3"); fi; } # key profile value
+add_rows() { local v; for v in "${@:3}"; do add_row "$1" "$2" "$v"; done; } # key profile value...
+rows_of_left() { # the profiles that are no role any more keep what is recorded for them
+  local p
+  for p in ${LEFT[@]+"${LEFT[@]}"}; do
+    add_row souls "$p" "${OLD_SOULS[$p]:-}"
+    add_row guards "$p" "${OLD_GUARDS[$p]:-}"
+    add_rows skills "$p" ${OLD_SKILLS[$p]:-}
+  done
+}
+
+# Before the first change of the target: from here on the commit in use is not known.
+write_unfinished() { # true or false: does the gateway need a restart?
+  local p old new
+  ROWS=()
+  for p in "${ROLES[@]}"; do
+    old="${OLD_SOULS[$p]:-}"
+    new="$(checksum "$SRC/profiles/$p/SOUL.md")"
+    case "$(soul_state "$p" 0)" in
+      unchanged) old="$new" ;;   # it is ours, also when no run recorded it
+      installed|overwritten) add_row unfinished.souls "$p" "$new" ;;
+    esac
+    add_row souls "$p" "$old"
+    old="${OLD_GUARDS[$p]:-}"
+    new="${NEW_GUARDS[$p]:-}"
+    case "${GUARD_STATE[$p]:-}" in
+      equal) old="$new" ;;
+      absent|replace) add_row unfinished.guards "$p" "$new" ;;
+      unreadable) add_row unfinished.guards "$p" "${UNFINISHED_GUARDS[$p]:-}" ;;   # the entry in place can be that one
+    esac
+    add_row guards "$p" "$old"
+    add_rows skills "$p" ${OLD_SKILLS[$p]:-}
+    # A run can end before it places a skill. So a folder of the operator is not in the list.
+    add_rows unfinished.skills "$p" ${OLD_SKILLS[$p]:-} $(known_skills "$p")
+  done
+  rows_of_left
+  put_applied "" "$1"
+}
+
+write_applied() { # the record of a run that ended well
+  local p
+  ROWS=()
+  for p in "${ROLES[@]}"; do
+    add_row souls "$p" "${SOULS[$p]}"
+    add_row guards "$p" "${GUARDS[$p]:-}"
+    if [ "$UPDATE" = 1 ]; then add_rows skills "$p" $(known_skills "$p"); else add_rows skills "$p" $(skills_for "$p"); fi
+  done
+  rows_of_left
+  put_applied "$COMMIT" ""
+}
+
+put_applied() { # commit or nothing; true or false for a run at work, uninstalled, or nothing for a finished run
+  python3 - "$1" "$2" ${ROWS[@]+"${ROWS[@]}"} >"$BUILD/applied.json" <<'PY'
+import datetime, json, sys
+commit, state, rows = sys.argv[1], sys.argv[2], sys.argv[3:]
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+data = {"version": 1, "commit": commit or None, "appliedAt": now, "souls": {}}
+if state == "uninstalled":
+    data["uninstalled"] = True
+else:
+    data.update(guards={}, skills={})
+if state in ("true", "false"):
+    data["unfinished"] = {"restart": state == "true", "souls": {}, "guards": {}, "skills": {}}
+for key, name, value in zip(rows[::3], rows[1::3], rows[2::3]):
+    prefix, _, kind = key.rpartition(".")
+    found = (data[prefix] if prefix else data)[kind]
+    if kind != "skills":
+        found[name] = value
+    elif value not in found.setdefault(name, []):
+        found[name].append(value)
+print(json.dumps(data))
+PY
+  place_file "$BUILD/applied.json" "$APPLIED" keep "$HERMES_ROOT"
+}
+
+# Does the built plugin declare something that the installed one does not? A plugin.yaml that cannot
+# be read counts as new. Only the values of the top-level keys version and description may differ.
+declares_new() { # plugin name
+  local built="$BUILD/plugin.$1" there="$HERMES_ROOT/plugins/$1"
+  [ -e "$there" ] || [ -L "$there" ] || return 1
+  if [ -f "$built/desktop/plugin.js" ] && [ ! -f "$there/desktop/plugin.js" ]; then return 0; fi
+  ! python3 - "$built/plugin.yaml" "$there/plugin.yaml" 2>/dev/null <<'PY'
+import re, sys
+def declared(path):
+    out, in_value = [], False
+    with open(path, encoding="utf-8") as fh:
+        for line in fh.read().splitlines():
+            key = re.match(r"(version|description)\s*:", line)
+            if key:
+                out.append(key.group(1))
+                in_value = True
+            elif in_value and (not line.strip() or line[0] in " \t"):
+                continue
+            else:
+                out.append(line)
+                in_value = False
+    return out
+sys.exit(0 if declared(sys.argv[1]) == declared(sys.argv[2]) else 1)
+PY
+}
+
+same_python() { # two folders: do they hold the same .py files?
+  python3 - "$1" "$2" <<'PY'
+import pathlib, sys
+def files(root):
+    root = pathlib.Path(root)
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*.py")}
+sys.exit(0 if files(sys.argv[1]) == files(sys.argv[2]) else 1)
+PY
+}
+
+find_missing() { # sets missing: the roles without a profile
+  local p
+  missing=()
+  for p in "${ROLES[@]}"; do
+    [ -d "$(profile_dir "$p")" ] || missing+=("$p")
+  done
+}
+
+stop_when_missing() {
+  local names
+  find_missing
+  [ "${#missing[@]}" -gt 0 ] || return 0
+  names="$(printf ', %s' "${missing[@]}")"
+  stop "the profile ${names#, } is missing; run install.sh --all --create-profiles by hand"
+}
+
+check_update() { # the stops of --update that need no write
+  local name
+  stop_when_missing
+  [ -n "$COMMIT" ] || stop "the source is not a Git checkout without changes"
+  for name in "$PLUGIN_NAME" "$OVERSIGHT_NAME"; do
+    if declares_new "$name"; then
+      stop "plugins/$name/plugin.yaml declares something new; run install.sh --all by hand"
+    fi
+  done
+}
+
+run_before_write() {
+  local file="$BEFORE_WRITE" rc=0
+  [ -n "$file" ] || return 0
+  if [ "$DRY" = 1 ]; then say "run $file"; return 0; fi
+  case "$file" in */*) ;; *) file="./$file" ;; esac   # a bare name is a file here, not a command on PATH
+  "$file" 8<&- 9<&- || rc=$?
+  [ "$rc" = 0 ] || stop "$BEFORE_WRITE ended with exit $rc"
+}
+
+open_points() { # one line for each point that needs a person
+  local p skill
+  for p in "${ROLES[@]}"; do
+    if [ "${S_SOUL[$p]}" = kept ]; then
+      echo "OPEN: the SOUL.md of $p was edited and stays; the new text is in $REPO/profiles/$p/SOUL.md"
+    fi
+  done
+  if [ "$UPDATE" = 1 ]; then
+    for p in "${ROLES[@]}"; do
+      for skill in ${FOREIGN[$p]:-}; do
+        echo "OPEN: the skill $skill of $p is not from issue-flow and stays; this version has a skill with the same name"
+      done
+    done
+  fi
+  for p in "${ROLES[@]}"; do
+    case "${GUARD_STATE[$p]:-}" in
+      others) echo "OPEN: the guard of $p is not registered, because its config.yaml has other pre_tool_call hooks" ;;
+      edited) echo "OPEN: the guard entry of $p in config.yaml was edited and stays" ;;
+    esac
+  done
+  for p in "${ROLES[@]}"; do
+    # In a dry run, a new profile is not there yet, and hermes would make its folder.
+    if ! gateway_role "$p" || [ ! -d "$(profile_dir "$p")" ]; then continue; fi
+    case "${S_GUARD[$p]}" in *,registered|*,edited|*,would-register) ;; *) continue ;; esac
+    if ! guard_approved "$p"; then
+      echo "OPEN: the guard of $p is registered and not approved, so a gateway skips it; approve it as in step 1 of the install by hand"
+    fi
+  done
+  for p in "${ROLES[@]}"; do
+    case "${GUARD_TIMING[$p]:-0}${S_GUARD[$p]}" in
+      1*,registered|1*,would-register)
+        echo "OPEN: the guard entry of $p has a new timeout or fail_closed; a running gateway uses it after its next restart" ;;
+    esac
+  done
+  for p in ${LEFT[@]+"${LEFT[@]}"}; do
+    echo "OPEN: the profile $p belongs to no role any more and stays"
+  done
+}
+
+run_all() {
+  local p now needed=false restart="No restart is needed."
+  # Without the target there is no profile, and a run that stops must not make the target.
+  if [ "$UPDATE" = 1 ] && [ ! -d "$HERMES_ROOT" ]; then stop_when_missing; fi
+  take_lock
+  read_applied
+  if [ "$UPDATE" = 1 ] && [ "$UNINSTALLED" = 1 ]; then
+    stop "issue-flow was uninstalled here; run install.sh --all by hand"
+  fi
+  open_build
+  build_all
+  if [ "$UPDATE" = 1 ]; then check_update; fi
+  check_role_places
+  check_dashboard_places
+  # These calls of hermes only read. They come before the file, so that the first write follows it directly.
+  for p in "${ROLES[@]}"; do
+    if has_guard "$p"; then plan_guard "$p"; fi
+  done
+  find_foreign
+  run_before_write
+  now="$(source_commit)"
+  if [ "$now" != "$COMMIT" ]; then
+    if [ "$UPDATE" = 1 ]; then
+      [ -n "$now" ] || now="no commit"
+      [ "$now" = "no commit" ] || now="${now:0:7}"
+      stop "the source moved from ${COMMIT:0:7} to $now during the run"
+    fi
+    COMMIT=""   # the build can hold files of two commits
+  fi
+  # No process runs an oversight plugin that was not there before.
+  if [ "$UNFINISHED_RESTART" = 1 ] || ! same_python "$BUILD/plugin.$PLUGIN_NAME" "$PLUGIN_DST" \
+     || { [ -d "$OVERSIGHT_DST" ] && ! same_python "$BUILD/plugin.$OVERSIGHT_NAME" "$OVERSIGHT_DST"; }; then
+    restart="Restart the gateway: the Python files of a plugin changed."
+    needed=true
+  fi
+
+  if [ "$DRY" = 0 ]; then write_unfinished "$needed"; fi
+  # A new profile is finished before the next one is made, as in the older run. A later run cannot tell
+  # that this one made it: it would keep the SOUL.md that Hermes puts there, and set no model.
+  for p in "${ROLES[@]}"; do
+    start_role "$p"
+    if [ "${CREATED_NOW[$p]}" = 1 ]; then
+      place_role "$p"
+      configure_role "$p"
+    fi
+  done
+  for p in "${ROLES[@]}"; do
+    if [ "${CREATED_NOW[$p]}" = 0 ]; then place_role "$p"; fi
+  done
+  place_dashboard
+  for p in "${ROLES[@]}"; do
+    if [ "${CREATED_NOW[$p]}" = 0 ]; then configure_role "$p"; fi
+  done
+  report_roles
+  if [ "$UPDATE" = 0 ]; then role_notes; fi
+  report_dashboard
+  open_points
+
+  if [ "$DRY" = 1 ]; then say "write $APPLIED"; return 0; fi
+  # projects.py puts the last line of a failed run into a sentence, so it ends without a full stop.
+  if [ "$CALL_FAILED" = 1 ]; then
+    die "the files are in place, but a call of hermes failed. Run it again. ${restart%.}"
+  fi
+  write_applied
+  if [ -n "$COMMIT" ]; then now="${COMMIT:0:7}"; else now="without a commit"; fi
+  echo "issue-flow $now is installed. $restart"
+}
+
+# ---- --uninstall beside the plugin that Hermes updates (contract 12.71) ----------------------
+# Its idle task calls projects.py update, and that would install everything again. So applied.json says
+# "uninstalled" before the first removal, and projects.py update then does nothing.
+TRACKED="$HERMES_ROOT/plugins/issue-flow"
+tracked() { [ -e "$TRACKED" ] || [ -L "$TRACKED" ]; }
+
+begin_uninstall() {
+  if ! tracked; then
+    if [ "$DRY" = 0 ]; then sweep; fi
+  elif [ "$DRY" = 1 ]; then
+    say "write $APPLIED"
+  else
+    open_build
+    ROWS=()
+    put_applied "" uninstalled
+  fi
+}
+
+end_uninstall() {
+  if tracked; then
+    echo "ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p default plugins remove issue-flow"
+  fi
+}
+
+# ./install.sh and --dashboard-plugin install less than an update does, so they do not switch the updates on.
+updates_are_off() {
+  if [ "$UNINSTALLED" = 1 ] && tracked; then
+    echo "ACTION NEEDED: the updates of issue-flow are off, because it was uninstalled here. Switch them on: bash $TRACKED/install.sh --all"
+  fi
+}
+
+uninstall_all() {
+  local p
+  take_lock
+  read_applied      # before begin_uninstall, which can replace the record
+  begin_uninstall
   for p in "${ROLES[@]}"; do uninstall_profile "$p"; done
-  exit 0
-fi
+  uninstall_dashboard
+  if [ -e "$APPLIED" ] && ! tracked; then
+    say "remove $APPLIED"
+    [ "$DRY" = 1 ] || rm -f "$APPLIED"
+  fi
+  end_uninstall
+}
 
-missing=()
-for p in "${ROLES[@]}"; do
-  [ -d "$(profile_dir "$p")" ] || missing+=("$p")
-done
-if [ "${#missing[@]}" -gt 0 ] && [ "$CREATE" = 0 ]; then
-  die "profile(s) not found under $HERMES_ROOT/profiles: ${missing[*]}. Create them with: $HERMES_BIN profile create <name> --no-alias, or re-run with --create-profiles."
-fi
+report_roles() {
+  local p
+  for p in "${ROLES[@]}"; do
+    echo "SUMMARY $p: skill=${S_SKILL[$p]} skills=${S_SKILLS[$p]} soul=${S_SOUL[$p]} guard=${S_GUARD[$p]} tools=${S_TOOLS[$p]} model=${S_MODEL[$p]}$([ "${CREATED_NOW[$p]}" = 1 ] && echo ' profile=created')"
+  done
+}
 
-for p in "${ROLES[@]}"; do
-  CREATED_NOW[$p]=0
-  S_SKILL[$p]="" S_SOUL[$p]="" S_GUARD[$p]="-" S_TOOLS[$p]="-" S_MODEL[$p]="-"
-  ensure_profile "$p"
-  install_skill "$p"
-  install_soul "$p" "${CREATED_NOW[$p]}"
-  if guarded "$p"; then install_guard "$p"; fi
-  if [ "$p" = "$PM_ROLE" ]; then install_planning_guard "$p"; fi
-  if [ "$p" = "$INTERVIEW_ROLE" ]; then install_planning_guard "$p" interview; fi
-  install_tools "$p"
-  if [ "${CREATED_NOW[$p]}" = 1 ]; then install_model "$p"; fi
-done
-
-for p in "${ROLES[@]}"; do
-  echo "SUMMARY $p: skill=${S_SKILL[$p]} skills=${S_SKILLS[$p]} soul=${S_SOUL[$p]} guard=${S_GUARD[$p]} tools=${S_TOOLS[$p]} model=${S_MODEL[$p]}$([ "${CREATED_NOW[$p]}" = 1 ] && echo ' profile=created')"
-done
-
-cat <<EOF
+role_notes() {
+  cat <<EOF
 
 After install, by hand:
   1. A shell hook runs only after consent. Approve it once for each guarded profile
@@ -957,3 +1897,67 @@ $(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE" "$INTERVIEW_ROLE"; do echo "        
      if-challenger served: rescan or restart the gateway after creating them. The interview (if-interviewer) is an
      ordinary conversation and needs that profile served too. The planning roles have no skill.
 EOF
+}
+
+# ---- main ---------------------------------------------------------------------------------
+if [ "$DASHBOARD" = 1 ]; then
+  if [ "$UNINSTALL" = 1 ]; then
+    take_lock
+    begin_uninstall
+    uninstall_dashboard
+    end_uninstall
+  else
+    check_dashboard_sources
+    take_lock
+    read_applied
+    check_dashboard_places
+    open_build
+    if [ "$DRY" = 0 ]; then FORGET_COMMIT=1; fi
+    build_plugin "$PLUGIN_NAME"
+    build_plugin "$OVERSIGHT_NAME"
+    place_dashboard
+    report_dashboard
+    updates_are_off
+  fi
+  exit 0
+fi
+
+COMMIT=""
+if [ "$ALL" = 1 ] && [ "$UNINSTALL" = 0 ]; then COMMIT="$(source_commit)"; fi
+check_sources
+if [ "$UNINSTALL" = 1 ]; then
+  if [ "$ALL" = 1 ]; then uninstall_all; exit 0; fi
+  take_lock
+  read_applied      # before begin_uninstall, which can replace the record
+  begin_uninstall
+  for p in "${ROLES[@]}"; do uninstall_profile "$p"; done
+  end_uninstall
+  exit 0
+fi
+if [ "$ALL" = 1 ]; then check_dashboard_sources; fi
+load_models
+
+if [ "$UPDATE" = 0 ]; then
+  find_missing
+  if [ "${#missing[@]}" -gt 0 ] && [ "$CREATE" = 0 ]; then
+    die "profile(s) not found under $HERMES_ROOT/profiles: ${missing[*]}. Create them with: $HERMES_BIN profile create <name> --no-alias, or re-run with --create-profiles."
+  fi
+fi
+if [ "$ALL" = 1 ]; then run_all; exit 0; fi
+
+take_lock
+read_applied
+OLD_SKILLS=()       # an older run removes no skill
+check_role_places
+open_build
+if [ "$DRY" = 0 ]; then FORGET_COMMIT=1; fi
+for p in "${ROLES[@]}"; do
+  start_role "$p"
+  place_role "$p"
+  record_role "$p"  # before the calls of hermes, because they take long and the run can end there
+  configure_role "$p"
+  record_role "$p"
+done
+report_roles
+role_notes
+updates_are_off

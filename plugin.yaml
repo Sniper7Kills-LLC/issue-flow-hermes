@@ -1,0 +1,3 @@
+name: issue-flow
+version: "0.1.0"
+description: "issue-flow on this machine: Hermes updates this checkout, and an idle task brings its files into use."
