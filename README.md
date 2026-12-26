@@ -176,7 +176,8 @@ The run replaces the skills, the guards, the scripts and the two plugins as a wh
 made in one of them is lost.
 
 A `SOUL.md` that differs from the one of the repository stays too, and no later update replaces it. The
-run prints a line with `SOUL.md kept` for each one. To get the rules of the repository, run this once:
+run prints a line that starts with `OPEN: the SOUL.md of` for each one. These lines stand directly before
+the last line. To get the rules of the repository, run this once:
 
 ```bash
 bash ~/.hermes/plugins/issue-flow/install.sh --all --force-soul
@@ -191,17 +192,20 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    checkout `~/.hermes/plugins/issue-flow/` to it. The files in use do not change yet.
 2. About once an hour, the plugin looks for running cards on the boards of this machine's projects.
    When no card runs, it brings the new version into use. When a card runs, or a board cannot be read,
-   the next look is about an hour later. A board that was deleted or archived does not count.
-3. The gateway is never restarted by an update. When the Python files of the Projects page changed, the
-   message says `a plugin of issue-flow still runs the old version.` That is so until you restart
-   the gateway.
+   the next look is about an hour later. A board that was deleted or archived does not count. When the
+   new version drops a skill, the update removes it from the profile. A skill of your own, with a name
+   that issue-flow does not use, is never touched.
+3. The gateway is never restarted by an update. When the Python files of the Projects page or of the
+   oversight plugin changed, the message says `a plugin of issue-flow still runs the old version.` That
+   is so until you restart the gateway.
 
 You see it at three places:
 
 - The foot of the Projects page says which version is in use, and why a new one waits. A notice says when
   a restart is needed, when an update stopped or failed, or when a point needs a person.
 - The Discord channel of each project of this machine gets a message when a restart is needed, and when an
-  update stopped or failed. An update that waits for a card gives no message.
+  update stopped or failed. An update that waits for a card gives no message, and a point that needs a
+  person gives none either.
 - This command says which commit is in use, and whether `main` is ahead:
 
 ```bash
@@ -213,13 +217,23 @@ python3 ~/.hermes/issue-flow/projects.py version
 | Case | What happens | What you do |
 |---|---|---|
 | A new version needs a new profile | The update stops: `the profile <name> is missing; run install.sh --all --create-profiles by hand` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles` |
-| You edited a `SOUL.md` | It stays, and no message says so | Compare it with `~/.hermes/plugins/issue-flow/profiles/<name>/SOUL.md` and take over what you want. Or overwrite it as in point 2 |
+| You edited a `SOUL.md` | It stays, and this is a point that needs a person: `the SOUL.md of <name> was edited and stays; the new text is in <checkout>/profiles/<name>/SOUL.md` | Compare the two files and take over what you want. Or overwrite it as in point 2 |
+| You edited the entry of a guard in the `config.yaml` of a profile | It stays, and this is a point that needs a person: `the guard entry of <name> in config.yaml was edited and stays` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all` to replace this entry. The other hooks stay. Or leave yours |
+| The `config.yaml` of a read-only role has other `pre_tool_call` hooks and no entry of the guard | The profile runs without the guard, and this is a point that needs a person: `the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. It prints the entry and does not add it. Add it to the list by hand, and approve it as in step 1 of [the install by hand](#install-by-hand) |
+| A new version has no role for a profile any more | The profile stays with everything in it, and this is a point that needs a person: `the profile <name> belongs to no role any more and stays` | Delete the profile when you do not need it. Or leave it |
 | The page or the oversight plugin declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
-| The Python files of the page changed | The new version is in use, and the page asks for a restart | Run `hermes -p default gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
+| The Python files of a plugin changed: the page or the oversight plugin | The new version is in use, and the page asks for a restart | Run `hermes -p default gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
 | The plugin itself asks for more rights, or the scan does not give `safe` | Hermes keeps the old version and tells you once | Run `hermes -p default plugins update issue-flow` and read what it says. No option takes a version with the verdict `dangerous` |
 
+The message of `projects.py update` and a notice on the page name each point that needs a person, for
+example `1 point needs a person: the guard entry of if-checker in config.yaml was edited and stays.` No
+channel gets it. A point that you settled can still stand there until the next version comes into use. After
+a run of `install.sh --all` by hand, it goes at the next look.
+
 Run `install.sh` by hand only while no card runs. After an update that stopped, the version before stays in
-use.
+use. Use the `install.sh` of the checkout, as above. Another clone does not help for long: after its
+`./install.sh`, the next look without a running card brings the version of the checkout back. For another
+version, use point 6.
 
 ### 5. Stop
 
@@ -248,6 +262,16 @@ hermes -p default plugins auto-update off
 Hermes still looks at `main` once a day and says when it is ahead, but it updates no plugin by itself. A
 version that is already in the checkout still comes into use. To start the updates again, run
 `hermes -p default plugins auto-update on`.
+
+To take issue-flow off this machine, run these two lines in this order, while no card runs. The first one
+also removes the two plugins. Do the steps that its output names:
+
+```bash
+bash ~/.hermes/plugins/issue-flow/install.sh --all --uninstall
+hermes -p default plugins remove issue-flow
+```
+
+The end of [the install by hand](#install-by-hand) says what stays, and what happens without the second line.
 
 ### 6. Go back
 

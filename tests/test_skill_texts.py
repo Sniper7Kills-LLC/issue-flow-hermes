@@ -1078,7 +1078,9 @@ class ReadmeInstallTest(TextCase):
         "4. What is never done by itself": [],
         "5. Stop": [VERSION,
                     f"{INSTALL} --force --ref <full commit id>",
-                    "hermes -p default plugins auto-update off"],
+                    "hermes -p default plugins auto-update off",
+                    f"bash {CHECKOUT}/install.sh --all --uninstall",
+                    "hermes -p default plugins remove issue-flow"],
         "6. Go back": [f"{INSTALL} --force --ref <full commit id> && python3 {CHECKOUT}/scripts/projects.py update"],
         "7. Follow `main` again": [f"hermes -p default plugins remove issue-flow && {INSTALL} --enable",
                                    f"python3 {CHECKOUT}/scripts/projects.py update"],
@@ -1129,11 +1131,28 @@ class ReadmeInstallTest(TextCase):
         for title, rules in {
             "1. Install": ["Run it while no card runs. This run does not look for running cards."],
             "2. From an install by hand": [
-                "A `SOUL.md` that differs from the one of the repository stays too, and no later update replaces it.",
+                "A `SOUL.md` that differs from the one of the repository stays too, and no later update replaces it. The "
+                "run prints a line that starts with `OPEN: the SOUL.md of` for each one.",
                 "It overwrites each `SOUL.md` of the 14 profiles that differs, also one that you edited. It makes no copy."],
             "3. What happens then": [
-                "The gateway is never restarted by an update."],
-            "5. Stop": ["Take the value of `applied` as the commit id."],
+                "When the new version drops a skill, the update removes it from the profile. A skill of your own, with a "
+                "name that issue-flow does not use, is never touched.",
+                "The gateway is never restarted by an update. When the Python files of the Projects page or of the "
+                "oversight plugin changed, the message says",
+                "An update that waits for a card gives no message, and a point that needs a person gives none either."],
+            "4. What is never done by itself": [
+                "The message of `projects.py update` and a notice on the page name each point that needs a person, for "
+                "example `1 point needs a person: the guard entry of if-checker in config.yaml was edited and stays.` "
+                "No channel gets it.",
+                "| Run `bash ~/.hermes/plugins/issue-flow/install.sh --all` to replace this entry. The other hooks stay. "
+                "Or leave yours |",
+                "| The Python files of a plugin changed: the page or the oversight plugin |",
+                "Another clone does not help for long: after its `./install.sh`, the next look without a running card "
+                "brings the version of the checkout back."],
+            "5. Stop": [
+                "Take the value of `applied` as the commit id.",
+                "To take issue-flow off this machine, run these two lines in this order, while no card runs.",
+                "The end of [the install by hand](#install-by-hand) says what stays"],
             "6. Go back": [
                 "This works only for a commit that has the file `plugin.yaml` at the top of the repository."],
             "7. Follow `main` again": ["An install without `--ref` alone keeps the pin."],
@@ -1153,6 +1172,16 @@ class ReadmeInstallTest(TextCase):
              "the profile ${names#, } is missing; run install.sh --all --create-profiles by hand", self.installer),
             ("plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand",
              "plugins/$name/plugin.yaml declares something new; run install.sh --all by hand", self.installer),
+            ("the SOUL.md of <name> was edited and stays; the new text is in <checkout>/profiles/<name>/SOUL.md",
+             'echo "OPEN: the SOUL.md of $p was edited and stays; the new text is in $REPO/profiles/$p/SOUL.md"',
+             self.installer),
+            ("the guard entry of <name> in config.yaml was edited and stays",
+             'echo "OPEN: the guard entry of $p in config.yaml was edited and stays"', self.installer),
+            ("the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks",
+             'echo "OPEN: the guard of $p is not registered, because its config.yaml has other pre_tool_call hooks"',
+             self.installer),
+            ("the profile <name> belongs to no role any more and stays",
+             'echo "OPEN: the profile $p belongs to no role any more and stays"', self.installer),
         ]:
             with self.subTest(message=quoted):
                 self.assertIn(f"`{quoted}`", table)
