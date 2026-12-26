@@ -7228,7 +7228,7 @@ Issue #125, the second step of the split in section 12.63. Who starts `install.s
 The runs without the new options keep their output, their steps and their exit codes. The one exception is a folder on
 another file system, below. Section 12.71 adds what the older runs do with `applied.json`, and what `--uninstall` writes and
 prints when the tracked plugin is there. Since section 12.75 they take the lock too, record what they wrote, and say when the updates
-are off.
+are off. Since section 12.82 no run deletes a skill that was changed: it moves the folder to `replaced-skills/` and names it.
 
 #### Whole files and folders, in every mode
 
@@ -7242,11 +7242,12 @@ are off.
   process that looks then finds no skill or no plugin. It never finds a part of one.
 - A run that ends between the two renames puts the old folder back. A run that is killed (SIGKILL, no power) cannot do
   that. The next run that installs then brings the new folder.
-- Each run that is not a dry run first removes the build folders of runs that stopped halfway. A run at work holds a
+- Each run that is not a dry run removes the build folders of runs that stopped halfway. `--update` does so after its last stop. A changed
+  skill in such a folder goes to `replaced-skills/` first (section 12.82). A run at work holds a
   lock on its build folder, and that one stays.
 - A new file keeps the mode of the file that it replaces. The scripts and the two files of the planning guard get 755. A
   link at the place of a file or a folder is replaced, and its target stays as it is.
-- When `skills/` or `hooks/` is on another file system than its profile, or `plugins/` or `issue-flow/` than the target,
+- When `skills/`, `hooks/` or `replaced-skills/` (section 12.82) is on another file system than its profile, or `plugins/` or `issue-flow/` than the target,
   no rename into it is possible. A mount of its own counts too, also from the same disk. The run ends with exit 1 before
   its first write:
 
@@ -7281,7 +7282,7 @@ the registry. A dry run takes no lock.
 
 **`<target>/issue-flow/applied.json`** says what is installed. A run with `--all` or `--update` that succeeded writes it
 last. Only one other run makes it: `--uninstall`, when the tracked plugin is there (section 12.71). Section 12.71 also adds
-the keys `guards` and `skills`, and says when an older run writes a file that is there. The form without the two keys:
+the keys `guards` and `skills`, and says when an older run writes a file that is there. Section 12.82 adds `skillSums`. The form without the three keys:
 
 ```
 {"version": 1, "commit": "<40 hex>", "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}}
@@ -7294,7 +7295,7 @@ the keys `guards` and `skills`, and says when an older run writes a file that is
   the run kept, it has the older checksum. Without an older one, the profile is not in `souls`. A profile that is no role
   any more keeps its checksum (section 12.71).
 - `--uninstall` with `--all` removes the file and says `remove <target>/issue-flow/applied.json`. When the tracked plugin is there, section 12.71 holds instead.
-  Before that, the run removes the skills that the file names (section 12.73).
+  Before that, the run removes the skills that the file names (section 12.73), and keeps the changed ones in `replaced-skills/` (section 12.82).
 
 **A run that stops halfway.** Directly before the first rename, and before a new profile, `--all` and `--update` write
 `applied.json` without a commit and with the key `unfinished`. Section 12.71 adds the keys `guards` and `skills` to the file
@@ -7309,7 +7310,8 @@ and to `unfinished`. The form without them:
   before it had true.
 - `unfinished.souls` has the checksum of each `SOUL.md` that this run is going to write.
 - `unfinished.guards` follows the same rule for the guard entries. `unfinished.skills` has the older names of the skills and
-  the new ones together (section 12.71), without a skill of the operator (section 12.75).
+  the new ones together (section 12.71), without a skill of the operator (section 12.75). `unfinished.skillSums` has the checksum of each skill
+  that this run is going to write (section 12.82).
 - A run that ends well writes the file without `unfinished`. Its last line asks for the restart also when
   `unfinished.restart` was true.
 - A `SOUL.md` counts as not edited when its checksum is in `souls` or in `unfinished.souls`. When the file in place has the
@@ -8281,7 +8283,7 @@ restart, exit code 3, and `commit`, `appliedAt` and `uninstalled` in `applied.js
 #### Open points
 
 `--all` and `--update` print one line for each point that needs a person. The lines stand directly before the last line. When there is
-no such point, there is no line that starts with `OPEN: `. Section 12.75 adds three texts. The four texts of this section:
+no such point, there is no line that starts with `OPEN: `. Section 12.75 adds three texts, and section 12.82 two. The four texts of this section:
 
 ```
 OPEN: the SOUL.md of if-pm was edited and stays; the new text is in <repo>/profiles/if-pm/SOUL.md
@@ -8291,7 +8293,7 @@ OPEN: the profile if-old belongs to no role any more and stays
 ```
 
 - First come the lines for `SOUL.md`, then those for the guards, then those for the profiles. Within the first two kinds, the order is the
-  one of the roles. The lines for the skills of section 12.75 stand after those for `SOUL.md`. Its two kinds for the guards stand after the
+  one of the roles. The lines for the skills of sections 12.75 and 12.82 stand after those for `SOUL.md`. The two kinds of 12.75 for the guards stand after the
   guards of this section.
 - `--all` by hand never replaces a `SOUL.md` that differs, without `--force-soul` (12.65). So it prints the first line also for one that is only older.
 - A dry run prints the lines too. After a failed call of `hermes`, they are the last lines on stdout, and the last line is on stderr.
@@ -8299,7 +8301,7 @@ OPEN: the profile if-old belongs to no role any more and stays
 
 #### The record
 
-The whole form of a finished `applied.json`:
+The whole form of a finished `applied.json`, but for the key `skillSums` of section 12.82, which stands after `skills`:
 
 ```
 {"version": 1, "commit": "<40 hex>", "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}, "guards": {"if-pm": "<sha256>", ...}, "skills": {"if-pm": ["issue-flow-pm", ...], ...}}
@@ -8312,7 +8314,7 @@ The whole form of a finished `applied.json`:
 - A file of 12.65 without the two keys is read as one with empty ones. So the first run removes no skill, and it records an entry that is
   equal to the one of this version.
 
-While a run writes, and after a run that failed, `unfinished` has the two keys too:
+While a run writes, and after a run that failed, `unfinished` has the two keys too, and `skillSums` (section 12.82):
 
 ```
 "unfinished": {"restart": true, "souls": {"if-pm": "<sha256>"}, "guards": {"if-pm": "<sha256>"}, "skills": {"if-pm": ["issue-flow-pm", "new-skill", "old-skill"], ...}}
@@ -8375,11 +8377,12 @@ write that does not read back. That one has the text and the step by hand of the
 if-pm: remove skill old-name
 ```
 
-- It goes away by one rename into the build folder (12.65). The new skills are in place before that.
+- It goes away by one rename into the build folder (12.65). The new skills are in place before that. A folder that was changed goes to
+  `replaced-skills/` instead, with its line (section 12.82).
 - A skill that the record does not name is not removed. `--update` does not replace it either, also when this version has a skill with the
-  same name. `--all` by hand does (section 12.75).
+  same name. `--all` by hand does (section 12.75), and keeps the folder in `replaced-skills/` (section 12.82).
 - `--uninstall` removes the skills of the record too (section 12.73). It keeps a skill of the operator that has the name of one of this version
-  (section 12.78).
+  (section 12.78), and a changed skill in `replaced-skills/` (section 12.82).
 - A record that somebody broke leads to no other folder. A name counts only when the whole of it matches `[a-z0-9][a-z0-9_-]*`, and a profile
   only when it matches `if-[a-z0-9-]+`. Any other name is left out.
 
@@ -8391,14 +8394,15 @@ before their first change of the target. The other keys stay, but for what secti
 - So the next look of the idle task brings the tracked version back.
 - When they change nothing, `commit` stays. When `commit` is null already and there is nothing to add, they do not write the file. When there
   is no file, they make none. A file that cannot be read stays as it is.
-- Their output does not change, but for the last line of section 12.75 after an uninstall.
-- `./install.sh` writes the skills and the checksums of the guard entries and of the `SOUL.md` files that it wrote or found equal into the file
-  (section 12.75). `--force-soul` has no rule of its own any more.
+- Their output does not change, but for the last line of section 12.75 after an uninstall and the lines on changed skills of section 12.82.
+- `./install.sh` writes the skills and the checksums of the guard entries, of the `SOUL.md` files and of the skills that it wrote or found equal into the file
+  (sections 12.75 and 12.82). `--force-soul` has no rule of its own any more.
 
 #### Uninstall beside the tracked plugin
 
 When `<target>/plugins/issue-flow` is there, each run with `--uninstall` writes this `applied.json` before its first removal. When the older record
-has the key `skills`, the new one has it too: first with the names of the skills, and with `{}` after the skills are gone (section 12.78).
+has the key `skills`, the new one has it too: first with the names of the skills, and with `{}` after the skills are gone (section 12.78). `skillSums`
+goes with it (section 12.82).
 
 ```
 {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "uninstalled": true}
@@ -8717,7 +8721,7 @@ if-pm: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call i
 
 `--uninstall` and `--all --uninstall` read `applied.json` before they replace or remove it. For each role, they remove its skills of this version, and
 each skill that `skills` or `unfinished.skills` names. A folder with the name of a skill of this version that issue-flow did not place stays
-(section 12.78). The line is the one of the other skills:
+(section 12.78). A folder that was changed goes to `replaced-skills/`, with one more line (section 12.82). The line is the one of the other skills:
 
 ```
 if-pm: remove skill <profile>/skills/old-name
@@ -8845,11 +8849,12 @@ A folder `<profile>/skills/<name>` is not from issue-flow when all of these are 
 - This version gives a skill `<name>` to the role.
 - The folder is there and differs from that skill.
 - `applied.json` has the key `skills`, and neither `skills` nor `unfinished.skills` names it for this profile.
+- The checksum of the folder is not recorded for this profile (section 12.82).
 
 | Run | What happens |
 |---|---|
 | `--update` | The folder stays as it is. `skills` in the new record does not name it. A later version without this skill does not remove it |
-| `--all` by hand | It is replaced and recorded, as before |
+| `--all` by hand | It is replaced and recorded. The old folder goes to `replaced-skills/`, with its line (section 12.82) |
 | `./install.sh` | The same as `--all` |
 
 `--update` prints this line in the middle of its output, and then the open point:
@@ -8862,9 +8867,10 @@ OPEN: the skill <name> of <profile> is not from issue-flow and stays; this versi
 - In the SUMMARY line, `skill=` has the word `kept`, and `skills=` does not have the name.
 - `unfinished.skills` never names such a skill when the run writes it. `--all` adds the name directly after it replaced the folder. So a run that
   stops before that leaves the folder to the operator, and one that stops after it does not forget the skill.
-- An `applied.json` without the key `skills` says nothing about the folder. Then `--update` replaces it, as before.
+- An `applied.json` without the key `skills` says nothing about the folder. Then `--update` replaces it, and keeps the old folder in
+  `replaced-skills/` (section 12.82).
 - `--uninstall` leaves this folder too, and removes only the skills that issue-flow placed (section 12.78). The operator gives his folder another
-  name only before `--all` by hand. The README says this.
+  name only before `--all` by hand. Without the new name, he finds it in `replaced-skills/`. The README says this.
 
 #### The lock
 
@@ -8931,7 +8937,7 @@ OPEN: the guard of <profile> is registered and not approved, so a gateway skips 
 
 When `applied.json` is there, `./install.sh` adds for each role:
 
-- to `skills`, the names of its skills of this version;
+- to `skills`, the names of its skills of this version, and to `skillSums` their checksums (section 12.82);
 - to `souls`, the checksum of a `SOUL.md` that it wrote or found equal;
 - to `guards`, the checksum of a guard entry that it wrote or found equal.
 
@@ -8962,10 +8968,11 @@ OPEN: the guard entry of <profile> has a new timeout or fail_closed; a running g
 
 1. each `SOUL.md` that stays (12.71);
 2. each skill that is not from issue-flow;
-3. each guard that is not registered, and each entry that was edited (12.71);
-4. each guard that is not approved;
-5. each entry with a new `timeout` or `fail_closed`;
-6. each profile that is no role any more (12.71).
+3. each skill that was changed, and then the one line for skills without a checksum (12.82);
+4. each guard that is not registered, and each entry that was edited (12.71);
+5. each guard that is not approved;
+6. each entry with a new `timeout` or `fail_closed`;
+7. each profile that is no role any more (12.71).
 
 Within each kind, the order is the one of the roles.
 
@@ -9094,7 +9101,7 @@ When `applied.json` has the key `skills`, the run looks at each folder `<profile
 
 | The folder | What happens |
 |---|---|
-| `skills` or `unfinished.skills` names it for this profile | It is removed, also when somebody edited it |
+| `skills` or `unfinished.skills` names it for this profile | It is removed. When somebody changed it, it goes to `replaced-skills/` with its line (section 12.82) |
 | Not named, and equal to the skill of this version | It is removed |
 | Not named, and different from the skill of this version with that name | It stays, with the line below |
 | Not named, and this version has no skill with that name | It stays, without a line, as before |
@@ -9107,13 +9114,15 @@ if-pm: skill <name> is not from issue-flow and stays
 - In the SUMMARY line, `skill=` has the word `kept`: `removed+kept`, or `kept` alone when the run removed no skill of this profile. `skills=`
   and `removed=` do not count the folder. Both rules are the ones of `--update` (12.75).
 - The run builds a skill of this version only when it must compare it. It does so before its first change. A build that fails stops the run there.
-- Without `applied.json`, or without the key `skills`, nothing says who placed a folder. Then the run removes each skill of this version by its
-  name, with the output and the record of before.
+- Without `applied.json`, or without the key `skills`, nothing says who placed a folder. Then the run takes each skill of this version away by its
+  name. One that differs from this version goes to `replaced-skills/`, and one line stands for all (section 12.82). The rest of the output and
+  the record are the ones of before.
 - The name check of 12.71 stays.
 
 #### The record beside the tracked plugin
 
-This holds when `<target>/plugins/issue-flow` is there and `applied.json` has the key `skills`.
+This holds when `<target>/plugins/issue-flow` is there and `applied.json` has the key `skills`. Each form also has the key `skillSums` after `skills`:
+the checksums of these skills in the first one, and `{}` in the second one (section 12.82).
 
 1. Before the first removal, the run writes `uninstalled` and `commit` null. `skills` has the names of the older `skills` and
    `unfinished.skills` as one list for each profile. `unfinished` is gone:
@@ -9132,19 +9141,17 @@ This holds when `<target>/plugins/issue-flow` is there and `applied.json` has th
 - A folder that the operator makes after the uninstall is in no list. A later `--uninstall` leaves it.
 - `--dashboard-plugin --uninstall` removes no skill, so it writes only the first record. `skills` stays as it was.
 - `souls` is empty and `guards` is left out, as before.
-- `--all` by hand installs everything again and records it. It replaces a folder of the operator with the name of one of its skills (12.75).
+- `--all` by hand installs everything again and records it. It replaces a folder of the operator with the name of one of its skills (12.75), and
+  keeps it in `replaced-skills/` (section 12.82).
 - `./install.sh` and `./install.sh --dashboard-plugin` keep `uninstalled`, and their last line is the one of 12.75.
 
 Without the tracked plugin, the record does not change with this section. `--uninstall` leaves `applied.json` as it is, and
-`--all --uninstall` removes it (12.65). So a second run there can still remove a folder of the operator with the name of one of our skills:
-
-- After `--uninstall`, the record still names the skills. A second `--uninstall` removes a folder that the operator made in between.
-- After `--all --uninstall`, there is no record. A second uninstall removes each skill of this version by its name, also a folder that the
-  first one kept.
+`--all --uninstall` removes it (12.65). A second run there does not delete a folder that the operator made in between with the name of one of our
+skills. It moves the folder to `replaced-skills/` and says so (section 12.82).
 
 #### README
 
-The row of point 4 on a skill with the same name ends with: `Without the new name, this run deletes your folder. An uninstall keeps it`.
+The row of point 4 on a skill with the same name says that `--all` moves the folder to `replaced-skills/`, and ends with `An uninstall keeps it`.
 
 #### Tests
 
@@ -9154,7 +9161,7 @@ The row of point 4 on a skill with the same name ends with: `Without the new nam
   is there once, the SUMMARY line is asserted in whole, and no other skill is left. The dry run of each changes nothing.
 - The same beside the tracked plugin, with the whole record, and after `--dashboard-plugin --uninstall`, twice.
 - Both runs are killed after the third removal and run again, with and without the tracked plugin. The record in between has the names of
-  `skills` and of `unfinished.skills`. A recorded skill that was edited after the stop goes too.
+  `skills` and of `unfinished.skills`. A recorded skill that was edited after the stop goes to `replaced-skills/`.
 - A folder that the operator makes after a whole uninstall stays with both runs. Then `--all` installs and records everything.
 - A folder that is not named and is equal to the one of this version goes.
 - Without the key `skills` and without the file: the whole output and the whole record, with and without the tracked plugin.
@@ -9358,13 +9365,15 @@ where a changed skill goes.
 - `ChangedSkills`: a new file `references/notes.md` in one skill and a changed `SKILL.md` in another one, while a new version changes both. The runs are
   `--update`, `--all`, `./install.sh`, `--uninstall` and `--all --uninstall`, each with its dry run. The folder byte for byte, the exact lines,
   the whole record, and no word of a changed file in the output.
-- The same class: a skill that the new version does not have, a skill of the operator that `--all` and `./install.sh` replace, and one in a record
-  without `skillSums`. An unchanged skill with `__pycache__`. A change that the new version makes too. A changed executable bit and a link. A pipe.
+- The same class: a skill that the new version does not have. An unchanged skill with `__pycache__`. A change that the new version makes too. A changed
+  executable bit, a link in the folder, a link at its place, and a pipe.
 - A record without `skillSums` and no record, and the version after it. Two changes with the same time. A file of the operator in
   `replaced-skills/`, after every kind of run. A folder that is changed between the checksum and the rename. #163 with both runs.
-- `KilledWithAChangedSkill`: a kill before and after each command that changes a file, from the first rename of the changed skill to the end of the run, for
-  each of the five runs. Then the same run again. The text of the operator is at one place, and the record is the one of a clean run. A build folder of an
-  older version. A signal between the two renames.
+- `KilledWithAChangedSkill` and its four subclasses: a kill before the first rename of the changed skill and after each later command that changes a
+  file, to the end of the run. One class for each of the five runs. Then the same run again. The text of the operator is at one place, and the
+  record is the one of a clean run. `EndedWithAChangedSkill`: another signal between the two renames.
+- `LeftBuildFolders`: the cleanup in each kind of run, the names of the older versions, a folder without a known place, and an update that stops.
+- `ReplacedSkillOfTheOperator`: `--all` and `./install.sh`, each with a record with and without `skillSums`.
 - The classes from 12.65 on assert the whole new record.
 
 `tests/test_self_update.py`, `WholeWay`: `open` has the line after an update. `tests/test_skill_texts.py`, `ReadmeInstallTest`: the two rows and the

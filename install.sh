@@ -60,7 +60,7 @@
 #                      --dry-run and --uninstall, and not --dashboard-plugin. A run that succeeded writes
 #                      <target>/issue-flow/applied.json last: the commit that is installed (null when the
 #                      source is no Git checkout or has uncommitted changes), the time, the checksum of
-#                      each SOUL.md and of each guard entry in config.yaml, and the names of the skills.
+#                      each SOUL.md, of each guard entry in config.yaml and of each skill, and the names of the skills.
 #                      While it writes, and after a run that failed halfway, the commit is null and the key
 #                      "unfinished" says what is open. It removes a skill that applied.json names and that
 #                      this version does not have. It replaces a guard entry that differs, and a skill of
@@ -78,6 +78,9 @@
 #                      the checks and directly before the first write. When it does not exit with 0, the
 #                      run stops with exit 3.
 #   -h, --help
+#
+# No run deletes a skill that you or an agent changed. The new version comes into use, and the old folder goes to
+# <profile>/replaced-skills/<skill>-<time>/. A line names it. No run removes anything there.
 #
 # One run at a time: each run but a dry run takes a lock. When another run is at work, it stops with exit 3
 # and changes nothing.
