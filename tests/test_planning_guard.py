@@ -191,6 +191,105 @@ class CopyOfTheMainPlan(Base):
                 self.assertIn(self.TEXT, self.term(command) or "")
         self.assertIsNone(self.ev("write_file", path=str(self.F / "docs/specs/programme.md"), content="x"))
 
+    def make_copy(self):
+        (self.F / "docs/specs/program/features").mkdir(parents=True)
+        (self.F / "docs/specs/features").mkdir()
+        for name in ("program/a.md", "program/features/b.md", "features/c.md"):
+            (self.F / "docs/specs" / name).write_text("x\n")
+
+    def commit_copy(self):
+        self.make_copy()
+        git("add", "-A", cwd=self.F)
+        git("commit", "-q", "-m", "copy", cwd=self.F)
+
+    def refuse_git(self, sub, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.term(command), "git %s: %s" % (sub, self.TEXT))
+
+    def allow(self, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertIsNone(self.term(command))
+
+    FORMS = {"add": "add %s", "commit": "commit -m x %s", "mv": "mv %s docs/specs/z.md", "rm": "rm -r %s",
+             "restore": "restore %s"}
+
+    def test_git_on_a_path_of_the_copy_in_a_room_turn(self):
+        """A path at or below the copy is refused, also when there is no copy."""
+        for made in (False, True):
+            if made:
+                self.make_copy()
+            for sub, form in self.FORMS.items():
+                self.refuse_git(sub, *(command % (form % path) for path in (
+                    "docs/specs/program", "docs/specs/program/", "docs/specs/program/a.md", "./docs/x/../specs/program/a.md",
+                    "-- docs/specs/program/a.md", "docs/specs/program/*", "'docs/specs/program/*.md'",
+                    "idea.md docs/specs/program/a.md", "F/docs/specs/program/a.md", ":/docs/specs/program/a.md")
+                    for command in ("cd F && git %s", "git -C F %s")))
+                self.refuse_git(sub, "git -C F/docs/specs " + form % "program/a.md",
+                                "cd F/docs && git -C specs " + form % "-- program/a.md",
+                                "P=docs/specs/program; cd F && git " + form % "$P/a.md")
+        self.refuse_git("mv", "cd F && git mv idea.md docs/specs/program/a.md")
+        self.refuse_git("commit", "cd F && git commit docs/specs/program/a.md -m x",
+                        "cd F && git commit --only --message x docs/specs/program/a.md")
+        self.refuse_git("rm", "cd F && git rm --cached docs/specs/program/a.md", "cd F && git rm -rf docs/specs/program")
+        self.refuse_git("restore", "cd F && git restore --staged docs/specs/program/a.md",
+                        "cd F && git restore -s HEAD~1 docs/specs/program/a.md")
+
+    def test_git_on_a_path_that_holds_the_copy(self):
+        self.make_copy()
+        for sub, form in self.FORMS.items():
+            self.refuse_git(sub, *("cd F && git " + form % path for path in (
+                "docs/specs", "docs/", "docs", ".", "F", ":/", "-- .", "docs/specs/prog*", "'docs/*'", "'*.md'", "docs/*",
+                "'docs/specs/p\\rogram/a.md'", "docs/{specs,x}/a.md", "':(icase)docs/specs/PROGRAM/a.md'", "':!idea.md'",
+                "\"$UNSET\"", "$(cat S/list)")))
+            self.refuse_git(sub, "cd F/docs/specs && git " + form % ".", "git -C F/docs " + form % "specs",
+                            "cat S/list | xargs git -C F " + form % "", "find F -exec git -C F " + form % "{}" + " \\;")
+
+    def test_git_on_the_whole_tree_with_a_copy(self):
+        self.make_copy()
+        self.refuse_git("add", "cd F && git add -A", "cd F && git add -u", "cd F/docs/specs/features && git add --all",
+                        "cd F && git add -p -U 3", "cd F && git add --chmod +x -A", "cd F && git add -A .",
+                        "cd F && git add --pathspec-from-file=S/list", "cd F && git add --pathspec-from S/list")
+        self.refuse_git("commit", "cd F && git commit -am x", "cd F && git commit --all -m x", "cd F && git commit -qa -m x",
+                        "cd F && git commit -p", "cd F && git commit --interactive", "A=-a; cd F && git commit $A -m x",
+                        "cd F && git commit -m x --pathspec-from-file S/list")
+        self.refuse_git("restore", "cd F && git restore -p", "cd F && git restore --pathspec-from-file=S/list")
+        self.refuse_git("rm", "cd F && git rm --pathspec-from-file=S/list")
+
+    def test_git_beside_the_copy_is_allowed(self):
+        self.make_copy()
+        self.allow("cd F && git add idea.md docs/specs/spec.md docs/specs/features && git commit -m x",
+                   "cd F && git add docs/specs/*.md && git commit -m 'spec: draft'", "cd F/docs/specs/features && git add .",
+                   "cd F && git add 'docs/specs/features/*.md' ':/idea.md' docs/specs/programme.md",
+                   "cd F && git add -A idea.md docs/specs/features", "cd F && git add -u docs/specs/spec.md",
+                   "cd F && git commit -m . docs/specs/spec.md", "cd F && git commit -m docs/specs/program",
+                   "cd F && git commit --message docs", "cd F && git commit -uall -m x", "cd F && git commit --amend --no-edit",
+                   "cd F && git commit -m \"$(cat <<'EOF'\nspec: a\nEOF\n)\"", "cd F && git commit -F S/message",
+                   "cd F && git mv docs/specs/spec.md docs/specs/spec-v2.md", "cd F && git rm docs/specs/features/c.md",
+                   "cd F && git restore idea.md", "cd F && git restore --source HEAD --staged docs/specs/spec.md",
+                   "cd F && git status && git diff docs/specs/program && git log -- docs/specs/program")
+
+    def test_the_usual_commits_without_a_copy(self):
+        self.allow("cd F && git add -A && git commit -m x", "cd F && git add . && git commit -am x", "cd F && git add docs/specs",
+                   "cd F && git commit -m x docs", "cd F && git rm -r --cached docs/specs", "cd F && git restore --staged .",
+                   "cd F && git restore docs", "cd F && git restore --source=HEAD docs", "cd F && git add '*.md'")
+
+    def test_a_copy_that_only_git_knows(self):
+        """The folder is gone, but git can bring it back or record that it is gone."""
+        self.commit_copy()
+        shutil.rmtree(self.F / "docs/specs/program")
+        self.refuse_git("restore", "cd F && git restore .", "cd F && git restore docs/specs")
+        self.refuse_git("add", "cd F && git add -A")
+        self.refuse_git("commit", "cd F && git commit -am x")
+        git("add", "-A", cwd=self.F)
+        self.allow("cd F && git restore docs/specs", "cd F && git add -A")
+        self.refuse_git("restore", "cd F && git restore --staged .", "cd F && git restore -S docs",
+                        "cd F && git restore --source=HEAD .", "cd F && git restore -sHEAD .", "cd F && git restore -s $UNSET .")
+        git("commit", "-q", "-m", "gone", cwd=self.F)
+        self.allow("cd F && git restore --staged .", "cd F && git restore --source HEAD .")
+        self.refuse_git("restore", "cd F && git restore --source HEAD~1 .", "cd F && git restore --source no-such-commit .")
+
     def test_another_session_of_the_pm(self):
         (self.O / "docs" / "specs" / "program").mkdir()
         (self.O / "link").symlink_to(self.O / "docs" / "specs" / "program")

@@ -836,11 +836,11 @@ def hand_off_idea(slug, body):
         raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
     flags = {}
     for key in ("dryRun", "discordCreate"):
-        flags[key] = False if body.get(key) is None else body[key]
-        if not isinstance(flags[key], bool):
+        flags[key] = body.get(key, False)
+        if not isinstance(flags[key], bool):   # null too: it must not start a real run
             raise PluginError(400, f"{key} is not valid: true or false")
     args, only = ["idea", "hand-off", "--slug", slug], body.get("only")
-    if only is not None:
+    if "only" in body:
         if not isinstance(only, list) or not only or not all(
                 isinstance(name, str) and name.strip() and len(name) <= 200 and "," not in name
                 and not CONTROL.search(name) for name in only):

@@ -975,7 +975,7 @@ on stdout and exit 2). Standard library only.
    - git: the read-only list, and also `add`, `commit`, `mv`, `rm`, `restore` and `init`
      when the repository the command works on (the working directory, or `-C <dir>`) is a
      planning folder; never `push`, `remote`, `config`, `clone`, `submodule`, `worktree` or
-     any other state change;
+     any other state change. None of them changes `docs/specs/program/` (12.32);
    - blocked whatever their arguments: `npm`, `npx`, `pnpm`, `yarn`, `bun`, `deno`, `node`,
      `pip`, `pip3`, `pipx`, `uv`, `uvx`, `poetry`, `pipenv`, `cargo`, `go`, `make`, `cmake`,
      `docker`, `podman`, `composer`, `gem`, `bundle`, `dotnet`, `mvn`, `gradle`,
@@ -3306,6 +3306,18 @@ docs/specs/program/ is a read-only copy of the main plan; change the plan with i
 
 - In a room turn each write there is refused: `write_file`, `patch` and a write of a `terminal`
   command. The text is the reason in the message of 12.6, after the name of the tool or command.
+- In a room turn, `git add`, `commit`, `mv`, `rm` and `restore` are refused when they can change the
+  copy in the worktree or in the index. The reason is `git rm: ` (the name of the subcommand) and the
+  text. One check serves all five, with `-C`, after `--` and with a glob:
+  - An operand that is `docs/specs/program` or lies below it is always refused.
+  - An operand that holds it (`docs/specs`, `docs`, `.`) is refused when there is a copy: in the
+    worktree, in the index, or in the commit that `git restore` reads. The same is true for an operand
+    that the guard cannot read (an unknown variable, `xargs`, `--pathspec-from-file`, pathspec magic
+    other than `:/`), and for a command without an operand that takes the whole tree (`git add -A`,
+    `git commit -a`, `git restore -p`).
+  - Every other `git add` and `git commit` is allowed. `git add -A` in a planning folder without a copy
+    works as before. In a folder with a copy, the lead names the files. A plain `git commit` is allowed
+    there, because it does not change the index.
 - In every other session of the PM, `write_file` and `patch` there are refused, and the message is
   the text alone. The real path and the given path are both checked. Every other call is allowed as
   before, also when the engine is missing or the check fails. `install.sh` needs no change, because the hook is
@@ -3318,13 +3330,15 @@ revision. The PM reads `docs/specs/program/` first, finishes the spec of this re
 does not ask what the main plan decided.
 
 Route: `POST /ideas/{slug}/hand-off` with the body `{"dryRun": bool, "only": [names],
-"discordCreate": bool}`. Each key is optional; a missing flag is `false`. It runs `idea hand-off`
+"discordCreate": bool}`. Each key is optional; a missing flag is `false`. A key that is there must have
+its type: `null` is a bad value, so that `{"dryRun": null}` never starts a real run. It runs `idea hand-off`
 with `--only=<names>`, `--dry-run` and `--discord-create`. A dry run has the time limit of `add`. A real run
 has that limit for each entry. Without `only`, the route runs the dry run first to count the entries.
 
 | Status | When |
 |---|---|
-| 400 | a bad slug or body, before any process; an unknown name of `only` |
+| 400 | a bad slug, an unknown key or a bad value of a key (`null` too), before any process; an unknown name of `only` |
+| 422 | a body that is no JSON object: the answer of the framework, as in every other route of this plugin |
 | 409 | a refusal of the state: each refusal of 12.31, a refused entry, a hand-off that runs already |
 | 500 | a failure after the first write; the detail is the line above |
 | 502 | `cannot read the repository ...` |
@@ -3348,7 +3362,8 @@ No test reads a real idea. GitHub is a folder of bare repositories behind the fa
   layout; the slug of a removed project; a project of another machine; a missing clone; a link.
 - `States`: a repository with only the seed is `empty`; the visibility; the repository of another project.
 - `tests/test_planning_guard.py` `CopyOfTheMainPlan` and `Wire`: both kinds of session, the exact
-  messages, and the writes that stay allowed.
+  messages, and the writes that stay allowed; each of the five git subcommands on the copy, below it and
+  on what holds it; the whole tree; a copy that only git knows; the usual commits of the lead.
 - `tests/test_idea_routes.py` `HandOffRoute`: the arguments, the time limits, each 400 and each
   status. `tests/test_projects_plugin.py` `Manifest`: the version.
 

@@ -762,7 +762,6 @@ class HandOffRoute(Fake):
                 ({"dryRun": True, "only": ["Stock Scanner"], "discordCreate": True},
                  [[*self.COMMAND, "--only=Stock Scanner", "--dry-run"]], [limit]),
                 ({}, [dry, self.COMMAND], [limit, 3 * limit]),
-                ({"dryRun": None, "only": None, "discordCreate": None}, [dry, self.COMMAND], [limit, 3 * limit]),
                 ({"dryRun": False, "discordCreate": True}, [dry, [*self.COMMAND, "--discord-create"]],
                  [limit, 3 * limit]),
                 ({"only": ["inventory-api", "Stock Scanner"], "discordCreate": True},
@@ -780,9 +779,11 @@ class HandOffRoute(Fake):
                 (None, "the request body must be a JSON object"),
                 ({"machine": "x"}, "unknown field 'machine'"),
                 ({"dryRun": "yes"}, "dryRun is not valid: true or false"),
+                ({"dryRun": None}, "dryRun is not valid: true or false"),
                 ({"discordCreate": 1}, "discordCreate is not valid: true or false"),
+                ({"discordCreate": None}, "discordCreate is not valid: true or false"),
                 *(({"only": only}, "only is not valid: a list of repository names of the layout")
-                  for only in ("a", [], [""], [5], ["a,b"], ["a\nb"], ["x" * 201]))):
+                  for only in (None, "a", [], [""], [5], ["a,b"], ["a\nb"], ["x" * 201]))):
             with self.subTest(body=body):
                 self.assertEqual(self.fails_with(400, self.api.hand_off_idea, "inventory", body).detail, detail)
 
