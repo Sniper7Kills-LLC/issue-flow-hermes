@@ -175,6 +175,147 @@ class NotARoomTurn(Base):
         self.assertEqual(sorted(p.name for p in self.profile.iterdir()), ["hooks", "state.db"])
 
 
+class CopyOfTheMainPlan(Base):
+    """Contract 12.32: nobody of the PM profile edits docs/specs/program/ by hand."""
+
+    TEXT = "docs/specs/program/ is a read-only copy of the main plan; change the plan with idea amend"
+
+    def test_a_room_turn_writes_nothing_below_it(self):
+        for name in ("spec.md", "features/a.md", "README.md"):
+            path = str(self.F / "docs/specs/program" / name)
+            self.assertEqual(self.ev("write_file", path=path, content="x"), "write_file: " + self.TEXT)
+            self.assertEqual(self.ev("patch", path=path, old_string="a", new_string="b"), "patch: " + self.TEXT)
+        for command in ("echo x > F/docs/specs/program/a.md", "cp F/idea.md F/docs/specs/program/a.md",
+                        "mkdir -p F/docs/specs/program", "cd F && tee docs/specs/program/a.md < idea.md"):
+            with self.subTest(command=command):
+                self.assertIn(self.TEXT, self.term(command) or "")
+        self.assertIsNone(self.ev("write_file", path=str(self.F / "docs/specs/programme.md"), content="x"))
+
+    def make_copy(self):
+        (self.F / "docs/specs/program/features").mkdir(parents=True)
+        (self.F / "docs/specs/features").mkdir()
+        for name in ("program/a.md", "program/features/b.md", "features/c.md"):
+            (self.F / "docs/specs" / name).write_text("x\n")
+
+    def commit_copy(self):
+        self.make_copy()
+        git("add", "-A", cwd=self.F)
+        git("commit", "-q", "-m", "copy", cwd=self.F)
+
+    def refuse_git(self, sub, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.term(command), "git %s: %s" % (sub, self.TEXT))
+
+    def allow(self, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertIsNone(self.term(command))
+
+    FORMS = {"add": "add %s", "commit": "commit -m x %s", "mv": "mv %s docs/specs/z.md", "rm": "rm -r %s",
+             "restore": "restore %s"}
+
+    def test_git_on_a_path_of_the_copy_in_a_room_turn(self):
+        """A path at or below the copy is refused, also when there is no copy."""
+        for made in (False, True):
+            if made:
+                self.make_copy()
+            for sub, form in self.FORMS.items():
+                self.refuse_git(sub, *(command % (form % path) for path in (
+                    "docs/specs/program", "docs/specs/program/", "docs/specs/program/a.md", "./docs/x/../specs/program/a.md",
+                    "-- docs/specs/program/a.md", "docs/specs/program/*", "'docs/specs/program/*.md'",
+                    "idea.md docs/specs/program/a.md", "F/docs/specs/program/a.md", ":/docs/specs/program/a.md")
+                    for command in ("cd F && git %s", "git -C F %s")))
+                self.refuse_git(sub, "git -C F/docs/specs " + form % "program/a.md",
+                                "cd F/docs && git -C specs " + form % "-- program/a.md",
+                                "P=docs/specs/program; cd F && git " + form % "$P/a.md")
+        self.refuse_git("mv", "cd F && git mv idea.md docs/specs/program/a.md")
+        self.refuse_git("commit", "cd F && git commit docs/specs/program/a.md -m x",
+                        "cd F && git commit --only --message x docs/specs/program/a.md")
+        self.refuse_git("rm", "cd F && git rm --cached docs/specs/program/a.md", "cd F && git rm -rf docs/specs/program")
+        self.refuse_git("restore", "cd F && git restore --staged docs/specs/program/a.md",
+                        "cd F && git restore -s HEAD~1 docs/specs/program/a.md")
+
+    def test_git_on_a_path_that_holds_the_copy(self):
+        self.make_copy()
+        for sub, form in self.FORMS.items():
+            self.refuse_git(sub, *("cd F && git " + form % path for path in (
+                "docs/specs", "docs/", "docs", ".", "F", ":/", "-- .", "docs/specs/prog*", "'docs/*'", "'*.md'", "docs/*",
+                "'docs/specs/p\\rogram/a.md'", "docs/{specs,x}/a.md", "':(icase)docs/specs/PROGRAM/a.md'", "':!idea.md'",
+                "\"$UNSET\"", "$(cat S/list)")))
+            self.refuse_git(sub, "cd F/docs/specs && git " + form % ".", "git -C F/docs " + form % "specs",
+                            "cat S/list | xargs git -C F " + form % "", "find F -exec git -C F " + form % "{}" + " \\;")
+
+    def test_git_on_the_whole_tree_with_a_copy(self):
+        self.make_copy()
+        self.refuse_git("add", "cd F && git add -A", "cd F && git add -u", "cd F/docs/specs/features && git add --all",
+                        "cd F && git add -p -U 3", "cd F && git add --chmod +x -A", "cd F && git add -A .",
+                        "cd F && git add --pathspec-from-file=S/list", "cd F && git add --pathspec-from S/list")
+        self.refuse_git("commit", "cd F && git commit -am x", "cd F && git commit --all -m x", "cd F && git commit -qa -m x",
+                        "cd F && git commit -p", "cd F && git commit --interactive", "A=-a; cd F && git commit $A -m x",
+                        "cd F && git commit -m x --pathspec-from-file S/list")
+        self.refuse_git("restore", "cd F && git restore -p", "cd F && git restore --pathspec-from-file=S/list")
+        self.refuse_git("rm", "cd F && git rm --pathspec-from-file=S/list")
+
+    def test_git_beside_the_copy_is_allowed(self):
+        self.make_copy()
+        self.allow("cd F && git add idea.md docs/specs/spec.md docs/specs/features && git commit -m x",
+                   "cd F && git add docs/specs/*.md && git commit -m 'spec: draft'", "cd F/docs/specs/features && git add .",
+                   "cd F && git add 'docs/specs/features/*.md' ':/idea.md' docs/specs/programme.md",
+                   "cd F && git add -A idea.md docs/specs/features", "cd F && git add -u docs/specs/spec.md",
+                   "cd F && git commit -m . docs/specs/spec.md", "cd F && git commit -m docs/specs/program",
+                   "cd F && git commit --message docs", "cd F && git commit -uall -m x", "cd F && git commit --amend --no-edit",
+                   "cd F && git commit -m \"$(cat <<'EOF'\nspec: a\nEOF\n)\"", "cd F && git commit -F S/message",
+                   "cd F && git mv docs/specs/spec.md docs/specs/spec-v2.md", "cd F && git rm docs/specs/features/c.md",
+                   "cd F && git restore idea.md", "cd F && git restore --source HEAD --staged docs/specs/spec.md",
+                   "cd F && git status && git diff docs/specs/program && git log -- docs/specs/program")
+
+    def test_the_usual_commits_without_a_copy(self):
+        self.allow("cd F && git add -A && git commit -m x", "cd F && git add . && git commit -am x", "cd F && git add docs/specs",
+                   "cd F && git commit -m x docs", "cd F && git rm -r --cached docs/specs", "cd F && git restore --staged .",
+                   "cd F && git restore docs", "cd F && git restore --source=HEAD docs", "cd F && git add '*.md'")
+
+    def test_a_copy_that_only_git_knows(self):
+        """The folder is gone, but git can bring it back or record that it is gone."""
+        self.commit_copy()
+        shutil.rmtree(self.F / "docs/specs/program")
+        self.refuse_git("restore", "cd F && git restore .", "cd F && git restore docs/specs")
+        self.refuse_git("add", "cd F && git add -A")
+        self.refuse_git("commit", "cd F && git commit -am x")
+        git("add", "-A", cwd=self.F)
+        self.allow("cd F && git restore docs/specs", "cd F && git add -A")
+        self.refuse_git("restore", "cd F && git restore --staged .", "cd F && git restore -S docs",
+                        "cd F && git restore --source=HEAD .", "cd F && git restore -sHEAD .", "cd F && git restore -s $UNSET .")
+        git("commit", "-q", "-m", "gone", cwd=self.F)
+        self.allow("cd F && git restore --staged .", "cd F && git restore --source HEAD .")
+        self.refuse_git("restore", "cd F && git restore --source HEAD~1 .", "cd F && git restore --source no-such-commit .")
+
+    def test_another_session_of_the_pm(self):
+        (self.O / "docs" / "specs" / "program").mkdir()
+        (self.O / "link").symlink_to(self.O / "docs" / "specs" / "program")
+        path = str(self.O / "docs/specs/program/spec.md")
+        body = "*** Begin Patch\n*** Update File: %s\n@@\n-a\n+b\n*** End Patch"
+        for session in ("cli-1", "tg-1", "no-such-session", None):
+            with self.subTest(session=session):
+                for tool, kw in (("write_file", dict(path=path, content="x")),
+                                 ("patch", dict(path=path, old_string="a", new_string="b")),
+                                 ("patch", dict(patch=body % path)),
+                                 ("patch", dict(patch=body % "docs/specs/program/spec.md")),
+                                 ("write_file", dict(path="docs/specs/x/../program/a.md", content="x")),
+                                 ("write_file", dict(path="link/a.md", content="x"))):
+                    self.assertEqual(self.ev(tool, session=session, cwd=self.O, **kw), self.TEXT, kw)
+                self.assertEqual(self.ev("write_file", session=session, cwd=self.O / "docs" / "specs",
+                                         path="program/a.md", content="x"), self.TEXT)
+
+    def test_every_other_write_outside_a_room_is_allowed(self):
+        for path in ("docs/specs/spec.md", "docs/specs/programs/a.md", "docs/program/a.md", "src/program/a.py"):
+            self.assertIsNone(self.ev("write_file", session="cli-1", path=str(self.O / path), content="x"))
+        self.assertIsNone(self.term("echo x > O/docs/specs/program/a.md", session="cli-1"))
+        for tool_input in ({}, {"path": 5}, {"patch": ["x"]}):
+            self.assertIsNone(self.ev("patch", session="cli-1", **tool_input))
+        self.assertIsNone(pg.evaluate({"tool_name": "write_file", "tool_input": "x"}, profile_home=str(self.profile)))
+
+
 class UnreadableDatabase(Base):
     def test_garbage_database_blocks_after_three_tries(self):
         self.db.write_bytes(b"this is not a database" * 100)
@@ -819,6 +960,17 @@ class Wire(Base):
         self.assertEqual(out["action"], "block")
         self.assertTrue(out["message"].startswith("issue-flow planning guard: npm is blocked"), out["message"])
         self.assertTrue(out["message"].endswith(". " + TAIL), out["message"])
+
+    def test_the_message_for_the_copy_of_the_main_plan(self):
+        call = dict(path=str(self.F / "docs/specs/program/a.md"), content="x")
+        r = self.run_hook(self.payload("write_file", session="cli-1", **call))
+        self.assertEqual((r.returncode, json.loads(r.stdout)),
+                         (2, {"action": "block", "message": CopyOfTheMainPlan.TEXT}))
+        r = self.run_hook(self.payload("write_file", **call))
+        self.assertEqual((r.returncode, json.loads(r.stdout)),
+                         (2, {"action": "block", "message": pg.MESSAGE % ("write_file: " + CopyOfTheMainPlan.TEXT)}))
+        (self.profile / "hooks" / "readonly-guard.py").unlink()
+        self.assertEqual(self.run_hook(self.payload("write_file", session="cli-1", **call)).returncode, 0)
 
     def test_the_message_text_exactly(self):
         self.assertEqual(pg.MESSAGE % "R", "issue-flow planning guard: R. " + TAIL)

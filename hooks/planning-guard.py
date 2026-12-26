@@ -9,14 +9,15 @@ hooks/readonly-guard.py:
 
 1. Only a room turn is checked: the `sessions` row of <profile home>/state.db whose id is the
    payload's session_id has source `bot_room`. Another source, no row, no session_id or no
-   state.db: exit 0 at once (the PM's normal work is not this guard's business). A database
-   that cannot be read after 3 tries blocks.
+   state.db: only `write_file` and `patch` below docs/specs/program/ are blocked (contract 12.32),
+   and every other call exits 0 at once (the PM's normal work is not this guard's business). A
+   database that cannot be read after 3 tries blocks.
 2. In a room turn: execute_code, skill_manage, delegate_task and cronjob are blocked.
 3. Writes (write_file, patch, and every write the engine finds in a terminal command) must land
    in a planning folder (the `ideas` of <Hermes home>/issue-flow/projects.json that are not
    handed off) at idea.md, open-questions.md, docs/specs/**.{md,json,html,css,svg,png,jpg,jpeg,
    gif,webp}, docs/specs/render-spec.py or docs/specs/assets/mermaid.min.js, or under a scratch
-   root ($TMPDIR, /tmp, /var/tmp). Nothing under .git/.
+   root ($TMPDIR, /tmp, /var/tmp). Nothing under .git/ and nothing in docs/specs/program/.
 4. An .html or .svg written by write_file/patch has no <script, javascript: or on...= handler.
 5. terminal commands go through the engine of readonly-guard.py (loaded from this directory)
    with the planning differences: git add/commit/mv/rm/restore/init in a planning folder; build,
@@ -30,12 +31,14 @@ of the git extras only add and commit are allowed. The block message names the i
 to run the guard blocks in this mode as well. Without the flag nothing here changes.
 """
 
+import glob
 import importlib.util
 import json
 import os
 import posixpath
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -85,6 +88,19 @@ MESSAGE = ("issue-flow planning guard: %s. A planning room writes the plan only 
            "scaffold, no repository, no install, no deploy. Describe the behaviour in the spec; a "
            "mockup is static HTML and CSS with no script. Building starts after the hand-off.")
 INTERVIEW_FLAG = "--interview"
+# The copy of the main plan that `idea hand-off` puts into each project (contract 12.32).
+COPY_BELOW = re.compile(r"(^|/)docs/specs/program(/|$)")
+COPY_DIR = "docs/specs/program"
+# The options of git that take the next word as their value: (short, long). `--pathspec-from-file` is
+# one for each subcommand. A missing one hides that `git add -p -U 3` has no operand.
+GIT_VALUES = {
+    "add": ("U", ("chmod", "unified", "inter-hunk-context")),
+    "commit": ("mFCctU", ("message", "file", "reuse-message", "reedit-message", "template", "author", "date",
+                          "fixup", "squash", "trailer", "cleanup", "unified", "inter-hunk-context")),
+    "restore": ("sU", ("source", "conflict", "unified", "inter-hunk-context")),
+}
+GIT_TIMEOUT = 3
+COPY_REASON = "docs/specs/program/ is a read-only copy of the main plan; change the plan with idea amend"
 INTERVIEW_PLAN_FILES = {"idea.md"}
 INTERVIEW_GIT = {"add", "commit"}
 INTERVIEW_MESSAGE = ("issue-flow planning guard: %s. An interview writes idea.md only. It never plans and "
@@ -225,6 +241,7 @@ def make_guard_class(E):
         def __init__(self, cwd, scratch_roots, environ, folders, interview=False):
             E.Guard.__init__(self, cwd, scratch_roots, None, environ)
             self.interview = interview
+            self.under_xargs = False   # git gets more operands from stdin
             self.folders = sorted(folders, key=len, reverse=True)   # innermost folder decides
 
         # ------------------------------------------------------------ rule 4: write targets
@@ -236,6 +253,8 @@ def make_guard_class(E):
 
         def plan_target(self, p, what, directory=False):
             """None when p may be written, else the reason."""
+            if not self.interview and COPY_BELOW.search(p):
+                return "%s: %s" % (what, COPY_REASON)
             f = self.folder_of(p)
             if f is None:
                 if self.in_scratch(p):
@@ -358,7 +377,9 @@ def make_guard_class(E):
             rest, xa = self.strict_strip(words, st)
             if rest is not None and len(rest) < len(words):
                 # the engine strips wrappers leniently; analyse the command a strict parse finds too
+                self.under_xargs = xargs or xa
                 E.Guard.run_argv(self, rest, st.copy(), depth + 1, seg, xargs or xa)
+            self.under_xargs = xargs
             return E.Guard.run_argv(self, words, st, depth, seg, xargs)
 
         def strict_strip(self, words, st):
@@ -561,12 +582,121 @@ def make_guard_class(E):
             if root is None or root not in self.folders:
                 raise E.Block("git %s runs only in the repository of a planning folder (here: %s)"
                               % (sub, root or d))
+            if not self.interview and self.git_touches_copy(sub, rest, E.State(d, st.vars), root):
+                raise E.Block("git %s: %s" % (sub, COPY_REASON))
             if sub == "mv":
                 gst = E.State(d, st.vars)
                 fl, vals, pos = E.split_opts(rest, (), ())
                 for w in pos:
                     self.need_scratch(w, gst, "git mv")
             return True
+
+        def git_touches_copy(self, sub, rest, st, root):
+            """True when `git <sub>` can change docs/specs/program/ in the worktree or the index (contract 12.32).
+
+            An operand at or below the copy always counts. An operand that holds it, or that cannot be read,
+            counts only when there is a copy, so that `git add -A` works in a folder without one.
+            """
+            operands, whole, tree = self.git_operands(sub, rest, st)
+            for word in operands:
+                for path, partial in self.pathspec_paths(word, st, root):
+                    if path is None:
+                        whole = True
+                    elif COPY_BELOW.search(path):
+                        return True
+                    else:
+                        copy = posixpath.join(root, COPY_DIR) + "/"
+                        whole = whole or copy.startswith(path if partial else path.rstrip("/") + "/")
+            return whole and self.has_copy(root, tree)
+
+        def git_operands(self, sub, rest, st):
+            """(operand words, True when the command takes the whole tree, the tree that `restore` reads).
+
+            An operand None is one that cannot be read. The tree is None for the index.
+            """
+            short_values, long_values = GIT_VALUES.get(sub, ("", ()))
+            long_values += ("pathspec-from-file",)
+            operands, flags, source = [None] if self.under_xargs else [], set(), None
+            i = 0
+            while i < len(rest):
+                word, i = rest[i], i + 1
+                text = self.expand(word.text, st)
+                if text is None or (text != word.lit() and re.search(r"\s", text)):
+                    operands.append(None)   # the shell can make options and paths of it
+                elif text in ("--", "--end-of-options"):
+                    operands.extend(rest[i:])
+                    break
+                elif text.startswith("--"):
+                    name, eq, value = text[2:].partition("=")
+                    # git takes each unique start of a long option
+                    full = next((o for o in long_values if o.startswith(name)), None)
+                    if full and not eq:
+                        value, i = self.expand(rest[i].text, st) if i < len(rest) else None, i + 1
+                    if full == "source":
+                        source = value or E.UNKNOWN
+                    flags.update([full] if full else [o for o in ("all", "patch", "interactive", "staged")
+                                                      if o.startswith(name)])
+                elif text.startswith("-") and len(text) > 1:
+                    for k, letter in enumerate(text[1:], 2):
+                        if letter in short_values:
+                            value = text[k:]
+                            if not value:
+                                value, i = self.expand(rest[i].text, st) if i < len(rest) else None, i + 1
+                            if letter == "s":
+                                source = value or E.UNKNOWN
+                            break
+                        if sub == "commit" and letter in "Su":   # the rest is the value of -S or -u
+                            break
+                        flags.add(letter)
+                else:
+                    operands.append(word)
+            # A plain `git commit` records the index and does not change it.
+            wide = sub != "commit" or bool(flags & {"a", "all", "p", "patch", "interactive"})
+            whole = "pathspec-from-file" in flags or (wide and not operands)
+            return operands, whole, source or ("HEAD" if sub == "restore" and flags & {"S", "staged"} else None)
+
+        def pathspec_paths(self, word, st, root):
+            """[(absolute path, True when it is only the start of the names)] of an operand; path None: unknown."""
+            unknown = [(None, False)]
+            text = None if word is None else self.expand(word.text, st)
+            if not text or "{}" in text or ("{" in text and ("," in text or ".." in text)):
+                return unknown
+            base = st.cwd
+            if text.startswith(":"):
+                if not text.startswith(":/") or text[2:3] in ("!", "^", ":", "("):
+                    return unknown   # other pathspec magic
+                base, text = root, text[2:]
+            elif text.startswith("~"):
+                return [(self.resolve(word, st), False)]
+            full = posixpath.join(base, text)
+            at = re.search(r"[*?\[\\]", full)
+            if at is None:
+                return [(posixpath.normpath(full), False), (E.real(full), False)]
+            found = [] if word.quoted or base != st.cwd else glob.glob(full, recursive=True)
+            if found:   # the shell gives git these names
+                return [(p, False) for name in found for p in (posixpath.normpath(name), E.real(name))]
+            head, start = posixpath.split(full[:at.start()])
+            head = posixpath.normpath(head)
+            return [(head, False)] if COPY_BELOW.search(head) else [(head.rstrip("/") + "/" + start, True)]
+
+        def has_copy(self, root, tree):
+            """True when the worktree, the index or the tree has docs/specs/program. A failure of git counts as yes."""
+            if os.path.lexists(os.path.join(root, COPY_DIR)):
+                return True
+            reads = [["ls-files", "--", COPY_DIR]]
+            if tree is not None:
+                if E.UNKNOWN in tree or tree.startswith("-"):
+                    return True
+                reads.append(["ls-tree", "--name-only", tree, "--", COPY_DIR])
+            for args in reads:
+                try:
+                    r = subprocess.run(["git", "-c", "core.fsmonitor=false", *args], cwd=root, env=dict(self.environ),
+                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT)
+                except (OSError, subprocess.SubprocessError):
+                    return True
+                if r.returncode or r.stdout:
+                    return True
+            return False
 
         @staticmethod
         def repo_root(d):
@@ -663,6 +793,26 @@ def room_rules(payload, environ, roots, profile_home, interview=False):
         return "command too deeply nested to inspect"
 
 
+def copy_rule(payload):
+    """COPY_REASON for a `write_file` or `patch` below docs/specs/program/ outside a room turn, else None.
+
+    Every other call is allowed. An error allows the call too: the PM's normal work must not stop here.
+    """
+    args = payload.get("tool_input")
+    if payload.get("tool_name") not in ("write_file", "patch") or not isinstance(args, dict):
+        return None
+    try:
+        engine = load_engine()
+        cwd = payload.get("cwd")
+        for path in engine.patch_paths(args) if engine else []:
+            full = os.path.join(cwd if isinstance(cwd, str) else "", os.path.expanduser(path))
+            if COPY_BELOW.search(posixpath.normpath(full)) or COPY_BELOW.search(os.path.realpath(full)):
+                return COPY_REASON
+    except Exception:
+        pass
+    return None
+
+
 def evaluate(payload, environ=None, roots=None, profile_home=None, interview=False):
     """None to allow, else the block reason. interview: every session is checked (contract 12.10)."""
     environ = os.environ if environ is None else environ
@@ -676,7 +826,7 @@ def evaluate(payload, environ=None, roots=None, profile_home=None, interview=Fal
             return "guard error (%s: %s)" % (type(exc).__name__, exc)
     sid = payload.get("session_id")
     if not isinstance(sid, str) or not sid:
-        return None
+        return copy_rule(payload)
     try:
         source = session_source(profile_home, sid)
     except DbError as exc:
@@ -685,7 +835,7 @@ def evaluate(payload, environ=None, roots=None, profile_home=None, interview=Fal
     except Exception as exc:
         return "guard error reading the session database (%s: %s)" % (type(exc).__name__, exc)
     if source != ROOM_SOURCE:
-        return None
+        return copy_rule(payload)
     try:
         return room_rules(payload, environ, roots, profile_home)
     except Exception as exc:  # fail closed inside a room turn
@@ -707,7 +857,8 @@ def main(argv=None):
             reason = "guard error (%s: %s)" % (type(exc).__name__, exc)
     if reason is None:
         return 0
-    message = (INTERVIEW_MESSAGE if interview else MESSAGE) % reason
+    # Outside a room the text about planning rooms would be wrong.
+    message = reason if reason == COPY_REASON else (INTERVIEW_MESSAGE if interview else MESSAGE) % reason
     sys.stdout.write(json.dumps({"action": "block", "message": message}) + "\n")
     sys.stderr.write(message + "\n")
     return BLOCK_EXIT
