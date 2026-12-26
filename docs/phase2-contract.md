@@ -191,7 +191,8 @@ missing steps. On failure the stderr line names the step that failed.
 | `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 
 Exit codes of `cards.py`: 0 done, 1 error, 2 the card is not in a state the command
-accepts, 3 the issue was already escalated.
+accepts, 3 the issue was already escalated, 4 another browser card is ready or running, or
+the worker limit is reached (12.49).
 
 `escalate` is the only `cards.py` path that changes a card's model after creation. Open gap: the
 move of a failed `light` worker to `standard` (design section 12) has no command yet; the PM
@@ -2912,7 +2913,8 @@ stays.
 
 A criterion with `above`, `below`, `listed here` or `this issue` gives a warning, not an
 error. The card is created. The words match whole words in any letter case. Words in
-backquotes do not count. The output then has the key `warnings`, with one text for each
+backquotes do not count. The check also finds the numbered forms and `the finding` of 12.49.
+The output then has the key `warnings`, with one text for each
 criterion and word. Without a warning the output has no `warnings` key.
 
 **Tier.** `launch --tier T` and `check --tier T` need the model of the tier in
@@ -5009,4 +5011,63 @@ Reserved for issue #78. Not built yet.
 
 ### 12.49 The worker limit in `cards.py`
 
-Reserved for issue #79. Not built yet.
+**Causes.** Seen in live PM runs on 2026-12-25.
+
+- `concurrency` in `.issue-flow.json` was a number that the PM compared by hand before a
+  `launch`. Six other commands queue a worker, too. Two runs went above their limit: 4 of 3,
+  and 5 of 3.
+- A criterion that said "the three texts of item 4" gave `unclear` two times. The check brief
+  holds the criteria only, and 12.27 did not know this form.
+- `python3 scripts/upstream_sync.py --check` failed on `dev` while all tests passed.
+
+**The limit.** `launch` (also `--fix`), `rework`, `answer`, `checkpoint`, `escalate`, `step-up`
+and `requeue` count the cards of `if-worker` on the board in `ready` or `running`. The card of
+the command does not count. When the count is `concurrency` or higher, the command refuses
+before its first write, with exit code 4.
+
+- `concurrency` comes from `.issue-flow.local.json` when that file has the key, else from
+  `.issue-flow.json`. Both files are in the `--project` directory. Without the key there is no
+  limit, and the command does not list the board.
+- A command that would not queue a card is not refused. This is a `launch` for an issue that
+  already has a card on the board that is not archived, whatever the slug. For `--fix` it is a
+  card on the same branch. A `launch` of a `done` card then gives its own message. This is also
+  an `answer` that only sets the label.
+- Cards of other profiles do not count, such as `if-checker` and `if-verifier`. Cards in
+  `review`, `blocked`, `done` or another status do not count.
+- A command reads the card and checks its own input first. A refusal of that kind comes before
+  the limit.
+- The count is a look and not a lock. Two commands at the same moment can both pass.
+
+**The words of a criterion.** The check of 12.27 also finds `item <n>`, `point <n>`, `step <n>`
+and `the finding`. `<n>` is a number. The words match whole words in any letter case. Words in
+code marks do not count. The message is the message of 12.27. It quotes the words as the
+criterion writes them. A criterion gets one message for each form, with the first match.
+
+**The lock.** A test runs `scripts/upstream_sync.py --check` on the repository of the tests and
+expects exit code 0. The test is skipped with a reason when the repository is not the top of a
+git worktree.
+
+**Messages.** Exit 4, one line on stderr, and nothing is written:
+
+```
+cards.py: limit: 3 worker cards are ready or running, and concurrency is 3; wait for one of them and run the same command again
+```
+
+Exit 1, when the value is not a whole number of 1 or more. `<file>` is `.issue-flow.json` or
+`.issue-flow.local.json`:
+
+```
+cards.py: limit: concurrency in <file> is not a whole number of 1 or more
+```
+
+The warning text in the output of `check`:
+
+```
+criterion 2 points at text that the checker does not have: "Point 2"
+```
+
+**Tests.** `WorkerLimitTest` in `tests/test_cards.py` covers each command at the limit and with
+one card less, the cards that do not count, the two files and the bad values. `CheckBriefTest`
+covers the new words. `FollowUpTextTest` covers the sentences of Stage B step 2 of the PM skill.
+`RealTreeTest` in `tests/test_upstream_sync.py` runs the check on the repository, and on a copy
+with a test file that has no lock entry.
