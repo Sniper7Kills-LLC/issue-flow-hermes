@@ -2207,6 +2207,9 @@ class DesktopHalf(unittest.TestCase):
                                          [True, ["gadgets"]], ["widgets", "gadgets"]])
         amend = ["POST", "/ideas/stock/amend", {"text": "  Keep the API.\n"}, 200000]
         self.assertEqual(len(hand["amend"]), 2)
+        self.assertIn("gets the new plan", hand["update"])
+        self.assertIn("Update the projects from this plan?", hand["update"])
+        self.assertEqual(hand["updateCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
         for case in hand["amend"]:
             self.assertEqual(case["disabled"], [True, False, False, True, False])
             self.assertEqual(case["failed"][0], amend[2]["text"])

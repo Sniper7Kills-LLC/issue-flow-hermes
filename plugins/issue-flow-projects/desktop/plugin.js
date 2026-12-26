@@ -1189,7 +1189,8 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   // The route counts the entries with a dry run before it starts the real run.
   const timeout = (rows.length + 1) * SLOW_MS
   const write = () => run('write', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { discordCreate }, timeout), onDone, timeout)
-  const states = { create: 'will be made', empty: 'is there and empty', project: 'has a project already', retired: 'retired' }
+  const update = !!idea.projects?.length
+  const states = { create: 'will be made', empty: 'is there and empty', project: update ? 'gets the new plan' : 'has a project already', retired: 'retired' }
   const cell = { textAlign: 'left', verticalAlign: 'top', padding: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' }
   return div(S.box,
     div(S.row, sbtn('Show what will be made', () => {
@@ -1205,16 +1206,16 @@ function HandOffPanel({ idea, api, locked, onDone }) {
         h('td', { style: cell }, r.repository),
         h('td', { style: cell }, (r.client || '—') + (plan.clients.some(c => c.slug === r.client && c.new) ? ' (new)' : '')),
         h('td', { style: cell }, r.visibility),
-        h('td', { style: cell }, r.reason || states[r.state]))))) : null,
+        h('td', { style: cell }, r.state === 'refused' ? r.reason : states[r.state]))))) : null,
     refused ? span(S.problem, 'Change the plan first: ' + refused + ' repositories cannot be made.') : null,
     count && !refused ? div(S.group,
       h('label', { style: S.row }, h('input', { id: 'ifp-hand-discord', type: 'checkbox', checked: discordCreate,
         disabled: off || confirm, onChange: e => setDiscordCreate(e.target.checked) }), 'Also make a Discord channel for each project'),
       confirm ? div(S.row,
-        span(null, 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?'),
+        span(null, update ? 'Update the projects from this plan?' : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?'),
         btn(error ? 'Continue' : 'Confirm', write, off),
         sbtn('Cancel', () => { setConfirm(false); setError('') }, off))
-        : div(S.row, btn('Create the projects (' + count + ')', () => setConfirm(true), off))) : null,
+        : div(S.row, btn(update ? 'Update the projects' : 'Create the projects (' + count + ')', () => setConfirm(true), off))) : null,
     form)
 }
 

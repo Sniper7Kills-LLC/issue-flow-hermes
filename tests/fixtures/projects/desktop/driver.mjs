@@ -1546,6 +1546,17 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
 
   hand.amend = []
+  {
+    const revised = { ...approved, projects: ['widgets'] }
+    const h = await viewLoaded(revised, entry(revised, ready))
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', 'retired']))
+    await click('Update the projects')
+    hand.update = pageText()
+    const n = h.calls.length
+    await click('Confirm')
+    hand.updateCall = summary(h, n)
+  }
   for (const i of [approved, made]) {
     const h = await viewLoaded(i, entry(i, i === made ? finished : ready))
     const send = 'Send to the team'
