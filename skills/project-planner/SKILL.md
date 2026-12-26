@@ -94,6 +94,9 @@ A planning room does not use this file (see Team mode).
 
 ## Phase 0 — Survey before asking
 
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop.
+
 **First of all, read the state:**
 
 ```
@@ -242,7 +245,7 @@ docs/specs/
 ├── spec.html               # generated site index (Phase 3)
 ├── html/                   # generated: one page per feature and supplement page
 ├── review-comments.md      # exported review feedback, when a round produced any
-├── planning.json           # the state of the plan; only plan-state.py writes it
+├── planning.json           # the state of the plan; a hand-off writes the first one, then only plan-state.py writes it
 ├── features/
 │   ├── 01-<feature>.md     # one file per feature set — the deep detail
 │   └── ...

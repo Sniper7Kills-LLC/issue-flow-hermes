@@ -81,6 +81,9 @@ Run `resume` of Phase 0 before these checks. With a state at a stage other than
 
 ## Phase 0 — Harvest what is already written
 
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop.
+
 **First of all, read the state:**
 
 ```

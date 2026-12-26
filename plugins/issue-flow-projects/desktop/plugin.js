@@ -699,6 +699,35 @@ function UsagePanel({ slug, report, onClose }) {
   )
 }
 
+// `message` and "Go on with the plan" (contract 12.38), in "Next step" and in the Spec view. When no new chat opens, the texts
+// to copy are there.
+function ResumePlan({ project, message, api, profile, session }) {
+  const [opened, openPm] = usePmOpen(api, session)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const text = resumePrompt(project)
+  const command = 'cd ' + project.path + ' && hermes -p ' + profile
+  const fallback = !api.canOpenChat || opened.failed
+  function copy(value) {
+    setBusy(true)
+    api.copy(value).then(ok => {
+      setBusy(false)
+      setNote(ok ? 'Copied.' : 'Could not copy. Select the text and copy it by hand.')
+    })
+  }
+  return div(S.box,
+    span(null, message),
+    fallback ? h('div', { style: S.prompt }, text) : null,
+    fallback ? h('div', { style: S.prompt }, command) : null,
+    div(S.row,
+      sbtn('Go on with the plan', () => openPm(text, profile), opened.busy),
+      fallback ? sbtn('Copy the text', () => copy(text), busy) : null,
+      fallback ? sbtn('Copy the command', () => copy(command), busy) : null,
+      session ? sbtn('Open the PM conversation', () => openPm(''), opened.busy) : null),
+    opened.note ? span(S.quiet, opened.note) : null,
+    note ? span(S.quiet, note) : null)
+}
+
 // What to do next with a project, from its `state`. `fresh` is true for a repository this page just
 // created: it is known to be empty. Nothing else tells an empty repository from one with code, so the
 // planning step offers both wordings (the choice defaults to "has code" except for a fresh repository).
@@ -738,20 +767,8 @@ function NextStep({ project, pmProfile, channelNames, api, fresh, session }) {
   else if (kind === 'configured') return null // nothing to do: nothing is shown
   else if (kind === 'resume') {
     const plan = project.state.planning
-    const text = resumePrompt(project)
-    const fallback = !api.canOpenChat || opened.failed
-    body = div(S.box,
-      span(null, plan.waitingFor === 'approval' ? 'The spec waits for your approval.'
-        : 'Planning is at the stage "' + plan.stage + '". ' + plan.openQuestions + ' questions wait for your answer.'),
-      fallback ? h('div', { style: S.prompt }, text) : null,
-      fallback ? h('div', { style: S.prompt }, command) : null,
-      div(S.row,
-        sbtn('Go on with the plan', () => openPm(text, profile), opened.busy),
-        fallback ? sbtn('Copy the text', () => copy(text), busy) : null,
-        fallback ? sbtn('Copy the command', () => copy(command), busy) : null,
-        session ? sbtn('Open the PM conversation', () => openPm(''), opened.busy) : null),
-      opened.note ? span(S.quiet, opened.note) : null,
-      note ? span(S.quiet, note) : null)
+    body = h(ResumePlan, { project, api, profile, session, message: plan.waitingFor === 'approval' ? 'The spec waits for your approval.'
+      : 'Planning is at the stage "' + plan.stage + '". ' + plan.openQuestions + ' questions wait for your answer.' })
   }
   else if (kind === 'review') {
     body = div(S.box, span(null, 'The spec is not approved yet (status: ' + project.state.specStatus + '). Read it under Spec, leave your comments there, then give the PM the text that the Spec view shows: to revise, or that the spec is approved.'),
@@ -1250,6 +1267,8 @@ function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
     busy && busy !== 'amend' ? span(S.quiet, 'This can take minutes.') : null,
     h(ErrorBox, { text: previewError }),
     h(ErrorBox, { text: error }),
+    ...((plan && plan.warnings) || []).map(text =>
+      h('div', { key: text, 'data-ifp-plan-warning': true, style: { overflowWrap: 'anywhere' } }, text)),
     plan ? h('table', { style: { width: '100%', tableLayout: 'fixed', overflowWrap: 'anywhere', borderCollapse: 'collapse' } },
       h('thead', null, h('tr', null, ...['Repository', 'Client', 'Visibility', 'What happens'].map(name => h('th', { key: name, scope: 'col', style: cell }, name)))),
       h('tbody', null, ...rows.map(r => h('tr', { key: r.repository },
@@ -1315,11 +1334,12 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
     setBusy(true)
     setError('')
     call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/restart', undefined, LIST_MS).then(
-      () => {
+      made => {
         if (!alive.current) return
         setBusy(false)
         setMode('')
-        setNote('A new room is ready. Start the team when you are ready.')
+        // The stage `plan` says that the new room has the text of the amendment (contract 12.52).
+        setNote('A new room is ready. ' + (made && made.stage === 'plan' ? 'The team has your change again.' : 'Start the team when you are ready.'))
         load()
       },
       err => {
@@ -1406,7 +1426,8 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
       mode === 'restart'
         ? div(
             S.box,
-            span(null, 'Disband the room ' + roomNameOf(idea, clients) + ' and create a new room with the same members? The room\'s messages are lost. The planning folder ' + show(idea.path) + ' is kept. Afterwards: Start the team.'),
+            span(null, 'Disband the room ' + roomNameOf(idea, clients) + ' and create a new room with the same members? The room\'s messages are lost. The planning folder ' + show(idea.path) + ' is kept. '
+              + (entry.amending && entry.amending.text ? 'Afterwards the team gets your change again.' : 'Afterwards: Start the team.')),
             div(S.row, dbtn('Confirm restart', restart, busy), sbtn('Cancel', () => { setMode(''); setError('') }, busy)),
             busy ? span(S.quiet, 'Restarting…') : null
           )
@@ -1548,6 +1569,12 @@ function commentProblem(text) {
 function handOff(open) {
   if (open > 0) return 'I left ' + open + (open === 1 ? ' review comment' : ' review comments') + ' on the spec. Revise.'
   return 'I have no comments. The spec is approved.'
+}
+
+// True when the PM has finished the spec and asks for the approval (contract 12.52). A state of the plan decides alone.
+function readyForApproval(project, status) {
+  const plan = project.state && project.state.planning
+  return plan ? plan.waitingFor === 'approval' : status === 'review'
 }
 
 function resumePrompt(project) {
@@ -1765,6 +1792,9 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
   const data = show.data
   const newChat = !idea && !session && data && data.status !== 'approved'
   const profile = pmProfile || 'if-pm'
+  const ready = !idea && !!data && readyForApproval(project, data.status)
+  // An open comment asks for a revision at each stage. An idea has its own rule (contract 12.8).
+  const unfinished = !idea && !!data && !data.commentsError && !data.open && data.status !== 'approved' && !ready
   const draft = newChat ? resumePrompt(project) + '\n' + handOff(data.open) : ''
   const pending = session === undefined
   const fallback = !pending && newChat && (!api.canOpenChat || opened.failed)
@@ -1861,7 +1891,7 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
         )
       : null,
     readOnly ? h(ErrorBox, { text: data && data.commentsError }) : data && data.exists
-      ? div(
+      ? unfinished ? h(ResumePlan, { project, api, profile, session, message: 'The plan is not ready for your approval yet.' }) : div(
           S.box,
           span(S.title, 'Text for the PM'),
           data.commentsError
@@ -1873,7 +1903,7 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
                 div(S.row,
                   sbtn('Copy the text', () => copy(text), copying),
                   fallback ? sbtn('Copy the command', () => copy(command), copying) : null,
-                  session || newChat ? sbtn(data.open > 0 ? 'Ask for a revision' : 'Approve the spec',
+                  (session || newChat) && (data.open > 0 || ready) ? sbtn(data.open > 0 ? 'Ask for a revision' : 'Approve the spec',
                     () => { if (!pending) openPm(newChat ? draft : handOff(data.open), newChat ? profile : undefined) }, pending || opened.busy) : null,
                   session ? sbtn('Open the PM conversation', () => openPm(''), opened.busy) : null,
                   copyNote ? span(S.quiet, copyNote) : null),
@@ -1998,7 +2028,11 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
       ? null
       : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
     specOpen
-      ? h('tr', { key: p.slug + ':spec' }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { project: p, api, pmProfile, session, onReloadSession: () => { if (wantsPm) loadPm() }, onClose: () => setSpecOpen(false) })))
+      ? h('tr', { key: p.slug + ':spec' }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { project: p, api, pmProfile, session, onReloadSession: () => {
+        if (wantsPm) loadPm()
+        // The state of the plan comes with the list, and it decides on "Approve the spec" (contract 12.52).
+        if (p.state && p.state.planning) onChanged()
+      }, onClose: () => setSpecOpen(false) })))
       : null,
     usage
       ? h('tr', { key: p.slug + ':usage' }, h('td', { style: S.td, colSpan: 6 }, h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) })))

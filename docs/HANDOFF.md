@@ -194,7 +194,7 @@ machines and before the first transfer (README, section "Two machines").
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.50 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.52 are built.
 
 | Batch | Contract |
 |---|---|
@@ -203,6 +203,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #7 a project lives on one of two machines, the oversight agent | 12.20 to 12.24, 12.42, 12.44, 12.45 |
 | #47 skill rules, model names, two gaps of `transfer` | 12.28 to 12.30, 12.36, 12.39, 12.47 |
 | #4 with #1 the hand-off of a plan, the plan state in a file, the worker limit | 12.31 to 12.35, 12.37, 12.38, 12.46, 12.48 to 12.50 |
+| #86 faults between the parts, found by two code audits of the end state | 12.51, 12.52 |
 
 The Projects plugin is version 0.5.0. The oversight plugin is 0.1.0 and is not enabled.
 
@@ -210,7 +211,7 @@ Seen live in this run: two checks on two vendors for each member, rework rounds,
 worker question that the PM answered, fix workers, and the design worker. These cards ran with the
 installed skills of 2517b26, not with the texts of this run.
 
-Not run live: everything that sections 12.20 to 12.50 add. The tests use a fake `ssh`, a fake `gh`
+Not run live: everything that sections 12.20 to 12.52 add. The tests use a fake `ssh`, a fake `gh`
 with bare repositories, and the page with a stand-in for the SDK. `RealHermesConfig` cannot run on
 thebeast.
 

@@ -1494,7 +1494,8 @@ class AmendTests(ProcessBase):
         self.assertEqual(self.last_message()["payload"],
                          {"thread_id": "main", "text": amend_text(sha, "Add a mobile app.\nKeep the API.", 3)})
         self.assertEqual(self.entry(), {**before, "status": "planning", "stage": "plan", "round": 3,
-                                        "amending": {"commit": sha, "handedOff": False}})
+                                        "amending": {"commit": sha, "handedOff": False,
+                                                     "text": "Add a mobile app.\nKeep the API."}})
         self.assertEqual((self.entry()["projects"], self.entry()["approvedCommit"]), (["api"], sha))
 
     def test_amend_of_a_handed_off_idea_with_a_challenger(self):
@@ -1502,7 +1503,66 @@ class AmendTests(ProcessBase):
         self.assertEqual(self.last_message()["payload"]["text"],
                          amend_text(sha, "Add a mobile app.\nKeep the API.", 3) + CHALLENGE_TEXT)
         self.assertEqual(self.entry(), {**before, "status": "planning", "stage": "plan", "round": 3,
-                                        "amending": {"commit": sha, "handedOff": True}})
+                                        "amending": {"commit": sha, "handedOff": True,
+                                                     "text": "Add a mobile app.\nKeep the API."}})
+
+    RESTART = ("idea", "restart", "--slug", "inventory")
+
+    def check_restarted(self, out, before, text, **more):
+        """The new room holds the AMEND message alone, and only the room of the entry changed."""
+        new = self.room_id() + "-r2"
+        self.assertEqual(out, {"slug": "inventory", "room": new, "roomName": before["roomName"], "roomSeq": 2,
+                               "disbanded": True, "created": True, "stage": "plan", "interview": None, **more})
+        self.assertEqual(self.entry(), {**before, "room": new, "roomSeq": 2})
+        self.assertEqual(list(self.rooms.rooms), [new])
+        self.assertEqual(self.rooms.kinds(new), ["room.context_set", "message.user"])
+        self.assertEqual(self.rooms.rooms[new]["events"][-1]["payload"], {"thread_id": "main", "text": text})
+
+    def test_a_restart_posts_the_change_into_the_new_room(self):
+        sha, _, _ = self.amended("approved")
+        before = self.entry()
+        self.stage(notifiedSeq=9)
+        self.check_restarted(self.ok(*self.RESTART), before, amend_text(sha, "Add a mobile app.\nKeep the API.", 3))
+
+    def test_a_restart_with_a_challenger_after_an_answer_has_the_present_round(self):
+        sha, _, _ = self.amended("handed-off", ["if-pm", "if-challenger"])
+        self.queue(question("Q2", status="open"))
+        self.ok("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q2", "text": "Yes."}))
+        before = self.entry()
+        self.assertEqual((before["round"], before["stage"]), (4, "plan"))
+        self.check_restarted(self.ok(*self.RESTART), before,
+                             amend_text(sha, "Add a mobile app.\nKeep the API.", 4) + CHALLENGE_TEXT)
+
+    def test_a_second_restart_after_a_failed_post_ends_the_same_way(self):
+        sha, _, _ = self.amended("approved")
+        before = self.entry()
+        self.rooms.fail["groups.send"] = 1
+        self.fails(*self.RESTART, text=["projects.py: groups.send: ", "injected failure"])
+        self.assertEqual(self.entry(), before)
+        self.check_restarted(self.ok(*self.RESTART), before,
+                             amend_text(sha, "Add a mobile app.\nKeep the API.", 3), created=False)
+
+    def test_a_second_restart_after_a_failed_store_posts_nothing_again(self):
+        sha, _, _ = self.amended("approved")
+        before, folder = self.entry(), self.registry.parent
+        self.rooms.after["groups.send"] = lambda: folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        self.assertNotEqual(self.cli(*self.RESTART).returncode, 0)
+        del self.rooms.after["groups.send"]
+        folder.chmod(0o700)
+        self.assertEqual(self.entry(), before)
+        self.check_restarted(self.ok(*self.RESTART), before,
+                             amend_text(sha, "Add a mobile app.\nKeep the API.", 3), created=False)
+
+    def test_a_restart_of_an_amendment_without_its_text_starts_with_the_interview(self):
+        sha, _, _ = self.amended("approved")
+        old = {"commit": sha, "handedOff": False}       # an entry of the version before 12.52
+        self.stage(amending=old)
+        before, new = self.entry(), self.room_id() + "-r2"
+        out = self.ok(*self.RESTART)
+        self.assertEqual((out["stage"], out["interview"]["profile"]), ("interview", "if-interviewer"))
+        self.assertEqual(self.entry(), {**before, "room": new, "roomSeq": 2, "stage": "interview", "round": 0})
+        self.assertEqual(self.rooms.kinds(new), ["room.context_set"])
 
     def test_the_text_can_come_from_a_file_and_hold_4000_characters(self):
         sha = self.approve()

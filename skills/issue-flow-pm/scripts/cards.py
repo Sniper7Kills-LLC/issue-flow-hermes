@@ -731,13 +731,19 @@ def cmd_verify_verdict(ctx, args):
         raise CardsError(f"show: card {args.card} is {status}, not done", 2)
     runs = data.get("runs") or []
     last = runs[-1] if runs else {}
-    verdict = last.get("metadata")
-    # The PM reads a `verdictFile` after this command. `sweep` removes that directory later.
+    verdict = last_verdict(data)
+    # The PM reads a `verdictFile` after this command. `sweep` removes that directory when the card is archived.
     path = scratch_dir(ctx, card_profile(data), args.card)
     scratch = ({"scratchRemoved": False} if holds_verdict_file(path, verdict)
                else drop_scratch(ctx, data, args.card))
     return {"card": args.card, "verdict": verdict,
             "summary": last.get("summary") or data.get("latest_summary"), **scratch}
+
+
+def last_verdict(data):
+    """Return the metadata of the last run of a card, or None without a run."""
+    runs = data.get("runs") or []
+    return runs[-1].get("metadata") if runs else None
 
 
 def holds_verdict_file(path, verdict):
@@ -1142,7 +1148,11 @@ def drop_scratch(ctx, data, card):
 
 
 def cmd_sweep(ctx, args):
-    """Remove the scratch directories of the finished cards of this board (contract 12.43)."""
+    """Remove the scratch directories of the finished cards of this board (contract 12.43).
+
+    The directory of a `done` card stays while its verdict names a file in it: the PM may not have read
+    the file yet. It goes when the card is archived (contract 12.51).
+    """
     cards = look(ctx, "sweep")
     finished, kept, unknown = [], [], []
     for profile in SCRATCH_PROFILES:
@@ -1151,8 +1161,13 @@ def cmd_sweep(ctx, args):
             if not name or name.group(1) != ctx.board or not is_real_dir(path):
                 continue
             card = cards.get(name.group(2))
-            (unknown if card is None else finished if card["status"] in ("done", "archived")
-             else kept).append(path)
+            if card is None:
+                unknown.append(path)
+            elif card["status"] == "archived" or card["status"] == "done" \
+                    and not holds_verdict_file(path, last_verdict(ctx.show(name.group(2), "sweep"))):
+                finished.append(path)
+            else:
+                kept.append(path)
     if args.dry_run:
         removed, warnings = {path: tree_size(path) for path in finished}, []
     else:

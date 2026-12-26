@@ -247,6 +247,49 @@ class Refusals(Base):
         self.assertEqual(self.file.read_bytes(), before)
 
 
+class OtherOwner(Base):
+    """A project that another machine owns (contract 12.51)."""
+
+    REFUSAL = "plan-state.py: owner: this project is owned by machine 'thebeast'; run its cards there"
+    WRITES = (("set", "--stage", "writing"), ("set", "--stage", "survey", "--skill", "project-planner"),
+              ("ask", "--text", "T"), ("answer", "--id", "Q3", "--text", "Yes."),
+              ("answer", "--id", "Q3", "--text", "Yes.", "--assumed"))
+
+    def local(self, text):
+        (self.clone / ".issue-flow.hermes.local.json").write_text(text)
+
+    def test_each_command_that_writes_is_refused_and_the_others_read(self):
+        self.write(state())
+        shown, resumed, before = self.ok("show"), self.resume(), self.file.read_bytes()
+        self.local('{"board": "if-x", "owner": "thebeast"}')
+        for command in self.WRITES:
+            with self.subTest(command=command):
+                self.fails(*command, text=self.REFUSAL)
+        self.assertEqual(self.file.read_bytes(), before)
+        self.assertEqual((self.ok("show"), self.resume()), (shown, resumed))
+
+    def test_nothing_is_made_in_a_clone_without_a_state(self):
+        self.local('{"owner": "thebeast"}')
+        r = self.run_script("set", "--path", str(self.clone), "--stage", "survey", "--skill", "project-planner",
+                            cwd=self.tmp)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", self.REFUSAL + "\n"))
+        self.assertFalse((self.clone / "docs").exists())
+
+    def test_the_owner_local_and_no_owner_write(self):
+        self.write(state())
+        for text in ('{"owner": "local"}', '{"board": "if-x"}', '{"owner": null}', "[]"):
+            with self.subTest(local=text):
+                self.local(text)
+                self.ok("set", "--stage", "writing")
+
+    def test_a_local_file_that_cannot_be_read_stops_a_write(self):
+        self.write(state())
+        before = self.file.read_bytes()
+        self.local("{")
+        self.fails("ask", "--text", "T", text="plan-state.py: cannot read .issue-flow.hermes.local.json: it is not JSON")
+        self.assertEqual(self.file.read_bytes(), before)
+
+
 class Resume(Base):
     def test_no_file(self):
         self.assertEqual(self.resume(), "There is no docs/specs/planning.json. No plan was started here.")

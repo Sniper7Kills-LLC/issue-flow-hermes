@@ -665,5 +665,34 @@ class RunRulesTest(TextCase):
         ])
 
 
+class OtherOwnerTest(TextCase):
+    """The rule of 12.51: only `cards.py`, `plan-state.py` and the preflight stop by themselves."""
+
+    RULE = ("**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`, "
+            "say that the project runs on that machine, and stop.")
+
+    def test_each_skill_stops_in_its_first_phase(self):
+        for name, start, end in [
+            ("issue-flow-pm", "# Phase 0", "1. **Repo and forge check.**"),
+            ("project-planner", "## Phase 0", "**First of all, read the state:**"),
+            ("project-inherit", "## Phase 0", "**First of all, read the state:**"),
+            ("spec-to-issues", "## 1 ", "- Spec path from"),
+            ("spec-update", "# Spec Update", "**Preconditions.**"),
+            ("project-review", "# Phase 0", "1. **Repo check.**"),
+        ]:
+            with self.subTest(skill=name):
+                self.assert_rules(between(read(f"{name}/SKILL.md"), start, end), [self.RULE])
+
+
+class ReadmeHandOffTest(TextCase):
+    """README names what the hand-off needs before its first push (12.51)."""
+
+    def test_the_section_on_the_hand_off_names_the_login_of_git(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        section = between(text, "#### From an approved plan to its projects", "#### ")
+        self.assert_rules(section, ["Run `gh auth setup-git` on the machine that makes the projects."])
+        self.assertEqual(section.count("gh auth setup-git"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

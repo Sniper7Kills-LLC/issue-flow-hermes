@@ -4818,7 +4818,10 @@ def cmd_idea_wake(home, args):
 
 
 def cmd_idea_restart(home, args):
-    """Replace the room, keep the idea (contract 12.11.7). The planning folder is never touched."""
+    """Replace the room, keep the idea (contract 12.11.7). The planning folder is never touched.
+
+    During an amendment the new room gets the AMEND message again, and the stage stays `plan` (contract 12.52).
+    """
     entry = dict(find_idea(load_registry(home), args.slug))
     if entry.get("status") != "planning":
         raise ProjectsError(f"idea {entry.get('slug')!r} is {entry.get('status')!r}, not 'planning'")
@@ -4838,17 +4841,21 @@ def cmd_idea_restart(home, args):
                                                   idea_seq_of(entry) + 1)
     idea_set_context(home, room_id, idea_context(entry.get("name") or entry["slug"], entry.get("client"),
                                                  entry.get("path"), pm))
+    amending = entry.get("amending")
+    text = amending.get("text") if isinstance(amending, dict) else None     # an older entry has no text
+    lead = idea_lead(home)
     with registry_lock(home):
-        data = load_registry(home)
-        for stored in ideas_of(data):
-            if stored.get("slug") == entry["slug"]:
-                stored.update(room=room_id, roomSeq=room_seq, stage="interview", round=0)
-                stored.pop("notifiedSeq", None)
-                entry = dict(stored)
-        write_json_atomic(registry_path(home), data)
+        if text:
+            # The post comes before the store. After a failed post the entry still names the old room, and the
+            # next `idea restart` finds the new room and posts there.
+            send_amendment(home, dict(entry, room=room_id), idea_round_of(entry), amending["commit"], text, lead)
+            reached = {"stage": "plan"}
+        else:
+            reached = {"stage": "interview", "round": 0}
+        idea_store(home, entry["slug"], drop=("notifiedSeq",), room=room_id, roomSeq=room_seq, **reached)
     return {"slug": entry["slug"], "room": room_id, "roomName": room_name, "roomSeq": room_seq,
-            "disbanded": disbanded, "created": created, "stage": "interview",
-            "interview": idea_interview(home, entry)}
+            "disbanded": disbanded, "created": created, "stage": reached["stage"],
+            "interview": None if text else idea_interview(home, entry)}
 
 
 def cmd_idea_questions(home, args):
@@ -5043,13 +5050,23 @@ def cmd_idea_amend(home, args):
         if text is None:
             raise ProjectsError("give --text or --text-file")
         number, sha = idea_round_of(entry) + 1, entry["approvedCommit"]
-        message = STAGE_AMEND_MESSAGE.format(round=number, sha=sha, text=text, pm=pm) \
-            + (CHALLENGE if CHALLENGER in (entry.get("members") or []) else "")
         # The round is stored after the post. So a second run after a failed store gives the same event id.
-        seq = idea_send(home, entry, idea_event_id(entry["room"], "amend", str(number), message), message)
+        seq = send_amendment(home, entry, number, sha, text, pm)
+        # `idea restart` needs the text: the message goes away with the old room.
         idea_store(home, entry["slug"], status="planning", stage="plan", round=number,
-                   amending={"commit": sha, "handedOff": status == "handed-off" or "handedOffCommit" in entry})
+                   amending={"commit": sha, "handedOff": status == "handed-off" or "handedOffCommit" in entry,
+                             "text": text})
     return {"slug": entry["slug"], "round": number, "commit": sha, "seq": seq}
+
+
+def send_amendment(home, entry, number, sha, text, pm):
+    """Post the AMEND message (contract 12.33) to the room of `entry`. Returns the event number.
+
+    The same call for the same room posts no second message.
+    """
+    message = STAGE_AMEND_MESSAGE.format(round=number, sha=sha, text=text, pm=pm) \
+        + (CHALLENGE if CHALLENGER in (entry.get("members") or []) else "")
+    return idea_send(home, entry, idea_event_id(entry["room"], "amend", str(number), message), message)
 
 
 # ---- the layout of a plan and the dry run of its hand-off (contract 12.31) ------------------
@@ -5245,6 +5262,7 @@ def entry_client(data, idea_client, owner, label):
 
 
 SEED_MESSAGE = "spec: seed from {slug} at {commit}"
+SEED_NEXT = "Read docs/specs/program/, then finish the spec of this repository."
 
 
 def is_seed(message, slug):
@@ -5257,7 +5275,8 @@ def repository_state(repository, idea_slug):
     """Return (state, visibility) of a GitHub repository. The state is `create`, `empty` or `commits`. It only reads.
 
     `empty` is a repository without a commit, or with the one README commit that GitHub makes. It is also a
-    repository whose newest commit is the seed of this idea: a hand-off stopped before it made the project.
+    repository with the seed of this idea among its newest 100 commits: a hand-off stopped before it made the
+    project, and other commits can have come after the seed (contract 12.51).
     Raises ProjectsError when `gh` fails for another reason than a repository that is not there.
     """
     def read(*args):
@@ -5278,8 +5297,8 @@ def repository_state(repository, idea_slug):
     if view.get("isEmpty"):
         return "empty", visibility
     # `gh repo view` counts no commits, so the REST API reads them. Another branch can hold more work.
-    commits = read("api", f"repos/{repository}/commits?per_page=2")
-    if commits and is_seed(commits[0].get("commit", {}).get("message", ""), idea_slug):
+    commits = read("api", f"repos/{repository}/commits?per_page=100")
+    if any(is_seed(commit.get("commit", {}).get("message", ""), idea_slug) for commit in commits):
         return "empty", visibility
     if len(commits) != 1 or len(read("api", f"repos/{repository}/branches?per_page=2")) != 1:
         return "commits", visibility
@@ -5358,8 +5377,23 @@ def hand_off_refusals(idea):
     # --no-optional-locks: a plain `git status` can write the index.
     listed = run([git_bin(), "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(folder), "status",
                   "--porcelain", "-z", "--no-renames", "--untracked-files=all"]).stdout
-    refuse_uncommitted([item[3:] for item in listed.split("\0") if item])
+    # The page writes the comments there. The hand-off reads the plan from the commit, so they change nothing.
+    refuse_uncommitted([item[3:] for item in listed.split("\0") if item and item[3:] != f"docs/specs/{SPEC_REVIEW}"])
     return folder
+
+
+def comment_warnings(idea):
+    """The warning about the open review comments of the plan, as a list (contract 12.52)."""
+    try:
+        text = spec_review_text(idea)[1]
+    except ProjectsError as error:
+        return [f"the open review comments of the plan cannot be counted: {error}"]
+    count = sum(comment["status"] != "resolved" for comment in parse_review(text or ""))
+    if not count:
+        return []
+    comments, them = ("comment", "it") if count == 1 else ("comments", "them")
+    return [f"the plan has {count} open review {comments}; a hand-off does not use {them}; "
+            f"send {them} to the team with \"Change the spec\""]
 
 
 def refuse_uncommitted(changed):
@@ -5421,7 +5455,7 @@ def look_at_plan(home, args):
             "state": state, "reason": reason,
             "sendTo": waits_for(project) if project and not entry["retired"] else None})
     out = {"slug": idea["slug"], "commit": commit, "dryRun": True,
-           "clients": list(clients.values()), "repositories": repositories}
+           "clients": list(clients.values()), "repositories": repositories, "warnings": comment_warnings(idea)}
     return out, {"idea": idea, "settings": settings, "folder": folder, "layout": layout, "chosen": chosen}
 
 
@@ -5434,6 +5468,10 @@ COPY_MESSAGE = "spec: main plan of {slug} at {commit} [skip ci]"
 COPY_README = ('This is a read-only copy of the plan "{name}" at commit {commit}. Do not change it here. '
                'The plan is changed with "idea amend" on the machine that holds the idea.\n')
 SHARED_LINE = "Shared with: {names}. This repository builds only its own part."
+OLD_FILES_STAY = ("the repository has commits after its first plan, so docs/specs/spec.md and features/ stay as they "
+                  "are; compare them with docs/specs/program/")
+RETIRED_STAYS = ("its repository is retired, so the project stays here; to move it: projects.py transfer --slug {slug} "
+                 "--to {machine}")
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")       # a hook of the repository must not run or stop a hand-off
 
 
@@ -5603,8 +5641,15 @@ def seed_files(idea, commit, entry, layout, plan):
         out["docs/specs/spec.md"] = seed_spec(idea, commit, entry, layout, plan, list(features.items())).encode("utf-8")
     except UnicodeEncodeError:      # JSON can hold half of a character
         raise problem("a text of the entry is not valid Unicode")
+    out["docs/specs/planning.json"] = (json.dumps(seed_planning(), indent=2) + "\n").encode("utf-8")
     out.update(plan_copy(idea, commit, plan))
     return out
+
+
+def seed_planning():
+    """The state of the plan of a new repository, in the form of contract 12.37. Nobody has finished its spec."""
+    return {"version": 1, "skill": "project-planner", "stage": "survey", "waitingFor": None, "questions": [],
+            "specCommit": None, "next": SEED_NEXT, "updatedAt": now()}
 
 
 def refuse_link(tree, name):
@@ -5626,11 +5671,11 @@ def write_new_files(tree, files):
             target.write_bytes(data)
 
 
-def replace_copy(tree, files):
-    """Replace docs/specs/program/ as a whole, so that a file that is gone from the plan is gone there too."""
-    refuse_link(tree, COPY_FOLDER)
-    if (tree / COPY_FOLDER).exists():
-        shutil.rmtree(tree / COPY_FOLDER)
+def replace_folder(tree, folder, files):
+    """Replace `folder` as a whole by `files`, so that a file that is gone from the plan is gone there too."""
+    refuse_link(tree, folder)
+    if (tree / folder).exists():
+        shutil.rmtree(tree / folder)
     write_new_files(tree, files)
 
 
@@ -5684,7 +5729,9 @@ def refuse_own_work(path, branch, head):
 def seed_repository(path, idea_slug, commit, files):
     """Put the seed commit on the default branch of `origin`, then bring the clone to it.
 
-    Returns False when an earlier run pushed the seed already.
+    The seed of an older plan is replaced only while it is the newest commit (contract 12.51). Later commits can
+    build on its files, so these files stay then.
+    Returns (seeded before, old files stay): an earlier run pushed a seed; it is of an older plan and was kept.
     """
     default, heads = origin_heads(path)
     if heads and default not in heads:
@@ -5693,15 +5740,19 @@ def seed_repository(path, idea_slug, commit, files):
     head = heads.get(branch)
     if head:
         need_commit(path, branch, head)
-    missing = not head or not is_seed(git_text(path, "log", "-1", "--format=%s", head), idea_slug)
-    if missing:
+    message = SEED_MESSAGE.format(slug=idea_slug, commit=commit[:7])
+    subjects = git_text(path, "log", "--format=%s", head).split("\n") if head else []
+    seeds = [subject for subject in subjects if is_seed(subject, idea_slug)]
+    old = bool(seeds) and seeds[0] != message
+    stays = old and subjects[0] != seeds[0]
+    if not seeds or old and not stays:
         refuse_own_work(path, branch, head)
-        head = commit_and_push(path, branch, head, SEED_MESSAGE.format(slug=idea_slug, commit=commit[:7]),
-                               lambda tree: write_new_files(tree, files))
+        head = commit_and_push(path, branch, head, message, lambda tree: (
+            replace_folder(tree, "docs/specs", files) if old else write_new_files(tree, files)))
     current = run([git_bin(), "-C", str(path), "symbolic-ref", "--short", "--quiet", "HEAD"], check=False).stdout.strip()
     if current == branch:           # a clone that was there before can have another branch checked out
         git_text(path, *NO_HOOKS, "merge", "--quiet", "--ff-only", head)
-    return missing
+    return bool(seeds), stays
 
 
 def update_copy(project, idea_slug, commit, copy):
@@ -5718,7 +5769,7 @@ def update_copy(project, idea_slug, commit, copy):
     if git_blob(path, f"{heads[branch]}:{readme}") == copy[readme]:
         return False
     commit_and_push(path, branch, heads[branch], COPY_MESSAGE.format(slug=idea_slug, commit=commit[:7]),
-                    lambda tree: replace_copy(tree, copy))
+                    lambda tree: replace_folder(tree, COPY_FOLDER, copy))
     return True
 
 
@@ -5767,6 +5818,18 @@ def record_copy(home, idea_slug, name, commit):
             write_json_atomic(registry_path(home), data)
 
 
+def end_wait(home, slug):
+    """Remove `sendTo` of a project that waits for its transfer. Returns the machine, or None when it does not wait."""
+    with registry_lock(home):
+        data = load_registry(home)
+        project = find(data, slug)
+        machine = waits_for(project)
+        if machine:
+            del project["sendTo"]
+            write_json_atomic(registry_path(home), data)
+    return machine
+
+
 def make_project(home, settings, idea, entry, state, files, copy, commit, discord, send_to=None):
     """Make the client, the repository, the clone, the seed and the project of one entry. Returns the warnings.
 
@@ -5779,7 +5842,7 @@ def make_project(home, settings, idea, entry, state, files, copy, commit, discor
         refuse_used_folder(path)
         create_github_repo(*repository.split("/"), entry["visibility"], None)
     clone_repository(clone_url(repository), path)
-    seeded_now = seed_repository(path, idea["slug"], commit, files)
+    seeded_before, stays = seed_repository(path, idea["slug"], commit, files)
     with registry_lock(home):
         data = load_registry(home)
         reason = taken_by_another(data, entry, str(path))
@@ -5791,9 +5854,11 @@ def make_project(home, settings, idea, entry, state, files, copy, commit, discor
         out = finish_add(home, data, settings, slug, find_client(data, client["slug"]), path,
                          f"{settings['boardPrefix']}{slug}", None, None, {}, slug if discord else None,
                          {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})})
-    if not seeded_now:              # the plan can have a newer commit than the run that pushed the seed
-        update_copy(out["project"], idea["slug"], commit, copy)
-    return out.get("warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else [])
+    # A new copy after an earlier seed means that the branch, which can be `dev`, still has the files of the older plan.
+    if seeded_before and update_copy(out["project"], idea["slug"], commit, copy):
+        stays = True
+    return (out.get("warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else [])
+            + ([OLD_FILES_STAY] if stays else []))
 
 
 def close_hand_off(home, idea, layout, commit):
@@ -5852,7 +5917,8 @@ def hand_off(home, args):
         check_receiver(settings, machine,
                        [entry for _, entry, state, _ in work if state not in ("project", "retired")])
     out = {"slug": idea["slug"], "commit": commit, "status": idea["status"], "done": [], "updated": [], "skipped": [],
-           "failed": None, "projects": [], "warnings": [], **({"machine": send_to, "moved": []} if machine else {})}
+           "failed": None, "projects": [], "warnings": look["warnings"],
+           **({"machine": send_to, "moved": []} if machine else {})}
 
     def send(name, slug):
         out["warnings"] += [f"{name}: {text}" for text in send_project(home, slug, send_to)]
@@ -5861,6 +5927,10 @@ def hand_off(home, args):
     for name, entry, state, project in work:
         try:
             if state == "retired":
+                # No later run sends the project of a retired entry, so its wait would never end (contract 12.51).
+                waited = project and waits_for(project) and end_wait(home, project["slug"])
+                if waited:
+                    out["warnings"].append(f"{name}: {RETIRED_STAYS.format(slug=project['slug'], machine=waited)}")
                 out["skipped"].append(name)
             elif state != "project":
                 warnings = make_project(home, settings, idea, entry, state, seeds[entry["slug"]], copy, commit,

@@ -294,6 +294,10 @@ dev ◄────────────────────────�
 
 # Phase 0 — Preflight (run once per session)
 
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop. The preflight script below then prints
+one line that names the machine, and nothing else.
+
 With no operator, each step below that asks the user or the operator follows *Unattended run*
 point 1, and each step that uses a child follows point 3.
 
@@ -551,7 +555,8 @@ is an accelerator, never a dependency.
 13. **Remove old scratch directories.** After the state recovery, run
     `python3 ${HERMES_SKILL_DIR}/scripts/cards.py sweep` once. It removes the scratch
     directories of the cards of this board that are `done` or `archived`. It keeps the ones of
-    live cards. Put a text under `warnings` in the digest.
+    live cards, and the one of a `done` card whose verdict names a file in it: read that file,
+    then archive the card. Put a text under `warnings` in the digest.
 
 ---
 
