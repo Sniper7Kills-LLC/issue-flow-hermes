@@ -1,0 +1,3 @@
+name: spike-tick
+version: "1.0"
+description: "Spike of issue 120: run the update check of the gateway once, as a command."

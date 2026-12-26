@@ -8,6 +8,7 @@ plugin: Hermes serves a user plugin's backend only while it is enabled.
 dashboard/plugin_api.py without HTTP. No tool, hook or command is registered with the agent.
 """
 
+import hashlib
 import importlib.util
 import sys
 import threading
@@ -15,6 +16,7 @@ from pathlib import Path
 
 _MODULE = "issue_flow_projects_plugin_api"
 _LOCK = threading.Lock()
+_CHECKSUM = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()     # of the code that runs here (contract 12.68)
 
 
 def _api():
@@ -31,6 +33,10 @@ def _api():
             except BaseException:
                 sys.modules.pop(_MODULE, None)
                 raise
+        # This file loads before the first call, so the module cannot know its checksum. A module of version 0.5.1 can
+        # still be in sys.modules, and it has no LOADED.
+        if hasattr(module, "LOADED"):
+            module.LOADED["__init__.py"] = _CHECKSUM
         return module
 
 

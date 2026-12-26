@@ -1,0 +1,987 @@
+"""Tests for `projects.py update` and `projects.py version` (contract sections 12.67, 12.68 and 12.72).
+
+Each test has a temporary Hermes home with a real Git checkout at `plugins/issue-flow`. Its `install.sh` is a fake
+that keeps the interface of section 12.65. The fake `hermes` of tests/fixtures/projects/ gives the boards.
+No test runs the real installer.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import unittest
+
+try:
+    from tests.test_projects import SCRIPT, TOKEN, Base, FakeDiscord
+except ImportError:
+    from test_projects import SCRIPT, TOKEN, Base, FakeDiscord
+
+# FAKE_INSTALL_MODE: ok (default), restart, silent, killed, or `<exit code> <text for stderr>`.
+# In that text, @LOOK@ is the path of the `--before-write` file.
+# FAKE_INSTALL_OPEN: lines that come directly before the last line on stdout.
+# FAKE_INSTALL_SOURCE: the commit that applied.json gets, when it is not the one of the checkout.
+# FAKE_START_BEFORE and FAKE_START_AFTER: a state of the fake hermes that comes into place before or after the call of
+# the `--before-write` file.
+INSTALL = r'''#!/usr/bin/env bash
+set -u
+src=$(cd "$(dirname "$0")" && pwd)
+{ printf '%s\0' "$@"; } > "$FAKE_INSTALL_LOG.args"
+env -0 > "$FAKE_INSTALL_LOG.env"
+pwd > "$FAKE_INSTALL_LOG.cwd"
+echo call >> "$FAKE_INSTALL_LOG"
+mode=${FAKE_INSTALL_MODE:-ok}
+case $mode in
+  [0-9]*) echo "a line before" >&2; text=${mode#* }; printf '%s\n' "${text//@LOOK@/$3}" >&2
+          echo "OPEN: a point of a run that did not end well"; exit "${mode%% *}";;
+  silent) exit 7;;
+  killed) kill -9 $$;;
+esac
+[ -z "${FAKE_START_BEFORE:-}" ] || cp "$FAKE_START_BEFORE" "$FAKE_HERMES_STATE"
+"$3"; code=$?
+if [ "$code" != 0 ]; then
+  echo "install.sh: stopped, nothing was changed: $3 ended with exit $code" >&2
+  exit 3
+fi
+[ -z "${FAKE_START_AFTER:-}" ] || cp "$FAKE_START_AFTER" "$FAKE_HERMES_STATE"
+commit=${FAKE_INSTALL_SOURCE:-$(git -C "$src" rev-parse HEAD)}
+mkdir -p "$HERMES_HOME/issue-flow"
+printf '{"version": 1, "commit": "%s", "appliedAt": "2026-12-26T14:00:00Z", "souls": {}}\n' "$commit" \
+  > "$HERMES_HOME/issue-flow/applied.json"
+echo "if-pm: installed"
+[ -z "${FAKE_INSTALL_OPEN:-}" ] || printf '%s\n' "$FAKE_INSTALL_OPEN"
+if [ "$mode" = restart ]; then
+  echo "issue-flow ${commit:0:7} is installed. Restart the gateway: the Python files of a plugin changed."
+else
+  echo "issue-flow ${commit:0:7} is installed. No restart is needed."
+fi
+'''
+OLD = "0123456789abcdef0123456789abcdef01234567"
+NEWER = "fedcba9876543210fedcba9876543210fedcba98"
+TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+EARLIER = "2026-12-01T10:00:00Z"
+RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
+           "a plugin of issue-flow still runs the old version.")
+NEXT = " The next look is in about one hour."
+STOPPED = "install.sh: stopped, nothing was changed: "
+SOURCE = "https://github.com/Sniper7Kills-LLC/issue-flow-hermes.git"
+BOARDS = ["kanban", "boards", "list", "--json"]
+OFF = ("issue-flow was uninstalled on this machine, and nothing is updated. "
+       "Remove the plugin: hermes -p default plugins remove issue-flow")
+GUARD = "the guard of if-worker is not registered, because its config.yaml has other pre_tool_call hooks"
+
+
+class UpdateBase(Base):
+    def setUp(self):
+        super().setUp()
+        for key in list(self.env):
+            if key.startswith(("HERMES_", "_HERMES_", "FAKE_INSTALL_", "FAKE_START_")):
+                del self.env[key]
+        self.install_log = self.tmp / "install.log"
+        self.env["FAKE_INSTALL_LOG"] = str(self.install_log)
+        self.flow = self.home / "issue-flow"
+        self.checkout = self.home / "plugins" / "issue-flow"
+
+    def make_checkout(self):
+        self.checkout.mkdir(parents=True)
+        self.git("init", "-q", cwd=self.checkout)
+        (self.checkout / "install.sh").write_text(INSTALL)
+        self.git("add", "-A", cwd=self.checkout)
+        self.git("commit", "-q", "-m", "one", cwd=self.checkout)
+        self.commit = self.git("rev-parse", "HEAD", cwd=self.checkout).strip()
+        self.new = f"issue-flow {self.commit[:7]}"
+
+    def write(self, name, data):
+        self.flow.mkdir(exist_ok=True)
+        (self.flow / name).write_text(data if isinstance(data, str) else json.dumps(data))
+
+    def apply(self, commit):
+        self.write("applied.json", {"version": 1, "commit": commit, "appliedAt": EARLIER, "souls": {}})
+
+    def stored(self):
+        return json.loads((self.flow / "update.json").read_text())
+
+
+class UpdateCommandBase(UpdateBase):
+    def setUp(self):
+        super().setUp()
+        self.make_checkout()
+        self.projects({"slug": "one", "board": "if-one"}, {"slug": "two", "board": "if-two"})
+        self.cards()
+
+    def projects(self, *entries):
+        self.write("projects.json", {"version": 1, "projects": list(entries), "clients": []})
+
+    def state_of(self, **running):
+        """A state of the fake hermes. `one="t_1"` is a running card on the board `if-one`."""
+        boards = {b: {"slug": b, "name": b, "archived": False, "default_workdir": None} for b in ("if-one", "if-two")}
+        cards = {b: [{"id": "t_0", "title": "a private title", "status": "ready", "created_at": 1}] for b in boards}
+        for name, card in running.items():
+            cards[f"if-{name}"].append({"id": card, "title": "a private title", "status": "running", "created_at": 2})
+        return {"boards": boards, "cards": cards}
+
+    def cards(self, **running):
+        self.state.write_text(json.dumps(self.state_of(**running)))
+
+    def later(self, **running):
+        """The path of a state that the fake install.sh brings into place."""
+        path = self.tmp / "later.json"
+        path.write_text(json.dumps(self.state_of(**running)))
+        return str(path)
+
+    def reads(self):
+        """The boards that were read, in the order of the calls. The calls for the list of boards are left out."""
+        return [argv[2] for argv in self.calls() if argv != BOARDS]
+
+    def installs(self):
+        return len(self.install_log.read_text().splitlines()) if self.install_log.exists() else 0
+
+    def assert_stored(self, state, message, restart_since, checkout, points=(), before=()):
+        """The whole `update.json`. `points` is `open`, and `before` is `openBefore`, which is there only with a point."""
+        stored = self.stored()
+        self.assertRegex(stored["at"], TIME)
+        since = stored["at"] if restart_since == "now" else restart_since
+        whole = {"version": 1, "at": stored["at"], "state": state, "checkout": checkout, "message": message,
+                 "restartSince": since, "open": list(points)}
+        if before:
+            whole["openBefore"] = list(before)
+        self.assertEqual(stored, whole)
+
+    def no_folder_left(self):
+        names = {path.name for path in self.flow.iterdir()}
+        self.assertLessEqual(names, {"projects.json", "applied.json", "update.json"})
+
+    def updates(self, state, message, applied=None, restart=False, since=None, points=(), before=(), checkout="", **env):
+        """`update` exits with 0. The whole object, the whole `update.json`, and no folder that stays."""
+        out = self.ok("update", env=env)
+        checkout = self.commit if checkout == "" else checkout
+        self.assertEqual(out, {"state": state, "applied": applied, "checkout": checkout, "restart": restart,
+                               "message": message, "open": list(points)})
+        self.assert_stored(state, message, since, checkout, points, before)
+        self.no_folder_left()
+
+    def update_fails(self, message, since=None, checkout="", before=(), **env):
+        r = self.cli("update", env=env)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: {message}\n"))
+        self.assert_stored("failed", message, since, self.commit if checkout == "" else checkout, before=before)
+        self.no_folder_left()
+
+
+class UpdateStates(UpdateCommandBase):
+    def test_current_when_the_checkout_has_the_commit_in_use(self):
+        self.apply(self.commit)
+        self.cards(one="t_1")
+        self.updates("current", f"{self.new} is in use.", applied=self.commit)
+        self.assertEqual((self.installs(), self.reads()), (0, []))
+
+    def test_waits_for_a_running_card_and_does_not_call_the_installer(self):
+        self.apply(OLD)
+        self.cards(one="t_1", two="t_2")
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_1 on the board if-one is running."
+                     + NEXT, applied=OLD)
+        self.assertEqual(self.installs(), 0)
+
+    def test_waits_for_a_board_that_cannot_be_read(self):
+        self.fake_state(fail=["--board if-two"])
+        self.updates("waiting", f"{self.new} is here and not in use yet: the board if-two cannot be read." + NEXT)
+        self.assertEqual(self.installs(), 0)
+
+    def test_waits_when_hermes_cannot_run(self):
+        self.updates("waiting", f"{self.new} is here and not in use yet: the board if-one cannot be read." + NEXT,
+                     ISSUE_FLOW_HERMES_BIN=str(self.tmp / "no-hermes"))
+        self.assertEqual(self.installs(), 0)
+
+    def test_names_the_first_project_of_the_registry(self):
+        self.projects({"slug": "two", "board": "if-two"}, {"slug": "one", "board": "if-one"})
+        self.cards(one="t_1", two="t_2")
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_2 on the board if-two is running."
+                     + NEXT)
+
+    def test_applies_without_a_restart(self):
+        self.apply(OLD)
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit)
+        self.assertEqual(sorted(self.reads()), ["if-one"] * 3 + ["if-two"] * 3)
+
+    def test_applies_with_a_restart(self):
+        self.updates("applied", f"{self.new} is in use." + RESTART, applied=self.commit, restart=True, since="now",
+                     FAKE_INSTALL_MODE="restart")
+
+    def test_applies_without_a_registry(self):
+        (self.flow / "projects.json").unlink()
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit)
+        self.assertEqual(self.reads(), [])
+
+    def test_names_the_commit_that_the_installer_took(self):
+        self.commit, before = NEWER, self.commit
+        self.assertNotEqual(before, NEWER)
+        self.updates("applied", f"issue-flow {NEWER[:7]} is in use.", applied=NEWER, FAKE_INSTALL_SOURCE=NEWER)
+
+    def test_stopped_for_another_reason(self):
+        self.apply(OLD)
+        reason = "the profile if-new is missing; run install.sh --all --create-profiles by hand"
+        self.updates("stopped", f"{self.new} is here and not in use: {reason}.", applied=OLD,
+                     FAKE_INSTALL_MODE="3 " + STOPPED + reason)
+
+    def test_a_second_run_at_the_same_time_is_stopped(self):
+        self.updates("stopped", f"{self.new} is here and not in use: another run of install.sh is at work.",
+                     FAKE_INSTALL_MODE="3 " + STOPPED + "another run of install.sh is at work")
+
+    def test_a_registry_that_cannot_be_read_fails_before_the_installer(self):
+        self.write("projects.json", "[]")
+        self.fails("update", text="is not a JSON object")
+        self.assertEqual(self.installs(), 0)
+        self.assertFalse((self.flow / "update.json").exists())
+
+
+class UpdateFailures(UpdateCommandBase):
+    def failure(self, line):
+        return f"{self.new} is not completely in place: {line}; run projects.py update again"
+
+    def test_the_last_line_of_a_failed_installer(self):
+        self.apply(OLD)
+        self.update_fails(self.failure("install.sh: cp failed"), FAKE_INSTALL_MODE="1 install.sh: cp failed")
+
+    def test_a_failure_without_a_line(self):
+        self.update_fails(self.failure("install.sh ended with exit 7"), FAKE_INSTALL_MODE="silent")
+        self.update_fails(self.failure("install.sh ended with exit -9"), FAKE_INSTALL_MODE="killed")
+
+    def test_exit_3_without_the_line_of_a_stop_is_a_failure(self):
+        self.update_fails(self.failure("something else"), FAKE_INSTALL_MODE="3 something else")
+
+    def test_an_address_is_shown_without_its_secret(self):
+        for address, shown in (("https://will:pass@w0rd@example.com/x", "https://***@example.com/x"),
+                               ("https://example.com/x?access_token=secret", "https://example.com/x")):
+            self.update_fails(self.failure(f"cannot read {shown}"), FAKE_INSTALL_MODE=f"1 cannot read {address}")
+            self.updates("stopped", f"{self.new} is here and not in use: cannot read {shown}.",
+                         FAKE_INSTALL_MODE=f"3 {STOPPED}cannot read {address}")
+
+    def test_no_checkout(self):
+        self.checkout.rename(self.tmp / "away")
+        self.update_fails(f"there is no tracked install: {self.checkout} is missing", checkout=None)
+        self.assertEqual((self.installs(), self.reads()), (0, []))
+
+    def test_a_folder_that_is_no_checkout(self):
+        (self.checkout / ".git").rename(self.tmp / "git-away")
+        self.git("init", "-q", cwd=self.home)        # a repository above the folder is not the checkout
+        self.git("add", "plugins", cwd=self.home)
+        self.git("commit", "-q", "-m", "home", cwd=self.home)
+        self.update_fails(f"there is no tracked install: the commit of {self.checkout} cannot be read", checkout=None)
+
+    def test_the_random_part_of_a_folder_name_is_not_shown(self):
+        """The names of the folder of install.sh and of the one for the `--before-write` file change at each run."""
+        for name in ("aB3xY9", "Zz0000"):
+            self.update_fails(self.failure(f"cp: cannot write {self.home}/.issue-flow-install.*/plugin/x"),
+                              FAKE_INSTALL_MODE=f"1 cp: cannot write {self.home}/.issue-flow-install.{name}/plugin/x")
+            self.updates("stopped", f"{self.new} is here and not in use: {self.flow}/update-*/look ended with exit 1.",
+                         FAKE_INSTALL_MODE=f"3 {STOPPED}@LOOK@ ended with exit 1")
+
+    def test_a_name_without_a_random_part_stays(self):
+        text = f"{self.home}/.issue-flow-install.example {self.flow}/update-notes.txt /x/issue-flow/update-abcd1234"
+        self.update_fails(self.failure(text), FAKE_INSTALL_MODE=f"1 {text}")
+
+
+class UpdateLooks(UpdateCommandBase):
+    def test_a_card_that_starts_between_the_first_and_the_second_look(self):
+        self.apply(OLD)
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_2 on the board if-two is running."
+                     + NEXT, applied=OLD, FAKE_START_BEFORE=self.later(two="t_2"))
+        self.assertEqual(self.installs(), 1)
+
+    def test_a_board_that_cannot_be_read_at_the_second_look(self):
+        path = self.tmp / "later.json"
+        path.write_text(json.dumps(dict(self.state_of(), fail=["--board if-one"])))
+        self.updates("waiting", f"{self.new} is here and not in use yet: the board if-one cannot be read." + NEXT,
+                     FAKE_START_BEFORE=str(path))
+        self.assertEqual(self.installs(), 1)
+
+    def test_a_card_that_starts_after_the_second_look(self):
+        started = " The card t_1 on the board if-one started during the update; look at its result with care."
+        self.updates("applied", f"{self.new} is in use." + started, applied=self.commit,
+                     FAKE_START_AFTER=self.later(one="t_1"))
+        self.apply(OLD)
+        self.cards()
+        self.updates("applied", f"{self.new} is in use." + started + RESTART, applied=self.commit, restart=True,
+                     since="now", FAKE_INSTALL_MODE="restart", FAKE_START_AFTER=self.later(one="t_1"))
+
+    def test_a_board_that_cannot_be_read_at_the_third_look_gives_no_sentence(self):
+        path = self.tmp / "later.json"
+        path.write_text(json.dumps(dict(self.state_of(), fail=["--board if-one"])))
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit, FAKE_START_AFTER=str(path))
+        self.apply(OLD)
+        self.cards()
+        path.write_text(json.dumps(dict(self.state_of(two="t_2"), fail=["--board if-one"])))
+        self.updates("applied", f"{self.new} is in use. The card t_2 on the board if-two started during the update; "
+                     "look at its result with care.", applied=self.commit, FAKE_START_AFTER=str(path))
+
+    def test_reads_only_the_boards_of_this_machine_and_each_one_once(self):
+        self.projects({"slug": "far", "board": "if-far", "owner": "laptop"}, {"slug": "none", "board": None},
+                      {"slug": "one", "board": "if-one", "owner": "local"}, {"slug": "again", "board": "if-one"})
+        self.cards(one="t_1")
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_1 on the board if-one is running."
+                     + NEXT)
+        self.assertEqual(self.calls(), [BOARDS, ["kanban", "--board", "if-one", "list", "--json"]])
+
+
+class BoardGone(UpdateCommandBase):
+    """A board of the registry that Hermes does not have (contract 12.72)."""
+
+    POINT = "the board if-old of the project old is not there"
+    ONE = ["kanban", "--board", "if-one", "list", "--json"]
+
+    def setUp(self):
+        super().setUp()
+        self.projects({"slug": "old", "board": "if-old"}, {"slug": "one", "board": "if-one"})
+
+    def test_it_does_not_stop_the_update_and_is_an_open_point(self):
+        self.updates("applied", f"{self.new} is in use. 1 point needs a person: {self.POINT}.", applied=self.commit,
+                     points=[self.POINT])
+        self.assertEqual(self.calls(), [BOARDS, self.ONE] * 3)
+
+    def test_a_running_card_on_another_board_still_waits(self):
+        self.cards(one="t_1")
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_1 on the board if-one is running."
+                     + NEXT)
+        self.assertEqual((self.calls(), self.installs()), ([BOARDS, self.ONE], 0))
+
+    def test_a_list_that_cannot_be_read_makes_no_board_gone(self):
+        message = f"{self.new} is here and not in use yet: the board if-old cannot be read." + NEXT
+        self.fake_state(fail=["boards list"])
+        self.updates("waiting", message)
+        self.assertEqual(sorted(self.reads()), ["if-old", "if-one"])
+        spy = self.tmp / "spy"
+        for answer in ("", "no json", "{}", "[]", "[1]", '[{"name": "x"}]'):
+            with self.subTest(answer):
+                spy.write_text(f"#!/bin/sh\n[ \"$2\" != boards ] || {{ echo '{answer}'; exit 0; }}\n"
+                               f"exec '{self.env['ISSUE_FLOW_HERMES_BIN']}' \"$@\"\n")
+                spy.chmod(0o755)
+                self.updates("waiting", message, ISSUE_FLOW_HERMES_BIN=str(spy))
+        self.assertEqual(self.installs(), 0)
+
+    def test_a_list_that_cannot_be_read_at_the_third_look_gives_no_point(self):
+        path = self.tmp / "later.json"
+        path.write_text(json.dumps(dict(self.state_of(), fail=["boards list"])))
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit, FAKE_START_AFTER=str(path))
+
+    def test_a_board_in_the_list_that_cannot_be_read_still_waits(self):
+        self.fake_state(fail=["--board if-one"])
+        self.updates("waiting", f"{self.new} is here and not in use yet: the board if-one cannot be read." + NEXT)
+
+    def test_an_archived_board_is_gone(self):
+        state = self.state_of()
+        state["boards"]["if-old"] = dict(state["boards"]["if-one"], slug="if-old", archived=True)
+        self.state.write_text(json.dumps(state))
+        self.updates("applied", f"{self.new} is in use. 1 point needs a person: {self.POINT}.", applied=self.commit,
+                     points=[self.POINT])
+
+    def test_a_board_name_in_upper_case_is_not_gone(self):
+        """Hermes takes such a name, and it lists the board in lower case."""
+        self.projects({"slug": "one", "board": "IF-One"})
+        self.updates("waiting", f"{self.new} is here and not in use yet: the board IF-One cannot be read." + NEXT)
+
+    def test_a_board_of_two_projects_is_one_point_after_the_ones_of_the_installer(self):
+        self.projects({"slug": "old", "board": "if-old"}, {"slug": "again", "board": "if-old"},
+                      {"slug": "far", "board": "if-far", "owner": "laptop"}, {"slug": "one", "board": "if-one"})
+        self.updates("applied", f"{self.new} is in use. 2 points need a person: {GUARD}; {self.POINT}.",
+                     applied=self.commit, points=[GUARD, self.POINT], FAKE_INSTALL_OPEN=f"OPEN: {GUARD}")
+
+
+class OpenPoints(UpdateCommandBase):
+    """The lines `OPEN: ` of install.sh (contract 12.71 and 12.72)."""
+
+    ONE = f" 1 point needs a person: {GUARD}."
+
+    def setUp(self):
+        super().setUp()
+        self.soul = ("the SOUL.md of if-pm was edited and stays; the new text is in "
+                     f"{self.checkout}/profiles/if-pm/SOUL.md")
+
+    def test_one_point(self):
+        self.updates("applied", f"{self.new} is in use." + self.ONE, applied=self.commit, points=[GUARD],
+                     FAKE_INSTALL_OPEN=f"OPEN: {GUARD}")
+        self.updates("current", f"{self.new} is in use." + self.ONE, applied=self.commit, points=[GUARD])
+        self.updates("current", f"{self.new} is in use." + self.ONE, applied=self.commit, points=[GUARD])
+
+    def test_two_points_after_the_other_sentences(self):
+        text = f" 2 points need a person: {self.soul}; {GUARD}."
+        started = " The card t_1 on the board if-one started during the update; look at its result with care."
+        self.updates("applied", f"{self.new} is in use." + started + RESTART + text, applied=self.commit, restart=True,
+                     since="now", points=[self.soul, GUARD], FAKE_INSTALL_MODE="restart",
+                     FAKE_START_AFTER=self.later(one="t_1"), FAKE_INSTALL_OPEN=f"OPEN: {self.soul}\nOPEN: {GUARD}")
+        self.updates("current", f"{self.new} is in use." + text, applied=self.commit, points=[self.soul, GUARD],
+                     since=self.stored()["restartSince"])
+
+    def test_a_result_for_another_commit_in_between(self):
+        """The next `current` has the points of the last `applied`. The next `applied` has only its own."""
+        self.ok("update", env={"FAKE_INSTALL_OPEN": f"OPEN: {GUARD}"})
+        first = self.commit
+        self.git("commit", "-q", "--allow-empty", "-m", "two", cwd=self.checkout)
+        second = self.git("rev-parse", "HEAD", cwd=self.checkout).strip()
+
+        def use(commit):
+            self.git("checkout", "-q", commit, cwd=self.checkout)
+            self.commit, self.new = commit, f"issue-flow {commit[:7]}"
+
+        def waits():
+            self.cards(one="t_1")
+            self.updates("waiting", f"{self.new} is here and not in use yet: the card t_1 on the board if-one is "
+                                    "running." + NEXT, applied=first, before=[GUARD])
+            self.cards()
+
+        def stops():
+            self.updates("stopped", f"{self.new} is here and not in use: why.", applied=first, before=[GUARD],
+                         FAKE_INSTALL_MODE=f"3 {STOPPED}why")
+
+        def fails():
+            self.update_fails(f"{self.new} is not completely in place: why; run projects.py update again",
+                              before=[GUARD], FAKE_INSTALL_MODE="1 why")
+
+        for between in ((waits,), (stops,), (fails,), (waits, waits, stops, fails, waits)):
+            with self.subTest([step.__name__ for step in between]):
+                use(second)
+                for step in between:
+                    step()
+                use(first)
+                self.updates("current", f"{self.new} is in use." + self.ONE, applied=first, points=[GUARD])
+        use(second)
+        waits()
+        self.updates("applied", f"{self.new} is in use.", applied=second)
+        self.updates("current", f"{self.new} is in use.", applied=second)
+
+    AT = "2026-12-10T10:00:00Z"
+    LATER = "2026-12-10T10:00:01Z"
+
+    def record(self, applied_at, key="open", at=AT, **more):
+        """An `update.json` with one point, and an `applied.json` with the commit of the checkout."""
+        self.write("update.json", {"version": 1, "at": at, "state": "applied" if key == "open" else "waiting",
+                                   "checkout": self.commit, "message": "x", "restartSince": None, "open": [],
+                                   key: [GUARD]})
+        self.write("applied.json", dict({"version": 1, "commit": self.commit, "appliedAt": applied_at, "souls": {}},
+                                        **more))
+
+    def test_a_run_by_hand_after_the_last_result_takes_the_points_away(self):
+        for key in ("open", "openBefore"):
+            with self.subTest(key):
+                self.record(self.LATER, key)
+                self.updates("current", f"{self.new} is in use.", applied=self.commit)
+
+    def test_the_points_stay_without_a_later_run_by_hand(self):
+        """An earlier time, the same time, and times that cannot be read."""
+        for applied_at in (EARLIER, self.AT, "tomorrow", "2026-13-10T10:00:00Z", "", None, 5):
+            for key in ("open", "openBefore"):
+                with self.subTest(applied_at=applied_at, key=key):
+                    self.record(applied_at, key)
+                    self.updates("current", f"{self.new} is in use." + self.ONE, applied=self.commit, points=[GUARD])
+        for at in ("yesterday", None):
+            with self.subTest(at=at):
+                self.record(self.LATER, at=at)
+                self.updates("current", f"{self.new} is in use." + self.ONE, applied=self.commit, points=[GUARD])
+
+    def test_a_waiting_after_a_run_by_hand_does_not_keep_the_points(self):
+        """Its own time is later than the run by hand, so the next `current` could not see that run."""
+        self.record(self.LATER, commit=OLD)
+        self.cards(one="t_1")
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_1 on the board if-one is running."
+                     + NEXT, applied=OLD)
+
+    def test_a_run_that_did_not_end_is_no_run_by_hand(self):
+        """install.sh writes the time also before its first rename, but then without a commit (contract 12.65)."""
+        self.record(self.LATER, commit=None, unfinished={"restart": False, "souls": {}})
+        self.update_fails(f"{self.new} is not completely in place: why; run projects.py update again",
+                          before=[GUARD], FAKE_INSTALL_MODE="1 why")
+
+    def test_a_point_is_shown_without_a_secret_and_without_a_random_name(self):
+        shown = f"cannot read https://***@example.com/x in {self.home}/.issue-flow-install.*/x"
+        self.updates("applied", f"{self.new} is in use. 1 point needs a person: {shown}.", applied=self.commit,
+                     points=[shown], FAKE_INSTALL_OPEN="OPEN: cannot read https://will:pass@w0rd@example.com/x?token=s "
+                                                       f"in {self.home}/.issue-flow-install.aB3xY9/x")
+
+
+class Uninstalled(UpdateCommandBase):
+    """`install.sh --uninstall` wrote `uninstalled` into applied.json (contract 12.71 and 12.72)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("applied.json", {"version": 1, "commit": None, "appliedAt": EARLIER, "souls": {},
+                                    "uninstalled": True})
+
+    def test_update_does_nothing(self):
+        self.cards(one="t_1")
+        before = {path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}
+        self.updates("off", OFF)
+        (self.flow / "update.json").rename(self.tmp / "update.json")
+        self.assertEqual({path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}, before)
+        self.assertEqual((self.installs(), self.calls()), (0, []))
+
+    def test_without_a_checkout_it_is_no_failure(self):
+        self.checkout.rename(self.tmp / "away")
+        self.updates("off", OFF, checkout=None)
+
+    def test_the_open_points_of_before_are_gone(self):
+        self.write("update.json", {"version": 1, "state": "applied", "message": "x", "open": [GUARD]})
+        self.updates("off", OFF)
+
+    def test_only_true_counts(self):
+        self.write("applied.json", {"version": 1, "commit": self.commit, "uninstalled": "no"})
+        self.updates("current", f"{self.new} is in use.", applied=self.commit)
+
+    def test_version_says_it(self):
+        self.updates("off", OFF)
+        self.assertEqual(self.ok("version"), {
+            "applied": None, "checkout": self.commit, "pinned": None, "mainAhead": None, "latest": None,
+            "message": f"{OFF}. The checkout has {self.commit[:7]}, which is not in use yet. "
+                       "Hermes has not looked at main for this version yet.", "update": self.stored()})
+        self.assertEqual((self.installs(), self.calls()), (0, []))
+
+
+class InstallerCall(UpdateCommandBase):
+    SHELL = {"HERMES_HOME": "/another/home", "HERMES_KANBAN_TASK": "t_9", "HERMES_KANBAN_DB": "/another/kanban.db",
+             "HERMES_KANBAN_BOARD": "if-other", "HERMES_PROFILE": "if-worker", "HERMES_SESSION_ID": "s",
+             "HERMES_DELEGATED_CHILD_CONTEXT": "1", "_HERMES_GATEWAY": "1",
+             "HERMES_KANBAN_HOME": "/shared/boards", "HERMES_RUNTIME_DIR": "/opt/runtime"}
+
+    def test_the_arguments_and_the_environment(self):
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit, **self.SHELL)
+        args = (self.tmp / "install.log.args").read_text().split("\0")[:-1]
+        self.assertEqual(args[:2], ["--update", "--before-write"])
+        self.assertEqual(len(args), 3)
+        self.assertRegex(args[2], "^" + re.escape(str(self.flow)) + "/update-[^/]+/look$")
+        env = dict(item.split("=", 1) for item in (self.tmp / "install.log.env").read_text().split("\0")[:-1])
+        self.assertEqual({key: value for key, value in env.items() if key.lstrip("_").startswith("HERMES_")},
+                         {"HERMES_HOME": str(self.home), "HERMES_RUNTIME_DIR": "/opt/runtime"})
+        self.assertEqual((self.tmp / "install.log.cwd").read_text(), f"{self.home}\n")
+
+    def test_each_look_reads_the_boards_in_the_same_environment(self):
+        """A card has pins to its own board. With them, hermes gives that board for each `--board`."""
+        spy = self.tmp / "spy"
+        seen = self.tmp / "spy.log"
+        spy.write_text("#!/bin/sh\n{ env | grep '^_*HERMES_' | sort | tr '\\n' ' '; echo; } "
+                       f">> '{seen}'\nexec '{self.env['ISSUE_FLOW_HERMES_BIN']}' \"$@\"\n")
+        spy.chmod(0o755)
+        self.projects({"slug": "one", "board": "if-one"})
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit, ISSUE_FLOW_HERMES_BIN=str(spy),
+                     **self.SHELL)
+        self.assertEqual(seen.read_text().splitlines(),
+                         [f"HERMES_HOME={self.home} HERMES_KANBAN_HOME=/shared/boards "
+                          "HERMES_RUNTIME_DIR=/opt/runtime "] * 6)     # the list and one board, at each look
+
+    def test_a_relative_home_and_a_home_with_a_space(self):
+        moved = self.home.rename(self.tmp / "a home")
+        r = subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", "a home", "update"],
+                           capture_output=True, text=True, env=self.env, cwd=str(self.tmp))
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(json.loads(r.stdout), {"state": "applied", "applied": self.commit, "checkout": self.commit,
+                                                "restart": False, "message": f"{self.new} is in use.", "open": []})
+        env = (self.tmp / "install.log.env").read_text().split("\0")
+        self.assertIn(f"HERMES_HOME={moved}", env)
+
+
+class UpdateFile(UpdateCommandBase):
+    def earlier(self, **changes):
+        self.write("update.json", dict({"version": 1, "at": EARLIER, "state": "applied", "checkout": OLD,
+                                        "message": "issue-flow 0123456 is in use.", "restartSince": EARLIER}, **changes))
+
+    def test_the_restart_time_stays(self):
+        self.earlier()
+        self.cards(one="t_1")
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_1 on the board if-one is running."
+                     + NEXT, since=EARLIER)
+        self.cards()
+        self.updates("stopped", f"{self.new} is here and not in use: why.", since=EARLIER,
+                     FAKE_INSTALL_MODE=f"3 {STOPPED}why")
+        self.update_fails(f"{self.new} is not completely in place: why; run projects.py update again", since=EARLIER,
+                          FAKE_INSTALL_MODE="1 why")
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit, since=EARLIER)
+        self.updates("current", f"{self.new} is in use.", applied=self.commit, since=EARLIER)
+
+    def test_a_new_restart_replaces_the_time(self):
+        self.earlier()
+        self.updates("applied", f"{self.new} is in use." + RESTART, applied=self.commit, restart=True, since="now",
+                     FAKE_INSTALL_MODE="restart")
+        self.assertNotEqual(self.stored()["restartSince"], EARLIER)
+
+    def test_the_same_waiting_leaves_the_file_as_it_is(self):
+        self.cards(one="t_1")
+        self.ok("update")
+        self.earlier(**dict(self.stored(), at=EARLIER))
+        before = (self.flow / "update.json").read_bytes()
+        self.ok("update")
+        self.assertEqual((self.flow / "update.json").read_bytes(), before)
+        self.cards(two="t_2")
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_2 on the board if-two is running."
+                     + NEXT)
+        self.assertNotEqual((self.flow / "update.json").read_bytes(), before)
+
+    def test_a_file_that_cannot_be_read_is_replaced(self):
+        self.write("update.json", "{")
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit)
+
+
+class UpdateTell(UpdateCommandBase):
+    """`update --tell` (contract 12.68): one post in the channel of each project of this machine."""
+
+    A, B, C = "111111111111111111", "222222222222222222", "333333333333333333"
+    STAYS = " The version before stays in use."
+    SOME = " Some files can be new already."
+    NO_TOKEN = ("no Discord bot token: DISCORD_BOT_TOKEN is not in the environment of this process "
+                "and not in the .env file of the Hermes home")
+
+    def setUp(self):
+        super().setUp()
+        self.discord = FakeDiscord()
+        self.addCleanup(self.discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+        self.projects(self.one(), self.two())
+        self.restart = (f"{self.new} is in use on this machine. Please restart the gateway at a quiet moment: "
+                        "a plugin of issue-flow still runs the old version.")
+
+    def one(self, **more):
+        return dict({"slug": "one", "board": "if-one", "discordChannel": self.A}, **more)
+
+    def two(self, **more):
+        return dict({"slug": "two", "board": "if-two", "discordChannel": self.B}, **more)
+
+    def not_in_use(self, reason, end):
+        return f"{self.new} is on this machine and not in use: {reason}.{end}"
+
+    def posted(self):
+        """The posts since the last call: (channel, text). Each request is checked as a whole."""
+        out = []
+        for request in self.discord.requests:
+            channel = request["path"].split("/")[2]
+            text = request["body"]["content"]
+            self.assertEqual({key: request[key] for key in ("method", "path", "auth", "body")},
+                             {"method": "POST", "path": f"/channels/{channel}/messages", "auth": "Bot " + TOKEN,
+                              "body": {"content": text, "allowed_mentions": {"parse": []}}})
+            out.append((channel, text))
+        self.discord.requests.clear()
+        return out
+
+    def tells(self, state, *posts, not_told=None, told=None, to_tell=None, **env):
+        """`update --tell` exits with 0. The posts, `notTold`, `told` and `toTell`, each as a whole."""
+        out = self.ok("update", "--tell", env=env)
+        self.assertEqual((out["state"], out.get("notTold")), (state, not_told))
+        self.assertEqual(self.posted(), list(posts))
+        self.assert_told(told, to_tell)
+        return out
+
+    def fails_and_tells(self, *posts, not_told=None, told=None, to_tell=None, **env):
+        r = self.cli("update", "--tell", env=env)
+        self.assertEqual((r.returncode, r.stdout), (1, json.dumps({"notTold": not_told}) + "\n" if not_told else ""))
+        self.assertEqual(r.stderr, f"projects.py: {self.stored()['message']}\n")
+        self.assertEqual(self.stored()["state"], "failed")
+        self.assertEqual(self.posted(), list(posts))
+        self.assert_told(told, to_tell)
+
+    def assert_told(self, told, to_tell=None):
+        stored = self.stored()
+        self.assertEqual((stored.get("told"), stored.get("toTell")), (told, to_tell))
+        self.assertNotIn(TOKEN, json.dumps(stored))
+
+    def refuse(self, channel, times=1):
+        self.discord.script[("POST", f"/channels/{channel}/messages")] = [(500, {"message": "broken"}, None)] * times
+
+    def test_applied_with_a_restart(self):
+        out = self.tells("applied", (self.A, self.restart), (self.B, self.restart),
+                         told={"message": self.restart, "channels": [self.A, self.B]}, FAKE_INSTALL_MODE="restart",
+                         FAKE_INSTALL_OPEN=f"OPEN: {GUARD}")            # an open point is not posted
+        self.assertEqual(out, {"state": "applied", "applied": self.commit, "checkout": self.commit, "restart": True,
+                               "message": f"{self.new} is in use." + RESTART + OpenPoints.ONE, "open": [GUARD]})
+        self.tells("current", told={"message": self.restart, "channels": [self.A, self.B]})
+
+    def test_a_second_restart_for_the_same_commit_is_told_again(self):
+        """Somebody ran `./install.sh` of another clone in between, so the same commit comes into use again (12.75)."""
+        posts = (self.A, self.restart), (self.B, self.restart)
+        both = {"message": self.restart, "channels": [self.A, self.B]}
+        for _ in range(2):
+            self.apply(None)
+            self.tells("applied", *posts, told=both, FAKE_INSTALL_MODE="restart")
+            self.tells("current", told=both)
+        self.apply(None)
+        self.refuse(self.A)
+        self.tells("applied", *posts, not_told=[{"slug": "one", "error": "Discord answered HTTP 500: broken"}],
+                   told={"message": self.restart, "channels": [self.B]},
+                   to_tell={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+        again = {"message": self.restart, "channels": [self.B, self.A]}
+        self.tells("current", (self.A, self.restart), told=again)
+        self.tells("current", told=again)
+        self.apply(None)
+        self.tells("applied", told=again)       # without a restart there is no text
+
+    def test_stopped_is_told_once(self):
+        text = self.not_in_use("why", self.STAYS)
+        told = {"message": text, "channels": [self.A, self.B]}
+        mode = {"FAKE_INSTALL_MODE": f"3 {STOPPED}why"}
+        out = self.tells("stopped", (self.A, text), (self.B, text), told=told, **mode)
+        self.assertEqual(out, {"state": "stopped", "applied": None, "checkout": self.commit, "restart": False,
+                               "message": f"{self.new} is here and not in use: why.", "open": []})
+        self.tells("stopped", told=told, **mode)
+        self.cards(one="t_1")
+        self.tells("waiting", told=told)
+        self.cards()
+        self.tells("stopped", told=told, **mode)
+        other = self.not_in_use("another", self.STAYS)
+        self.tells("stopped", (self.A, other), (self.B, other), told={"message": other, "channels": [self.A, self.B]},
+                   FAKE_INSTALL_MODE=f"3 {STOPPED}another")
+
+    def test_failed_is_told_once(self):
+        text = self.not_in_use(f"{self.new} is not completely in place: install.sh: cp failed; "
+                               "run projects.py update again", self.SOME)
+        told = {"message": text, "channels": [self.A, self.B]}
+        self.fails_and_tells((self.A, text), (self.B, text), told=told, FAKE_INSTALL_MODE="1 install.sh: cp failed")
+        self.fails_and_tells(told=told, FAKE_INSTALL_MODE="1 install.sh: cp failed")
+
+    def test_the_same_failure_with_another_random_name_is_told_once(self):
+        text = self.not_in_use(f"{self.new} is not completely in place: cp: cannot write <Hermes home>/"
+                               ".issue-flow-install.*/x; run projects.py update again", self.SOME)
+        told = {"message": text, "channels": [self.A, self.B]}
+        mode = f"1 cp: cannot write {self.home}/.issue-flow-install."
+        self.fails_and_tells((self.A, text), (self.B, text), told=told, FAKE_INSTALL_MODE=mode + "aB3xY9/x")
+        message = self.stored()["message"]
+        self.fails_and_tells(told=told, FAKE_INSTALL_MODE=mode + "Zz0000/x")
+        self.assertEqual(self.stored()["message"], message)
+        text = self.not_in_use("<Hermes home>/issue-flow/update-*/look ended with exit 1", self.STAYS)
+        told = {"message": text, "channels": [self.A, self.B]}
+        mode = {"FAKE_INSTALL_MODE": f"3 {STOPPED}@LOOK@ ended with exit 1"}
+        self.tells("stopped", (self.A, text), (self.B, text), told=told, **mode)
+        self.tells("stopped", told=told, **mode)
+
+    def test_a_channel_does_not_see_a_path_of_this_machine(self):
+        """The Hermes home, the home folder of the user, and three paths that only look like the second one."""
+        user = self.env["HOME"]
+        self.projects(self.one(board=self.home.name))       # the name of a board is a part of the path
+        self.state.write_text(json.dumps({"boards": {self.home.name: {"slug": self.home.name, "archived": False}},
+                                          "cards": {self.home.name: []}}))
+        text = self.not_in_use(
+            f"{self.new} is not completely in place: cannot copy ~/src/x and file://~/y to <Hermes home>/plugins/x, "
+            f"see ~. Not {user}2/x, {user}-old and /mnt{user}/x; run projects.py update again", self.SOME)
+        self.fails_and_tells((self.A, text), told={"message": text, "channels": [self.A]}, FAKE_INSTALL_MODE=(
+            f"1 cannot copy {user}/src/x and file://{user}/y to {self.home}/plugins/x, "
+            f"see {user}. Not {user}2/x, {user}-old and /mnt{user}/x"))
+
+    def test_an_uninstalled_machine_posts_nothing(self):
+        self.write("applied.json", {"version": 1, "commit": None, "uninstalled": True})
+        self.write("update.json", {"version": 1, "toTell": {"message": self.restart, "channels": [self.A]}})
+        out = self.tells("off")
+        self.assertEqual(out, {"state": "off", "applied": None, "checkout": self.commit, "restart": False,
+                               "message": OFF, "open": []})
+
+    def test_failed_without_a_checkout(self):
+        self.checkout.rename(self.tmp / "away")
+        text = ("issue-flow (unknown commit) is on this machine and not in use: there is no tracked install: "
+                f"<Hermes home>/plugins/issue-flow is missing.{self.SOME}")
+        self.fails_and_tells((self.A, text), (self.B, text), told={"message": text, "channels": [self.A, self.B]})
+
+    def test_the_other_results_are_not_told(self):
+        self.cards(one="t_1")
+        self.tells("waiting")
+        self.cards()
+        self.tells("applied")
+        self.tells("current")
+
+    def test_a_channel_that_failed_gets_the_text_at_the_next_run(self):
+        self.refuse(self.A)
+        error = {"slug": "one", "error": "Discord answered HTTP 500: broken"}
+        mode = {"FAKE_INSTALL_MODE": f"3 {STOPPED}why"}
+        text = self.not_in_use("why", self.STAYS)
+        self.tells("stopped", (self.A, text), (self.B, text), not_told=[error],
+                   told={"message": text, "channels": [self.B]}, to_tell={"message": text, "channels": [self.A]}, **mode)
+        self.tells("stopped", (self.A, text), told={"message": text, "channels": [self.B, self.A]}, **mode)
+        self.tells("stopped", told={"message": text, "channels": [self.B, self.A]}, **mode)
+
+    def test_a_channel_that_failed_gets_the_restart_from_the_next_current_run(self):
+        """After `applied` the next run is `current`. A project that came later does not get the old text."""
+        self.refuse(self.A, times=2)
+        error = {"slug": "one", "error": "Discord answered HTTP 500: broken"}
+        told, to_tell = ({"message": self.restart, "channels": [channel]} for channel in (self.B, self.A))
+        self.tells("applied", (self.A, self.restart), (self.B, self.restart), not_told=[error], told=told,
+                   to_tell=to_tell, FAKE_INSTALL_MODE="restart")
+        self.projects(self.one(), self.two(), {"slug": "late", "board": None, "discordChannel": self.C})
+        self.tells("current", (self.A, self.restart), not_told=[error], told=told, to_tell=to_tell)
+        both = {"message": self.restart, "channels": [self.B, self.A]}
+        self.tells("current", (self.A, self.restart), told=both)
+        self.tells("current", told=both)
+
+    def test_a_restart_text_of_an_older_version_is_not_sent_later(self):
+        self.refuse(self.A)
+        self.tells("applied", (self.A, self.restart), (self.B, self.restart),
+                   not_told=[{"slug": "one", "error": "Discord answered HTTP 500: broken"}],
+                   told={"message": self.restart, "channels": [self.B]},
+                   to_tell={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+        self.apply(OLD)
+        self.tells("applied", told={"message": self.restart, "channels": [self.B]})
+        self.tells("current", told={"message": self.restart, "channels": [self.B]})
+
+    def test_a_channel_that_the_bot_may_not_use(self):
+        self.projects(self.one())
+        self.discord.script[("POST", f"/channels/{self.A}/messages")] = [(403, {"message": "Missing Access"}, None)]
+        self.tells("applied", (self.A, self.restart), to_tell={"message": self.restart, "channels": [self.A]},
+                   not_told=[{"slug": "one", "error": "the bot may not post in this channel (HTTP 403): check that it "
+                                                      "has View Channel and Send Messages there"}],
+                   FAKE_INSTALL_MODE="restart")
+
+    def test_an_answer_that_cannot_be_read_does_not_change_the_result(self):
+        self.discord.script[("POST", f"/channels/{self.A}/messages")] = [(429, "busy", {"Retry-After": "tomorrow"})]
+        self.tells("applied", (self.A, self.restart), (self.B, self.restart),
+                   not_told=[{"slug": "one", "error": "could not convert string to float: 'tomorrow'"}],
+                   told={"message": self.restart, "channels": [self.B]},
+                   to_tell={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+
+    def test_the_channels_that_get_a_text(self):
+        """One post for two projects with one channel. None for another machine, and none without a channel."""
+        self.projects(self.one(), self.two(discordChannel=self.A), {"slug": "far", "board": "if-far", "owner": "laptop",
+                                                                 "discordChannel": self.C},
+                      {"slug": "none", "board": None, "discordChannel": None}, {"slug": "odd", "discordChannel": "x/y"})
+        self.refuse(self.A)
+        self.tells("applied", (self.A, self.restart), to_tell={"message": self.restart, "channels": [self.A]},
+                   not_told=[{"slug": "one", "error": "Discord answered HTTP 500: broken"}], FAKE_INSTALL_MODE="restart")
+        self.tells("current", (self.A, self.restart), told={"message": self.restart, "channels": [self.A]})
+
+    def test_no_token(self):
+        del self.env["DISCORD_BOT_TOKEN"]
+        to_tell = {"message": self.restart, "channels": [self.A, self.B]}
+        reason = [{"slug": None, "error": self.NO_TOKEN}]
+        self.tells("applied", not_told=reason, to_tell=to_tell, FAKE_INSTALL_MODE="restart")
+        self.tells("current", not_told=reason, to_tell=to_tell)
+        self.env["DISCORD_BOT_TOKEN"] = TOKEN
+        self.tells("current", (self.A, self.restart), (self.B, self.restart),
+                   told={"message": self.restart, "channels": [self.A, self.B]})
+
+    def test_a_failure_with_channels_that_were_not_told(self):
+        del self.env["DISCORD_BOT_TOKEN"]
+        text = self.not_in_use(f"{self.new} is not completely in place: why; run projects.py update again", self.SOME)
+        self.fails_and_tells(not_told=[{"slug": None, "error": self.NO_TOKEN}],
+                             to_tell={"message": text, "channels": [self.A, self.B]}, FAKE_INSTALL_MODE="1 why")
+
+    def test_without_the_option_nothing_is_posted_and_told_stays(self):
+        told = {"message": "an earlier text", "channels": [self.A]}
+        to_tell = {"message": "an earlier text", "channels": [self.B]}
+        self.write("update.json", {"version": 1, "told": told, "toTell": to_tell})
+        for mode, code in (("restart", 0), (f"3 {STOPPED}why", 0), ("1 why", 1)):
+            with self.subTest(mode):
+                self.apply(OLD)
+                r = self.cli("update", env={"FAKE_INSTALL_MODE": mode})
+                self.assertEqual((r.returncode, "notTold" in r.stdout, self.posted()), (code, False, []))
+                self.assert_told(told, to_tell)
+
+    def test_a_reason_from_outside(self):
+        """The reason has an address with a password, a card id and two boards of the registry."""
+        reason = ("cannot read https://will:pass@w0rd@example.com/x?token=s3cret for t_0a1b2c3d and x_t_0a1b2c3d_y on if-one and if-far, "
+                  "not if-one-more @everyone")
+        shown = "cannot read https://***@example.com/x for *** and x_***_y on *** and ***, not if-one-more @everyone"
+        self.projects(self.one(), {"slug": "far", "board": "if-far", "owner": "laptop"})
+        text = self.not_in_use(shown, self.STAYS)
+        self.tells("stopped", (self.A, text), told={"message": text, "channels": [self.A]},
+                   FAKE_INSTALL_MODE=f"3 {STOPPED}{reason}")
+        text = self.not_in_use(f"{self.new} is not completely in place: {shown}; run projects.py update again", self.SOME)
+        self.fails_and_tells((self.A, text), told={"message": text, "channels": [self.A]},
+                             FAKE_INSTALL_MODE=f"1 {reason}")
+
+
+class Version(UpdateBase):
+    AHEAD = {"latest": NEWER, "update_available": True}
+
+    def setUp(self):
+        super().setUp()
+        self.make_checkout()
+
+    def hermes_files(self, revision=None, pinned=False, record=True, **row):
+        """The install record of the checkout and one row of the check, in the form of Hermes."""
+        install = {"pinned": pinned, "revision": self.commit, "source": SOURCE}
+        if record:
+            (self.home / "plugins" / ".install-metadata.json").write_text(json.dumps(
+                {"another": {"pinned": True, "revision": OLD, "source": "x"}, "issue-flow": install}))
+        checks = self.home / "plugin-update-checks"
+        checks.mkdir(exist_ok=True)
+        other = {"name": "another", "class": "git", "latest": OLD, "update_available": True}
+        (checks / "results.json").write_text(json.dumps([other, dict(
+            {"name": "issue-flow", "class": "git", "current": revision or self.commit, "latest": None,
+             "update_available": None, "needs_fixing": None, "min_hermes": None, "reason": "",
+             "checked_install": dict(install, revision=revision or self.commit)}, **row)]))
+
+    def shows(self, message, **changes):
+        before = {path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}
+        self.assertEqual(self.ok("version"), dict({"applied": self.commit, "checkout": self.commit, "pinned": False,
+                                                   "mainAhead": None, "latest": None, "message": message,
+                                                   "update": None}, **changes))
+        self.assertEqual({path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}, before)
+        self.assertEqual((self.calls(), self.install_log.exists()), ([], False))
+
+    def test_main_is_ahead(self):
+        self.apply(self.commit)
+        self.hermes_files(**self.AHEAD)
+        self.shows(f"{self.new} is in use. main is ahead: {NEWER[:7]}.", mainAhead=True, latest=NEWER)
+
+    def test_main_is_not_ahead(self):
+        self.apply(OLD)
+        self.hermes_files(latest=self.commit, update_available=False)
+        self.shows(f"issue-flow {OLD[:7]} is in use. The checkout has {self.commit[:7]}, which is not in use yet. "
+                   "main is not ahead.", applied=OLD, mainAhead=False, latest=self.commit)
+
+    def test_a_row_for_an_older_revision(self):
+        self.apply(self.commit)
+        self.hermes_files(revision=OLD, **self.AHEAD)
+        self.shows(f"{self.new} is in use. Hermes has not looked at main for this version yet.")
+
+    def test_a_row_that_does_not_answer(self):
+        """A look that failed, a row for another source, and an answer that is no commit."""
+        self.apply(self.commit)
+        message = f"{self.new} is in use. Hermes has not looked at main for this version yet."
+        for row in ({"reason": "ls-remote failed: x"}, {"latest": "", "update_available": False},
+                    {"latest": "2.0", "update_available": True}, dict(self.AHEAD, **{"class": "catalog"}),
+                    dict(self.AHEAD, checked_install={"pinned": False, "revision": self.commit, "source": "other"})):
+            with self.subTest(row):
+                self.hermes_files(**row)
+                self.shows(message)
+
+    def test_a_pinned_install(self):
+        self.apply(self.commit)
+        self.hermes_files(pinned=True, update_available=False)
+        self.shows(f"{self.new} is in use. The install is pinned.", pinned=True)
+
+    def test_no_checkout(self):
+        self.apply(OLD)
+        self.hermes_files(**self.AHEAD)
+        self.checkout.rename(self.tmp / "away")
+        self.shows(f"issue-flow {OLD[:7]} is in use. There is no tracked install.", applied=OLD, checkout=None,
+                   pinned=None)
+        (self.flow / "applied.json").unlink()
+        self.shows("The commit in use is not known. There is no tracked install.", applied=None, checkout=None,
+                   pinned=None)
+
+    def test_no_applied_file(self):
+        self.hermes_files(**self.AHEAD)
+        self.shows(f"The commit in use is not known. The checkout has {self.commit[:7]}, which is not in use yet. "
+                   f"main is ahead: {NEWER[:7]}.", applied=None, mainAhead=True, latest=NEWER)
+
+    def test_the_last_result_of_an_update(self):
+        self.apply(self.commit)
+        self.hermes_files(**self.AHEAD)
+        update = {"version": 1, "at": EARLIER, "state": "applied", "checkout": self.commit,
+                  "message": f"{self.new} is in use.", "restartSince": EARLIER}
+        self.write("update.json", update)
+        self.shows(f"{self.new} is in use. main is ahead: {NEWER[:7]}.", mainAhead=True, latest=NEWER, update=update)
+
+    def test_files_that_cannot_be_read_give_null(self):
+        message = (f"The commit in use is not known. The checkout has {self.commit[:7]}, which is not in use yet. "
+                   "Hermes has not looked at main for this version yet.")
+        files = (self.flow / "applied.json", self.flow / "update.json", self.flow / "projects.json",
+                 self.home / "plugins" / ".install-metadata.json",
+                 self.home / "plugin-update-checks" / "results.json")
+        self.shows(message, applied=None, pinned=None)
+        for content in (b"{", b"\xff\xfe", b"[1]", b'{"issue-flow": 1, "commit": 5}'):
+            with self.subTest(content):
+                for path in files:
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_bytes(content)
+                shown = json.loads(content) if content.startswith(b'{"') else None
+                self.shows(message, applied=None, pinned=None, update=shown)
+
+    def test_a_git_that_cannot_run_gives_no_checkout(self):
+        self.apply(OLD)
+        self.env["ISSUE_FLOW_GIT_BIN"] = os.path.join(str(self.tmp), "no-git")
+        self.shows(f"issue-flow {OLD[:7]} is in use. There is no tracked install.", applied=OLD, checkout=None,
+                   pinned=None)
+
+
+if __name__ == "__main__":
+    unittest.main()
