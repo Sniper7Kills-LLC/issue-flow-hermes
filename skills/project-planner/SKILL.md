@@ -596,7 +596,10 @@ writes the answers (`status` and `answer`). Never edit an answer.
   owner of the idea's client. `needs[].from` is the `name` of another entry.
 
   One repository is the default. Split only where a part has its own deploy, its own
-  release cycle, or another stack. Every feature file belongs to a repository. A
+  release cycle, or another stack. Each feature file belongs to at least one entry. The
+  approval refuses a file below `docs/specs/features/` that no entry names, and a retired
+  entry counts. When you delete an entry of a draft, delete the feature files that no
+  other entry names. A
   feature file can be shared: list it in each entry that builds a part of it, and each
   repository builds only its own part. Write the interface between the parts in the
   file. Everyone can read the feature files of a public repository, so keep each private
