@@ -7116,12 +7116,13 @@ plugin-guard-v17: dangerous, {"critical": 3, "high": 1, "low": 107, "medium": 28
 run.sh: the verdict of the scan is dangerous, not safe. Do not promote this commit into main.
 ```
 
-**After the change.** The scanned commit is `de70eeac2429b16cf62b05cdc1ccf66338bdaefb`. It has the new words, the README
-section, the files of the spike and this section without its result. The verdict is `safe`, with no critical and no high
-finding, and the exit code of the script was 0. The output from the scan on, without the frame around "Installed":
+**After the change.** The scanned commit is `01434b81150c4dd640b6631b775dfc6f21af2a9f`. It has the new words, the README
+section with the limits, the files of the spike and this section with an earlier result. The verdict is `safe`, with no
+critical and no high finding, and the exit code of the script was 0. The output from the scan on, without the frame
+around "Installed":
 
 ```
-commit de70eeac2429b16cf62b05cdc1ccf66338bdaefb, 142 files
+commit 01434b81150c4dd640b6631b775dfc6f21af2a9f, 142 files
 $ hermes spike-scan <spike>/issue-flow
 plugin-guard-v17: safe, {"low": 121, "medium": 283}
 [exit 0]
@@ -7145,7 +7146,7 @@ $ hermes spike-tick
 plugin updates available: issue-flow — run `hermes plugins check-updates` and `hermes plugins update <name>`
 Updating issue-flow...
 ✓ Plugin issue-flow updated.
-Updating 91c36b4..0f05a4a
+Updating cc15c02..d120031
 Fast-forward
  __init__.py | 2 +-
  plugin.yaml | 2 +-
@@ -7157,9 +7158,7 @@ told: {}
 version: "0.2"
 ```
 
-**The second run.** The next commit of the branch, `e37bafe3cb9a43ef332051b9126804292bb3bc81`, changed only this file: it
-added the result above. The step ran again there, with the same verdict and counts,
-`plugin-guard-v17: safe, {"low": 121, "medium": 283}`, the same update, and exit 0. After it, only this paragraph changed.
+**The second run.** The later commits of the branch change only this file.
 
 The commits that this section names are on the branch of #126. After a squash, `git fetch origin pull/127/head` gets them.
 
