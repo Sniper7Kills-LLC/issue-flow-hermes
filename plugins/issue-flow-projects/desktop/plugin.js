@@ -1136,7 +1136,7 @@ function IdeaListRow({ idea, api, active, stamp, onOpen }) {
   )
 }
 
-function HandOffPanel({ idea, api, locked, onDone }) {
+function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
   const [text, setText] = useState('')
   const length = Array.from(text).length
   const [amendError, setAmendError] = useState('')
@@ -1148,7 +1148,7 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   const [previewError, setPreviewError] = useState('')
   const [stopped, setStopped] = useState(false) // a write failed: the count of the table is old
   const [machines, setMachines] = useState([]) // the saved SSH machines of this host
-  const [machine, setMachine] = useState('local')
+  const [picked, setPicked] = useState('') // the machine that the operator chose; '' takes the one of the plan
   const [machinesError, setMachinesError] = useState('')
   const pending = useRef(false)
   const alive = useRef(true)
@@ -1168,11 +1168,15 @@ function HandOffPanel({ idea, api, locked, onDone }) {
     setStopped(false)
     setError('')
   }
+  function takePreview(next) {
+    showPlan(next)
+    if (next.repositories.some(r => r.sendTo)) setPicked('')
+  }
   function drop() {
     showPlan(null)
     setPreviewError('')
     setDiscordCreate(false)
-    setMachine('local')
+    setPicked('')
   }
   // The table belongs to one status. The text of the change stays.
   useEffect(drop, [idea.status])
@@ -1217,17 +1221,23 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   const rows = plan ? plan.repositories : []
   const refused = rows.filter(r => r.state === 'refused').length
   const count = rows.filter(r => r.state === 'create' || r.state === 'empty').length
+  // Contract 12.50. The machines can come after the preview, so the choice is worked out here and not when the preview comes.
+  const labelOf = id => (machines.find(m => m.id === id) || { label: id }).label
+  const awaited = machines.filter(m => rows.some(r => r.sendTo === m.id))
+  const machine = picked || (awaited.length === 1 ? awaited[0].id : 'local')
+  const sends = rows.filter(r => r.sendTo === machine).length
   // The route counts the entries with a dry run before it starts the real run. Another machine takes twice as long.
   const timeout = (rows.length * (machine === 'local' ? 1 : 2) + 1) * SLOW_MS
   const body = machine === 'local' ? { discordCreate } : { discordCreate, machine }
-  const target = machines.find(m => m.id === machine)
-  const write = () => run('write', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', body, timeout), () => { drop(); onDone() }, timeout)
+  const write = () => run('write', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', body, timeout),
+    result => { onWarnings((result && result.warnings) || []); drop(); onDone() }, timeout)
   const update = !!idea.handedOffCommit || count === 0
   const updateQuestion = count
     ? 'Update the projects from this plan, and create ' + count + ' repositories on GitHub?'
     : 'Update the projects from this plan?'
-  const question = (update ? updateQuestion : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?')
-    + (target ? ' The new projects go to ' + target.label + '.' : '')
+  const question = !count && sends ? 'Send ' + sends + ' projects to ' + labelOf(machine) + '?'
+    : (update ? updateQuestion : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?')
+      + (count && machine !== 'local' ? ' The new projects go to ' + labelOf(machine) + '.' : '')
   // A plan with only retired repositories still has an update: the run sets the idea to handed off.
   const runnable = count || rows.some(r => r.state === 'project') || (rows.length > 0 && rows.every(r => r.state === 'retired'))
   const states = { create: 'will be made', empty: 'is there and empty', project: update ? 'gets the new plan' : 'has a project already', retired: 'retired' }
@@ -1235,7 +1245,7 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   return div(S.box,
     div(S.row, sbtn('Show what will be made', () => {
       if (!stopped) showPlan(null)
-      run('preview', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { dryRun: true }, SLOW_MS), showPlan, SLOW_MS)
+      run('preview', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { dryRun: true }, SLOW_MS), takePreview, SLOW_MS)
     }, off)),
     busy && busy !== 'amend' ? span(S.quiet, 'This can take minutes.') : null,
     h(ErrorBox, { text: previewError }),
@@ -1246,7 +1256,7 @@ function HandOffPanel({ idea, api, locked, onDone }) {
         h('td', { style: cell }, r.repository),
         h('td', { style: cell }, (r.client || '—') + (plan.clients.some(c => c.slug === r.client && c.new) ? ' (new)' : '')),
         h('td', { style: cell }, r.visibility),
-        h('td', { style: cell }, r.state === 'refused' ? r.reason : states[r.state]))))) : null,
+        h('td', { style: cell }, r.state === 'refused' ? r.reason : r.sendTo ? 'waits for ' + labelOf(r.sendTo) : states[r.state]))))) : null,
     refused ? span(S.problem, 'Change the plan first: ' + refused + ' repositories cannot be made.') : null,
     !refused && runnable ? div(S.group,
       h('label', { style: S.row }, h('input', { id: 'ifp-hand-discord', type: 'checkbox', checked: discordCreate,
@@ -1256,8 +1266,9 @@ function HandOffPanel({ idea, api, locked, onDone }) {
           : span(null, question),
         btn(stopped ? 'Continue' : 'Confirm', write, off),
         sbtn('Cancel', () => { if (stopped) drop(); else setConfirm(false) }, off))
-        : div(S.row, btn(update ? 'Update the projects' : 'Create the projects (' + count + ')', () => setConfirm(true), off),
-          machines.length ? h(Choice, { id: 'ifp-hand-machine', label: 'Make the projects on', value: machine, onChange: setMachine,
+        // The question names the machine, so a list of machines that comes now must not change the choice.
+        : div(S.row, btn(update ? 'Update the projects' : 'Create the projects (' + count + ')', () => { setPicked(machine); setConfirm(true) }, off),
+          machines.length ? h(Choice, { id: 'ifp-hand-machine', label: 'Make the projects on', value: machine, onChange: setPicked,
             disabled: off, options: [{ value: 'local', label: 'This machine' }, ...machines.map(m => ({ value: m.id, label: m.label }))] }) : null,
           h(ErrorBox, { text: machinesError }))) : null,
     form)
@@ -1276,6 +1287,7 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
   const [adding, setAdding] = useState(false) // the request of 'Add the challenger' runs
   const [addError, setAddError] = useState('')
   const [planOpen, setPlanOpen] = useState(false) // the plan (docs/specs of the planning folder) is shown
+  const [warnings, setWarnings] = useState([]) // of the hand-off runs, until "Close"; the panel drops its own state when the status changes
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -1372,8 +1384,11 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
     process ? panel(!done) : null,
     entry.status === 'handed-off' ? div(S.row, ...(entry.projects || []).map(slug =>
       h('div', { key: slug }, sbtn('Show project ' + slug, () => onProject(slug), !done)))) : null,
+    warnings.length ? h('div', { 'data-ifp-run-warnings': true, role: 'status', style: S.box },
+      div(S.row, span(S.title, 'The run is done. Read this:'), sbtn('Close', () => setWarnings([]))),
+      ...warnings.map(text => h('div', { key: text, style: { overflowWrap: 'anywhere' } }, text))) : null,
     entry.status === 'approved' || entry.status === 'handed-off'
-      ? h(HandOffPanel, { idea: entry, api, locked: !done, onDone: load }) : null,
+      ? h(HandOffPanel, { idea: entry, api, locked: !done, onDone: load, onWarnings: more => setWarnings(old => [...new Set([...old, ...more])]) }) : null,
     done && !process ? div(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
     note ? span(S.quiet, note) : null,

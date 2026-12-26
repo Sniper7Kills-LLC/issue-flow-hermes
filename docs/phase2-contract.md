@@ -3393,9 +3393,11 @@ Output:
  "clients": [{"slug", "githubOwner", "new": bool}],
  "repositories": [{"name", "slug", "repository", "client", "path", "visibility", "branchModel",
                    "features": [...], "sharedFeatures": [...], "needs": [...], "neededBy": [...],
-                   "state": "create"|"empty"|"project"|"retired"|"refused", "reason": null or text}]}
+                   "state": "create"|"empty"|"project"|"retired"|"refused", "reason": null or text,
+                   "sendTo": null or machine id}]}
 ```
 
+- `sendTo` is the machine that the project still has to go to (12.50).
 - `clients` lists each client of the listed entries once, without the retired entries (12.33). `githubOwner` is the stored value, so it
   can be `null` for a client of rule 3.
 - `path` is `<data dir of the client>/<client>/<slug>`. In the state `project` it is the path of
@@ -3538,7 +3540,8 @@ link is refused: `<path> is a symbolic link in the repository`.
 
 The status of the idea is `handed-off` and `handedOffCommit` is the commit of the plan only when each
 entry of the layout that is not retired has a project, and each of these projects has the plan of this
-commit. The idea stores that in `copies` (12.35). A second run without a change writes nothing and
+commit. No such project can still wait for a transfer (12.50). The idea stores the commits in
+`copies` (12.35). A second run without a change writes nothing and
 lists every entry in `skipped`.
 
 **After a new commit of the plan** (an amendment, 12.33) the status is `approved` again. Entries
@@ -3764,7 +3767,7 @@ The table shows Repository, Client (with "(new)" for a new client), Visibility a
 
 - `create`: "will be made".
 - `empty`: "is there and empty".
-- `project`: "has a project already". For an update, it says "gets the new plan".
+- `project`: "has a project already". For an update, it says "gets the new plan". A project that waits for its transfer says `waits for <label>` (12.50).
 - `retired`: "retired". The count excludes these rows.
 - `refused`: the reason. Instead of the create control, show "Change the plan first: N repositories cannot be made."
 
@@ -3774,7 +3777,7 @@ A plan whose repositories are all retired is an update too, and its run is offer
 A first hand-off can fail after it makes one project. That project alone does not mean the plan is an update.
 
 - "Create the projects (N)" asks "Create N repositories on GitHub and register N projects?"
-- If N is zero, "Update the projects" asks "Update the projects from this plan?"
+- If N is zero, "Update the projects" asks "Update the projects from this plan?" With projects that wait for the chosen machine, it asks the question of 12.50.
 - If N is positive, "Update the projects" asks "Update the projects from this plan, and create N repositories on GitHub?"
 
 Before a run, "Cancel" returns to the table.
@@ -3793,7 +3796,7 @@ A run that fails can make some projects first. The count of the table is then ol
 - If "Show what will be made" fails, the page shows that reason. It does not read the idea again.
   The reason of a stopped run and "Continue" stay.
 
-On success, drop the table and read the idea again. For `handed-off`, show "The projects are made." Mark Projects as done.
+On success, drop the table and read the idea again. Show the warnings of the run (12.50). For `handed-off`, show "The projects are made." Mark Projects as done.
 "Show project <slug>" opens the Projects tab and filters the list to that project.
 "Show all projects" clears the filter. If the registry lacks the project, the page says
 "Project <slug> is not in the registry. Select Show all projects."
@@ -3847,10 +3850,11 @@ has no `"keepsIdea": true`: its `take` would drop `idea` and `component`.
 complete. Each change of the owner removes the key in the write that stores the new owner: the step
 `release`, and `set --owner`. So a second run
 with the same `--machine` finds the project and sends it. A run with `--machine local`, or with
-another machine, does not send it. It gives this warning, because `M` can have the project already:
+another machine, does not send it. It gives this warning, because `M` can have the project already
+(12.50 adds the second way):
 
 ```
-inventory-web: the project was made for machine 'thebeast' and is still here; run the hand-off again with --machine thebeast
+inventory-web: the project was made for machine 'thebeast' and is still here; run the hand-off again with --machine thebeast, or keep it here with: projects.py set --slug inventory-web --owner local
 ```
 
 **Output.** With a machine other than `local`, the object of 12.32 has two more keys: `"machine": "M"`
@@ -3885,7 +3889,8 @@ that the project of each entry has: `{"<entry name>": "<commit>"}`. A run writes
 entry when its seed or its copy of this commit is on `origin`, also when it was there already. It
 writes the value before the transfer. The status becomes `handed-off`, and `handedOffCommit` is set,
 only when each entry that is not retired has a project and its value in `copies` is the commit of
-this run. Otherwise the status stays as it is.
+this run. Also, none of these projects can still wait for its transfer (12.50). Otherwise the
+status stays as it is.
 
 So after an amendment, a run with `--only` for one of two projects leaves the status `approved` and
 the old `handedOffCommit`, and `process` still says `hand-off`. A plan whose repositories are all
@@ -3905,11 +3910,13 @@ limit for each entry.
 | 503 | `no saved SSH machine '<id>' on this host` |
 
 Beside "Create the projects" or "Update the projects" is the choice "Make the projects on". It has
-`This machine`, chosen at first, and each saved machine by its label. It is there only when
+`This machine`, chosen at first, and each saved machine by its label. When a project waits for a saved
+machine, that machine is chosen after the preview (12.50). The choice is there only when
 `GET /machines` gives at least one. When that request fails, the page shows the reason and no choice.
-With another machine, the request body has `machine`, and the question of the second step ends with
-`The new projects go to <label>.` The time limit of the page is then twice as long for each entry.
-"Cancel" after a stopped run sets the choice to `This machine` again.
+With another machine, the request body has `machine`. When new repositories are to be made, the
+question of the second step ends with `The new projects go to <label>.` (12.50). The time limit of the
+page is twice as long for each entry with another machine.
+"Cancel" after a stopped run drops the choice. It is `This machine` again until the next preview.
 
 For a plan whose repositories are all retired, the page offers "Update the projects" with the question
 `Update the projects from this plan?`.
@@ -5271,4 +5278,82 @@ with a test file that has no lock entry.
 
 ### 12.50 A project that waits for its transfer, and the warnings of a run
 
-Reserved for issue #83. Not built yet.
+This section extends 12.34 and 12.35. It adds a key to the output of 12.31.
+
+**Causes** (issue #83).
+
+1. The page showed no warning of a hand-off run. A gateway restart that is needed, a Discord
+   channel that was not made and a project that still waits for its transfer were only in the
+   output of the command.
+2. A transfer to another machine failed, and the operator loaded the page again. The choice was
+   `This machine` then. The run left the project here and set `handed-off`. The page has no
+   hand-off control for that status, so the transfer could not be finished there. Nothing said so.
+3. The question of the second step said `The new projects go to <label>.` also when no new project
+   was to be made.
+
+**A project that waits** is a project of an entry that is not retired, whose owner is `local` and
+that has `sendTo` (12.35).
+
+#### The script
+
+- The status becomes `handed-off` only when no project of the plan waits, too. The other conditions
+  of 12.35 stay. So after a failed transfer, a run with `--machine local` leaves the status
+  `approved`, and `sendTo` stays. A run with `--machine M` sends the project and sets `handed-off`.
+- Each entry in `repositories` of the dry run has the key `sendTo`: the id of the machine for a
+  project that waits, otherwise null.
+- `projects.py set --slug S --owner local` ends the wait of a project that is here already: it
+  removes `sendTo`. The next run without `--machine` sets `handed-off`.
+- The warning of 12.35 names this way, too:
+
+```
+inventory-web: the project was made for machine 'thebeast' and is still here; run the hand-off again with --machine thebeast, or keep it here with: projects.py set --slug inventory-web --owner local
+```
+
+#### The page
+
+**The table.** The row of a project that waits says `waits for <label>` in "What happens", in place
+of the text of 12.34. When the machine is not saved any more, the id stands for the label.
+
+**The choice.** When the preview comes and one or more projects wait for one saved machine, the
+choice "Make the projects on" is that machine. When they wait for several saved machines, or for
+none that is saved, the choice is `This machine`. The operator can change it. A new preview with a
+project that waits sets it again. The list of the machines can come after the preview; the choice
+follows it then. It does not change while the question of the second step is there.
+
+**The question.**
+
+- With a project that waits, the plan counts as one that can run, also with no new repository.
+- When nothing new is to be made and the chosen machine is the one that N projects wait for, the
+  question is `Send N projects to <label>?`.
+- `The new projects go to <label>.` is there only when N new repositories are to be made, N at
+  least 1.
+
+**The warnings.** After a run that ended well and has warnings, the page shows them above the
+hand-off panel under this title, one line each, as text:
+
+```
+The run is done. Read this:
+```
+
+- They stay until the operator selects "Close", or leaves the idea. They stay through the new read
+  of the idea and the change of the status to `handed-off`.
+- The warnings of a later run are added below them. A line that is there already is not repeated.
+- A run without warnings adds nothing, so it shows no title.
+
+Every rule of 11.6 "Cleanup" holds. The plugin version stays `0.5.0` (12.32).
+
+#### Tests
+
+- `tests/test_handoff.py` `OtherMachine`: a failed transfer, then a run with `--machine local`, then
+  one with `--machine thebeast`, with the whole entry of the idea and of each project after each
+  run; `set --owner local` and the next run; the whole object of the dry run with a project that
+  waits; a retired entry whose project has `sendTo`. A whole entry has its `addedAt`: each later run
+  keeps it here, and the entry on the other machine has a time of its own. `DryRun` and
+  `RetiredDryRun`: `sendTo` is null.
+- The git configuration of `Base` in `tests/test_projects.py` switches the background maintenance of
+  git off. It can change a repository between two snapshots of a test.
+- `DesktopHalf` with `driver.mjs`: the row, the choice, the request and the question for one project
+  that waits; a new repository beside it; no project that waits; another chosen machine; a machine
+  that is not saved; two machines; a list of machines that comes after the preview, and one that
+  comes after the question. The warnings: none, after a run, after a second run that sets
+  `handed-off`, after "Refresh", after "Close" and after "All ideas"; a warning with `<b>` is text.

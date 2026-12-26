@@ -133,16 +133,16 @@ class DryRun(HandOffBase):
                  "client": "acme", "path": str(data / "acme" / "inventory-api"), "visibility": "internal",
                  "branchModel": "dev-and-live", "features": [FEATURES[0], FEATURES[1]],
                  "sharedFeatures": [FEATURES[0]], "needs": ["inventory-web"],
-                 "neededBy": ["inventory-web", "Stock Scanner"], "state": "create", "reason": None},
+                 "neededBy": ["inventory-web", "Stock Scanner"], "state": "create", "reason": None, "sendTo": None},
                 {"name": "inventory-web", "slug": "inventory-web", "repository": "acme/inventory-web",
                  "client": "acme", "path": str(data / "acme" / "inventory-web"), "visibility": "private",
                  "branchModel": "trunk", "features": [FEATURES[0], FEATURES[2]],
                  "sharedFeatures": [FEATURES[0]], "needs": ["inventory-api"], "neededBy": ["inventory-api"],
-                 "state": "empty", "reason": None},
+                 "state": "empty", "reason": None, "sendTo": None},
                 {"name": "Stock Scanner", "slug": "stock-scanner", "repository": "acme-labs/stock-scanner",
                  "client": "acme-labs", "path": str(data / "acme-labs" / "stock-scanner"), "visibility": "private",
                  "branchModel": "trunk", "features": [], "sharedFeatures": [], "needs": ["inventory-api"],
-                 "neededBy": [], "state": "create", "reason": None},
+                 "neededBy": [], "state": "create", "reason": None, "sendTo": None},
             ]}
 
     def test_prints_the_object_and_writes_nothing(self):
@@ -850,7 +850,7 @@ class Failures(WriteBase):
     def test_without_a_git_identity(self):
         config = self.tmp / "gitconfig"
         text = config.read_text()
-        config.write_text("[init]\n\tdefaultBranch = main\n")
+        config.write_text(text.replace("[user]\n\tname = T\n\temail = t@example.com\n", ""))
         # The fake GitHub needs an identity for its own commit, so the repository is there before the run.
         env = {f"GIT_{who}_{what}": "t@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
         subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--internal",
@@ -982,7 +982,7 @@ class RetiredDryRun(HandOffBase):
         self.assertEqual(out["repositories"][3], {
             "name": "old-tool", "slug": "old-tool", "repository": "gone/old-tool", "client": None, "path": None,
             "visibility": "private", "branchModel": "trunk", "features": [], "sharedFeatures": [], "needs": [],
-            "neededBy": [], "state": "retired", "reason": None})
+            "neededBy": [], "state": "retired", "reason": None, "sendTo": None})
         self.assertEqual([c["slug"] for c in out["clients"]], ["acme", "acme-labs"])
         self.assertNotIn("gone/old-tool", [c[2] for c in self.gh_calls()])
 
@@ -1063,26 +1063,57 @@ class OtherMachine(WriteBase):
         (self.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
             {"id": "thebeast", "kind": "ssh", "label": "The Beast", "host": "10.0.0.2", "user": "will",
              "remoteHermesPath": str(fix / "hermes")}]}))
+        self.there = self.box / "issue-flow" / "projects.json"
+        self.times = {}     # (registry, slug): the `addedAt` that the entry must keep
+        self.start = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def registered(self, registry):
-        data = json.loads(registry.read_text()) if registry.exists() else {"projects": []}
-        return [{k: v for k, v in p.items() if k != "addedAt"} for p in data["projects"]]
+        """The whole entries of one registry. The time of a new entry is one of this test."""
+        projects = json.loads(registry.read_text())["projects"]
+        for project in projects:
+            if (registry, project["slug"]) not in self.times:
+                self.assertRegex(project["addedAt"], r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+                self.assertGreaterEqual(project["addedAt"], self.start)
+                self.times[registry, project["slug"]] = project["addedAt"]
+        return projects
 
-    def assert_on_both(self):
-        """The whole state of both registries after each project moved."""
-        def entry(number, path, owner):
-            client, repo = REPOSITORIES[number].split("/")
-            return {"slug": SLUGS[number], "client": client, "path": str(path), "board": f"if-{SLUGS[number]}",
-                    "forge": {"type": "github", "owner": client, "repo": repo}, "discordChannel": None,
-                    "notifyTarget": None, "owner": owner, "idea": "inventory", "component": NAMES[number]}
+    def make_old(self, registry):
+        """Give each entry an old time of its own. A run that writes a new time is then seen in the same second."""
+        data = json.loads(registry.read_text())
+        for n, project in enumerate(data["projects"]):
+            project["addedAt"] = self.times[registry, project["slug"]] = f"2001-01-01T00:00:0{n}Z"
+        registry.write_text(json.dumps(data))
 
-        self.assertEqual(self.registered(self.registry), [entry(n, self.clone(n), "thebeast") for n in range(3)])
-        self.assertEqual(self.registered(self.box / "issue-flow" / "projects.json"), [
-            entry(n, self.box_src / REPOSITORIES[n].split("/")[0] / SLUGS[n], "local") for n in range(3)])
+    def entry(self, number, path, owner, registry, **more):
+        """The whole registry entry of one project."""
+        client, repo = REPOSITORIES[number].split("/")
+        return {"slug": SLUGS[number], "client": client, "path": str(path), "board": f"if-{SLUGS[number]}",
+                "forge": {"type": "github", "owner": client, "repo": repo}, "discordChannel": None,
+                "notifyTarget": None, "addedAt": self.times.get((registry, SLUGS[number])), "owner": owner,
+                "idea": "inventory", "component": NAMES[number], **more}
+
+    def assert_here(self, *owners, status="handed-off", waits=None):
+        """The whole entry of the idea and of each project on this machine. `waits` is the number of the one
+        project that still waits for its transfer."""
+        self.assertEqual(self.registered(self.registry), [
+            self.entry(n, self.clone(n), owner, self.registry, **({"sendTo": "thebeast"} if n == waits else {}))
+            for n, owner in enumerate(owners)])
         sha = self.head()
         self.assertEqual(self.idea(), {
             "slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
-            "status": "handed-off", "projects": SLUGS, "handedOffCommit": sha, "copies": dict.fromkeys(NAMES, sha)})
+            "status": status, "projects": SLUGS[:len(owners)], "copies": dict.fromkeys(NAMES[:len(owners)], sha),
+            **({"handedOffCommit": sha} if status == "handed-off" else {})})
+
+    def assert_there(self, count):
+        """The whole entry of each of the first `count` projects on the other machine."""
+        self.assertEqual(self.registered(self.there), [
+            self.entry(n, self.box_src / REPOSITORIES[n].split("/")[0] / SLUGS[n], "local", self.there)
+            for n in range(count)])
+
+    def assert_on_both(self):
+        """The whole state of both registries after each project moved."""
+        self.assert_here(*["thebeast"] * 3)
+        self.assert_there(3)
 
     def moved(self, **more):
         return self.output(**{"machine": "thebeast", "moved": NAMES, **more})
@@ -1098,6 +1129,8 @@ class OtherMachine(WriteBase):
     def test_each_project_is_owned_there_and_stays_listed_here(self):
         self.assertEqual(self.ok(*self.TO), self.moved(done=NAMES))
         self.assert_on_both()
+        self.make_old(self.registry)
+        self.make_old(self.there)
         self.assertEqual(self.ok(*self.TO), self.moved(skipped=NAMES, moved=[]))
         self.assert_on_both()
 
@@ -1130,31 +1163,67 @@ class OtherMachine(WriteBase):
              "forge": {"type": "github", "owner": "acme", "repo": "other"}}]}))
         self.stops_before_any_write(f"project '{SLUGS[1]}' on the target is another project")
 
-    def test_a_failed_transfer_is_finished_by_the_next_run(self):
-        used = self.box_src / REPOSITORIES[1]
-        used.mkdir(parents=True)
-        (used / "keep.txt").write_text("x")
-        reason = f"step take failed on the target machine: clone destination {used} exists and is not empty; " \
-                 f"the clone at {used} was left in place"
+    WAITS = ("inventory-web: the project was made for machine 'thebeast' and is still here; "
+             "run the hand-off again with --machine thebeast, or keep it here with: "
+             "projects.py set --slug inventory-web --owner local")
+
+    def fail_the_second_transfer(self):
+        """The first project moves, the transfer of the second one fails, the third one is not made."""
+        self.used = self.box_src / REPOSITORIES[1]
+        self.used.mkdir(parents=True)
+        (self.used / "keep.txt").write_text("x")
+        reason = f"step take failed on the target machine: clone destination {self.used} exists and is not empty; " \
+                 f"the clone at {self.used} was left in place"
         self.fails_after("inventory-web", reason, 1, *self.TO, status="approved", done=NAMES[:1],
                          projects=SLUGS[:2], machine="thebeast", moved=NAMES[:1])
-        self.assertEqual(self.registered(self.registry)[1]["sendTo"], "thebeast")
+        self.assert_here("thebeast", "local", status="approved", waits=1)
+        self.assert_there(1)
+        self.make_old(self.registry)
 
-        # A run for this machine does not move it, and says what does.
-        waits = "inventory-web: the project was made for machine 'thebeast' and is still here; " \
-                "run the hand-off again with --machine thebeast"
-        out = self.ok(*self.RUN, "--only", NAMES[1])
-        self.assertEqual((out["skipped"], out["warnings"]), ([NAMES[1]], [waits]))
-
-        # A project that the operator gives an owner by hand waits for no transfer.
-        (used / "keep.txt").unlink()
-        kept = self.registry.read_text()
-        self.ok("set", "--slug", SLUGS[1], "--owner", "local")
-        self.assertNotIn("sendTo", self.registered(self.registry)[1])
-        self.registry.write_text(kept)
-
+    def test_a_failed_transfer_is_finished_by_the_next_run(self):
+        self.fail_the_second_transfer()
+        (self.used / "keep.txt").unlink()
         self.assertEqual(self.ok(*self.TO), self.moved(done=NAMES[2:], skipped=NAMES[:2], moved=NAMES[1:]))
         self.assert_on_both()
+
+    def test_a_run_for_this_machine_does_not_end_a_hand_off_with_a_project_that_waits(self):
+        self.fail_the_second_transfer()
+        local = (*self.RUN, "--machine", "local")
+        self.assertEqual(self.ok(*local), self.output(
+            status="approved", done=NAMES[2:], skipped=NAMES[:2], warnings=[self.WAITS]))
+        self.assert_here("thebeast", "local", "local", status="approved", waits=1)
+        self.make_old(self.registry)
+        self.assertEqual(self.ok(*local), self.output(status="approved", skipped=NAMES, warnings=[self.WAITS]))
+        self.assert_here("thebeast", "local", "local", status="approved", waits=1)
+
+        (self.used / "keep.txt").unlink()
+        self.assertEqual(self.ok(*self.TO), self.moved(skipped=NAMES, moved=NAMES[1:2]))
+        self.assert_here("thebeast", "thebeast", "local")
+        self.assert_there(2)
+
+    def test_set_owner_local_keeps_a_project_that_waits_here(self):
+        self.fail_the_second_transfer()
+        self.ok(*self.RUN)
+        out = self.ok("set", "--slug", SLUGS[1], "--owner", "local")
+        self.assertEqual(out, {"project": self.entry(1, self.clone(1), "local", self.registry)})
+        self.assert_here("thebeast", "local", "local", status="approved")
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
+        self.assert_here("thebeast", "local", "local")
+
+    def test_the_dry_run_names_the_machine_of_a_project_that_waits(self):
+        self.fail_the_second_transfer()
+        expected = DryRun.expected(self)
+        for repository, state, machine in zip(expected["repositories"], ("project", "project", "create"),
+                                              (None, "thebeast", None)):
+            repository.update(state=state, sendTo=machine)
+        self.assertEqual(self.ok(*self.ARGS), expected)
+
+    def test_a_retired_repository_does_not_wait(self):
+        self.fail_the_second_transfer()
+        self.write_layout(retired_web())
+        self.assertEqual([r["sendTo"] for r in self.ok(*self.ARGS)["repositories"]], [None] * 3)
+        out = self.ok(*self.RUN)
+        self.assertEqual((out["status"], out["warnings"]), ("handed-off", []))
 
     def test_an_amended_plan_reaches_the_projects_there(self):
         self.ok(*self.TO)

@@ -2204,6 +2204,45 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("Update the projects from this plan?", m["retired"])
         self.assertEqual(m["retiredCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
 
+    def check_hand_off_waits(self, w):
+        """Contract 12.50: the row, the choice and the question for a project that waits for its transfer."""
+        update, goes = "Update the projects from this plan?", "The new projects go to"
+        one = w["one"]
+        self.assertEqual((one["cells"], one["choice"]), (["gets the new plan", "waits for The Beast"], "thebeast"))
+        self.assertIn(update + " Confirm", one["local"])
+        self.assertEqual((one["kept"], one["again"]), ("local", "thebeast"), "the operator can change it; a new preview sets it")
+        self.assertIn(" Send 1 projects to The Beast? Confirm", one["confirm"])
+        self.assertEqual(one["call"], [["POST", "/ideas/stock/hand-off",
+                                        {"discordCreate": False, "machine": "thebeast"}, 3100000]])
+        self.assertEqual((w["new"]["cells"], w["new"]["choice"]), (["waits for The Beast", "will be made"], "thebeast"))
+        self.assertIn("Create 1 repositories on GitHub and register 1 projects? The new projects go to The Beast. Confirm",
+                      w["new"]["confirm"])
+        self.assertEqual((w["none"]["cells"], w["none"]["choice"]), (["gets the new plan"] * 2, "local"))
+        self.assertIn(update + " Confirm", w["none"]["confirm"])
+        self.assertIn(update + " Confirm", w["other"]["confirm"])
+        self.assertEqual((w["unsaved"]["cells"], w["unsaved"]["choice"]), (["waits for gone", "gets the new plan"], "local"))
+        self.assertIn(update + " Confirm", w["unsaved"]["confirm"])
+        self.assertEqual((w["two"]["cells"], w["two"]["choice"]), (["waits for The Beast", "waits for AI box"], "local"))
+        for text in (one["local"], one["confirm"], *(w[case]["confirm"] for case in ("none", "other", "unsaved", "two"))):
+            self.assertNotIn(goes, text)
+        self.assertEqual(w["late"], {"before": ["gets the new plan", "waits for thebeast"],
+                                     "cells": ["gets the new plan", "waits for The Beast"], "choice": "thebeast"})
+        self.assertIn(update + " Confirm", w["asked"]["confirm"])
+        self.assertEqual(w["asked"]["call"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+
+    def check_hand_off_warnings(self, t):
+        """Contract 12.50: the warnings of a run that ended well stay until Close."""
+        lines = ["tool-0: source: restart <b>now</b>", "tool-1: no channel"]
+        first, both = [[True, lines]], [[True, [*lines, "tool-1: later"]]]
+        self.assertEqual(t["none"], [[], [], False], "no warnings: no title")
+        self.assertEqual(t["first"], [first, first])
+        self.assertEqual(t["second"], [both, both], "through the new read and the status handed-off")
+        self.assertTrue(t["status"])
+        self.assertEqual(t["bold"], 0, "a warning is text")
+        self.assertEqual(t["refreshed"], both)
+        self.assertEqual(t["closed"], [[], False])
+        self.assertEqual(t["left"], [], "the warnings go when the operator leaves the idea")
+
     def check_idea_process(self):
         """Contract 12.8 and 12.9: the six stages, the current one marked, the sentence for each case, the list row, the old backend."""
         hand = self.sc["handOff"]
@@ -2260,6 +2299,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(hand["links"], [[True, ["widgets"]], ["widgets", "gadgets"],
                                          [True, ["gadgets"]], ["widgets", "gadgets"]])
         self.check_hand_off_machine(hand["machine"])
+        self.check_hand_off_waits(hand["waits"])
+        self.check_hand_off_warnings(hand["warnings"])
         amend = ["POST", "/ideas/stock/amend", {"text": "  Keep the API.\n"}, 200000]
         self.assertEqual(len(hand["amend"]), 2)
         self.assertIn("has a project already", hand["partial"])

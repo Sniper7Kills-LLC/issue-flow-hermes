@@ -60,8 +60,10 @@ class Base(unittest.TestCase):
         (self.home / "profiles" / "if-pm").mkdir(parents=True)
         self.user = self.tmp / "user"
         self.user.mkdir()
+        # The background maintenance of git changes files of a repository after the command has ended.
         (self.tmp / "gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.com\n"
-                                            "[init]\n\tdefaultBranch = main\n")
+                                            "[init]\n\tdefaultBranch = main\n"
+                                            "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n")
         self.state = self.tmp / "hermes-state.json"
         self.log = self.tmp / "hermes.log"
         self.gh_log = self.tmp / "gh.log"
