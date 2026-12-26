@@ -6981,7 +6981,7 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 The restart has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
 routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
 files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
-The message with the restart (its first sentence is the one of section 12.67):
+The message with the restart (its first sentence is the one of section 12.67, and the channels get the texts of 12.68):
 
 ```
 issue-flow <new> is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
@@ -7021,7 +7021,7 @@ the old files stay in use, and the page shows that the checkout is ahead of `app
 | 2 | `install.sh --all` and `--update`: lock, rename, `applied.json`, checksums, the stops of point 4. A test compares the tree with the two older runs. Built in section 12.65 | `install.sh`, `tests/test_install.py` | 1 |
 | 3 | `projects.py update` and `version`: boards, messages, exit codes. Built in section 12.67 | `scripts/projects.py`, `tests/test_update_command.py`, `upstream.lock` | 2 |
 | 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
-| 5 | The page: version, "main is ahead", the restart. The message in the channels | `plugins/issue-flow-projects/`, `tests/test_projects_plugin.py`, `scripts/projects.py` | 3 |
+| 5 | The page: version, "main is ahead", the restart. The message in the channels. Built in section 12.68 | `plugins/issue-flow-projects/`, `tests/test_projects_plugin.py`, `scripts/projects.py` | 3 |
 | 6 | README: install, update, pin, way back. The operator steps for the two machines and the ruleset, as a card | `README.md` | 4 and 5 |
 
 Issues 4 and 5 can run together. Each issue adds its own section to this contract.
@@ -7166,7 +7166,7 @@ Status 409 also goes to a hand-off that stops because a row has one of the two r
 for the other reasons of 12.31. A failure after the first write keeps status 500 (12.32). The dry run gives such a
 row with status 200.
 
-The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json` (12.68 raises it to `0.6.0`).
 
 #### Tests
 
@@ -7631,7 +7631,8 @@ and the query of an address and anything that looks like a token or a password a
 
 #### `update.json`
 
-`<home>/issue-flow/update.json` holds the last result. Only `update` writes it, in one step:
+`<home>/issue-flow/update.json` holds the last result. Only `update` writes it, in one step. `update --tell` then writes the
+keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps them:
 
 ```
 {"version": 1, "at": "<time>", "state": "...", "checkout": "<40 hex>" or null, "message": "...", "restartSince": "<time>" or null}
@@ -7710,4 +7711,133 @@ The tests do not run the real `install.sh`. A later issue tests both together. T
 
 ### 12.68 The page and the channels say which version is in use, and when a restart is needed
 
-Reserved for issue #132. Not built yet.
+This section builds issue 5 of the split in 12.63.
+
+**Cause** (issue #132). After an update, the Projects page runs its old Python code until the gateway starts again. Nobody
+was told. An update that stops, for example because a profile is missing, stopped in silence. The page did not show which
+version of issue-flow is in use.
+
+#### `projects.py update --tell`
+
+It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
+machine and has a channel. It does so for three results only. `<new>` is the commit with 7 characters.
+
+`applied` with `restart` true:
+
+```
+issue-flow <new> is in use on this machine. Please restart the gateway at a quiet moment: the Projects page still runs the old version.
+```
+
+`stopped`, and then `failed`:
+
+```
+issue-flow <new> is on this machine and not in use: <reason>. The version before stays in use.
+issue-flow <new> is on this machine and not in use: <reason>. Some files can be new already.
+```
+
+- For `stopped`, `<reason>` is the reason of 12.67. For `failed`, it is the error text, which is the `message` of
+  `update.json`. Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
+- `waiting`, `current` and `applied` without a restart have no text. Their `message` is never posted.
+- A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
+
+**The request** is `POST /channels/<id>/messages` with this body. The empty list `parse` makes Discord ignore each mention
+in the text. The bot needs the permissions View Channel and Send Messages.
+
+```
+{"content": "<text>", "allowed_mentions": {"parse": []}}
+```
+
+**What a channel must not see.** Each channel belongs to one project, and `<reason>` comes from the output of another program.
+12.67 already takes out the user part and the query of an address, and anything that looks like a token or a password.
+For the channels, `***` also replaces each card id and the name of each board of the registry. No text has the title of a
+card: this command does not write one, and `install.sh` does not read one.
+
+**Once for each channel.** `update.json` gets two keys. Each one is there only when it has a channel:
+
+```
+"told": {"message": "<text>", "channels": ["<id>", ...]}
+"toTell": {"message": "<text>", "channels": ["<id>", ...]}
+```
+
+- `told` has the text that was posted last, and the channels that got it. The same text is not posted there again, also when
+  the next runs give the same result. Another text is posted, and it replaces the one in `told`.
+- `toTell` has the last text and the channels that did not get it. The command writes it before the first post and after each
+  post that Discord took. So a run that is killed between two posts does not lose a channel.
+- A text can come twice in two rare cases: Discord took the post but its answer did not arrive, or two runs post at the same
+  time.
+- Two projects with the same channel give one post.
+- An `update` without `--tell` posts nothing and keeps both keys as they are.
+
+**A channel that fails** does not stop the others. It is not in `told`, and it gets the text at the next run. After `applied`,
+the next run is mostly `current`, which has no text. So `current` and `waiting` post the restart text of the
+version in use again, but only to the channels in `toTell`. With no such channel they post nothing. A project that is
+added later does not get an old restart text. Any other result without a text removes `toTell`, because its text is no longer true.
+
+**The output.** A failed post never changes `state` or the exit code. The output gets one more key, only when a channel
+did not get its text:
+
+```
+"notTold": [{"slug": "<slug>", "error": "<reason>"}]
+```
+
+- `slug` is the first project with this channel.
+- Without a token nothing is posted. `notTold` then has the reason once, with `"slug": null`. A registry that cannot be read
+  after the update gives the same form. Then `toTell` cannot be written, and only the page shows a restart.
+- `failed` has no output in 12.67. When a channel did not get the text of a failure, stdout has `{"notTold": [...]}`. The line
+  on stderr and exit 1 stay.
+
+When Discord answers a post with 403, the reason is the next line. The text of 11.3 for 403 names Manage Channels, which a
+post does not need. This also holds for `idea notify` (12.7).
+
+```
+the bot may not post in this channel (HTTP 403): check that it has View Channel and Send Messages there
+```
+
+Verified against: https://docs.discord.com/developers/resources/message (Create Message, Allowed Mentions Object, retrieved
+2026-12-26).
+
+#### `GET /version`
+
+The route of the page's backend gives the object of `projects.py version` (12.67) and one more key, `restart`. It is true when
+the `.py` files of the plugin on the disk differ from the ones that this process loaded. A new file and a missing file
+count too. The process keeps the checksums from the moment when it loaded the code.
+
+The route works over HTTP and over the RPC (12.15). A process has one copy of `plugin_api.py` for each (12.63), and each
+answers for its own copy. The RPC copy loads at the first call, and `__init__.py` loads before that. So `__init__.py` keeps its own checksum
+and gives it to the RPC copy. A `plugin_api.py` of version `0.5.1` that is still loaded does not have the route and answers 404.
+
+#### The page
+
+Both halves, `dashboard/dist/index.js` and `desktop/plugin.js`, show the same. In the desktop half it is on the tab Projects.
+
+- One quiet line at the foot of the project list: the `message` of the answer, word for word.
+- When `restart` is true, a notice above the list:
+
+  ```
+  Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: this page still runs the old version.
+  ```
+
+- When `state` of `update` is `stopped` or `failed`, its `message` in a notice of the same form, below the first one.
+
+The page looks once at each load, and not in a loop. A load is the first one, the button Refresh, and the load after a change
+that the page made. A backend without the route (404) shows nothing, and no error. Each other failure of this request
+shows nothing too, because the list does not need the answer.
+
+The plugin version is `0.6.0` in `plugin.yaml` and `dashboard/manifest.json`.
+
+#### Tests
+
+No test posts to the real Discord. A fake server on this machine records each request.
+
+- `tests/test_update_command.py`, class `UpdateTell`. Each case asserts each whole request, `told`, `toTell`, `notTold` and the
+  exit code. The cases: `applied` with a restart, `stopped` and `failed`, and each of them a second time. The three results
+  without a text. A channel that failed, with the next run `stopped` and with the next run `current`. A project that was added after
+  the restart text. A restart text of an older version. A 403. An answer that cannot be read. Two projects with one channel, a project of another machine, and one
+  without a channel. No token. No checkout. A run without `--tell`. A reason with an address with a password, a card id and
+  two boards, in `stopped` and in `failed`.
+- `tests/test_projects_plugin.py`, class `VersionRoute`: the whole object over HTTP and over the RPC. `restart` is false after a load,
+  true after each `.py` file changed and after a new one, and false after the next load. A changed file that is not Python. The two copies with
+  different answers. `__init__.py` that changed before the first call. An old `plugin_api.py` without the route.
+- `DashboardOwner` and `DesktopHalf` in the same file mount both halves and load them six times: no notice, the restart, the restart with
+  `stopped`, `failed`, a 404, and `waiting`. Each load asserts the texts, their places and that the page asked once.
+- `Manifest`: the version in both files.

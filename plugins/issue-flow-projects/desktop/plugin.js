@@ -2469,6 +2469,17 @@ function SettingsPage({ api }) {
 const VIEW = { tab: 'ideas', idea: '' }
 const TABS = [{ key: 'ideas', label: 'Ideas' }, { key: 'projects', label: 'Projects' }, { key: 'clients', label: 'Clients' }]
 
+const RESTART = 'Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: this page still runs the old version.'
+
+// What the operator must know about the version in use (contract 12.68), from GET /version.
+function noticesOf(version) {
+  const update = (version && version.update) || {}
+  const notices = []
+  if (version && version.restart === true) notices.push(RESTART)
+  if ((update.state === 'stopped' || update.state === 'failed') && update.message) notices.push(update.message)
+  return notices
+}
+
 function ProjectsPage({ api }) {
   const { call } = api
   const [tab, setTabState] = useState(VIEW.tab)
@@ -2482,6 +2493,7 @@ function ProjectsPage({ api }) {
   const [registryStamp, setRegistryStamp] = useState(0)
   const [clients, setClients] = useState(null)
   const [settings, setSettings] = useState(null)
+  const [version, setVersion] = useState(null) // GET /version, or null
   const [cardsState, setCardsState] = useState('loading') // 'loading' | 'done' | 'failed'
   const [error, setError] = useState('')
   const [clientsError, setClientsError] = useState('')
@@ -2574,6 +2586,11 @@ function ProjectsPage({ api }) {
         setLoading(false)
       })
     loadIdeas()
+    // Once for each load, never in a loop. An older backend answers 404: then the page shows nothing (contract 12.68).
+    call('GET', '/version', undefined, QUICK_MS).then(
+      data => { if (current()) setVersion(data) },
+      () => { if (current()) setVersion(null) }
+    )
   }, [call, loadIdeas])
 
   useEffect(() => {
@@ -2666,6 +2683,7 @@ function ProjectsPage({ api }) {
         h(ErrorBox, { text: error }),
         h(ErrorBox, { text: settingsError })
       ),
+      ...noticesOf(version).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
       added
         ? div(
             S.box,
@@ -2692,7 +2710,8 @@ function ProjectsPage({ api }) {
           : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
       ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile,
-        active: tab === 'projects', stamp: registryStamp, freshSlug: added && added.fresh ? added.slug : '', onChanged: load }))
+        active: tab === 'projects', stamp: registryStamp, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
+      version && version.message ? span(S.quiet, version.message) : null
     ),
     panel(
       'clients',
