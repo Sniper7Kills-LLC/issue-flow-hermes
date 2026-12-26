@@ -291,19 +291,24 @@ Before the first run, let `git` use the login of `gh`. The hand-off pushes over 
 alone can be set to SSH. Run `gh auth setup-git` on the machine that makes the projects.
 
 Each repository gets its own part of the plan under `docs/specs/`. Who can read a repository
-decides whether it also gets a read-only copy of the whole plan under `docs/specs/program/`:
+decides whether it also gets a read-only copy of the whole plan under `docs/specs/program/`.
+Two values say who can read it: the visibility on GitHub and the one in the layout of the plan.
+The more open one of the two values decides. So a repository that the layout calls public gets no
+copy while it is still private on GitHub.
 
 - A private repository gets the copy.
 - An internal repository gets the copy only when no repository of the plan is private. A mirrored
-  one counts as private.
+  one counts as private. A repository that was handed off and is gone from the layout counts as
+  private, too.
 - A public repository never gets the copy. The hand-off does not write the names of the private and
   internal repositories into it. Everyone can read its own part of the plan. **Show what will be
   made** names these files before anything is written.
 
-When a project became public, the next update removes the copy from it. The older commits still hold
-the copy. When the repository has a `dev` branch, the update changes only `dev`. While the default
-branch still has the copy, each update warns and says what to do: merge `dev`, or remove
-`docs/specs/program/` there.
+When a project became public on GitHub or in the layout, the next update removes the copy from it. The
+older commits still hold the copy. When the repository has a `dev` branch, the update changes only
+`dev`. While the default branch still has the copy, each update warns and says what to do: merge `dev`,
+or remove `docs/specs/program/` there. An update also warns while the spec of a repository names
+another one that fewer people can read. It does not change that spec: take the name out.
 
 **Change the spec** is the way to change an approved plan. The team revises it, you approve it
 again, and **Update the projects** replaces the copies. A plan that changed in another way after its

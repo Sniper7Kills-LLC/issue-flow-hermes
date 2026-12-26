@@ -2556,11 +2556,34 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(a["clip"], ["/data/acme/_planning/inv/docs/specs/spec.html"])
         self.assertEqual(a["asked"], {"calls": 0, "confirm": True}, "asks first")
         self.assertEqual(a["cancelled"], {"calls": 0, "button": True})
-        self.assertEqual(a["post"], [["POST", "/ideas/inv/approve", None, 130000]], "no body")
+        self.assertEqual(a["post"], [["POST", "/ideas/inv/approve", {"commit": "a" * 40}, 130000]])
         self.assertTrue(a["busy"] and a["error"] and a["stillAsking"])
         self.assertEqual(a["reload"], ["/ideas/inv"])
         self.assertTrue(a["sent"])
         self.assertEqual(a["after"], {"sentence": True, "button": False})
+        # contract 12.58: the page sends the commit that it showed first
+        s = self.sc["ideaSeen"]
+        ready = {"changed": False, "readIt": False, "asking": False, "disabled": False}
+        changed = {"changed": True, "readIt": True, "asking": False, "disabled": True}
+        post = lambda letter: [["POST", "/ideas/seen/approve", {"commit": letter * 40}, 130000]]
+        self.assertEqual(s["first"], ready)
+        self.assertEqual(s["firstPost"], post("a"))
+        self.assertEqual(s["newCommit"], changed, "the open question closes")
+        self.assertEqual(s["thirdCommit"], changed)
+        self.assertEqual(s["back"], ready, "the commit that was shown again: the question stays closed")
+        self.assertEqual(s["reopened"], changed, "the view is built again: the page still has the first commit")
+        self.assertEqual(s["read"], {**ready, "calls": 0}, "only the control takes the new commit; it asks nothing")
+        self.assertEqual(s["readPost"], post("b"))
+        self.assertEqual(s["afterWork"], changed, "the team worked in the stage plan")
+        self.assertEqual(s["forgotten"], ready, "the idea left the stage")
+        self.assertEqual(s["forgottenPost"], post("c"))
+        older = "This machine runs an older version. Run the installer again."
+        none = "No commit holds the plan yet. Ask the lead to commit it."
+        off = {"changed": False, "readIt": False, "asking": False, "disabled": True}
+        for name, shown, absent in (("older", older, none), ("none", none, older)):
+            self.assertEqual({k: s[name][k] for k in off}, off, name)
+            self.assertIn(shown, s[name]["text"])
+            self.assertNotIn(absent, s[name]["text"])
         q = self.sc["ideaPublish"]
         self.assertIn("questions.json does not exist yet.", q["text"])
         self.assertEqual(q["post"], [["POST", "/ideas/inv/questions/request", None, 130000]])

@@ -195,7 +195,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.56 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.58 are built.
 
 | Batch | Contract |
 |---|---|
@@ -207,6 +207,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #86 faults between the parts, found by two code audits of the end state | 12.51, 12.52 |
 | #91 a check card no longer shows the result of an earlier check | 12.53 |
 | #95 who gets the copy of a plan, only the approved plan, more shared branches | 12.54 to 12.56 |
+| #102 the more open of layout and GitHub decides, the commit that the operator read | 12.57, 12.58 |
 
 The Projects plugin is version 0.5.0. The oversight plugin is 0.1.0 and is not enabled.
 
@@ -214,7 +215,7 @@ Seen live in this run: two checks on two vendors for each member, rework rounds,
 worker question that the PM answered, fix workers, and the design worker. These cards ran with the
 installed skills of 2517b26, not with the texts of this run.
 
-Not run live: everything that sections 12.20 to 12.56 add.
+Not run live: everything that sections 12.20 to 12.58 add.
 In this run a check that started late could read the counts of an earlier check (12.53). The tests use a fake `ssh`, a fake `gh`
 with bare repositories, and the page with a stand-in for the SDK. `RealHermesConfig` cannot run on
 thebeast.

@@ -2044,7 +2044,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   // Approve the plan
   {
     const t = {}
-    const i = idea('inv', 'acme')
+    const i = idea('inv', 'acme', { planCommit: 'a'.repeat(40) })
     const h = await viewLoaded(i, entry(i, proc({ stage: 'plan', openQuestions: 0, blockingOpen: 0, action: 'approve' })))
     t.text = pageText(); t.kinds = [kindOf('Approve the plan'), kindOf('Copy the spec path')]
     await click('Copy the spec path'); t.clip = h.clipboard.slice()
@@ -2060,6 +2060,41 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await reply(h, '/ideas/inv', entry(i, proc({ stage: 'approved', openQuestions: 0, blockingOpen: 0, action: 'hand-off' })))
     t.after = { sentence: pageText().includes('The plan is approved. Create its projects.'), button: hasButton('Approve the plan') }
     out.scenarios.ideaApprove = t
+  }
+  // The commit that the operator read (contract 12.58)
+  {
+    const t = {}
+    const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40)
+    const CHANGED = 'The plan changed since you opened it. Read it again before you approve it.'
+    const ready = proc({ stage: 'plan', openQuestions: 0, blockingOpen: 0, action: 'approve' })
+    const seen = (commit, slug = 'seen', process = ready) => entry(idea(slug, 'acme', commit === undefined ? {} : { planCommit: commit }), process)
+    const first = idea('seen', 'acme', { planCommit: A })
+    const h = await viewLoaded(first, seen(A))
+    const look = () => ({ changed: pageText().includes(CHANGED), readIt: hasButton('I have read it'), asking: hasButton('Yes, approve the plan'), disabled: hasButton('Approve the plan') ? buttonDisabled('Approve the plan') : null })
+    const refresh = async answer => { await click('Refresh'); await reply(h, '/ideas/' + answer.idea.slug, answer) }
+    const approve = async () => { const m = h.calls.length; await click('Approve the plan'); await click('Yes, approve the plan'); const sent = summary(h, m); await fail(h, '/ideas/seen/approve', new Error('409: {"detail":"projects.py: refused"}')); await click('Cancel'); return sent }
+    t.first = look(); t.firstPost = await approve()
+    await click('Approve the plan')
+    await refresh(seen(B)); t.newCommit = look()
+    await refresh(seen(C)); t.thirdCommit = look()
+    await refresh(seen(A)); t.back = look()
+    await refresh(seen(B))
+    // the view and the page are built again: the commit of before is still the one that was shown
+    await click('All ideas'); await reply(h, '/ideas/seen', seen(B)); await openIdeaView(h, 'seen', seen(B)); t.reopened = look()
+    let m = h.calls.length; await click('I have read it'); t.read = { ...look(), calls: h.calls.length - m }
+    t.readPost = await approve()
+    // the team works in the stage `plan`: the commit stays
+    await refresh(seen(B, 'seen', proc({ stage: 'plan', openQuestions: 0, blockingOpen: 0, waitingOn: 'team', action: 'wait' })))
+    await refresh(seen(C)); t.afterWork = look()
+    // the idea leaves the stage: the page forgets the commit
+    await refresh(seen(C, 'seen', proc({ stage: 'review', openQuestions: 0, blockingOpen: 0, action: 'plan' })))
+    await refresh(seen(C)); t.forgotten = look(); t.forgottenPost = await approve()
+    for (const [name, commit] of [['older', undefined], ['none', null]]) {
+      const slug = name + '-script'
+      await viewLoaded(idea(slug, 'acme'), seen(commit, slug))
+      t[name] = { ...look(), text: pageText() }
+    }
+    out.scenarios.ideaSeen = t
   }
   // publish
   {

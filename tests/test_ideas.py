@@ -1501,6 +1501,55 @@ class ApproveTests(ProcessBase):
         self.git("commit", "-q", "-m", "c", cwd=self.dir)
         self.approves()
 
+    def hide(self, flag, *names):
+        """Mark files in the index, so that `git status` does not name a change of them."""
+        self.git("update-index", flag, *(f"docs/specs/{name}" for name in names), cwd=self.dir)
+
+    def test_changes_that_git_does_not_list_are_refused(self):
+        """Contract 12.57: the files of the plan are compared with the commit by their content."""
+        specs = self.planned()
+        (specs / "pages").mkdir()
+        (specs / "pages" / "costs.md").write_text("# Costs\n")
+        (specs / "features" / "b.md").write_text("# B\n")
+        self.commit()
+        names = ("spec.md", "repositories.json", "features/b.md", "pages/costs.md")
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag=flag):
+                self.hide(flag, *names)
+                for name in names:
+                    path = specs / name
+                    before = path.read_text()
+                    path.write_text(before + "\n")
+                    self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+                    self.uncommitted(f"docs/specs/{name}")
+                    path.write_text(before)
+                (specs / "spec.md").write_text("---\nstatus: review\n---\nOther\n")
+                (specs / "repositories.json").write_text('[{"name": "other"}]')
+                self.uncommitted("docs/specs/spec.md", "docs/specs/repositories.json")
+                self.hide(flag.replace("--", "--no-", 1), *names)
+                self.git("checkout", "-q", "--", "docs", cwd=self.dir)
+        self.approves()
+
+    def test_a_listed_and_a_hidden_change_are_in_one_text(self):
+        specs = self.planned()
+        self.hide("--assume-unchanged", "features/a.md")
+        (specs / "features" / "a.md").unlink()
+        (specs / "new.md").write_text("x\n")
+        self.uncommitted("docs/specs/new.md", "docs/specs/features/a.md")
+
+    def test_line_ends_and_odd_names_do_not_stop_the_approval(self):
+        """git can change the line ends at a commit, and it accepts names that no layout can hold."""
+        specs = self.planned()
+        (self.dir / ".gitattributes").write_text("* text=auto\n")
+        (specs / "features" / "a.md").write_bytes(b"# A\r\nmore\r\n")
+        for name in (b"a\\b.md", b"caf\xe9.md"):
+            with open(os.path.join(os.fsencode(specs / "features"), name), "wb") as handle:
+                handle.write(b"x\n")
+        self.commit()
+        self.assertEqual(self.git("show", "HEAD:docs/specs/features/a.md", cwd=self.dir), "# A\nmore\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+        self.approves()
+
     def test_an_ignored_spec_and_layout_are_refused(self):
         self.planned()
         self.ignore("docs/specs/spec.md", "docs/specs/repositories.json")
@@ -1524,6 +1573,96 @@ class ApproveTests(ProcessBase):
         specs = self.planned()
         (specs / "review-comments.md").write_text("## c1\nstatus: open\n")
         self.approves()
+
+    # -- the commit that the operator read (contract 12.58) --
+
+    def head(self):
+        return self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+
+    def shown(self):
+        """The `planCommit` of `idea show`; `idea list` gives the same, and both give the whole entry."""
+        out = self.ok("idea", "show", "--slug", "inventory")
+        commit = out["idea"]["planCommit"]
+        self.assertEqual(out["idea"], {**self.entry(), "planCommit": commit})
+        self.assertEqual(self.ok("idea", "list"), {"ideas": [{**self.entry(), "planCommit": commit}]})
+        return commit
+
+    def test_the_plan_commit_is_the_newest_commit_below_docs_specs(self):
+        self.assertIsNone(self.shown())
+        specs = self.planned()
+        plan = self.head()
+        self.assertEqual(self.shown(), plan)
+        self.queue()                                                # questions.json alone
+        (self.dir / "idea.md").write_text("changed\n")
+        self.commit()
+        self.assertNotEqual(self.head(), plan)
+        self.assertEqual(self.shown(), plan)
+        (specs / "features" / "a.md").write_text("# A\nmore\n")
+        self.commit()
+        self.assertEqual(self.shown(), self.head())
+        self.assertNotIn("planCommit", self.entry(), "the registry does not store it")
+
+    def test_an_idea_without_a_planning_folder_has_no_plan_commit(self):
+        self.planned()
+        self.stage(path=str(self.tmp / "gone"))
+        self.assertIsNone(self.ok("idea", "show", "--slug", "inventory")["idea"]["planCommit"])
+        self.assertEqual(self.ok("idea", "list"), {"ideas": [{**self.entry(), "planCommit": None}]})
+
+    def test_the_plan_commit_that_was_read_approves(self):
+        self.planned()
+        plan = self.head()
+        self.queue()                                                # a commit of questions.json alone after the reading
+        head = self.head()
+        self.assertNotEqual(head, plan)
+        out = self.ok("idea", "approve", "--slug", "inventory", "--commit", plan.upper())
+        self.assertEqual(out, {"slug": "inventory", "commit": head, "seq": 3})
+        self.assertEqual(self.entry()["approvedCommit"], head)
+
+    def test_an_older_plan_commit_is_refused_and_nothing_changes(self):
+        specs = self.planned()
+        read = self.head()
+        (specs / "features" / "a.md").write_text("# A\nprivate\n")
+        self.commit()
+        now = self.head()
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", "--commit", read),
+                         f"projects.py: the plan changed since you read it at {read[:7]}; it is at {now[:7]} now, "
+                         "read it again\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        self.ok("idea", "approve", "--slug", "inventory", "--commit", now)
+
+    def test_a_plan_commit_that_git_cannot_give_is_refused_and_nothing_changes(self):
+        self.planned()
+        read = self.head()
+        git = self.tmp / "git-without-rev-list"
+        git.write_text('#!/bin/sh\nfor word in "$@"; do\n  [ "$word" = rev-list ] && exit 128\ndone\nexec git "$@"\n')
+        git.chmod(0o755)
+        env = {"ISSUE_FLOW_GIT_BIN": str(git)}
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", "--commit", read, env=env),
+                         f"projects.py: the commit of the plan cannot be read in {self.dir}; run the same command again\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        self.assertEqual(self.ok("idea", "approve", "--slug", "inventory", "--commit", read)["commit"], read)
+
+    def test_a_given_commit_does_not_hide_the_files_that_git_does_not_hold(self):
+        self.planned()
+        read = self.head()
+        self.git("rm", "-r", "-q", "--cached", "docs/specs", cwd=self.dir)
+        tree = self.git("write-tree", cwd=self.dir).strip()         # a history that never had the plan
+        self.git("update-ref", "HEAD", self.git("commit-tree", "-m", "no plan", tree, cwd=self.dir).strip(), cwd=self.dir)
+        self.assertIsNone(self.shown())
+        self.assertIn("projects.py: the planning folder has uncommitted changes: docs/specs/",
+                      self.fails("idea", "approve", "--slug", "inventory", "--commit", read))
+
+    def test_a_bad_commit_is_a_bad_argument(self):
+        self.planned()
+        registry = self.registry.read_bytes()
+        for value in ("", "HEAD", "a" * 39, "a" * 65, "g" * 40, "a" * 40 + "\n"):
+            with self.subTest(value=value):
+                self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", f"--commit={value}"),
+                                 "projects.py: --commit is not valid: 40 to 64 hexadecimal characters\n")
+        self.assertEqual(self.registry.read_bytes(), registry)
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
 
 
 def amend_text(sha, text, number=1, pm="pm"):
