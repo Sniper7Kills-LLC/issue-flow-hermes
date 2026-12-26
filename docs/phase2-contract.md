@@ -8805,3 +8805,7 @@ a flow mapping, a quoted key and a block list.
 - A `config.yaml` without the text, and no `config.yaml`: no `config get`, and the guard is registered.
 
 The plugin version does not change.
+
+### 12.75 install.sh: a skill of the operator, the lock for each run, a guard that nobody approved
+
+Reserved for issue #150. Not built yet.
