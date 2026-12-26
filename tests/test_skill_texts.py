@@ -724,6 +724,32 @@ class ReadmeHandOffTest(TextCase):
         self.assert_rules(section, ["Run `gh auth setup-git` on the machine that makes the projects."])
         self.assertEqual(section.count("gh auth setup-git"), 1)
 
+    def test_the_section_says_which_repositories_get_the_copy_of_the_plan(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assert_rules(between(text, "#### From an approved plan to its projects", "#### "), [
+            "A private repository gets the copy.",
+            "An internal repository gets the copy only when no repository of the plan is private.",
+            "A public repository never gets the copy.",
+            "The hand-off does not write the names of the private and internal repositories into it.",
+            "A plan that changed in another way after its approval is refused.",
+            "While the default branch still has the copy, each update warns and says what to do: merge `dev`, or "
+            "remove `docs/specs/program/` there.",
+        ])
+
+
+class SeedWithoutTheMainPlanTest(TextCase):
+    """`project-planner` knows a seed that has no copy of the main plan (12.54)."""
+
+    def test_phase_0_says_what_to_do(self):
+        text = read("project-planner/SKILL.md")
+        start = text.index("- A `docs/specs/spec.md` with `parent` in its front matter")
+        self.assert_rules(text[start:text.index("- Any other `docs/specs/spec.md`", start)], [
+            "When there is no `docs/specs/program/`, more people can read this repository than the main plan.",
+            "Do not search for the main plan, and do not copy text from it.",
+            "Ask the operator for what is missing",
+            "do not write the name of a repository that the spec does not name",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

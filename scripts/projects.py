@@ -4483,7 +4483,7 @@ CHALLENGE = (
 AMEND_TEXT_MAX = 4000
 STAGE_AMEND_MESSAGE = (
     "[Planning process: stage Plan, amendment {round}]\n"
-    "The plan was approved at commit {sha}. The operator wants to change it:\n\n"
+    "The plan was approved{at}. The operator wants to change it:\n\n"
     "{text}\n\n"
     "@{pm} do this: 1. Revise the spec package and docs/specs/repositories.json for this change only, and add a line "
     "to the Changelog of spec.md. 2. Ask by @mention only the members whose area the change touches, for objections "
@@ -5052,7 +5052,7 @@ def cmd_idea_amend(home, args):
         text = idea_text(args.text, args.text_file, "the change", "text", AMEND_TEXT_MAX, "the change is empty")
         if text is None:
             raise ProjectsError("give --text or --text-file")
-        number, sha = idea_round_of(entry) + 1, entry["approvedCommit"]
+        number, sha = idea_round_of(entry) + 1, entry.get("approvedCommit")     # None in an incomplete entry
         # The round is stored after the post. So a second run after a failed store gives the same event id.
         seq = send_amendment(home, entry, number, sha, text, pm)
         # `idea restart` needs the text: the message goes away with the old room.
@@ -5067,7 +5067,7 @@ def send_amendment(home, entry, number, sha, text, pm):
 
     The same call for the same room posts no second message.
     """
-    message = STAGE_AMEND_MESSAGE.format(round=number, sha=sha, text=text, pm=pm) \
+    message = STAGE_AMEND_MESSAGE.format(round=number, at=f" at commit {sha}" if sha else "", text=text, pm=pm) \
         + (CHALLENGE if CHALLENGER in (entry.get("members") or []) else "")
     return idea_send(home, entry, idea_event_id(entry["room"], "amend", str(number), message), message)
 
@@ -5266,12 +5266,55 @@ def entry_client(data, idea_client, owner, label):
 
 SEED_MESSAGE = "spec: seed from {slug} at {commit}"
 SEED_NEXT = "Read docs/specs/program/, then finish the spec of this repository."
+SEED_NEXT_ALONE = ("Finish the spec of this repository. The main plan is not here: ask the operator for what is "
+                   "missing.")
 
 
 def is_seed(message, slug):
     """True for the message of the seed commit that a hand-off of the idea `slug` makes."""
     return re.fullmatch(re.escape(SEED_MESSAGE.format(slug=slug, commit="")) + "[0-9a-f]{7}",
                         message.split("\n")[0]) is not None
+
+
+def read_github(repository, *args):
+    """The JSON of one `gh` call that reads `repository`. Raises ProjectsError with the reason of `gh`."""
+    try:
+        return json.loads(run_gh(list(args)))
+    except RemoteError as error:
+        raise ProjectsError(f"cannot read the repository {repository}: {error}")
+    except ValueError:
+        raise ProjectsError(f"cannot read the repository {repository}: gh gave no JSON")
+
+
+def view_repository(repository):
+    """Return (is empty, visibility) of a repository on GitHub.
+
+    An unknown visibility is an error, because it decides who can read the plan (contract 12.54).
+    """
+    view = read_github(repository, "repo", "view", repository, "--json", "isEmpty,visibility")
+    visibility = str(view.get("visibility") if isinstance(view, dict) else None).lower()
+    if visibility not in VISIBILITIES:
+        raise ProjectsError(f"cannot read the repository {repository}: gh gave no known visibility")
+    return bool(view.get("isEmpty")), visibility
+
+
+def gets_copy(visibility, layout):
+    """True when a repository of this visibility gets the whole plan (contract 12.54).
+
+    Retired entries count, too: the plan still names their repositories. Each unknown value gives False.
+    """
+    return visibility == "private" or (visibility == "internal"
+                                       and all(entry["visibility"] != "private" for entry in layout))
+
+
+def more_open(entry, visibility):
+    """Why a repository of this visibility must not get the seed of the entry, or None.
+
+    Its own files of the plan must not go where more people can read them than the layout says.
+    """
+    if VISIBILITIES.index(visibility) > VISIBILITIES.index(entry["visibility"]):
+        return f"{entry['repository']} is {visibility}, but the layout says {entry['visibility']}"
+    return None
 
 
 def repository_state(repository, idea_slug):
@@ -5282,30 +5325,21 @@ def repository_state(repository, idea_slug):
     project, and other commits can have come after the seed (contract 12.51).
     Raises ProjectsError when `gh` fails for another reason than a repository that is not there.
     """
-    def read(*args):
-        try:
-            return json.loads(run_gh(list(args)))
-        except RemoteError as error:
-            raise ProjectsError(f"cannot read the repository {repository}: {error}")
-        except ValueError:
-            raise ProjectsError(f"cannot read the repository {repository}: gh gave no JSON")
-
     try:
-        view = read("repo", "view", repository, "--json", "isEmpty,visibility")
+        is_empty, visibility = view_repository(repository)
     except ProjectsError as error:
         if REPO_NOT_FOUND in str(error):
             return "create", None
         raise
-    visibility = str(view.get("visibility")).lower()
-    if view.get("isEmpty"):
+    if is_empty:
         return "empty", visibility
     # `gh repo view` counts no commits, so the REST API reads them. Another branch can hold more work.
-    commits = read("api", f"repos/{repository}/commits?per_page=100")
+    commits = read_github(repository, "api", f"repos/{repository}/commits?per_page=100")
     if any(is_seed(commit.get("commit", {}).get("message", ""), idea_slug) for commit in commits):
         return "empty", visibility
-    if len(commits) != 1 or len(read("api", f"repos/{repository}/branches?per_page=2")) != 1:
+    if len(commits) != 1 or len(read_github(repository, "api", f"repos/{repository}/branches?per_page=2")) != 1:
         return "commits", visibility
-    files = [str(item.get("name")).lower() for item in read("api", f"repos/{repository}/contents")]
+    files = [str(item.get("name")).lower() for item in read_github(repository, "api", f"repos/{repository}/contents")]
     # A README that a person pushed is work of that person. `web-flow` also commits each edit on the
     # GitHub web page, so the message is compared too.
     by_github = ((commits[0].get("committer") or {}).get("login") == "web-flow"
@@ -5347,22 +5381,26 @@ def taken_by_another(data, entry, path):
 
 
 def entry_state(data, idea, entry, path):
-    """Return (state, reason, path) of one layout entry that would get its clone at `path`."""
+    """Return (state, reason, path, visibility) of one layout entry that would get its clone at `path`.
+
+    The visibility is the one on GitHub, or the one of the layout for a repository that is not there. It is
+    None when nobody asked GitHub or GitHub gave no answer.
+    """
     repository = entry["repository"]
     project = entry_project(data, idea, entry)
     if entry["retired"]:                    # no repository for it, and its project stays as it is
-        return "retired", None, project and project.get("path")
+        return "retired", None, project and project.get("path"), None
     if project:
-        return "project", None, project.get("path")
+        try:
+            return "project", None, project.get("path"), view_repository(repository)[1]
+        except ProjectsError as error:
+            return "refused", str(error), project.get("path"), None
     state, visibility = repository_state(repository, idea["slug"])
     if state == "commits":
-        return "refused", f"{repository} exists and has commits; it is not a project of this idea", path
-    # The seed holds the whole plan, so it must not go where more people can read it than the layout says.
-    allowed = VISIBILITIES[:VISIBILITIES.index(entry["visibility"]) + 1]
-    if state == "empty" and visibility not in allowed:
-        return "refused", f"{repository} is {visibility}, but the layout says {entry['visibility']}", path
-    reason = taken_by_another(data, entry, path)
-    return ("refused" if reason else state), reason, path
+        return "refused", f"{repository} exists and has commits; it is not a project of this idea", path, visibility
+    visibility = visibility or entry["visibility"]
+    reason = more_open(entry, visibility) or taken_by_another(data, entry, path)
+    return ("refused" if reason else state), reason, path, visibility
 
 
 def hand_off_refusals(idea):
@@ -5412,11 +5450,53 @@ def refuse_ignored(folder, layout):
     refuse_uncommitted([path for path in dict.fromkeys(f"docs/specs/{name}" for name in used) if path not in tracked])
 
 
+def without_approval_keys(data):
+    """The bytes of `spec.md` without the front matter lines that change at the approval (contract 12.54)."""
+    text = data.decode("utf-8", "surrogateescape")
+    head = text[:len(text) - len(spec_front_matter(text)[1])]
+    return re.sub(r"(?m)^(?:status|approved|html_generated):.*\n", "", head) + text[len(head):]
+
+
+def read_approved_plan(idea, folder, commit):
+    """The plan at `commit`, as `read_plan` gives it. Refuses a plan that differs from the approved one."""
+    approved = idea.get("approvedCommit")
+    known = isinstance(approved, str) and re.fullmatch(r"[0-9a-f]{40,64}", approved) and run(
+        [git_bin(), "-C", str(folder), "cat-file", "-e", f"{approved}^{{commit}}"], check=False).returncode == 0
+    if not known:
+        raise ProjectsError(f"the approved commit of idea {idea['slug']!r} is not in the planning folder; "
+                            "change the plan with idea amend and approve it again")
+    before, plan = read_plan(folder, approved), read_plan(folder, commit)
+
+    def differs(name):
+        old, new = before.get(name), plan.get(name)
+        if name == "spec.md" and old is not None and new is not None:
+            return without_approval_keys(old) != without_approval_keys(new)
+        return old != new
+
+    changed = [ODD_CHARS.sub(" ", name) for name in sorted(before.keys() | plan.keys()) if differs(name)]
+    if changed:
+        raise ProjectsError(f"the plan changed after its approval at {approved[:7]}: {', '.join(changed)}; "
+                            "approve the change with idea amend, or take it back")
+    return plan
+
+
+NO_COPY = "{name}: the repository is {visibility}, so it gets no copy of the main plan"
+NO_COPY_FILES = "; everyone who can read the repository can read these files of the plan: {files}"
+
+
+def copy_warnings(entry, visibility, layout):
+    """The warning about a new repository that does not get the whole plan, as a list (contract 12.54)."""
+    if gets_copy(visibility, layout):
+        return []
+    files = NO_COPY_FILES.format(files=", ".join(entry["features"])) if entry["features"] else ""
+    return [NO_COPY.format(name=entry["name"], visibility=visibility) + files]
+
+
 def look_at_plan(home, args):
     """Check the plan and find what a hand-off would do. It writes nothing.
 
-    Returns (output of the dry run, {idea, settings, folder, layout, chosen}). `chosen` are the entries that
-    --only names, in the order of the output's `repositories`.
+    Returns (output of the dry run, {idea, settings, plan, layout, chosen, visibilities}). `chosen` are the
+    entries that --only names, in the order of the output's `repositories`. `visibilities` has the one of each.
     """
     settings = load_settings(home)[1]
     data = load_registry(home)
@@ -5428,6 +5508,7 @@ def look_at_plan(home, args):
     refuse_ignored(folder, layout)
     if idea_head(folder) != commit:         # the lead can commit while this command reads the files
         raise ProjectsError("the plan changed while it was read; run the same command again")
+    plan = read_approved_plan(idea, folder, commit)
     chosen = layout
     if args.only is not None:
         wanted = [name.strip() for name in args.only.split(",")]
@@ -5439,14 +5520,17 @@ def look_at_plan(home, args):
     # Every client before the first `gh` call: an unclear client stops the command early. A retired entry needs none.
     found = [(None, False) if entry["retired"] else
              entry_client(data, idea["client"], entry["repository"].split("/")[0], entry["name"]) for entry in chosen]
-    clients, repositories = {}, []
+    clients, repositories, visibilities, warnings = {}, [], [], comment_warnings(idea)
     for entry, (client, new) in zip(chosen, found):
         if client:
             clients.setdefault(client["slug"], {"slug": client["slug"], "githubOwner": client.get("githubOwner"),
                                                 "new": new})
-        state, reason, path = entry_state(data, idea, entry,
-                                          client and str(default_dest(client, entry["slug"], settings)))
+        state, reason, path, visibility = entry_state(
+            data, idea, entry, client and str(default_dest(client, entry["slug"], settings)))
         project = entry_project(data, idea, entry)
+        visibilities.append(visibility)
+        if state in ("create", "empty"):
+            warnings += copy_warnings(entry, visibility, layout)
         repositories.append({
             "name": entry["name"], "slug": entry["slug"], "repository": entry["repository"],
             "client": client["slug"] if client else project and project.get("client"), "path": path,
@@ -5456,10 +5540,12 @@ def look_at_plan(home, args):
             "neededBy": [other["name"] for other in layout
                          if not other["retired"] and entry["name"] in other["needs"]],
             "state": state, "reason": reason,
+            "copy": None if entry["retired"] else gets_copy(visibility, layout),
             "sendTo": waits_for(project) if project and not entry["retired"] else None})
     out = {"slug": idea["slug"], "commit": commit, "dryRun": True,
-           "clients": list(clients.values()), "repositories": repositories, "warnings": comment_warnings(idea)}
-    return out, {"idea": idea, "settings": settings, "folder": folder, "layout": layout, "chosen": chosen}
+           "clients": list(clients.values()), "repositories": repositories, "warnings": warnings}
+    return out, {"idea": idea, "settings": settings, "plan": plan, "layout": layout, "chosen": chosen,
+                 "visibilities": visibilities}
 
 
 # ---- the writes of a hand-off (contract 12.32) -----------------------------------------------
@@ -5470,9 +5556,16 @@ COPY_FOLDER = "docs/specs/program"      # the read-only copy of the main plan; h
 COPY_MESSAGE = "spec: main plan of {slug} at {commit} [skip ci]"
 COPY_README = ('This is a read-only copy of the plan "{name}" at commit {commit}. Do not change it here. '
                'The plan is changed with "idea amend" on the machine that holds the idea.\n')
+REMOVE_MESSAGE = "spec: remove the main plan of {slug}, this repository is {visibility} [skip ci]"
+COPY_REMOVED = ("the copy of the main plan was removed, because the repository is {visibility}; its older commits "
+                "still hold it")
+COPY_ON_DEFAULT = ("the branch {branch} still holds the copy of the main plan, and the repository is {visibility}; "
+                   "{action}")
 SHARED_LINE = "Shared with: {names}. This repository builds only its own part."
+SHARED_WITH_OTHERS = "Shared with other repositories of the plan. This repository builds only its own part."
+OTHERS_LEFT_OUT = "- Others are not named here."
 OLD_FILES_STAY = ("the repository has commits after its first plan, so docs/specs/spec.md and features/ stay as they "
-                  "are; compare them with docs/specs/program/")
+                  "are; compare them with {where}")
 RETIRED_STAYS = ("its repository is retired, so the project stays here; to move it: projects.py transfer --slug {slug} "
                  "--to {machine}")
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")       # a hook of the repository must not run or stop a hand-off
@@ -5503,19 +5596,41 @@ def git_blob(path, name):
     return result.stdout if result.returncode == 0 else None
 
 
-def read_plan(folder, commit, layout):
+def layout_files(data):
+    """The feature files that the bytes of a layout name, retired entries too. What cannot be read names none.
+
+    `data` can be the layout of an older commit, so no file of the planning folder can check it.
+    """
+    try:
+        layout = json.loads(data or b"")
+    except (ValueError, RecursionError):
+        return set()
+    listed = layout.get("repositories") if isinstance(layout, dict) else layout
+    found = set()
+    for raw in listed if isinstance(listed, list) else []:
+        features = raw.get("features") if isinstance(raw, dict) else None
+        for feature in features if isinstance(features, list) else []:
+            try:
+                found.add("/".join(spec_parts(feature)))
+            except ProjectsError:
+                pass
+    return found
+
+
+def read_plan(folder, commit):
     """{path below docs/specs: bytes} of the main plan at `commit`: what the copy and the seeds need.
 
-    Links are left out: a link can point outside the plan.
+    The layout of the same commit names the feature files. Links are left out: a link can point outside the plan.
     """
-    used = {"spec.md", LAYOUT_FILE} | {feature for entry in layout for feature in entry["features"]}
-    plan = {}
+    blobs = {}
     for line in git_text(folder, "ls-tree", "-r", "-z", commit, "--", "docs/specs/").split("\0"):
         info, _, path = line.partition("\t")
-        name = path[len("docs/specs/"):]
-        if info.startswith("100") and (name in used or name.startswith(("features/", "pages/"))):
-            plan[name] = git_blob(folder, info.split()[2])
-    return plan
+        if info.startswith("100"):
+            blobs[path[len("docs/specs/"):]] = info.split()[2]
+    layout = git_blob(folder, blobs[LAYOUT_FILE]) if LAYOUT_FILE in blobs else None
+    used = {"spec.md", LAYOUT_FILE} | layout_files(layout)
+    return {name: git_blob(folder, blob) for name, blob in blobs.items()
+            if name in used or name.startswith(("features/", "pages/"))}
 
 
 def plan_copy(idea, commit, plan):
@@ -5527,13 +5642,12 @@ def plan_copy(idea, commit, plan):
     return out
 
 
-def with_shared_line(data, names):
-    """The feature file with the line that names the other repositories, after its front matter."""
+def with_shared_line(data, line):
+    """The feature file with `line` about the other repositories, after its front matter."""
     text = data.decode("utf-8", "surrogateescape")
     body = spec_front_matter(text)[1]
     head = text[:len(text) - len(body)]
-    line = SHARED_LINE.format(names=", ".join(one_line(name) for name in names)).encode("utf-8", "replace")
-    return ((head + "\n\n" if head else "").encode("utf-8", "surrogateescape") + line + b"\n\n"
+    return ((head + "\n\n" if head else "").encode("utf-8", "surrogateescape") + line.encode("utf-8", "replace") + b"\n\n"
             + body.lstrip("\r\n").encode("utf-8", "surrogateescape"))
 
 
@@ -5557,16 +5671,31 @@ def one_line(value):
     return " ".join(value.split()) if isinstance(value, str) else ""
 
 
-def needs_lines(items):
-    """The list of `(entry, what)` as Markdown, or `None.`"""
-    return "\n".join(f"- `{one_line(entry['name'])}` ({entry['repository']}): "
-                     f"{one_line(what) or 'the plan does not say what.'}" for entry, what in items) or "None."
+def needs_lines(items, may_name):
+    """The list of `(entry, what)` as Markdown, or `None.` It says when `may_name(entry)` leaves entries out."""
+    lines = [f"- `{one_line(entry['name'])}` ({entry['repository']}): {one_line(what) or 'the plan does not say what.'}"
+             for entry, what in items if may_name(entry)]
+    return "\n".join(lines + [OTHERS_LEFT_OUT] * (len(lines) < len(items))) or "None."
 
 
-def seed_spec(idea, commit, entry, layout, plan, features):
-    """The text of docs/specs/spec.md of a new repository. `features` is [(path below docs/specs, bytes)]."""
+def seed_spec(idea, commit, entry, layout, plan, features, copy, may_name):
+    """The text of docs/specs/spec.md of a new repository. `features` is [(path below docs/specs, bytes)].
+
+    Without `copy` the text gives nothing of the main plan but the entry itself. `may_name(other)` says which
+    other entries it can name (contract 12.54).
+    """
     raw, name, today = entry["raw"], one_line(entry["name"]), now()[:10]
-    plan_name = idea.get("name") or idea["slug"]
+    if copy:
+        plan_name = idea.get("name") or idea["slug"]
+        overview = (f'This repository is one part of the plan "{plan_name}". The main plan is in '
+                    "[program/spec.md](program/spec.md).\nThat copy is read-only.")
+        terms = main_terms(plan["spec.md"].decode("utf-8", "replace")) or "The main plan has no terms."
+        source = f'the plan "{plan_name}"'
+    else:
+        overview = ("This repository is one part of a larger plan. The main plan is not in this repository, because "
+                    "more people can read this repository than the plan.")
+        terms = "The terms of the main plan are not copied. Add the terms that this repository needs."
+        source = "the main plan"
     by_name = {other["name"]: other for other in layout}
     needs = [(by_name[item["from"]], item.get("what")) for item in raw.get("needs") or []]
     needed = [(other, item.get("what")) for other in layout if not other["retired"]
@@ -5578,7 +5707,6 @@ def seed_spec(idea, commit, entry, layout, plan, features):
         plain = re.sub(r"[^a-z0-9-]+", "-", posixpath.basename(path).rsplit(".", 1)[0].lower())
         listed += f"\n  - id: {_text_of(found, plain)}\n    file: {path}"
     stack = raw.get("stack").strip() if isinstance(raw.get("stack"), str) else ""
-    terms = main_terms(plan["spec.md"].decode("utf-8", "replace"))
     return f"""---
 name: {name if re.fullmatch(r"[A-Za-z][A-Za-z0-9 ._-]*", name) else json.dumps(name, ensure_ascii=False)}
 slug: {entry["slug"]}
@@ -5600,12 +5728,11 @@ features:{listed or " []"}
 
 {one_line(raw.get("purpose")) or "The main plan names no purpose for this repository."}
 
-This repository is one part of the plan "{plan_name}". The main plan is in [program/spec.md](program/spec.md).
-That copy is read-only.
+{overview}
 
 ## Terms
 
-{terms or "The main plan has no terms."}
+{terms}
 
 ## Architecture & stack
 
@@ -5613,20 +5740,28 @@ That copy is read-only.
 
 ## Needs from other repositories
 
-{needs_lines(needs)}
+{needs_lines(needs, may_name)}
 
 ## Needed by other repositories
 
-{needs_lines(needed)}
+{needs_lines(needed, may_name)}
 
 ## Changelog
 
-- {today}: Seeded from the plan "{plan_name}" at commit {commit[:7]}.
+- {today}: Seeded from {source} at commit {commit[:7]}.
 """
 
 
-def seed_files(idea, commit, entry, layout, plan):
-    """{path in the repository: bytes} of the seed commit of one entry. An error is a problem of the layout."""
+def seed_files(idea, commit, entry, layout, plan, visibility):
+    """{path in the repository: bytes} of the seed commit of one entry. An error is a problem of the layout.
+
+    `visibility` is the one of the repository. It decides how much of the plan the seed can tell.
+    """
+    copy = gets_copy(visibility, layout)
+
+    def may_name(other):        # its readers must be able to see the other repository, too
+        return copy or VISIBILITIES.index(other["visibility"]) >= VISIBILITIES.index(visibility)
+
     def problem(text):
         name = entry["name"].encode("ascii", "backslashreplace").decode("ascii")
         return ProjectsError(f"the repository layout has 1 problem: {name}: {text}")
@@ -5636,23 +5771,27 @@ def seed_files(idea, commit, entry, layout, plan):
         path = feature if feature.startswith("features/") else f"features/{feature}"
         if path in features:
             raise problem(f"two feature files get the path docs/specs/{path}")
-        others = [other["name"] for other in layout
+        others = [other for other in layout
                   if other is not entry and not other["retired"] and feature in other["features"]]
-        features[path] = with_shared_line(plan[feature], others) if others else plan[feature]
+        line = (SHARED_LINE.format(names=", ".join(one_line(other["name"]) for other in others))
+                if all(map(may_name, others)) else SHARED_WITH_OTHERS)
+        features[path] = with_shared_line(plan[feature], line) if others else plan[feature]
     out = {f"docs/specs/{path}": data for path, data in features.items()}
     try:
-        out["docs/specs/spec.md"] = seed_spec(idea, commit, entry, layout, plan, list(features.items())).encode("utf-8")
+        out["docs/specs/spec.md"] = seed_spec(idea, commit, entry, layout, plan, list(features.items()), copy,
+                                              may_name).encode("utf-8")
     except UnicodeEncodeError:      # JSON can hold half of a character
         raise problem("a text of the entry is not valid Unicode")
-    out["docs/specs/planning.json"] = (json.dumps(seed_planning(), indent=2) + "\n").encode("utf-8")
-    out.update(plan_copy(idea, commit, plan))
+    out["docs/specs/planning.json"] = (json.dumps(seed_planning(copy), indent=2) + "\n").encode("utf-8")
+    if copy:
+        out.update(plan_copy(idea, commit, plan))
     return out
 
 
-def seed_planning():
+def seed_planning(copy):
     """The state of the plan of a new repository, in the form of contract 12.37. Nobody has finished its spec."""
     return {"version": 1, "skill": "project-planner", "stage": "survey", "waitingFor": None, "questions": [],
-            "specCommit": None, "next": SEED_NEXT, "updatedAt": now()}
+            "specCommit": None, "next": SEED_NEXT if copy else SEED_NEXT_ALONE, "updatedAt": now()}
 
 
 def refuse_link(tree, name):
@@ -5729,12 +5868,25 @@ def refuse_own_work(path, branch, head):
         raise ProjectsError(f"the clone at {path} has work on {branch} that is not on origin; move it away first")
 
 
+def has_copy(path, commit):
+    """True when the commit of the clone holds docs/specs/program/."""
+    return run([git_bin(), "-C", str(path), "cat-file", "-t", f"{commit}:{COPY_FOLDER}"],
+               check=False).stdout.strip() == "tree"
+
+
+def seeds_in(path, head, idea_slug):
+    """(the first lines of all commit messages, those of the seeds of this idea) of one branch, newest first."""
+    subjects = git_text(path, "log", "--format=%s", head).split("\n") if head else []
+    return subjects, [subject for subject in subjects if is_seed(subject, idea_slug)]
+
+
 def seed_repository(path, idea_slug, commit, files):
     """Put the seed commit on the default branch of `origin`, then bring the clone to it.
 
     The seed of an older plan is replaced only while it is the newest commit (contract 12.51). Later commits can
     build on its files, so these files stay then.
-    Returns (seeded before, old files stay): an earlier run pushed a seed; it is of an older plan and was kept.
+    Returns (seeded before, old files stay, copy removed): an earlier run pushed a seed; it is of an older plan
+    and was kept, on this branch or on `dev`; the new seed took the copy of the main plan away.
     """
     default, heads = origin_heads(path)
     if heads and default not in heads:
@@ -5744,22 +5896,47 @@ def seed_repository(path, idea_slug, commit, files):
     if head:
         need_commit(path, branch, head)
     message = SEED_MESSAGE.format(slug=idea_slug, commit=commit[:7])
-    subjects = git_text(path, "log", "--format=%s", head).split("\n") if head else []
-    seeds = [subject for subject in subjects if is_seed(subject, idea_slug)]
-    old = bool(seeds) and seeds[0] != message
+    subjects, seeds = seeds_in(path, head, idea_slug)
+    alone, removed = f"{COPY_FOLDER}/README.md" not in files, False
+    # A seed with the copy tells too much for a repository that must not have it any more (contract 12.54).
+    old = bool(seeds) and (seeds[0] != message or alone and has_copy(path, head))
     stays = old and subjects[0] != seeds[0]
     if not seeds or old and not stays:
         refuse_own_work(path, branch, head)
+        removed = old and alone and has_copy(path, head)
         head = commit_and_push(path, branch, head, message, lambda tree: (
             replace_folder(tree, "docs/specs", files) if old else write_new_files(tree, files)))
     current = run([git_bin(), "-C", str(path), "symbolic-ref", "--short", "--quiet", "HEAD"], check=False).stdout.strip()
     if current == branch:           # a clone that was there before can have another branch checked out
         git_text(path, *NO_HOOKS, "merge", "--quiet", "--ff-only", head)
-    return bool(seeds), stays
+    if seeds and alone and branch != "dev" and "dev" in heads:
+        # No copy goes to `dev`, so nothing but its own seed shows that its files are of an older plan.
+        need_commit(path, "dev", heads["dev"])
+        stays = stays or seeds_in(path, heads["dev"], idea_slug)[1][:1] != [message]
+    return bool(seeds), stays, removed
 
 
-def update_copy(project, idea_slug, commit, copy):
-    """Replace the copy of the main plan in one project. Returns False when it is of this commit already."""
+def copy_on_default(path, default, heads, visibility):
+    """The warning about the copy on the default branch of a repository with `dev`, as a list (contract 12.54).
+
+    The run pushes only to `dev`. A merge of `dev` removes the folder only when their merge base has it.
+    """
+    if default not in heads or default == "dev" or "dev" not in heads:
+        return []
+    need_commit(path, default, heads[default])
+    if not has_copy(path, heads[default]):
+        return []
+    base = run([git_bin(), "-C", str(path), "merge-base", heads[default], heads["dev"]], check=False).stdout.strip()
+    action = f"merge dev into {default}" if base and has_copy(path, base) else f"remove {COPY_FOLDER}/ there"
+    return [COPY_ON_DEFAULT.format(branch=default, visibility=visibility, action=action)]
+
+
+def update_copy(project, idea_slug, commit, copy, layout):
+    """Bring the copy of the main plan in one project to this commit, or remove it (contract 12.54).
+
+    The visibility is read here, directly before the push. It is the one of the repository that `origin` names.
+    Returns (a commit was pushed, visibility after a removal or None, warnings about the default branch).
+    """
     path = Path(project.get("path") or "")
     if not is_git_repo(path):
         raise ProjectsError(f"there is no clone at {path}")
@@ -5767,13 +5944,26 @@ def update_copy(project, idea_slug, commit, copy):
     branch = "dev" if "dev" in heads else default
     if branch not in heads:
         raise ProjectsError(f"origin of {path} names no default branch")
-    need_commit(path, branch, heads[branch])
+    head = heads[branch]
+    need_commit(path, branch, head)
+    forge = forge_of(path)
+    if forge["type"] != "github":
+        raise ProjectsError(f"cannot read the repository {forge['owner']}/{forge['repo']}: it is not on GitHub")
+    visibility = view_repository(f"{forge['owner']}/{forge['repo']}")[1]
+    if not gets_copy(visibility, layout):
+        # A failure after the push would lose the warning on the removal, so this comes first.
+        left = copy_on_default(path, default, heads, visibility)
+        if not has_copy(path, head):
+            return False, None, left
+        commit_and_push(path, branch, head, REMOVE_MESSAGE.format(slug=idea_slug, visibility=visibility),
+                        lambda tree: replace_folder(tree, COPY_FOLDER, {}))
+        return True, visibility, left
     readme = f"{COPY_FOLDER}/README.md"
-    if git_blob(path, f"{heads[branch]}:{readme}") == copy[readme]:
-        return False
-    commit_and_push(path, branch, heads[branch], COPY_MESSAGE.format(slug=idea_slug, commit=commit[:7]),
+    if git_blob(path, f"{head}:{readme}") == copy[readme]:
+        return False, None, []
+    commit_and_push(path, branch, head, COPY_MESSAGE.format(slug=idea_slug, commit=commit[:7]),
                     lambda tree: replace_folder(tree, COPY_FOLDER, copy))
-    return True
+    return True, None, []
 
 
 def hand_off_client(home, idea, entry):
@@ -5833,10 +6023,12 @@ def end_wait(home, slug):
     return machine
 
 
-def make_project(home, settings, idea, entry, state, files, copy, commit, discord, send_to=None):
-    """Make the client, the repository, the clone, the seed and the project of one entry. Returns the warnings.
+def make_project(home, settings, idea, entry, state, layout, plan, commit, discord, send_to, warn):
+    """Make the client, the repository, the clone, the seed and the project of one entry.
 
     `send_to` is the machine that the project goes to next. The entry holds it until the transfer is complete.
+    `warn(text)` keeps a warning that a later failure must not lose.
+    Returns (warnings, visibility of the repository at the push of the seed).
     """
     client = hand_off_client(home, idea, entry)
     slug, repository = entry["slug"], entry["repository"]
@@ -5845,7 +6037,15 @@ def make_project(home, settings, idea, entry, state, files, copy, commit, discor
         refuse_used_folder(path)
         create_github_repo(*repository.split("/"), entry["visibility"], None)
     clone_repository(clone_url(repository), path)
-    seeded_before, stays = seed_repository(path, idea["slug"], commit, files)
+    # The dry run can be old, and the clone takes time. So the visibility is read again before the push.
+    visibility = view_repository(repository)[1]
+    reason = more_open(entry, visibility)
+    if reason:
+        raise ProjectsError(reason)
+    files = seed_files(idea, commit, entry, layout, plan, visibility)
+    seeded_before, stays, seed_removed = seed_repository(path, idea["slug"], commit, files)
+    if seed_removed:        # the next run finds no copy, so it cannot say this any more
+        warn(COPY_REMOVED.format(visibility=visibility))
     with registry_lock(home):
         data = load_registry(home)
         reason = taken_by_another(data, entry, str(path))
@@ -5858,10 +6058,15 @@ def make_project(home, settings, idea, entry, state, files, copy, commit, discor
                          f"{settings['boardPrefix']}{slug}", None, None, {}, slug if discord else None,
                          {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})})
     # A new copy after an earlier seed means that the branch, which can be `dev`, still has the files of the older plan.
-    if seeded_before and update_copy(out["project"], idea["slug"], commit, copy):
-        stays = True
+    removed, left = None, []
+    if seeded_before:
+        changed, removed, left = update_copy(out["project"], idea["slug"], commit, plan_copy(idea, commit, plan),
+                                             layout)
+        stays = stays or changed and not removed
+    where = f"{COPY_FOLDER}/" if gets_copy(visibility, layout) else "the main plan"
     return (out.get("warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else [])
-            + ([OLD_FILES_STAY] if stays else []))
+            + ([OLD_FILES_STAY.format(where=where)] if stays else [])
+            + ([COPY_REMOVED.format(visibility=removed)] if removed and not seed_removed else []) + left), visibility
 
 
 def close_hand_off(home, idea, layout, commit):
@@ -5903,7 +6108,7 @@ def hand_off(home, args):
     if args.discord_create:
         discord_token()             # before anything is created
         need_pm_profile(home, settings)
-    plan = read_plan(found["folder"], commit, layout)
+    plan = found["plan"]
     copy = plan_copy(idea, commit, plan)
     data = load_registry(home)
     work = [(entry["name"], entry, seen["state"], entry_project(data, idea, entry))
@@ -5913,8 +6118,10 @@ def hand_off(home, args):
         work += [(project.get("component") or project["slug"], None, "project", project)
                  for project in idea_projects(data, idea) if project.get("idea") == idea["slug"]
                  and not any(names_repository(project, entry["repository"]) for entry in layout)]
-    seeds = {entry["slug"]: seed_files(idea, commit, entry, layout, plan)      # each error before the first write
-             for _, entry, state, _ in work if state not in ("project", "retired")}
+    seen = {entry["name"]: visibility for entry, visibility in zip(found["chosen"], found["visibilities"])}
+    for name, entry, state, _ in work:
+        if state not in ("project", "retired"):
+            seed_files(idea, commit, entry, layout, plan, seen[name])       # each error before the first write
     send_to = machine and machine["id"]
     if machine:
         check_receiver(settings, machine,
@@ -5936,8 +6143,13 @@ def hand_off(home, args):
                     out["warnings"].append(f"{name}: {RETIRED_STAYS.format(slug=project['slug'], machine=waited)}")
                 out["skipped"].append(name)
             elif state != "project":
-                warnings = make_project(home, settings, idea, entry, state, seeds[entry["slug"]], copy, commit,
-                                        args.discord_create, send_to)
+                warnings, visibility = make_project(
+                    home, settings, idea, entry, state, layout, plan, commit, args.discord_create, send_to,
+                    lambda text, name=name: out["warnings"].append(f"{name}: {text}"))
+                if visibility != seen[name]:        # the text of the dry run is not true any more
+                    old = copy_warnings(entry, seen[name], layout)
+                    out["warnings"] = [text for text in out["warnings"] if text not in old]
+                    out["warnings"] += copy_warnings(entry, visibility, layout)
                 out["warnings"] += [f"{name}: {text}" for text in warnings]
                 record_copy(home, idea["slug"], name, commit)
                 if machine:
@@ -5950,8 +6162,11 @@ def hand_off(home, args):
                     if not is_git_repo(path):
                         raise ProjectsError(f"the project runs on {owner!r} and has no clone here")
                     git_text(path, "fetch", "--quiet", "origin")
-                changed = update_copy(project, idea["slug"], commit, copy)
-                if entry:
+                changed, removed, left = update_copy(project, idea["slug"], commit, copy, layout)
+                if removed:
+                    out["warnings"].append(f"{name}: {COPY_REMOVED.format(visibility=removed)}")
+                out["warnings"] += [f"{name}: {text}" for text in left]
+                if entry:       # a repository that must not have the copy is up to date, too
                     record_copy(home, idea["slug"], name, commit)
                 waits = waits_for(project)
                 if waits and waits == send_to:      # an earlier run stopped in the transfer

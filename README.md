@@ -284,19 +284,31 @@ page makes the projects:
 2. **Make the projects on** chooses the machine. It is there when this host has a saved SSH
    machine ([Two machines](#two-machines)).
 3. **Create the projects (N)** asks once more. Then it creates the repositories on GitHub, puts
-   the plan into the first commit of each one, and registers the projects. When a run stops
-   halfway, **Continue** makes what is left.
+   its part of the plan into the first commit of each one, and registers the projects. When a run
+   stops halfway, **Continue** makes what is left.
 
 Before the first run, let `git` use the login of `gh`. The hand-off pushes over HTTPS, and `gh`
 alone can be set to SSH. Run `gh auth setup-git` on the machine that makes the projects.
 
-Each repository gets its own part of the plan under `docs/specs/`, and a read-only copy of the
-whole plan under `docs/specs/program/`.
+Each repository gets its own part of the plan under `docs/specs/`. Who can read a repository
+decides whether it also gets a read-only copy of the whole plan under `docs/specs/program/`:
+
+- A private repository gets the copy.
+- An internal repository gets the copy only when no repository of the plan is private. A mirrored
+  one counts as private.
+- A public repository never gets the copy. The hand-off does not write the names of the private and
+  internal repositories into it. Everyone can read its own part of the plan. **Show what will be
+  made** names these files before anything is written.
+
+When a project became public, the next update removes the copy from it. The older commits still hold
+the copy. When the repository has a `dev` branch, the update changes only `dev`. While the default
+branch still has the copy, each update warns and says what to do: merge `dev`, or remove
+`docs/specs/program/` there.
 
 **Change the spec** is the way to change an approved plan. The team revises it, you approve it
-again, and **Update the projects** replaces the copies. The update of a copy starts no CI, so a
-pull request from `dev` needs one more commit after it to get its checks. The same from the
-command line:
+again, and **Update the projects** replaces the copies. A plan that changed in another way after its
+approval is refused. The update of a copy starts no CI, so a pull request from `dev` needs one more
+commit after it to get its checks. The same from the command line:
 
 ```bash
 python3 $P idea hand-off --slug <idea> --dry-run

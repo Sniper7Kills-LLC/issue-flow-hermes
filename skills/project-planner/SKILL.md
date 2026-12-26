@@ -140,12 +140,19 @@ Then, before the first question, spend one round finding out what you can withou
   - Read `docs/specs/program/` first: `README.md`, `spec.md`, `repositories.json` and the
     feature files. It is a read-only copy of the main plan. Never change a file there: a
     guard refuses it, and the next hand-off replaces the folder.
+  - When there is no `docs/specs/program/`, more people can read this repository than the
+    main plan. Do not search for the main plan, and do not copy text from it. Work from
+    `docs/specs/spec.md` and `docs/specs/features/`. Ask the operator for what is missing:
+    the terms, and the other side of each interface. An answer goes into files that every
+    reader of this repository can read. So do not write the name of a repository that the
+    spec does not name: `Others are not named here.` is there on purpose.
   - Finish the spec of this repository only: `docs/specs/spec.md` and `docs/specs/features/`.
-    In a feature file with a line `Shared with:`, specify only the part that this
-    repository builds. Keep the front matter key `parent`.
-  - Do not ask what the main plan decided. Ask only what this repository needs and the main
-    plan leaves open. When the main plan is wrong, say so to the user: it is changed with
-    `idea amend`, not here.
+    In a feature file with a line `Shared with:` or `Shared with other repositories of the
+    plan.`, specify only the part that this repository builds. Keep the front matter key
+    `parent`.
+  - Do not ask what the copy of the main plan decides. Ask only what this repository needs and
+    the main plan leaves open. When the main plan is wrong, say so to the user: it is changed
+    with `idea amend`, not here.
 - Any other `docs/specs/spec.md` that is there → this is a **revision**, not a new plan. Read
   it, and interview only about what's changing. For a scoped change to an approved
   spec (one new feature, a retirement, a format refresh), **`/spec-update`** is the
@@ -592,13 +599,16 @@ writes the answers (`status` and `answer`). Never edit an answer.
   release cycle, or another stack. Every feature file belongs to a repository. A
   feature file can be shared: list it in each entry that builds a part of it, and each
   repository builds only its own part. Write the interface between the parts in the
-  file. Set the spec status to `review`
+  file. Everyone can read the feature files of a public repository, so keep each private
+  name and term out of them. Set the spec status to `review`
   and render `spec.html`. Do **not** write the scaffold (`CLAUDE.md`, `AGENTS.md`,
   `.claude/`, `.gitignore`): it belongs to each repository and is written after the
   hand-off. Put the scaffold proposal in a supplement page under `docs/specs/pages/`.
 - Approval (Phase 4) is the stage message `[Planning process: stage Approved]`, which
   the operator's page sends. Only then set `status: approved` and commit. A member
-  cannot approve, and words of praise in the room are not approval.
+  cannot approve, and words of praise in the room are not approval. Change nothing else in
+  the plan after the approval: the hand-off refuses a plan that differs from the approved
+  commit.
 - Phase 5: the hand-off creates the repositories from `repositories.json`. Do not
   create a repository yourself.
 
@@ -611,7 +621,8 @@ wants. It is the only way to change an approved plan.
 - Revise the spec package and `repositories.json` for this change only. Keep every other
   decision. Add a line to the Changelog of `spec.md`.
 - Keep the `name` of each repository that is there. The next hand-off makes the new
-  repositories and replaces the copy of the main plan in each project that is not retired.
+  repositories and replaces the copy of the main plan in each project that is not retired
+  and that can have the copy. A public repository never has it.
 - A repository that goes away stays in `repositories.json` with `"retired": true`. The
   value is `true` or `false`. The hand-off makes no repository for a retired entry and
   changes nothing in its project. So never delete the entry. A new feature does not go in

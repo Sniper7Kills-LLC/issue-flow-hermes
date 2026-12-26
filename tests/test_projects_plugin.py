@@ -2262,6 +2262,24 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn(update + " Confirm", w["asked"]["confirm"])
         self.assertEqual(w["asked"]["call"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
 
+    def check_hand_off_readers(self, r):
+        """Contract 12.54: the row of a repository without the main plan, and the question for the public ones."""
+        alone, read = ", without the main plan", "Everyone can read the part of the plan in:"
+        self.assertEqual(r["first"]["cells"], [
+            "will be made", "will be made" + alone, "is there and empty" + alone, "is there and empty" + alone,
+            "has a project already" + alone, "waits for The Beast" + alone, "is there and empty"])
+        self.assertIn("Create 5 repositories on GitHub and register 5 projects? The new projects go to The Beast. "
+                      f"{read} kit-1, kit-2. Confirm", r["first"]["confirm"])
+        self.assertEqual(r["update"]["cells"], [
+            "has a project already" + alone, "gets the new plan", "retired", "will be made" + alone])
+        self.assertIn("Update the projects from this plan, and create 1 repositories on GitHub? "
+                      f"{read} kit-3. Confirm", r["update"]["confirm"])
+        self.assertEqual(r["closed"]["cells"], ["will be made" + alone, "will be made"])
+        self.assertIn("Create 2 repositories on GitHub and register 2 projects? Confirm", r["closed"]["confirm"])
+        self.assertEqual(r["refused"]["cells"], ["No answer."])
+        for case in ("closed", "refused"):
+            self.assertNotIn(read, r[case]["confirm"])
+
     def check_hand_off_warnings(self, t):
         """Contract 12.50: the warnings of a run that ended well stay until Close."""
         lines = ["tool-0: source: restart <b>now</b>", "tool-1: no channel"]
@@ -2332,6 +2350,7 @@ class DesktopHalf(unittest.TestCase):
                                          [True, ["gadgets"]], ["widgets", "gadgets"]])
         self.check_hand_off_machine(hand["machine"])
         self.check_hand_off_waits(hand["waits"])
+        self.check_hand_off_readers(hand["readers"])
         self.check_hand_off_warnings(hand["warnings"])
         # Contract 12.52: the warnings of the dry run, as text and above the table.
         self.assertEqual(hand["planWarnings"], [

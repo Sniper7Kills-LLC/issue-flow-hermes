@@ -1782,6 +1782,27 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     hand.waits.asked = { confirm, call: summary(h, n) }
   }
 
+  // Contract 12.54: a repository without the main plan. A row is [state, visibility, copy, sendTo].
+  hand.readers = {}
+  for (const [name, i, states, control, pick] of [
+    ['first', waiting, [['create', 'private', true], ['create', 'public', false], ['empty', 'public', false], ['empty', 'internal', false],
+      ['project', 'public', false], ['project', 'private', false, 'thebeast'], ['empty', 'public', true]], 'Create the projects (5)', 'thebeast'],
+    ['update', { ...waiting, handedOffCommit: 'a'.repeat(40) }, [['project', 'public', false], ['project', 'private', true], ['retired', 'public', null],
+      ['create', 'public', false]], 'Update the projects', null],
+    ['closed', approved, [['create', 'internal', false], ['create', 'private', true]], 'Create the projects (2)', null],
+    ['refused', approved, [['refused', 'public', false]], null, null]
+  ]) {
+    const h = await viewLoaded(i, entry(i, ready))
+    await reply(h, '/machines', { machines: MACHINES })
+    await click('Show what will be made')
+    await reply(h, path, { clients: [], repositories: states.map(([state, visibility, copy, sendTo = null], n) => (
+      { name: 'kit-' + n, repository: 'acme/kit-' + n, client: 'acme', visibility, state, copy, sendTo, reason: state === 'refused' ? 'No answer.' : null })) })
+    const t = hand.readers[name] = { cells: cells() }
+    if (pick) await type('ifp-hand-machine', pick)
+    if (control) await click(control)
+    t.confirm = pageText()
+  }
+
   // Contract 12.52: the warnings of the dry run are above the table. An older backend gives none.
   {
     const lines = ['the plan has 2 open review comments; a hand-off does not use them; send them to the team with "Change the spec"', 'a <b>second</b> one']

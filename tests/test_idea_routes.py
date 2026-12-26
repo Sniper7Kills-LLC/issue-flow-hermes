@@ -835,6 +835,11 @@ class HandOffRoute(Fake):
                 ("no repository named x in the layout", 400),
                 ("no idea with slug 'inventory'", 404),
                 ("cannot read the repository acme/x: gh failed: is not valid", 502),
+                ("inventory-web: cannot read the repository acme/x: gh failed: is not valid", 502),
+                ("the plan changed after its approval at 1a2b3c4: features/is not valid.md; approve the change with "
+                 "idea amend, or take it back", 409),
+                ("the approved commit of idea 'inventory' is not in the planning folder; change the plan with idea "
+                 "amend and approve it again", 409),
                 ("no Discord bot token: DISCORD_BOT_TOKEN is not in the environment", 503),
                 (f"inventory-web: clone destination /x already exists; {end}", 500),
                 ("no saved SSH machine 'aibox' on this host", 503),
