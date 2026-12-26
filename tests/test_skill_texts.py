@@ -1063,6 +1063,104 @@ class SecurityScanWordsTest(TextCase):
         ])
 
 
+class ReadmeInstallTest(TextCase):
+    """The README says how to install, stay current, stop and go back, with whole commands (12.70)."""
+
+    INSTALL = "hermes plugins install Sniper7Kills-LLC/issue-flow-hermes"
+    CHECKOUT = "~/.hermes/plugins/issue-flow"
+    VERSION = "python3 ~/.hermes/issue-flow/projects.py version"
+    POINTS = {      # each point, and the lines of its code blocks
+        "1. Install": [f"{INSTALL} --enable && bash {CHECKOUT}/install.sh --all --create-profiles",
+                       "hermes plugins enable issue-flow-projects",
+                       "hermes gateway restart"],
+        "2. From an install by hand": [f"bash {CHECKOUT}/install.sh --all --force-soul"],
+        "3. What happens then": [VERSION],
+        "4. What is never done by itself": [],
+        "5. Stop": [VERSION,
+                    f"{INSTALL} --force --ref <full commit id>",
+                    "hermes plugins auto-update off"],
+        "6. Go back": [f"{INSTALL} --force --ref <full commit id> && python3 {CHECKOUT}/scripts/projects.py update"],
+        "7. Follow `main` again": [f"hermes plugins remove issue-flow && {INSTALL} --enable",
+                                   f"python3 {CHECKOUT}/scripts/projects.py update"],
+        "8. Who decides what runs here": [],
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.section = between(cls.readme, "## Install and stay current\n", "## ")
+        cls.by_hand = between(cls.readme, "## Install by hand\n", "## ")
+        cls.installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+        cls.projects = (ROOT / "scripts" / "projects.py").read_text(encoding="utf-8")
+
+    def point(self, title):
+        return between(self.section + "\n### ", f"### {title}\n", "### ")
+
+    def test_the_eight_points_stand_in_their_order_before_the_install_by_hand(self):
+        self.assertEqual(re.findall(r"^### (.+)$", self.section, re.M), list(self.POINTS))
+        self.assertLess(self.readme.index("\n## Install and stay current\n"), self.readme.index("\n## Install by hand\n"))
+
+    def test_each_command_is_a_whole_line(self):
+        for title, commands in self.POINTS.items():
+            with self.subTest(point=title):
+                found = re.findall(r"^```bash\n(.*?)^```$", self.point(title), re.M | re.S)
+                self.assertEqual("".join(found).splitlines(), commands)
+
+    def test_the_two_warnings_stand_before_the_install_line(self):
+        self.assert_rules(self.section[:self.section.index("### 1. Install")], [
+            "- Everyone who can merge into `main` of this repository changes the code on this machine, within about a day.",
+            "- A new version waits as long as a card runs at each look. A machine whose cards never stop stays on its version.",
+        ])
+
+    def test_each_point_says_what_the_operator_must_know(self):
+        for title, rules in {
+            "1. Install": ["Run it while no card runs. This run does not look for running cards."],
+            "2. From an install by hand": [
+                "A `SOUL.md` that differs from the one of the repository stays too, and no later update replaces it.",
+                "It overwrites each `SOUL.md` of the 14 profiles that differs, also one that you edited. It makes no copy."],
+            "3. What happens then": [
+                "The gateway is never restarted by an update."],
+            "5. Stop": ["Take the value of `applied` as the commit id."],
+            "6. Go back": [
+                "This works only for a commit that has the file `plugin.yaml` at the top of the repository."],
+            "7. Follow `main` again": ["An install without `--ref` alone keeps the pin."],
+            "8. Who decides what runs here": [
+                "Require a pull request before merging, with one approval.",
+                "Dismiss stale approvals when new commits are pushed, and require approval of the most recent push.",
+                "Block force pushes, and restrict deletions.",
+                "The security scan of Hermes is a filter and not a review."],
+        }.items():
+            with self.subTest(point=title):
+                self.assert_rules(self.point(title), rules)
+
+    def test_the_messages_are_the_ones_of_the_code(self):
+        table = self.point("4. What is never done by itself")
+        for quoted, source, text in [
+            ("the profile <name> is missing; run install.sh --all --create-profiles by hand",
+             "the profile ${names#, } is missing; run install.sh --all --create-profiles by hand", self.installer),
+            ("plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand",
+             "plugins/$name/plugin.yaml declares something new; run install.sh --all by hand", self.installer),
+        ]:
+            with self.subTest(message=quoted):
+                self.assertIn(f"`{quoted}`", table)
+                self.assertIn(source, text)
+        self.assertIn("`The install is pinned.`", self.point("5. Stop"))
+        self.assertIn('"The install is pinned."', self.projects)
+
+    def test_each_option_of_install_sh_exists(self):
+        used = set(re.findall(r"install\.sh((?: --[a-z-]+)+)", self.section + self.by_hand))
+        self.assertIn(" --all --create-profiles", used)
+        for option in {option for options in used for option in options.split()}:
+            with self.subTest(option=option):
+                self.assertIn(f"\n    {option}) ", self.installer)
+
+    def test_the_install_by_hand_names_all_and_the_internal_update(self):
+        self.assert_rules(self.by_hand, [
+            "`./install.sh --all` does the run for the profiles and the one of `--dashboard-plugin` in one run.",
+            "`--update` is the internal way of the update: `projects.py update` calls it. Do not run it by hand.",
+        ])
+
+
 class PlannerLayoutTest(TextCase):
     """`project-planner` says which entry a feature file belongs to (12.64)."""
 
