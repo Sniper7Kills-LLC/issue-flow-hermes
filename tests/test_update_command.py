@@ -528,6 +528,13 @@ class UpdateTell(UpdateCommandBase):
                                                       "has View Channel and Send Messages there"}],
                    FAKE_INSTALL_MODE="restart")
 
+    def test_an_answer_that_cannot_be_read_does_not_change_the_result(self):
+        self.discord.script[("POST", f"/channels/{self.A}/messages")] = [(429, "busy", {"Retry-After": "tomorrow"})]
+        self.tells("applied", (self.A, self.restart), (self.B, self.restart),
+                   not_told=[{"slug": "one", "error": "could not convert string to float: 'tomorrow'"}],
+                   told={"message": self.restart, "channels": [self.B]},
+                   to_tell={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+
     def test_the_channels_that_get_a_text(self):
         """One post for two projects with one channel. None for another machine, and none without a channel."""
         self.projects(self.one(), self.two(discordChannel=self.A), {"slug": "far", "board": "if-far", "owner": "laptop",
@@ -567,9 +574,9 @@ class UpdateTell(UpdateCommandBase):
 
     def test_a_reason_from_outside(self):
         """The reason has an address with a password, a card id and two boards of the registry."""
-        reason = ("cannot read https://will:pass@w0rd@example.com/x?token=s3cret for t_0a1b2c3d on if-one and if-far, "
+        reason = ("cannot read https://will:pass@w0rd@example.com/x?token=s3cret for t_0a1b2c3d and x_t_0a1b2c3d_y on if-one and if-far, "
                   "not if-one-more @everyone")
-        shown = "cannot read https://***@example.com/x for *** on *** and ***, not if-one-more @everyone"
+        shown = "cannot read https://***@example.com/x for *** and x_***_y on *** and ***, not if-one-more @everyone"
         self.projects(self.one(), {"slug": "far", "board": "if-far", "owner": "laptop"})
         text = self.not_in_use(shown, self.STAYS)
         self.tells("stopped", (self.A, text), told={"message": text, "channels": [self.A]},

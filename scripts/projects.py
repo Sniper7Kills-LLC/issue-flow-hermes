@@ -6779,7 +6779,7 @@ def hide_work(data, reason):
     """The reason without card ids and without the names of the boards of the registry.
 
     Each channel belongs to one project, and the reason comes from the output of another program."""
-    reason = re.sub(rf"\b{CARD_ID.pattern}\b", "***", reason)
+    reason = re.sub(rf"(?<![A-Za-z0-9]){CARD_ID.pattern}(?![A-Za-z0-9])", "***", reason)
     for board in {entry.get("board") for entry in data["projects"]}:
         if isinstance(board, str) and board:
             reason = re.sub(rf"(?<![\w-]){re.escape(board)}(?![\w-])", "***", reason)
@@ -6815,7 +6815,7 @@ def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
         if (owner_of(entry) == "local" and isinstance(channel, str) and CHANNEL.fullmatch(channel)
                 and channel not in done and (not again or channel in to_tell["channels"])):
             slugs.setdefault(channel, entry.get("slug"))
-    # Each step is stored at once, so a run that is killed neither loses a channel nor posts there twice.
+    # Each step is stored at once, so a run that is killed between two posts neither loses a channel nor posts twice.
     waiting = list(slugs)
     save_told(path, told, {"message": text, "channels": waiting})
     if not slugs:
@@ -6829,7 +6829,7 @@ def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
         try:
             discord_request("POST", f"/channels/{channel}/messages",
                             {"content": text, "allowed_mentions": {"parse": []}})
-        except (ProjectsError, http.client.HTTPException) as error:
+        except (ProjectsError, http.client.HTTPException, OSError, ValueError) as error:    # also an answer that breaks off
             not_told.append({"slug": slug, "error": str(error)})
             continue
         done = [*done, channel]

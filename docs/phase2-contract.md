@@ -7578,7 +7578,9 @@ card: this command does not write one, and `install.sh` does not read one.
 - `told` has the text that was posted last, and the channels that got it. The same text is not posted there again, also when
   the next runs give the same result. Another text is posted, and it replaces the one in `told`.
 - `toTell` has the last text and the channels that did not get it. The command writes it before the first post and after each
-  post that Discord took. So a run that is killed does not lose a channel.
+  post that Discord took. So a run that is killed between two posts does not lose a channel.
+- A text can come twice in two rare cases: Discord took the post but its answer did not arrive, or two runs post at the same
+  time.
 - Two projects with the same channel give one post.
 - An `update` without `--tell` posts nothing and keeps both keys as they are.
 
@@ -7596,7 +7598,7 @@ did not get its text:
 
 - `slug` is the first project with this channel.
 - Without a token nothing is posted. `notTold` then has the reason once, with `"slug": null`. A registry that cannot be read
-  after the update gives the same form.
+  after the update gives the same form. Then `toTell` cannot be written, and only the page shows a restart.
 - `failed` has no output in 12.67. When a channel did not get the text of a failure, stdout has `{"notTold": [...]}`. The line
   on stderr and exit 1 stay.
 
@@ -7646,7 +7648,7 @@ No test posts to the real Discord. A fake server on this machine records each re
 - `tests/test_update_command.py`, class `UpdateTell`. Each case asserts each whole request, `told`, `toTell`, `notTold` and the
   exit code. The cases: `applied` with a restart, `stopped` and `failed`, and each of them a second time. The three results
   without a text. A channel that failed, with the next run `stopped` and with the next run `current`. A project that was added after
-  the restart text. A restart text of an older version. A 403. Two projects with one channel, a project of another machine, and one
+  the restart text. A restart text of an older version. A 403. An answer that cannot be read. Two projects with one channel, a project of another machine, and one
   without a channel. No token. No checkout. A run without `--tell`. A reason with an address with a password, a card id and
   two boards, in `stopped` and in `failed`.
 - `tests/test_projects_plugin.py`, class `VersionRoute`: the whole object over HTTP and over the RPC. `restart` is false after a load,
