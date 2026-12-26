@@ -9021,7 +9021,9 @@ TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh [settin
 The run of 2026-12-26 used Hermes 1.1.0 (`install-stamp.json`), commit `064c0c9df2`. It starts the real gateway
 (`python -m hermes_cli.main gateway run`) with the real Discord adapter and the real `discord.py`. A fake Discord and
 a fake model listen on 127.0.0.1. Both come from the tests of Hermes. The run has an empty environment, new homes and
-no network. It refuses a home below `/home/hermes`. `spikes/project-channels/channels-plugin/` has the two hooks.
+no network. It refuses a home below `/home/hermes`. In that run, `spikes/project-channels/channels-plugin/` had the two
+hooks. Since section 12.79 the plugin of the product makes the threads, and the plugin of the spike only files the chats.
+The outputs below are from the run with both hooks. Section 12.79 has the output of the part `plugin` of today.
 
 In the output, `#project` has a route to `if-pm`, a channel prompt, and a place in `discord.free_response_channels`, as
 `projects.py` writes them. `#free` is only in `free_response_channels`. `#normal` is in none. `m1`, `m2` … are the
@@ -9373,24 +9375,28 @@ persons share the chat of a thread, unless the settings say something else (read
 
 #### The design for #149: a mention makes a thread
 
+The plugin is built (#165). **Section 12.79 has its exact behaviour, and it wins where this design differs.** It adds one
+condition: Hermes must let the person use the bot. `install.sh` and README are the second part of #149.
+
 **The way.** A new plugin `plugins/issue-flow-channels/` with the hook `pre_gateway_dispatch`. `install.sh` puts it into the
 home of the PM profile (`<Hermes home>/profiles/if-pm/plugins/`). The operator enables it once with
 `hermes -p if-pm plugins enable issue-flow-channels`. It is not a part of `issue-flow-projects`, because that one
 belongs in the default home, and its hook would not see these messages.
 
-The hook reads `<Hermes home>/issue-flow/projects.json` of the default home for each message. It makes a thread only when all
-of this is true:
+The hook reads `<Hermes home>/issue-flow/projects.json` of the default home for each message that names the bot. It makes a
+thread only when all of this is true:
 
 - the message is from Discord, in a channel, and not in a thread or a direct message;
 - an entry that this machine owns has the channel as `discordChannel`;
-- the message names the bot, is not a reply, is not a slash command, and is from a person.
+- the message names the bot, is not a reply, is not a slash command, and is from a person;
+- Hermes lets this person use the bot (section 12.79).
 
 The name of the thread is the first 80 characters of the text without the mention, or `Conversation` for an empty text. When
 the registry cannot be read or Discord refuses the thread, the channel answers as today, and the log of the gateway gets
 one line.
 
 A mention by a bot stays in the channel (decision of the PM, 2026-12-26). The owner spoke of himself, and two bots that name
-each other must not make threads. The case "from a bot" was not run. #149 tests it with a fake event.
+each other must not make threads. The case "from a bot" was not run. The tests of section 12.79 have it with a fake event.
 
 | | |
 |---|---|
@@ -9470,7 +9476,7 @@ side.
 | | Issue | What | Files |
 |---|---|---|---|
 | 1 | #154 | The Projects page opens the chat in use. Run (`project 2`, `project 5`): after `/new`, and after a compression that makes a new chat, it opens the ended one, because 11.8 leaves out each chat with a parent | `scripts/projects.py` (`pm_session_rows`), `tests/test_projects.py`, `tests/test_projects_plugin.py`, contract 11.8 |
-| 2 | #149, first part | The plugin with `pre_gateway_dispatch`, and tests with a fake event | `plugins/issue-flow-channels/` (new), `tests/test_channels_plugin.py` (new), contract |
+| 2 | #149, first part (#165, section 12.79) | The plugin with `pre_gateway_dispatch`, and tests with a fake event | `plugins/issue-flow-channels/` (new), `tests/test_channels_plugin.py` (new), contract |
 | 3 | #149, second part | `install.sh` puts the plugin into the PM profile, brings it up to date and removes it. README | `install.sh`, `tests/test_install.py`, `README.md`, contract |
 | 4 | #146 | `hermesProject` in the entry, the hook `on_session_start`, the command, `discord file-chats` | `plugins/issue-flow-channels/`, `scripts/projects.py`, `tests/test_channels_plugin.py`, `tests/test_projects.py`, `README.md`, contract |
 | 5 | #148 | The topic, the pinned message, `discord describe` | `scripts/projects.py`, `tests/test_projects.py`, `README.md`, contract |
@@ -9492,4 +9498,207 @@ The plugin version does not change.
 
 ### 12.79 In a project channel, a mention starts a thread: the plugin
 
-Reserved for issue #165. Not built yet.
+Issue #165, the first part of #149. The facts are in section 12.76, and the design there was the start for this one.
+
+**Cause.** In the Discord channel of a project, Hermes answers a mention of the bot in the conversation of the channel.
+The owner wants a conversation of its own in a thread for it. A message without a mention must stay in the channel. No
+setting of Hermes gives this (12.76, question 2).
+
+**The plugin.** `plugins/issue-flow-channels/`, version `0.1.0`. `register(ctx)` registers the hook
+`pre_gateway_dispatch` and nothing else. Without `ctx.register_hook` it does nothing. The plugin imports only the standard
+library. It belongs in the home of the PM profile. `install.sh` does not install it yet: that is the second part of #149.
+
+#### When a thread is made
+
+All of this must be true. The hook checks it in this order, and the first "no" ends it:
+
+1. The message is from Discord, in a channel of a server, and not in a thread or a direct message.
+2. It is not from a bot or a webhook, not a reply, and not a slash command.
+3. It names the bot itself. A mention of a role or of everyone does not count.
+4. An entry in `projects.json` of the default home has the channel as `discordChannel`, and its owner is `local` (12.20).
+   An entry without `owner` is `local`.
+5. Hermes has the parts that the hook uses (see "When it does not work").
+6. Hermes lets this person use the bot.
+
+Then the hook does this:
+
+1. It makes a public thread from the message: `message.create_thread(name=<name>, auto_archive_duration=1440)`. The thread
+   archives after one day without a message.
+2. It gives the adapter a copy of the event with the thread as its place. `chat_type` is `thread`, `chat_id` and
+   `thread_id` are the thread, and `parent_chat_id` is the channel. The text, the files and the prompt of the channel stay.
+3. It returns `{"action": "skip", "reason": "issue-flow: a thread was made for the mention"}`.
+
+In each other case it returns nothing, and Hermes goes on as without the plugin. An event of another form gives nothing
+too. The hook never raises.
+
+- The hook reads `projects.json` for each message that passes the points 1 to 3. So a new binding needs no restart for the
+  thread. Its route needs one, as before.
+- One function reads the file: `project_of(channel)`. #146 uses it again.
+- The default home comes from the place of the plugin. `<home>/profiles/<name>/plugins/issue-flow-channels/` and
+  `<home>/plugins/issue-flow-channels/` both give `<home>`. The name of the profile does not count.
+- The hook takes the adapter from `gateway.adapters`. That is the bot of the default profile, and `projects.py` binds
+  channels only for that one. A PM profile with a bot of its own is not supported.
+
+#### Who may use the bot
+
+The hook runs before Hermes checks the person. So the plugin asks the check of Hermes itself, before it makes a thread:
+`gateway._authorize_source_prepared(source)` (`gateway/authz_mixin.py:512`). It prepares the settings of the profile that has
+the bot, and then it calls `_is_user_authorized_for_source` (`gateway/run.py:3465`). That is the function that Hermes asks
+right after the hook (`gateway/run_inbound.py:239`). The rules are in `_principal_authorized`, which
+`_is_user_authorized` calls (`gateway/authz_mixin.py:926`). Only the answer `True` counts as yes.
+
+These are the ways in which Hermes 1.1.0 allows a person in a Discord channel (read). The check covers all of them, because
+Hermes has no other check for the message:
+
+| Way | Where in `gateway/authz_mixin.py` | Covered |
+|---|---|---|
+| Everybody: `DISCORD_ALLOW_ALL_USERS` | line 966 | Yes |
+| A role: `DISCORD_ALLOWED_ROLES`. The adapter checks the role and writes `role_authorized` into the place of the message | line 969 | Yes. The hook gives `role_authorized` on, so the second check in the thread says yes too |
+| Pairing: a code that the operator approved | line 974 | Yes |
+| The lists `DISCORD_ALLOWED_USERS` and `GATEWAY_ALLOWED_USERS`, also `*` | line 1003 | Yes |
+| `allow_from` in the settings of the adapter, when no list is set | line 988 | Yes |
+| Everybody: `GATEWAY_ALLOW_ALL_USERS`, when no list is set | line 990 | Yes |
+| `group_allowed_chats` in the settings of the adapter: each person in that channel | line 957 | Yes |
+
+`DISCORD_ALLOWED_CHANNELS` is no such way. With only that one set, the Discord adapter lets each person of the channel in
+(`plugins/platforms/discord/adapter.py:3439`), and the check then says no. Without the check of the plugin, such a person
+would get a thread and no answer. The part `plugin 6` of the run shows this case.
+
+When the answer is no, the plugin writes no line. Hermes writes its own: `Unauthorized user: <id> on discord`.
+
+#### The name of the thread
+
+The name is the text of the message that names the bot, without that mention. White space becomes one space. The name is
+cut to 80 characters, and a space at its end is taken off. When nothing is left, the name is `Conversation`.
+
+| In the text | In the name |
+|---|---|
+| A mention of another person | `@` and the name that Discord shows, or `@unknown-user` |
+| A mention of a role | `@` and the name of the role, or `@unknown-role` |
+| A mention of a channel | `#channel`. Discord hides the name of a channel from a person who may not see it. It can be the name of another project |
+| An emoji of a server | `:<name>:` |
+| A mention of a slash command | `/<name>` |
+
+- No id is in the name.
+- The text of an attached file is not in the name. Hermes puts it into the text of the event, so the hook takes the text
+  of the message.
+- After the first answer, Hermes can give the thread the title of the conversation, as it does for its own threads
+  (`gateway/run_topics.py:563`). It does so only while the thread still has the first name.
+
+#### When it does not work
+
+Each case gives one line in `gateway.log`, and the channel answers as without the plugin:
+
+```
+issue-flow-channels: projects.json cannot be read: <reason>
+issue-flow-channels: no thread in the channel of <slug>: <reason>
+issue-flow-channels: this Hermes has no <name>; no thread is made
+```
+
+| Line | `<reason>` or `<name>` |
+|---|---|
+| 1 | `it is not JSON (line <n>)`, also for an empty file |
+| 1 | `it is not UTF-8` |
+| 1 | `it has no list of projects` |
+| 1 | The text of the system for the error, for example `Permission denied` |
+| 2 | `Discord answered with status <n> and code <n>`. Status 403 and code 50013 say that the bot has no right to make a thread |
+| 2 | `Discord did not answer in 30 seconds` |
+| 2 | `the gateway has no adapter for Discord` |
+| 2 | `the check of the person failed (<reason>)` |
+| 2 | `the thread was made, but Hermes did not take the message (<reason>)` |
+| 3 | `gateway.adapters`, `gateway._authorize_source_prepared`, `adapter.build_source`, `adapter.handle_message` |
+
+- For each other error, `<reason>` is only the name of its class, for example `ConnectionError`. The text of an error can hold
+  a token or an address, so no line has it.
+- A missing `projects.json` is no error and gives no line.
+- The limit of 30 seconds is from the plugin. Hermes has none for this hook, and `discord.py` waits as long as Discord tells
+  it to. If Discord makes the thread after that time, it stays empty.
+- The members of the channel see no text of an error. The lines are only in the log.
+
+**The thread was made, and then the adapter fails.** The message is not lost, and it is not answered twice:
+
+- The adapter did not take the event: the hook returns nothing, and the channel answers. The log has the line above. **The
+  empty thread stays.** The plugin does not delete it, because that needs the right Manage Threads
+  (<https://docs.discord.com/developers/topics/threads>), and the invitation link of Hermes does not give it. The thread
+  archives after one day. When somebody writes in it, the bot answers there, and it does not know the first message.
+- The adapter took the event and fails after that: the hook returns `skip`, and the answer comes in the thread. Hermes marks
+  an event that it took with `_gateway_accepted` (`gateway/platforms/base.py:3795`).
+
+#### The run
+
+`spikes/project-channels/run.sh` now uses the plugin of the product for the threads, in the parts `plugin` and `project`. The
+plugin of the spike only files the chats, until #146 builds that. The run writes a `projects.json` with one project,
+`demo`, into the default home.
+
+```
+TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh plugin
+```
+
+The run of 2026-12-26 used commit `8ccc58fae48d12cb254324843c2a714bb5a98a63` and Hermes 1.1.0. After a squash,
+`git fetch origin pull/168/head` gets the commit. The exit code was 0. A run before it gave the same lines. The lines about
+what the model got are left out where they say nothing new:
+
+```
+== plugin 1: the plugin only in the default home
+a mention: #project -> #project; new threads: 0
+no mention, a channel without a route: #free -> #free; new threads: 0
+
+== plugin 2: the plugin in the home of if-pm
+no mention: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m1']
+a mention: #project -> thread of #project; new threads: 1
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m2']
+no mention again: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m1', 'm3']
+no mention, in the thread: thread of #project -> thread of #project; new threads: 0
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m2', 'm4']
+a mention, in the thread: thread of #project -> thread of #project; new threads: 0
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m2', 'm4', 'm5']
+a reply to the bot, without a ping: #project -> #project; new threads: 0
+a reply to the bot, with a ping: #project -> #project; new threads: 0
+a reply to the bot, with its name: #project -> #project; new threads: 0
+a mention in a free channel without a project: #free -> #free; new threads: 0
+a mention in a normal channel: #normal -> thread of #normal; new threads: 1
+a mention of a person who is not allowed: #project -> no answer; new threads: 0
+
+== plugin 3: a mention while the channel answers another message
+a mention: #project -> thread of #project; new threads: 1
+the slow message: answered in #project
+
+== plugin 4: Discord refuses the thread
+a mention: #project -> #project; new threads: 0
+a mention, and projects.json is broken: #project -> #project; new threads: 0
+   gateway.log of if-pm: WARNING hermes_plugins.issue_flow_channels: issue-flow-channels: no thread in the channel of demo: Discord answered with status 403 and code 50013
+   gateway.log of if-pm: WARNING hermes_plugins.issue_flow_channels: issue-flow-channels: projects.json cannot be read: it is not JSON (line 1)
+
+== plugin 5: two messages of one person, one directly after the other, and with two seconds between them
+no mention first: new threads: 0
+the mention first: new threads: 1
+no mention first, two seconds between: new threads: 1
+
+== plugin 6: only DISCORD_ALLOWED_CHANNELS is set: the adapter lets the person in, and the check of Hermes says no
+a mention: #project -> no answer; new threads: 0
+   gateway.log of if-pm: WARNING gateway.run: Unauthorized user: 200000000000000111 on discord
+```
+
+- In `plugin 2`, the Discord adapter itself refuses the person who is not allowed. The hook does not see that message. In
+  `plugin 6` the message reaches the hook, and the check stops it.
+- `#normal` is not in `free_response_channels`, and Hermes itself makes the thread there.
+
+#### Tests
+
+`tests/test_channels_plugin.py`, with fakes for the event, the message, the adapter and the gateway. No test needs Hermes.
+
+- `Registration`: one hook and nothing else; no `register_hook`; the whole `plugin.yaml`.
+- `AMention`: the whole call that makes the thread, the whole event for the adapter and the whole return value. An entry
+  without an owner. The plugin in the default home. A new binding without a restart.
+- `NoThread`: one test for each "no" of the points 1 to 4, and an event of another form.
+- `WhoMayUseTheBot`: the answer no, a check that raises, a Hermes without the check.
+- `TheNameOfTheThread`: the exact name for each row above, 200 characters, only the mention, line breaks.
+- `WhenItDoesNotWork`: each line, whole. A broken, an empty and a missing `projects.json` are among them. Errors with a token
+  in their text give lines without it.
+- `TheAdapterFailsAfterTheThread`: before and after the adapter took the event.
+
+`tests/test_project_channels_spike.py`, class `ThreadPlugin`: the run takes the threads from the plugin of the product.
+
+The version of `issue-flow-projects` does not change.
