@@ -2095,6 +2095,7 @@ commands write for a project of another owner, and are not refused:
 - `set --owner`, as this section says below.
 - `request`: it makes an issue on the forge, which is the same for every owner (section 12.42).
 - `parked answer`: it writes on the board of the owner (section 12.22).
+- `idea hand-off`: it pushes the new copy of the main plan to the forge (section 12.35).
 - `transfer`, and the internal command `transfer-step`: they move the project (section 12.23).
 
 The message of a refusal is:
@@ -2486,6 +2487,9 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    - The target has the slug with another repository or another board.
    - The source gave the project away already, and the target gave it to a third machine. A second
      run of an old transfer must not make a second owner.
+
+   The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
+   `component` of the entry when it has them, and `take` stores them on the target (section 12.35).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch. It checks the
    branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
@@ -2504,7 +2508,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
    card that is not `done` or `archived`. A card
    that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
-   the owner last, so the owner marks the end of the transfer. The comment is:
+   the owner last, so the owner marks the end of the transfer. The same write removes `sendTo`
+   (section 12.35). The comment is:
 
 ```
 Moved: this project now runs on machine 'thebeast'. This card stays here as a record; do not run it.
@@ -3182,6 +3187,8 @@ from the plan. The operator made each of them by hand.
 
 #### `projects.py idea hand-off --slug S [--only NAME,...] [--discord-create]`
 
+`--machine M` makes the new projects on another machine (12.35).
+
 The command makes a project of each entry of the layout that is not retired (12.33), in the order of the file. It makes no
 scaffold and no code. The checks are those of 12.31, for all entries before the first write. These
 refusals come next, each with exit 1 and before any write:
@@ -3261,9 +3268,10 @@ link is refused: `<path> is a symbolic link in the repository`.
 
 #### The end, and a second run
 
-When every entry of the layout that is not retired has a project, the status of the idea is `handed-off` and
-`handedOffCommit` is the commit of the plan. A second run without a change writes nothing and lists
-every entry in `skipped`.
+The status of the idea is `handed-off` and `handedOffCommit` is the commit of the plan only when each
+entry of the layout that is not retired has a project, and each of these projects has the plan of this
+commit. The idea stores that in `copies` (12.35). A second run without a change writes nothing and
+lists every entry in `skipped`.
 
 **After a new commit of the plan** (an amendment, 12.33) the status is `approved` again. Entries
 without a project are made as above. A retired entry and its project are left alone (12.33). For each
@@ -3279,10 +3287,9 @@ clone stay as they are. `docs/specs/spec.md` and `docs/specs/features/` are neve
 - Without `--only`, a project whose entry left the layout gets the new copy too. Its key `idea` must
   name the idea: the slug of a removed project can belong to another repository now. Its name is its
   `component`, or else its slug.
-- With `--only`, the copies of the other projects are not checked, and `handedOffCommit` can still
-  become the new commit. A run without `--only` replaces the other copies.
-- A project of another machine is in `skipped`, with the warning `<name>: the project is owned by
-  machine '<id>'; its copy of the main plan was not checked`.
+- With `--only`, the copies of the other projects are not checked. While one of them is old, the
+  status and `handedOffCommit` stay (12.35). A run without `--only` replaces the other copies.
+- A project of another machine gets the new copy from the clone that is here (12.35).
 - A project without its clone is a failure: `there is no clone at <path>`.
 
 #### Output and failure
@@ -3337,7 +3344,7 @@ revision. The PM reads `docs/specs/program/` first, finishes the spec of this re
 does not ask what the main plan decided.
 
 Route: `POST /ideas/{slug}/hand-off` with the body `{"dryRun": bool, "only": [names],
-"discordCreate": bool}`. Each key is optional; a missing flag is `false`. A key that is there must have
+"discordCreate": bool}`, and `"machine"` of 12.35. Each key is optional; a missing flag is `false`. A key that is there must have
 its type: `null` is a bad value, so that `{"dryRun": null}` never starts a real run. It runs `idea hand-off`
 with `--only=<names>`, `--dry-run` and `--discord-create`. A dry run has the time limit of `add`. A real run
 has that limit for each entry. Without `only`, the route runs the dry run first to count the entries.
@@ -3366,7 +3373,8 @@ No test reads a real idea. GitHub is a folder of bare repositories behind the fa
   with work of its own; no git identity.
 - `NewCommitOfThePlan`: the new copy on `dev` and on the default branch, a removed file, and an
   unchanged clone with another branch and uncommitted files; a new entry; an entry that left the
-  layout; the slug of a removed project; a project of another machine; a missing clone; a link.
+  layout; the slug of a removed project; a project of another machine, with and without its clone
+  (12.35); a missing clone; a link.
 - `States`: a repository with only the seed is `empty`; the visibility; the repository of another project.
 - `tests/test_planning_guard.py` `CopyOfTheMainPlan` and `Wire`: both kinds of session, the exact
   messages, and the writes that stay allowed; each of the five git subcommands on the copy, below it and
@@ -3479,6 +3487,8 @@ No test reads a real idea or a real room.
 ### 12.34 The page: hand-off and amendment
 
 Approval alone makes no projects. The owner checks the plan before a write to GitHub.
+The choice of the machine that gets the projects is in 12.35.
+The project filter says `Loading the registry…` while it reads the registry.
 For `approved`, the page says "The plan is approved. Create its projects." The current stage is Projects.
 While the team works, the page keeps "The team is working."
 "Show what will be made" sends `POST /ideas/{slug}/hand-off` with `{"dryRun":true}` (12.32).
@@ -3492,6 +3502,7 @@ The table shows Repository, Client (with "(new)" for a new client), Visibility a
 
 "Also make a Discord channel for each project" starts off. N counts only `create` and `empty` rows.
 If the idea has `handedOffCommit` or N is zero, the plan is an update.
+A plan whose repositories are all retired is an update too, and its run is offered (12.35).
 A first hand-off can fail after it makes one project. That project alone does not mean the plan is an update.
 
 - "Create the projects (N)" asks "Create N repositories on GitHub and register N projects?"
@@ -3533,7 +3544,121 @@ It checks "Cancel" with a new count, a failed preview, the text that stays, and 
 
 ### 12.35 The hand-off to another machine
 
-Reserved for issue #30. Not built yet.
+Cause (issue #30): the projects of an idea were made on the machine on which the idea was started.
+The owner wants to choose another machine.
+
+Owner decision (2026-12-25, issue #4): "Which ever device the conversation starts on; unless you can
+provide a dropdown to select which it goes to".
+
+#### `projects.py idea hand-off --slug S [--only NAME,...] [--discord-create] [--machine M]`
+
+`local` is the default. It changes nothing in 12.32. With another `M`, each entry that has no project
+yet is made here as in 12.32. Then it is sent to `M` with the steps of `transfer --to M` (12.23).
+The registry here keeps the entry with `owner` `M`, so the idea still lists its projects. The entry
+on `M` is owned by `local`. Both entries have `idea` and `component`. An entry whose project is
+already on another machine stays there. A project that a run without `--machine` made stays here.
+
+A dry run does not look at the machine.
+
+**The check before any write.** `M` must be a saved SSH machine. That is checked before the plan is
+read. The refusals of 12.31 and 12.32 come next. Then the command asks `M` with the step `inspect`
+of 12.23, side `target`, once for each entry that it will make. With nothing to make, it asks once,
+with an empty slug. Each refusal is exit 1:
+
+```
+projects.py: no saved SSH machine 'aibox' on this host
+projects.py: machine 'thebeast' gave no answer: <reason of section 12.21>
+projects.py: the projects.py on machine 'thebeast' is too old for a transfer; install this version there first
+projects.py: project 'inventory-web' on the target is another project
+```
+
+A machine is too old when it has no `transfer-step`. It is also too old when the answer of `inspect`
+has no `"keepsIdea": true`: its `take` would drop `idea` and `component`.
+
+**A project that waits.** The entry of a new project holds `"sendTo": "M"` until the transfer is
+complete. The step `release` removes the key in the write that stores the new owner. So a second run
+with the same `--machine` finds the project and sends it. A run with `--machine local`, or with
+another machine, does not send it. It gives this warning, because `M` can have the project already:
+
+```
+inventory-web: the project was made for machine 'thebeast' and is still here; run the hand-off again with --machine thebeast
+```
+
+**Output.** With a machine other than `local`, the object of 12.32 has two more keys: `"machine": "M"`
+and `"moved": [names]`, the entries that this run sent. A new project is in `done`. A project that
+waited is in `updated` or `skipped`. The warnings of the transfer are in `warnings`, with the name of
+the entry in front. A gateway restart that the transfer needs is a warning too:
+`<name>: source: <reason>` and `<name>: target: <reason>`.
+
+**A failure** of the transfer of an entry is a failure of that entry. The run stops there. The reason
+is the line of 12.23 without its last words, which the line of 12.32 adds:
+
+```
+inventory-web: step take failed on the target machine: <reason>; 1 of 3 repositories are done; run the same command again to continue
+```
+
+The list `left` of the transfer is not part of the output.
+
+#### An amended plan for a project on another machine
+
+The copy of the main plan is committed as in 12.32, from the clone that is here, after `git fetch`.
+The refusal of 12.20 does not apply, because the commit goes to the forge and not into the state of
+the project. The run needs no `--machine` for this. Without a clone here, the entry fails:
+
+```
+inventory-web: the project runs on 'thebeast' and has no clone here; 1 of 3 repositories are done; run the same command again to continue
+```
+
+#### When a plan counts as handed off
+
+This replaces the older rule of 12.32. The idea stores `copies`, an object with the commit of the plan
+that the project of each entry has: `{"<entry name>": "<commit>"}`. A run writes the value of an
+entry when its seed or its copy of this commit is on `origin`, also when it was there already. It
+writes the value before the transfer. The status becomes `handed-off`, and `handedOffCommit` is set,
+only when each entry that is not retired has a project and its value in `copies` is the commit of
+this run. Otherwise the status stays as it is.
+
+So after an amendment, a run with `--only` for one of two projects leaves the status `approved` and
+the old `handedOffCommit`, and `process` still says `hand-off`. A plan whose repositories are all
+retired makes nothing, writes into no project and sets `handed-off`.
+
+#### The page and the routes
+
+`GET /machines` runs `projects.py machines`. `POST /ideas/{slug}/hand-off` also takes `"machine"`, the
+id of a saved machine or `local`. A value that does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` is
+status 400, `machine '<value>' is not valid`. A real run with another machine gets twice the time
+limit for each entry.
+
+| Status | Lines of the script |
+|---|---|
+| 502 | `machine '<id>' gave no answer: ...` and `the projects.py on machine '<id>' is too old ...` |
+| 409 | `project '<slug>' on the target is another project` and `... on the target is owned by ...` |
+| 503 | `no saved SSH machine '<id>' on this host` |
+
+Beside "Create the projects" or "Update the projects" is the choice "Make the projects on". It has
+`This machine`, chosen at first, and each saved machine by its label. It is there only when
+`GET /machines` gives at least one. When that request fails, the page shows the reason and no choice.
+With another machine, the request body has `machine`, and the question of the second step ends with
+`The new projects go to <label>.` The time limit of the page is then twice as long for each entry.
+"Cancel" after a stopped run sets the choice to `This machine` again.
+
+For a plan whose repositories are all retired, the page offers "Update the projects" with the question
+`Update the projects from this plan?`.
+
+#### Tests
+
+No test opens a connection. `box-home` stands for the other machine behind the fake `ssh`.
+
+- `tests/test_handoff.py` `OtherMachine`: the exact output and both registries; a second run; `local`;
+  an unknown, an unreachable and a too old machine and another project there, each with no write; a
+  failed transfer of the second entry and the next run; an amended plan.
+- `tests/test_handoff.py` `NewCommitOfThePlan`: the copy of a project on another machine, with and
+  without its clone. `AmendedPlan`: `--only` after an amendment, with the whole entry of the idea
+  after each run, and a plan with only retired repositories.
+- `tests/test_idea_routes.py` `HandOffRoute`: the arguments, the time limits, `GET /machines`, each
+  400 and each status.
+- `DesktopHalf`: the choice with and without saved machines, the request, the question, and the plan
+  with only retired repositories.
 
 ### 12.36 Skills: projects of one plan
 
