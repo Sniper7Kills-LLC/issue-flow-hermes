@@ -9720,3 +9720,7 @@ a mention: #project -> #project; new threads: 0
 `tests/test_project_channels_spike.py`, class `ThreadPlugin`: the run takes the threads from the plugin of the product.
 
 The version of `issue-flow-projects` does not change.
+
+### 12.83 The chats of a project's Discord channel are filed under its Hermes project
+
+Reserved for issue #172. Not built yet.
