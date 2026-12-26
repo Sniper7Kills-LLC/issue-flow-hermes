@@ -1518,9 +1518,10 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const approved = idea('stock', 'acme', { status: 'approved' })
   const ready = proc({ stage: 'approved', action: 'hand-off' })
   const path = '/ideas/stock/hand-off'
-  const preview = states => ({ clients: [{ slug: 'acme', new: true }], repositories: states.map((state, i) => ({
-    repository: 'acme/tool-' + i, client: 'acme', visibility: 'private', state, reason: state === 'refused' ? 'Wrong owner.' : null
-  })) })
+  const preview = states => ({ clients: [{ slug: 'acme', new: true }], repositories: states.map((item, i) => {
+    const [state, sendTo = null] = [].concat(item) // ['project', id]: a project that waits for its transfer
+    return { repository: 'acme/tool-' + i, client: 'acme', visibility: 'private', state, reason: state === 'refused' ? 'Wrong owner.' : null, sendTo }
+  }) })
   const hand = out.scenarios.handOff = {}
   const made = { ...approved, status: 'handed-off', projects: ['widgets', 'gadgets'] }
   const finished = { ...ready, action: 'none', waitingOn: 'nobody' }
@@ -1668,6 +1669,98 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const n = h.calls.length
     await click('Confirm')
     hand.machine.retiredCall = summary(h, n)
+  }
+
+  // Contract 12.50: a project that waits for its transfer.
+  const waiting = { ...approved, projects: ['widgets', 'gadgets'] }
+  const cells = () => findAll('tr').map(row => inRow(row, 'td').map(cell => textOf(cell).trim())).filter(row => row.length).map(row => row[3])
+  const chosen = () => byId('ifp-hand-machine').props.value
+  hand.waits = {}
+  {
+    const { h } = await withMachines(waiting, MACHINES, ['project', ['project', 'thebeast']])
+    const t = hand.waits.one = { cells: cells(), choice: chosen() }
+    await type('ifp-hand-machine', 'local')
+    await click('Update the projects')
+    t.local = pageText()
+    await click('Cancel')
+    t.kept = chosen()
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', ['project', 'thebeast']]))
+    t.again = chosen()
+    await click('Update the projects')
+    t.confirm = pageText()
+    const n = h.calls.length
+    await click('Confirm')
+    t.call = summary(h, n)
+  }
+  for (const [name, i, states, pick, control] of [
+    ['new', waiting, [['project', 'thebeast'], 'create'], null, 'Create the projects (1)'],
+    ['none', { ...waiting, handedOffCommit: 'a'.repeat(40) }, ['project', 'project'], 'thebeast', 'Update the projects'],
+    ['other', waiting, [['project', 'thebeast'], 'project'], 'aibox', 'Update the projects'],
+    ['unsaved', waiting, [['project', 'gone'], 'project'], null, 'Update the projects'],
+    ['two', waiting, [['project', 'thebeast'], ['project', 'aibox']], null, 'Update the projects']
+  ]) {
+    await withMachines(i, MACHINES, states)
+    const t = hand.waits[name] = { cells: cells(), choice: chosen() }
+    if (pick) await type('ifp-hand-machine', pick)
+    await click(control)
+    t.confirm = pageText()
+  }
+  {
+    // The list of the machines comes after the preview.
+    const h = await viewLoaded(waiting, entry(waiting, ready))
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', ['project', 'thebeast']]))
+    const before = cells()
+    await reply(h, '/machines', { machines: MACHINES })
+    hand.waits.late = { before, cells: cells(), choice: chosen() }
+  }
+  {
+    // The list comes while the question is there: the choice of the question stays.
+    const h = await viewLoaded(waiting, entry(waiting, ready))
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', ['project', 'thebeast']]))
+    await click('Update the projects')
+    await reply(h, '/machines', { machines: MACHINES })
+    const n = h.calls.length
+    const confirm = pageText()
+    await click('Confirm')
+    hand.waits.asked = { confirm, call: summary(h, n) }
+  }
+
+  // Contract 12.50: the warnings of a run that ended well.
+  {
+    const lines = ['tool-0: source: restart <b>now</b>', 'tool-1: no channel']
+    const title = 'The run is done. Read this:'
+    const shown = () => findAll('div', x => x.props['data-ifp-run-warnings']).map(box => [textOf(box).includes(title),
+      [...lines, 'tool-1: later'].filter(line => inRow(box, 'div').some(x => textOf(x) === line))])
+    const runWith = async (h, warnings, after, process) => {
+      await click('Show what will be made')
+      await reply(h, path, preview(['project']))
+      await click('Update the projects')
+      await click('Confirm')
+      await reply(h, path, { status: after.status, warnings })
+      const atOnce = shown()
+      await reply(h, '/ideas/stock', entry(after, process))
+      return atOnce
+    }
+    const t = hand.warnings = {}
+    let h = await viewLoaded(waiting, entry(waiting, ready))
+    t.none = [await runWith(h, [], waiting, ready), shown(), pageText().includes(title)]
+    t.first = [await runWith(h, lines, waiting, ready), shown()]
+    t.second = [await runWith(h, [lines[1], 'tool-1: later'], made, finished), shown()]
+    t.status = pageText().includes('The projects are made.')
+    t.bold = findAll('b').length
+    await click('Refresh')
+    await reply(h, '/ideas/stock', entry(made, finished))
+    t.refreshed = shown()
+    await click('Close')
+    t.closed = [shown(), pageText().includes(title)]
+    h = await viewLoaded(waiting, entry(waiting, ready))
+    await runWith(h, lines, made, finished)
+    await click('All ideas')
+    await openIdeaView(h, 'stock', entry(made, finished))
+    t.left = shown()
   }
 
   const partial = { ...approved, projects: ['widgets'] }

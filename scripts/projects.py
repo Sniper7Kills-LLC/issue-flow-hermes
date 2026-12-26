@@ -5307,6 +5307,11 @@ def entry_project(data, idea, entry):
     return next((p for p in idea_projects(data, idea) if names_repository(p, entry["repository"])), None)
 
 
+def waits_for(project):
+    """The machine that a project of this machine still has to go to, or None (contract 12.50)."""
+    return project.get("sendTo") if owner_of(project) == "local" else None
+
+
 def taken_by_another(data, entry, path):
     """Why the new project of one layout entry cannot have its slug, its path or its repository, or None."""
     for project in data["projects"]:
@@ -5404,16 +5409,17 @@ def look_at_plan(home, args):
                                                 "new": new})
         state, reason, path = entry_state(data, idea, entry,
                                           client and str(default_dest(client, entry["slug"], settings)))
-        owned = None if client else entry_project(data, idea, entry)
+        project = entry_project(data, idea, entry)
         repositories.append({
             "name": entry["name"], "slug": entry["slug"], "repository": entry["repository"],
-            "client": client["slug"] if client else owned and owned.get("client"), "path": path,
+            "client": client["slug"] if client else project and project.get("client"), "path": path,
             "visibility": entry["visibility"],
             "branchModel": entry["branchModel"], "features": entry["features"],
             "sharedFeatures": [f for f in entry["features"] if used.count(f) > 1], "needs": entry["needs"],
             "neededBy": [other["name"] for other in layout
                          if not other["retired"] and entry["name"] in other["needs"]],
-            "state": state, "reason": reason})
+            "state": state, "reason": reason,
+            "sendTo": waits_for(project) if project and not entry["retired"] else None})
     out = {"slug": idea["slug"], "commit": commit, "dryRun": True,
            "clients": list(clients.values()), "repositories": repositories}
     return out, {"idea": idea, "settings": settings, "folder": folder, "layout": layout, "chosen": chosen}
@@ -5799,9 +5805,13 @@ def close_hand_off(home, idea, layout, commit):
         slugs = stored.get("projects") or []
         stored["projects"] = slugs + [p["slug"] for p in idea_projects(data, stored) if p["slug"] not in slugs]
         copies = stored.get("copies") or {}
-        # A run with `--only` can leave another project with the copy of an older plan (contract 12.35).
-        if all(entry_project(data, stored, entry) and copies.get(entry["name"]) == commit
-               for entry in layout if not entry["retired"]):
+
+        def is_done(entry):
+            # A run with `--only` can leave another project with the copy of an older plan (contract 12.35).
+            project = entry_project(data, stored, entry)
+            return project and not waits_for(project) and copies.get(entry["name"]) == commit
+
+        if all(is_done(entry) for entry in layout if not entry["retired"]):
             stored.update(status="handed-off", handedOffCommit=commit)
         if json.dumps(stored) != before:
             write_json_atomic(registry_path(home), data)
@@ -5870,12 +5880,13 @@ def hand_off(home, args):
                 changed = update_copy(project, idea["slug"], commit, copy)
                 if entry:
                     record_copy(home, idea["slug"], name, commit)
-                waits = project.get("sendTo") if owner == "local" else None
+                waits = waits_for(project)
                 if waits and waits == send_to:      # an earlier run stopped in the transfer
                     send(name, project["slug"])
                 elif waits:
                     out["warnings"].append(f"{name}: the project was made for machine {waits!r} and is still here; "
-                                           f"run the hand-off again with --machine {waits}")
+                                           f"run the hand-off again with --machine {waits}, or keep it here with: "
+                                           f"projects.py set --slug {project['slug']} --owner local")
                 out["updated" if changed else "skipped"].append(name)
         except (ProjectsError, OSError) as error:
             # A failed transfer ends with the words that the line below adds.
