@@ -7756,8 +7756,9 @@ The tests do not run the real `install.sh`. The tests of section 12.69 run both 
 
 ### 12.68 The page and the channels say which version is in use, and when a restart is needed
 
-This section builds issue 5 of the split in 12.63. Section 12.72 changes the restart text for the channels, takes the paths of
-the machine out of the texts for the channels, and adds two things to the page. Each place names it.
+This section builds issue 5 of the split in 12.63. Section 12.72 changes the restart text for the channels and adds two things
+to the page. Section 12.80 changes the texts for `stopped` and `failed`, and a channel no longer gets a reason. Each place names
+it.
 
 **Cause** (issue #132). After an update, the Projects page runs its old Python code until the gateway starts again. Nobody
 was told. An update that stops, for example because a profile is missing, stopped in silence. The page did not show which
@@ -7774,15 +7775,14 @@ machine and has a channel. It does so for three results only. `<new>` is the com
 issue-flow <new> is in use on this machine. Please restart the gateway at a quiet moment: a plugin of issue-flow still runs the old version.
 ```
 
-`stopped`, and then `failed`:
+`stopped`, and then `failed` (the texts of 12.80):
 
 ```
-issue-flow <new> is on this machine and not in use: <reason>. The version before stays in use.
-issue-flow <new> is on this machine and not in use: <reason>. Some files can be new already.
+issue-flow <new> is on this machine and not in use. The version before stays in use. The Projects page has the reason.
+issue-flow <new> is on this machine and not in use. Some files can be new already. The Projects page has the reason.
 ```
 
-- For `stopped`, `<reason>` is the reason of 12.67. For `failed`, it is the error text, which is the `message` of
-  `update.json`. Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
+- No text has a reason (12.80). Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
 - `waiting`, `current`, `off` (12.72) and `applied` without a restart have no text. Their `message` is never posted, and
   neither are the open points of 12.72.
 - A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
@@ -7794,11 +7794,11 @@ in the text. The bot needs the permissions View Channel and Send Messages.
 {"content": "<text>", "allowed_mentions": {"parse": []}}
 ```
 
-**What a channel must not see.** Each channel belongs to one project, and `<reason>` comes from the output of another program.
-12.67 already takes out the user part and the query of an address, and anything that looks like a token or a password.
-For the channels, `***` also replaces each card id and the name of each board of the registry. No text has the title of a
-card: this command does not write one, and `install.sh` does not read one.
-Before that, `<Hermes home>` and `~` replace the paths of this machine (12.72).
+**What a channel must not see** (changed by 12.80). Each channel belongs to one project, and the reason of a `stopped` or a
+`failed` comes from the output of another program. So no channel gets it, and only the commit is put into a text. The output
+of `update`, `update.json` and the page keep the reason. 12.67 already takes the user part and the query of an address out of
+it, and anything that looks like a token or a password. No text for a channel has the title of a card: this command does not
+write one, and `install.sh` does not read one.
 
 **Once for each channel.** `update.json` gets two keys. Each one is there only when it has a channel:
 
@@ -7808,7 +7808,8 @@ Before that, `<Hermes home>` and `~` replace the paths of this machine (12.72).
 ```
 
 - `told` has the text that was posted last, and the channels that got it. The same text is not posted there again, also when
-  the next runs give the same result. Another text is posted, and it replaces the one in `told`. An `applied` with `restart` true starts
+  the next runs give the same result. A `stopped` or a `failed` with another reason and the same commit has the same text
+  (12.80). Another text is posted, and it replaces the one in `told`. An `applied` with `restart` true starts
   with an empty `told`, so each restart is posted, also a second one for the same commit (section 12.75).
 - `toTell` has the last text and the channels that did not get it. The command writes it before the first post and after each
   post that Discord took. So a run that is killed between two posts does not lose a channel.
@@ -7884,8 +7885,8 @@ No test posts to the real Discord. A fake server on this machine records each re
   exit code. The cases: `applied` with a restart, `stopped` and `failed`, and each of them a second time. The three results
   without a text. A channel that failed, with the next run `stopped` and with the next run `current`. A project that was added after
   the restart text. A restart text of an older version. A 403. An answer that cannot be read. Two projects with one channel, a project of another machine, and one
-  without a channel. No token. No checkout. A run without `--tell`. A reason with an address with a password, a card id and
-  two boards, in `stopped` and in `failed`.
+  without a channel. No token. No checkout. A run without `--tell`. A reason that names another project, in `stopped` and in
+  `failed` (12.80).
 - `tests/test_projects_plugin.py`, class `VersionRoute`: the whole object over HTTP and over the RPC. `restart` is false after a load,
   true after each `.py` file changed and after a new one, and false after the next load. A changed file that is not Python. The two copies with
   different answers. `__init__.py` that changed before the first call. An old `plugin_api.py` without the route.
@@ -8565,16 +8566,11 @@ for the open points:
 | `.issue-flow-install.<six characters>` | `.issue-flow-install.*` |
 | `<home>/issue-flow/update-<random>` | `<home>/issue-flow/update-*` |
 
-So the same failure gives the same `message` at each run, and each channel gets it once (12.68).
+So the same failure gives the same `message` at each run. Since 12.80 the text for a channel has no reason, so a channel gets
+it once for each commit (12.68).
 
-In a text for a channel, `<Hermes home>` replaces the path of `<home>`. After that, `~` replaces the path of the home folder of the user. A folder
-beside it with a longer name is another path and stays. When one of the two is behind a link, its real path is replaced too. The paths are
-replaced before the names of the boards, because a board name can be a part of a path. Two examples:
-
-```
-issue-flow <new> is on this machine and not in use: <Hermes home>/issue-flow/update-*/look ended with exit 1. The version before stays in use.
-issue-flow <new> is on this machine and not in use: issue-flow <new> is not completely in place: cannot copy ~/src/x; run projects.py update again. Some files can be new already.
-```
+A text for a channel had the reason, with `<Hermes home>` and `~` in place of the paths of this machine. Section 12.80 takes the
+reason out of each text for a channel, so this command replaces no path any more.
 
 The output, `update.json` and the page keep the paths, because the operator needs them.
 
@@ -8618,8 +8614,8 @@ An `update.json` without `open` shows no such notice. The page never shows `open
 - `Uninstalled`: the whole object of `update` and of `version`, no call and no other file changed, no checkout, older open points, and a value that is
   not `true`.
 - `UpdateFailures`: two runs with another random name give the same text, in `failed` and in `stopped`. Three names that only look like these stay.
-- `UpdateTell`: the same two failures give one post in each channel. A text with paths below both homes, and with paths that only look like
-  them. `off` posts nothing. An open point is not posted. The new restart text.
+- `UpdateTell`: `off` posts nothing. An open point is not posted. The new restart text. The cases of this section for two failures
+  with another random name and for paths are replaced by the tests of 12.80.
 - The other classes of 12.67 and 12.68 assert `open` in each whole object, and the new restart text in the output and in `update.json`.
 
 `tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: `waiting`, one open point below the restart, two open points, `off` without and
@@ -9083,7 +9079,50 @@ Reserved for issue #155. Not built yet.
 
 ### 12.80 A channel gets a fixed text when an update stops, and the reason stays on the page
 
-Reserved for issue #166. Not built yet.
+This section changes the texts for `stopped` and `failed` of 12.68, and it replaces the rules of 12.68 and 12.72 that changed
+the reason for a channel.
+
+**Cause** (issue #166, finding T3 of the review of #158). A channel got the reason of a `stopped` or a `failed`. The reason is
+the last line of another program. `projects.py` took card ids, board names and paths out of it. The slug, the name and the
+clone of another project went through, and so did a board name in upper case. No way is known in which such a word gets into
+the reason today. But a list of forbidden words cannot be complete.
+
+#### Behaviour
+
+`projects.py update --tell` posts one of two fixed texts. `<new>` is the first 7 characters of the commit, or
+`(unknown commit)` without one.
+
+For `stopped`:
+
+```
+issue-flow <new> is on this machine and not in use. The version before stays in use. The Projects page has the reason.
+```
+
+For `failed`:
+
+```
+issue-flow <new> is on this machine and not in use. Some files can be new already. The Projects page has the reason.
+```
+
+- Only the commit is put into a text for a channel. The text for a restart (12.72) does not change.
+- The output of `update`, `update.json` and the page keep the whole reason.
+- A second result with another reason and the same commit gives the same text. So a channel gets it once. This is wanted,
+  because the page has the newer reason.
+- A `stopped` and then a `failed` have two texts. So a channel gets two posts.
+- `projects.py` no longer replaces card ids, board names or paths in a reason.
+
+#### Tests
+
+`tests/test_update_command.py`, class `UpdateTell`, with the fake Discord server. Each post is asserted as a whole.
+
+- `stopped` and `failed`, each with a known commit and with an unknown one. `update` always has a commit for `stopped`, so
+  the test for an unknown one calls `tell_channels` itself.
+- A reason with a card id, a board, the board in upper case, the slug, the name and the clone path of another project, an
+  address with a password and a path in the home folder. The post has the fixed text and none of these. `update.json` has
+  the reason as before.
+- Two results with another reason and the same commit give one post in each channel. A `stopped` and then a `failed` give two.
+- Each constant that `tell_channels` posts has one field. With a marker in place of each constant, the post is the marker
+  with the commit and nothing more.
 
 ### 12.81 The notes that PM sessions wrote into their installed skill go into the repository
 

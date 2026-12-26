@@ -6677,11 +6677,16 @@ INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a p
 BOARD_GONE = "the board {} of the project {} is not there"
 UNINSTALLED = ("issue-flow was uninstalled on this machine, and nothing is updated. "
                "Remove the plugin: hermes -p default plugins remove issue-flow")
-# The texts for the Discord channels (contract 12.68).
+# The texts for the Discord channels (contracts 12.68 and 12.80). Only the commit is put into them. A reason comes from
+# the output of another program and can name another project, so no channel gets it.
 TELL_RESTART = ("issue-flow {} is in use on this machine. Please restart the gateway at a quiet moment: "
                 "a plugin of issue-flow still runs the old version.")
-TELL_NOT_IN_USE = "issue-flow {} is on this machine and not in use: {}. {}"
-TELL_ENDS = {"stopped": "The version before stays in use.", "failed": "Some files can be new already."}
+TELL_NOT_IN_USE = {
+    "stopped": ("issue-flow {} is on this machine and not in use. The version before stays in use. "
+                "The Projects page has the reason."),
+    "failed": ("issue-flow {} is on this machine and not in use. Some files can be new already. "
+               "The Projects page has the reason."),
+}
 # Where Hermes is on this machine and how it is managed: the names that Hermes itself keeps for a card
 # (hermes_cli/kanban_worker_env.py:35-45), without the ones that name a home, a scratch folder or a board.
 HOST_VARIABLES = ("HERMES_RUNTIME_DIR", "HERMES_INSTALL_ROOT", "HERMES_PYTHON_SRC_ROOT", "HERMES_DATA_DIR_SUFFIX",
@@ -6905,34 +6910,14 @@ def save_told(path, told, to_tell):
 def same_names(home, text):
     """A text of `install.sh` with `*` for the random part of the name of a temporary folder.
 
-    With the random part, the same failure would be a new text at each run, and each channel would get it again."""
+    With the random part, the same failure would be a new text at each run."""
     text = re.sub(r"\.issue-flow-install\.[A-Za-z0-9]{6}(?![A-Za-z0-9])", ".issue-flow-install.*", text)
     for flow in {str(home / "issue-flow"), os.path.realpath(home / "issue-flow")}:
         text = re.sub(rf"({re.escape(flow)}/update-)[a-z0-9_]{{8}}(?![a-z0-9_])", r"\1*", text)
     return text
 
 
-def hide_paths(home, reason):
-    """The reason without the Hermes home and without the home folder of the user, which a channel must not see."""
-    user = os.path.expanduser("~")
-    for folder, name in ((home, "<Hermes home>"), (user, "~")):
-        for form in sorted({str(folder), os.path.realpath(folder)} - {"/"}, key=len, reverse=True):
-            reason = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-]|\.\w)", lambda _: name, reason)
-    return reason
-
-
-def hide_work(data, reason):
-    """The reason without card ids and without the names of the boards of the registry.
-
-    Each channel belongs to one project, and the reason comes from the output of another program."""
-    reason = re.sub(rf"(?<![A-Za-z0-9]){CARD_ID.pattern}(?![A-Za-z0-9])", "***", reason)
-    for board in {entry.get("board") for entry in data["projects"]}:
-        if isinstance(board, str) and board:
-            reason = re.sub(rf"(?<![\w-]){re.escape(board)}(?![\w-])", "***", reason)
-    return reason
-
-
-def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
+def tell_channels(home, state, commit, applied=None, restart=False):
     """Post the text of this result in the channel of each project of this machine that has not got it yet
     (contract 12.68). Returns `notTold`: [{"slug", "error"}].
 
@@ -6946,17 +6931,15 @@ def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
     in_use = commit if state == "applied" else applied
     text = TELL_RESTART.format(in_use[:7]) if in_use else None
     again = state in ("current", "waiting") and text is not None and to_tell["message"] == text
-    if not (again or restart or state in TELL_ENDS):
+    if not (again or restart or state in TELL_NOT_IN_USE):
         save_told(path, told, {"message": None, "channels": []})
         return []
     try:
         data = load_registry(home)
     except ProjectsError as error:
         return [{"slug": None, "error": str(error)}]
-    if state in TELL_ENDS:
-        # The paths first: the name of a board can be a part of one, and then the path would not be found.
-        text = TELL_NOT_IN_USE.format(commit[:7] if commit else "(unknown commit)",
-                                      hide_work(data, hide_paths(home, reason)), TELL_ENDS[state])
+    if state in TELL_NOT_IN_USE:
+        text = TELL_NOT_IN_USE[state].format(commit[:7] if commit else "(unknown commit)")
     done = told["channels"] if told["message"] == text else []
     slugs = {}          # channel: the first project that has it
     for entry in data["projects"]:
@@ -6990,42 +6973,42 @@ def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
 def cmd_update(home, args):
     home = Path(os.path.abspath(home))
     if not args.tell:
-        return bring_into_use(home)[0]
+        return bring_into_use(home)
     try:
-        out, reason = bring_into_use(home)
+        out = bring_into_use(home)
     except UpdateFailure as error:
-        not_told = tell_channels(home, "failed", error.commit, reason=str(error))
+        not_told = tell_channels(home, "failed", error.commit)
         if not_told:
             raise PartialFailure(str(error), {"notTold": not_told})
         raise
-    not_told = tell_channels(home, out["state"], out["checkout"], out["applied"], out["restart"], reason)
+    not_told = tell_channels(home, out["state"], out["checkout"], out["applied"], out["restart"])
     return dict(out, notTold=not_told) if not_told else out
 
 
 def bring_into_use(home):
-    """(the output of `update`, the reason of a `stopped` or None). A failure raises UpdateFailure."""
+    """The output of `update`. A failure raises UpdateFailure."""
     commit, folder = checkout_commit(home), tracked_folder(home)
     if is_uninstalled(home):
-        return update_result(home, "off", commit, UNINSTALLED), None
+        return update_result(home, "off", commit, UNINSTALLED)
     if commit is None:
         raise update_failure(home, None, "there is no tracked install: " + (
             f"the commit of {folder} cannot be read" if folder.exists() else f"{folder} is missing"))
     if applied_commit(home) == commit:
         points = last_open(home, read_quiet(home / "issue-flow" / "update.json"))
-        return update_result(home, "current", commit, IN_USE.format(commit[:7]), points=points), None
+        return update_result(home, "current", commit, IN_USE.format(commit[:7]), points=points)
     busy, _ = look_at_boards(home)
     if busy:
-        return waiting_result(home, commit, busy), None
+        return waiting_result(home, commit, busy)
     registry_path(home).parent.mkdir(parents=True, exist_ok=True)
     done, busy = run_installer(home)
     stderr = same_names(home, done.stderr)
     stop = next((line for line in reversed(stderr.splitlines()) if line.startswith(INSTALL_STOP)), None)
     if done.returncode == 3 and busy:
-        return waiting_result(home, commit, busy), None
+        return waiting_result(home, commit, busy)
     if done.returncode == 3 and stop:
         reason = remote_reason(stop[len(INSTALL_STOP):], None, INSTALL_LINE_MAX)
         message = f"issue-flow {commit[:7]} is here and not in use: {reason}."
-        return update_result(home, "stopped", commit, message), reason
+        return update_result(home, "stopped", commit, message)
     if done.returncode != 0:
         line = remote_reason(stderr, None, INSTALL_LINE_MAX) or f"install.sh ended with exit {done.returncode}"
         raise update_failure(home, commit, f"issue-flow {commit[:7]} is not completely in place: {line}; "
@@ -7045,7 +7028,7 @@ def bring_into_use(home):
         message.append(NEED_RESTART)
     points = [remote_reason(same_names(home, line[len(INSTALL_OPEN):]), None, INSTALL_LINE_MAX)
               for line in lines if line.startswith(INSTALL_OPEN)]
-    return update_result(home, "applied", commit, " ".join(message), restart, [*filter(None, points), *gone]), None
+    return update_result(home, "applied", commit, " ".join(message), restart, [*filter(None, points), *gone])
 
 
 def main_state(home, record, commit):
