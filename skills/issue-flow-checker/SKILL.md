@@ -90,7 +90,7 @@ The PM created a detached worktree at `headSha` before your run and started you 
 not create it, move it or remove it. The PM removes it after your verdict.
 
 1. Run `pwd`. That path is your worktree root. Every command runs inside it, except the
-   writes to your scratch directory.
+   writes to your scratch directory and the build of the base (step 3).
 2. Fetch, and confirm the commit, in one call:
    `git fetch <remote> && git rev-parse HEAD`.
 3. If the commit does not exist, or `HEAD` is not `headSha`, stop. Return the verdict
