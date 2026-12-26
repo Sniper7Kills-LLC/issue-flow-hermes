@@ -6,6 +6,7 @@
 #   config set KEY VALUE            appends "KEY: VALUE" to $HERMES_HOME/config.yaml (for KEY
 #                                   hooks.pre_tool_call, a hooks: block that replaces the file's
 #                                   top-level hooks: block, as the real CLI replaces the whole list;
+#                                   for hooks.pre_tool_call.N, the entry N of that list;
 #                                   FAKE_CONFIG_FAIL set: exit 1)
 #   config get --json KEY           the last value written for KEY (hooks.pre_tool_call: the JSON on
 #                                   the "  pre_tool_call: " line of the hooks: block) as JSON;
@@ -29,7 +30,21 @@ case "${1:-} ${2:-}" in
     ;;
   "config set")
     [ -z "${FAKE_CONFIG_FAIL:-}" ] || { echo "fake hermes: config set failed" >&2; exit 1; }
-    if [ "$3" = hooks.pre_tool_call ]; then
+    if [[ "$3" == hooks.pre_tool_call.* ]]; then       # one entry by its number, as the real CLI
+      [ -z "${FAKE_SET_DROPS:-}" ] || exit 0
+      python3 - "${HERMES_HOME:?}/config.yaml" "${3##*.}" "$4" <<'PY'
+import json, sys
+path, number, value = sys.argv[1:4]
+start = "  pre_tool_call: "
+lines = open(path).read().splitlines()
+at = next(i for i, line in enumerate(lines) if line.startswith(start))
+hooks = json.loads(lines[at][len(start):])
+hooks[int(number)] = json.loads(value)
+lines[at] = start + json.dumps(hooks)
+with open(path, "w") as fh:
+    fh.write("\n".join(lines) + "\n")
+PY
+    elif [ "$3" = hooks.pre_tool_call ]; then
       [ -z "${FAKE_SET_DROPS:-}" ] || exit 0
       python3 - "${HERMES_HOME:?}/config.yaml" "$4" <<'PY'
 import os, sys
