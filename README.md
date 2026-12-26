@@ -173,7 +173,7 @@ Use the line of point 1 there too, while no card runs. Then restart the gateway 
 - the profiles, with their models and credentials.
 
 The run replaces the skills, the guards, the scripts and the two plugins as a whole. A change that you
-made in one of them is lost.
+made in one of them is lost. An entry of a guard that you edited in a `config.yaml` is replaced too.
 
 A `SOUL.md` that differs from the one of the repository stays too, and no later update replaces it. The
 run prints a line that starts with `OPEN: the SOUL.md of` for each one. These lines stand directly before
@@ -243,8 +243,9 @@ To stop the updates of issue-flow, pin it to the commit in use. First read that 
 python3 ~/.hermes/issue-flow/projects.py version
 ```
 
-Take the value of `applied` as the commit id. When it is `null`, the last run did not end well: use point 6
-with the commit that you want.
+Take the value of `applied` as the commit id. When it is `null`, the commit in use is not known, for example
+because the last run did not end well or `./install.sh` ran without `--all`. Then use point 6 with the commit
+that you want.
 
 ```bash
 hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id>
