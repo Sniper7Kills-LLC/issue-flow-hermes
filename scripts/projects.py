@@ -3940,6 +3940,18 @@ def idea_folder(folder, name, client):
     return True
 
 
+def layout_commits(folder):
+    """The full ids of the commits of the folder that changed the layout and hold one, newest first (contract 12.61).
+
+    Every ref counts, and also a commit whose change a merge dropped. Raises ProjectsError when git fails.
+    """
+    where = f"docs/specs/{LAYOUT_FILE}"
+    git = [git_bin(), *NO_REPLACE, "-C", str(folder)]
+    # Not `git log`: the config of the folder can change what it shows.
+    changed = run([*git, "rev-list", "--all", "--full-history", "--date-order", "--", where]).stdout.split()
+    return [commit for commit in changed if run([*git, "ls-tree", commit, "--", where]).stdout]
+
+
 def idea_set_context(home, room_id, context):
     """Set the room's context when it differs from `context`. True when it was set."""
     have = room_call(home, "groups.state", {"room_id": room_id}).get("context") or {}
@@ -3977,6 +3989,11 @@ def cmd_idea_add(home, args):
     created = {"folder": False, "room": False, "kickoff": False}
     created["folder"] = idea_folder(folder, name, client_slug)
     try:
+        try:
+            # `idea remove` deleted what the registry knew of the earlier plans, and the folder still has them.
+            earlier = [] if created["folder"] else layout_commits(folder)
+        except ProjectsError:
+            raise ProjectsError("the earlier plans cannot be read")
         if interview and kickoff is not None:
             try:
                 idea_first_words(folder, name, client_slug, kickoff)
@@ -4006,7 +4023,7 @@ def cmd_idea_add(home, args):
                      "roomSeq": room_seq, "roomName": room_name,
                      "members": members, "status": "planning", "stage": "interview" if interview else "idea",
                      "round": 0,
-                     "projects": [], "createdAt": now()}
+                     "projects": [], "createdAt": now(), **({"earlierLayouts": earlier} if earlier else {})}
             ideas.append(entry)
             write_json_atomic(registry_path(home), data)
     except ProjectsError as error:
@@ -5457,9 +5474,12 @@ def had_private(data, layout, default_owner):
 
 
 def earlier_layouts(idea):
-    """The bytes of the layout at each commit that was approved or handed off. None for one that is not there."""
+    """The bytes of the layout at each earlier commit that the idea names. None for one that is not there.
+
+    These are the commits that were approved or handed off, and those that `idea add` found (contract 12.61).
+    """
     commits = [*(idea.get("approvedCommits") or []), idea.get("approvedCommit"), idea.get("handedOffCommit"),
-               *(idea.get("copies") or {}).values()]
+               *(idea.get("copies") or {}).values(), *(idea.get("earlierLayouts") or [])]
     for commit in dict.fromkeys(commit for commit in commits if commit):
         # Another value, for example a branch, could name a commit that nobody approved.
         known = isinstance(commit, str) and FULL_COMMIT.fullmatch(commit)
@@ -5467,7 +5487,7 @@ def earlier_layouts(idea):
 
 
 def has_private(data, idea, layout, default_owner):
-    """True when the plan can tell of a private repository (contract 12.57 and 12.59).
+    """True when the plan can tell of a private repository (contract 12.57, 12.59 and 12.61).
 
     Retired entries count, too: the plan still names their repositories. The visibility of a repository that has
     no entry any more is not known to the plan, so it counts as private. A private entry of an earlier plan counts

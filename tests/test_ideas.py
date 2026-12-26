@@ -582,6 +582,110 @@ class AddTests(Base):
         self.assertEqual((folder / "idea.md").read_text(), "# inventory\n")
 
 
+class AddAgainTests(Base):
+    """Contract 12.61: `idea add` on a folder that was there before stores the commits of its earlier layouts."""
+
+    MEMBERS = ["if-pm", "if-product", "if-architect", "if-architect-2", "if-challenger"]
+
+    def setUp(self):
+        super().setUp()
+        self.first = self.add()["idea"]
+        self.ok("idea", "remove", "--slug", "inventory")
+        self.dir = self.folder()
+        self.file = self.dir / "docs" / "specs" / "repositories.json"
+
+    def commit(self, message="change"):
+        self.git("add", "-A", cwd=self.dir)
+        self.git("commit", "-q", "-m", message, cwd=self.dir)
+        return self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+
+    def layout(self, name):
+        """Commit a layout with one entry of this name. Returns the commit."""
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        self.file.write_text(json.dumps({"repositories": [{"name": name}]}))
+        return self.commit(name)
+
+    def other_file(self):
+        (self.dir / "docs" / "notes.md").write_text("Notes.\n")
+        return self.commit()
+
+    def again(self):
+        """The whole entry after `idea add`, without its time."""
+        out = self.add()
+        self.assertEqual(out["created"], {"folder": False, "room": False, "kickoff": False})
+        self.assertEqual(self.read_registry()["ideas"], [out["idea"]])
+        entry = dict(out["idea"])
+        self.assertRegex(entry.pop("createdAt"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        return entry
+
+    def expected(self, **more):
+        return {"slug": "inventory", "client": "acme", "name": "inventory", "path": str(self.dir),
+                "room": "ifp-idea-acme-inventory", "roomSeq": 1, "roomName": "acme / inventory planning",
+                "members": self.MEMBERS, "status": "planning", "stage": "idea", "round": 0, "projects": [], **more}
+
+    def test_the_entry_has_the_commits_that_changed_the_layout(self):
+        one, two = self.layout("a"), self.layout("b")
+        self.other_file()
+        self.assertEqual(self.again(), self.expected(earlierLayouts=[two, one]))
+
+    def test_a_commit_that_only_another_branch_has_is_there(self):
+        one = self.layout("a")
+        self.git("checkout", "-q", "-b", "draft", cwd=self.dir)
+        two = self.layout("b")
+        self.git("checkout", "-q", "main", cwd=self.dir)
+        self.other_file()
+        self.assertEqual(self.again(), self.expected(earlierLayouts=[two, one]))
+
+    def test_a_new_folder_and_a_folder_without_a_layout_have_no_key(self):
+        self.assertNotIn("earlierLayouts", self.first)
+        self.file.parent.mkdir(parents=True)
+        self.other_file()
+        self.assertEqual(self.again(), self.expected())
+
+    def test_a_commit_that_deleted_the_layout_is_not_there(self):
+        one = self.layout("a")
+        self.file.unlink()
+        self.commit()
+        self.assertEqual(self.again(), self.expected(earlierLayouts=[one]))
+
+    def test_a_merge_that_dropped_a_layout_hides_no_commit(self):
+        one = self.layout("a")
+        self.git("checkout", "-q", "-b", "draft", cwd=self.dir)
+        two = self.layout("b")
+        self.git("checkout", "-q", "main", cwd=self.dir)
+        self.other_file()
+        self.git("merge", "-q", "-s", "ours", "-m", "merge", "draft", cwd=self.dir)
+        merge = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.git("branch", "-D", "draft", cwd=self.dir)
+        self.assertEqual(self.again(), self.expected(earlierLayouts=[merge, two, one]))
+
+    def test_git_replace_hides_no_commit(self):
+        one, two = self.layout("a"), self.layout("b")
+        self.other_file()
+        self.git("replace", "--graft", "HEAD", cwd=self.dir)            # the newest commit without a parent
+        self.assertEqual(self.git("rev-list", "--count", "HEAD", cwd=self.dir), "1\n")
+        listed = self.again()["earlierLayouts"]
+        self.assertEqual([commit for commit in listed if commit in (one, two)], [two, one])
+
+    def test_a_history_that_cannot_be_read_stops_before_the_room(self):
+        self.layout("a")
+        self.rooms.rooms.clear()
+        before, calls = self.registry.read_bytes(), len(self.gateway.requests)
+        for command in ("rev-list", "ls-tree"):
+            with self.subTest(command=command):
+                git = self.tmp / f"git-{command}"
+                git.write_text(f'#!/bin/sh\ncase " $* " in *" {command} "*) echo "fatal: broken" >&2; exit 128;; esac\n'
+                               'exec git "$@"\n')
+                git.chmod(0o755)
+                self.assertEqual(
+                    self.fails("idea", "add", "--client", "acme", "--slug", "inventory",
+                               env={"ISSUE_FLOW_GIT_BIN": str(git)}),
+                    f"projects.py: the earlier plans cannot be read; the planning folder {self.dir} is in place, "
+                    "run the same command again\n")
+                self.assertEqual(self.registry.read_bytes(), before)
+                self.assertEqual((len(self.gateway.requests), self.rooms.rooms), (calls, {}))
+
+
 class ShowTests(Base):
     def setUp(self):
         super().setUp()

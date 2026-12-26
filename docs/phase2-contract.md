@@ -837,7 +837,7 @@ and a repository layout.`
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `idea add --client C --slug S [--name N] [--members P,P,...] [--kickoff TEXT \| --kickoff-file F]` | 1. Validate names; `name` defaults to the slug; refuse an idea slug that exists. Members: 2 to 6 profile names (`[a-z0-9][a-z0-9-]{0,40}`), no repeat, the `pmProfile` among them; each must be a directory under `<home>/profiles/`, else exit 1 naming the missing ones and `install.sh`. A kickoff is 1 to 8000 characters. 2. Client: created when unknown, as `add` does; its entry is written with the idea entry at step 8, so a failed run leaves no client. 3. Folder `<client dataDir or settings dataDir>/<client>/_planning/<slug>`: absent or empty: create it, `git init -b main`, write `idea.md` (`# <name>`, an empty line, `Client: <client>`, an empty line, `## The operator's words`, an empty line), `git add idea.md`, commit `idea: start`. A folder that is a git repository and holds `idea.md` is reused unchanged (a rerun), except that a repository with no commit gets the `idea: start` commit. Any other non-empty folder: exit 1. 4. `groups.capabilities`: every member must be in `seatable_profiles`, else exit 1 naming those that are not and that the gateway does not serve them. 5. `groups.create`. 6. `groups.state`; when the context differs from purpose, notes, routing `lead` and the PM as lead: `groups.context`. 7. With a kickoff: `groups.send`. 8. Write the registry entry, last. A failure after step 3 says the folder is in place; a second run finishes the job (every step is safe to repeat). | `{"idea": {...}, "created": {"folder": bool, "room": bool, "kickoff": bool}, "open": "Webapp > Bots > <room name>"}` |
+| `idea add --client C --slug S [--name N] [--members P,P,...] [--kickoff TEXT \| --kickoff-file F]` | 1. Validate names; `name` defaults to the slug; refuse an idea slug that exists. Members: 2 to 6 profile names (`[a-z0-9][a-z0-9-]{0,40}`), no repeat, the `pmProfile` among them; each must be a directory under `<home>/profiles/`, else exit 1 naming the missing ones and `install.sh`. A kickoff is 1 to 8000 characters. 2. Client: created when unknown, as `add` does; its entry is written with the idea entry at step 8, so a failed run leaves no client. 3. Folder `<client dataDir or settings dataDir>/<client>/_planning/<slug>`: absent or empty: create it, `git init -b main`, write `idea.md` (`# <name>`, an empty line, `Client: <client>`, an empty line, `## The operator's words`, an empty line), `git add idea.md`, commit `idea: start`. A folder that is a git repository and holds `idea.md` is reused unchanged (a rerun), except that a repository with no commit gets the `idea: start` commit. For a folder that is reused, the entry gets the commits of its earlier layouts as `earlierLayouts` (12.61). Any other non-empty folder: exit 1. 4. `groups.capabilities`: every member must be in `seatable_profiles`, else exit 1 naming those that are not and that the gateway does not serve them. 5. `groups.create`. 6. `groups.state`; when the context differs from purpose, notes, routing `lead` and the PM as lead: `groups.context`. 7. With a kickoff: `groups.send`. 8. Write the registry entry, last. A failure after step 3 says the folder is in place; a second run finishes the job (every step is safe to repeat). | `{"idea": {...}, "created": {"folder": bool, "room": bool, "kickoff": bool}, "open": "Webapp > Bots > <room name>"}` |
 | `idea list [--client C] [--state]` | The entries, each with `planCommit` (12.58). With `--state`, each gets `state` as `idea show` does; the warnings are joined with `; ` in one top-level `"warning"`. | `{"ideas": [...]}` |
 | `idea show --slug S` | The entry, with `planCommit` (12.58), and `state`: `{"folder": {"exists": bool, "spec": bool (docs/specs/spec.md is a file), "specStatus": front-matter status or null, "repositories": n or null (entries of docs/specs/repositories.json when it parses as a list or as an object with a `repositories` list)}, "room": {"working": bool, "blocked": bool, "pendingActions": n, "latestSeq": n, "messages": n (user and member messages), "lastActivity": "settled" \| "bounded" \| null (status of the last `room.activity` event after the last `message.user`), "waitingForOperator": bool (not working, and the last member message after the last user message contains `@user`), "lastMessageAt": ISO time or null} \| null}`. A gateway that cannot be reached, or a room it does not know, gives `"room": null` and a top-level `"warning"`; it is not an error. | `{"idea": {...}, "state": {...}}` |
 | `idea say --slug S (--text T \| --text-file F)` | Post one operator message to the room (`groups.send`, 1 to 8000 characters, surrounding white space removed). The `event_id` is random: the same text twice is two messages. | `{"slug", "seq": n}` |
@@ -6124,7 +6124,8 @@ An internal repository gets the copy only when nothing of the plan is private. T
 - a project of the idea (12.31) whose repository has no entry in the layout, whatever GitHub says;
 - a name in `copies` of the idea that is the `name` of no entry;
 - a slug in `projects` of the idea that belongs to no project and to no entry. Its project was removed;
-- a private entry of an earlier approved plan that the present layout does not have (12.59).
+- a private entry of an earlier approved plan that the present layout does not have (12.59). When the idea was
+  removed and added again, each earlier layout of its folder counts (12.61).
 
 A private entry that the operator changes to `internal` and approves counts as internal. That is his decision.
 It keeps its name and its repository. With another name or another repository, 12.59 counts the old entry as
@@ -6318,6 +6319,8 @@ approvals:
 - An entry of an older version has only `approvedCommit`. The next approval puts that commit before its own.
 - A commit that is approved again is in the list once, at its first place.
 - `idea amend` and `idea restart` do not change the list. `idea show` and `idea list` give it with the entry.
+- `idea remove` deletes the list with the entry. A later `idea add` on the same folder stores `earlierLayouts`
+  (12.61), and the commits of that list are read, too.
 
 The dry run and the run read `docs/specs/repositories.json` at these commits of the planning folder: each one
 of `approvedCommits`, `approvedCommit`, `handedOffCommit` and the values of `copies`. The reads do not follow
@@ -6468,7 +6471,68 @@ a refused merge, and a promotion.
 
 ### 12.61 The earlier layouts of an idea that is added again
 
-Reserved for issue #113. Not built yet.
+This section extends 12.3, 12.54, 12.57 and 12.59.
+
+**Cause** (issue #113, finding 1 of the audit of `dev` at a93c1cd). The hand-off learns from the entry of the
+idea which plans were approved before (12.59). `idea remove` deletes the entry and keeps the planning folder.
+`idea add` with the same client and slug takes the same folder, and its new entry had no history. So these steps
+gave an internal repository the whole plan, with the feature file of a private one:
+
+1. The operator approves a plan with a private and an internal repository. No hand-off runs.
+2. `idea remove`, then `idea add` with the same client and slug.
+3. The private entry is deleted from `docs/specs/repositories.json`. Its feature file stays.
+4. The operator approves, and the hand-off runs.
+
+#### The list `earlierLayouts`
+
+When `idea add` takes a planning folder that was there before, it reads the history of
+`docs/specs/repositories.json` in that folder. The new entry gets the list `earlierLayouts`: the full ids of the
+commits that changed this file, newest first.
+
+- Each commit that a ref of the folder reaches counts, also on another branch.
+- A merge hides no commit. A merge commit is in the list, too, when its file differs from the one of a parent.
+- `git replace` hides no commit (12.57).
+- A commit that deleted the file is not in the list.
+- When there is no such commit, the entry has no key `earlierLayouts`. The same is true for a new folder.
+
+`idea show` and `idea list` give the list with the entry. `idea amend`, `idea restart`, `idea approve` and the
+hand-off do not change it. `idea remove` stays as it is: the folder holds the history. So an entry that an older
+version removed is covered, too.
+
+The dry run and the run read the layout at each commit of `earlierLayouts`, next to the commits of 12.59. The
+rules of 12.59 say what counts as private there. So a private entry that left the plan closes the copy for
+internal repositories. An entry with the same name and repository that is `internal` or `public` now does not.
+
+#### When git fails
+
+`idea add` reads the history before it makes a room or writes the registry. When git cannot give the history, it
+stops with exit 1:
+
+```
+projects.py: the earlier plans cannot be read; the planning folder /srv/x/_planning/inventory is in place, run the same command again
+```
+
+#### Limits
+
+- The list has drafts that nobody approved, too. After `idea remove` and `idea add`, a private entry of a draft
+  that left the plan closes the copy for internal repositories. To open it, keep the entry, and approve it with
+  its new visibility (12.59).
+- A draft whose layout cannot be read closes the copy, too, as in 12.59. A layout that names no repository is
+  such a draft. No later approval opens the copy again.
+- A commit that no ref reaches any more is not found, for example after a rewritten history.
+
+The plugin version does not change.
+
+#### Tests
+
+- `tests/test_handoff.py` `AddedAgain`: the four steps with the commands. The dry run has `copy` false, and the
+  internal repository has no copy and no text of the private entry. A private draft that nobody approved. A
+  history without a private entry, and a private entry that is internal now: the internal repository gets its
+  copy. The list after `idea approve`, a hand-off, `idea amend` and `idea restart`.
+- `tests/test_ideas.py` `AddAgainTests`: the whole entry with two commits of the layout and a later commit of
+  another file. A commit that only another branch has, a commit that deleted the file, a merge that dropped a
+  change, and `git replace`. No key for a new folder and for a folder without the file. The exact text when each
+  of the two git commands fails, with no call to the gateway and the same registry file.
 
 ### 12.62 The hold on dev during a promotion
 
