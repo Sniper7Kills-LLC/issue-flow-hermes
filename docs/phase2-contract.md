@@ -873,6 +873,8 @@ room turn does not use platform `cli`; `gateway/session_hosted_rpc.py:98-99`).
 
 ### 12.5 Ideas on the Projects page
 
+For the controls after approval, see 12.34.
+
 Rules of 10.4, 10.5, 11.5 and 11.6 apply (plain route functions that raise `PluginError`, a
 thin FastAPI layer, one `projects.py` call for each route, the page's cleanup rules).
 Existing routes and their responses do not change.
@@ -1254,8 +1256,7 @@ status 409.
 - A stepper of the six stages with the current one marked, the round number beside
   Clarifications and Review, and one sentence for what happens now: "The team is working."
   / "5 questions for you (3 must be answered before a plan)." / "No open question: the
-  plan can be written." / "The plan is ready for your approval." / "Approved. Creating the
-  projects is not built yet."
+  plan can be written." / "The plan is ready for your approval." After approval, see 12.34.
 - `action` `answer`: a **Questions** form: the open questions grouped by subject, blocking
   first and marked "needed for the plan". For each: the text, the `why` line, the options
   as radio controls with "Recommended" and its reason on the recommended one (nothing is
@@ -3477,7 +3478,58 @@ No test reads a real idea or a real room.
 
 ### 12.34 The page: hand-off and amendment
 
-Reserved for issue #29. Not built yet.
+Approval alone makes no projects. The owner checks the plan before a write to GitHub.
+For `approved`, the page says "The plan is approved. Create its projects." The current stage is Projects.
+While the team works, the page keeps "The team is working."
+"Show what will be made" sends `POST /ideas/{slug}/hand-off` with `{"dryRun":true}` (12.32).
+The table shows Repository, Client (with "(new)" for a new client), Visibility and What happens:
+
+- `create`: "will be made".
+- `empty`: "is there and empty".
+- `project`: "has a project already". For an update, it says "gets the new plan".
+- `retired`: "retired". The count excludes these rows.
+- `refused`: the reason. Instead of the create control, show "Change the plan first: N repositories cannot be made."
+
+"Also make a Discord channel for each project" starts off. N counts only `create` and `empty` rows.
+If the idea has `handedOffCommit` or N is zero, the plan is an update.
+A first hand-off can fail after it makes one project. That project alone does not mean the plan is an update.
+
+- "Create the projects (N)" asks "Create N repositories on GitHub and register N projects?"
+- If N is zero, "Update the projects" asks "Update the projects from this plan?"
+- If N is positive, "Update the projects" asks "Update the projects from this plan, and create N repositories on GitHub?"
+
+Before a run, "Cancel" returns to the table.
+"Confirm" sends `{"discordCreate":bool}` to the same route once. The page says "This can take minutes."
+
+A run that fails can make some projects first. The count of the table is then old.
+
+- The page shows the reason and the count from the route.
+- Below them, "The run stopped. Continue makes what is left." replaces the question with the count.
+- "Continue" repeats the same request. Each failure shows its own reason. While the request runs, the sentence is not there.
+- After each failure, the page reads the idea again. "Continue" is disabled until the answer is there.
+- The reason, "Continue" and the text in "Change the spec" stay through this read.
+- If the idea is now `handed-off`, the page shows its projects and not the reason or "Continue". The text stays.
+- "Cancel" drops the table, the reason and the choice for the Discord channels. The view is as before the first "Show what will be made".
+- A new "Show what will be made" gives the new count. Its table replaces the old table and "Continue".
+- If "Show what will be made" fails, the page shows that reason. It does not read the idea again.
+  The reason of a stopped run and "Continue" stay.
+
+On success, drop the table and read the idea again. For `handed-off`, show "The projects are made." Mark Projects as done.
+"Show project <slug>" opens the Projects tab and filters the list to that project.
+"Show all projects" clears the filter. If the registry lacks the project, the page says
+"Project <slug> is not in the registry. Select Show all projects."
+
+Only these two statuses show "Change the spec" with a character count and this hint:
+"The team revises the plan and asks you about what is open. Then you approve it again. The projects keep working until you update them."
+"Send to the team" needs 1 to 4000 characters. It sends `POST /ideas/{slug}/amend` with `{"text":<exact text>}`.
+Keep the text on error. On success, read the process again. The cleanup rules of 11.6 apply.
+Use labels, theme colors and a table that wraps at 400 pixels and at full width.
+
+`DesktopHalf` runs `driver.mjs` with the fake SDK. It checks the rows, messages, stages and project controls.
+It checks the requests, confirmation, double click, retry, text limits and the PM conversation cases of 12.38.
+It checks the count after a partial first hand-off and the questions for updates with and without new repositories.
+After a stopped run, it checks the sentence beside "Continue", the missing count, a second failure and the success.
+It checks "Cancel" with a new count, a failed preview, the text that stays, and a lost answer of a complete hand-off.
 
 ### 12.35 The hand-off to another machine
 
@@ -3676,6 +3728,10 @@ For a local project, the Spec view offers one action for a spec that still needs
 With no open comments, it shows "Approve the spec". With open comments, it shows
 "Ask for a revision". A Discord channel is optional. If the page cannot read the comments,
 it shows the error instead. With a PM conversation, 11.8 still applies.
+
+While `GET pm-session` runs, disable both actions. Do not open a new chat.
+If the request fails, proceed as without a conversation. For an unfinished plan, "Next step"
+checks for a conversation even without a spec. If one exists, show "Open the PM conversation".
 
 Without a conversation, the action opens `host.newChat(profile)` with the PM profile.
 The page puts this first line in the message box. `show` and `list` give `state.planning.skill`
