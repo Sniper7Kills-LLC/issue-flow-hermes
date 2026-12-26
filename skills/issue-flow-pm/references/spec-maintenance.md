@@ -47,7 +47,14 @@ product*: an FR was dropped, acceptance criteria were renegotiated, an interface
 changed, a data-model field was added or removed. That is a `features/*.md` **or `spec.md`
 itself** — its `## Terms` table, data model and cross-cutting concerns are read by every
 worker and by `spec-to-issues`, so a contract that changed there misbuilds the next feature
-as surely as one in a feature file. In that case file a `type:spec-update` issue:
+as surely as one in a feature file. In that case file a `type:spec-update` issue.
+
+**`docs/specs/program/` is the exception.** It is a read-only copy of the main plan. A wrong
+text in `docs/specs/program/` is no `type:spec-update` issue of this repository. A change of
+the main plan goes to the owner of the idea ([../SKILL.md](../SKILL.md), *A project that is
+part of a plan* point 4).
+
+The issue:
 
 - Title: `Spec update: <feature> — <what changed>`, or `Spec update: spec.md — <what
   changed>` for a spec-level divergence.

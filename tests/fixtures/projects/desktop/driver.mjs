@@ -898,16 +898,18 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   const counts = () => Object.fromEntries(PM_LABELS.map(l => [l, count(l)]))
   const snapshot = h => ({ opened: JSON.parse(JSON.stringify(host().opened)), drafts: JSON.parse(JSON.stringify(host().drafts)), toasts: JSON.parse(JSON.stringify(host().toasts)), clip: h.clipboard.slice(), newChats: host().newChats.length })
   // a loaded page whose pm-session requests are answered: gadgets (spec) and widgets (plan) with `sessions`
-  async function withPm(sessions = { gadgets: SESSION, widgets: SESSION }, spec = SPEC, ctxOpts = {}) {
+  async function withPm(sessions = { gadgets: SESSION, widgets: SESSION }, spec = SPEC, ctxOpts = {}, gadgets = {}) {
     resetHost()
+    const projects = REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, ...gadgets } : p)
     const h = makeCtx('pending', ctxOpts); mountRoot(h)
     await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
-    await reply(h, '/projects?cards=false', { projects: REGISTRY })
-    await reply(h, '/projects?cards=true', { projects: REGISTRY.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
+    await reply(h, '/projects?cards=false', { projects })
+    await reply(h, '/projects?cards=true', { projects: projects.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
     await reply(h, '/discord/channels', CHANNELS)
     for (const slug of ['widgets', 'gadgets', 'zed']) {
       if (!h.calls.some(c => !c.done && c.path === '/projects/' + slug + '/pm-session')) continue
       const s = sessions[slug]
+      if (s === 'pending') continue
       if (s instanceof Error) await fail(h, '/projects/' + slug + '/pm-session', s)
       else await reply(h, '/projects/' + slug + '/pm-session', { session: s === undefined ? null : s })
     }
@@ -930,7 +932,60 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     s.asked = h.calls.filter(c => c.path.endsWith('/pm-session')).map(c => [c.options.method, c.path, c.options.body === undefined ? null : c.options.body])
   }
 
-  // no session: the present controls, unchanged
+  s.pending = []
+  for (const open of [0, 1]) {
+    for (const failed of [false, true]) {
+      const h = await withPm({ gadgets: 'pending' }, open ? SPEC : { ...SPEC, open, comments: [] })
+      const label = open ? 'Ask for a revision' : 'Approve the spec'
+      const disabled = buttonDisabled(label)
+      button(label).props.onClick(); render(); await more()
+      const before = [disabled, host().newChats.length, host().opened.length]
+      if (failed) await fail(h, '/projects/gadgets/pm-session', new Error('Unavailable.'))
+      else await reply(h, '/projects/gadgets/pm-session', { session: SESSION })
+      await clickLast(label)
+      s.pending.push([before, host().newChats.length, host().drafts.map(d => d[0])])
+    }
+  }
+  {
+    const h = await loaded([w('early', 'acme', { state: { exists: true, spec: false, planning: { stage: 'interview', openQuestions: 1 } } })])
+    if (pmPaths(h).includes('/projects/early/pm-session')) await reply(h, '/projects/early/pm-session', { session: SESSION })
+    s.early = [pmPaths(h), count('Open the PM conversation')]
+  }
+  s.fresh = []
+  for (const discordChannel of [null, '123456789012345678']) {
+    for (const open of [0, 1]) {
+      const h = await withPm({}, open ? SPEC : { ...SPEC, open, comments: [] }, {}, { discordChannel })
+      const before = h.calls.length
+      await clickLast(open ? 'Ask for a revision' : 'Approve the spec')
+      s.fresh.push({ ...snapshot(h), profiles: host().newChats.slice(), requests: h.calls.length - before })
+    }
+  }
+  s.resume = []
+  for (const waitingFor of ['answers', 'approval', null]) {
+    const planning = { skill: 'project-inherit', stage: waitingFor === 'answers' ? 'interview' : waitingFor ? 'review' : 'approved', waitingFor, openQuestions: 2 }
+    const h = await withPm({}, SPEC, {}, { state: { ...REGISTRY[1].state, configured: true, planning } })
+    const label = 'Go on with the plan'
+    if (waitingFor) {
+      await clickLast(label)
+      await clickLast('Ask for a revision')
+    }
+    s.resume.push({ count: count(label), messages: findAll('span', n => /^(Planning is at|The spec waits)/.test(textOf(n))).map(textOf),
+      profiles: host().newChats, drafts: host().drafts, clip: h.clipboard })
+  }
+  s.fallback = []
+  for (const missing of [true, false]) {
+    const saved = sdk.host.newChat
+    if (missing) sdk.host.newChat = undefined
+    const h = await withPm({}, SPEC, {}, { discordChannel: '123456789012345678' })
+    sdk.host.newChat = saved
+    host().newChatFails = true
+    await clickLast('Ask for a revision')
+    await clickLast('Copy the text')
+    await clickLast('Copy the command')
+    s.fallback.push({ clip: h.clipboard, visible: h.clipboard.map(value => findAll('div', n => textOf(n) === value).length),
+      drafts: host().drafts, failed: pageText().includes('Could not open a chat: no chat') })
+  }
+  // A failed lookup also counts as no session.
   {
     const h = await withPm({ gadgets: null, widgets: null })
     s.noSession = { counts: counts(), text: pageText().includes('puts the text in its message box'), snap: snapshot(h), handOff: pageText().includes('I left 1 review comment on the spec. Revise.') }
@@ -1459,6 +1514,292 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   ]
   const questionsReply = (slug, questions = Q, extra = {}) => ({ slug, process: proc({ openQuestions: questions.length }), questions, answered: 0, problem: null, ...extra })
 
+  // Contract 12.34: the owner checks the plan before a write.
+  const approved = idea('stock', 'acme', { status: 'approved' })
+  const ready = proc({ stage: 'approved', action: 'hand-off' })
+  const path = '/ideas/stock/hand-off'
+  const preview = states => ({ clients: [{ slug: 'acme', new: true }], repositories: states.map((item, i) => {
+    const [state, sendTo = null] = [].concat(item) // ['project', id]: a project that waits for its transfer
+    return { repository: 'acme/tool-' + i, client: 'acme', visibility: 'private', state, reason: state === 'refused' ? 'Wrong owner.' : null, sendTo }
+  }) })
+  const hand = out.scenarios.handOff = {}
+  const made = { ...approved, status: 'handed-off', projects: ['widgets', 'gadgets'] }
+  const finished = { ...ready, action: 'none', waitingOn: 'nobody' }
+  const half = { ...approved, projects: ['widgets'] }
+  const stoppedRun = reason => new Error('500: {"detail":"' + reason + ' 1 of 2 repositories are done; run the same command again to continue"}')
+  {
+    const h = await viewLoaded(approved, entry(approved, ready))
+    const n = h.calls.length
+    await click('Show what will be made')
+    hand.preview = summary(h, n)
+    await reply(h, path, preview(['create', 'empty', 'project', 'refused']))
+    hand.rows = findAll('tr').map(row => inRow(row, 'td').map(cell => textOf(cell).trim())).filter(row => row.length)
+    hand.blocked = pageText()
+    hand.create = visibleButtons().filter(b => b.startsWith('Create the projects'))
+  }
+  {
+    const h = await viewLoaded(approved, entry(approved, ready))
+    await click('Show what will be made')
+    await reply(h, path, preview(['create', 'empty']))
+    hand.initial = byId('ifp-hand-discord').props.checked
+    await check('ifp-hand-discord', true)
+    const n = h.calls.length
+    await click('Create the projects (2)')
+    hand.confirm = [pageText(), summary(h, n)]
+    const send = button('Confirm').props.onClick
+    send(); send(); render(); await settle()
+    hand.running = [pageText(), summary(h, n), buttonDisabled('Confirm')]
+    await fail(h, path, stoppedRun('Push failed.'))
+    hand.reading = [pageText(), buttonDisabled('Continue')]
+    await reply(h, '/ideas/stock', entry(half, ready))
+    hand.failure = pageText()
+    await click('Continue')
+    hand.again = pageText()
+    await fail(h, path, stoppedRun('Quota reached.'))
+    await reply(h, '/ideas/stock', entry(half, ready))
+    hand.secondFailure = pageText()
+    await click('Continue')
+    await reply(h, path, { projects: ['widgets', 'gadgets'], status: 'handed-off' })
+    hand.retry = summary(h, n + 1)
+    hand.finishing = pageText()
+    await reply(h, '/ideas/stock', entry(made, finished))
+    hand.done = [pageText(), findAll('li')[4].props['aria-current'] || null, flat(findAll('li')[4])]
+  }
+  // A view with a run that stopped. The idea is read again and gives `after`.
+  const stopped = async (after, process) => {
+    const h = await viewLoaded(approved, entry(approved, ready))
+    await type('ifp-amend', 'Keep this text.')
+    await click('Show what will be made')
+    await reply(h, path, preview(['create', 'empty']))
+    await check('ifp-hand-discord', true)
+    await click('Create the projects (2)')
+    await click('Confirm')
+    await fail(h, path, stoppedRun('Push failed.'))
+    await reply(h, '/ideas/stock', entry(after, process))
+    return h
+  }
+  {
+    const h = await stopped(half, ready)
+    await click('Cancel')
+    hand.dropped = { text: pageText(), rows: findAll('tr').length, choice: has('ifp-hand-discord'), amend: val('ifp-amend') }
+    const n = h.calls.length
+    await click('Show what will be made')
+    await fail(h, path, new Error('Plan not readable.'))
+    hand.previewFailed = { text: pageText(), calls: summary(h, n) }
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', 'create']))
+    hand.newChoice = byId('ifp-hand-discord').props.checked
+    await click('Create the projects (1)')
+    hand.newCount = pageText()
+  }
+  {
+    const h = await stopped(half, ready)
+    const n = h.calls.length
+    await click('Show what will be made')
+    await fail(h, path, new Error('Plan not readable.'))
+    await click('Send to the team')
+    await fail(h, '/ideas/stock/amend', new Error('Team busy.'))
+    hand.stays = { text: pageText(), amend: val('ifp-amend'), calls: summary(h, n), disabled: buttonDisabled('Continue') }
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', 'create']))
+    hand.replaced = { text: pageText(), create: hasButton('Create the projects (1)') }
+  }
+  {
+    // The answer of the route is lost, but the hand-off is complete.
+    await stopped(made, finished)
+    hand.lost = { text: pageText(), amend: val('ifp-amend'), more: hasButton('Continue') }
+  }
+  hand.links = []
+  for (const slug of made.projects) {
+    const h = await viewLoaded(made, entry(made, finished))
+    await click('Show project ' + slug)
+    await reply(h, '/projects?cards=false', { projects: REGISTRY })
+    const panel = flat(byId('ifp-panel-projects'))
+    hand.links.push([byId('ifp-tab-projects').props['aria-selected'], made.projects.filter(p => panel.includes(p))])
+    await click('Show all projects')
+    hand.links.push(made.projects.filter(p => flat(byId('ifp-panel-projects')).includes(p)))
+  }
+
+  // Contract 12.35: the choice of the machine that gets the projects.
+  const MACHINES = [{ id: 'thebeast', label: 'The Beast', host: '10.0.0.2' }, { id: 'aibox', label: 'AI box', host: '10.0.0.3' }]
+  const withMachines = async (i, answer, states) => {
+    const h = await viewLoaded(i, entry(i, ready))
+    const call = pending(h, '/machines')
+    const asked = [call.options.method, call.path]
+    if (answer instanceof Error) await fail(h, '/machines', answer)
+    else await reply(h, '/machines', { machines: answer })
+    await click('Show what will be made')
+    await reply(h, path, preview(states))
+    return { h, asked }
+  }
+  const both = ['create', 'empty']
+  hand.machine = {}
+  {
+    const { asked } = await withMachines(approved, [], both)
+    hand.machine.none = { asked, choice: has('ifp-hand-machine'), create: hasButton('Create the projects (2)') }
+  }
+  {
+    await withMachines(approved, new Error('No machine list.'), both)
+    hand.machine.failed = { text: pageText(), choice: has('ifp-hand-machine') }
+  }
+  {
+    const { h } = await withMachines(approved, MACHINES, both)
+    hand.machine.options = options('ifp-hand-machine')
+    hand.machine.first = byId('ifp-hand-machine').props.value
+    await type('ifp-hand-machine', 'thebeast')
+    await click('Create the projects (2)')
+    hand.machine.confirm = pageText()
+    const n = h.calls.length
+    await click('Confirm')
+    hand.machine.call = summary(h, n)
+  }
+  {
+    const { h } = await withMachines(approved, MACHINES, both)
+    await click('Create the projects (2)')
+    hand.machine.local = pageText()
+    const n = h.calls.length
+    await click('Confirm')
+    hand.machine.localCall = summary(h, n)
+  }
+  {
+    const retired = { ...approved, projects: ['widgets', 'gadgets'], handedOffCommit: 'a'.repeat(40) }
+    const { h } = await withMachines(retired, [], ['retired', 'retired'])
+    await click('Update the projects')
+    hand.machine.retired = pageText()
+    const n = h.calls.length
+    await click('Confirm')
+    hand.machine.retiredCall = summary(h, n)
+  }
+
+  // Contract 12.50: a project that waits for its transfer.
+  const waiting = { ...approved, projects: ['widgets', 'gadgets'] }
+  const cells = () => findAll('tr').map(row => inRow(row, 'td').map(cell => textOf(cell).trim())).filter(row => row.length).map(row => row[3])
+  const chosen = () => byId('ifp-hand-machine').props.value
+  hand.waits = {}
+  {
+    const { h } = await withMachines(waiting, MACHINES, ['project', ['project', 'thebeast']])
+    const t = hand.waits.one = { cells: cells(), choice: chosen() }
+    await type('ifp-hand-machine', 'local')
+    await click('Update the projects')
+    t.local = pageText()
+    await click('Cancel')
+    t.kept = chosen()
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', ['project', 'thebeast']]))
+    t.again = chosen()
+    await click('Update the projects')
+    t.confirm = pageText()
+    const n = h.calls.length
+    await click('Confirm')
+    t.call = summary(h, n)
+  }
+  for (const [name, i, states, pick, control] of [
+    ['new', waiting, [['project', 'thebeast'], 'create'], null, 'Create the projects (1)'],
+    ['none', { ...waiting, handedOffCommit: 'a'.repeat(40) }, ['project', 'project'], 'thebeast', 'Update the projects'],
+    ['other', waiting, [['project', 'thebeast'], 'project'], 'aibox', 'Update the projects'],
+    ['unsaved', waiting, [['project', 'gone'], 'project'], null, 'Update the projects'],
+    ['two', waiting, [['project', 'thebeast'], ['project', 'aibox']], null, 'Update the projects']
+  ]) {
+    await withMachines(i, MACHINES, states)
+    const t = hand.waits[name] = { cells: cells(), choice: chosen() }
+    if (pick) await type('ifp-hand-machine', pick)
+    await click(control)
+    t.confirm = pageText()
+  }
+  {
+    // The list of the machines comes after the preview.
+    const h = await viewLoaded(waiting, entry(waiting, ready))
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', ['project', 'thebeast']]))
+    const before = cells()
+    await reply(h, '/machines', { machines: MACHINES })
+    hand.waits.late = { before, cells: cells(), choice: chosen() }
+  }
+  {
+    // The list comes while the question is there: the choice of the question stays.
+    const h = await viewLoaded(waiting, entry(waiting, ready))
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', ['project', 'thebeast']]))
+    await click('Update the projects')
+    await reply(h, '/machines', { machines: MACHINES })
+    const n = h.calls.length
+    const confirm = pageText()
+    await click('Confirm')
+    hand.waits.asked = { confirm, call: summary(h, n) }
+  }
+
+  // Contract 12.50: the warnings of a run that ended well.
+  {
+    const lines = ['tool-0: source: restart <b>now</b>', 'tool-1: no channel']
+    const title = 'The run is done. Read this:'
+    const shown = () => findAll('div', x => x.props['data-ifp-run-warnings']).map(box => [textOf(box).includes(title),
+      [...lines, 'tool-1: later'].filter(line => inRow(box, 'div').some(x => textOf(x) === line))])
+    const runWith = async (h, warnings, after, process) => {
+      await click('Show what will be made')
+      await reply(h, path, preview(['project']))
+      await click('Update the projects')
+      await click('Confirm')
+      await reply(h, path, { status: after.status, warnings })
+      const atOnce = shown()
+      await reply(h, '/ideas/stock', entry(after, process))
+      return atOnce
+    }
+    const t = hand.warnings = {}
+    let h = await viewLoaded(waiting, entry(waiting, ready))
+    t.none = [await runWith(h, [], waiting, ready), shown(), pageText().includes(title)]
+    t.first = [await runWith(h, lines, waiting, ready), shown()]
+    t.second = [await runWith(h, [lines[1], 'tool-1: later'], made, finished), shown()]
+    t.status = pageText().includes('The projects are made.')
+    t.bold = findAll('b').length
+    await click('Refresh')
+    await reply(h, '/ideas/stock', entry(made, finished))
+    t.refreshed = shown()
+    await click('Close')
+    t.closed = [shown(), pageText().includes(title)]
+    h = await viewLoaded(waiting, entry(waiting, ready))
+    await runWith(h, lines, made, finished)
+    await click('All ideas')
+    await openIdeaView(h, 'stock', entry(made, finished))
+    t.left = shown()
+  }
+
+  const partial = { ...approved, projects: ['widgets'] }
+  const amended = { ...partial, handedOffCommit: 'a'.repeat(40) }
+  for (const [name, revised, states, control] of [
+    ['partial', partial, ['project', 'create', 'empty'], 'Create the projects (2)'],
+    ['expanded', amended, ['project', 'create', 'retired'], 'Update the projects'],
+    ['update', amended, ['project', 'retired'], 'Update the projects'],
+    ['existing', partial, ['project'], 'Update the projects']
+  ]) {
+    const h = await viewLoaded(revised, entry(revised, ready))
+    await click('Show what will be made')
+    await reply(h, path, preview(states))
+    await click(control)
+    hand[name] = pageText()
+    if (name !== 'update') continue
+    const n = h.calls.length
+    await click('Confirm')
+    hand.updateCall = summary(h, n)
+  }
+  hand.amend = []
+  for (const i of [approved, made]) {
+    const h = await viewLoaded(i, entry(i, i === made ? finished : ready))
+    const send = 'Send to the team'
+    const disabled = []
+    for (const text of ['', 'a', 'x'.repeat(4000), 'x'.repeat(4001), '  Keep the API.\n']) {
+      await type('ifp-amend', text)
+      disabled.push(buttonDisabled(send))
+    }
+    const n = h.calls.length
+    await click(send)
+    await fail(h, '/ideas/stock/amend', new Error('Team busy.'))
+    const failed = [val('ifp-amend'), pageText()]
+    await click(send)
+    await reply(h, '/ideas/stock/amend', {})
+    await reply(h, '/ideas/stock', entry({ ...i, status: 'planning' }, proc({ stage: 'plan', action: 'wait', waitingOn: 'team' })))
+    hand.amend.push({ disabled, failed, calls: summary(h, n), after: [pageText().includes('The team is working.'), has('ifp-amend')] })
+  }
+
   // the list row and the idea view for each case: stage with the round, the sentence, the control; the stepper
   {
     const t = {}
@@ -1619,7 +1960,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     m = h.calls.length; await click('Yes, approve the plan'); await reply(h, '/ideas/inv/approve', { slug: 'inv', commit: 'abc', seq: 4 })
     t.reload = summary(h, m + 1).map(c => c[1]); t.sent = pageText().includes('Approved.')
     await reply(h, '/ideas/inv', entry(i, proc({ stage: 'approved', openQuestions: 0, blockingOpen: 0, action: 'hand-off' })))
-    t.after = { sentence: pageText().includes('Approved. Creating the projects is not built yet.'), button: hasButton('Approve the plan') }
+    t.after = { sentence: pageText().includes('The plan is approved. Create its projects.'), button: hasButton('Approve the plan') }
     out.scenarios.ideaApprove = t
   }
   // publish

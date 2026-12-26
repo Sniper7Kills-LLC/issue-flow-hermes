@@ -10,7 +10,7 @@ Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
 3 the issue was already escalated, 4 another browser card (`if-explorer` or `if-verifier`)
-is ready or running on the board.
+is ready or running on the board, or the worker limit is reached (contract 12.49).
 
 The board is `--board`, else $ISSUE_FLOW_BOARD, else `board` in
 `.issue-flow.hermes.local.json`. $ISSUE_FLOW_HERMES_BIN names the hermes executable.
@@ -47,6 +47,8 @@ CODE_RE = re.compile(r"(?s:```.*?```)|``[^\n]*?``|`[^`\n]*`")
 PLACEHOLDER_RE = re.compile(r"__(?=_*[A-Z0-9])[A-Z0-9_]+?__|@[A-Z0-9_]+@")
 CRITERION_RE = re.compile(r"([ \t]*)(\d+)[.)][ \t]+(.*)")
 POINTER_WORDS = ("above", "below", "listed here", "this issue")
+# Contract 12.49. The warning quotes these as the criterion writes them.
+POINTER_PATTERNS = (r"item \d+", r"point \d+", r"step \d+", "the finding")
 # The pattern and the window of the respawn guard `active_pr` of Hermes (contract 12.27).
 PR_URL_RE = re.compile(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/(\d+)", re.IGNORECASE)
 PR_URL_WINDOW = 86400
@@ -59,8 +61,9 @@ CARD_ID = r"t_[a-z0-9]+"
 CARD_STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
                  "done", "archived")
 SEEN_RE = re.compile(rf"({CARD_ID}):({'|'.join(CARD_STATUSES)}):(0|[1-9][0-9]*)")
-# Scratch directories (contract 12.43). A card id has no hyphen, so a name has one reading.
-SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier")
+# Scratch directories (contract 12.43 and 12.46). A card id has no hyphen, so a name has one
+# reading.
+SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier", "if-auditor")
 SCRATCH_NAME_RE = re.compile(rf"card-([a-z0-9][a-z0-9_-]*)-({CARD_ID})")
 PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 # A test replaces both, so that no test sleeps.
@@ -306,9 +309,12 @@ def check_card_brief(path, head_sha):
     warnings = []
     for number, criterion in criteria:
         words = " ".join(CODE_RE.sub(" ", criterion).split())
+        found = [word for word in POINTER_WORDS
+                 if re.search(rf"\b{word}\b", words, re.IGNORECASE)]
+        found += [match.group() for match in (re.search(rf"\b{pattern}\b", words, re.IGNORECASE)
+                                              for pattern in POINTER_PATTERNS) if match]
         warnings += [f"criterion {number} points at text that the checker does not have: "
-                     f"\"{word}\"" for word in POINTER_WORDS
-                     if re.search(rf"\b{word}\b", words, re.IGNORECASE)]
+                     f"\"{word}\"" for word in found]
     return warnings
 
 
@@ -401,6 +407,40 @@ def issue_title(ctx, n, slug):
         return slug  # The title is for the reader of the board. A launch does not need it.
 
 
+def check_worker_limit(ctx, card=None, same_launch=None):
+    """Refuse a command that would queue a worker at the limit (contract 12.49).
+
+    `card` is the card of the command, which does not count. A `launch` has no card id yet and
+    gives `same_launch(card)` instead. When the board has such a card, `create` gives it back
+    and queues nothing, so the command passes. Call this before the first write of the command.
+    Fail with exit code 4 at the limit.
+    """
+    limit = worker_limit(ctx)
+    if limit is None:
+        return
+    cards = look(ctx, "limit").values()
+    if same_launch and any(same_launch(c) and c["status"] != "archived" for c in cards):
+        return
+    count = sum(1 for c in cards if c.get("assignee") == "if-worker"
+                and c["status"] in ("ready", "running") and c["id"] != card)
+    if count >= limit:
+        fail("limit", f"{count} worker cards are ready or running, and concurrency is {limit}; "
+                      "wait for one of them and run the same command again", 4)
+
+
+def worker_limit(ctx):
+    """Return `concurrency` of the project, or None when no file sets it."""
+    for name in (".issue-flow.local.json", ".issue-flow.json"):
+        data = read_json_file(ctx.project / name)
+        if "concurrency" in data:
+            value = data["concurrency"]
+            # `type`, because `True` is an `int`.
+            if type(value) is not int or value < 1:
+                fail("limit", f"concurrency in {name} is not a whole number of 1 or more")
+            return value
+    return None
+
+
 def cmd_launch(ctx, args):
     check_brief(args.brief_file)
     n = args.issue
@@ -420,6 +460,10 @@ def cmd_launch(ctx, args):
         model, provider = ctx.other_vendor("designWorker", "--design")
     else:
         model = ctx.model_for(args.tier, args.model, required=True)
+    # One card per branch for a fix, and one per issue for a worker, whatever the slug.
+    check_worker_limit(ctx, same_launch=lambda card: (
+        card.get("branch_name") == branch if args.fix
+        else (card.get("branch_name") or "").startswith(f"issue/{n}-")))
     title = args.title or title or f"#{n} {issue_title(ctx, n, args.slug)}"
     path, base_sha = ctx.ensure_worktree(task, branch, args.base, args.remote)
     card = ctx.create_card(title, "if-worker", f"worktree:{path}",
@@ -518,6 +562,7 @@ def cmd_rework(ctx, args):
     findings = read_text("findings", args.findings_file).strip()
     if len(findings) > COMMENT_LIMIT:
         fail("findings", f"{len(findings)} characters; the limit is {COMMENT_LIMIT}")
+    check_worker_limit(ctx, args.card)
     ctx.card_comment(args.card, findings, data.get("comments"))
     requeue(ctx, args.card, "review", "rework round")
     return {"card": args.card, "issue": args.issue, "requeued": True}
@@ -529,6 +574,7 @@ def cmd_checkpoint(ctx, args):
         fail("remaining", "TEXT must be one line")
     data = ctx.show(args.card)
     require_status(data, args.card, ("review",))
+    check_worker_limit(ctx, args.card)
     existing = forge_call(forge.comments, ctx.project, args.issue, ("checkpoint ",))
     k = 1 + len(existing)
     # A rerun after a failure part-way finds its own issue comment as the newest one,
@@ -564,6 +610,7 @@ def cmd_escalate(ctx, args):
     if status == "blocked":
         require_profile(ctx, data, args.card, "escalation")
     model = args.model or ctx.model_for("strong", None)
+    check_worker_limit(ctx, args.card)
     forge_call(forge.comment, ctx.project, args.issue, f"escalated: {args.reason}", once=True)
     ctx.kanban("set-model", "set-model", args.card, model)
     ctx.card_comment(args.card, text, data.get("comments"))
@@ -597,6 +644,7 @@ def cmd_step_up(ctx, args):
         if not resumed:
             raise CardsError(f"show: card {args.card} runs on {model or 'no model override'}, "
                              f"not modelLight", 2)
+    check_worker_limit(ctx, args.card)
     forge_call(forge.comment, ctx.project, args.issue, note, once=True)
     if model != standard:
         ctx.kanban("set-model", "set-model", args.card, standard)
@@ -623,6 +671,7 @@ def cmd_answer(ctx, args):
     if not left_over:
         require_status(data, args.card, ("blocked",))
         require_profile(ctx, data, args.card, "answer")
+        check_worker_limit(ctx, args.card)
         ctx.card_comment(args.card, text, existing)
         requeue(ctx, args.card, "blocked", "answered")
     if args.status:
@@ -635,6 +684,7 @@ def cmd_requeue(ctx, args):
     data = ctx.show(args.card)
     require_status(data, args.card, ("ready",))
     require_profile(ctx, data, args.card, "requeue")
+    check_worker_limit(ctx, args.card)
     requeue(ctx, args.card, "ready", "requeued")
     return {"card": args.card, "requeued": True}
 
@@ -681,9 +731,21 @@ def cmd_verify_verdict(ctx, args):
         raise CardsError(f"show: card {args.card} is {status}, not done", 2)
     runs = data.get("runs") or []
     last = runs[-1] if runs else {}
-    return {"card": args.card, "verdict": last.get("metadata"),
-            "summary": last.get("summary") or data.get("latest_summary"),
-            **drop_scratch(ctx, data, args.card)}
+    verdict = last.get("metadata")
+    # The PM reads a `verdictFile` after this command. `sweep` removes that directory later.
+    path = scratch_dir(ctx, card_profile(data), args.card)
+    scratch = ({"scratchRemoved": False} if holds_verdict_file(path, verdict)
+               else drop_scratch(ctx, data, args.card))
+    return {"card": args.card, "verdict": verdict,
+            "summary": last.get("summary") or data.get("latest_summary"), **scratch}
+
+
+def holds_verdict_file(path, verdict):
+    """Return True when the `verdictFile` of the verdict is below the scratch directory `path`."""
+    name = verdict.get("verdictFile") if isinstance(verdict, dict) else None
+    if not path or not isinstance(name, str):
+        return False
+    return Path(os.path.realpath(path)) in Path(os.path.realpath(name)).parents
 
 
 def cmd_review_card(ctx, args):

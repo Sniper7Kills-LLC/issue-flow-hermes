@@ -1020,9 +1020,10 @@ class RouterLayer(PluginBase):
                  ("POST", "/ideas/{slug}/answers"), ("POST", "/ideas/{slug}/plan"),
                  ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue"),
                  ("POST", "/ideas/{slug}/start"), ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake"), ("POST", "/ideas/{slug}/members"),
+                 ("POST", "/ideas/{slug}/hand-off"), ("POST", "/ideas/{slug}/amend"),
                  ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
                  ("POST", "/ideas/{slug}/spec/comments"), ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")}
-        remote = {("GET", "/projects/{slug}/remote")}        # contract 12.21
+        remote = {("GET", "/projects/{slug}/remote"), ("GET", "/machines")}        # contracts 12.21 and 12.35
         remote |= {("GET", "/projects/{slug}/parked/{card}"),       # contract 12.22
                    ("POST", "/projects/{slug}/parked/{card}/answer")}
         self.assertEqual(found, first_version | added | spec | pm | ideas | remote)
@@ -1397,8 +1398,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.4.0")
-        self.assertIn('\nversion: "0.4.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.5.0")
+        self.assertIn('\nversion: "0.5.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -1712,13 +1713,15 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
                                 ("DELETE", "/clients/{}"), ("GET", "/settings"), ("PUT", "/settings"),
                                 ("GET", "/discord/channels"), ("POST", "/discord/channels"),
-                                ("GET", "/github/owners"), ("GET", "/projects/{}/spec"),
+                                ("GET", "/github/owners"), ("GET", "/machines"), ("GET", "/projects/{}/spec"),
                                 ("GET", "/projects/{}/spec/page"), ("POST", "/projects/{}/spec/comments"),
                                 ("DELETE", "/projects/{}/spec/comments/{}"), ("GET", "/projects/{}/pm-session"),
                                 ("GET", "/ideas"), ("GET", "/ideas/{}"), ("POST", "/ideas"), ("DELETE", "/ideas/{}"),
                                 ("GET", "/ideas/{}/questions"), ("POST", "/ideas/{}/questions/request"),
                                 ("POST", "/ideas/{}/answers"), ("POST", "/ideas/{}/plan"), ("POST", "/ideas/{}/approve"),
                                 ("POST", "/ideas/{}/continue"), ("POST", "/ideas/{}/start"),
+                                ("POST", "/ideas/{}/hand-off"),
+                                ("POST", "/ideas/{}/amend"),
                                 ("POST", "/ideas/{}/restart"), ("POST", "/ideas/{}/wake"), ("POST", "/ideas/{}/members"),
                                 ("GET", "/ideas/{}/spec"), ("GET", "/ideas/{}/spec/page"),
                                 ("POST", "/ideas/{}/spec/comments"), ("DELETE", "/ideas/{}/spec/comments/{}")})
@@ -1864,14 +1867,32 @@ class DesktopHalf(unittest.TestCase):
         """Contract 11.8: controls, when they appear, what they do, and that nothing is sent."""
         c = self.sc["pmConversation"]
         sid = "20261202_133109_2420660f"
+        self.assertEqual(c["pending"], [[[True, 0, 0], 0, [sid]], [[True, 0, 0], 1, ["new"]]] * 2)
+        self.assertEqual(c["early"], [["/projects/early/pm-session"], 1])
         plain = {"Approve the spec": 0, "Ask for a revision": 0, "Open the PM conversation": 0}
         only = lambda counts, **more: {**{k: v for k, v in counts.items() if k in plain}, **{}} == {**plain, **more}
         # who asks for the conversation: a project that shows a Spec control or a next step that names the PM, by GET, no body
         self.assertEqual(c["asked"], [["GET", "/projects/plan/pm-session", None], ["GET", "/projects/hasspec/pm-session", None],
                                       ["GET", "/projects/zed/pm-session", None]])
-        # no session (null, or a failing lookup): the present controls, unchanged, and the host is never touched
+        first = "Load the skill project-planner and go on with the plan of this project. Repository: /src/gadgets. Work in that folder."
+        self.assertEqual(c["fresh"], [
+            {"opened": [], "drafts": [["new", first + "\n" + text]], "toasts": [], "clip": [],
+             "newChats": 1, "profiles": ["if-pm"], "requests": 0}
+            for text in ["I have no comments. The spec is approved.", "I left 1 review comment on the spec. Revise."] * 2
+        ])
+        inherit = first.replace("project-planner", "project-inherit")
+        self.assertEqual(c["resume"], [
+            {"count": 1, "messages": [message], "profiles": ["if-pm", "if-pm"], "clip": [],
+             "drafts": [["new", inherit], ["new", inherit + "\nI left 1 review comment on the spec. Revise."]]}
+            for message in ('Planning is at the stage "interview". 2 questions wait for your answer.',
+                            'The spec waits for your approval.')
+        ] + [{"count": 0, "messages": [], "profiles": [], "drafts": [], "clip": []}])
+        self.assertEqual(c["fallback"], [
+            {"clip": [first + "\nI left 1 review comment on the spec. Revise.", "cd /src/gadgets && hermes -p if-pm"],
+             "visible": [1, 1], "drafts": [], "failed": failed} for failed in (False, True)
+        ])
         for counts in (c["noSession"]["counts"], c["failedLookup"]["counts"]):
-            self.assertTrue(only(counts), counts)
+            self.assertTrue(only(counts, **{"Ask for a revision": 1}), counts)
             self.assertEqual((counts["Copy the text"], counts["Open a new chat with this text"]), (3, 2))
         self.assertFalse(c["noSession"]["text"])
         self.assertEqual(c["noSession"]["snap"], {"opened": [], "drafts": [], "toasts": [], "clip": [], "newChats": 0})
@@ -2166,14 +2187,145 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["removedAtOnce"], {"one": True, "two": True})
         self.assertEqual(t["after"], {"one": False, "two": True})
 
+    def check_hand_off_machine(self, m):
+        """Contract 12.35: the choice of the machine, and a plan whose repositories are all retired."""
+        self.assertEqual(m["none"], {"asked": ["GET", "/machines"], "choice": False, "create": True})
+        self.assertFalse(m["failed"]["choice"])
+        self.assertIn("No machine list.", m["failed"]["text"])
+        self.assertEqual([(o["value"], o["label"]) for o in m["options"]],
+                         [("local", "This machine"), ("thebeast", "The Beast"), ("aibox", "AI box")])
+        self.assertEqual(m["first"], "local")
+        question = "Create 2 repositories on GitHub and register 2 projects?"
+        self.assertIn(question + " The new projects go to The Beast. Confirm", m["confirm"])
+        self.assertIn(question + " Confirm", m["local"])
+        self.assertEqual(m["call"], [["POST", "/ideas/stock/hand-off",
+                                      {"discordCreate": False, "machine": "thebeast"}, 3100000]])
+        self.assertEqual(m["localCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+        self.assertIn("Update the projects from this plan?", m["retired"])
+        self.assertEqual(m["retiredCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+
+    def check_hand_off_waits(self, w):
+        """Contract 12.50: the row, the choice and the question for a project that waits for its transfer."""
+        update, goes = "Update the projects from this plan?", "The new projects go to"
+        one = w["one"]
+        self.assertEqual((one["cells"], one["choice"]), (["gets the new plan", "waits for The Beast"], "thebeast"))
+        self.assertIn(update + " Confirm", one["local"])
+        self.assertEqual((one["kept"], one["again"]), ("local", "thebeast"), "the operator can change it; a new preview sets it")
+        self.assertIn(" Send 1 projects to The Beast? Confirm", one["confirm"])
+        self.assertEqual(one["call"], [["POST", "/ideas/stock/hand-off",
+                                        {"discordCreate": False, "machine": "thebeast"}, 3100000]])
+        self.assertEqual((w["new"]["cells"], w["new"]["choice"]), (["waits for The Beast", "will be made"], "thebeast"))
+        self.assertIn("Create 1 repositories on GitHub and register 1 projects? The new projects go to The Beast. Confirm",
+                      w["new"]["confirm"])
+        self.assertEqual((w["none"]["cells"], w["none"]["choice"]), (["gets the new plan"] * 2, "local"))
+        self.assertIn(update + " Confirm", w["none"]["confirm"])
+        self.assertIn(update + " Confirm", w["other"]["confirm"])
+        self.assertEqual((w["unsaved"]["cells"], w["unsaved"]["choice"]), (["waits for gone", "gets the new plan"], "local"))
+        self.assertIn(update + " Confirm", w["unsaved"]["confirm"])
+        self.assertEqual((w["two"]["cells"], w["two"]["choice"]), (["waits for The Beast", "waits for AI box"], "local"))
+        for text in (one["local"], one["confirm"], *(w[case]["confirm"] for case in ("none", "other", "unsaved", "two"))):
+            self.assertNotIn(goes, text)
+        self.assertEqual(w["late"], {"before": ["gets the new plan", "waits for thebeast"],
+                                     "cells": ["gets the new plan", "waits for The Beast"], "choice": "thebeast"})
+        self.assertIn(update + " Confirm", w["asked"]["confirm"])
+        self.assertEqual(w["asked"]["call"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+
+    def check_hand_off_warnings(self, t):
+        """Contract 12.50: the warnings of a run that ended well stay until Close."""
+        lines = ["tool-0: source: restart <b>now</b>", "tool-1: no channel"]
+        first, both = [[True, lines]], [[True, [*lines, "tool-1: later"]]]
+        self.assertEqual(t["none"], [[], [], False], "no warnings: no title")
+        self.assertEqual(t["first"], [first, first])
+        self.assertEqual(t["second"], [both, both], "through the new read and the status handed-off")
+        self.assertTrue(t["status"])
+        self.assertEqual(t["bold"], 0, "a warning is text")
+        self.assertEqual(t["refreshed"], both)
+        self.assertEqual(t["closed"], [[], False])
+        self.assertEqual(t["left"], [], "the warnings go when the operator leaves the idea")
+
     def check_idea_process(self):
         """Contract 12.8 and 12.9: the six stages, the current one marked, the sentence for each case, the list row, the old backend."""
+        hand = self.sc["handOff"]
+        self.assertEqual(hand["preview"], [["POST", "/ideas/stock/hand-off", {"dryRun": True}, 620000]])
+        self.assertEqual(hand["rows"], [[f"acme/tool-{i}", "acme (new)", "private", text] for i, text in enumerate(
+            ["will be made", "is there and empty", "has a project already", "Wrong owner."])])
+        self.assertIn("Change the plan first: 1 repositories cannot be made.", hand["blocked"])
+        self.assertEqual(hand["create"], [])
+        self.assertFalse(hand["initial"])
+        self.assertIn("Create 2 repositories on GitHub and register 2 projects?", hand["confirm"][0])
+        self.assertEqual(hand["confirm"][1], [])
+        write = ["POST", "/ideas/stock/hand-off", {"discordCreate": True}, 1860000]
+        self.assertIn("This can take minutes.", hand["running"][0])
+        self.assertEqual(hand["running"][1:], [[write], True])
+        read = ["GET", "/ideas/stock", None, 130000]
+        done = " 1 of 2 repositories are done; run the same command again to continue"
+        stopped, question = "The run stopped. Continue makes what is left.", "Create 2 repositories on GitHub"
+        self.assertTrue(hand["reading"][1], "Continue waits for the new state of the idea")
+        for text, reason in ((hand["reading"][0], "Push failed."), (hand["failure"], "Push failed."),
+                             (hand["secondFailure"], "Quota reached."), (hand["stays"]["text"], "Push failed.")):
+            self.assertIn(reason + done, text)
+            self.assertIn(stopped + " Continue Cancel", text)
+            self.assertLess(text.index(reason), text.index(stopped))
+            self.assertNotIn(question, text)
+            self.assertNotIn("Create the projects (", text)
+        self.assertNotIn("Push failed.", hand["secondFailure"])
+        self.assertIn("This can take minutes.", hand["again"])
+        for text in (stopped, question, "Push failed."):
+            self.assertNotIn(text, hand["again"])
+        self.assertEqual(hand["retry"], [read, write, read, write, read])
+        self.assertNotIn(stopped, hand["finishing"])
+        for text in (stopped, "Push failed.", "Create the projects (", "Continue"):
+            self.assertNotIn(text, hand["dropped"]["text"])
+        self.assertEqual([hand["dropped"][k] for k in ("rows", "choice", "amend")], [0, False, "Keep this text."])
+        preview = ["POST", "/ideas/stock/hand-off", {"dryRun": True}, 620000]
+        self.assertIn("Plan not readable.", hand["previewFailed"]["text"])
+        self.assertNotIn(stopped, hand["previewFailed"]["text"])
+        self.assertEqual(hand["previewFailed"]["calls"], [preview])
+        self.assertFalse(hand["newChoice"])
+        self.assertIn("Create 1 repositories on GitHub and register 1 projects?", hand["newCount"])
+        self.assertIn("has a project already", hand["newCount"])
+        for text in ("Plan not readable.", "Team busy."):
+            self.assertIn(text, hand["stays"]["text"])
+        self.assertEqual(hand["stays"]["amend"], "Keep this text.")
+        self.assertFalse(hand["stays"]["disabled"])
+        self.assertEqual(hand["stays"]["calls"], [preview, ["POST", "/ideas/stock/amend", {"text": "Keep this text."}, 200000]])
+        self.assertTrue(hand["replaced"]["create"])
+        for text in (stopped, "Push failed.", "Plan not readable."):
+            self.assertNotIn(text, hand["replaced"]["text"])
+        self.assertIn("The projects are made.", hand["lost"]["text"])
+        self.assertEqual([hand["lost"]["amend"], hand["lost"]["more"]], ["Keep this text.", False])
+        self.assertIn("The projects are made.", hand["done"][0])
+        self.assertEqual(hand["done"][1:], [None, "Projects ✓ (done)"])
+        self.assertEqual(hand["links"], [[True, ["widgets"]], ["widgets", "gadgets"],
+                                         [True, ["gadgets"]], ["widgets", "gadgets"]])
+        self.check_hand_off_machine(hand["machine"])
+        self.check_hand_off_waits(hand["waits"])
+        self.check_hand_off_warnings(hand["warnings"])
+        amend = ["POST", "/ideas/stock/amend", {"text": "  Keep the API.\n"}, 200000]
+        self.assertEqual(len(hand["amend"]), 2)
+        self.assertIn("has a project already", hand["partial"])
+        self.assertIn("Create 2 repositories on GitHub and register 2 projects?", hand["partial"])
+        self.assertIn("gets the new plan", hand["expanded"])
+        self.assertIn("Update the projects from this plan, and create 1 repositories on GitHub?", hand["expanded"])
+        for case in ("update", "existing"):
+            self.assertIn("gets the new plan", hand[case])
+            self.assertIn("Update the projects from this plan?", hand[case])
+        self.assertEqual(hand["updateCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+        for case in hand["amend"]:
+            self.assertEqual(case["disabled"], [True, False, False, True, False])
+            self.assertEqual(case["failed"][0], amend[2]["text"])
+            self.assertIn("Team busy.", case["failed"][1])
+            self.assertIn("Change the spec", case["failed"][1])
+            self.assertIn("The team revises the plan and asks you about what is open. Then you approve it again. "
+                          "The projects keep working until you update them.", case["failed"][1])
+            self.assertEqual(case["calls"], [amend, amend, ["GET", "/ideas/stock", None, 130000]])
+            self.assertEqual(case["after"], [True, False])
         t = self.sc["ideaProcess"]
         stages = ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"]
         sentences = {"wait": "The team is working.", "answer": "5 questions for you (3 must be answered before a plan).",
                      "answerNoBlock": "1 question for you (none must be answered before a plan).",
                      "plan": "No open question: the plan can be written.", "approve": "The plan is ready for your approval.",
-                     "handoff": "Approved. Creating the projects is not built yet.",
+                     "handoff": "The plan is approved. Create its projects.",
                      "publish": "The lead has not written the question queue yet. questions.json is not valid JSON.",
                      "stuck": "The plan is not ready: tell the lead in the room what is missing.",
                      "publishPlan": "The question queue cannot be read, so its questions are not shown. Ask the lead to correct it. "

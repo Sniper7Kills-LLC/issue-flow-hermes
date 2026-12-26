@@ -191,7 +191,8 @@ missing steps. On failure the stderr line names the step that failed.
 | `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 
 Exit codes of `cards.py`: 0 done, 1 error, 2 the card is not in a state the command
-accepts, 3 the issue was already escalated.
+accepts, 3 the issue was already escalated, 4 another browser card is ready or running, or
+the worker limit is reached (12.49).
 
 `escalate` is the only `cards.py` path that changes a card's model after creation. Open gap: the
 move of a failed `light` worker to `standard` (design section 12) has no command yet; the PM
@@ -240,7 +241,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 | `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
 | `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
-| `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
+| `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43), unless it holds the `verdictFile` of the verdict (12.46). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 | `sweep [--dry-run]` | Remove the scratch directories of cards of this board that are `done` or `archived`. See 12.43. | `{"removed", "kept", "unknown", "freedBytes", "dryRun"}`, and `warnings` when a removal fails |
 
 `finish` deletes a branch that starts with `issue/` or `fix/`.
@@ -323,7 +324,8 @@ stdout: `{"card", "role", "run", "flow", "worktree", "branch", "base", "baseSha"
 - `if-pm` gets these skills side by side in its skills directory: `issue-flow-pm`,
   `spec-to-issues`, `spec-update`, `project-planner`, `project-inherit`, `project-review`,
   `repo-mirror`. A skill reaches the PM scripts as
-  `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/<name>`. Each installed skill gets the
+  `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/<name>`. In the same way `project-inherit`
+  reaches `plan-state.py` of `project-planner` (section 12.37). Each installed skill gets the
   four shared reference files in its own `references/`.
 - New card roles: `if-auditor` (`issue-flow-auditor`), `if-explorer`
   (`issue-flow-explorer`), `if-scribe` (`issue-flow-scribe`).
@@ -559,7 +561,8 @@ default `<slug>`) and binds it; exclusive with `--discord-channel`.
 
 `show` and `list` add to each project `"state": {"exists": bool, "configured": bool
 (.issue-flow.json is in the clone), "spec": bool (docs/specs/ holds a file), "specStatus":
-the `status` of the front matter of docs/specs/spec.md or null, "openCards": n|null}`. A spec
+the `status` of the front matter of docs/specs/spec.md or null, "planning": the state of the
+plan or null (section 12.37), "openCards": n|null}`. A spec
 whose status is not `approved` makes the row's next step "review the spec", not the PM loop.
 
 ### 11.5 Backend routes (added; existing ones unchanged)
@@ -679,8 +682,7 @@ it opens that conversation with the answer prepared.
   two, puts the hand-off text in its message box through the composer draft API of the SDK
   reference, if the reference gives a way to address that session's draft; the operator
   sends it. When the draft cannot be set, the text is copied to the clipboard and the page
-  says so. Nothing is ever sent by the page itself. With no session, the present controls
-  (copy, new chat) stay as they are.
+  says so. The page sends nothing. Without a session, the Spec view uses a new chat (12.38).
 - Wording: with no comment the hand-off text is "I have no comments. The spec is approved.";
   with one comment "I left 1 review comment on the spec. Revise."; with more, "I left N
   review comments on the spec. Revise."
@@ -694,7 +696,7 @@ made afterwards. Facts below marked "run live" come from
 v0.23.6). Rules of sections 1 and 10.2 apply. Anything the real tools contradict is
 reported, not worked around.
 
-Not in this section yet: `idea hand-off` (creates the repositories).
+`idea hand-off` is in 12.31 (the layout and the dry run) and 12.32 (the writes).
 
 ### 12.1 Registry
 
@@ -713,6 +715,13 @@ Not in this section yet: `idea hand-off` (creates the repositories).
 may equal a project slug). `name` is free text, 1 to 80 characters, one line. `status` is
 `planning`, `approved` or `handed-off`; this section only ever writes `planning`. `client
 remove` is refused while an idea names the client.
+
+The hand-off (12.32) writes these keys:
+
+- In the idea: `projects`, the slugs of its projects; `status` `handed-off`; and
+  `handedOffCommit`, the commit of the plan that was handed off.
+- In each project it makes: `idea`, the slug of the idea, and `component`, the `name` of the
+  layout entry.
 
 ### 12.2 `scripts/room_client.py` (installed beside `projects.py`)
 
@@ -865,6 +874,8 @@ room turn does not use platform `cli`; `gateway/session_hosted_rpc.py:98-99`).
 
 ### 12.5 Ideas on the Projects page
 
+For the controls after approval, see 12.34.
+
 Rules of 10.4, 10.5, 11.5 and 11.6 apply (plain route functions that raise `PluginError`, a
 thin FastAPI layer, one `projects.py` call for each route, the page's cleanup rules).
 Existing routes and their responses do not change.
@@ -939,8 +950,9 @@ on stdout and exit 2). Standard library only.
    whose `id` is the payload's `session_id` (run live: a room turn's session has `source`
    `bot_room`). The profile home is the directory above the script's `hooks/` directory.
    - `source` is `bot_room`: the rules below apply.
-   - Another source, no row, no `session_id`, or no `state.db`: exit 0 at once. The PM's
-     work outside a room is not this guard's business.
+   - Another source, no row, no `session_id`, or no `state.db`: exit 0 at once, but for one
+     rule: `write_file` and `patch` below `docs/specs/program/` are blocked (12.32). The PM's
+     other work outside a room is not this guard's business.
    - The database cannot be read after 3 tries 0.3 seconds apart: block, and say so.
 2. **Tools.** `execute_code`, `skill_manage`, `delegate_task` and `cronjob` are blocked.
    Tools the hook is not registered for are not checked.
@@ -952,7 +964,8 @@ on stdout and exit 2). Standard library only.
    to that folder must be one of: `idea.md`; `open-questions.md`; a file under `docs/specs/`
    whose suffix is `.md`, `.json`, `.html`, `.css`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`
    or `.webp`; `docs/specs/render-spec.py`; `docs/specs/assets/mermaid.min.js`. Directories
-   on the way to such a file may be made. Nothing under `.git/` is written directly. The
+   on the way to such a file may be made. Nothing under `.git/` is written directly. Nothing
+   below `docs/specs/program/` is written (12.32). The
    scratch roots of the read-only guard (`$TMPDIR`, `/tmp`, `/var/tmp`) stay writable.
 5. **The content rule**, for `write_file` (`content`) and `patch` (`new_string`, and the
    added lines of a `patch` body) when the target's suffix is `.html` or `.svg`: the text
@@ -964,7 +977,7 @@ on stdout and exit 2). Standard library only.
    - git: the read-only list, and also `add`, `commit`, `mv`, `rm`, `restore` and `init`
      when the repository the command works on (the working directory, or `-C <dir>`) is a
      planning folder; never `push`, `remote`, `config`, `clone`, `submodule`, `worktree` or
-     any other state change;
+     any other state change. None of them changes `docs/specs/program/` (12.32);
    - blocked whatever their arguments: `npm`, `npx`, `pnpm`, `yarn`, `bun`, `deno`, `node`,
      `pip`, `pip3`, `pipx`, `uv`, `uvx`, `poetry`, `pipenv`, `cargo`, `go`, `make`, `cmake`,
      `docker`, `podman`, `composer`, `gem`, `bundle`, `dotnet`, `mvn`, `gradle`,
@@ -978,7 +991,7 @@ on stdout and exit 2). Standard library only.
    the plan only (idea.md, open-questions.md, docs/specs/). It never builds: no code, no
    working prototype, no scaffold, no repository, no install, no deploy. Describe the
    behaviour in the spec; a mockup is static HTML and CSS with no script. Building starts
-   after the hand-off.`
+   after the hand-off.` Outside a room the message is the text of 12.32 alone.
 8. Any input the script cannot parse and any internal error in a room turn blocks.
 
 The engine gets the smallest extension points this needs (for example a method that
@@ -1128,7 +1141,8 @@ disk (the working file); an invalid file is reported, never repaired.
 - Stored stage `plan`: `docs/specs/spec.md` with front-matter status `review` and a valid
   `docs/specs/repositories.json` → `action` `approve`, `waitingOn` `you`; else `action`
   `none`, `waitingOn` `nobody` (the lead did not finish: the operator writes in the room).
-- Stored stage `approved`: `action` `hand-off`, `waitingOn` `you`.
+- Stored stage `approved`: `action` `hand-off`, `waitingOn` `you`. With the status `handed-off`,
+  `action` `none`, `waitingOn` `nobody` (12.33).
 - The room cannot be read: `process` still gives the stored `stage` and `round`, with
   `action` `none` and the warning of 12.3.
 A discussion that ended at the room's limit (`bounded`) does not change the derived stage or action; it adds `paused` (below).
@@ -1143,6 +1157,8 @@ A discussion that ended at the room's limit (`bounded`) does not change the deri
 | `idea answer --slug S --answers-file F` | `F` is JSON `{"answers": [{"id", "option": key or null, "text": string or null}], "note": string or null}`: 1 to 200 answers, each for an open question, each with an option of that question or a text (1 to 2000 characters) or both; `note` at most 4000. Under the registry lock: write each answer into `questions.json` (`status` `answered`, `answer` `{"option", "text", "at"}`), `git add questions.json`, commit `answers: round <n>` (author: the repository's configured identity), post the REVIEW message, set `stage` `review` and `round` + 1. A failure to post leaves the file committed and says so; a second run with the same file posts and does not answer twice. | `{"slug", "round": n, "answered": n, "commit": sha, "seq": n}` |
 | `idea plan --slug S` | Allowed in stage `idea`, `clarifications` or `review` with a valid queue. Each open question becomes `assumed` (`answer.option` = the recommended option, or null) and is committed (`assumptions: plan`); post the PLAN message; set `stage` `plan`. With `blockingOpen` > 0 it needs `--force` and says how many blocking questions it will assume. | `{"slug", "assumed": n, "seq": n}` |
 | `idea approve --slug S` | Allowed when `process.action` is `approve`. Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. | `{"slug", "commit": sha, "seq": n}` |
+
+`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33).
 
 **Stage messages** (`<pm>` = the lead's handle; exact text, `<...>` filled in; a message
 over 8000 characters is cut in the answer list with a line `(N more: see questions.json)`).
@@ -1241,8 +1257,7 @@ status 409.
 - A stepper of the six stages with the current one marked, the round number beside
   Clarifications and Review, and one sentence for what happens now: "The team is working."
   / "5 questions for you (3 must be answered before a plan)." / "No open question: the
-  plan can be written." / "The plan is ready for your approval." / "Approved. Creating the
-  projects is not built yet."
+  plan can be written." / "The plan is ready for your approval." After approval, see 12.34.
 - `action` `answer`: a **Questions** form: the open questions grouped by subject, blocking
   first and marked "needed for the plan". For each: the text, the `why` line, the options
   as radio controls with "Recommended" and its reason on the recommended one (nothing is
@@ -2065,6 +2080,7 @@ without a message.
 this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
 
 - An entry without the key is owned by `local`.
+- A write of the owner removes the `sendTo` key of a hand-off (section 12.35).
 - `add` writes `"owner": "local"`. It removes an `owner` key that the local file of the clone
   still has. `set` of a project that `local` owns does the same.
 - `list` and `show` always print `owner`, also for an entry without the key.
@@ -2082,6 +2098,7 @@ commands write for a project of another owner, and are not refused:
 - `set --owner`, as this section says below.
 - `request`: it makes an issue on the forge, which is the same for every owner (section 12.42).
 - `parked answer`: it writes on the board of the owner (section 12.22).
+- `idea hand-off`: it pushes the new copy of the main plan to the forge (section 12.35).
 - `transfer`, and the internal command `transfer-step`: they move the project (section 12.23).
 
 The message of a refusal is:
@@ -2152,7 +2169,7 @@ removes scratch directories of finished cards on this machine. After a transfer 
 `requeue` is refused, because it can start work on this machine.
 
 **Plugin.** `status_for` gives 409 for the two texts with `is owned by machine`. The plugin
-version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the
+version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json` (12.32 raises it to `0.5.0`). This one change of the
 version covers all of epic #7. The page does not change.
 
 Tests:
@@ -2165,7 +2182,7 @@ Tests:
   and the spec can still be read.
 - `tests/test_cards.py` `OwnerTest`: each writing command is refused with no call; the five
   other commands work.
-- `tests/test_projects_plugin.py`: `Errors` (409) and `Manifest` (`0.4.0`).
+- `tests/test_projects_plugin.py`: `Errors` (409) and `Manifest` (the version).
 
 ### 12.21 The status of a project on another machine
 
@@ -2475,6 +2492,9 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    - The target has the slug with another repository or another board.
    - The source gave the project away already, and the target gave it to a third machine. A second
      run of an old transfer must not make a second owner.
+
+   The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
+   `component` of the entry when it has them, and `take` stores them on the target (section 12.35).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
    `develop` or `development` (section 12.47). It checks the
@@ -2898,7 +2918,8 @@ stays.
 
 A criterion with `above`, `below`, `listed here` or `this issue` gives a warning, not an
 error. The card is created. The words match whole words in any letter case. Words in
-backquotes do not count. The output then has the key `warnings`, with one text for each
+backquotes do not count. The check also finds the numbered forms and `the finding` of 12.49.
+The output then has the key `warnings`, with one text for each
 criterion and word. Without a warning the output has no `warnings` key.
 
 **Tier.** `launch --tier T` and `check --tier T` need the model of the tier in
@@ -3018,7 +3039,9 @@ Hermes counts children only in a single-query session (`_oneshot_spawn_budget` i
 an operator has no such limit.
 
 **The change is text only.** No script and no plugin changes. The rules for a run with an
-operator stay. The changed files:
+operator stay. 12.48 extends this section: the paths of a worker, the limits for a child, the
+build in a check, the status issue of the PM, the stop of a worker and the companion skills.
+The changed files:
 
 | File | What it says now |
 |---|---|
@@ -3263,23 +3286,655 @@ live at the time of writing: a stack of batches, and a review without a sign-in.
 
 ### 12.31 The layout of a plan, and a hand-off that only looks
 
-Reserved for issue #26. Not built yet.
+Cause (issue #26): after `idea approve`, nothing reads the repository layout of the plan. Nothing
+says what a hand-off would do. This section is the half that reads. The writes are in 12.32.
+
+Owner decisions (2026-12-25, issue #4): a client matches a GitHub organisation. One idea can make
+projects in several clients. There is no separate repository for the main plan.
+
+#### The layout
+
+The file is `docs/specs/repositories.json` of the planning folder. The skill `project-planner`
+gives its format. It is an object with a `repositories` list, or a bare list as `idea approve`
+accepts it. Each entry gives these values:
+
+| Value | Rule |
+|---|---|
+| repository | `repository` (`owner/name`) when it is there, else `<owner>/<name>`. Without `owner`, the owner is the one that `add --create-repo` takes for the idea's client: the client's `githubOwner`, else the setting `github.owner`, else the default of `gh`. When `repository` and `owner` are both there, `repository` must equal `<owner>/<name>` without case. |
+| project slug | `name` in lower case. Each run of characters other than `[a-z0-9]` is one `-`. No `-` at the ends. It must be a valid project slug, and no other entry can have it. |
+| `features` | Paths below `docs/specs/`. Each must be a regular file there, and not a link. One file can be in several entries. |
+| `needs[].from` | The `name` of another entry. A cycle is allowed. |
+| `visibility` | `private`, `internal` or `public`. `mirrored` counts as `private`. A missing value is `private`. |
+| `branch_model` | `trunk` or `dev-and-live`. A missing value is `trunk`. |
+
+A missing `features` or `needs` is an empty list. Two entries cannot name the same repository.
+
+The command finds every problem of the file before it reads a repository. One message lists them all, in
+the order of the entries, joined with `; `:
+
+```
+the repository layout has 2 problems: inventory-web: docs/specs/features/09-x.md is not there; inventory-api: needs "billing", which is no entry
+```
+
+With one problem the message says `has 1 problem`. `<entry>` is the `name` of the entry, or
+`entry N` (from 1) when it has no name.
+
+| Problem | Text |
+|---|---|
+| No file | `docs/specs/repositories.json is not there` |
+| Not JSON | `docs/specs/repositories.json is not valid JSON: <reason of the parser>` |
+| No list, or an empty one | `docs/specs/repositories.json names no repository` |
+| A link, or another file that cannot be read | `spec path 'repositories.json' is not valid: <why>` (the path rules of 11.7) |
+| An entry that is not an object | `entry N: is not an object` |
+| No name | `entry N: has no name` |
+| No slug from the name | `<entry>: the name gives no valid project slug` |
+| The same slug twice | `<entry>: the project slug "<slug>" is the slug of "<first entry>" too` |
+| A bad `owner` | `<entry>: owner "<owner>" is not a GitHub user or organisation name` |
+| A bad `repository` | `<entry>: repository "<value>" is not owner/name` |
+| The two forms disagree | `<entry>: repository is "<value>", but owner and name give "<owner>/<name>"` |
+| No `repository`, and the name is no repository name | `<entry>: "<name>" is not a valid repository name` |
+| The same repository twice | `<entry>: the repository <owner>/<name> is the repository of "<first entry>" too` |
+| `features` is no list | `<entry>: features is not a list` |
+| A path outside `docs/specs` | `<entry>: features holds "<value>", which is not a path below docs/specs` |
+| A missing feature file | `<entry>: docs/specs/<path> is not there` |
+| `needs` is no list | `<entry>: needs is not a list` |
+| An item without `from` | `<entry>: needs has an item without "from"` |
+| An entry that needs itself | `<entry>: needs "<name>", which is this entry` |
+| An unknown name | `<entry>: needs "<name>", which is no entry` |
+| A bad visibility | `<entry>: visibility "<value>" is not private, internal, public or mirrored` |
+| A bad branch model | `<entry>: branch_model "<value>" is not trunk or dev-and-live` |
+| A bad `retired` (12.33) | `<entry>: retired is not true or false` |
+
+#### The client of an entry
+
+The owner of an entry is the part of its repository before `/`. The client is the first of these:
+
+1. The idea's client, when its `githubOwner` is the owner, without case.
+2. The one client whose `githubOwner` is the owner, without case.
+3. A client whose slug is the owner in lower case.
+4. A new client. Its slug is the owner in lower case, and its `githubOwner` is the owner.
+
+When several clients name the owner and none is the idea's client, the command exits 1:
+
+```
+inventory-web: the clients acme and acme-labs both name the GitHub owner acme; set one of them
+```
+
+With three or more, the text is `the clients a, b and c all name`.
+
+#### `projects.py idea hand-off --slug S --dry-run [--only NAME,...]`
+
+It changes nothing: it writes no file, makes no client, sends no message and calls no write command.
+The checks, in this order, each with exit 1:
+
+| Refusal | Text |
+|---|---|
+| The status of the idea is not `approved` or `handed-off` | `idea '<slug>' is '<status>'; approve the plan first` |
+| The planning folder is no git repository | `there is no planning folder at <path>` |
+| The spec status in `docs/specs/spec.md` is not `approved` (`none` when there is none) | `the spec of idea '<slug>' has the status '<status>'; the lead has not confirmed the approval yet` |
+| The planning folder has an uncommitted change, or an untracked file | `the planning folder has uncommitted changes: <paths, joined with ", ">` |
+
+Then come the problems of the layout. A file of the plan that git ignores (`spec.md`,
+`repositories.json` or a feature file of the layout) is refused with the same text of uncommitted
+changes, because no commit holds it. Then come an unknown name of `--only`
+(`no repository named <name> in the layout`) and the clients. `--only` takes the `name` of each
+entry, joined with `,`. The layout is always checked as a whole. When the plan gets a new commit
+during these checks, the text is `the plan changed while it was read; run the same command again`.
+
+The planning agent writes the folder. So `git` runs there with `core.fsmonitor=false`. The problem
+message of the layout hides a credential in a URL and replaces each control character with a space.
+
+Without `--dry-run` the command does the hand-off (12.32).
+
+Output:
+
+```
+{"slug", "commit": "<HEAD of the planning folder>", "dryRun": true,
+ "clients": [{"slug", "githubOwner", "new": bool}],
+ "repositories": [{"name", "slug", "repository", "client", "path", "visibility", "branchModel",
+                   "features": [...], "sharedFeatures": [...], "needs": [...], "neededBy": [...],
+                   "state": "create"|"empty"|"project"|"retired"|"refused", "reason": null or text,
+                   "sendTo": null or machine id}]}
+```
+
+- `sendTo` is the machine that the project still has to go to (12.50).
+- `clients` lists each client of the listed entries once, without the retired entries (12.33). `githubOwner` is the stored value, so it
+  can be `null` for a client of rule 3.
+- `path` is `<data dir of the client>/<client>/<slug>`. In the state `project` it is the path of
+  that project. In the state `retired` it is the path of the project, or null without one (12.33).
+- `sharedFeatures` are the features that another entry of the layout has too. A retired entry does
+  not count, and `neededBy` does not name it.
+- `needs` and `neededBy` are entry names. They name entries that `--only` leaves out, too.
+
+#### The states
+
+A project belongs to the idea when its slug is in `projects` of the idea, or its `idea` is the slug
+of the idea.
+
+| `state` | Meaning |
+|---|---|
+| `project` | A project of this idea names the repository. `gh` is not asked. |
+| `create` | The repository does not exist. |
+| `empty` | It exists and has no commit. Or it has one branch with one commit, `README.md` is its only file, and GitHub made the commit: `committer.login` is `web-flow` and the first line of the message is `Initial commit`. Or its newest commit is the seed of this idea (12.32): a hand-off stopped before it made the project. |
+| `retired` | The entry has `"retired": true` (12.33). `gh` is not asked. |
+| `refused` | It cannot be used. `reason` says why. |
+
+| Reason | Text |
+|---|---|
+| Commits, and no project of this idea | `<owner>/<name> exists and has commits; it is not a project of this idea` |
+| Another project has the slug | `the slug '<slug>' belongs to another project` |
+| Another project has the path | `the path <path> belongs to the project '<slug>'` |
+| Another project has the repository | `<owner>/<name> is the repository of the project '<slug>'` |
+| An empty repository that more people can read than the layout says, because the seed holds the whole plan | `<owner>/<name> is <visibility>, but the layout says <visibility>` |
+
+The command reads GitHub with these calls, all of them reads:
+`gh repo view <owner>/<name> --json isEmpty,visibility`, and for a repository that is not empty
+`gh api repos/<owner>/<name>/commits?per_page=2`, `.../branches?per_page=2` and `.../contents`
+(GitHub REST, "List commits" and "Get repository content"). The commit of the first call gives the
+committer and the message, so no further call reads them. A commit without a committer is not one
+of GitHub. A README that a person pushed, or made on the GitHub web page, is the state `refused`.
+For an entry that names no owner, when
+neither the client nor the settings give one, it also calls `gh api user` and `gh api user/orgs`.
+The text `Could not resolve to a Repository` of `gh repo view` is the state `create`. Every other
+failure is an error of the command with exit 1:
+`cannot read the repository <owner>/<name>: <why>`, where `<why>` is `gh failed: <reason>`,
+`gh did not answer within 25 seconds` or `gh gave no JSON`.
+
+#### Code and tests
+
+`read_layout`, `entry_client` and `entry_state` of `projects.py` return data and print nothing;
+12.32 and 12.35 use them. Tests: `tests/test_handoff.py`. Its function `invented_idea` makes the
+planning folder of an invented idea with three repositories in two organisations. Cases: the whole
+object and no write; `--only`; each refusal; each problem of the layout; both forms of a repository;
+the default owner; the four rules of the client and two clients with one owner; the four states,
+each reason and a failing `gh`; the first commit of GitHub against a pushed README, a web edit and a
+commit without a committer.
 
 ### 12.32 The hand-off of an approved plan
 
-Reserved for issue #27. Not built yet.
+Cause (issue #27): `idea approve` ended the work. No repository, no project and no spec was made
+from the plan. The operator made each of them by hand.
+
+#### `projects.py idea hand-off --slug S [--only NAME,...] [--discord-create]`
+
+`--machine M` makes the new projects on another machine (12.35).
+
+The command makes a project of each entry of the layout that is not retired (12.33), in the order of the file. It makes no
+scaffold and no code. The checks are those of 12.31, for all entries before the first write. These
+refusals come next, each with exit 1 and before any write:
+
+| Refusal | Text |
+|---|---|
+| Entries in the state `refused`, joined with `; ` | `<name>: <reason of 12.31>` |
+| `--discord-create` without a bot token or without the PM profile | the texts of `add` |
+| Another hand-off of the idea runs now | `a hand-off of idea '<slug>' runs already` |
+| Two feature files of an entry get the same path in the seed | `the repository layout has 1 problem: <name>: two feature files get the path docs/specs/<path>` |
+| A text of an entry holds half of a character | `the repository layout has 1 problem: <name>: a text of the entry is not valid Unicode` |
+
+`--only` leaves the other entries out, so a refused entry among them does not stop the command. An
+advisory lock on the planning folder keeps a second hand-off out. The registry lock is held for one
+client or one registration, never for the whole run.
+
+#### The steps of one entry
+
+Each step sees by itself that it is done, so each is safe to run again.
+
+1. **The client** of 12.31. A new client is written to the registry.
+2. **The repository**, when it is not there: `gh repo create <owner>/<name> --<visibility>
+   --add-readme`, as `add --create-repo` does. A used clone path is refused before that.
+3. **The clone** at `<data dir of the client>/<client>/<slug>`, as `add --clone` does. A clone of the
+   same repository that is there is taken.
+4. **The seed**: one commit `spec: seed from <idea slug> at <sha7>` on the default branch, pushed.
+   A repository without a commit gets the branch that its clone names. When the newest commit of
+   the default branch is a seed of this idea, the step is done. Then a clone that has the default
+   branch checked out goes forward to it. A clone that could not do that is a failure before the
+   push. It has a commit on that branch that `origin` does not have, or a changed or untracked file
+   below `docs/specs/`: `the clone at <path> has work on <branch> that is not on origin; move it away first`.
+5. **The project**: the board, the local file, the registry entry and the Hermes project, as `add`
+   makes them. A channel is made only with `--discord-create`; its name is the slug. The entry has
+   two more keys, `idea` and `component` (the `name` of the entry). The same write adds the slug to
+   `projects` of the idea.
+
+When an earlier run pushed the seed and the plan has a newer commit now, step 5 is followed by a new
+copy of the main plan (below).
+
+The commit is made in a temporary worktree with the git identity of the clone. No hook of the
+repository runs. After a refused push nothing of the commit is left in the clone. Without an
+identity the reason is `the clone at <path> has no git identity; set user.name and user.email for git`.
+
+#### The seed
+
+The content comes from the commit of the plan, not from the files of the planning folder.
+
+- `docs/specs/features/`: the feature files of the entry, at the same path. A file that the layout
+  names outside `features/` goes below `features/`. A file that other entries have too gets this line
+  after its front matter, with the names joined with `, `:
+  `Shared with: <names>. This repository builds only its own part.`
+- `docs/specs/spec.md`: the front matter of `references/spec-format.md` with `status: draft`,
+  `repo`, `branch_model`, `visibility` (`mirrored` stays `mirrored`), `features` in the order of the
+  entry, and `parent: {idea: <idea slug>, commit: <sha>}`. Then the sections:
+
+| Section | Content |
+|---|---|
+| Overview | `purpose` of the entry, and a link to `program/spec.md` |
+| Terms | the section `## Terms` of the main spec |
+| Architecture & stack | `stack` of the entry |
+| Needs from other repositories | one line for each item of `needs`: ``- `<name>` (<owner>/<repo>): <what>`` |
+| Needed by other repositories | the same line for each entry that needs this one |
+| Changelog | `- <date>: Seeded from the plan "<name>" at commit <sha7>.` |
+
+  Texts for a missing value: `The main plan names no purpose for this repository.`, `The main plan
+  has no terms.`, `The main plan names no stack for this repository.`, `None.` and, for `what`,
+  `the plan does not say what.`
+- `docs/specs/program/`: the copy of the main plan. It holds `spec.md`, `repositories.json`,
+  `features/` and `pages/` of the planning folder, without links, and `README.md` with this text:
+
+```
+This is a read-only copy of the plan "<name>" at commit <sha>. Do not change it here. The plan is changed with "idea amend" on the machine that holds the idea.
+```
+
+A file that is in the repository already is never overwritten. A path that goes through a symbolic
+link is refused: `<path> is a symbolic link in the repository`.
+
+#### The end, and a second run
+
+The status of the idea is `handed-off` and `handedOffCommit` is the commit of the plan only when each
+entry of the layout that is not retired has a project, and each of these projects has the plan of this
+commit. No such project can still wait for a transfer (12.50). The idea stores the commits in
+`copies` (12.35). A second run without a change writes nothing and
+lists every entry in `skipped`.
+
+**After a new commit of the plan** (an amendment, 12.33) the status is `approved` again. Entries
+without a project are made as above. A retired entry and its project are left alone (12.33). For each
+other project of the idea the command compares
+`docs/specs/program/README.md` on the target branch with the text for the new commit. The target
+branch is `dev` of `origin` when it exists, else the default branch. When the text differs or is
+missing, the command replaces the whole
+folder in one commit `spec: main plan of <idea slug> at <sha7> [skip ci]` and pushes it to that
+branch. A file that is gone from the plan is gone there too. The commit is made in a temporary
+worktree at the head of that branch. So the checkout, the uncommitted files and the branches of the
+clone stay as they are. `docs/specs/spec.md` and `docs/specs/features/` are never changed.
+
+- Without `--only`, a project whose entry left the layout gets the new copy too. Its key `idea` must
+  name the idea: the slug of a removed project can belong to another repository now. Its name is its
+  `component`, or else its slug.
+- With `--only`, the copies of the other projects are not checked. While one of them is old, the
+  status and `handedOffCommit` stay (12.35). A run without `--only` replaces the other copies.
+- A project of another machine gets the new copy from the clone that is here (12.35).
+- A project without its clone is a failure: `there is no clone at <path>`.
+
+#### Output and failure
+
+```
+{"slug", "commit", "status", "done": [names], "updated": [names], "skipped": [names],
+ "failed": {"name", "reason"} or null, "projects": [slugs], "warnings": [...]}
+```
+
+`status` and `projects` are those of the idea after the run. `done` are the new projects, and
+`updated` those with a new copy. A warning starts with `<name>: `. With `--discord-create` the
+note about the gateway restart is a warning.
+
+A failure stops the run at that entry and keeps what is done. The command prints the output on stdout and
+exits 1. The next run goes on. The line on stderr counts the entries of this run:
+
+```
+inventory-web: <reason>; 2 of 3 repositories are done; run the same command again to continue
+```
+
+#### The guard
+
+`hooks/planning-guard.py` (12.6) protects `docs/specs/program/` of every folder. The text is:
+
+```
+docs/specs/program/ is a read-only copy of the main plan; change the plan with idea amend
+```
+
+- In a room turn each write there is refused: `write_file`, `patch` and a write of a `terminal`
+  command. The text is the reason in the message of 12.6, after the name of the tool or command.
+- In a room turn, `git add`, `commit`, `mv`, `rm` and `restore` are refused when they can change the
+  copy in the worktree or in the index. The reason is `git rm: ` (the name of the subcommand) and the
+  text. One check serves all five, with `-C`, after `--` and with a glob:
+  - An operand that is `docs/specs/program` or lies below it is always refused.
+  - An operand that holds it (`docs/specs`, `docs`, `.`) is refused when there is a copy: in the
+    worktree, in the index, or in the commit that `git restore` reads. The same is true for an operand
+    that the guard cannot read (an unknown variable, `xargs`, `--pathspec-from-file`, pathspec magic
+    other than `:/`), and for a command without an operand that takes the whole tree (`git add -A`,
+    `git commit -a`, `git restore -p`).
+  - Every other `git add` and `git commit` is allowed. `git add -A` in a planning folder without a copy
+    works as before. In a folder with a copy, the lead names the files. A plain `git commit` is allowed
+    there, because it does not change the index.
+- In every other session of the PM, `write_file` and `patch` there are refused, and the message is
+  the text alone. The real path and the given path are both checked. Every other call is allowed as
+  before, also when the engine is missing or the check fails. `install.sh` needs no change, because the hook is
+  registered for both tools already.
+
+#### The skill and the route
+
+`project-planner`, Phase 0: a spec with `parent` and the status `draft` is seeded, and it is not a
+revision. The PM reads `docs/specs/program/` first, finishes the spec of this repository only, and
+does not ask what the main plan decided.
+
+Route: `POST /ideas/{slug}/hand-off` with the body `{"dryRun": bool, "only": [names],
+"discordCreate": bool}`, and `"machine"` of 12.35. Each key is optional; a missing flag is `false`. A key that is there must have
+its type: `null` is a bad value, so that `{"dryRun": null}` never starts a real run. It runs `idea hand-off`
+with `--only=<names>`, `--dry-run` and `--discord-create`. A dry run has the time limit of `add`. A real run
+has that limit for each entry. Without `only`, the route runs the dry run first to count the entries.
+
+| Status | When |
+|---|---|
+| 400 | a bad slug, an unknown key or a bad value of a key (`null` too), before any process; an unknown name of `only` |
+| 422 | a body that is no JSON object: the answer of the framework, as in every other route of this plugin |
+| 409 | a refusal of the state: each refusal of 12.31, a refused entry, a hand-off that runs already |
+| 500 | a failure after the first write; the detail is the line above |
+| 502 | `cannot read the repository ...` |
+
+The plugin version is `0.5.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change covers
+all of epic #4.
+
+#### Tests
+
+No test reads a real idea. GitHub is a folder of bare repositories behind the fake `gh`.
+
+- `tests/test_handoff.py` `HandOff`: the exact output, entries, client and idea; the seed commit, each
+  file and the whole seeded spec; the real `render-spec.py` on each seeded spec; a repository without
+  a commit; a refused entry, and `--only` for the others; a second run that writes nothing; a layout
+  that gives no seed; a plan that changes during the check; the lock; `--discord-create`.
+- `Failures`: a failure at the creation, at the push and at the registration of the second entry, with
+  the exact text; the next run ends as a run without a failure. A newer plan after a failure; a clone
+  with work of its own; no git identity.
+- `NewCommitOfThePlan`: the new copy on `dev` and on the default branch, a removed file, and an
+  unchanged clone with another branch and uncommitted files; a new entry; an entry that left the
+  layout; the slug of a removed project; a project of another machine, with and without its clone
+  (12.35); a missing clone; a link.
+- `States`: a repository with only the seed is `empty`; the visibility; the repository of another project.
+- `tests/test_planning_guard.py` `CopyOfTheMainPlan` and `Wire`: both kinds of session, the exact
+  messages, and the writes that stay allowed; each of the five git subcommands on the copy, below it and
+  on what holds it; the whole tree; a copy that only git knows; the usual commits of the lead.
+- `tests/test_idea_routes.py` `HandOffRoute`: the arguments, the time limits, each 400 and each
+  status. `tests/test_projects_plugin.py` `Manifest`: the version.
 
 ### 12.33 Changing an approved plan
 
-Reserved for issue #28. Not built yet.
+Cause (issue #28): after `idea approve`, the commands `idea answer`, `idea plan` and `idea continue`
+refuse. A plan with a mistake could not be changed through the process.
+
+Owner decision (2026-12-25, issue #4): `idea amend` is the only way to change an approved plan,
+before and after the hand-off, from the command line and from the page (12.34).
+
+#### `projects.py idea amend --slug S (--text T | --text-file F)`
+
+It is allowed when the status of the idea is `approved` or `handed-off` and the team is idle. The
+text is the change that the operator wants, 1 to 4000 characters. It follows the rules of `idea say`:
+one of `--text` and `--text-file`. The command removes the space at both ends. The command does these steps:
+
+1. It posts the AMEND message to the room of the idea.
+2. It stores `status` `planning`, `stage` `plan`, `round` one higher, and
+   `amending: {"commit": <the last approved commit>, "handedOff": bool}`. `handedOff` is true when
+   the idea was handed off before, also when a later approval set the status `approved` again.
+
+`projects` and `approvedCommit` stay. Output: `{"slug", "round", "commit": <the approved commit>, "seq"}`.
+
+The refusals, in this order. Each one is exit 1, and nothing is posted or stored:
+
+| Refusal | Text |
+|---|---|
+| Another status | `idea 'inventory' is 'planning'; an amendment is for an approved plan` |
+| A hand-off of the idea runs (12.32). It is checked first | `a hand-off of idea 'inventory' runs already` |
+| The team works | `the team is still working` |
+| The room cannot be read | the warning of 12.3 |
+| An empty text | `the change is empty` |
+| A longer text | `the change must be 1 to 4000 characters` |
+| No text option, or both | `give --text or --text-file`, `give --text or --text-file, not both` |
+
+When the message cannot be posted, nothing is stored. The event id comes from the new round and the
+message. So when the store fails after the post, a second run with the same text posts no second
+message.
+
+AMEND (`<N>` is the new `round`, `<sha>` the approved commit, `<pm>` the lead's handle):
+
+```
+[Planning process: stage Plan, amendment <N>]
+The plan was approved at commit <sha>. The operator wants to change it:
+
+<text>
+
+@<pm> do this: 1. Revise the spec package and docs/specs/repositories.json for this change only, and add a line to the Changelog of spec.md. 2. Ask by @mention only the members whose area the change touches, for objections that block it: one reply each. 3. Add to questions.json each new question that the operator must decide, and commit. 4. Keep the name of each repository that is there. A repository that goes away stays in repositories.json with "retired": true. 5. While a question is open, leave the spec status at draft and post every open question in full. When none is open, set the spec status to review, render spec.html and post what changed in at most 200 words. End with: "Approve the plan on the Projects page, or tell me what to change."
+```
+
+With a challenger in the room, the challenge round of 12.14 follows, as in the stage Plan.
+
+#### After the amendment
+
+The rest is the process of 12.8 and 12.13. The lead revises the plan. The operator answers new
+questions with `idea answer`, and `idea approve` approves the plan. `idea approve` sets `status`
+`approved` and `approvedCommit`, and removes `amending`. When the idea was handed off before, the next
+`idea hand-off` (12.32) makes the new repositories and replaces the copy of the main plan in each
+project whose entry is not retired. `projects` stays through all of it. `idea amend` writes into no project.
+
+After the approval, `process` gives these values. With the status `approved`: `action` `hand-off` and
+`waitingOn` `you`. With the status `handed-off`: `action` `none`, `waitingOn` `nobody` and `stage`
+`approved`.
+
+The planning guard (12.6) needs no new rule. The status of an amended idea is `planning`, so a room
+turn can write in its folder again.
+
+#### A retired repository
+
+An entry of the layout can have `"retired": true`. 12.31 reads and checks it like every entry. A
+value that is not a boolean is the problem `<entry>: retired is not true or false`.
+
+- The entry gets no repository, no client and no `gh` call for its repository.
+- Its `state` is `retired`, and its `reason` is null. `client` and `path` are those of its project,
+  or null without one. `clients` does not list a client for it.
+- Its project stays as it is. It gets no new copy of the main plan.
+- `idea hand-off` lists it in `skipped`. The idea can be `handed-off` without a project for it.
+- No other entry shares a feature with it or is needed by it: not in `sharedFeatures` and `neededBy`,
+  and not in the seed of a new repository.
+
+#### The route
+
+`POST /ideas/{slug}/amend` with the body `{"text"}`. The text goes to the script in a file.
+
+| Status | When |
+|---|---|
+| 400 | a bad slug, an unknown key or a bad text: not 1 to 4000 characters, or a control character |
+| 409 | another status of the idea, the team works, or a hand-off runs |
+| 502 | the room cannot be read |
+
+#### Tests
+
+No test reads a real idea or a real room.
+
+- `tests/test_ideas.py` `AmendTests`: the exact message with and without a challenger, the whole
+  entry, a text from a file, each refusal, a failed post, a second run after a failed store,
+  `idea answer` and `idea approve` afterwards, and the whole `process` object of both statuses.
+- `tests/test_handoff.py` `AmendedPlan`: hand-off, amendment, one more repository, approval,
+  hand-off; the dry run names the new commit, and every copy equals the plan. `RetiredDryRun` and
+  `RetiredHandOff`: a retired entry.
+- `tests/test_planning_guard.py` `FileRule`: a room turn writes in the folder of an amended idea, and
+  not in the folder of a handed-off one.
+- `tests/test_idea_routes.py` `AmendRoute`: the arguments, the file, each 400 and each status.
 
 ### 12.34 The page: hand-off and amendment
 
-Reserved for issue #29. Not built yet.
+Approval alone makes no projects. The owner checks the plan before a write to GitHub.
+The choice of the machine that gets the projects is in 12.35.
+The project filter says `Loading the registry…` while it reads the registry.
+For `approved`, the page says "The plan is approved. Create its projects." The current stage is Projects.
+While the team works, the page keeps "The team is working."
+"Show what will be made" sends `POST /ideas/{slug}/hand-off` with `{"dryRun":true}` (12.32).
+The table shows Repository, Client (with "(new)" for a new client), Visibility and What happens:
+
+- `create`: "will be made".
+- `empty`: "is there and empty".
+- `project`: "has a project already". For an update, it says "gets the new plan". A project that waits for its transfer says `waits for <label>` (12.50).
+- `retired`: "retired". The count excludes these rows.
+- `refused`: the reason. Instead of the create control, show "Change the plan first: N repositories cannot be made."
+
+"Also make a Discord channel for each project" starts off. N counts only `create` and `empty` rows.
+If the idea has `handedOffCommit` or N is zero, the plan is an update.
+A plan whose repositories are all retired is an update too, and its run is offered (12.35).
+A first hand-off can fail after it makes one project. That project alone does not mean the plan is an update.
+
+- "Create the projects (N)" asks "Create N repositories on GitHub and register N projects?"
+- If N is zero, "Update the projects" asks "Update the projects from this plan?" With projects that wait for the chosen machine, it asks the question of 12.50.
+- If N is positive, "Update the projects" asks "Update the projects from this plan, and create N repositories on GitHub?"
+
+Before a run, "Cancel" returns to the table.
+"Confirm" sends `{"discordCreate":bool}` to the same route once. The page says "This can take minutes."
+
+A run that fails can make some projects first. The count of the table is then old.
+
+- The page shows the reason and the count from the route.
+- Below them, "The run stopped. Continue makes what is left." replaces the question with the count.
+- "Continue" repeats the same request. Each failure shows its own reason. While the request runs, the sentence is not there.
+- After each failure, the page reads the idea again. "Continue" is disabled until the answer is there.
+- The reason, "Continue" and the text in "Change the spec" stay through this read.
+- If the idea is now `handed-off`, the page shows its projects and not the reason or "Continue". The text stays.
+- "Cancel" drops the table, the reason and the choice for the Discord channels. The view is as before the first "Show what will be made".
+- A new "Show what will be made" gives the new count. Its table replaces the old table and "Continue".
+- If "Show what will be made" fails, the page shows that reason. It does not read the idea again.
+  The reason of a stopped run and "Continue" stay.
+
+On success, drop the table and read the idea again. Show the warnings of the run (12.50). For `handed-off`, show "The projects are made." Mark Projects as done.
+"Show project <slug>" opens the Projects tab and filters the list to that project.
+"Show all projects" clears the filter. If the registry lacks the project, the page says
+"Project <slug> is not in the registry. Select Show all projects."
+
+Only these two statuses show "Change the spec" with a character count and this hint:
+"The team revises the plan and asks you about what is open. Then you approve it again. The projects keep working until you update them."
+"Send to the team" needs 1 to 4000 characters. It sends `POST /ideas/{slug}/amend` with `{"text":<exact text>}`.
+Keep the text on error. On success, read the process again. The cleanup rules of 11.6 apply.
+Use labels, theme colors and a table that wraps at 400 pixels and at full width.
+
+`DesktopHalf` runs `driver.mjs` with the fake SDK. It checks the rows, messages, stages and project controls.
+It checks the requests, confirmation, double click, retry, text limits and the PM conversation cases of 12.38.
+It checks the count after a partial first hand-off and the questions for updates with and without new repositories.
+After a stopped run, it checks the sentence beside "Continue", the missing count, a second failure and the success.
+It checks "Cancel" with a new count, a failed preview, the text that stays, and a lost answer of a complete hand-off.
 
 ### 12.35 The hand-off to another machine
 
-Reserved for issue #30. Not built yet.
+Cause (issue #30): the projects of an idea were made on the machine on which the idea was started.
+The owner wants to choose another machine.
+
+Owner decision (2026-12-25, issue #4): "Which ever device the conversation starts on; unless you can
+provide a dropdown to select which it goes to".
+
+#### `projects.py idea hand-off --slug S [--only NAME,...] [--discord-create] [--machine M]`
+
+`local` is the default. It changes nothing in 12.32. With another `M`, each entry that has no project
+yet is made here as in 12.32. Then it is sent to `M` with the steps of `transfer --to M` (12.23).
+The registry here keeps the entry with `owner` `M`, so the idea still lists its projects. The entry
+on `M` is owned by `local`. Both entries have `idea` and `component`. An entry whose project is
+already on another machine stays there. A project that a run without `--machine` made stays here.
+
+A dry run does not look at the machine.
+
+**The check before any write.** `M` must be a saved SSH machine. That is checked before the plan is
+read. The refusals of 12.31 and 12.32 come next. Then the command asks `M` with the step `inspect`
+of 12.23, side `target`, once for each entry that it will make. With nothing to make, it asks once,
+with an empty slug. Each refusal is exit 1:
+
+```
+projects.py: no saved SSH machine 'aibox' on this host
+projects.py: machine 'thebeast' gave no answer: <reason of section 12.21>
+projects.py: the projects.py on machine 'thebeast' is too old for a transfer; install this version there first
+projects.py: project 'inventory-web' on the target is another project
+```
+
+A machine is too old when it has no `transfer-step`. It is also too old when the answer of `inspect`
+has no `"keepsIdea": true`: its `take` would drop `idea` and `component`.
+
+**A project that waits.** The entry of a new project holds `"sendTo": "M"` until the transfer is
+complete. Each change of the owner removes the key in the write that stores the new owner: the step
+`release`, and `set --owner`. So a second run
+with the same `--machine` finds the project and sends it. A run with `--machine local`, or with
+another machine, does not send it. It gives this warning, because `M` can have the project already
+(12.50 adds the second way):
+
+```
+inventory-web: the project was made for machine 'thebeast' and is still here; run the hand-off again with --machine thebeast, or keep it here with: projects.py set --slug inventory-web --owner local
+```
+
+**Output.** With a machine other than `local`, the object of 12.32 has two more keys: `"machine": "M"`
+and `"moved": [names]`, the entries that this run sent. A new project is in `done`. A project that
+waited is in `updated` or `skipped`. The warnings of the transfer are in `warnings`, with the name of
+the entry in front. A gateway restart that the transfer needs is a warning too:
+`<name>: source: <reason>` and `<name>: target: <reason>`.
+
+**A failure** of the transfer of an entry is a failure of that entry. The run stops there. The reason
+is the line of 12.23 without its last words, which the line of 12.32 adds:
+
+```
+inventory-web: step take failed on the target machine: <reason>; 1 of 3 repositories are done; run the same command again to continue
+```
+
+The list `left` of the transfer is not part of the output.
+
+#### An amended plan for a project on another machine
+
+The copy of the main plan is committed as in 12.32, from the clone that is here, after `git fetch`.
+The refusal of 12.20 does not apply, because the commit goes to the forge and not into the state of
+the project. The run needs no `--machine` for this. Without a clone here, the entry fails:
+
+```
+inventory-web: the project runs on 'thebeast' and has no clone here; 1 of 3 repositories are done; run the same command again to continue
+```
+
+#### When a plan counts as handed off
+
+This replaces the older rule of 12.32. The idea stores `copies`, an object with the commit of the plan
+that the project of each entry has: `{"<entry name>": "<commit>"}`. A run writes the value of an
+entry when its seed or its copy of this commit is on `origin`, also when it was there already. It
+writes the value before the transfer. The status becomes `handed-off`, and `handedOffCommit` is set,
+only when each entry that is not retired has a project and its value in `copies` is the commit of
+this run. Also, none of these projects can still wait for its transfer (12.50). Otherwise the
+status stays as it is.
+
+So after an amendment, a run with `--only` for one of two projects leaves the status `approved` and
+the old `handedOffCommit`, and `process` still says `hand-off`. A plan whose repositories are all
+retired makes nothing, writes into no project and sets `handed-off`.
+
+#### The page and the routes
+
+`GET /machines` runs `projects.py machines`. `POST /ideas/{slug}/hand-off` also takes `"machine"`, the
+id of a saved machine or `local`. A value that does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` is
+status 400, `machine '<value>' is not valid`. A real run with another machine gets twice the time
+limit for each entry.
+
+| Status | Lines of the script |
+|---|---|
+| 502 | `machine '<id>' gave no answer: ...` and `the projects.py on machine '<id>' is too old ...` |
+| 409 | `project '<slug>' on the target is another project` and `... on the target is owned by ...` |
+| 503 | `no saved SSH machine '<id>' on this host` |
+
+Beside "Create the projects" or "Update the projects" is the choice "Make the projects on". It has
+`This machine`, chosen at first, and each saved machine by its label. When a project waits for a saved
+machine, that machine is chosen after the preview (12.50). The choice is there only when
+`GET /machines` gives at least one. When that request fails, the page shows the reason and no choice.
+With another machine, the request body has `machine`. When new repositories are to be made, the
+question of the second step ends with `The new projects go to <label>.` (12.50). The time limit of the
+page is twice as long for each entry with another machine.
+"Cancel" after a stopped run drops the choice. It is `This machine` again until the next preview.
+
+For a plan whose repositories are all retired, the page offers "Update the projects" with the question
+`Update the projects from this plan?`.
+
+#### Tests
+
+No test opens a connection. `box-home` stands for the other machine behind the fake `ssh`.
+
+- `tests/test_handoff.py` `OtherMachine`: the exact output and both registries; a second run; `local`;
+  an unknown, an unreachable and a too old machine and another project there, each with no write; a
+  failed transfer of the second entry and the next run; an amended plan.
+- `tests/test_handoff.py` `NewCommitOfThePlan`: the copy of a project on another machine, with and
+  without its clone. `AmendedPlan`: `--only` after an amendment, with the whole entry of the idea
+  after each run, and a plan with only retired repositories.
+- `tests/test_idea_routes.py` `HandOffRoute`: the arguments, the time limits, `GET /machines`, each
+  400 and each status.
+- `DesktopHalf`: the choice with and without saved machines, the request, the question, and the plan
+  with only retired repositories.
 
 ### 12.36 Skills: projects of one plan
 
@@ -3294,6 +3949,7 @@ with neither behaves as before.
 **The rules.** The PM skill holds them in the section `A project that is part of a plan`:
 
 1. `docs/specs/program/` is a read-only copy of the main plan. No worker and no PM changes it.
+   A wrong text there is no `type:spec-update` issue of this repository (12.48).
 2. A change that a project needs in another one is an issue on the repository of the other
    one. The PM searches the open issues there first. When one asks for the change, the PM uses
    it. Otherwise the PM creates one issue with the label `from:<slug>` and no `status:` label.
@@ -3352,11 +4008,228 @@ at the time of writing: a request between two projects.
 
 ### 12.37 The state of a plan in a file
 
-Reserved for issue #32. Not built yet.
+Cause. The issue loop keeps its state on the forge and on the board, so each new PM session can go
+on. The planning skills kept their state in the conversation: the questions, the answers, and
+whether the spec waits for "approve" or "revise". A new session could not go on with a plan.
+Now no conversation is special. The state of a plan is in a file of the clone.
+
+**The file** is `docs/specs/planning.json`. The skills `project-planner` and `project-inherit` keep it
+when they work without a planning room. A room uses `questions.json` (section 12.8) and the registry in
+its place.
+
+```
+{"version": 1, "skill": "project-planner" or "project-inherit",
+ "stage": "survey", "interview", "writing", "review" or "approved",
+ "waitingFor": null, "answers" or "approval",
+ "questions": [{"id": "Q1", "text": "<text>", "status": "open", "answered" or "assumed",
+                "answer": null or "<text>"}],
+ "specCommit": null or "<full commit id>",
+ "next": "<one line: what the next session does first>",
+ "updatedAt": "<UTC time>"}
+```
+
+- All keys are required. An unknown key is kept.
+- `id` is `Q` and a number. An id is there once. The script never gives an id again.
+- `answer` is null for an open question, and a text for each other one.
+- `specCommit` is the last commit of `docs/specs/spec.md` that the state knows.
+- `next` is empty when nobody gave it.
+- `updatedAt` has the form `YYYY-MM-DDTHH:MM:SSZ` and is a time that exists. `2026-13-40T25:61:00Z` is
+  not valid.
+
+**The script** `skills/project-planner/scripts/plan-state.py` is the only writer. Each command takes
+`--path DIR`, the root of the clone. The default is the current directory. Each command prints one
+JSON line:
+
+| Command | What it does | stdout JSON |
+|---|---|---|
+| `show` | Read the file. | the object of the file, or `{"state": null}` without a file |
+| `set --stage S [--waiting-for answers\|approval\|nothing] [--next TEXT] [--spec-commit SHA\|none] [--skill NAME]` | Change these values. An option that is not given keeps its value. Without a file it needs `--skill`, and makes the file and its directory. | the whole new object |
+| `ask --text T` | Add an open question. | `{"id": "Q1"}` |
+| `answer --id Q1 --text T [--assumed]` | Store the answer. The status becomes `answered`, or `assumed` with `--assumed`. A second answer replaces the first. | `{"id": "Q1", "status": "answered"}` |
+| `resume` | Say the state in plain sentences for a new session. | `{"text": "<lines>"}` |
+
+- A write goes to a temporary file in the same directory and is then renamed. A lock on `docs/specs`
+  covers the read and the write, so calls at the same time lose nothing.
+- `ask` and `answer` change neither `stage` nor `waitingFor`. The skill does that with `set`.
+- A text is stored without its outer white space.
+
+**The text of `resume`** has these lines, in this order:
+
+```
+The plan is at the stage review. The spec of the skill project-planner is ready. The operator approves or revises it.
+The plan waits for the approval of the operator.
+Open questions: 1.
+Q3: Must it work offline?
+Answers so far: 2. Do not ask these questions again.
+Q1: Who uses it?
+Answer: Shop owners.
+Q2: Which database?
+Assumed answer: SQLite, because one shop is small.
+Next step: Ask the operator to approve or revise the spec.
+This state was written at 2026-01-31T12:00:00Z.
+The spec changed after this state was written.
+```
+
+- After `The plan is at the stage <stage>. ` the first line has one of these texts. `<skill>` is the
+  skill of the file:
+
+| Stage | Text |
+|---|---|
+| `survey` | `The skill <skill> looks at the repository before it asks the operator.` |
+| `interview` | `The skill <skill> asks the operator questions.` |
+| `writing` | `The skill <skill> writes the spec.` |
+| `review` | `The spec of the skill <skill> is ready. The operator approves or revises it.` |
+| `approved` | `The operator approved the spec of the skill <skill>. This plan is finished.` |
+
+- The second line is `The plan waits for the answers of the operator.`, `The plan waits for the
+  approval of the operator.` or `The plan waits for nothing.`
+- Each question and each answer is there in full.
+- With no answer, the line is `Answers so far: 0.`
+- With no next step, the line is `The next step is not recorded.`
+- The last line is there only when the last commit of `docs/specs/spec.md` is not `specCommit`. No
+  repository and no commit of the spec count as null.
+- Without a file the text is `There is no docs/specs/planning.json. No plan was started here.`
+
+**Errors.** The exit is 1, or 2 for an option that is not known or has a wrong value. Nothing is
+written:
+
+```
+plan-state.py: docs/specs/planning.json is not valid: <problem>
+plan-state.py: there is no docs/specs/planning.json; give --skill
+plan-state.py: there is no docs/specs/planning.json; run set first
+plan-state.py: no question Q9 in docs/specs/planning.json
+plan-state.py: no such directory: <DIR>
+plan-state.py: --text is empty
+plan-state.py: --text is not UTF-8 text
+plan-state.py: --next is empty
+plan-state.py: --next is not UTF-8 text
+plan-state.py: --next is not one line of text
+plan-state.py: --spec-commit is not a full commit id or none
+plan-state.py: cannot read docs/specs/planning.json: <reason of the system>
+plan-state.py: cannot write docs/specs/planning.json: <reason of the system>
+```
+
+No command overwrites a file that is not valid. `<problem>` is one of these texts. `Q1` stands for the
+id, and `1` for the place in the list:
+
+```
+it is not a regular file
+it is not JSON
+it is not a JSON object
+version is not 1
+skill is not project-planner or project-inherit
+stage is not survey, interview, writing, review or approved
+waitingFor is not null, answers or approval
+questions is not a list
+question 1 of the list is not an object
+question 1 of the list has no id such as Q1
+the id Q1 is there twice
+Q1 has no text
+the status of Q1 is not open, answered or assumed
+Q1 is open, but its answer is not null
+Q1 is answered, but has no answer
+Q1 is assumed, but has no answer
+specCommit is not null or a full commit id
+next is not one line of text
+updatedAt is not a UTC time such as 2026-01-31T12:00:00Z
+```
+
+**The skills.** Both skills call the script before the turn ends and before each `clarify` call:
+
+- Phase 0 begins with `resume`. With a stage other than `approved`, the session goes on at that stage
+  and says so in one line. It never asks an answered question again. It does the same when the user
+  says "go on with the plan", "approve" or "revise".
+- When the file names the other skill, the session loads that skill.
+- `survey` is set in Phase 0, `interview` before each round of questions, `writing` before the spec is
+  written or revised, and `review` before the user is asked to approve.
+- Each question is recorded before it is asked, and each answer at once after it.
+- On approval the skill commits the spec. Then it sets `approved` with that commit, and commits
+  `planning.json` at once. These are two commits, because a file cannot name its own commit. The skill
+  pushes both together.
+- Team mode of `project-planner` does not run the script.
+
+`issue-flow-pm`, Phase 0 step 4: a `planning.json` whose stage is not `approved` means that the project
+is still planned. The PM names the stage, offers to go on, and schedules nothing. The channel prompt
+(section 10.3) does not change. It sends a project with a file under `docs/specs/` to `issue-flow-pm`,
+and that step leads back to the planning skill.
+
+**Install.** `install.sh` puts `project-planner` and `project-inherit` side by side in `if-pm` (section
+9.2). `project-planner` runs `${HERMES_SKILL_DIR}/scripts/plan-state.py`. `project-inherit` runs
+`${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py`, as it uses `render-spec.py`. There is one
+copy. When the source is missing, `install.sh` stops before any change:
+
+```
+install.sh: missing plan-state.py
+```
+
+**`projects.py show` and `list`.** `state.planning` is `{"skill", "stage", "waitingFor", "openQuestions": n}` (12.38). It is
+null without a file and for a file that is not valid. The file is opened as section 11.7 says, so a
+link gives null. `projects.py` is installed without the skills. So it has a copy of the function
+`planning_problem`, and a test compares the two. `state.spec` does not change: `planning.json` is a file
+under `docs/specs/`, so `spec` is true for a plan that has only this file.
+
+Tests:
+
+- `tests/test_plan_state.py` `Commands`: the whole file and the output after each command; a second
+  answer; ids; `--path`; twelve calls at the same time.
+- `tests/test_plan_state.py` `Refusals`: each problem with each command, and the file unchanged; a
+  link; no file; wrong values.
+- `tests/test_plan_state.py` `Resume`: the whole text for each stage and without a file. The stage
+  `review` starts from a file alone, with two answered questions and one open question. An assumed
+  answer has a test of its own.
+- `tests/test_plan_state.py` `SpecChanged`: the last line, there and not there, in a real repository.
+- `tests/test_plan_state.py` `Skills`: the calls of each phase; each call in both skills is accepted by
+  the script; the sentence of Team mode.
+- `tests/test_install.py` `SevenSkills`: both skills run the installed script in a temporary home; a
+  missing source.
+- `tests/test_projects.py` `ProjectState`: `state.planning` in `show` and `list` for a valid, a missing
+  and an invalid file; the same rule in both scripts.
 
 ### 12.38 The page: go on with a plan in a new conversation
 
-Reserved for issue #33. Not built yet.
+The operator can review a spec after the earlier PM conversation ends. A new PM chat can
+continue the plan from the file in 12.37. The host cannot open a chat in a folder, so
+the text names the folder.
+
+For a local project, the Spec view offers one action for a spec that still needs approval.
+With no open comments, it shows "Approve the spec". With open comments, it shows
+"Ask for a revision". A Discord channel is optional. If the page cannot read the comments,
+it shows the error instead. With a PM conversation, 11.8 still applies.
+
+While `GET pm-session` runs, disable both actions. Do not open a new chat.
+If the request fails, proceed as without a conversation. For an unfinished plan, "Next step"
+checks for a conversation even without a spec. If one exists, show "Open the PM conversation".
+
+Without a conversation, the action opens `host.newChat(profile)` with the PM profile.
+The page puts this first line in the message box. `show` and `list` give `state.planning.skill`
+from the file. Use `project-inherit` for that skill. Otherwise use `project-planner`.
+
+```
+Load the skill <skill> and go on with the plan of this project. Repository: <path>. Work in that folder.
+```
+
+The second line is the text of 11.8:
+
+- `I have no comments. The spec is approved.`
+- `I left 1 review comment on the spec. Revise.`
+- `I left N review comments on the spec. Revise.`
+
+If `state.planning` exists and its stage is not `approved`, "Next step" shows:
+
+- For `waitingFor: approval`: `The spec waits for your approval.`
+- Otherwise: `Planning is at the stage "<stage>". <N> questions wait for your answer.`
+  `N` is `openQuestions`.
+
+"Go on with the plan" opens a new PM chat with only the first line. Without a plan or
+after approval, the old rules for "Next step" apply. The page sends nothing.
+If the host cannot open the chat or set the draft, the page shows the full draft and
+`cd <path> && hermes -p <profile>`. It offers "Copy the text" and "Copy the command".
+The cleanup rules of 11.6 apply.
+
+Tests: `DesktopHalf` in `tests/test_projects_plugin.py` runs the Node driver. It checks both
+actions with and without a conversation, both channel choices, the drafts and the copy controls.
+It checks both messages in "Next step" and the old page without a plan.
+`ProjectState` in `tests/test_projects.py` checks the whole plan summary in `show` and `list`.
 
 ### 12.39 Model names in one file, and a check
 
@@ -3866,7 +4739,8 @@ idle hours.
 ```
 
 The worker, the checker and the deploy verifier make it at startup with this one command. The
-agent types its card id in place of `<card id>`:
+auditor of a project review does, too (12.46). The agent types its card id in place of
+`<card id>`:
 
 ```
 export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
@@ -3888,9 +4762,11 @@ the limit of 108 bytes of Linux.
 **`check-verdict`, `verify-verdict`, `finish` and `merge`** remove the directory of their card as
 the last step, when the card is `done`. `merge` removes the directory of the worker card.
 `check-verdict` removes the one of a check card. The profile is the assignee of the card, else
-the profile of its last run.
+the profile of its last run. `verify-verdict` keeps a directory that holds the `verdictFile` of
+the verdict (12.46).
 
-- The output has the key `scratchRemoved`, true or false. It is false when there was no directory.
+- The output has the key `scratchRemoved`, true or false. It is false when there was no directory,
+  and when `verify-verdict` keeps it (12.46).
 - A failure to remove it does not fail the command. The output then also has `warnings`. Without
   a failure there is no such key. The text is:
 
@@ -3906,7 +4782,8 @@ The Hermes root comes from `HERMES_HOME`, else it is `~/.hermes`. When `HERMES_H
 `<root>/profiles/<name>`, the root is `<root>`.
 
 **`cards.py sweep [--dry-run]`** removes the directories of this board that no live card needs. It
-looks at the profiles `if-worker`, `if-checker` and `if-verifier`, in this order.
+looks at the profiles `if-worker`, `if-checker`, `if-verifier` and `if-auditor` (12.46), in this
+order.
 
 1. Read the cards of the board with `list --json --archived`.
 2. A directory of a card that is `done` or `archived` is removed. A card in another status keeps
@@ -3944,10 +4821,12 @@ and not removed.
 
 **Skills.**
 
-- `issue-flow-worker`, `issue-flow-checker` and `issue-flow-verifier` give the startup command.
+- `issue-flow-worker`, `issue-flow-checker`, `issue-flow-verifier` and `issue-flow-auditor`
+  (12.46) give the startup command.
 - The verifier leaves its screenshot at the path that `capture_screenshot()` prints. That path is
   outside the directory, so the PM can still read it after `verify-verdict`.
-- `issue-flow-checker` allows at most one copy of the repository for one run. The guard blocks
+- `issue-flow-checker` allows at most one copy of the repository for one run. The one exception
+  is the copy of the base for a failed build (12.48). The guard blocks
   `git clone` and `git worktree add`, because both can change git state. So the copy comes from
   `git archive`, and the guard did not change:
 
@@ -4128,6 +5007,67 @@ Tests:
 - `tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run`: the sentences of the Spec view
   for another owner, and none for a local project.
 
+### 12.46 Scratch directories of the review cards, and the host of a forge URL
+
+**Causes.** Two faults that 12.43 and 12.44 left.
+
+1. The auditor of a project review is a card, too. `issue-flow-auditor` said `mktemp -d`. Its
+   directory had a random name, so `cards.py sweep` did not remove it.
+2. `forge.py` ended the user part of a remote URL at the first `@`. With an `@` in the password, it
+   took a part of the password as the host. The text `cannot tell the forge for host` then showed
+   that part. 12.44 fixed the same fault in `projects.py`.
+
+**Roles of a project review.**
+
+| Role | Scratch files | Change |
+|---|---|---|
+| `if-auditor` | `verdict.json` | It runs the startup command of 12.43 and writes the file into that directory. |
+| `if-explorer` | none of its own | Not changed. The brief names the paths of the notes and the screenshots, and the verdict file lies next to the notes. The PM owns these paths. |
+| `if-scribe` | none | Not changed. It writes only in its worktree, on the review branch. |
+
+- The other roles with a card have no skill that writes scratch files. They are the planning roles,
+  and they have no skill of this repository. They are not changed.
+- `SCRATCH_PROFILES` in `cards.py` is `if-worker`, `if-checker`, `if-verifier`, `if-auditor`. So
+  `sweep` removes the directory of an auditor card that is `done` or `archived`.
+- The read-only guard already allows the command and a `write_file` into the directory. The guard is
+  not changed.
+- The command makes the only directory that the auditor makes with `terminal`.
+
+**`verify-verdict` and the verdict file.** The review PM reads a verdict with `verify-verdict`, and
+only then reads the `verdictFile`. So the command keeps the scratch directory of the card when the
+`verdictFile` of the verdict lies below it.
+
+- The output then has `scratchRemoved` false and no `warnings`. The keys do not change.
+- A verdict without a `verdictFile`, or with a file in another place, changes nothing. The command
+  removes the directory, as 12.43 says.
+- `sweep` removes a kept directory, because the card is `done`.
+
+Limit: `sweep` does not know whether the PM has read the file. A `sweep` that runs on the same board
+between `verify-verdict` and that read removes the file. The PM skill runs `sweep` only in Phase 0.
+
+**The host of a URL.** `forge.py` ends the user part of a URL with a scheme at the last `@` before
+the next `/`. So the host of `https://user:***@ss@host.example/o/r.git` is `host.example`. The forms
+without a password give the same host as before. No message text changes. For another host than
+`github.com` without `forge.type`, the line is:
+
+```
+forge.py: cannot tell the forge for host 'host.example'; set forge.type to github or gitea in .issue-flow.json
+```
+
+The plugin version does not change.
+
+Tests:
+
+- `tests/test_forge.py` `DetectTest`: the host of each URL form, with and without a password. The
+  whole line of `forge.py` for a URL with an `@` in the password.
+- `tests/test_cards.py` `ScratchSkillTest`: the command text of each skill, then `sweep`; the skills
+  with the command are the profiles of `sweep`; `verify-verdict` with and without a verdict file in
+  the directory.
+- `tests/test_cards.py` `SweepTest`: for each profile, `sweep` removes the directory of a `done`
+  card and keeps the one of a `running` card.
+- `tests/test_readonly_guard.py` `ScratchCommands`: the guard allows the command of the auditor and
+  its `write_file` there.
+
 ### 12.47 A transfer leaves no work that can start, and pushes no shared branch
 
 Cause. The review of the promotion pull request #64 found three gaps of `transfer` (sections 12.23 and
@@ -4201,3 +5141,219 @@ Tests:
   `dev` as the default branch; a diverged branch; a branch that `origin` lacks, with and without an own
   commit; a branch that is behind or equal; names that only look like a shared one; the check of step 2.
 - `tests/test_projects.py` `ReadmeTwoMachines`: the point on a project that was moved by hand.
+
+### 12.48 Skill rules from the runs of 2026-12-25
+
+This section extends 12.28 (a run without an operator) and 12.36 (projects of one plan).
+
+**Causes.** The runs of 2026-12-25 showed seven faults:
+
+1. A worker did `cd` into another directory. The file tools take a relative path from the
+   directory of the shell, so its parallel `patch` calls failed. Three runs of one card ended
+   with no progress, and 650 changed lines had no commit.
+2. A review child ran a forbidden kind of script. Nobody told the child the limits of the
+   brief.
+3. A member broke the production build while the tests, lint and typecheck were green. The
+   checker ran `testCommand` only.
+4. The PM did not read the comments of its own status issue. It worked two hours against a
+   limit that was written there.
+5. `hermes kanban block` did not stop a worker that ran. An `unblock` at that moment gives two
+   writers in one worktree.
+6. `project-review` and `spec-maintenance.md` sent each wrong text under `docs/specs/` to a
+   `type:spec-update` issue, also a text in the read-only `docs/specs/program/`.
+7. Phase 0 could load `project-planner` or `project-inherit` in an unattended run. Both ask
+   with `clarify`.
+
+**The change is text only.** No script and no plugin changes.
+
+**Worker** (`issue-flow-worker`).
+
+- The four file tools (`read_file`, `write_file`, `patch`, `search_files`) get absolute paths.
+  A path in the worktree starts with the worktree root that `pwd` printed at the start. A file
+  in the scratch directory or the skill directory gets the full path of that directory.
+- A shell command uses relative paths from the worktree root. The shell never leaves the
+  worktree with `cd`. For another directory the worker uses `git -C` or the `workdir` of one
+  call.
+- The first commit comes after the first slice that passes its test, and a push follows it.
+- The prompt of each child holds the limits of the brief in full: the forbidden commands, the
+  forbidden paths and what is refused.
+
+**Checker** (`issue-flow-checker`).
+
+- The brief has a new optional field: `buildCommand: <the project's build command>`.
+- With the field, the checker runs it once after the tests, in the worktree, and keeps the
+  result in `testsRun`. Without the field nothing changes.
+- When the build fails, the checker runs it on the base, too, in a second copy from
+  `git archive <base>`. This is the one exception to the rule of one copy.
+- The base has the failure when its build fails with the same error. Then no status changes,
+  and `notes` names the failure.
+- A failed build that the base does not have makes `unmet` each criterion that the failing
+  change belongs to. When the checker cannot tell which one, it is each criterion that the
+  change delivers code for. The evidence holds the last lines of the build output.
+
+**PM** (`issue-flow-pm`).
+
+- Stage C1 step 1c: the check brief gets `buildCommand` when the project has a build that runs
+  without credentials (Phase 0 step 6 finds it).
+- Stage A0 step 1: in each sweep the PM reads the new comments of its own `flow:status` issue.
+  A limit or a decision there holds from then on. It is no run instruction: `prAuthority` and
+  the gates stay as they are.
+- Stage A0 step 3: `hermes kanban block` does not stop a run. The PM uses `reclaim`, and
+  queues the card again only when its process is gone.
+- *Unattended run* point 1: the PM does not load a companion skill that asks the operator.
+  For an unfinished plan it schedules nothing, parks one card `WILL: go on with the plan`
+  with the stage and the open questions, and ends the run. Phase 0 step 4 names this rule.
+
+**The copy of the main plan** (`project-review`, `references/spec-maintenance.md`, and the
+filing gate and Stage C2 step 8 of the PM skill). A wrong
+text in `docs/specs/program/` is no `type:spec-update` issue of this repository. The change
+goes to the owner of the idea (12.36, rule 4).
+
+**Tests**, in `tests/test_skill_texts.py`: `RunRulesTest`. It asserts the sentences of the
+rules, each in the part of the skill where the rule stands. Not run live at the time of
+writing: a session with these texts.
+
+### 12.49 The worker limit in `cards.py`
+
+**Causes.** Seen in live PM runs on 2026-12-25.
+
+- `concurrency` in `.issue-flow.json` was a number that the PM compared by hand before a
+  `launch`. Six other commands queue a worker, too. Two runs went above their limit: 4 of 3,
+  and 5 of 3.
+- A criterion that said "the three texts of item 4" gave `unclear` two times. The check brief
+  holds the criteria only, and 12.27 did not know this form.
+- `python3 scripts/upstream_sync.py --check` failed on `dev` while all tests passed.
+
+**The limit.** `launch` (also `--fix`), `rework`, `answer`, `checkpoint`, `escalate`, `step-up`
+and `requeue` count the cards of `if-worker` on the board in `ready` or `running`. The card of
+the command does not count. When the count is `concurrency` or higher, the command refuses
+before its first write, with exit code 4.
+
+- `concurrency` comes from `.issue-flow.local.json` when that file has the key, else from
+  `.issue-flow.json`. Both files are in the `--project` directory. Without the key there is no
+  limit, and the command does not list the board.
+- A command that would not queue a card is not refused. This is a `launch` for an issue that
+  already has a card on the board that is not archived, whatever the slug. For `--fix` it is a
+  card on the same branch. A `launch` of a `done` card then gives its own message. This is also
+  an `answer` that only sets the label.
+- Cards of other profiles do not count, such as `if-checker` and `if-verifier`. Cards in
+  `review`, `blocked`, `done` or another status do not count.
+- A command reads the card and checks its own input first. A refusal of that kind comes before
+  the limit.
+- The count is a look and not a lock. Two commands at the same moment can both pass.
+
+**The words of a criterion.** The check of 12.27 also finds `item <n>`, `point <n>`, `step <n>`
+and `the finding`. `<n>` is a number. The words match whole words in any letter case. Words in
+code marks do not count. The message is the message of 12.27. It quotes the words as the
+criterion writes them. A criterion gets one message for each form, with the first match.
+
+**The lock.** A test runs `scripts/upstream_sync.py --check` on the repository of the tests and
+expects exit code 0. The test is skipped with a reason when the repository is not the top of a
+git worktree.
+
+**Messages.** Exit 4, one line on stderr, and nothing is written:
+
+```
+cards.py: limit: 3 worker cards are ready or running, and concurrency is 3; wait for one of them and run the same command again
+```
+
+Exit 1, when the value is not a whole number of 1 or more. `<file>` is `.issue-flow.json` or
+`.issue-flow.local.json`:
+
+```
+cards.py: limit: concurrency in <file> is not a whole number of 1 or more
+```
+
+The warning text in the output of `check`:
+
+```
+criterion 2 points at text that the checker does not have: "Point 2"
+```
+
+**Tests.** `WorkerLimitTest` in `tests/test_cards.py` covers each command at the limit and with
+one card less, the cards that do not count, the two files and the bad values. `CheckBriefTest`
+covers the new words. `FollowUpTextTest` covers the sentences of Stage B step 2 of the PM skill.
+`RealTreeTest` in `tests/test_upstream_sync.py` runs the check on the repository, and on a copy
+with a test file that has no lock entry.
+
+### 12.50 A project that waits for its transfer, and the warnings of a run
+
+This section extends 12.34 and 12.35. It adds a key to the output of 12.31.
+
+**Causes** (issue #83).
+
+1. The page showed no warning of a hand-off run. A gateway restart that is needed, a Discord
+   channel that was not made and a project that still waits for its transfer were only in the
+   output of the command.
+2. A transfer to another machine failed, and the operator loaded the page again. The choice was
+   `This machine` then. The run left the project here and set `handed-off`. The page has no
+   hand-off control for that status, so the transfer could not be finished there. Nothing said so.
+3. The question of the second step said `The new projects go to <label>.` also when no new project
+   was to be made.
+
+**A project that waits** is a project of an entry that is not retired, whose owner is `local` and
+that has `sendTo` (12.35).
+
+#### The script
+
+- The status becomes `handed-off` only when no project of the plan waits, too. The other conditions
+  of 12.35 stay. So after a failed transfer, a run with `--machine local` leaves the status
+  `approved`, and `sendTo` stays. A run with `--machine M` sends the project and sets `handed-off`.
+- Each entry in `repositories` of the dry run has the key `sendTo`: the id of the machine for a
+  project that waits, otherwise null.
+- `projects.py set --slug S --owner local` ends the wait of a project that is here already: it
+  removes `sendTo`. The next run without `--machine` sets `handed-off`.
+- The warning of 12.35 names this way, too:
+
+```
+inventory-web: the project was made for machine 'thebeast' and is still here; run the hand-off again with --machine thebeast, or keep it here with: projects.py set --slug inventory-web --owner local
+```
+
+#### The page
+
+**The table.** The row of a project that waits says `waits for <label>` in "What happens", in place
+of the text of 12.34. When the machine is not saved any more, the id stands for the label.
+
+**The choice.** When the preview comes and one or more projects wait for one saved machine, the
+choice "Make the projects on" is that machine. When they wait for several saved machines, or for
+none that is saved, the choice is `This machine`. The operator can change it. A new preview with a
+project that waits sets it again. The list of the machines can come after the preview; the choice
+follows it then. It does not change while the question of the second step is there.
+
+**The question.**
+
+- With a project that waits, the plan counts as one that can run, also with no new repository.
+- When nothing new is to be made and the chosen machine is the one that N projects wait for, the
+  question is `Send N projects to <label>?`.
+- `The new projects go to <label>.` is there only when N new repositories are to be made, N at
+  least 1.
+
+**The warnings.** After a run that ended well and has warnings, the page shows them above the
+hand-off panel under this title, one line each, as text:
+
+```
+The run is done. Read this:
+```
+
+- They stay until the operator selects "Close", or leaves the idea. They stay through the new read
+  of the idea and the change of the status to `handed-off`.
+- The warnings of a later run are added below them. A line that is there already is not repeated.
+- A run without warnings adds nothing, so it shows no title.
+
+Every rule of 11.6 "Cleanup" holds. The plugin version stays `0.5.0` (12.32).
+
+#### Tests
+
+- `tests/test_handoff.py` `OtherMachine`: a failed transfer, then a run with `--machine local`, then
+  one with `--machine thebeast`, with the whole entry of the idea and of each project after each
+  run; `set --owner local` and the next run; the whole object of the dry run with a project that
+  waits; a retired entry whose project has `sendTo`. A whole entry has its `addedAt`: each later run
+  keeps it here, and the entry on the other machine has a time of its own. `DryRun` and
+  `RetiredDryRun`: `sendTo` is null.
+- The git configuration of `Base` in `tests/test_projects.py` switches the background maintenance of
+  git off. It can change a repository between two snapshots of a test.
+- `DesktopHalf` with `driver.mjs`: the row, the choice, the request and the question for one project
+  that waits; a new repository beside it; no project that waits; another chosen machine; a machine
+  that is not saved; two machines; a list of machines that comes after the preview, and one that
+  comes after the question. The warnings: none, after a run, after a second run that sets
+  `handed-off`, after "Refresh", after "Close" and after "All ideas"; a warning with `<b>` is text.

@@ -25,7 +25,10 @@ as one JSON line on stdin with --ticket-stdin: a ticket is never on a command li
 Four routes (contract 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /ideas/{slug}) map to
 `projects.py idea list|show|add|remove`. Five more (contract 12.8: GET /ideas/{slug}/questions, POST /ideas/{slug}/questions/request,
 POST /ideas/{slug}/answers, POST /ideas/{slug}/plan, POST /ideas/{slug}/approve, POST /ideas/{slug}/continue) map to
-`idea questions [--request]|answer|plan|approve|continue`.
+`idea questions [--request]|answer|plan|approve|continue`. POST /ideas/{slug}/hand-off (contract 12.32) maps to
+`idea hand-off [--only=...] [--dry-run|--discord-create] [--machine=...]`, and GET /machines (contract 12.35) to
+`machines`. POST /ideas/{slug}/amend (contract 12.33) maps to
+`idea amend --text-file=...`.
 
 The route logic is in plain functions (`list_projects`, `add_project`, ...) that raise
 `PluginError`; the FastAPI `router` at the bottom is a thin layer over them. The handlers are
@@ -64,6 +67,7 @@ from urllib.parse import parse_qsl, urlsplit
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 BOARD = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 CHANNEL = re.compile(r"^[0-9]{17,20}$")
+MACHINE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 LIST_TIMEOUT = 180       # `list --cards` starts `hermes` once for each board
 SCRIPT_TIMEOUT = 600     # add may clone a repository
@@ -141,6 +145,26 @@ def status_for(message):
     # First, because the reason of the other machine can hold any words.
     if re.match(r"projects\.py: machine '[^']*' did not answer: ", message):
         return 502
+    # A hand-off to another machine (contract 12.35) asks it before the first write. Its reason can hold any words.
+    if re.match(r"projects\.py: (machine '[^']*' gave no answer: |the projects\.py on machine '[^']*' is too old )",
+                message):
+        return 502
+    # The hand-off (contracts 12.31 and 12.32). A reason of `git` or `gh` and a layout can hold any words, too.
+    if re.search(r"; \d+ of \d+ repositories are done; run the same command again to continue$", message):
+        return 500
+    if re.match(r"projects\.py: (idea '[^']*' is '[^']*'; approve the plan first$|there is no planning folder at |"
+                r"the spec of idea '|the planning folder has uncommitted changes: |the repository layout has \d+ problem|"
+                r"a hand-off of idea '[^']*' runs already$|the plan changed while it was read; )", message) or re.search(
+                r": the clients .* name the GitHub owner |exists and has commits; it is not a project of this idea|"
+                r": \S+ is (the repository of the project '|\w+, but the layout says )|"
+                r": the slug '[^']*' belongs to another project|: the path .* belongs to the project '", message):
+        return 409
+    if re.match(r"projects\.py: project '[^']*' on the target is (another project$|owned by )", message):
+        return 409
+    if re.match(r"projects\.py: no repository named .* in the layout$", message):
+        return 400
+    if message.startswith("projects.py: cannot read the repository "):
+        return 502
     if re.match(r"projects\.py: card t_[0-9a-f]+ is (not a parked card|\S+; it waits for no answer)$", message):
         return 409
     if message == "projects.py: the project has no board":
@@ -166,9 +190,10 @@ def status_for(message):
     if re.search(r"the team is still working|the question queue has a problem|is not ready for approval|"
                  r"blocking question\(s\) are still open|is in stage|is not open:|no question of the answers file|"
                  r"not 'planning'|has not stopped at its discussion limit|has no discussion_event_id|"
-                 r"the team has not started|idea\.md is empty|no member waits to be woken", message):
+                 r"the team has not started|idea\.md is empty|no member waits to be woken|"
+                 r"an amendment is for an approved plan", message):
         return 409
-    if re.search(r"is not valid|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
+    if re.search(r"is not valid|the change is empty|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
                  r"each --key|not both|goes with --|has no letter or digit|is not a category|repository (name|owner)|"
                  r"members must|a planning room has|must be 1 to|is not a question of|has no option|needs an option",
                  message):
@@ -810,6 +835,74 @@ def approve_idea(slug):
     return projects_cli(["idea", "approve", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
 
 
+IDEA_AMEND_MAX = 4000
+
+
+def amend_idea(slug, body):
+    """POST /ideas/{slug}/amend (contract 12.33), body {"text"}: `idea amend` with the text in a file."""
+    slug, body = need_name(slug, "slug"), need_body(body)
+    unknown = set(body) - {"text"}
+    if unknown:
+        raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
+    text = body.get("text")
+    # A surrogate (U+D800 to U+DFFF) cannot be written as UTF-8.
+    if not isinstance(text, str) or TEXT_CONTROL.search(text) or not 1 <= len(text.strip()) <= IDEA_AMEND_MAX \
+            or any("\ud800" <= char <= "\udfff" for char in text):
+        raise PluginError(400, f"text is not valid: 1 to {IDEA_AMEND_MAX} characters, no control characters")
+    # The text goes to the script in a file that only this process can read, as the kickoff does.
+    handle, path = tempfile.mkstemp(prefix="ifp-amend-", suffix=".txt")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as out:
+            out.write(text)
+        return projects_cli(["idea", "amend", "--slug", slug, f"--text-file={path}"], IDEA_ADD_TIMEOUT)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def hand_off_idea(slug, body):
+    """POST /ideas/{slug}/hand-off (contracts 12.32 and 12.35), body {"dryRun": bool, "only": [names],
+    "discordCreate": bool, "machine": id}.
+
+    A real run gets the time limit of `add` for each entry, and twice that with another machine. Without
+    `only`, a dry run counts the entries first.
+    """
+    slug, body = need_name(slug, "slug"), need_body(body)
+    unknown = set(body) - {"dryRun", "only", "discordCreate", "machine"}
+    if unknown:
+        raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
+    flags = {}
+    for key in ("dryRun", "discordCreate"):
+        flags[key] = body.get(key, False)
+        if not isinstance(flags[key], bool):   # null too: it must not start a real run
+            raise PluginError(400, f"{key} is not valid: true or false")
+    args, only = ["idea", "hand-off", "--slug", slug], body.get("only")
+    if "only" in body:
+        if not isinstance(only, list) or not only or not all(
+                isinstance(name, str) and name.strip() and len(name) <= 200 and "," not in name
+                and not CONTROL.search(name) for name in only):
+            raise PluginError(400, "only is not valid: a list of repository names of the layout")
+        args.append("--only=" + ",".join(only))
+    machine = body.get("machine", "local")
+    if "machine" in body:
+        need_name(machine, "machine", MACHINE)
+    if flags["dryRun"]:
+        return projects_cli([*args, "--dry-run"])
+    count = len(only) if only else len(projects_cli([*args, "--dry-run"])["repositories"])
+    if flags["discordCreate"]:
+        args.append("--discord-create")
+    if machine != "local":
+        args.append(f"--machine={machine}")
+        count *= 2              # each entry is made here and then moved
+    return projects_cli(args, SCRIPT_TIMEOUT * count)
+
+
+def list_machines():
+    return projects_cli(["machines"], QUICK_TIMEOUT)
+
+
 def start_idea(slug):
     return projects_cli(["idea", "start", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
 
@@ -910,6 +1003,10 @@ else:
     def route_discord_create(body: dict):
         return _call(create_discord_channel, body)
 
+    @router.get("/machines")
+    def route_machines():
+        return _call(list_machines)
+
     @router.get("/github/owners")
     def route_github_owners():
         return _call(github_owners)
@@ -949,6 +1046,14 @@ else:
     @router.post("/ideas/{slug}/approve")
     def route_idea_approve(slug: str):
         return _call(approve_idea, slug)
+
+    @router.post("/ideas/{slug}/amend")
+    def route_idea_amend(slug: str, body: dict):
+        return _call(amend_idea, slug, body)
+
+    @router.post("/ideas/{slug}/hand-off")
+    def route_idea_hand_off(slug: str, body: dict):
+        return _call(hand_off_idea, slug, body)
 
     @router.post("/ideas/{slug}/start")
     def route_idea_start(slug: str):

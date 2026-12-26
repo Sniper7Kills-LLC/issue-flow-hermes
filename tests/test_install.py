@@ -1197,6 +1197,29 @@ class SevenSkills(InstallBase):
         for role in PLANNING:
             self.assertEqual(list((self.profile(role) / "skills").iterdir()), [], role)
 
+    def test_both_planning_skills_run_the_installed_plan_state_script(self):
+        """Contract 12.37: each skill runs the script by the path that its own SKILL.md gives."""
+        self.make_profiles()
+        self.assertEqual(self.run_install().returncode, 0)
+        for skill, rel in (("project-planner", "scripts/plan-state.py"),
+                           ("project-inherit", "../project-planner/scripts/plan-state.py")):
+            d = self.installed("if-pm", skill)
+            self.assertIn("python3 ${HERMES_SKILL_DIR}/%s resume" % rel, (d / "SKILL.md").read_text())
+            clone = self.tmp / ("clone-" + skill)
+            clone.mkdir()
+            r = subprocess.run(["python3", "-B", "%s/%s" % (d, rel), "set", "--stage", "survey", "--skill", skill],
+                               capture_output=True, text=True, cwd=str(clone))
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            self.assertEqual(json.loads((clone / "docs" / "specs" / "planning.json").read_text())["skill"], skill)
+
+    def test_a_missing_plan_state_script_stops_the_install(self):
+        self.make_profiles()
+        (self.repo / "skills" / "project-planner" / "scripts" / "plan-state.py").unlink()
+        before = snapshot(self.home)
+        r = self.run_install()
+        self.assertEqual((r.returncode, r.stderr), (1, "install.sh: missing plan-state.py\n"))
+        self.assertEqual(snapshot(self.home), before)
+
     def test_a_different_file_in_a_skills_references_is_an_error(self):
         self.make_profiles()
         clash = self.repo / "skills" / "spec-update" / "references"
