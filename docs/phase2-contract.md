@@ -7348,3 +7348,7 @@ The commits that this section names are on the branch of #126. After a squash, `
   Exit 0 for `safe`, with the install and the update check. The copy differs from the commit only by the two new files.
 
 The plugin version does not change.
+
+### 12.67 projects.py update and version: a new version comes into use at a safe moment
+
+Reserved for issue #130. Not built yet.
