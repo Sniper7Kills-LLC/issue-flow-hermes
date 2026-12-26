@@ -1870,9 +1870,25 @@ class DesktopHalf(unittest.TestCase):
         # who asks for the conversation: a project that shows a Spec control or a next step that names the PM, by GET, no body
         self.assertEqual(c["asked"], [["GET", "/projects/plan/pm-session", None], ["GET", "/projects/hasspec/pm-session", None],
                                       ["GET", "/projects/zed/pm-session", None]])
-        # no session (null, or a failing lookup): the present controls, unchanged, and the host is never touched
+        first = "Load the skill project-planner and go on with the plan of this project. Repository: /src/gadgets. Work in that folder."
+        self.assertEqual(c["fresh"], [
+            {"opened": [], "drafts": [["new", first + "\n" + text]], "toasts": [], "clip": [],
+             "newChats": 1, "profiles": ["if-pm"], "requests": 0}
+            for text in ["I have no comments. The spec is approved.", "I left 1 review comment on the spec. Revise."] * 2
+        ])
+        inherit = first.replace("project-planner", "project-inherit")
+        self.assertEqual(c["resume"], [
+            {"count": 1, "messages": [message], "profiles": ["if-pm", "if-pm"], "clip": [],
+             "drafts": [["new", inherit], ["new", inherit + "\nI left 1 review comment on the spec. Revise."]]}
+            for message in ('Planning is at the stage "interview". 2 questions wait for your answer.',
+                            'The spec waits for your approval.')
+        ] + [{"count": 0, "messages": [], "profiles": [], "drafts": [], "clip": []}])
+        self.assertEqual(c["fallback"], [
+            {"clip": [first + "\nI left 1 review comment on the spec. Revise.", "cd /src/gadgets && hermes -p if-pm"],
+             "visible": [1, 1], "drafts": [], "failed": failed} for failed in (False, True)
+        ])
         for counts in (c["noSession"]["counts"], c["failedLookup"]["counts"]):
-            self.assertTrue(only(counts), counts)
+            self.assertTrue(only(counts, **{"Ask for a revision": 1}), counts)
             self.assertEqual((counts["Copy the text"], counts["Open a new chat with this text"]), (3, 2))
         self.assertFalse(c["noSession"]["text"])
         self.assertEqual(c["noSession"]["snap"], {"opened": [], "drafts": [], "toasts": [], "clip": [], "newChats": 0})
