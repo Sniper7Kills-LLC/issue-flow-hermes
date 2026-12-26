@@ -662,11 +662,6 @@ place_guard() { # profile (a guarded role)
 }
 
 # ---- the guard entry in config.yaml (contract 12.71) ----------------------------------------
-other_hooks() { # config.yaml: does it have a pre_tool_call list that is not empty?
-  grep -Eq '^[[:space:]]*pre_tool_call:' "$1" \
-    && ! grep -Eq '^[[:space:]]*pre_tool_call:[[:space:]]*(\[\]|null|~)[[:space:]]*$' "$1"
-}
-
 # Set GUARD_STATE of a profile with a guard:
 #   equal       the entry is there
 #   absent      it is not there and can be added
@@ -674,7 +669,7 @@ other_hooks() { # config.yaml: does it have a pre_tool_call list that is not emp
 #               other two guards only one that hermes gives as it stands in the file
 #   replace     --all and --update: there is another one, and it may be replaced
 #   edited      --update: there is another one that no run wrote
-#   unreadable  --all and --update: hermes did not give the list
+#   unreadable  hermes did not give the list: --all and --update, and each run for a read-only guard
 # The older runs look for the name of the file only. --all and --update compare the whole entry.
 plan_guard() { # profile
   local p="$1" cfg name cur="[]" state=absent new old there=0
@@ -696,7 +691,14 @@ plan_guard() { # profile
   fi
   if [ "$state" = absent ]; then
     if guarded "$p"; then
-      if [ "$cur" != "[]" ] || { [ "$there" = 0 ] && [ -f "$cfg" ] && other_hooks "$cfg"; }; then state=others; fi
+      # Only hermes reads each YAML form of the list (contract 12.74). cur has the list already when the file
+      # has the name of the guard.
+      if [ "$there" = 0 ] && [ -f "$cfg" ] && grep -qF pre_tool_call "$cfg" \
+         && ! cur="$(read_pre_tool_call "$(profile_dir "$p")")"; then
+        state=unreadable
+      elif [ "$cur" != "[]" ]; then
+        state=others
+      fi
     elif [ -f "$cfg" ] && grep -qF pre_tool_call "$cfg"; then
       # When hermes does not give the list, add_planning_entry asks again and reports the failed call.
       if cur="$(read_pre_tool_call "$(profile_dir "$p")")" && ! as_in_file "$cfg" "$cur"; then state=others; fi
@@ -760,6 +762,8 @@ register_guard() { # profile, after plan_guard and the files of the guard
       word=NOT-registered ;;
     unreadable)
       echo "$p: 'hermes config get hooks.pre_tool_call' failed, so the $label entry was not compared."
+      # A run without --all has no next run that does this by itself, so it prints the step by hand.
+      if [ "$ALL" = 0 ]; then print_manual "$p" "$label"; fi
       word=NOT-compared
       CALL_FAILED=1 ;;
     *)
