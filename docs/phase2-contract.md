@@ -7156,6 +7156,12 @@ told: {}
 version: "0.2"
 ```
 
+**The second run.** The next commit of the branch, `e37bafe3cb9a43ef332051b9126804292bb3bc81`, changed only this file: it
+added the result above. The step ran again there, with the same verdict and counts,
+`plugin-guard-v17: safe, {"low": 121, "medium": 283}`, the same update, and exit 0. After it, only this paragraph changed.
+
+The commits that this section names are on the branch of #126. After a squash, `git fetch origin pull/127/head` gets them.
+
 #### Tests
 
 - `tests/test_skill_texts.py`, class `SecurityScanWordsTest`: the exact sentence at the start of both sections of
