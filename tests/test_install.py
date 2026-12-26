@@ -33,6 +33,10 @@ PLANNING = ("if-product", "if-architect", "if-ux", "if-qa")        # contract 12
 INTERVIEWER = "if-interviewer"                                      # contract 12.10: interview guard, clarify on
 ARCHITECT2 = "if-architect-2"                                       # contract 12.10: own provider and model
 CHALLENGER = "if-challenger"                                        # contract 12.14: as if-architect-2, own env variables
+MODELS = json.loads((ROOT / "models.json").read_text(encoding="utf-8"))["defaults"]   # contract 12.39
+A2_MODEL, A2_PROVIDER = MODELS["architect2"]["model"], MODELS["architect2"]["provider"]
+CH_MODEL, CH_PROVIDER = MODELS["challenger"]["model"], MODELS["challenger"]["provider"]
+A2_ID, CH_ID = "%s/%s" % (A2_PROVIDER, A2_MODEL), "%s/%s" % (CH_PROVIDER, CH_MODEL)
 ALL_ROLES = tuple(ROLES) + PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)     # install.sh's ROLES, in its order
 GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING + (ARCHITECT2, CHALLENGER)
 NO_SKILL = PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)                     # roles with a SOUL.md and no skill
@@ -57,6 +61,7 @@ def build_repo(dest):
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
     dest.mkdir(parents=True)
     shutil.copy2(ROOT / "install.sh", dest / "install.sh")
+    shutil.copy2(ROOT / "models.json", dest / "models.json")
     for d in ("hooks", "references"):
         shutil.copytree(ROOT / d, dest / d, ignore=ignore)
     shutil.copytree(ROOT / "skills", dest / "skills", ignore=shutil.ignore_patterns(
@@ -548,6 +553,8 @@ class FreshInstall(InstallBase):
         pm = self.installed("if-pm")
         for rel in ("scripts/cards.py", "scripts/forge.py", "scripts/gitea-ci-watch.sh", "references/batching.md"):
             self.assertTrue((pm / rel).is_file(), rel)
+        self.assertEqual((pm / "references/criteria.md").read_bytes(),
+                         (self.repo / "skills/issue-flow-pm/references/criteria.md").read_bytes())
         self.assertNotIn("__pycache__", [p.name for p in pm.rglob("*")])
         # the worker gets the CI watcher; the checker does not
         watcher = self.installed("if-worker") / "scripts" / "gitea-ci-watch.sh"
@@ -2028,13 +2035,13 @@ class InterviewerAndArchitect2(InstallBase):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         home = self.profile(ARCHITECT2)
-        self.assertEqual(self.model_calls(ARCHITECT2), ["HERMES_HOME=%s config set model.default gpt-6.2-sol" % home,
-                                                        "HERMES_HOME=%s config set model.provider openai-codex" % home])
+        self.assertEqual(self.model_calls(ARCHITECT2), ["HERMES_HOME=%s config set model.default %s" % (home, A2_MODEL),
+                                                        "HERMES_HOME=%s config set model.provider %s" % (home, A2_PROVIDER)])
         cfg = (home / "config.yaml").read_text()
-        self.assertIn("model.default: gpt-6.2-sol", cfg)
-        self.assertIn("model.provider: openai-codex", cfg)
+        self.assertIn("model.default: " + A2_MODEL, cfg)
+        self.assertIn("model.provider: " + A2_PROVIDER, cfg)
         self.assertNotIn("std-m", cfg)
-        self.assertIn("model=openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+        self.assertIn("model=" + A2_ID, self.summary(r, ARCHITECT2))
         self.assertFalse([c for c in self.calls() if " config set model " in c and str(home) in c])
 
     def test_architect_2_values_come_from_the_environment(self):
@@ -2049,7 +2056,7 @@ class InterviewerAndArchitect2(InstallBase):
 
     def test_an_empty_variable_means_the_default(self):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_ARCHITECT_2_PROVIDER": "", "ISSUE_FLOW_ARCHITECT_2_MODEL": ""})
-        self.assertIn("model=openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+        self.assertIn("model=" + A2_ID, self.summary(r, ARCHITECT2))
 
     def test_interviewer_gets_the_standard_model_like_a_card_role(self):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
@@ -2072,10 +2079,10 @@ class InterviewerAndArchitect2(InstallBase):
     def test_a_failing_config_set_is_reported_with_both_commands(self):
         r = self.run_install("--create-profiles", env={"FAKE_CONFIG_FAIL": "1"})
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertIn("model=FAILED:openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+        self.assertIn("model=FAILED:" + A2_ID, self.summary(r, ARCHITECT2))
         self.assertIn("%s: ACTION NEEDED: setting the model failed" % ARCHITECT2, r.stdout)
-        self.assertIn("config set model.default gpt-6.2-sol", r.stdout)
-        self.assertIn("config set model.provider openai-codex", r.stdout)
+        self.assertIn("config set model.default " + A2_MODEL, r.stdout)
+        self.assertIn("config set model.provider " + A2_PROVIDER, r.stdout)
 
     # ---- idempotency, dry run, uninstall, texts
     def test_a_second_run_changes_nothing_and_sets_nothing(self):
@@ -2102,10 +2109,10 @@ class InterviewerAndArchitect2(InstallBase):
         self.assertIn("[dry-run] if-interviewer: register interview guard", r.stdout)
         self.assertIn("--interview", [l for l in r.stdout.splitlines() if "register interview guard" in l][0])
         self.assertIn("guard=interview:installed,would-register", self.summary(r, INTERVIEWER))
-        self.assertIn("[dry-run] if-architect-2: set model: HERMES_HOME=%s %s config set model.default gpt-6.2-sol;"
-                      % (self.profile(ARCHITECT2), FAKE), r.stdout)
-        self.assertIn("config set model.provider openai-codex", r.stdout)
-        self.assertIn("model=would-set:openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+        self.assertIn("[dry-run] if-architect-2: set model: HERMES_HOME=%s %s config set model.default %s;"
+                      % (self.profile(ARCHITECT2), FAKE, A2_MODEL), r.stdout)
+        self.assertIn("config set model.provider " + A2_PROVIDER, r.stdout)
+        self.assertIn("model=would-set:" + A2_ID, self.summary(r, ARCHITECT2))
         self.make_profiles()
         before = snapshot(self.home)
         self.assertEqual(self.run_install("--dry-run").returncode, 0)
@@ -2222,13 +2229,13 @@ class Challenger(InstallBase):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         home = self.profile(CHALLENGER)
-        self.assertEqual(self.model_calls(CHALLENGER), ["HERMES_HOME=%s config set model.default gpt-6.2-astra" % home,
-                                                        "HERMES_HOME=%s config set model.provider openai-codex" % home])
+        self.assertEqual(self.model_calls(CHALLENGER), ["HERMES_HOME=%s config set model.default %s" % (home, CH_MODEL),
+                                                        "HERMES_HOME=%s config set model.provider %s" % (home, CH_PROVIDER)])
         cfg = (home / "config.yaml").read_text()
-        self.assertIn("model.default: gpt-6.2-astra", cfg)
-        self.assertIn("model.provider: openai-codex", cfg)
+        self.assertIn("model.default: " + CH_MODEL, cfg)
+        self.assertIn("model.provider: " + CH_PROVIDER, cfg)
         self.assertNotIn("std-m", cfg)
-        self.assertIn("model=openai-codex/gpt-6.2-astra", self.summary(r, CHALLENGER))
+        self.assertIn("model=" + CH_ID, self.summary(r, CHALLENGER))
         self.assertFalse([c for c in self.calls() if " config set model " in c and str(home) in c])
 
     def test_challenger_values_come_from_its_own_variables(self):
@@ -2247,20 +2254,20 @@ class Challenger(InstallBase):
 
     def test_the_architect_2_variables_do_not_reach_the_challenger_and_the_reverse(self):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_CHALLENGER_MODEL": "mod-y"})
-        self.assertIn("model=openai-codex/mod-y", self.summary(r, CHALLENGER))
-        self.assertIn("model=openai-codex/gpt-6.2-sol", self.summary(r, ARCHITECT2))
+        self.assertIn("model=%s/mod-y" % CH_PROVIDER, self.summary(r, CHALLENGER))
+        self.assertIn("model=" + A2_ID, self.summary(r, ARCHITECT2))
 
     def test_an_empty_variable_means_the_default(self):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_CHALLENGER_PROVIDER": "", "ISSUE_FLOW_CHALLENGER_MODEL": ""})
-        self.assertIn("model=openai-codex/gpt-6.2-astra", self.summary(r, CHALLENGER))
+        self.assertIn("model=" + CH_ID, self.summary(r, CHALLENGER))
 
     def test_a_failing_config_set_is_reported_with_both_commands(self):
         r = self.run_install("--create-profiles", env={"FAKE_CONFIG_FAIL": "1"})
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertIn("model=FAILED:openai-codex/gpt-6.2-astra", self.summary(r, CHALLENGER))
+        self.assertIn("model=FAILED:" + CH_ID, self.summary(r, CHALLENGER))
         self.assertIn("%s: ACTION NEEDED: setting the model failed" % CHALLENGER, r.stdout)
-        self.assertIn("-p if-challenger config set model.default gpt-6.2-astra", r.stdout)
-        self.assertIn("-p if-challenger config set model.provider openai-codex", r.stdout)
+        self.assertIn("-p if-challenger config set model.default " + CH_MODEL, r.stdout)
+        self.assertIn("-p if-challenger config set model.provider " + CH_PROVIDER, r.stdout)
 
     def test_a_second_run_changes_nothing_and_sets_nothing(self):
         self.assertEqual(self.run_install("--create-profiles").returncode, 0)
@@ -2277,10 +2284,10 @@ class Challenger(InstallBase):
         self.assertEqual(list(self.home.rglob("*")), [])
         self.assertEqual(self.all_calls(), [])
         self.assertIn("[dry-run] if-challenger: create profile", r.stdout)
-        self.assertIn("[dry-run] if-challenger: set model: HERMES_HOME=%s %s config set model.default gpt-6.2-astra;"
-                      % (self.profile(CHALLENGER), FAKE), r.stdout)
-        self.assertIn("config set model.provider openai-codex", r.stdout)
-        self.assertIn("model=would-set:openai-codex/gpt-6.2-astra", self.summary(r, CHALLENGER))
+        self.assertIn("[dry-run] if-challenger: set model: HERMES_HOME=%s %s config set model.default %s;"
+                      % (self.profile(CHALLENGER), FAKE, CH_MODEL), r.stdout)
+        self.assertIn("config set model.provider " + CH_PROVIDER, r.stdout)
+        self.assertIn("model=would-set:" + CH_ID, self.summary(r, CHALLENGER))
 
     def test_uninstall_removes_the_guard_file_and_keeps_the_soul(self):
         self.make_profiles()
@@ -2298,7 +2305,7 @@ class Challenger(InstallBase):
 
     def test_help_and_closing_notes_name_the_challenger(self):
         out = self.run_install("--help").stdout
-        for text in (CHALLENGER, "ISSUE_FLOW_CHALLENGER_PROVIDER", "ISSUE_FLOW_CHALLENGER_MODEL", "gpt-6.2-astra"):
+        for text in (CHALLENGER, "ISSUE_FLOW_CHALLENGER_PROVIDER", "ISSUE_FLOW_CHALLENGER_MODEL", "key challenger of models.json"):
             self.assertIn(text, out)
         self.make_profiles()
         r = self.run_install()
@@ -2306,6 +2313,84 @@ class Challenger(InstallBase):
             self.assertIn("HERMES_HOME=%s %s %s" % (self.profile(CHALLENGER), FAKE, cmd), r.stdout, cmd)
         self.assertIn("if-challenger", r.stdout.split("A running gateway")[1])
         self.assertIn("ISSUE_FLOW_CHALLENGER_PROVIDER", r.stdout)
+
+
+class DefaultModels(InstallBase):
+    """Contract 12.39: the default provider and model of the two roles come from models.json."""
+
+    INVENTED = {"architect2": {"model": "file-model-a", "provider": "file-prov-a"},
+                "challenger": {"model": "file-model-c", "provider": "file-prov-c"}}
+
+    def write_models(self, defaults):
+        (self.repo / "models.json").write_text(json.dumps({"version": 1, "defaults": defaults}))
+
+    def model_calls(self, role):
+        return [c for c in self.calls() if c.startswith("HERMES_HOME=%s " % self.profile(role)) and " config set model" in c]
+
+    def two_calls(self, role, provider, model):
+        home = self.profile(role)
+        return ["HERMES_HOME=%s config set model.default %s" % (home, model),
+                "HERMES_HOME=%s config set model.provider %s" % (home, provider)]
+
+    def test_the_two_defaults_come_from_models_json(self):
+        self.write_models(self.INVENTED)
+        r = self.run_install("--create-profiles")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.model_calls(ARCHITECT2), self.two_calls(ARCHITECT2, "file-prov-a", "file-model-a"))
+        self.assertEqual(self.model_calls(CHALLENGER), self.two_calls(CHALLENGER, "file-prov-c", "file-model-c"))
+
+    def test_the_environment_variables_win_over_models_json(self):
+        self.write_models(self.INVENTED)
+        env = {"ISSUE_FLOW_%s_%s" % (role, what): "env-%s-%s" % (role, what)
+               for role in ("ARCHITECT_2", "CHALLENGER") for what in ("PROVIDER", "MODEL")}
+        r = self.run_install("--create-profiles", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.model_calls(ARCHITECT2),
+                         self.two_calls(ARCHITECT2, "env-ARCHITECT_2-PROVIDER", "env-ARCHITECT_2-MODEL"))
+        self.assertEqual(self.model_calls(CHALLENGER),
+                         self.two_calls(CHALLENGER, "env-CHALLENGER-PROVIDER", "env-CHALLENGER-MODEL"))
+
+    def assert_stops_before_any_write(self, message):
+        self.make_profiles()
+        before = snapshot(self.home)
+        env = {"ISSUE_FLOW_ARCHITECT_2_MODEL": "m", "ISSUE_FLOW_CHALLENGER_MODEL": "m"}
+        for args in ((), ("--create-profiles",), ("--dry-run",)):
+            r = self.run_install(*args, env=env)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", message), args)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(self.all_calls(), [])
+
+    def test_an_install_without_models_json_stops_before_any_write(self):
+        (self.repo / "models.json").unlink()
+        self.assert_stops_before_any_write("install.sh: missing %s\n" % (self.repo / "models.json"))
+
+    def test_a_models_json_that_is_not_json_stops_before_any_write(self):
+        (self.repo / "models.json").write_text("x")
+        self.assert_stops_before_any_write(
+            "install.sh: cannot read the default models from %s: Expecting value: line 1 column 1 (char 0)\n"
+            % (self.repo / "models.json"))
+
+    def test_a_models_json_without_a_default_stops_before_any_write(self):
+        for value in (None, {}, {"model": "m"}, {"model": "m", "provider": ""}, {"model": "a\nb", "provider": "p"}):
+            with self.subTest(value=value):
+                self.write_models(dict(self.INVENTED, challenger=value))
+                r = self.run_install()
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "",
+                                 "install.sh: cannot read the default models from %s: "
+                                 "no model and provider for challenger\n" % (self.repo / "models.json")))
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_uninstall_and_the_dashboard_plugin_do_not_need_models_json(self):
+        (self.repo / "models.json").unlink()
+        for args in (("--uninstall",), ("--dashboard-plugin",)):
+            r = self.run_install(*args)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), args)
+
+    def test_help_names_the_two_keys(self):
+        out = self.run_install("--help").stdout
+        for key in ("architect2", "challenger"):
+            self.assertIn("default: the model of key %s of models.json" % key, out)
+            self.assertIn("default: the provider of key %s of models.json" % key, out)
 
 
 class ChecksUnderLoad(InstallBase):

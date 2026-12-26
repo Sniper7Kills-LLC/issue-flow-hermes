@@ -185,3 +185,9 @@ check, the design worker) and `gpt-6.2-sol` (if-architect-2). The AI box still r
 commit, and a rework after them. Not seen yet: a design worker.
 
 1MC and lettermill moved to thebeast by hand; the cases a transfer must cover are in issue #7.
+
+On the AI box, which does not run these two projects any more, run `python3 $P set --slug <slug>
+--owner <machine>` once for 1MC and once for lettermill. `<machine>` is the id of thebeast. Then run
+`hermes gateway restart`. `P` is `~/.hermes/issue-flow/projects.py`. Without an owner the old entry
+counts as `local`, so both machines are owners. Do this after the install of this version on both
+machines and before the first transfer (README, section "Two machines").

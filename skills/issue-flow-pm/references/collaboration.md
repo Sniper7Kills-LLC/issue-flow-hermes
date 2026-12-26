@@ -30,7 +30,12 @@ it has ended, as the first question of the first `clarify` round of Phase 0 step
 digest time and its `harness:` line. Do not ask a separate question. Do not write to the
 status issue, claim an issue, or launch a card until the operator explicitly confirms that
 the other session is gone. An unanswered or deferred question does not count as
-confirmation. After confirmation, continue Phase 0 and adopt the block.
+confirmation. After confirmation, continue Phase 0 and adopt the block. With no operator
+(*Unattended run*), the next paragraph replaces the question.
+
+In an unattended run (SKILL.md, *Unattended run*) there is no `clarify`. The run instructions
+confirm it when they say that the earlier session has ended. Without that, wait until the
+digest is 30 minutes old, and read it again.
 
 A digest older than 30 minutes does not stop Phase 0. Treat it as the record of an ended
 session and recover from it.
@@ -71,8 +76,12 @@ forge.pr.view <n>
 ```
 
 Fetch comments **only** for items the search returned — never sweep the whole tracker.
-Skip comments and label changes that your own login made in this session. A worker's
-`finding:` comment can carry your login: read it all the same.
+Sweep by content, not by login: agents share a login. A filter on your own login also hides a
+"hold this" from another agent or from a person who uses that login. Skip only the comments
+that you or your scripts wrote. You know them by their first line, such as `## Plan`,
+`worker launched:`, `checkpoint <k>:` or `escalated:`. Read every other comment, `finding:`
+included. Read the new comments of the parked cards (`WILL:`, `OPS:`, `AIBOX:`) too, also when
+the card is `done`: an answer comes back there.
 Delegate the read to a subagent when a thread is long; the PM wants the decision, not
 the transcript.
 
