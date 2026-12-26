@@ -3285,22 +3285,22 @@ class OpenPoints(RecordBase):
         self.edit("profiles/if-pm/SOUL.md")
         self.sha = self.commit()
         (self.profile(PM) / "SOUL.md").write_text("mine\n")
-        self.set_hooks("if-qa", [OTHER_HOOK])
-        edited = dict(self.guard_entry("if-checker"), timeout=99)
-        self.set_hooks("if-checker", [edited])
+        self.set_hooks("if-checker", [OTHER_HOOK])
+        edited = dict(self.guard_entry("if-qa"), timeout=99)
+        self.set_hooks("if-qa", [edited])
         (self.profile("if-old") / "skills" / "old-skill").mkdir(parents=True)
         skills = dict(self.record()["skills"], **{"if-old": ["old-skill"]})
         self.change_record(skills=skills)
         soul = "OPEN: the SOUL.md of if-pm was edited and stays; the new text is in %s/profiles/if-pm/SOUL.md" % self.repo
-        others = "OPEN: the guard of if-qa is not registered, because its config.yaml has other pre_tool_call hooks"
-        entry = "OPEN: the guard entry of if-checker in config.yaml was edited and stays"
+        others = "OPEN: the guard of if-checker is not registered, because its config.yaml has other pre_tool_call hooks"
+        entry = "OPEN: the guard entry of if-qa in config.yaml was edited and stays"
         left = "OPEN: the profile if-old belongs to no role any more and stays"
         dry = self.ok("--update", "--dry-run")
         self.assertEqual(dry.splitlines()[-5:], [soul, others, entry, left, "[dry-run] write %s" % self.applied])
         out = self.ok("--update")
         self.assertEqual(out.splitlines()[-5:], [soul, others, entry, left, self.installed_line()])
         self.assertEqual(self.open_lines(out), [soul, others, entry, left])
-        self.assertEqual((self.hooks("if-qa"), self.hooks("if-checker")), ([OTHER_HOOK], [edited]))
+        self.assertEqual((self.hooks("if-checker"), self.hooks("if-qa")), ([OTHER_HOOK], [edited]))
         self.assertTrue((self.profile("if-old") / "skills" / "old-skill").is_dir())
         self.assertEqual(self.record()["skills"], skills)
         self.assertEqual(self.open_lines(self.stopped_halfway()), [soul, others, entry, left])
