@@ -2534,7 +2534,8 @@ class PushAddress(ReadersBase):
                 # The `?` or the `#` can stand in the password, so nothing is shown.
                 ("https://me:sec?ret@github.com/acme/web-kit", "***"),
                 ("https://sec#ret@github.com/acme/web-kit", "***"),
-                ("https://me:sec/more?ret@github.com/acme/web-kit", "***")):
+                ("https://me:sec/more?ret@github.com/acme/web-kit", "***"),
+                ("https://me:s@ec/r/e?t@github.com/acme/web-kit", "***")):
             with self.subTest(url=url):
                 self.assertEqual(script.shown_address(url), shown)
 
@@ -2622,6 +2623,16 @@ class OtherRepository(ReadersBase):
         self.refused_for_each_address()
         self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
         self.assertTrue(self.with_copy_of_mine())
+
+    def test_the_clone_of_a_project_of_another_machine(self):
+        """Not even a fetch writes into the clone."""
+        self.ok(*self.ONLY)
+        self.new_plan()
+        self.edit_registry(lambda data: data["projects"][0].update(owner="ssh:box"))
+        before = self.git("for-each-ref", cwd=self.clone_path)
+        self.refused_for_each_address()
+        self.assertEqual(self.git("for-each-ref", cwd=self.clone_path), before)
+        self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
 
     def test_the_clone_of_a_project_that_left_the_layout(self):
         self.ok(*self.ONLY)

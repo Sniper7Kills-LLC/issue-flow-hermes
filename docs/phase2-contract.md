@@ -6712,7 +6712,7 @@ refs/issue-flow/approved/<full commit id>
 
 The texts of 12.59 and the one above show an address without its user and password. It ends before the first `?` or
 `#`. An `@` after that place can be the end of a password that holds a `?` or a `#`. Then the address is shown only
-when the part before has a host and a path with an owner and a name. Otherwise the text shows `***`.
+when the part before is a host, an owner and a name, and nothing else. Otherwise the text shows `***`.
 
 The plugin and its version do not change.
 
@@ -6727,7 +6727,8 @@ The plugin and its version do not change.
 - `tests/test_handoff.py` `UnnamedFile`: the dry run and the hand-off of an approved plan with such a file, with the
   whole text. No file changes and `gh` is not called.
 - `tests/test_handoff.py` `OtherRepository`: `insteadOf` from a private repository to a public one, for a new clone,
-  for one that was there before, for the clone of a project and for a project that left the layout. The whole text,
+  for one that was there before, for the clone of a project, also one of another machine, and for a project that
+  left the layout. The whole text,
   also with a password, with `?access_token=secret` and with `#secret`. No repository gets a commit. An SSH address
   of the same repository works.
 - `tests/test_handoff.py` `AddedAgain`: an approved private entry after a rewritten history, and behind a graft in a

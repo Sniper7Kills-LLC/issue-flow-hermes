@@ -3273,8 +3273,8 @@ def shown_address(url):
     """The remote URL without its user and password, up to the first `?` or `#` (contract 12.59 and 12.64)."""
     head = re.split(r"[?#]", url, maxsplit=1)[0]
     # An `@` after that place is a part of the query, or the end of a password that holds a `?` or a `#`. Then `head`
-    # can hold the start of the password, so it is shown only when it has a host and a path of its own.
-    if "@" in url[len(head):] and not re.match(r"[a-z][a-z0-9+.-]*://(?:.*@)?[^@:/]+(?::\d+)?/[^/]+/[^/]", head, re.I):
+    # can hold the start of the password, so it is shown only when it is a host and a path and nothing else.
+    if "@" in url[len(head):] and not re.match(r"[a-z][a-z0-9+.-]*://[^@:/]+(?::\d+)?/[^@/]+/[^@/]+/?$", head, re.I):
         return "***"
     # Up to the last `@`: a password can hold an `@` or a `/` that is not escaped.
     return re.sub(r"^(?:([a-z][a-z0-9+.-]*://).*@|[^@/]+@(?=[^:/]+:))", r"\1", head, flags=re.I)
@@ -6271,6 +6271,16 @@ def names_it(text, repository):
                      text, re.I | re.A) is not None
 
 
+def refuse_other_clone(project, entry, path):
+    """Refuse the clone of a project when it reads another repository than the entry names (contract 12.64).
+
+    Without an entry, the repository is the one of the registry. One that is not on GitHub is refused later.
+    """
+    known = project.get("forge") or {}
+    if known.get("type") == "github":
+        refuse_other_repository(path, entry["repository"] if entry else f"{known.get('owner')}/{known.get('repo')}")
+
+
 def update_copy(project, entry, idea_slug, commit, copy, private):
     """Bring the copy of the main plan in one project to this commit, or remove it (contract 12.54).
 
@@ -6281,9 +6291,7 @@ def update_copy(project, entry, idea_slug, commit, copy, private):
     path = Path(project.get("path") or "")
     if not is_git_repo(path):
         raise ProjectsError(f"there is no clone at {path}")
-    known = project.get("forge") or {}      # `entry_project` compares it with the repository of the entry
-    if known.get("type") == "github":
-        refuse_other_repository(path, entry["repository"] if entry else f"{known.get('owner')}/{known.get('repo')}")
+    refuse_other_clone(project, entry, path)
     default, heads = origin_heads(path)
     branch = "dev" if "dev" in heads else default
     if branch not in heads:
@@ -6513,6 +6521,7 @@ def hand_off(home, args):
                     path = Path(project.get("path") or "")
                     if not is_git_repo(path):
                         raise ProjectsError(f"the project runs on {owner!r} and has no clone here")
+                    refuse_other_clone(project, entry, path)        # before the fetch writes into the clone
                     git_text(path, "fetch", "--quiet", "origin")
                 changed, removed, left, who = update_copy(project, entry, idea["slug"], commit, copy, private)
                 if removed:
