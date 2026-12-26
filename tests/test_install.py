@@ -3677,7 +3677,8 @@ class UninstallBesideTheTrackedPlugin(RecordBase):
                 out = self.ok(*args).splitlines()
                 self.assertEqual((out[-1], out.count(self.ACTION)), (self.ACTION, 1))
                 self.assertNotIn("remove %s" % self.applied, out)
-                self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": {}, "uninstalled": True})
+                skills = ROLE_SKILLS if "--dashboard-plugin" in args else {}        # contract 12.78
+                self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": {}, "skills": skills, "uninstalled": True})
                 self.assertTrue(self.tracked.is_dir())
                 before = content(self.home)
                 r = self.run_install("--update")
@@ -4020,8 +4021,8 @@ class RestartLine(RecordBase):
         self.assertTrue((self.home / "plugins/issue-flow-oversight/__init__.py").is_file())
 
 
-class SkillOfTheOperator(RecordBase):
-    """Contract 12.75. A folder with the name of a new skill that issue-flow did not place."""
+class OperatorSkillBase(RecordBase):
+    """The operator has a folder with the name of a skill that the second commit adds."""
 
     LAST = "project-review repo-mirror ;;"
     OPEN = "OPEN: the skill new-skill of if-pm is not from issue-flow and stays; this version has a skill with the same name"
@@ -4041,6 +4042,10 @@ class SkillOfTheOperator(RecordBase):
     def use(self, commit):
         self.git("checkout", "-q", commit)
         self.sha = commit
+
+
+class SkillOfTheOperator(OperatorSkillBase):
+    """Contract 12.75. A folder with the name of a new skill that issue-flow did not place."""
 
     def test_update_keeps_it_and_all_by_hand_replaces_it(self):
         dry = self.ok("--update", "--dry-run").splitlines()
@@ -4124,6 +4129,170 @@ class SkillOfTheOperator(RecordBase):
         self.assertIn("if-pm: replaced skill new-skill -> %s" % self.mine, out.splitlines())
 
 
+class UninstallAndASkillOfTheOperator(OperatorSkillBase):
+    """Contract 12.78. --uninstall removes only the skills that issue-flow placed."""
+
+    STAYS = "if-pm: skill new-skill is not from issue-flow and stays"
+    RUNS = ((("--uninstall",), False), (("--all", "--uninstall"), False),       # the arguments, and the tracked plugin
+            (("--uninstall",), True), (("--all", "--uninstall"), True))
+    OFF = {"version": 1, "commit": None, "souls": {}, "uninstalled": True}
+
+    def track(self):
+        (self.home / "plugins" / "issue-flow").mkdir()
+
+    def skills_left(self):
+        return sorted(str(p.relative_to(self.home / "profiles")) for p in self.home.glob("profiles/*/skills/*"))
+
+    def summary(self, out, role=PM):
+        (line,) = [l for l in out if l.startswith("SUMMARY %s:" % role)]
+        return line
+
+    def assert_uninstall_keeps_it(self, *args):
+        """The run removes each skill of issue-flow and leaves the folder of the operator as it was."""
+        tree = snapshot(self.home)
+        dry = self.ok(*args, "--dry-run").splitlines()
+        self.assertEqual(dry.count("[dry-run] " + self.STAYS), 1)
+        self.assertEqual(snapshot(self.home), tree)
+        out = self.ok(*args).splitlines()
+        self.assertEqual(out.count(self.STAYS), 1)
+        self.assertEqual([l for l in out if "new-skill" in l], [self.STAYS])
+        self.assertEqual(self.summary(out), "SUMMARY if-pm: profile=present skill=removed+kept skills=%s removed=7/7 "
+                         "guard=planning:removed,unregistered soul=left-alone tools=left-alone" % ",".join(PM_SKILLS))
+        self.assertEqual(self.skills_left(), ["if-pm/skills/new-skill"])
+        self.assertEqual(snapshot(self.mine), self.before)
+        self.assertEqual(list(self.home.rglob(".issue-flow-install.*")), [])
+
+    def test_uninstall_keeps_the_skill_that_an_update_kept(self):
+        self.ok("--update")
+        self.assert_uninstall_keeps_it("--uninstall")
+
+    def test_all_uninstall_keeps_the_skill_that_an_update_kept(self):
+        self.ok("--update")
+        self.assert_uninstall_keeps_it("--all", "--uninstall")
+        self.assertFalse(self.applied.exists())
+
+    def test_both_runs_keep_it_beside_the_tracked_plugin(self):
+        self.ok("--update")
+        self.track()
+        for args in (("--uninstall",), ("--all", "--uninstall")):
+            with self.subTest(args=args):
+                self.assert_uninstall_keeps_it(*args)
+                self.assertEqual(self.record(), dict(self.OFF, skills={}))
+                self.use(self.first)        # this version does not know the name, so it leaves the folder alone
+                self.ok("--all")
+                self.use(self.second)
+
+    def test_uninstall_keeps_it_after_the_uninstall_of_the_dashboard_plugin(self):
+        self.ok("--update")
+        self.track()
+        for _ in range(2):
+            self.ok("--dashboard-plugin", "--uninstall")
+            self.assertEqual(self.record(), dict(self.OFF, skills=ROLE_SKILLS))
+        self.assert_uninstall_keeps_it("--uninstall")
+        self.assertEqual(self.record(), dict(self.OFF, skills={}))
+
+    def test_an_uninstall_that_stops_halfway_can_be_run_again(self):
+        self.ok("--update")
+        (self.tmp / "bin").mkdir()
+        self.executable("bin/rm", "#!/bin/sh\n%s \"$@\" || exit $?\ncase \"$*\" in *skills/spec-update) kill -9 $PPID ;; esac\n"
+                        % shutil.which("rm"))
+        env = {"PATH": "%s:%s" % (self.tmp / "bin", os.environ["PATH"])}
+        for args, tracked in self.RUNS:
+            with self.subTest(args=args, tracked=tracked):
+                self.use(self.first)
+                self.ok("--all")
+                self.use(self.second)
+                if tracked and not (self.home / "plugins" / "issue-flow").exists():
+                    self.track()
+                for name in ("old-skill", "half-skill"):
+                    self.installed(PM, name).mkdir()
+                self.change_record(skills=dict(ROLE_SKILLS, **{PM: PM_SKILLS + ["old-skill"]}),
+                                   unfinished={"restart": False, "skills": {PM: ["repo-mirror", "half-skill"]}})
+                self.assertEqual(self.run_install(*args, env=env).returncode, -signal.SIGKILL)
+                self.assertFalse(self.installed(PM, "spec-update").exists())
+                self.assertTrue(self.installed(PM, "project-planner").exists())
+                if tracked:
+                    self.assertEqual(self.record(), dict(self.OFF, skills=dict(
+                        ROLE_SKILLS, **{PM: PM_SKILLS + ["old-skill", "half-skill"]})))
+                # An edit between the two runs does not make a recorded skill one of the operator.
+                (self.installed(PM, "project-planner") / "SKILL.md").write_text("edited\n")
+                self.assertEqual(self.ok(*args).splitlines().count(self.STAYS), 1)
+                self.assertEqual(self.skills_left(), ["if-pm/skills/new-skill"])
+                self.assertEqual(snapshot(self.mine), self.before)
+
+    def test_a_folder_made_after_the_uninstall_stays_and_all_installs_again(self):
+        shutil.rmtree(self.mine)
+        self.ok("--update")
+        self.track()
+        self.ok("--uninstall")
+        self.assertEqual(self.skills_left(), [])
+        self.assertEqual(self.record(), dict(self.OFF, skills={}))
+        mine = self.installed("if-worker")
+        mine.mkdir()
+        (mine / "SKILL.md").write_text("mine\n")
+        before = snapshot(mine)
+        for args in (("--uninstall",), ("--all", "--uninstall")):
+            with self.subTest(args=args):
+                out = self.ok(*args).splitlines()
+                self.assertIn("if-worker: skill issue-flow-worker is not from issue-flow and stays", out)
+                self.assertEqual(self.summary(out, "if-worker"), "SUMMARY if-worker: profile=present skill=kept skills=- "
+                                 "removed=0/0 guard=- soul=left-alone tools=left-alone")
+                self.assertEqual(snapshot(mine), before)
+                self.assertEqual(self.record(), dict(self.OFF, skills={}))
+        self.ok("--all")
+        self.assertEqual(self.record(), self.finished(self.sha, skills=self.MORE))
+        self.assertEqual(self.skills_left(), sorted("%s/skills/%s" % (r, s) for r, names in self.MORE.items() for s in names))
+
+    def test_a_folder_that_is_equal_to_the_one_of_this_version_is_removed(self):
+        shutil.rmtree(self.mine)
+        self.ok("--update")
+        self.change_record(skills=ROLE_SKILLS)
+        out = self.ok("--uninstall").splitlines()
+        self.assertIn("if-pm: remove skill %s" % self.mine, out)
+        self.assertNotIn(self.STAYS, out)
+        self.assertEqual(self.skills_left(), [])
+
+    def output_by_name(self):
+        """The whole output of --uninstall when it removes each skill of this version by its name."""
+        out = []
+        for role in ALL_ROLES:
+            home, skills, guard = self.profile(role), self.MORE.get(role, []), "-"
+            out += ["%s: remove skill %s" % (role, home / "skills" / name) for name in skills]
+            if role in (PM, INTERVIEWER):
+                out.append("%s: planning guard entry removed from hooks.pre_tool_call" % role)
+                out += ["%s: remove planning guard file %s" % (role, home / "hooks" / name)
+                        for name in ("planning-guard.py", "readonly-guard.py")]
+                guard = "%s:removed,unregistered" % ("planning" if role == PM else "interview")
+            elif role in GUARDED:
+                out += ["%s: remove guard %s" % (role, home / "hooks" / "readonly-guard.py"),
+                        "%s: ACTION NEEDED: remove the readonly-guard entry from hooks.pre_tool_call in %s/config.yaml. "
+                        "With fail_closed: true and the script gone, every terminal call of this profile is blocked." % (role, home)]
+                guard = "removed,config-entry-remains"
+            out.append("SUMMARY %s: profile=present skill=%s skills=%s removed=%d/%d guard=%s soul=left-alone tools=left-alone"
+                       % (role, "removed" if skills else "-", ",".join(skills) or "-", len(skills), len(skills), guard))
+        return out
+
+    def test_without_the_key_skills_each_skill_goes_by_its_name(self):
+        old = json.loads(self.applied.read_text())
+        del old["skills"]
+        action = UninstallBesideTheTrackedPlugin.ACTION
+        for text, tracked in ((json.dumps(old), False), (None, False), (json.dumps(old), True), (None, True)):
+            with self.subTest(record=text is not None, tracked=tracked):
+                self.ok("--all")
+                (self.mine / "SKILL.md").write_text("mine\n")
+                if tracked and not (self.home / "plugins" / "issue-flow").exists():
+                    self.track()
+                self.applied.unlink()
+                if text:
+                    self.applied.write_text(text)
+                self.assertEqual(self.ok("--uninstall").splitlines(), self.output_by_name() + [action] * tracked)
+                self.assertEqual(self.skills_left(), [])
+                if tracked:
+                    self.assertEqual(self.record(), self.OFF)
+                else:
+                    self.assertEqual(self.applied.read_text() if self.applied.exists() else None, text)
+
+
 class LockOfEachRun(RecordBase):
     """Contract 12.75. The older runs and each --uninstall take the lock too."""
 
@@ -4183,7 +4352,7 @@ class InstalledAgainAfterAnUninstall(RecordBase):
 
     def test_the_last_line_names_the_command(self):
         self.ok("--all", "--uninstall")
-        off = {"version": 1, "commit": None, "souls": {}, "uninstalled": True}
+        off = {"version": 1, "commit": None, "souls": {}, "skills": {}, "uninstalled": True}
         self.assertEqual(self.record(), off)
         for _ in range(2):          # also when the run changes nothing
             out = self.ok("--dashboard-plugin").splitlines()
