@@ -3201,7 +3201,10 @@ def cmd_set(home, args):
 TRANSFER_SECONDS = 900       # one step on the other machine: it can clone or push a large repository
 TRANSFER_REASON_MAX = 20000  # a refusal names every card it is about; this holds 1000 ids and the text around them
 STARTABLE = ("running", "ready", "scheduled", "triage")   # `kanban.auto_decompose` starts work on a card in `triage`
-SHARED_BRANCHES = ("main", "master", "dev", "develop", "development")   # pull requests merge into them (contract 12.47)
+# Pull requests merge into these, and a push to them can start a deploy (contract 12.47 and 12.55).
+SHARED_BRANCHES = ("main", "master", "dev", "develop", "development", "production", "prod", "live", "staging",
+                   "stable", "release")
+SHARED_PREFIX = "release/"
 NEVER_SHARED = "a transfer never pushes a branch that pull requests merge into"
 LEFT_FILES = 50
 AGAIN = "run the same command again to continue"
@@ -3264,8 +3267,8 @@ def branches_to_push(path):
     """(names, commits): the local branches with commits that no branch of `origin` has, and every commit
     that `origin` has after a push of them.
 
-    Raises when the default branch or a branch of SHARED_BRANCHES holds a commit that must not be pushed, or
-    when a branch has diverged. It changes no ref.
+    Raises when the default branch or a shared branch (SHARED_BRANCHES, SHARED_PREFIX) holds a commit that must
+    not be pushed, or when a branch has diverged. It changes no ref.
     """
     default, origin = origin_heads(path)
     if default is None:
@@ -3288,7 +3291,7 @@ def branches_to_push(path):
             raise ProjectsError(f"branch {default} is ahead of origin/{default} by {ahead} commit(s); "
                                 "a transfer never pushes the default branch")
     for name, commit in local.items():
-        if name == default or name not in SHARED_BRANCHES:
+        if name == default or not (name in SHARED_BRANCHES or name.startswith(SHARED_PREFIX)):
             continue
         there = origin.get(name)
         own = missing(commit, [there] if there else known)

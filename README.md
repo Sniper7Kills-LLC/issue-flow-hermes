@@ -294,7 +294,9 @@ Each repository gets its own part of the plan under `docs/specs/`, and a read-on
 whole plan under `docs/specs/program/`.
 
 **Change the spec** is the way to change an approved plan. The team revises it, you approve it
-again, and **Update the projects** replaces the copies. The same from the command line:
+again, and **Update the projects** replaces the copies. The update of a copy starts no CI, so a
+pull request from `dev` needs one more commit after it to get its checks. The same from the
+command line:
 
 ```bash
 python3 $P idea hand-off --slug <idea> --dry-run

@@ -186,11 +186,12 @@ commit, and a rework after them. Not seen yet: a design worker.
 
 1MC and lettermill moved to thebeast by hand; the cases a transfer must cover are in issue #7.
 
-On the AI box, which does not run these two projects any more, run `python3 $P set --slug <slug>
---owner <machine>` once for 1MC and once for lettermill. `<machine>` is the id of thebeast. Then run
-`hermes gateway restart`. `P` is `~/.hermes/issue-flow/projects.py`. Without an owner the old entry
-counts as `local`, so both machines are owners. Do this after the install of this version on both
-machines and before the first transfer (README, section "Two machines").
+On the AI box, which does not run these three projects any more, run `python3 $P set --slug <slug>
+--owner <machine>` once for `issue-flow-hermes`, once for 1MC and once for lettermill. The entry of
+`issue-flow-hermes` has no owner there, too, and the project runs on thebeast. `<machine>` is the id
+of thebeast. Then run `hermes gateway restart`. `P` is `~/.hermes/issue-flow/projects.py`. Without
+an owner the old entry counts as `local`, so both machines are owners. Do this after the install of
+this version on both machines and before the first transfer (README, section "Two machines").
 
 ## The unattended run on thebeast (2026-12-25)
 
