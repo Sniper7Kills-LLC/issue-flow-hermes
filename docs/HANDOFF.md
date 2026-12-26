@@ -12,9 +12,19 @@ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
 
 It runs the security scan of Hermes over that commit. A verdict other than `safe` stops the
 promotion, and the command then exits with 1. Hermes does not take such a version by itself on
-any machine. With `safe`, read the last line, too. It must say `version: "0.2"`: the update check
-brought the next version. Contract section 12.66 has an example of the output. This step is for
-this repository only.
+any machine. With `safe`, the command installs the commit in a temporary home, makes a next
+commit, and lets the update check and the idle task bring it into use. The last five lines must be:
+
+```
+new: profiles/if-worker/skills/issue-flow-worker/SKILL.md
+new: profiles/if-checker/hooks/readonly-guard.py
+new: profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+new: issue-flow/projects.py
+new: plugins/issue-flow-projects/dashboard/plugin_api.py
+```
+
+A line that starts with `not new: ` stops the promotion too, and the command exits with 1. Contract
+section 12.69 has an example of the output. This step is for this repository only.
 
 ## Done
 

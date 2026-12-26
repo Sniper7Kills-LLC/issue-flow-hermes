@@ -18,6 +18,7 @@
 #                                   FAKE_TOOLS_PAD=N: N more enabled toolsets after them
 #   tools disable|enable [--platform P] NAME...   updates that file; unknown names print an error
 #                                   and still exit 0, like the real CLI
+#   kanban --board B list --json    prints the file $FAKE_BOARDS/B.json (for tests/test_self_update.py)
 # FAKE_TOOLS_FAIL set: `tools disable|enable` exits 1 without changing anything.
 set -euo pipefail
 printf 'HERMES_HOME=%s %s\n' "${HERMES_HOME:-}" "$*" >> "${FAKE_LOG:?FAKE_LOG not set}"
@@ -118,6 +119,10 @@ else:
         for n in NAMES:
             fh.write(f"{n} {state[n]}\n")
 PY
+    ;;
+  "kanban --board")
+    [ "${*:4}" = "list --json" ] || { echo "fake hermes: unsupported: $*" >&2; exit 64; }
+    cat "${FAKE_BOARDS:?FAKE_BOARDS not set}/$3.json"
     ;;
   *)
     echo "fake hermes: unsupported: $*" >&2

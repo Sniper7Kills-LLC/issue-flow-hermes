@@ -7020,7 +7020,7 @@ the old files stay in use, and the page shows that the checkout is ahead of `app
 | 1 | The three lines, by the decision of the owner. The scan becomes a step before each promotion (`run.sh repository`). Built in section 12.66 | `docs/hermes-capabilities.md`, `skills/project-planner/references/scaffold.md`, `README.md`, `docs/HANDOFF.md`, `spikes/self-update/run.sh`, `tests/test_skill_texts.py`, `tests/test_self_update_spike.py` | The decision |
 | 2 | `install.sh --all` and `--update`: lock, rename, `applied.json`, checksums, the stops of point 4. A test compares the tree with the two older runs. Built in section 12.65 | `install.sh`, `tests/test_install.py` | 1 |
 | 3 | `projects.py update` and `version`: boards, messages, exit codes. Built in section 12.67 | `scripts/projects.py`, `tests/test_update_command.py`, `upstream.lock` | 2 |
-| 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
+| 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files. Built in section 12.69 | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
 | 5 | The page: version, "main is ahead", the restart. The message in the channels. Built in section 12.68 | `plugins/issue-flow-projects/`, `tests/test_projects_plugin.py`, `scripts/projects.py` | 3 |
 | 6 | README: install, update, pin, way back. The operator steps for the two machines and the ruleset, as a card | `README.md` | 4 and 5 |
 
@@ -7446,8 +7446,8 @@ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
 ```
 
 - It scans the commit that is checked out. A change without a commit is not in the scan.
-- It takes out no line. Its copy gets two files more, `plugin.yaml` and `__init__.py` at the top, because the repository
-  has none yet and Hermes installs nothing without them.
+- It takes out no line and adds no file. Until section 12.69, the repository had no `plugin.yaml` and no `__init__.py` at the top,
+  and the copy got both.
 - It prints each critical and high finding as `<severity> <rule> <file>:<line>`, and then the verdict with the counts.
 - For a verdict other than `safe` it stops there, with exit 1 and this text on stderr. A scan that fails gives no verdict,
   and `<verdict>` is then `missing`:
@@ -7456,13 +7456,15 @@ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
   run.sh: the verdict of the scan is <verdict>, not safe. Do not promote this commit into main.
   ```
 
-- For `safe` it installs the copy, makes a second commit there with the version 0.2, and runs the update check. The last
-  line is the version that is installed then. The exit code is 0 and speaks only of the verdict, so read the last line.
+- For `safe` it installs the copy, makes a second commit there, and brings that one into use. Section 12.69 has the steps, the
+  last lines and the second case of exit 1.
 
 `docs/HANDOFF.md` names this command as a step before each promotion into `main`. A verdict other than `safe` stops the
 promotion. The PM skill does not change, because this step is for this repository only.
 
 #### The result
+
+Both runs used the older form of the step, which ended with the version 0.2. Section 12.69 has a run of the form of today.
 
 **Before the change.** The step ran at commit `51b1e96`, which has the new `run.sh` and the old words. It ended with exit 1:
 
@@ -7532,7 +7534,7 @@ The commits that this section names are on the branch of #126. After a squash, `
   `scaffold.md` and of the README section is hidden or has no width. The step in `docs/HANDOFF.md`.
 - `tests/test_self_update_spike.py`, class `RunGuard`, with a fake `hermes`: exit 1 with the whole message for
   `dangerous`, for `caution` and for a scan without a verdict, each with the printed findings and without an install.
-  Exit 0 for `safe`, with the install and the update check. The copy differs from the commit only by the two new files.
+  Section 12.69 has the tests for `safe`.
 
 The plugin version does not change.
 
@@ -7707,7 +7709,7 @@ line, the exit code, the whole `update.json`, and that no folder of the `--befor
 - `Version`: `main` ahead and not ahead, a row for an older revision, rows that do not answer, a pinned install, no
   checkout, no `applied.json`, a stored `update.json`, broken files, and no `git`.
 
-The tests do not run the real `install.sh`. A later issue tests both together. The plugin version does not change.
+The tests do not run the real `install.sh`. The tests of section 12.69 run both together. The plugin version does not change.
 
 ### 12.68 The page and the channels say which version is in use, and when a restart is needed
 
@@ -7844,4 +7846,171 @@ No test posts to the real Discord. A fake server on this machine records each re
 
 ### 12.69 The repository is the plugin: Hermes updates it, and an idle task brings the files into use
 
-Reserved for issue #135. Not built yet.
+This section builds issue 4 of the split in 12.63.
+
+**Cause** (issue #135). `install.sh --update` (12.65) and `projects.py update --tell` (12.67, 12.68) existed, and nothing
+called them. The repository had no `plugin.yaml` at the top, so Hermes could not install and update it.
+
+`<home>` is the home of the profile that holds the plugin. `<new>` is a commit with its first 7 characters.
+
+#### The plugin
+
+- `plugin.yaml` at the top has three keys: `name: issue-flow`, `version: "0.1.0"` and `description`. It declares no tool, no
+  hook, no capability and no Python package. A later version that declares one is not taken without a person (12.63,
+  question 4).
+- `__init__.py` at the top has `register(ctx)`. It registers one idle task and does nothing else. It reads and writes no file
+  and starts no process:
+
+  ```
+  ctx.register_idle_task("apply", <function>, interval_hours=1, min_idle_hours=0, first_run="immediate")
+  ```
+
+- An older Hermes has no `ctx.register_idle_task`. `register` then does nothing.
+- `first_run="immediate"` makes the first poll run the task. Without it, Hermes waits one more hour.
+
+#### The idle task
+
+It starts this process and waits for it, without a time limit. A run that is stopped halfway would leave files of two
+versions.
+
+```
+python3 <checkout>/scripts/projects.py --hermes-home <home> update --tell
+```
+
+- `<checkout>` is the folder of `__init__.py`, with each link resolved.
+- `<home>` is `ctx.state.profile_home` at the time of the run (`hermes_cli/plugins_state.py:156-158`). It is not `HERMES_HOME` of
+  the process, because that can name another profile (12.63, question 4). The new process gets `<home>` as `HERMES_HOME`.
+- When `hermes` is not on PATH and `ISSUE_FLOW_HERMES_BIN` is not set, the process gets the `hermes` beside the Python of the
+  gateway in that variable. The other two plugins do the same.
+- The task runs about once an hour. `projects.py update` looks for running cards, so the task does not (12.67).
+
+**The log.** Each run writes one line to the log of Hermes, below the name `hermes_plugins.issue_flow`. The same line is the
+result of the task, so `hermes plugins idle-tasks issue-flow` shows it.
+
+| Case | Level | Line |
+|---|---|---|
+| `projects.py` ended with 0 | INFO | Its `message` (12.67), for example `issue-flow <new> is in use.` |
+| It ended in another way | WARNING | Its last line on stderr, for example `projects.py: issue-flow <new> is not completely in place: …` |
+| It gave no such line | WARNING | `issue-flow: projects.py ended with exit <code> and without a message` |
+| `<checkout>` is not `<home>/plugins/issue-flow` | WARNING | `issue-flow: <checkout> is not <home>/plugins/issue-flow; nothing is updated` |
+| Any other error, for example no `python3` | WARNING | `issue-flow: the update did not run: <error>` |
+
+The task never raises. In the fourth case no process starts. A link at `<home>/plugins/issue-flow` is this case too, because it
+leads to a checkout that Hermes does not own. A `<home>` or a `plugins/` behind a link is the same place and works.
+
+A text that did not reach a channel is not in the log. `update.json` has it in `toTell` (12.68), and the next run tries again.
+
+#### The step before a promotion
+
+`spikes/self-update/run.sh repository` takes the `plugin.yaml` and the `__init__.py` of the commit and adds nothing to it. After
+the scan (12.66) it runs these steps with the real Hermes, in the temporary home and without a network:
+
+1. `hermes plugins install file://<spike>/issue-flow --enable`, then `install.sh --all --create-profiles` of the checkout. This
+   is the install line of 12.63. The output of `install.sh` is in `<spike>/install.txt`, and the step prints its last line.
+2. A new commit in the copy. It adds a line to a skill, a guard, `cards.py`, `projects.py` and `plugin_api.py`.
+3. One update check, and one poll of the idle tasks. Then the lines of the task in the log of Hermes.
+4. `projects.py version`, and one line for each of the five files. These are the last five lines of a good run:
+
+```
+new: profiles/if-worker/skills/issue-flow-worker/SKILL.md
+new: profiles/if-checker/hooks/readonly-guard.py
+new: profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+new: issue-flow/projects.py
+new: plugins/issue-flow-projects/dashboard/plugin_api.py
+```
+
+A file that is not the one of the new commit has `not new: ` in its line. The step then ends with exit 1 and this text on
+stderr. A verdict other than `safe` ends it with exit 1 and the text of 12.66.
+
+```
+run.sh: a file in the home is not the one of the new commit. Do not promote this commit into main.
+```
+
+#### The result
+
+The step ran with Hermes 1.1.0 at commit `55fb2fac21fa1c74fc7f9745bd12c1809a4d3b6b`. That commit has the plugin, the task, the step,
+the tests and this section without the output below. The verdict was `safe` and the exit code of the script was 0. The output
+from the scan on, without the frame around "Installed":
+
+```
+commit 55fb2fac21fa1c74fc7f9745bd12c1809a4d3b6b, 146 files
+$ hermes spike-scan <spike>/issue-flow
+plugin-guard-v17: safe, {"low": 121, "medium": 295}
+[exit 0]
+
+== repository: the first install
+$ hermes plugins install file://<spike>/issue-flow --enable
+Warning: custom (unreviewed) source — not from the Hermes catalog.
+Warning: Using insecure/local URL scheme. Consider using https:// or git@ for production installs.
+Cloning file://<spike>/issue-flow...
+Plugin installed: file://<spike>/issue-flow
+Location: <spike>/hermes/plugins/issue-flow
+✓ Plugin issue-flow enabled.
+[exit 0]
+$ bash <spike>/hermes/plugins/issue-flow/install.sh --all --create-profiles
+issue-flow 55fb2fa is installed. Restart the gateway: the Python files of the Projects page changed.
+[exit 0]
+
+== repository: a new commit that changes one line of five files, then the update check
+commit f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8
+$ hermes spike-tick
+plugin updates available: issue-flow — run `hermes plugins check-updates` and `hermes plugins update <name>`
+Updating issue-flow...
+✓ Plugin issue-flow updated.
+Updating 55fb2fa..f06792e
+Fast-forward
+ hooks/readonly-guard.py                             | 2 ++
+ plugins/issue-flow-projects/dashboard/plugin_api.py | 2 ++
+ scripts/projects.py                                 | 2 ++
+ skills/issue-flow-pm/scripts/cards.py               | 2 ++
+ skills/issue-flow-worker/SKILL.md                   | 2 ++
+ 5 files changed, 10 insertions(+)
+check: issue-flow class=git update=True
+check: issue-flow-oversight class=manual update=None no provenance; not auto-updatable
+check: issue-flow-projects class=manual update=None no provenance; not auto-updatable
+check: spike-small class=git update=False
+told: {}
+[exit 0]
+
+== repository: one poll of the idle tasks
+$ hermes spike-idle
+idle tasks that ran: issue-flow:apply
+[exit 0]
+-- log of Hermes
+2026-12-26 12:04:47,748 INFO hermes_plugins.issue_flow: issue-flow f06792e is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
+2026-12-26 12:04:47,753 INFO hermes_cli.plugins: plugin idle task plugin=issue-flow task=apply status=ok
+$ python3 <spike>/hermes/plugins/issue-flow/scripts/projects.py --hermes-home <spike>/hermes version
+{"applied": "f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8", "checkout": "f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8", "pinned": false, "mainAhead": null, "latest": null, "message": "issue-flow f06792e is in use. Hermes has not looked at main for this version yet.", "update": {"version": 1, "at": "2026-12-26T17:04:47Z", "state": "applied", "checkout": "f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8", "message": "issue-flow f06792e is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.", "restartSince": "2026-12-26T17:04:47Z"}}
+[exit 0]
+
+== repository: the five files in the home
+new: profiles/if-worker/skills/issue-flow-worker/SKILL.md
+new: profiles/if-checker/hooks/readonly-guard.py
+new: profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+new: issue-flow/projects.py
+new: plugins/issue-flow-projects/dashboard/plugin_api.py
+```
+
+The first commit is on the branch of #135. After a squash, `git fetch origin pull/136/head` gets it. The second one was only in
+the temporary folder. No gateway ran: `spike-tick` and `spike-idle` call the functions that the gateway calls (12.63).
+
+The step ran again at `9bde95d9a5f5d5fab63e71e1f235d6befdebecb6`, which has the output above. It gave the same verdict and
+counts, the same last five lines and exit 0. The commit after it changed only this paragraph and a blank line.
+
+#### Tests
+
+No test needs a network. Each one has a temporary home.
+
+- `tests/test_self_update.py`, class `Plugin`: `__init__.py` with a fake `ctx` and a fake `python3`. The three keys of
+  `plugin.yaml`. The one task with its options, no process and no changed file. A `ctx` without idle tasks. The whole argument
+  list and `HERMES_HOME` of the process, from a shell with another `HERMES_HOME`. The exact line and level for each row of the
+  table. A link at the place of the checkout, and a home behind a link.
+- `WholeWay` in the same file: a local Git repository with a copy of this one, a clone at `<home>/plugins/issue-flow`, the real
+  `install.sh` and the real `projects.py`. The fake `hermes` is the one of `tests/test_install.py`. After a new commit,
+  `git pull --ff-only` and one run of the task, the five files and `applied.json` are the new ones. With a card in `running` they stay
+  the old ones, `update.json` has the whole `waiting` object, and the next run after the card brings the new files. With the clone at a
+  fixed commit and the install record of a pin, a new commit changes nothing, and the test asserts the whole object of `version`.
+- `tests/test_self_update_spike.py`: the last five lines and exit 0. Exit 1 with the whole message when the idle task brings
+  nothing. The scanned commit is the one of the checkout.
+
+The version of the plugin `issue-flow-projects` does not change.
