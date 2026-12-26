@@ -1079,9 +1079,11 @@ class ReadmeInstallTest(TextCase):
         "5. Stop": [VERSION,
                     f"{INSTALL} --force --ref <full commit id>",
                     "hermes -p default plugins auto-update off",
+                    "hermes -p default plugins auto-update on",
                     f"bash {CHECKOUT}/install.sh --all --uninstall",
                     "hermes -p default plugins remove issue-flow"],
-        "6. Go back": [f"{INSTALL} --force --ref <full commit id> && python3 {CHECKOUT}/scripts/projects.py update"],
+        "6. Go back": [f"{INSTALL} --force --ref <full commit id> && python3 {CHECKOUT}/scripts/projects.py update",
+                       "hermes -p default plugins remove issue-flow"],
         "7. Follow `main` again": [f"hermes -p default plugins remove issue-flow && {INSTALL} --enable",
                                    f"python3 {CHECKOUT}/scripts/projects.py update"],
         "8. Who decides what runs here": [],
@@ -1108,8 +1110,23 @@ class ReadmeInstallTest(TextCase):
                 found = re.findall(r"^```bash\n(.*?)^```$", self.point(title), re.M | re.S)
                 self.assertEqual("".join(found).splitlines(), commands)
 
-    def test_each_plugins_command_names_the_default_profile(self):
-        self.assertNotIn("hermes plugins", flat(self.readme))
+    def test_no_command_stands_inside_a_sentence(self):
+        for title in self.POINTS:
+            if title.startswith("4."):      # its table has the commands in its cells
+                continue
+            with self.subTest(point=title):
+                prose = re.sub(r"^```bash\n.*?^```$", "", self.point(title), flags=re.M | re.S)
+                self.assertEqual(re.findall(r"`(?:hermes|bash|python3) [^`]+`", flat(prose)), [])
+
+    @staticmethod
+    def profiles_of_plugins_commands(text):
+        """The words after `hermes` in each `hermes ... plugins` command, cut after the name of the profile."""
+        return {" ".join(words.split()[:2]) for words in re.findall(r"\bhermes ([^`&|;]*?)\bplugins\b", flat(text))}
+
+    def test_each_plugins_command_names_its_profile(self):
+        oversight = between(self.readme, "### The oversight agent\n", "### ")
+        self.assertEqual(self.profiles_of_plugins_commands(oversight), {"-p planner"})
+        self.assertEqual(self.profiles_of_plugins_commands(self.readme.replace(oversight, "")), {"-p default"})
         self.assert_rules(self.section[:self.section.index("### 1. Install")], [
             "Each `hermes` line has `-p default`, because `hermes` without it acts on the active profile.",
         ])
@@ -1118,8 +1135,7 @@ class ReadmeInstallTest(TextCase):
         for start, end in (("**1. The commands.**", "**2. "), ("**6. What is visible", "**7. ")):
             with self.subTest(point=start):
                 point = between(design, start, end)
-                self.assertNotIn("hermes plugins", flat(point))
-                self.assertIn("hermes -p default plugins", point)
+                self.assertEqual(self.profiles_of_plugins_commands(point), {"-p default"})
 
     def test_the_two_warnings_stand_before_the_install_line(self):
         self.assert_rules(self.section[:self.section.index("### 1. Install")], [
@@ -1131,16 +1147,28 @@ class ReadmeInstallTest(TextCase):
         for title, rules in {
             "1. Install": ["Run it while no card runs. This run does not look for running cards."],
             "2. From an install by hand": [
-                "A `SOUL.md` that differs from the one of the repository stays too, and no later update replaces it. The "
-                "run prints a line that starts with `OPEN: the SOUL.md of` for each one.",
+                "A `SOUL.md` that differs from the one of the repository stays too. The run prints a line that starts "
+                "with `OPEN: the SOUL.md of` for each one.",
+                "Two kinds of `SOUL.md` do not count as edited: - One that is empty or has only blanks. Each run "
+                "replaces it. - One with exactly the text that `install.sh` recorded at an earlier run. A run by hand "
+                "keeps it, and an update to a new version replaces it. No update replaces any other `SOUL.md` that differs.",
                 "It overwrites each `SOUL.md` of the 14 profiles that differs, also one that you edited. It makes no copy."],
             "3. What happens then": [
+                "About once an hour, the plugin looks whether a new version is in the checkout. Only then it reads the "
+                "boards of this machine's projects and looks for running cards.",
+                "The Discord channel of each project of this machine gets a message from the hourly look",
+                "`projects.py update` by hand (points 6 and 7) prints its result and posts nothing.",
                 "When the new version drops a skill, the update removes it from the profile. A skill of your own, with a "
                 "name that issue-flow does not use, is never touched.",
                 "The gateway is never restarted by an update. When the Python files of the Projects page or of the "
                 "oversight plugin changed, the message says",
                 "An update that waits for a card gives no message, and a point that needs a person gives none either."],
             "4. What is never done by itself": [
+                "| You edited a `SOUL.md` (point 2 says what does not count as edited) |",
+                "| The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a "
+                "read-only role, each other hook counts. For `if-pm` and `if-interviewer`, they count only when it is "
+                "not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere "
+                "in the file, or with a key that Hermes masks |",
                 "The message of `projects.py update` and a notice on the page name each point that needs a person, for "
                 "example `1 point needs a person: the guard entry of if-checker in config.yaml was edited and stays.` "
                 "No channel gets it.",

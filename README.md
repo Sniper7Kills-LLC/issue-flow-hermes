@@ -175,9 +175,15 @@ Use the line of point 1 there too, while no card runs. Then restart the gateway 
 The run replaces the skills, the guards, the scripts and the two plugins as a whole. A change that you
 made in one of them is lost. An entry of a guard that you edited in a `config.yaml` is replaced too.
 
-A `SOUL.md` that differs from the one of the repository stays too, and no later update replaces it. The
-run prints a line that starts with `OPEN: the SOUL.md of` for each one. These lines stand directly before
-the last line. To get the rules of the repository, run this once:
+A `SOUL.md` that differs from the one of the repository stays too. The run prints a line that starts with
+`OPEN: the SOUL.md of` for each one. These lines stand directly before the last line. Two kinds of `SOUL.md`
+do not count as edited:
+
+- One that is empty or has only blanks. Each run replaces it.
+- One with exactly the text that `install.sh` recorded at an earlier run. A run by hand keeps it, and an
+  update to a new version replaces it.
+
+No update replaces any other `SOUL.md` that differs. To get the rules of the repository, run this once:
 
 ```bash
 bash ~/.hermes/plugins/issue-flow/install.sh --all --force-soul
@@ -190,11 +196,11 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
 
 1. The gateway looks at `main` once a day. When there is a new version, Hermes scans it and moves the
    checkout `~/.hermes/plugins/issue-flow/` to it. The files in use do not change yet.
-2. About once an hour, the plugin looks for running cards on the boards of this machine's projects.
-   When no card runs, it brings the new version into use. When a card runs, or a board cannot be read,
-   the next look is about an hour later. A board that was deleted or archived does not count. When the
-   new version drops a skill, the update removes it from the profile. A skill of your own, with a name
-   that issue-flow does not use, is never touched.
+2. About once an hour, the plugin looks whether a new version is in the checkout. Only then it reads the
+   boards of this machine's projects and looks for running cards. When no card runs, it brings the new
+   version into use. When a card runs, or a board cannot be read, the next look is about an hour later. A
+   board that was deleted or archived does not count. When the new version drops a skill, the update removes
+   it from the profile. A skill of your own, with a name that issue-flow does not use, is never touched.
 3. The gateway is never restarted by an update. When the Python files of the Projects page or of the
    oversight plugin changed, the message says `a plugin of issue-flow still runs the old version.` That
    is so until you restart the gateway.
@@ -203,9 +209,10 @@ You see it at three places:
 
 - The foot of the Projects page says which version is in use, and why a new one waits. A notice says when
   a restart is needed, when an update stopped or failed, or when a point needs a person.
-- The Discord channel of each project of this machine gets a message when a restart is needed, and when an
-  update stopped or failed. An update that waits for a card gives no message, and a point that needs a
-  person gives none either.
+- The Discord channel of each project of this machine gets a message from the hourly look, when a restart is
+  needed and when an update stopped or failed. An update that waits for a card gives no message, and a point
+  that needs a person gives none either. `projects.py update` by hand (points 6 and 7) prints its result and
+  posts nothing.
 - This command says which commit is in use, and whether `main` is ahead:
 
 ```bash
@@ -217,9 +224,9 @@ python3 ~/.hermes/issue-flow/projects.py version
 | Case | What happens | What you do |
 |---|---|---|
 | A new version needs a new profile | The update stops: `the profile <name> is missing; run install.sh --all --create-profiles by hand` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles` |
-| You edited a `SOUL.md` | It stays, and this is a point that needs a person: `the SOUL.md of <name> was edited and stays; the new text is in <checkout>/profiles/<name>/SOUL.md` | Compare the two files and take over what you want. Or overwrite it as in point 2 |
+| You edited a `SOUL.md` (point 2 says what does not count as edited) | It stays, and this is a point that needs a person: `the SOUL.md of <name> was edited and stays; the new text is in <checkout>/profiles/<name>/SOUL.md` | Compare the two files and take over what you want. Or overwrite it as in point 2 |
 | You edited the entry of a guard in the `config.yaml` of a profile | It stays, and this is a point that needs a person: `the guard entry of <name> in config.yaml was edited and stays` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all` to replace this entry. The other hooks stay. Or leave yours |
-| The `config.yaml` of a read-only role has other `pre_tool_call` hooks and no entry of the guard | The profile runs without the guard, and this is a point that needs a person: `the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. It prints the entry and does not add it. Add it to the list by hand, and approve it as in step 1 of [the install by hand](#install-by-hand) |
+| The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a read-only role, each other hook counts. For `if-pm` and `if-interviewer`, they count only when it is not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere in the file, or with a key that Hermes masks | The profile runs without the guard, and this is a point that needs a person: `the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. It prints the entry and does not add it. Add it to the list by hand, and approve it as in step 1 of [the install by hand](#install-by-hand) |
 | A new version has no role for a profile any more | The profile stays with everything in it, and this is a point that needs a person: `the profile <name> belongs to no role any more and stays` | Delete the profile when you do not need it. Or leave it |
 | The page or the oversight plugin declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
 | The Python files of a plugin changed: the page or the oversight plugin | The new version is in use, and the page asks for a restart | Run `hermes -p default gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
@@ -261,8 +268,11 @@ hermes -p default plugins auto-update off
 ```
 
 Hermes still looks at `main` once a day and says when it is ahead, but it updates no plugin by itself. A
-version that is already in the checkout still comes into use. To start the updates again, run
-`hermes -p default plugins auto-update on`.
+version that is already in the checkout still comes into use. To start the updates again, run this:
+
+```bash
+hermes -p default plugins auto-update on
+```
 
 To take issue-flow off this machine, run these two lines in this order, while no card runs. The first one
 also removes the two plugins. Do the steps that its output names:
@@ -286,9 +296,14 @@ The output says whether the version is in use and whether a restart is needed. W
 version comes into use at a later look. The install is pinned to this commit until point 7. When the
 output has a reason of point 4, do the step there.
 
-For an older commit, run `hermes -p default plugins remove issue-flow` first. It removes the checkout, and
-the files in use stay. Then check out the commit in a clone and use [the install by hand](#install-by-hand)
-of that commit.
+For an older commit, first remove the plugin:
+
+```bash
+hermes -p default plugins remove issue-flow
+```
+
+This removes the checkout, and the files in use stay. Then check out the commit in a clone and use
+[the install by hand](#install-by-hand) of that commit.
 
 ### 7. Follow `main` again
 
