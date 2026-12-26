@@ -1066,21 +1066,21 @@ class SecurityScanWordsTest(TextCase):
 class ReadmeInstallTest(TextCase):
     """The README says how to install, stay current, stop and go back, with whole commands (12.70)."""
 
-    INSTALL = "hermes plugins install Sniper7Kills-LLC/issue-flow-hermes"
+    INSTALL = "hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes"
     CHECKOUT = "~/.hermes/plugins/issue-flow"
     VERSION = "python3 ~/.hermes/issue-flow/projects.py version"
     POINTS = {      # each point, and the lines of its code blocks
         "1. Install": [f"{INSTALL} --enable && bash {CHECKOUT}/install.sh --all --create-profiles",
-                       "hermes plugins enable issue-flow-projects",
-                       "hermes gateway restart"],
+                       "hermes -p default plugins enable issue-flow-projects",
+                       "hermes -p default gateway restart"],
         "2. From an install by hand": [f"bash {CHECKOUT}/install.sh --all --force-soul"],
         "3. What happens then": [VERSION],
         "4. What is never done by itself": [],
         "5. Stop": [VERSION,
                     f"{INSTALL} --force --ref <full commit id>",
-                    "hermes plugins auto-update off"],
+                    "hermes -p default plugins auto-update off"],
         "6. Go back": [f"{INSTALL} --force --ref <full commit id> && python3 {CHECKOUT}/scripts/projects.py update"],
-        "7. Follow `main` again": [f"hermes plugins remove issue-flow && {INSTALL} --enable",
+        "7. Follow `main` again": [f"hermes -p default plugins remove issue-flow && {INSTALL} --enable",
                                    f"python3 {CHECKOUT}/scripts/projects.py update"],
         "8. Who decides what runs here": [],
     }
@@ -1105,6 +1105,19 @@ class ReadmeInstallTest(TextCase):
             with self.subTest(point=title):
                 found = re.findall(r"^```bash\n(.*?)^```$", self.point(title), re.M | re.S)
                 self.assertEqual("".join(found).splitlines(), commands)
+
+    def test_each_plugins_command_names_the_default_profile(self):
+        self.assertNotIn("hermes plugins", flat(self.readme))
+        self.assert_rules(self.section[:self.section.index("### 1. Install")], [
+            "Each `hermes` line has `-p default`, because `hermes` without it acts on the active profile.",
+        ])
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        design = between(contract, "#### The design (option A)", "#### ")
+        for start, end in (("**1. The commands.**", "**2. "), ("**6. What is visible", "**7. ")):
+            with self.subTest(point=start):
+                point = between(design, start, end)
+                self.assertNotIn("hermes plugins", flat(point))
+                self.assertIn("hermes -p default plugins", point)
 
     def test_the_two_warnings_stand_before_the_install_line(self):
         self.assert_rules(self.section[:self.section.index("### 1. Install")], [

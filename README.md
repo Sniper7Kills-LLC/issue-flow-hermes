@@ -135,15 +135,16 @@ This way installs issue-flow as a plugin of Hermes. Hermes then keeps it current
 - A new version waits as long as a card runs at each look. A machine whose cards never stop stays on
   its version.
 
-`~/.hermes` is the Hermes home of the default profile. Run the commands for that profile, in a
-shell where `HERMES_HOME` is not set.
+Each `hermes` line has `-p default`, because `hermes` without it acts on the active profile. `~/.hermes`
+is the home of the default profile. `install.sh` and `projects.py` follow the variable `HERMES_HOME`, so
+use a shell where it is not set.
 
 ### 1. Install
 
 Run it while no card runs. This run does not look for running cards.
 
 ```bash
-hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
 ```
 
 It makes:
@@ -157,8 +158,8 @@ The run prints the steps that are left to do by hand, for example the approval o
 models. Do them. Then switch on the page and restart the gateway once:
 
 ```bash
-hermes plugins enable issue-flow-projects
-hermes gateway restart
+hermes -p default plugins enable issue-flow-projects
+hermes -p default gateway restart
 ```
 
 [The Projects page](#the-projects-page) has the steps in the app.
@@ -213,8 +214,8 @@ python3 ~/.hermes/issue-flow/projects.py version
 | A new version needs a new profile | The update stops: `the profile <name> is missing; run install.sh --all --create-profiles by hand` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles` |
 | You edited a `SOUL.md` | It stays, and no message says so | Compare it with `~/.hermes/plugins/issue-flow/profiles/<name>/SOUL.md` and take over what you want. Or overwrite it as in point 2 |
 | The page or the oversight plugin declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
-| The Python files of the page changed | The new version is in use, and the page asks for a restart | Run `hermes gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
-| The plugin itself asks for more rights, or the scan does not give `safe` | Hermes keeps the old version and tells you once | Run `hermes plugins update issue-flow` and read what it says. No option takes a version with the verdict `dangerous` |
+| The Python files of the page changed | The new version is in use, and the page asks for a restart | Run `hermes -p default gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
+| The plugin itself asks for more rights, or the scan does not give `safe` | Hermes keeps the old version and tells you once | Run `hermes -p default plugins update issue-flow` and read what it says. No option takes a version with the verdict `dangerous` |
 
 Run `install.sh` by hand only while no card runs. After an update that stopped, the version before stays in
 use.
@@ -231,7 +232,7 @@ Take the value of `applied` as the commit id. When it is `null`, the last run di
 with the commit that you want.
 
 ```bash
-hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id>
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id>
 ```
 
 `projects.py version` then says `The install is pinned.` Hermes does not look at `main` for a pinned
@@ -240,11 +241,11 @@ install.
 To stop the updates of all plugins of the profile, run this:
 
 ```bash
-hermes plugins auto-update off
+hermes -p default plugins auto-update off
 ```
 
 Hermes still looks at `main` once a day and says when it is ahead, but it updates no plugin by itself. A
-version that is already in the checkout still comes into use. `hermes plugins auto-update on` starts the
+version that is already in the checkout still comes into use. `hermes -p default plugins auto-update on` starts the
 updates again.
 
 ### 6. Go back
@@ -252,21 +253,21 @@ updates again.
 This works only for a commit that has the file `plugin.yaml` at the top of the repository.
 
 ```bash
-hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
 ```
 
 The output says whether the version is in use and whether a restart is needed. When a card runs, the
 version comes into use at a later look. The install is pinned to this commit until point 7. When the
 output has a reason of point 4, do the step there.
 
-For an older commit, run `hermes plugins remove issue-flow` first. It removes the checkout, and the files
+For an older commit, run `hermes -p default plugins remove issue-flow` first. It removes the checkout, and the files
 in use stay. Then check out the commit in a clone and use [the install by hand](#install-by-hand) of that
 commit.
 
 ### 7. Follow `main` again
 
 ```bash
-hermes plugins remove issue-flow && hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --enable
+hermes -p default plugins remove issue-flow && hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable
 ```
 
 An install without `--ref` alone keeps the pin. That is why the line removes the plugin first. The newest
@@ -402,7 +403,7 @@ each one to a Kanban board and, if you want, a Discord channel.
 gateway:
 
 ```bash
-hermes plugins enable issue-flow-projects
+hermes -p default plugins enable issue-flow-projects
 hermes gateway restart
 ```
 
@@ -690,8 +691,8 @@ hermes -p planner config set plugins.entries.issue-flow-oversight.settings.profi
 hermes gateway restart
 ```
 
-The default profile needs no link. Leave out the first two commands and `-p planner`, and give
-`default` as the name.
+The default profile needs no link. Leave out the first two commands, and write `default` in place of
+`planner` in the others.
 
 Every other profile, every agent that `delegate_task` starts and every Kanban worker is refused.
 Each call of the two writing tools, also a refused one, is one line in

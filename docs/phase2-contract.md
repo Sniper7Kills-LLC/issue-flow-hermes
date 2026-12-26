@@ -6906,10 +6906,11 @@ The plugin at the top is called `issue-flow`. Its folder `$HERMES_HOME/plugins/i
 the one of the default profile. An update has two steps: Hermes moves the checkout, and an idle task of the plugin brings the files into
 place at a safe moment. The file `$HERMES_HOME/issue-flow/applied.json` holds the commit that is in use.
 
-**1. The commands.** The first install, in a terminal:
+**1. The commands.** Each one has `-p default`, because `hermes` without it acts on the active profile (section 12.70).
+The first install, in a terminal:
 
 ```
-hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
 ```
 
 It is one line with two commands. `~/.hermes` stands for the home of the default profile. The first command tracks
@@ -6920,14 +6921,14 @@ folder `issue-flow` is new there, so nothing is lost, and `adopt` is not needed.
 The pin, which is also the way back to an earlier version:
 
 ```
-hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
 ```
 
 The way back works only to a commit that has the `plugin.yaml` at the top. An older one needs a clone and `install.sh`.
 The end of the pin:
 
 ```
-hermes plugins remove issue-flow && hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --enable
+hermes -p default plugins remove issue-flow && hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable
 ```
 
 **2. Which code writes.** Only `install.sh` of the checkout, with a new option `--update`. The idle task calls
@@ -6974,7 +6975,7 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 | Case | What happens |
 |---|---|
 | A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
-| A `SOUL.md` that the operator edited | It stays, and the message names it. `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
+| A `SOUL.md` that the operator edited | It stays. The output of `install.sh` names it, and the message of `projects.py update` does not (12.70). `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
 | A plugin inside declares a new tool, hook, capability or Python package, or gets a desktop half | Stop. Hermes does not see this change (question 4), so `--update` compares both plugins inside with the installed ones |
 | A restart of the gateway | Never done. When a Python file of the page changed, the page and the channel of each project say it |
 
@@ -7008,7 +7009,7 @@ decides where the two differ).
 **6. What is visible, and how to stop.** `projects.py version` and the page show the commit in `applied.json`, the commit of the
 checkout, and whether `main` is ahead. The last one comes from `plugin-update-checks/results.json`, which the check of
 Hermes writes, so it needs no network. The pin of point 1 stops the updates of issue-flow.
-`hermes plugins auto-update off` stops them for all plugins of the profile.
+`hermes -p default plugins auto-update off` stops them for all plugins of the profile. Section 12.70 says why `-p default` is there.
 
 When the code of the new plugin fails, Hermes says nothing (question 8), and the idle task does not run. Then
 the old files stay in use, and the page shows that the checkout is ahead of `applied.json`.
@@ -7022,7 +7023,7 @@ the old files stay in use, and the page shows that the checkout is ahead of `app
 | 3 | `projects.py update` and `version`: boards, messages, exit codes. Built in section 12.67 | `scripts/projects.py`, `tests/test_update_command.py`, `upstream.lock` | 2 |
 | 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files. Built in section 12.69 | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
 | 5 | The page: version, "main is ahead", the restart. The message in the channels. Built in section 12.68 | `plugins/issue-flow-projects/`, `tests/test_projects_plugin.py`, `scripts/projects.py` | 3 |
-| 6 | README: install, update, pin, way back. The operator steps for the two machines and the ruleset, as a card | `README.md` | 4 and 5 |
+| 6 | README: install, update, pin, way back. The operator steps for the two machines and the ruleset, as a card. The README is built in section 12.70 | `README.md`, `tests/test_skill_texts.py` | 4 and 5 |
 
 Issues 4 and 5 can run together. Each issue adds its own section to this contract.
 
