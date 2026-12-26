@@ -838,8 +838,8 @@ and a repository layout.`
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
 | `idea add --client C --slug S [--name N] [--members P,P,...] [--kickoff TEXT \| --kickoff-file F]` | 1. Validate names; `name` defaults to the slug; refuse an idea slug that exists. Members: 2 to 6 profile names (`[a-z0-9][a-z0-9-]{0,40}`), no repeat, the `pmProfile` among them; each must be a directory under `<home>/profiles/`, else exit 1 naming the missing ones and `install.sh`. A kickoff is 1 to 8000 characters. 2. Client: created when unknown, as `add` does; its entry is written with the idea entry at step 8, so a failed run leaves no client. 3. Folder `<client dataDir or settings dataDir>/<client>/_planning/<slug>`: absent or empty: create it, `git init -b main`, write `idea.md` (`# <name>`, an empty line, `Client: <client>`, an empty line, `## The operator's words`, an empty line), `git add idea.md`, commit `idea: start`. A folder that is a git repository and holds `idea.md` is reused unchanged (a rerun), except that a repository with no commit gets the `idea: start` commit. Any other non-empty folder: exit 1. 4. `groups.capabilities`: every member must be in `seatable_profiles`, else exit 1 naming those that are not and that the gateway does not serve them. 5. `groups.create`. 6. `groups.state`; when the context differs from purpose, notes, routing `lead` and the PM as lead: `groups.context`. 7. With a kickoff: `groups.send`. 8. Write the registry entry, last. A failure after step 3 says the folder is in place; a second run finishes the job (every step is safe to repeat). | `{"idea": {...}, "created": {"folder": bool, "room": bool, "kickoff": bool}, "open": "Webapp > Bots > <room name>"}` |
-| `idea list [--client C] [--state]` | The entries. With `--state`, each gets `state` as `idea show` does; the warnings are joined with `; ` in one top-level `"warning"`. | `{"ideas": [...]}` |
-| `idea show --slug S` | The entry and `state`: `{"folder": {"exists": bool, "spec": bool (docs/specs/spec.md is a file), "specStatus": front-matter status or null, "repositories": n or null (entries of docs/specs/repositories.json when it parses as a list or as an object with a `repositories` list)}, "room": {"working": bool, "blocked": bool, "pendingActions": n, "latestSeq": n, "messages": n (user and member messages), "lastActivity": "settled" \| "bounded" \| null (status of the last `room.activity` event after the last `message.user`), "waitingForOperator": bool (not working, and the last member message after the last user message contains `@user`), "lastMessageAt": ISO time or null} \| null}`. A gateway that cannot be reached, or a room it does not know, gives `"room": null` and a top-level `"warning"`; it is not an error. | `{"idea": {...}, "state": {...}}` |
+| `idea list [--client C] [--state]` | The entries, each with `planCommit` (12.58). With `--state`, each gets `state` as `idea show` does; the warnings are joined with `; ` in one top-level `"warning"`. | `{"ideas": [...]}` |
+| `idea show --slug S` | The entry, with `planCommit` (12.58), and `state`: `{"folder": {"exists": bool, "spec": bool (docs/specs/spec.md is a file), "specStatus": front-matter status or null, "repositories": n or null (entries of docs/specs/repositories.json when it parses as a list or as an object with a `repositories` list)}, "room": {"working": bool, "blocked": bool, "pendingActions": n, "latestSeq": n, "messages": n (user and member messages), "lastActivity": "settled" \| "bounded" \| null (status of the last `room.activity` event after the last `message.user`), "waitingForOperator": bool (not working, and the last member message after the last user message contains `@user`), "lastMessageAt": ISO time or null} \| null}`. A gateway that cannot be reached, or a room it does not know, gives `"room": null` and a top-level `"warning"`; it is not an error. | `{"idea": {...}, "state": {...}}` |
 | `idea say --slug S (--text T \| --text-file F)` | Post one operator message to the room (`groups.send`, 1 to 8000 characters, surrounding white space removed). The `event_id` is random: the same text twice is two messages. | `{"slug", "seq": n}` |
 | `idea log --slug S [--since N]` | The user and member messages after `since` (default 0), oldest first, all pages. | `{"slug", "messages": [{"seq", "from": "user" or the member id, "text", "at": ISO time}], "latestSeq": n}` |
 | `idea remove --slug S [--disband]` | Remove the registry entry. Never deletes the folder. With `--disband`: `groups.disband` first. When it fails, `groups.list` decides: a room that is not listed is gone, which is not an error (`disbanded: false`); a listed room, or a list that cannot be read, is exit 1 and the entry stays. | `{"removed": S, "disbanded": bool, "folder": path}` |
@@ -1158,9 +1158,9 @@ A discussion that ended at the room's limit (`bounded`) does not change the deri
 | `idea questions --slug S --request` | Post the QUEUE message. | `{"slug", "seq": n}` |
 | `idea answer --slug S --answers-file F` | `F` is JSON `{"answers": [{"id", "option": key or null, "text": string or null}], "note": string or null}`: 1 to 200 answers, each for an open question, each with an option of that question or a text (1 to 2000 characters) or both; `note` at most 4000. Under the registry lock: write each answer into `questions.json` (`status` `answered`, `answer` `{"option", "text", "at"}`), `git add questions.json`, commit `answers: round <n>` (author: the repository's configured identity), post the REVIEW message, set `stage` `review` and `round` + 1. A failure to post leaves the file committed and says so; a second run with the same file posts and does not answer twice. | `{"slug", "round": n, "answered": n, "commit": sha, "seq": n}` |
 | `idea plan --slug S` | Allowed in stage `idea`, `clarifications` or `review` with a valid queue. Each open question becomes `assumed` (`answer.option` = the recommended option, or null) and is committed (`assumptions: plan`); post the PLAN message; set `stage` `plan`. With `blockingOpen` > 0 it needs `--force` and says how many blocking questions it will assume. | `{"slug", "assumed": n, "seq": n}` |
-| `idea approve --slug S` | Allowed when `process.action` is `approve`. Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. | `{"slug", "commit": sha, "seq": n}` |
+| `idea approve --slug S [--commit SHA]` | Allowed when `process.action` is `approve`. With `--commit`, SHA is the plan commit that the operator read (12.58). Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. | `{"slug", "commit": sha, "seq": n}` |
 
-`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33). `idea approve` refuses a plan with an uncommitted change below `docs/specs/` (12.56).
+`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33). `idea approve` refuses a plan with an uncommitted change below `docs/specs/` (12.56). With `--commit`, it refuses a plan that changed after the operator read it (12.58).
 
 **Stage messages** (`<pm>` = the lead's handle; exact text, `<...>` filled in; a message
 over 8000 characters is cut in the answer list with a line `(N more: see questions.json)`).
@@ -1251,7 +1251,7 @@ Several rounds are fine while they bring new facts or questions; then the lead c
 `POST /ideas/{slug}/questions/request` → `idea questions --request`;
 `POST /ideas/{slug}/answers` (body: the answers object; passed in a temporary file as the
 kickoff is) → `idea answer`; `POST /ideas/{slug}/plan` (body `{"force": bool}`) → `idea
-plan`; `POST /ideas/{slug}/approve` → `idea approve`. "the team is still working" is
+plan`; `POST /ideas/{slug}/approve` (body `{"commit": SHA}`, 12.58) → `idea approve`. "the team is still working" is
 status 409.
 
 **The page** (in an idea's row, replacing the state wording of 12.5):
@@ -1272,7 +1272,8 @@ status 409.
   open it is not shown; with other questions open it says that they become assumptions
   with the recommended choice, and asks first.
 - `action` `approve`: the folder path of `docs/specs/spec.html` with a copy control, and
-  "Approve the plan" (asks first).
+  "Approve the plan" (asks first). The control sends the plan commit that the panel showed
+  first (12.58).
 - `action` `publish`: `queueProblem` and a control "Ask the lead for the question queue".
 - Every control is disabled while its request runs; each error is text beside it.
 
@@ -6001,7 +6002,7 @@ The plugin version does not change.
 
 ### 12.56 `idea approve` refuses a plan with uncommitted changes
 
-This section extends 12.8, 12.31 and 12.54.
+This section extends 12.8, 12.31 and 12.54. 12.58 adds the check of the commit that the operator read.
 
 **Cause** (issue #99). `idea approve` stored the newest commit of the planning folder as `approvedCommit`.
 It read the spec status and `repositories.json` from the files, and it did not look for uncommitted changes.
@@ -6039,3 +6040,75 @@ The plugin version does not change.
   keeps the registry. The approval after the commit. An open and a removed review comment, an ignored
   rendered file and changes outside `docs/specs/` do not stop the approval.
 - `tests/test_idea_routes.py` `PlanAndApproveRoutes`: the status and the reason of the route.
+
+### 12.58 `idea approve`: approve the commit that the operator read
+
+This section extends 12.5, 12.8 and 12.56.
+
+**Cause** (issue #103). The page sent no commit with "Yes, approve the plan", and `idea approve` approved
+the newest commit. The operator read the plan, the lead committed a change, and the operator approved a text
+that he did not see.
+
+**The plan commit** is the newest commit of the planning folder that changes something below `docs/specs/`.
+A commit of `questions.json` or `idea.md` alone does not change it. `idea show` has it in `idea`, and
+`idea list` has it in each entry, as `planCommit` in full length. It is null without such a commit. The
+registry does not store it.
+
+**The command** is `idea approve --slug S [--commit SHA]`. SHA has 40 to 64 hexadecimal characters. Any
+other value is refused before the command does anything:
+
+```
+projects.py: --commit is not valid: 40 to 64 hexadecimal characters
+```
+
+When SHA is not the plan commit, the command refuses before it posts or stores anything. It does so after
+the checks of 12.8 and before the checks of 12.56:
+
+```
+projects.py: the plan changed since you read it at 1a2b3c4; it is at 5d6e7f8 now, read it again
+```
+
+Both commits have 7 characters in the text. Without a plan commit there is no comparison, and 12.56 refuses
+the approval. Without `--commit` the command does not compare: a person at a shell reads the files directly.
+`approvedCommit` stays the newest commit of the folder. The command reads that commit before its checks, so
+a commit that arrives during the checks is not approved.
+
+**The route** `POST /ideas/{slug}/approve` takes `{"commit": SHA}` and hands it to the script. The key is
+required. Without it, or with a value of another form, the status is 422:
+
+```
+commit is not valid: 40 to 64 hexadecimal characters
+```
+
+The refusal of the script for a changed plan gives status 409.
+
+**The page.**
+
+- The page keeps the plan commit that was there when the panel with "Approve the plan" first appeared for
+  the idea. "Yes, approve the plan" sends that commit. The page keeps it when the operator leaves the view
+  and comes back.
+- When the view brings another plan commit, the panel closes an open question and disables "Approve the
+  plan". It shows this text above the control, with the control `I have read it`:
+  `The plan changed since you opened it. Read it again before you approve it.`
+- Only `I have read it` takes the new commit.
+- When the idea leaves the stage `plan`, the page forgets the commit. A team that works in that stage does
+  not change what the page keeps.
+- Without `planCommit` (an older script), "Approve the plan" is disabled, with the text
+  `This machine runs an older version. Run the installer again.`
+- With `planCommit` null, "Approve the plan" is disabled, with the text
+  `No commit holds the plan yet. Ask the lead to commit it.`
+
+The plugin version does not change.
+
+#### Tests
+
+- `tests/test_ideas.py` `ApproveTests`: the whole entry of `idea show` and `idea list` with `planCommit`;
+  commits of `questions.json` and `idea.md` alone; a folder that is not there. An approval with the plan
+  commit after a commit of `questions.json`. The refusal of an older commit with the whole line, with the
+  room and the registry unchanged. Bad values of `--commit`.
+- `tests/test_idea_routes.py` `PlanAndApproveRoutes` and `RouterLayer`: the commit goes to the script; 422
+  without it and for a bad value, over HTTP and over plugin RPC; 409 for the refusal.
+- `tests/test_projects_plugin.py` `DesktopHalf`, the node run: the page sends the commit that it showed
+  first. After another commit it shows the text, closes the question and disables the control, also after
+  the view is built again. It sends the new commit only after `I have read it`. It forgets the commit when
+  the idea leaves the stage. The cases without `planCommit` and with null.
