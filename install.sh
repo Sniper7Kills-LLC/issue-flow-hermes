@@ -55,7 +55,9 @@
 #                      --dry-run and --uninstall, and not --dashboard-plugin. A run that succeeded writes
 #                      <target>/issue-flow/applied.json last: the commit that is installed (null when the
 #                      source is no Git checkout or has uncommitted changes), the time, and the checksum
-#                      of each SOUL.md. With --uninstall it removes that file too.
+#                      of each SOUL.md. While it writes, and after a run that failed halfway, the commit is
+#                      null and the key "unfinished" says what is open. With --uninstall it removes that
+#                      file too.
 #   --update           --all for a run without a person. It takes --dry-run and --before-write only. It
 #                      stops with exit 3 before the first write when another run is at work, a profile is
 #                      missing, the source is not a Git checkout without changes, a plugin declares
@@ -142,7 +144,7 @@ SRC="$REPO"                       # where the guards, SOUL.md and the scripts ar
 STATE_DIR="$HERMES_ROOT/issue-flow"
 APPLIED="$STATE_DIR/applied.json"
 RUN_LOCK="$STATE_DIR/.install.lock"
-CALL_FAILED=0                     # 1 when a call of hermes failed: then applied.json is not written
+CALL_FAILED=0                     # 1 when a call of hermes failed: then applied.json gets no commit
 
 usage() { awk 'NR > 1 { if (/^#/) { sub(/^# ?/, ""); print } else exit }' "${BASH_SOURCE[0]}"; }
 die() { echo "install.sh: $*" >&2; exit 1; }
@@ -463,7 +465,8 @@ PY
 
 # ---- per-profile steps; each sets a status word used by the summary ---------------------
 declare -A S_SKILL S_SKILLS S_SOUL S_GUARD S_TOOLS S_MODEL
-declare -A SOULS OLD_SOULS   # checksum of SOUL.md by profile: for applied.json, and from it
+declare -A SOULS OLD_SOULS UNFINISHED_SOULS   # checksum of SOUL.md by profile: for applied.json, and from it
+UNFINISHED_RESTART=0                          # 1 when a run that stopped halfway changed the page
 
 install_skill() { # profile: every skill of the profile, one status word for the summary
   local p="$1" skill pd target state word seen="" names=()
@@ -494,28 +497,35 @@ install_skill() { # profile: every skill of the profile, one status word for the
 
 checksum() { local out; out="$(sha256sum <"$1")" && echo "${out%% *}"; }
 
-not_edited() { # profile, its SOUL.md: with --update, is it the file that the last recorded run left?
+not_edited() { # profile, its SOUL.md: with --update, is it a file that an earlier run wrote?
   [ "$UPDATE" = 1 ] && [ -n "${OLD_SOULS[$1]:-}" ] && [ "$(checksum "$2")" = "${OLD_SOULS[$1]}" ]
 }
 
-install_soul() { # profile
-  local p="$1" src dst created="${2:-0}"
-  src="$SRC/profiles/$p/SOUL.md"; dst="$(profile_dir "$p")/SOUL.md"
-  SOULS[$p]="$(checksum "$src")"
-  if [ -e "$dst" ] && cmp -s "$src" "$dst"; then
-    say "$p: SOUL.md unchanged"
-    S_SOUL[$p]=unchanged
-  elif [ -e "$dst" ] && nonempty_text "$dst" && [ "$FORCE_SOUL" = 0 ] && [ "$created" = 0 ] && ! not_edited "$p" "$dst"; then
-    say "$p: SOUL.md kept: $dst is non-empty and differs from profiles/$p/SOUL.md (use --force-soul to overwrite)"
-    S_SOUL[$p]=kept
-    SOULS[$p]="${OLD_SOULS[$p]:-}"
-  else
-    local state=installed
-    nonempty_text "$dst" 2>/dev/null && state=overwritten
-    say "$p: $state SOUL.md -> $dst"
-    if [ "$DRY" = 0 ]; then place_file "$src" "$dst" keep "$(profile_dir "$p")"; fi
-    S_SOUL[$p]=$state
+soul_state() { # profile, 1 when this run created it -> unchanged|kept|installed|overwritten
+  local src="$SRC/profiles/$1/SOUL.md" dst
+  dst="$(profile_dir "$1")/SOUL.md"
+  if [ -e "$dst" ] && cmp -s "$src" "$dst"; then echo unchanged
+  elif [ ! -e "$dst" ] || ! nonempty_text "$dst"; then echo installed
+  elif [ "$FORCE_SOUL" = 1 ] || [ "$2" = 1 ] || not_edited "$1" "$dst"; then echo overwritten
+  else echo kept
   fi
+}
+
+install_soul() { # profile, 1 when this run created it
+  local p="$1" src dst state
+  src="$SRC/profiles/$p/SOUL.md"; dst="$(profile_dir "$p")/SOUL.md"
+  state="$(soul_state "$p" "$2")"
+  S_SOUL[$p]=$state
+  SOULS[$p]="$(checksum "$src")"
+  case "$state" in
+    unchanged) say "$p: SOUL.md unchanged" ;;
+    kept)
+      say "$p: SOUL.md kept: $dst is non-empty and differs from profiles/$p/SOUL.md (use --force-soul to overwrite)"
+      SOULS[$p]="${OLD_SOULS[$p]:-}" ;;
+    *)
+      say "$p: $state SOUL.md -> $dst"
+      if [ "$DRY" = 0 ]; then place_file "$src" "$dst" keep "$(profile_dir "$p")"; fi ;;
+  esac
 }
 
 guard_command() { python3 -c 'import shlex,sys; print("python3 " + shlex.quote(sys.argv[1]))' "$1"; }
@@ -1106,34 +1116,75 @@ take_lock() {
   LOCKED=1
 }
 
-# Fill OLD_SOULS from applied.json. A file that cannot be read gives none, and then each edited or older SOUL.md stays.
+# Read what the last run with --all or --update left in applied.json. A file that cannot be read gives
+# nothing, and then each edited or older SOUL.md stays.
 read_applied() {
-  local p sum
+  local kind p sum dst
   [ -f "$APPLIED" ] || return 0
-  while read -r p sum; do OLD_SOULS[$p]="$sum"; done < <(python3 - "$APPLIED" <<'PY'
+  while read -r kind p sum; do
+    case "$kind" in
+      souls) OLD_SOULS[$p]="$sum" ;;
+      unfinished) UNFINISHED_SOULS[$p]="$sum" ;;
+      restart) UNFINISHED_RESTART=1 ;;
+    esac
+  done < <(python3 - "$APPLIED" <<'PY'
 import json, re, sys
 try:
     with open(sys.argv[1], encoding="utf-8") as fh:
-        souls = json.load(fh)["souls"].items()
-except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        data = json.load(fh)
+except (OSError, ValueError):
     sys.exit(0)
-for name, value in souls:
-    if re.fullmatch(r"if-[a-z0-9-]+", name) and re.fullmatch(r"[0-9a-f]{64}", str(value)):
-        print(name, value)
+data = data if isinstance(data, dict) else {}
+unfinished = data.get("unfinished")
+unfinished = unfinished if isinstance(unfinished, dict) else {}
+if unfinished.get("restart") is True:
+    print("restart")
+for kind, souls in (("souls", data.get("souls")), ("unfinished", unfinished.get("souls"))):
+    for name, value in souls.items() if isinstance(souls, dict) else ():
+        if re.fullmatch(r"if-[a-z0-9-]+", name) and re.fullmatch(r"[0-9a-f]{64}", str(value)):
+            print(kind, name, value)
 PY
 )
+  # A SOUL.md that an unfinished run wrote takes the place of the older one in the record. Otherwise
+  # a second run that fails would forget it, and the third one would take it for an edited file.
+  for p in "${!UNFINISHED_SOULS[@]}"; do
+    dst="$(profile_dir "$p")/SOUL.md"
+    if [ -f "$dst" ] && [ "$(checksum "$dst")" = "${UNFINISHED_SOULS[$p]}" ]; then OLD_SOULS[$p]="${UNFINISHED_SOULS[$p]}"; fi
+  done
 }
 
-write_applied() {
-  local p pairs=()
+# Directly before the first rename: from here on the commit in use is not known.
+write_unfinished() { # true or false: does the gateway need a restart?
+  local p rows=()
   for p in "${ROLES[@]}"; do
-    if [ -n "${SOULS[$p]}" ]; then pairs+=("$p" "${SOULS[$p]}"); fi
+    if [ -n "${OLD_SOULS[$p]:-}" ]; then rows+=(souls "$p" "${OLD_SOULS[$p]}"); fi
+    case "$(soul_state "$p" "${CREATED_NOW[$p]}")" in
+      installed|overwritten) rows+=(unfinished "$p" "$(checksum "$SRC/profiles/$p/SOUL.md")") ;;
+    esac
   done
-  python3 - "$COMMIT" ${pairs[@]+"${pairs[@]}"} >"$BUILD/applied.json" <<'PY'
+  put_applied "" "$1" ${rows[@]+"${rows[@]}"}
+}
+
+write_applied() { # the record of a run that ended well
+  local p rows=()
+  for p in "${ROLES[@]}"; do
+    if [ -n "${SOULS[$p]}" ]; then rows+=(souls "$p" "${SOULS[$p]}"); fi
+  done
+  put_applied "$COMMIT" "" ${rows[@]+"${rows[@]}"}
+}
+
+put_applied() { # commit or nothing; true, false, or nothing for a finished run; then rows of three: souls|unfinished, profile, checksum
+  python3 - "$@" >"$BUILD/applied.json" <<'PY'
 import datetime, json, sys
-commit, rest = sys.argv[1], sys.argv[2:]
+commit, restart, rows = sys.argv[1], sys.argv[2], sys.argv[3:]
+found = {"souls": {}, "unfinished": {}}
+for kind, name, value in zip(rows[::3], rows[1::3], rows[2::3]):
+    found[kind][name] = value
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-print(json.dumps({"version": 1, "commit": commit or None, "appliedAt": now, "souls": dict(zip(rest[::2], rest[1::2]))}))
+data = {"version": 1, "commit": commit or None, "appliedAt": now, "souls": found["souls"]}
+if restart:
+    data["unfinished"] = {"restart": restart == "true", "souls": found["unfinished"]}
+print(json.dumps(data))
 PY
   place_file "$BUILD/applied.json" "$APPLIED" keep "$HERMES_ROOT"
 }
@@ -1211,7 +1262,7 @@ run_before_write() {
 }
 
 run_all() {
-  local p now restart="No restart is needed."
+  local p now needed=false restart="No restart is needed."
   # Without the target there is no profile, and a run that stops must not make the target.
   if [ "$UPDATE" = 1 ] && [ ! -d "$HERMES_ROOT" ]; then stop_when_missing; fi
   take_lock
@@ -1231,11 +1282,13 @@ run_all() {
     fi
     COMMIT=""   # the build can hold files of two commits
   fi
-  if ! same_python "$BUILD/plugin.$PLUGIN_NAME" "$PLUGIN_DST"; then
+  if [ "$UNFINISHED_RESTART" = 1 ] || ! same_python "$BUILD/plugin.$PLUGIN_NAME" "$PLUGIN_DST"; then
     restart="Restart the gateway: the Python files of the Projects page changed."
+    needed=true
   fi
 
   for p in "${ROLES[@]}"; do start_role "$p"; done
+  if [ "$DRY" = 0 ]; then write_unfinished "$needed"; fi
   for p in "${ROLES[@]}"; do place_role "$p"; done
   place_dashboard
   for p in "${ROLES[@]}"; do configure_role "$p"; done
@@ -1244,8 +1297,9 @@ run_all() {
   report_dashboard
 
   if [ "$DRY" = 1 ]; then say "write $APPLIED"; return 0; fi
+  # projects.py puts the last line of a failed run into a sentence, so it ends without a full stop.
   if [ "$CALL_FAILED" = 1 ]; then
-    die "the files are in place, but a call of hermes failed. applied.json was not written; run it again. $restart"
+    die "the files are in place, but a call of hermes failed. Run it again. ${restart%.}"
   fi
   write_applied
   if [ -n "$COMMIT" ]; then now="${COMMIT:0:7}"; else now="without a commit"; fi

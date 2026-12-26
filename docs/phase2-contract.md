@@ -6936,7 +6936,7 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 - It takes a lock, so a run by hand and the idle task never write together.
 - It builds each skill outside `skills/` and then renames the folder. Before section 12.65, the folder was removed and
   copied, and a card that started in between found half a skill.
-- It writes `applied.json` last. A run that stopped halfway is not recorded, and the next run does it again.
+- It writes `applied.json` last. A run that stopped halfway leaves it without a commit, and the next run does it again.
 - It reads the commit of the checkout at its start, and again after the build and before the first rename. Hermes can
   replace the checkout in between (question 8). When the commit differs or the folder is not there, it stops. Nothing is
   in place yet, and the next look does it again.
@@ -7250,6 +7250,8 @@ The order of the steps:
 5. The calls of `hermes` for the guards, the toolsets and the models of new profiles.
 6. The SUMMARY lines and the steps by hand of both runs, then `applied.json`, then the last line.
 
+Between step 3 and step 4, directly before the first rename, the run writes the unfinished `applied.json`, below.
+
 **The lock.** `--all` and `--update` take the same one. It is a lock on the empty folder
 `<target>/issue-flow/.install.lock`. The run removes that folder at its end. A lock ends with its process, so a
 killed run holds none. It is not a lock on `issue-flow/` itself, because `projects.py` takes that one for each write of
@@ -7269,12 +7271,32 @@ last, and no other run does:
   the run kept, it has the older checksum. Without an older one, the profile is not in `souls`.
 - `--uninstall` with `--all` removes the file and says `remove <target>/issue-flow/applied.json`.
 
-**A call of `hermes` that fails.** The older runs report it and exit with 0. A run with `--all` or `--update` reports it
-in the same way, does the rest, writes no `applied.json` and exits with 1. The next run does the calls again. `<restart>`
-is one of the two sentences of the last line:
+**A run that stops halfway.** Directly before the first rename, `--all` and `--update` write `applied.json` without a
+commit and with the key `unfinished`:
 
 ```
-install.sh: the files are in place, but a call of hermes failed. applied.json was not written; run it again. <restart>
+{"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}, "unfinished": {"restart": true, "souls": {"if-pm": "<sha256>"}}}
+```
+
+- `souls` has the older checksums.
+- `unfinished.restart` is true when this run changes a `.py` file of the page. It is also true when an `unfinished`
+  before it had true.
+- `unfinished.souls` has the checksum of each `SOUL.md` that this run is going to write.
+- A run that ends well writes the file without `unfinished`. Its last line asks for the restart also when
+  `unfinished.restart` was true.
+- A `SOUL.md` counts as not edited when its checksum is in `souls` or in `unfinished.souls`. When the file in place has the
+  one of `unfinished.souls`, the next run takes that one over into `souls`. So a second run that fails does not forget it.
+
+After a run that failed or was killed, the commit in use is therefore not known. The next run does the work again, also
+after a way back to the older commit.
+
+**A call of `hermes` that fails.** The older runs report it and exit with 0. A run with `--all` or `--update` reports it
+in the same way, does the rest, leaves the unfinished `applied.json` and exits with 1. The next run does the calls again.
+The last line on stderr is one of these. It has no full stop at its end, because `projects.py` puts it into a sentence:
+
+```
+install.sh: the files are in place, but a call of hermes failed. Run it again. Restart the gateway: the Python files of the Projects page changed
+install.sh: the files are in place, but a call of hermes failed. Run it again. No restart is needed
 ```
 
 A profile with other `pre_tool_call` hooks is not a failed call. The run prints the step by hand, as before.
@@ -7316,10 +7338,6 @@ A plugin that is not installed yet is no stop.
 A missing source file and an unreadable `models.json` are errors and not stops: exit 1, with the older texts, also before the
 first write.
 
-**One limit.** A run that replaced a `SOUL.md` and then failed did not record its checksum. The next run records it when
-the repository still has the same text. When the repository changed again in between, that `SOUL.md` counts as edited and
-stays. The printed line names it, and `--all --force-soul` brings the new one.
-
 #### The last line
 
 After success, the last line on stdout of `--all` and `--update` is one of:
@@ -7330,8 +7348,8 @@ issue-flow <sha7> is installed. No restart is needed.
 ```
 
 "Changed" means the `.py` files of `plugins/issue-flow-projects/`, compared with what was there before the run. A first
-install counts as changed. Without a commit, the text has `without a commit` in place of `<sha7>`. A dry run has the last
-line `[dry-run] write <target>/issue-flow/applied.json`.
+install counts as changed, and so does an `unfinished.restart` that was true. Without a commit, the text has `without a
+commit` in place of `<sha7>`. A dry run has the last line `[dry-run] write <target>/issue-flow/applied.json`.
 
 #### Options that do not go together
 
@@ -7355,7 +7373,8 @@ install.sh: --before-write: not an executable file: <FILE>
   options that do not go together, and the help.
 - `Update`: each stop with exit 3, the whole line, no output, no call of `hermes` and the same tree. FILE copies the
   target, and the copy equals the tree before the run. A `SOUL.md` that is replaced, one that stays, and the new `souls`. The
-  last line in its forms. The lock of `projects.py` is no stop.
+  last line in its forms. The lock of `projects.py` is no stop. After a failed call of `hermes`: the whole unfinished
+  `applied.json`, the last line on stderr, the next run from the same commit, from the older one and after a second failure.
 - `WholeFolders`: stand-ins for `mv`, `cp`, `rm`, `mkdir` and `chmod` write down the place after each command, in the
   older runs and in `--update`. The place goes from the old tree to none to the new one. Only two `mv` name it, and the inode
   stays the same. No other name comes up in `skills/` or `plugins/`. A run that is killed or ended between the two

@@ -2622,18 +2622,18 @@ class AllInOneRun(OneRunBase):
         self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", self.run_install().stderr))
         self.assertEqual(list(self.home.rglob("*")), [])
 
-    def test_a_failed_call_of_hermes_leaves_no_applied_json_and_the_next_run_does_it_again(self):
+    FAILED = "install.sh: the files are in place, but a call of hermes failed. Run it again. "
+
+    def test_a_failed_call_of_hermes_leaves_no_commit_and_the_next_run_does_it_again(self):
         self.make_profiles()
         for name in ("FAKE_TOOLS_FAIL", "FAKE_CONFIG_FAIL"):
             with self.subTest(name):
                 (self.profile("if-qa") / "config.yaml").unlink(missing_ok=True)      # so there is a guard to register
                 r = self.run_install("--all", env={name: "1"})
-                self.assertEqual(r.returncode, 1)
-                self.assertEqual(r.stderr.splitlines()[-1],
-                                 "install.sh: the files are in place, but a call of hermes failed. applied.json was not "
-                                 "written; run it again. " + (self.RESTART if name == "FAKE_TOOLS_FAIL" else self.NO_RESTART))
-                self.assertFalse(self.applied.exists())
-        self.ok("--all")
+                self.assertEqual((r.returncode, r.stderr.splitlines()[-1]), (1, self.FAILED + self.RESTART[:-1]))
+                got = json.loads(self.applied.read_text())
+                self.assertEqual((got["commit"], got["unfinished"]["restart"]), (None, True))
+        self.assertEqual(self.last_line("--all"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
         self.assert_applied(self.sha, self.source_souls())
 
     def test_options_that_do_not_go_together(self):
@@ -2851,7 +2851,7 @@ class Update(OneRunBase):
         before = soul.read_bytes()
         self.edit("profiles/if-pm/SOUL.md")
         self.commit()
-        for text in (None, "x", "[]", '{"souls": {"if-pm": 1}}'):
+        for text in (None, "x", "[]", '{"souls": {"if-pm": 1}}', '{"souls": 1, "unfinished": {"souls": [], "restart": 1}}'):
             with self.subTest(text):
                 self.applied.unlink()
                 if text is not None:
@@ -2867,17 +2867,76 @@ class Update(OneRunBase):
         for text in ("ACTION NEEDED", "After install, by hand", "NOTE:"):
             self.assertNotIn(text, out)
 
-    def test_a_failed_call_of_hermes_keeps_the_old_applied_json(self):
-        old = self.applied.read_bytes()
-        self.new_version()
-        (self.profile(PM) / "fake-tools").unlink()
+    # ---- a run that stops halfway
+    def record(self):
+        """applied.json without its time."""
+        got = json.loads(self.applied.read_text())
+        self.assertRegex(got.pop("appliedAt"), r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+        return got
+
+    def fail(self, restart):
+        """A run whose last call of hermes fails, after all files are in place."""
+        (self.profile(PM) / "fake-tools").unlink(missing_ok=True)
         r = self.run_install("--update", env={"FAKE_TOOLS_FAIL": "1"})
         self.assertEqual((r.returncode, r.stderr.splitlines()[-1]),
-                         (1, "install.sh: the files are in place, but a call of hermes failed. applied.json was not "
-                             "written; run it again. " + self.NO_RESTART))
-        self.assertEqual(self.applied.read_bytes(), old)
-        self.ok("--update")
-        self.assertEqual(json.loads(self.applied.read_text())["commit"], self.sha)
+                         (1, "install.sh: the files are in place, but a call of hermes failed. Run it again. "
+                             + ("Restart the gateway: the Python files of the Projects page changed" if restart
+                                else "No restart is needed")))
+
+    def halfway(self):
+        """The run for a new page, skill and SOUL.md fails. Gives the older commit and its checksums."""
+        old, souls = self.sha, self.source_souls()
+        self.edit("plugins/issue-flow-projects/dashboard/plugin_api.py", "\n# changed\n")
+        self.edit("profiles/if-pm/SOUL.md")
+        self.new_version()
+        self.fail(restart=True)
+        self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": souls, "unfinished": {
+            "restart": True, "souls": {"if-pm": self.source_souls()["if-pm"]}}})
+        self.assertEqual((self.profile(PM) / "SOUL.md").read_bytes(), (self.repo / "profiles/if-pm/SOUL.md").read_bytes())
+        return old, souls
+
+    def assert_in_use(self, sha):
+        self.assertEqual(self.record(), {"version": 1, "commit": sha, "souls": self.source_souls()})
+        self.assertEqual((self.profile(PM) / "SOUL.md").read_bytes(), (self.repo / "profiles/if-pm/SOUL.md").read_bytes())
+        self.assertEqual((self.plugin / "dashboard/plugin_api.py").read_bytes(),
+                         (self.repo / "plugins/issue-flow-projects/dashboard/plugin_api.py").read_bytes())
+        self.assertEqual((self.installed(PM) / "SKILL.md").read_bytes(),
+                         (self.repo / "skills/issue-flow-pm/SKILL.md").read_bytes().replace(b"../../references/", b"references/"))
+
+    def test_the_next_run_after_a_failed_one_asks_for_the_restart(self):
+        self.halfway()
+        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
+        self.assert_in_use(self.sha)
+        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.NO_RESTART))
+
+    def test_a_way_back_after_a_failed_run_brings_the_older_files(self):
+        old, souls = self.halfway()
+        self.git("checkout", "-q", old)
+        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (old[:7], self.RESTART))
+        self.assertEqual(self.source_souls(), souls)
+        self.assert_in_use(old)
+
+    def test_two_failed_runs_keep_the_restart_and_do_not_take_a_soul_for_edited(self):
+        _, souls = self.halfway()
+        written = self.source_souls()["if-pm"]
+        self.fail(restart=True)
+        self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": dict(souls, **{"if-pm": written}),
+                                         "unfinished": {"restart": True, "souls": {}}})
+        self.edit("profiles/if-pm/SOUL.md", "\nthe third text\n")
+        self.sha = self.commit()
+        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
+        self.assert_in_use(self.sha)
+
+    def test_a_failed_run_without_a_new_page_needs_no_restart_and_an_edited_soul_stays(self):
+        self.edit("profiles/if-pm/SOUL.md")
+        self.new_version()
+        self.fail(restart=False)
+        soul = self.profile(PM) / "SOUL.md"
+        soul.write_text("mine\n")
+        self.edit("profiles/if-pm/SOUL.md")
+        self.sha = self.commit()
+        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.NO_RESTART))
+        self.assertEqual(soul.read_text(), "mine\n")
 
     # ---- the last line
     def test_the_last_line_in_its_forms(self):
@@ -3020,6 +3079,8 @@ class WholeFolders(OneRunBase):
         self.stopped(signal.SIGKILL)
         self.assertFalse(self.skill.exists())
         self.assertEqual(len(self.remains()), 1)
+        got = json.loads((self.home / "issue-flow" / "applied.json").read_text())
+        self.assertEqual((got["commit"], got["unfinished"]), (None, {"restart": True, "souls": {}}))
         self.assertEqual([p.parent for p in self.home.rglob(".issue-flow-install.*")], [self.home])
         self.ok("--update")
         self.assertEqual(self.remains(), [])
