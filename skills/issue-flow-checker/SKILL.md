@@ -30,6 +30,7 @@ headSha:      <full SHA of the commit under review>
 base:         <remote>/<integration branch> the branch it merges into
 remote:       <remote>
 testCommand:  <the project's test command>
+buildCommand: <the project's build command>   optional
 criteria:
   1. <acceptance criterion, verbatim>
   2. ...
@@ -64,7 +65,8 @@ criteria:
   and `git worktree add`. Never copy the dependencies: the second command links them. Write
   the dependency directory of the project in place of `node_modules`, and leave the command
   out when the project has none. Never change a file below the link, because it is the
-  directory of your worktree.
+  directory of your worktree. The one exception to the one copy is the copy of the base for a
+  failed build (step 3).
 - **A refused command stays refused.** Never reach the same result another way. Name the
   command in `notes`. A criterion that you then cannot observe is `unclear`. Inline
   interpreter code is always refused (`execute_code`, `python3 -c`, `node -e`, a heredoc into
@@ -107,7 +109,19 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
    **When a test fails with a time limit, run that test again alone.** The load of the
    machine alone can cause such a failure. The evidence reports both runs. A test that passes
    alone does not contradict the criterion. A test that fails again does.
-3. **Check each criterion by itself.** For each one:
+3. **Run the build.** When the brief has `buildCommand`, run it once after the tests, in the
+   worktree. Keep its result in `testsRun`, after the test line. A build can pass the tests,
+   lint and typecheck and still be broken. Without the field, skip this step.
+   When the build fails, run it on the base, too, in a second copy:
+   ```bash
+   d=$(mktemp -d) && git archive <base> | tar -x -C "$d" && ln -s "$PWD/node_modules" "$d/node_modules" && echo "$d"
+   ```
+   Write the dependency directory as for the first copy. The base has the failure when its
+   build fails with the same error. Then the failure changes no status, and `notes` names it.
+   A failed build that the base does not have makes `unmet` each criterion that the failing
+   change belongs to. When you cannot tell which one that is, it is each criterion that the
+   change delivers code for. The evidence holds the last lines of the build output.
+4. **Check each criterion by itself.** For each one:
    - Find the code that delivers it, as `file:line`.
    - Find a test that asserts it. Read the test. A test that passes is evidence only for
      what it asserts. The worker wrote these tests, so a green suite does not prove a
@@ -118,7 +132,7 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
      exactly. Code reading alone is not enough when you can run the program.
    - **If the criterion says "every" or "all"**, check every instance it names: every
      command, every field, every layer. One instance is not all of them.
-4. **Give the status.**
+5. **Give the status.**
    - `met`: you observed the behavior, or a test that asserts it passed, and nothing
      contradicts it.
    - `unmet`: an observation contradicts the criterion, or the code that the criterion

@@ -576,5 +576,83 @@ class PlanProjectReferenceTest(TextCase):
                     self.assertNotIn(old, text)
 
 
+class RunRulesTest(TextCase):
+    """The rules of 12.48."""
+
+    def test_the_worker_separates_the_file_tools_from_the_shell(self):
+        boundary = between(read("issue-flow-worker/SKILL.md"), "## Worktree boundary", "## ")
+        self.assert_rules(boundary, [
+            "**The four file tools (`read_file`, `write_file`, `patch`, `search_files`) get "
+            "absolute paths.**",
+            "A path in your worktree starts with the worktree root that `pwd` printed at the start.",
+            "A shell command uses relative paths from that root.",
+            "The shell never leaves the worktree with `cd`.",
+            "For another directory, use `git -C` or the `workdir` of one call.",
+        ])
+
+    def test_the_worker_commits_early_and_tells_each_child_its_limits(self):
+        skill = read("issue-flow-worker/SKILL.md")
+        self.assert_rules(between(skill, "## Runbook", "## "), [
+            "Make the first commit after the first slice that passes its test, and push after it.",
+        ])
+        self.assert_rules(between(skill, "### Four hard rules", "## "), [
+            "Put the limits of your brief in the prompt of each child in full: the forbidden "
+            "commands, the forbidden paths and what is refused.",
+        ])
+
+    def test_the_checker_runs_the_build(self):
+        skill = read("issue-flow-checker/SKILL.md")
+        self.assert_rules(between(skill, "## Inputs", "## "), [
+            "buildCommand: <the project's build command>   optional",
+        ])
+        self.assert_rules(between(skill, "## Procedure", "## "), [
+            "When the brief has `buildCommand`, run it once after the tests, in the worktree.",
+            "The base has the failure when its build fails with the same error.",
+            "A failed build that the base does not have makes `unmet` each criterion that the "
+            "failing change belongs to.",
+            "Without the field, skip this step.",
+        ])
+
+    def test_the_pm_names_the_build_its_status_issue_and_the_way_to_stop(self):
+        skill = read("issue-flow-pm/SKILL.md")
+        for start, end, rule in [
+            ("### C1", "### C2",
+             "Add `buildCommand` when the project has a build that runs without credentials "
+             "(Phase 0 step 6 finds it)."),
+            ("## Stage A0", "## Stage A ",
+             "**Read the new comments of your own `flow:status` issue in each sweep.** A limit "
+             "or a decision there holds from then on."),
+            ("## Stage A0", "## Stage A ",
+             "`hermes kanban block` does not stop a run: the process works on, and an `unblock` "
+             "at that moment gives two writers in one worktree."),
+            ("## Stage A0", "## Stage A ",
+             "Use `reclaim`, and queue the card again only when its process is gone"),
+        ]:
+            with self.subTest(rule=rule):
+                self.assert_rules(between(skill, start, end), [rule])
+
+    def test_the_copy_of_the_main_plan_gets_no_spec_update_issue(self):
+        rule = ("A wrong text in `docs/specs/program/` is no `type:spec-update` issue of this "
+                "repository.")
+        for name, start, end in [
+            ("project-review/SKILL.md", "3. **Apply the filing gate**", "4. "),
+            ("issue-flow-pm/references/spec-maintenance.md", "**2. `type:spec-update` issue",
+             "**3. "),
+        ]:
+            with self.subTest(file=name):
+                self.assert_rules(between(read(name), start, end), [rule])
+
+    def test_an_unattended_run_loads_no_companion_skill_that_asks(self):
+        skill = read("issue-flow-pm/SKILL.md")
+        self.assert_rules(between(skill, "## Unattended run", "## "), [
+            "**Do not load a companion skill that asks the operator.**",
+            "For an unfinished plan, schedule nothing, park one card `WILL: go on with the plan` "
+            "with the stage and the open questions, and end the run.",
+        ])
+        self.assert_rules(between(skill, "4. **Foundation check", "5. "), [
+            "In an unattended run, offer nothing and load neither skill (*Unattended run* point 1).",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

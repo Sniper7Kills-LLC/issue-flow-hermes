@@ -277,7 +277,9 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
 3. **Give every child the whole task.** A child sees nothing of your context. Put the goal,
    the files, the constraints and the shape of the answer you want in its `goal` and
    `context`. Give each parallel child a distinct `goal` (per-lens review, per-job CI-log
-   read, etc.) so its result is readable on its own.
+   read, etc.) so its result is readable on its own. Put the limits of your brief in the
+   prompt of each child in full: the forbidden commands, the forbidden paths and what is
+   refused.
 4. **Wait for every child before you return.** Your verdict is a Kanban tool call, and it
    must be your last call. A `delegate_task` call returns inside your turn, with its
    children finished, so you cannot leave a child running by accident. The risk that remains
@@ -376,7 +378,7 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
   call restores the file from `HEAD`.
 - **When `patch` fails twice on the same place, read the file again.** Then write the whole
   function or the whole file. Hermes ends a run that repeats a failing tool call. Look at the
-  path, too: the file tools take a relative path from the directory of your shell.
+  path, too.
 - **Your scratch files get a directory of their own.** Other workers on this machine use the
   same temporary root, and two workers that each write `verify.sh` there write one file.
   So make the directory of your card at startup, in a `terminal` call of its own. Type your
@@ -398,9 +400,16 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
   can write anywhere your user can write, and a child can too. So the realistic way to
   corrupt the run is an **absolute path in a shell command**: one pasted out of a log, a
   build script, or a stale plan, redirecting into the PM's checkout while sibling workers
-  are live. Work in **relative paths** from your worktree root. If a command genuinely needs
+  are live. A shell command uses relative paths from that root. If a command genuinely needs
   an absolute path, paste the path your own startup `pwd` printed rather than typing an
   absolute path, and never let one point outside your tree.
+  The shell never leaves the worktree with `cd`. For another directory, use `git -C` or the
+  `workdir` of one call.
+- **The four file tools (`read_file`, `write_file`, `patch`, `search_files`) get absolute
+  paths.** They take a relative path from the directory of the shell, so one `cd` makes each
+  later call fail. A path in your worktree starts with the worktree root that `pwd` printed at
+  the start. A file in your scratch directory or your skill directory gets the full path of
+  that directory.
 - Your children inherit this exact boundary, and inherit the same lack of enforcement.
   Confine them as above and tell them the shell is not guarded.
 
@@ -481,7 +490,9 @@ This section runs on every run of the card, continuation runs included. The brie
 1. **Research & implement** the issue per the plan and the repo's conventions. Read the
    batch findings log first (see above) — before you plan your edits, not after. Run the
    project's tests/linters as you go. Commit in logical units referencing `#<number>`;
-   when `ci: skip`, end **every** commit message you push with `[skip ci]`.
+   when `ci: skip`, end **every** commit message you push with `[skip ci]`. Make the first
+   commit after the first slice that passes its test, and push after it. A run that ends
+   early then loses no finished work.
 
    **Build vertically, not horizontally.** When the issue crosses layers (data → service
    → API → UI), build one thin end-to-end slice first — a stubbed endpoint, the minimal
