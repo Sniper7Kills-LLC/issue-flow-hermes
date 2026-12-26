@@ -327,7 +327,15 @@ have (memory is off for every card role). It prints what is left to do by hand:
 3. Choose the PM's model: `hermes -p if-pm config set model <model>`.
 
 `./install.sh --uninstall` removes the skills and the guard, and leaves the profiles and
-their `SOUL.md` files.
+their `SOUL.md` files. When Hermes keeps this package current as the plugin `issue-flow`, one more
+step is yours. The last line of the output names it:
+
+```bash
+hermes -p default plugins remove issue-flow
+```
+
+Until you do it, Hermes still updates the plugin. Nothing is installed again, because the uninstall
+is recorded. To install again, run `install.sh --all` by hand.
 
 ## The security scan of Hermes
 
