@@ -1063,5 +1063,18 @@ class SecurityScanWordsTest(TextCase):
         ])
 
 
+class PlannerLayoutTest(TextCase):
+    """`project-planner` says which entry a feature file belongs to (12.64)."""
+
+    def test_each_feature_file_belongs_to_an_entry(self):
+        text = read("project-planner/SKILL.md")
+        start = text.index("One repository is the default.")
+        self.assert_rules(text[start:text.index("- Approval (Phase 4)", start)], [
+            "Each feature file belongs to at least one entry.",
+            "The approval refuses a file below `docs/specs/features/` that no entry names, and a retired entry counts.",
+            "When you delete an entry of a draft, delete the feature files that no other entry names.",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
