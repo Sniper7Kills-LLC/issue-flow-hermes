@@ -2217,11 +2217,20 @@ class ReadmeTwoMachines(unittest.TestCase):
         self.lines = [re.sub(r"\s+#.*$", "", line).strip() for block in
                       re.findall(r"```bash\n(.*?)```", self.section, re.S) for line in block.splitlines() if line.strip()]
 
-    def test_the_six_steps_are_in_their_order(self):
+    def test_the_seven_steps_are_in_their_order(self):
         self.assertEqual(re.findall(r"(?m)^(\d)\. \*\*(.+?)\*\*", self.section), [
-            ("1", "Install this version on both machines."), ("2", "Prepare the machine that calls."),
-            ("3", "Prepare the target"), ("4", "Look first, then transfer."),
-            ("5", "Restart both gateways, the source first."), ("6", "To go back")])
+            ("1", "Install this version on both machines."), ("2", "A project that was moved by hand."),
+            ("3", "Prepare the machine that calls."), ("4", "Prepare the target"),
+            ("5", "Look first, then transfer."), ("6", "Restart both gateways, the source first."),
+            ("7", "To go back")])
+
+    def test_the_point_on_a_project_that_was_moved_by_hand(self):
+        point = " ".join(self.section.split("2. **A project that was moved by hand.**")[1].split("\n3. **")[0].split())
+        for text in ("Do this after step 1 and before the first transfer.",
+                     "On the machine that does not run the project any more",
+                     "python3 $P set --slug <slug> --owner <machine> hermes gateway restart",
+                     "No owner counts as `local`. So both machines are owners"):
+            self.assertIn(text, point)
 
     def test_each_command_of_projects_py_is_accepted(self):
         module = load_module()
@@ -2231,6 +2240,7 @@ class ReadmeTwoMachines(unittest.TestCase):
             args = module.build_parser().parse_args(call)
             self.assertIn((args.command, getattr(args, "action", None)), module.COMMANDS)
         self.assertEqual([" ".join(call) for call in calls], [
+            "set --slug <slug> --owner <machine>",
             f"settings set --key discord.guildId --value {CHANNEL}", "machines", "remote-status --slug gadgets",
             "transfer --slug widgets --to thebeast --dry-run", "transfer --slug widgets --to thebeast",
             "transfer --slug widgets --from thebeast --dry-run", "transfer --slug widgets --from thebeast"])
@@ -2241,6 +2251,7 @@ class ReadmeTwoMachines(unittest.TestCase):
         others = [line for line in self.lines if not line.startswith("python3 $P ")]
         self.assertEqual(others, [
             "./install.sh --create-profiles", "./install.sh --dashboard-plugin",
+            "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
             "ssh -o BatchMode=yes will@10.0.0.2 true", "hermes -p default config set kanban.review_dispatch false",
             "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
             "P=~/.hermes/issue-flow/projects.py"])

@@ -2468,13 +2468,16 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    - A card of the source board is in `running`, `ready`, `scheduled` or `triage`.
    - A card of the source board is in `review`, and `kanban.review_dispatch` of the source is not `false`
      (section 12.44).
+   - A card of the source board is in `todo` (section 12.47).
    - The local default branch has commits that the default branch of `origin` lacks.
+   - Another shared branch holds a commit that must not be pushed (section 12.47).
    - A branch and its counterpart on `origin` both have commits that the other one lacks.
    - The target has the slug with another repository or another board.
    - The source gave the project away already, and the target gave it to a third machine. A second
      run of an old transfer must not make a second owner.
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
-   has, to the same name. It never uses force. It never pushes the default branch. It checks the
+   has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
+   `develop` or `development` (section 12.47). It checks the
    branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
    the next run finds the same list. Without it, a refused branch whose commits are on another
    pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
@@ -2527,7 +2530,10 @@ With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun
 projects.py: project 'widgets' is not owned by the source machine; its owner there is 'x'
 projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
 projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
 projects.py: branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch
+projects.py: branch dev is ahead of origin/dev by 1 commit(s); a transfer never pushes a branch that pull requests merge into
+projects.py: branch dev is not on origin and holds 1 commit(s) that origin lacks; a transfer never pushes a branch that pull requests merge into
 projects.py: branch issue/5-x and origin/issue/5-x have diverged; settle that first
 projects.py: project 'widgets' on the target is another project
 projects.py: project 'widgets' on the target is owned by 'x'; the source gave it away before
@@ -2563,6 +2569,10 @@ target: the project is at <path> already; --dest was not used
 
 **Limits:**
 
+- A card in `blocked` does not stop a transfer. Hermes frees it only after `unblock`, a new assignee or a
+  higher failure limit. Do none of these on the source after the move (section 12.47).
+- `transfer` protects the names of section 12.47 and the default branch. It does not read the branch names
+  of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other branch.
 - Between step 3 and step 4 both machines hold the channel. A route applies only after a restart of
   the gateway, and `gateway` names both sides. Restart the gateway of the source first.
 - After a failed run, restart the gateway on both machines. The next run names only the routes that
@@ -2593,6 +2603,7 @@ section 12.22 answers `kanban show` and `kanban comment`.
   an unchanged state of both homes, both clones and `origin`.
 - `Pushes`: which branches are pushed, and that the default branch and force are never used. One
   test asserts the exact arguments of `git push`, with `--atomic`.
+- `SharedBranches`: the shared branches of section 12.47.
 - `Comments`: one comment for each open card, none for `done` and `archived`, also after two runs.
 - `Continues`: a failure forced in each of the steps 2, 3 and 4, then the same command again. The
   end state equals that of a run without a failure. In one test `origin` refuses only the lower of
@@ -4004,10 +4015,12 @@ order:
 2. A card in `review`, unless `kanban.review_dispatch` of the source is `false`. The value is the one of
    the Hermes home that holds the registry, which is the default profile. It is read with `hermes config
    get --json kanban.review_dispatch`, and only when a card is in `review`. A missing value is not `false`.
+3. A card in `todo` (section 12.47).
 
 ```
 projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
 projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
 ```
 
 A refusal writes nothing. In step 4 the message also names the step and the side, as section 12.23 says.
@@ -4114,3 +4127,71 @@ Tests:
   and on this machine.
 - `tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run`: the sentences of the Spec view
   for another owner, and none for a local project.
+
+### 12.47 A transfer leaves no work that can start, and pushes no shared branch
+
+Cause. The review of the promotion pull request #64 found three gaps of `transfer` (sections 12.23 and
+12.44):
+
+- `transfer` accepted cards in `todo`. Hermes moves such a card to `ready` as soon as all of its parents
+  are `done` or `archived` (`recompute_ready` in `hermes_cli/kanban_db.py`). So when somebody archived the
+  old cards after a move, a child card started on the old machine. The owner rule of `cards.py` does not
+  stop the dispatcher of Hermes.
+- `transfer` protected only the default branch of `origin`. A local `dev` that was ahead went straight to
+  `origin`, around the pull request. With `dev` as the default branch, the same happened to a local
+  `main`. A push can start a deploy.
+- No text said what to do with a project that was moved by hand before section 12.23. The old machine has
+  it in the registry without an owner, and that counts as `local`. So both machines are owners.
+
+**Cards in `todo`.** Step 1 and step 4 refuse them, in both directions, after the two refusals of cards of
+section 12.44. The text names all of these cards:
+
+```
+projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
+```
+
+The text says `archive`, because `hermes kanban block` changes only a card in `running` or `ready`. A
+refusal in step 1 changes nothing on either side. A refusal in step 4 writes nothing itself. A card in
+`blocked` does not stop a transfer: Hermes frees it only after `unblock`, a new assignee or a higher
+failure limit.
+
+**Shared branches.** `main`, `master`, `dev`, `develop` and `development` are never pushed, and neither is
+the default branch of `origin`. The names are compared exactly. A shared branch other than the default
+branch stops step 1 when it holds a commit that must not be pushed:
+
+- `origin` has the branch, and the local branch has a commit that it lacks. This holds also for a branch
+  that has diverged, and for a commit that is on another branch of `origin`.
+
+  ```
+  projects.py: branch dev is ahead of origin/dev by 1 commit(s); a transfer never pushes a branch that pull requests merge into
+  ```
+
+- `origin` does not have the branch, and it holds a commit that no branch of `origin` has.
+
+  ```
+  projects.py: branch dev is not on origin and holds 1 commit(s) that origin lacks; a transfer never pushes a branch that pull requests merge into
+  ```
+
+A shared branch that is behind or equal does not stop the transfer and is not in `pushed`. The same holds
+for one that `origin` lacks and that holds no own commit. The default branch keeps its text of section
+12.23. It is checked first, then the other shared branches, then the diverged branches. Step 2 checks the
+branches again, so a commit that came after step 1 stops it.
+
+**A project that was moved by hand.** README, section "Two machines", has a point on it: on the machine
+that does not run the project any more, run `python3 $P set --slug <slug> --owner <machine>` for each
+such project, then restart the gateway. It comes after the install on both machines and before the first
+transfer. `docs/HANDOFF.md` says the same for the two projects that it names.
+
+Not in this section: the branch names of `.issue-flow.json`, integration branches (`epic/`, `batch/`) and
+every other step of `transfer`.
+
+The plugin version does not change (rule of this batch).
+
+Tests:
+
+- `tests/test_transfer.py` `StartableCards`: `todo` in step 1 and in step 4, in both directions; the order
+  of the card refusals; a project with only `blocked` cards is transferred.
+- `tests/test_transfer.py` `SharedBranches`: each of the five names ahead of `origin`, with `main` and with
+  `dev` as the default branch; a diverged branch; a branch that `origin` lacks, with and without an own
+  commit; a branch that is behind or equal; names that only look like a shared one; the check of step 2.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the point on a project that was moved by hand.
