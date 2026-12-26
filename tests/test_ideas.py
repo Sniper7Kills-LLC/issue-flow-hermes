@@ -1617,7 +1617,7 @@ class ApproveTests(ProcessBase):
         specs = self.planned()
         (specs / "features" / "new.md").write_text("# New\n")
         self.uncommitted("docs/specs/features/new.md")
-        self.commit()
+        self.layout("features/a.md", "features/new.md")
         self.approves()
 
     def test_a_file_of_the_layout_that_git_ignores_is_refused(self):
@@ -1640,7 +1640,7 @@ class ApproveTests(ProcessBase):
         (specs / "pages").mkdir()
         (specs / "pages" / "costs.md").write_text("# Costs\n")
         (specs / "features" / "b.md").write_text("# B\n")
-        self.commit()
+        self.layout("features/a.md", "features/b.md")
         names = ("spec.md", "repositories.json", "features/b.md", "pages/costs.md")
         for flag in ("--assume-unchanged", "--skip-worktree"):
             with self.subTest(flag=flag):
@@ -1671,8 +1671,9 @@ class ApproveTests(ProcessBase):
         specs = self.planned()
         (self.dir / ".gitattributes").write_text("* text=auto\n")
         (specs / "features" / "a.md").write_bytes(b"# A\r\nmore\r\n")
+        (specs / "pages").mkdir()
         for name in (b"a\\b.md", b"caf\xe9.md"):
-            with open(os.path.join(os.fsencode(specs / "features"), name), "wb") as handle:
+            with open(os.path.join(os.fsencode(specs / "pages"), name), "wb") as handle:
                 handle.write(b"x\n")
         self.commit()
         self.assertEqual(self.git("show", "HEAD:docs/specs/features/a.md", cwd=self.dir), "# A\nmore\n")

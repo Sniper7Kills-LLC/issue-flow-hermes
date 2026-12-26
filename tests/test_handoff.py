@@ -78,6 +78,16 @@ def invented_idea(test, status="approved", spec_status="approved"):
     return folder
 
 
+def write_plan_layout(folder, entries):
+    """Write the layout, and delete each feature file that no entry names: such a file is refused (contract 12.64)."""
+    specs = folder / "docs" / "specs"
+    (specs / "repositories.json").write_text(json.dumps({"repositories": entries}))
+    named = {f"{feature}" for entry in entries if isinstance(entry, dict) for feature in entry.get("features") or []}
+    for path in (specs / "features").iterdir():
+        if f"features/{path.name}" not in named:
+            path.unlink()
+
+
 class HandOffBase(projects_tests.Base):
     ARGS = ("idea", "hand-off", "--slug", "inventory", "--dry-run")
 
@@ -87,7 +97,7 @@ class HandOffBase(projects_tests.Base):
         self.folder = invented_idea(self)
 
     def write_layout(self, entries):
-        (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
+        write_plan_layout(self.folder, entries)
         self.commit()
 
     def commit(self, approve=True):
@@ -305,7 +315,8 @@ class Layout(HandOffBase):
 
     def test_a_bare_list_is_read_and_the_two_forms_agree_without_case(self):
         layout = self.folder / "docs" / "specs" / "repositories.json"
-        layout.write_text(json.dumps([{"name": "Tool", "owner": "Acme", "repository": "acme/tool"}]))
+        layout.write_text(json.dumps([{"name": "Tool", "owner": "Acme", "repository": "acme/tool",
+                                       "features": list(FEATURES)}]))
         self.commit()
         self.assertEqual([r["repository"] for r in self.ok(*self.ARGS)["repositories"]], ["acme/tool"])
 
@@ -2154,7 +2165,7 @@ class EarlierBase(ReadersBase, AmendBase):
         """The operator approves a plan with these entries. Returns its commit."""
         self.ok("idea", "amend", "--slug", "inventory", "--text", "Change the repositories.")
         self.set_spec_status("approved", "review")
-        (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
+        write_plan_layout(self.folder, entries)
         self.commit(approve=False)
         return self.approve()
 
@@ -2299,15 +2310,26 @@ class AddedAgain(EarlierBase):
     """Contract 12.61: `idea add` takes over a folder, and the earlier layouts still count."""
 
     def write_entries(self, entries):
-        (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
+        write_plan_layout(self.folder, entries)
         self.commit(approve=False)
+
+    def approved_refs(self):
+        return self.git("for-each-ref", "--format=%(refname)", "refs/issue-flow", cwd=self.folder).splitlines()
+
+    def without_approved_refs(self):
+        """The folder is one of an older version, which wrote no refs."""
+        self.assertNotEqual(self.approved_refs(), [])
+        for ref in self.approved_refs():
+            self.git("update-ref", "-d", ref, cwd=self.folder)
 
     def only_plan(self, entries):
         """The operator approves these entries, and no ref reaches a layout from before them."""
         self.git("checkout", "-q", "--orphan", "fresh", cwd=self.folder)
         self.write_entries(entries)
         self.git("branch", "-M", "main", cwd=self.folder)
-        return self.amend(entries)
+        commit = self.amend(entries)
+        self.without_approved_refs()
+        return commit
 
     def add_again(self, entries):
         """Remove the idea, add it again, and approve these entries. Returns the entry after `idea add`."""
@@ -2328,7 +2350,6 @@ class AddedAgain(EarlierBase):
         """The four steps of issue #113. No hand-off ran before, so no project names the private repository."""
         self.only_plan(open_layout())
         self.add_again(self.without_the_vault())
-        self.assertTrue((self.folder / "docs" / "specs" / FEATURES[1]).is_file())      # the private feature file
         self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
         self.run_all(projects=self.ALL[1:], done=self.ALL[1:], warnings=[self.STAFF, self.WEB, self.DOCS])
         self.assertEqual(self.with_copy(), [])
