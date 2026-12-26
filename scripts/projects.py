@@ -4818,7 +4818,10 @@ def cmd_idea_wake(home, args):
 
 
 def cmd_idea_restart(home, args):
-    """Replace the room, keep the idea (contract 12.11.7). The planning folder is never touched."""
+    """Replace the room, keep the idea (contract 12.11.7). The planning folder is never touched.
+
+    During an amendment the new room gets the AMEND message again, and the stage stays `plan` (contract 12.52).
+    """
     entry = dict(find_idea(load_registry(home), args.slug))
     if entry.get("status") != "planning":
         raise ProjectsError(f"idea {entry.get('slug')!r} is {entry.get('status')!r}, not 'planning'")
@@ -4838,17 +4841,21 @@ def cmd_idea_restart(home, args):
                                                   idea_seq_of(entry) + 1)
     idea_set_context(home, room_id, idea_context(entry.get("name") or entry["slug"], entry.get("client"),
                                                  entry.get("path"), pm))
+    amending = entry.get("amending")
+    text = amending.get("text") if isinstance(amending, dict) else None     # an older entry has no text
+    lead = idea_lead(home)
     with registry_lock(home):
-        data = load_registry(home)
-        for stored in ideas_of(data):
-            if stored.get("slug") == entry["slug"]:
-                stored.update(room=room_id, roomSeq=room_seq, stage="interview", round=0)
-                stored.pop("notifiedSeq", None)
-                entry = dict(stored)
-        write_json_atomic(registry_path(home), data)
+        if text:
+            # The post comes before the store. After a failed post the entry still names the old room, and the
+            # next `idea restart` finds the new room and posts there.
+            send_amendment(home, dict(entry, room=room_id), idea_round_of(entry), amending["commit"], text, lead)
+            reached = {"stage": "plan"}
+        else:
+            reached = {"stage": "interview", "round": 0}
+        idea_store(home, entry["slug"], drop=("notifiedSeq",), room=room_id, roomSeq=room_seq, **reached)
     return {"slug": entry["slug"], "room": room_id, "roomName": room_name, "roomSeq": room_seq,
-            "disbanded": disbanded, "created": created, "stage": "interview",
-            "interview": idea_interview(home, entry)}
+            "disbanded": disbanded, "created": created, "stage": reached["stage"],
+            "interview": None if text else idea_interview(home, entry)}
 
 
 def cmd_idea_questions(home, args):
@@ -5043,13 +5050,23 @@ def cmd_idea_amend(home, args):
         if text is None:
             raise ProjectsError("give --text or --text-file")
         number, sha = idea_round_of(entry) + 1, entry["approvedCommit"]
-        message = STAGE_AMEND_MESSAGE.format(round=number, sha=sha, text=text, pm=pm) \
-            + (CHALLENGE if CHALLENGER in (entry.get("members") or []) else "")
         # The round is stored after the post. So a second run after a failed store gives the same event id.
-        seq = idea_send(home, entry, idea_event_id(entry["room"], "amend", str(number), message), message)
+        seq = send_amendment(home, entry, number, sha, text, pm)
+        # `idea restart` needs the text: the message goes away with the old room.
         idea_store(home, entry["slug"], status="planning", stage="plan", round=number,
-                   amending={"commit": sha, "handedOff": status == "handed-off" or "handedOffCommit" in entry})
+                   amending={"commit": sha, "handedOff": status == "handed-off" or "handedOffCommit" in entry,
+                             "text": text})
     return {"slug": entry["slug"], "round": number, "commit": sha, "seq": seq}
+
+
+def send_amendment(home, entry, number, sha, text, pm):
+    """Post the AMEND message (contract 12.33) to the room of `entry`. Returns the event number.
+
+    The same call for the same room posts no second message.
+    """
+    message = STAGE_AMEND_MESSAGE.format(round=number, sha=sha, text=text, pm=pm) \
+        + (CHALLENGE if CHALLENGER in (entry.get("members") or []) else "")
+    return idea_send(home, entry, idea_event_id(entry["room"], "amend", str(number), message), message)
 
 
 # ---- the layout of a plan and the dry run of its hand-off (contract 12.31) ------------------
@@ -5245,6 +5262,7 @@ def entry_client(data, idea_client, owner, label):
 
 
 SEED_MESSAGE = "spec: seed from {slug} at {commit}"
+SEED_NEXT = "Read docs/specs/program/, then finish the spec of this repository."
 
 
 def is_seed(message, slug):
@@ -5358,8 +5376,23 @@ def hand_off_refusals(idea):
     # --no-optional-locks: a plain `git status` can write the index.
     listed = run([git_bin(), "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(folder), "status",
                   "--porcelain", "-z", "--no-renames", "--untracked-files=all"]).stdout
-    refuse_uncommitted([item[3:] for item in listed.split("\0") if item])
+    # The page writes the comments there. The hand-off reads the plan from the commit, so they change nothing.
+    refuse_uncommitted([item[3:] for item in listed.split("\0") if item and item[3:] != f"docs/specs/{SPEC_REVIEW}"])
     return folder
+
+
+def comment_warnings(idea):
+    """The warning about the open review comments of the plan, as a list (contract 12.52)."""
+    try:
+        text = spec_review_text(idea)[1]
+    except ProjectsError as error:
+        return [f"the open review comments of the plan cannot be counted: {error}"]
+    count = sum(comment["status"] != "resolved" for comment in parse_review(text or ""))
+    if not count:
+        return []
+    comments, them = ("comment", "it") if count == 1 else ("comments", "them")
+    return [f"the plan has {count} open review {comments}; a hand-off does not use {them}; "
+            f"send {them} to the team with \"Change the spec\""]
 
 
 def refuse_uncommitted(changed):
@@ -5421,7 +5454,7 @@ def look_at_plan(home, args):
             "state": state, "reason": reason,
             "sendTo": waits_for(project) if project and not entry["retired"] else None})
     out = {"slug": idea["slug"], "commit": commit, "dryRun": True,
-           "clients": list(clients.values()), "repositories": repositories}
+           "clients": list(clients.values()), "repositories": repositories, "warnings": comment_warnings(idea)}
     return out, {"idea": idea, "settings": settings, "folder": folder, "layout": layout, "chosen": chosen}
 
 
@@ -5603,8 +5636,15 @@ def seed_files(idea, commit, entry, layout, plan):
         out["docs/specs/spec.md"] = seed_spec(idea, commit, entry, layout, plan, list(features.items())).encode("utf-8")
     except UnicodeEncodeError:      # JSON can hold half of a character
         raise problem("a text of the entry is not valid Unicode")
+    out["docs/specs/planning.json"] = (json.dumps(seed_planning(), indent=2) + "\n").encode("utf-8")
     out.update(plan_copy(idea, commit, plan))
     return out
+
+
+def seed_planning():
+    """The state of the plan of a new repository, in the form of contract 12.37. Nobody has finished its spec."""
+    return {"version": 1, "skill": "project-planner", "stage": "survey", "waitingFor": None, "questions": [],
+            "specCommit": None, "next": SEED_NEXT, "updatedAt": now()}
 
 
 def refuse_link(tree, name):
@@ -5852,7 +5892,7 @@ def hand_off(home, args):
         check_receiver(settings, machine,
                        [entry for _, entry, state, _ in work if state not in ("project", "retired")])
     out = {"slug": idea["slug"], "commit": commit, "status": idea["status"], "done": [], "updated": [], "skipped": [],
-           "failed": None, "projects": [], "warnings": [], **({"machine": send_to, "moved": []} if machine else {})}
+           "failed": None, "projects": [], "warnings": look["warnings"], **({"machine": send_to, "moved": []} if machine else {})}
 
     def send(name, slug):
         out["warnings"] += [f"{name}: {text}" for text in send_project(home, slug, send_to)]
