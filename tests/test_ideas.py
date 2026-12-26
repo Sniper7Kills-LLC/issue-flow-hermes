@@ -1501,6 +1501,55 @@ class ApproveTests(ProcessBase):
         self.git("commit", "-q", "-m", "c", cwd=self.dir)
         self.approves()
 
+    def hide(self, flag, *names):
+        """Mark files in the index, so that `git status` does not name a change of them."""
+        self.git("update-index", flag, *(f"docs/specs/{name}" for name in names), cwd=self.dir)
+
+    def test_changes_that_git_does_not_list_are_refused(self):
+        """Contract 12.57: the files of the plan are compared with the commit by their content."""
+        specs = self.planned()
+        (specs / "pages").mkdir()
+        (specs / "pages" / "costs.md").write_text("# Costs\n")
+        (specs / "features" / "b.md").write_text("# B\n")
+        self.commit()
+        names = ("spec.md", "repositories.json", "features/b.md", "pages/costs.md")
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag=flag):
+                self.hide(flag, *names)
+                for name in names:
+                    path = specs / name
+                    before = path.read_text()
+                    path.write_text(before + "\n")
+                    self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+                    self.uncommitted(f"docs/specs/{name}")
+                    path.write_text(before)
+                (specs / "spec.md").write_text("---\nstatus: review\n---\nOther\n")
+                (specs / "repositories.json").write_text('[{"name": "other"}]')
+                self.uncommitted("docs/specs/spec.md", "docs/specs/repositories.json")
+                self.hide(flag.replace("--", "--no-", 1), *names)
+                self.git("checkout", "-q", "--", "docs", cwd=self.dir)
+        self.approves()
+
+    def test_a_listed_and_a_hidden_change_are_in_one_text(self):
+        specs = self.planned()
+        self.hide("--assume-unchanged", "features/a.md")
+        (specs / "features" / "a.md").unlink()
+        (specs / "new.md").write_text("x\n")
+        self.uncommitted("docs/specs/new.md", "docs/specs/features/a.md")
+
+    def test_line_ends_and_odd_names_do_not_stop_the_approval(self):
+        """git can change the line ends at a commit, and it accepts names that no layout can hold."""
+        specs = self.planned()
+        (self.dir / ".gitattributes").write_text("* text=auto\n")
+        (specs / "features" / "a.md").write_bytes(b"# A\r\nmore\r\n")
+        for name in (b"a\\b.md", b"caf\xe9.md"):
+            with open(os.path.join(os.fsencode(specs / "features"), name), "wb") as handle:
+                handle.write(b"x\n")
+        self.commit()
+        self.assertEqual(self.git("show", "HEAD:docs/specs/features/a.md", cwd=self.dir), "# A\nmore\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+        self.approves()
+
     def test_an_ignored_spec_and_layout_are_refused(self):
         self.planned()
         self.ignore("docs/specs/spec.md", "docs/specs/repositories.json")
@@ -1581,6 +1630,29 @@ class ApproveTests(ProcessBase):
                          "read it again\n")
         self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
         self.ok("idea", "approve", "--slug", "inventory", "--commit", now)
+
+    def test_a_plan_commit_that_git_cannot_give_is_refused_and_nothing_changes(self):
+        self.planned()
+        read = self.head()
+        git = self.tmp / "git-without-rev-list"
+        git.write_text('#!/bin/sh\nfor word in "$@"; do\n  [ "$word" = rev-list ] && exit 128\ndone\nexec git "$@"\n')
+        git.chmod(0o755)
+        env = {"ISSUE_FLOW_GIT_BIN": str(git)}
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", "--commit", read, env=env),
+                         f"projects.py: the commit of the plan cannot be read in {self.dir}; run the same command again\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        self.assertEqual(self.ok("idea", "approve", "--slug", "inventory", "--commit", read)["commit"], read)
+
+    def test_a_given_commit_does_not_hide_the_files_that_git_does_not_hold(self):
+        self.planned()
+        read = self.head()
+        self.git("rm", "-r", "-q", "--cached", "docs/specs", cwd=self.dir)
+        tree = self.git("write-tree", cwd=self.dir).strip()         # a history that never had the plan
+        self.git("update-ref", "HEAD", self.git("commit-tree", "-m", "no plan", tree, cwd=self.dir).strip(), cwd=self.dir)
+        self.assertIsNone(self.shown())
+        self.assertIn("projects.py: the planning folder has uncommitted changes: docs/specs/",
+                      self.fails("idea", "approve", "--slug", "inventory", "--commit", read))
 
     def test_a_bad_commit_is_a_bad_argument(self):
         self.planned()

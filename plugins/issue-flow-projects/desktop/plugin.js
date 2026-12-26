@@ -1265,7 +1265,7 @@ function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
   const refused = rows.filter(r => r.state === 'refused').length
   const fresh = rows.filter(r => r.state === 'create' || r.state === 'empty')
   const count = fresh.length
-  // Contract 12.54. A repository that is public in the layout and still private on GitHub gets the copy, so it is not open.
+  // Contract 12.54 and 12.57. A repository that the layout calls public never gets the copy. An older backend can say true.
   const open = fresh.filter(r => r.visibility === 'public' && r.copy === false).map(r => r.name)
   // Contract 12.50. The machines can come after the preview, so the choice is worked out here and not when the preview comes.
   const labelOf = id => (machines.find(m => m.id === id) || { label: id }).label

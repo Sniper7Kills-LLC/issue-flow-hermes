@@ -3312,7 +3312,7 @@ accepts it. Each entry gives these values:
 |---|---|
 | repository | `repository` (`owner/name`) when it is there, else `<owner>/<name>`. Without `owner`, the owner is the one that `add --create-repo` takes for the idea's client: the client's `githubOwner`, else the setting `github.owner`, else the default of `gh`. When `repository` and `owner` are both there, `repository` must equal `<owner>/<name>` without case. |
 | project slug | `name` in lower case. Each run of characters other than `[a-z0-9]` is one `-`. No `-` at the ends. It must be a valid project slug, and no other entry can have it. |
-| `features` | Paths below `docs/specs/`. Each must be a regular file there, and not a link. One file can be in several entries. |
+| `features` | Paths below `docs/specs/`. Each must be a regular file there, and not a link. The hand-off looks in the commit, not on the disk (12.57). One file can be in several entries. |
 | `needs[].from` | The `name` of another entry. A cycle is allowed. |
 | `visibility` | `private`, `internal` or `public`. `mirrored` counts as `private`. A missing value is `private`. |
 | `branch_model` | `trunk` or `dev-and-live`. A missing value is `trunk`. |
@@ -3334,7 +3334,7 @@ With one problem the message says `has 1 problem`. `<entry>` is the `name` of th
 | No file | `docs/specs/repositories.json is not there` |
 | Not JSON | `docs/specs/repositories.json is not valid JSON: <reason of the parser>` |
 | No list, or an empty one | `docs/specs/repositories.json names no repository` |
-| A link, or another file that cannot be read | `spec path 'repositories.json' is not valid: <why>` (the path rules of 11.7) |
+| A link, or another file that cannot be read | `spec path 'repositories.json' is not valid: <why>` (the path rules of 11.7). The hand-off reads a commit, so there a link gives the text of "No file" (12.57). |
 | An entry that is not an object | `entry N: is not an object` |
 | No name | `entry N: has no name` |
 | No slug from the name | `<entry>: the name gives no valid project slug` |
@@ -3387,9 +3387,10 @@ The checks, in this order, each with exit 1:
 The comments of 12.12 in `docs/specs/review-comments.md` are left out of the check for uncommitted changes
 (12.52).
 
-Then come the problems of the layout. A file of the plan that git ignores (`spec.md`,
-`repositories.json` or a feature file of the layout) is refused with the same text of uncommitted
-changes, because no commit holds it. Then come an unknown name of `--only`
+Everything of the plan comes from the newest commit: the spec status, the layout and the feature files
+(12.57). After the check for uncommitted changes come the problems of the layout. A file of the plan that git
+ignores is not in the commit. So a feature file, `repositories.json` or `spec.md` that is ignored is a
+missing one here. Then come an unknown name of `--only`
 (`no repository named <name> in the layout`) and the clients. `--only` takes the `name` of each
 entry, joined with `,`. The layout is always checked as a whole. When the plan gets a new commit
 during these checks, the text is `the plan changed while it was read; run the same command again`.
@@ -3507,9 +3508,10 @@ Each step sees by itself that it is done, so each is safe to run again.
 3. **The clone** at `<data dir of the client>/<client>/<slug>`, as `add --clone` does. A clone of the
    same repository that is there is taken.
 4. **The seed**: one commit `spec: seed from <idea slug> at <sha7>` on the default branch, pushed. The
-   visibility on GitHub is read directly before it (12.54).
+   visibility on GitHub is read directly before it (12.54). The more open one of it and the layout decides (12.57).
    A repository without a commit gets the branch that its clone names. When the newest commit of
-   the default branch is a seed of this idea at this commit of the plan, the step is done. A seed of
+   the default branch is a seed of this idea at this commit of the plan, and it differs from the new seed
+   only in the dates (12.57), the step is done. A seed of
    an older plan is replaced, or it stays with a warning (12.51). Then a clone that has the default
    branch checked out goes forward to it. A clone that could not do that is a failure before the
    push. It has a commit on that branch that `origin` does not have, or a changed or untracked file
@@ -5467,7 +5469,7 @@ For an entry without a project, the run looks at the newest seed of this idea on
 
 | The newest seed | What the run does |
 |---|---|
-| It is of this commit of the plan | The files stay. There is no new seed. |
+| It is of this commit of the plan | The files stay. There is no new seed. When it is the newest commit and differs from the new seed in more than the dates, it is replaced as in the next row (12.57). |
 | It is of another commit, and it is the newest commit of the branch | A new seed commit on it, with the message of 12.32. `docs/specs/` is replaced as a whole by the files of the new seed. Files outside `docs/specs/` stay. |
 | It is of another commit, and other commits came after it | `docs/specs/spec.md` and `docs/specs/features/` stay. The copy of the main plan is replaced as in 12.32. The run gives the warning below. |
 
@@ -5737,14 +5739,14 @@ This section extends 12.31, 12.32, 12.33, 12.34, 12.36, 12.51 and 12.52.
 The order of openness is private, internal, public. `mirrored` counts as private (12.31), because
 `repo-mirror` leaves out `docs/specs/`.
 
-| Visibility of the repository | The copy `docs/specs/program/` |
+| Openness of the repository | The copy `docs/specs/program/` |
 |---|---|
 | private | yes |
-| internal | only when no entry of the layout is private; a retired entry counts, too |
+| internal | only when no entry of the layout is private; a retired entry counts, too, and so does a repository that is gone from the layout (12.57) |
 | public | never |
 
-- For a repository that is there, the visibility on GitHub counts, and not the one of the layout. For the
-  other entries of the plan, the one of the layout counts.
+- The openness is the more open one of the visibility on GitHub and the one of the layout entry (12.57). For
+  the other entries of the plan, the one of the layout counts.
 - `gh repo view <owner>/<name> --json isEmpty,visibility` reads it. The dry run reads it, and the run reads
   it again directly before each push of a seed or of a copy. The last answer decides.
 - An answer that is not one of the three values is a failure: `cannot read the repository <owner>/<name>: gh
@@ -5812,9 +5814,12 @@ spec: remove the main plan of <idea slug>, this repository is <visibility> [skip
 ```
 
 ```
-web-kit: the copy of the main plan was removed, because the repository is public; its older commits still hold it
+web-kit: the copy of the main plan was removed, because the repository is public; its older commits still hold it, and docs/specs/spec.md can still tell of the main plan, so read it
 ```
 
+- The spec stays as it is. It can still have the name of the plan, its terms, or the name of a private
+  repository without its owner. The script cannot see these, so the operator reads the file (12.57).
+- When the layout makes the repository that open, the message and the warnings name the layout (12.57).
 - In both cases the project counts as up to date: the run writes the commit of the plan into `copies`
   (12.35), and the idea can become `handed-off`.
 - With the removal the entry is in `updated`, otherwise in `skipped`.
@@ -5832,16 +5837,20 @@ web-kit: the branch main still holds the copy of the main plan, and the reposito
   `dev` never had it, or the default branch got it in another commit, for example by a squash merge.
 - Without `dev`, the default branch is the target branch, so this warning does not come. The dry run does not
   read the branches, so it does not give this warning.
-- `docs/specs/spec.md` and `docs/specs/features/` stay as they are (12.32).
-- The rule holds for a project whose entry left the layout, too.
-- A project that is private again gets the copy again with the next run.
+- `docs/specs/spec.md` and `docs/specs/features/` stay as they are (12.32). While they name a repository that
+  fewer people can read, each run warns (12.57).
+- The rule holds for a project whose entry left the layout, too. It counts as private for the others (12.57).
+- A project that is private again, on GitHub and in the layout, gets the copy again with the next run.
 
 **A seed that an earlier run pushed** (12.51), when the repository must not have the copy now:
 
 - A seed that has the copy counts as a seed of an older plan, also when it is of the same commit. While it is
   the newest commit, a new seed without the copy replaces it. The warning on the removal is there, also when
-  the run fails after the push. The next run finds no copy and does not repeat it.
-- A seed of the same commit without the copy stays as it is.
+  the run fails after the push. The next run finds no copy and does not repeat it. This warning ends after
+  `still hold it`, because no older spec stays. When `dev` has another spec than the new seed, it has the
+  whole text (12.57).
+- A seed of the same commit without the copy stays as it is when it differs from the new seed only in the
+  dates. Otherwise it is replaced while it is the newest commit (12.57).
 - After later commits, only the copy is removed. The run gives both warnings. The one of 12.51 ends with
   `compare them with the main plan`.
 - A `dev` branch whose newest seed is of an older plan gives the warning of 12.51 with the same end.
@@ -5859,6 +5868,7 @@ web-kit: the repository is public, so it gets no copy of the main plan; everyone
 ```
 
 - Without a feature file, the text ends after `main plan`.
+- When the layout makes the repository that open, the text says so (12.57).
 - The warnings come after the one about review comments (12.52), in the order of the layout.
 - When the visibility at the push is another one than in the check, the run gives the warning that is true
   at the push, or none.
@@ -5885,6 +5895,7 @@ The dry run and the run compare two commits of the planning folder: `approvedCom
 compare the files that a hand-off uses, all below `docs/specs/`: `spec.md`, `repositories.json`, the feature
 files of the layout, `features/` and `pages/`. Links do not count (12.32). `idea approve` refuses
 uncommitted changes of the plan, so `approvedCommit` holds the files that were there at the approval (12.56).
+After the comparison, the run uses the plan of this newest commit, and no file on disk (12.57).
 
 - The layout of each commit says which feature files belong to it. So a file that came into the layout, or left
   it, is named, also when its text is the same in both commits.
@@ -6011,13 +6022,15 @@ the status `approved`. Each hand-off stopped with `the plan changed after its ap
 although the operator had approved that text. The only way out was an amendment.
 
 **Behaviour.** `idea approve` refuses before it posts or stores anything. It does so after the checks of
-12.8 and in two cases, each with the text of 12.31:
+12.8 and in three cases, each with the text of 12.31:
 
 - The planning folder has an uncommitted change or an untracked file below `docs/specs/`.
   `docs/specs/review-comments.md` does not count (12.52). A change outside `docs/specs/` does not count.
   A file that git ignores does not count here, so ignored rendered files do not stop the approval.
 - git does not hold `spec.md`, `repositories.json` or a feature file of the layout, because it ignores the
   file.
+- A file of the plan on disk has another content than in the newest commit, and `git status` does not say so
+  (12.57).
 
 ```
 projects.py: the planning folder has uncommitted changes: docs/specs/features/a.md
@@ -6040,6 +6053,157 @@ The plugin version does not change.
   keeps the registry. The approval after the commit. An open and a removed review comment, an ignored
   rendered file and changes outside `docs/specs/` do not stop the approval.
 - `tests/test_idea_routes.py` `PlanAndApproveRoutes`: the status and the reason of the route.
+
+### 12.57 The more open of layout and GitHub decides, and only the approved commit is read
+
+This section extends 12.31, 12.32, 12.51, 12.54 and 12.56.
+
+**Causes** (issue #102, findings N1 to N5 of the second review of #94).
+
+1. Only the visibility on GitHub decided who gets the copy. A repository that the layout calls `public` was
+   still private there, and it got the whole plan without a warning. When somebody makes the repository
+   public, its history publishes the private specs.
+2. A private entry that was deleted from the layout did not count any more. Its project and its feature files
+   were still there. The next hand-off gave an internal repository the whole plan.
+3. The hand-off read the layout, the spec status and the feature files from the disk. The comparison with the
+   approved plan read two commits. `git status` does not name a file with `git update-index
+   --assume-unchanged` or `--skip-worktree`. An agent can also write between two reads. So a hand-off could
+   make a repository that nobody approved.
+4. After a project became more open, its spec could still name a private repository. Nothing said so.
+5. A seed without the copy can name internal repositories. When the repository became more open before its
+   registration, this seed stayed.
+
+#### The openness
+
+The openness of a repository is the more open one of two values: its visibility on GitHub and the one of its
+layout entry. The order is private, internal, public, and `mirrored` counts as private. A project without an
+entry has the one of GitHub only. A visibility on GitHub that cannot be read stays a failure (12.54).
+
+The openness decides everything that the visibility decided in 12.54:
+
+- the copy, and the key `copy` of the dry run;
+- the names of other repositories in the seed;
+- the removal of a copy;
+- the row and the question of the page (12.34). The page needs no change: it reads `copy`.
+
+An empty repository that is more open on GitHub than the layout says is still refused (12.31).
+
+When the layout says more than GitHub, the texts name the layout. In place of `the repository is <visibility>`
+they say `the layout says that the repository is <visibility>`:
+
+```
+web-kit: the layout says that the repository is public, so it gets no copy of the main plan; everyone who can read the repository can read these files of the plan: features/a.md, features/b.md
+web-kit: the copy of the main plan was removed, because the layout says that the repository is public; its older commits still hold it, and docs/specs/spec.md can still tell of the main plan, so read it
+web-kit: the branch main still holds the copy of the main plan, and the layout says that the repository is public; merge dev into main
+```
+
+The warning on a removal has two ends:
+
+- The files of the spec stay: `; its older commits still hold it, and docs/specs/spec.md can still tell of the
+  main plan, so read it`. This is so for each removal from a project. It is also so when a new seed replaced the
+  old one on the default branch, and `dev` still has a `docs/specs/spec.md` and is not equal to the new seed.
+- The whole seed was replaced (12.51), and no older spec stays: `; its older commits still hold it`.
+
+The message of the commit that removes the copy is then:
+
+```
+spec: remove the main plan of <idea slug>, the layout says <visibility> [skip ci]
+```
+
+#### Who counts as private
+
+An internal repository gets the copy only when nothing of the plan is private. These count as private:
+
+- an entry of the layout with the visibility `private` or `mirrored`, also a retired one (12.54);
+- a project of the idea (12.31) whose repository has no entry in the layout, whatever GitHub says;
+- a name in `copies` of the idea that is the `name` of no entry;
+- a slug in `projects` of the idea that belongs to no project and to no entry. Its project was removed.
+
+A private entry that the operator changes to `internal` and approves counts as internal. That is his decision.
+To keep the copy in internal repositories, the plan keeps the entry of a repository that goes away: with
+`"retired": true` (12.33) and its true visibility.
+
+#### One source
+
+The dry run and the run read the plan once, from the newest commit of the planning folder. This commit is
+compared with the approved one (12.54). The spec status, the layout, and whether a feature file is there come
+from it. No file on disk decides what is made.
+
+- A change on disk that `git status` names is refused as before (12.31).
+- A change that it does not name has no effect: the hand-off does what the approved commit says. The same is true
+  for `git replace`, which gives another content for the same commit id. The reads of the plan do not follow it.
+- A feature file that the commit does not hold, or holds as a symbolic link, gives the problem
+  `<entry>: docs/specs/<path> is not there`. So does a feature file that git ignores.
+- Without `repositories.json` in the commit, or with a link there, the problem is
+  `docs/specs/repositories.json is not there`. Without `spec.md`, the spec has the status `none`.
+- `questions.json` and the review comments (12.52) are read from the disk as before.
+
+`idea approve` also compares the content of the files of the plan on disk with the commit that it approves. Only a change of
+the line ends (`\r\n` and `\n`) does not count, because git can make it at a commit. These are the
+files of 12.54: `spec.md`, `repositories.json`, the feature files of the layout, `features/` and `pages/`. A
+file that differs or is missing on disk is refused with the text of 12.31. The files that `git status` names
+come first, then the others. No file is named twice:
+
+```
+projects.py: the planning folder has uncommitted changes: docs/specs/spec.md, docs/specs/repositories.json
+```
+
+#### A seed that is the newest commit
+
+For an entry without a project, a run compares the seed that it finds with the seed that it would make now. This
+is so while the found seed is the newest commit of the default branch. It compares all of `docs/specs/`: the
+names of the files and their content. Three dates do not count: `created` and the date of the Changelog line in
+`spec.md`, and `updatedAt` in `planning.json`. When anything else differs, a new seed replaces it as in 12.51.
+When only the dates differ, nothing is pushed. A change of the line ends does not count here, too.
+
+After later commits, the rules of 12.51 and 12.54 stay.
+
+#### Names that are left
+
+Before the end of its work on a repository, a run reads `docs/specs/spec.md` and all files below
+`docs/specs/features/`. It reads them on the target branch (12.32) of `origin`. It looks for the repository
+(`owner/name`) of each other entry whose visibility in the layout is less open than the openness of this
+repository. When one is named, each run warns. It changes nothing:
+
+```
+web-kit: docs/specs/ names a repository that fewer people can read: acme/vault-core; take the name out, the older commits still hold it
+```
+
+- Several names are divided by a comma and a space, in the order of the layout: `acme/vault-core, acme/staff-desk`.
+- The comparison is without case. A longer name is another one: `acme/vault` is not in `acme/vault-core` or in
+  `acme/vault.js`. The end `.git` of a URL is no part of the name.
+- The warning comes after those of 12.51 and 12.54 on the same repository. A new repository gets it, too, when a
+  feature file of the plan has such a name. The dry run does not read the branches, so it does not give this
+  warning.
+- Only `owner/name` counts. The name alone does not, for example in the line `Shared with:` of a feature file.
+- A retired repository is not read. Its entry counts for the others.
+- A repository without an entry has no name here. The run does not know who can read it.
+- When the branch cannot be read, the entry fails with that reason, and the next run looks again.
+
+The plugin version does not change.
+
+#### Tests
+
+- `tests/test_handoff.py` `MoreOpen`: a `public` and an `internal` entry whose empty repository is private on
+  GitHub, with `copy`, the whole warnings and the search of 12.54 in the first commit. The same entries with a
+  project: an amendment removes the copy with the exact message, also on `dev`, and the next one pushes nothing.
+  A deleted private entry: with its project, after the removal of the project, and with only its slug. A private
+  entry that becomes `internal`.
+- `tests/test_handoff.py` `OneSource`: `--assume-unchanged` and `--skip-worktree` on `repositories.json` and on
+  `spec.md`; a status that is only on disk; a feature file that is a link in the commit; `git replace`. A layout that
+  changes on disk after the check for changes, and after the comparison and before the first write.
+- `tests/test_handoff.py` `SeedThatDiffers`: a repository that became public, and the layout says so; another seed
+  of the same plan; a seed that differs only in the dates, or in the line ends.
+- `tests/test_handoff.py` `NamesThatAreLeft`: the exact text for one and for two names, in each run, until the
+  names are gone; no warning for an entry that is as open or more open, for the own name and for other files;
+  `dev`; a feature file of the plan; what counts as a name.
+- `tests/test_handoff.py` `PlanReaders` and `Refusals`: the tests that had the old behaviour are changed. A public
+  entry that is private at the push gets no copy, a project that left the layout counts as private, and an ignored
+  feature file is not there. `PlanReaders` has both ends of the warning on a removal: a project, a replaced seed,
+  a replaced seed with the old spec on `dev`, and one with a `dev` that has no spec.
+- `tests/test_ideas.py` `ApproveTests`: each kind of file with both flags, two files, and a listed change together
+  with a hidden one. Changed line ends and names of files that no layout can hold do not stop the approval.
+- `tests/test_skill_texts.py` `ReadmeHandOffTest`: the sentences of README.
 
 ### 12.58 `idea approve`: approve the commit that the operator read
 
@@ -6069,7 +6233,14 @@ projects.py: the plan changed since you read it at 1a2b3c4; it is at 5d6e7f8 now
 ```
 
 Both commits have 7 characters in the text. Without a plan commit there is no comparison, and 12.56 refuses
-the approval. Without `--commit` the command does not compare: a person at a shell reads the files directly.
+the approval. When git fails, the command has no plan commit either, but the checks of 12.56 can pass. Then
+nothing was compared, so with `--commit` the command refuses before it posts or stores anything:
+
+```
+projects.py: the commit of the plan cannot be read in <folder>; run the same command again
+```
+
+Without `--commit` the command does not compare: a person at a shell reads the files directly.
 `approvedCommit` stays the newest commit of the folder. The command reads that commit before its checks, so
 a commit that arrives during the checks is not approved.
 
@@ -6105,7 +6276,8 @@ The plugin version does not change.
 - `tests/test_ideas.py` `ApproveTests`: the whole entry of `idea show` and `idea list` with `planCommit`;
   commits of `questions.json` and `idea.md` alone; a folder that is not there. An approval with the plan
   commit after a commit of `questions.json`. The refusal of an older commit with the whole line, with the
-  room and the registry unchanged. Bad values of `--commit`.
+  room and the registry unchanged. The same when only `git rev-list` fails. A history without the plan gets the
+  text of 12.31. Bad values of `--commit`.
 - `tests/test_idea_routes.py` `PlanAndApproveRoutes` and `RouterLayer`: the commit goes to the script; 422
   without it and for a bad value, over HTTP and over plugin RPC; 409 for the refusal.
 - `tests/test_projects_plugin.py` `DesktopHalf`, the node run: the page sends the commit that it showed

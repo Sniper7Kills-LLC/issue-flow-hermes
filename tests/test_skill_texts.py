@@ -728,6 +728,9 @@ class ReadmeHandOffTest(TextCase):
         text = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assert_rules(between(text, "#### From an approved plan to its projects", "#### "), [
             "A private repository gets the copy.",
+            "The more open one of the two values decides.",
+            "A repository that was handed off and is gone from the layout counts as private, too.",
+            "An update also warns while the spec of a repository names another one that fewer people can read.",
             "An internal repository gets the copy only when no repository of the plan is private.",
             "A public repository never gets the copy.",
             "The hand-off does not write the names of the private and internal repositories into it.",
