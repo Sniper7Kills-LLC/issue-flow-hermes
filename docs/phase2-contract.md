@@ -5002,3 +5002,11 @@ Tests:
   `dev` as the default branch; a diverged branch; a branch that `origin` lacks, with and without an own
   commit; a branch that is behind or equal; names that only look like a shared one; the check of step 2.
 - `tests/test_projects.py` `ReadmeTwoMachines`: the point on a project that was moved by hand.
+
+### 12.48 Skill rules from the runs of 2026-12-25
+
+Reserved for issue #78. Not built yet.
+
+### 12.49 The worker limit in `cards.py`
+
+Reserved for issue #79. Not built yet.
