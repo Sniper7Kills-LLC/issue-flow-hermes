@@ -117,6 +117,7 @@ import uuid
 import urllib.parse
 import urllib.request
 from contextlib import contextmanager
+from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple
@@ -3255,8 +3256,37 @@ def origin_heads(path):
     return default, heads
 
 
+def names_one_repository(one, other):
+    """True when two remote URLs name the same host, owner and name (contract 12.59).
+
+    HTTPS and SSH are equal here, and so are upper and lower case. A path has no host, so its text must be equal.
+    """
+    def key(url):
+        found = remote_key(url.lower())
+        # `remote_key` drops what follows `?`, so such a URL is compared as text.
+        return found if found and "/" in found[1] and not re.search(r"[?#]", url) else None
+
+    return one == other or key(one) is not None and key(one) == key(other)
+
+
+def refuse_other_push_address(path):
+    """Refuse a clone that pushes `origin` to another repository than it reads (contract 12.59).
+
+    The visibility and the branches come from the fetch address, so they say nothing about another one.
+    """
+    reads = origin_url(path)
+    # git applies `pushurl`, `insteadOf` and `pushInsteadOf` here, as in a push.
+    for url in git_text(path, "remote", "get-url", "--push", "--all", "origin").splitlines():
+        if reads is None or not names_one_repository(url, reads):
+            # Up to the last `@`: a password can hold an `@` or a `/` that is not escaped.
+            shown = re.sub(r"^(?:([a-z][a-z0-9+.-]*://).*@|[^@/]+@(?=[^:/]+:))", r"\1", url, flags=re.I)
+            raise ProjectsError(f"the clone at {path} pushes origin to another address than it reads: {shown}; "
+                                "remove remote.origin.pushurl first")
+
+
 def git_push(path, *args):
-    """`git push` with these arguments. The error names each ref that `origin` refused."""
+    """`git push` to `origin` with these arguments. The error names each ref that `origin` refused."""
+    refuse_other_push_address(path)
     done = run([git_bin(), "-C", str(path), "push", *args], check=False)
     if done.returncode != 0:
         lines = [" ".join(line.split()) for line in done.stderr.splitlines() if line.strip()]
@@ -3372,6 +3402,7 @@ def inspect_source(home, request):
     refuse_startable(home, cards)
     path = Path(entry["path"])
     forge_of(path)                          # raises for a folder that is not a clone with an `origin`
+    refuse_other_push_address(path)
     push, on_origin = branches_to_push(path)
     dirty, detached, warnings = left_in_worktrees(path, on_origin)
     return {"origin": url_without_user(origin_url(path)), "given": owner == target, "push": push,
@@ -5078,9 +5109,12 @@ def cmd_idea_approve(home, args):
         if read is not None and plan is None:
             # Without a plan in git, `refuse_unapprovable` names the files. So git failed, and nothing was compared.
             raise ProjectsError(f"the commit of the plan cannot be read in {folder}; run the same command again")
+        # The commit that this approval replaces is not in the list yet when an older version stored it.
+        commits = [*(entry.get("approvedCommits") or []), entry.get("approvedCommit"), sha]
         message = STAGE_APPROVED_MESSAGE.format(sha=sha, pm=pm)
         seq = idea_send(home, entry, idea_event_id(entry["room"], "approved", message), message)
-        idea_store(home, entry["slug"], drop=("amending",), stage="approved", status="approved", approvedCommit=sha)
+        idea_store(home, entry["slug"], drop=("amending",), stage="approved", status="approved", approvedCommit=sha,
+                   approvedCommits=[commit for commit in dict.fromkeys(commits) if commit])
     return {"slug": entry["slug"], "commit": sha, "seq": seq}
 
 
@@ -5146,6 +5180,7 @@ def send_amendment(home, entry, number, sha, text, pm):
 # ---- the layout of a plan and the dry run of its hand-off (contract 12.31) ------------------
 
 LAYOUT_FILE = "repositories.json"      # in docs/specs of the planning folder
+FULL_COMMIT = re.compile(r"[0-9a-f]{40,64}")
 LAYOUT_VISIBILITIES = {"private": "private", "internal": "internal", "public": "public", "mirrored": "private"}
 LAYOUT_BRANCH_MODELS = ("trunk", "dev-and-live")
 REPO_NOT_FOUND = "Could not resolve to a Repository"   # the text of `gh repo view` for a repository that is not there
@@ -5401,11 +5436,42 @@ def openness(entry, visibility):
     return Openness(entry["visibility"] if by_layout else visibility, by_layout)
 
 
-def has_private(data, idea, layout):
-    """True when the plan can tell of a private repository (contract 12.57).
+def had_private(data, layout, default_owner):
+    """True when an earlier layout, given as bytes, has a private entry that left the plan (contract 12.59).
+
+    An entry of `layout` with the same name and repository is the present decision of the operator. A layout that
+    cannot be read counts as private.
+    """
+    def is_there(raw):
+        same = [entry for entry in layout if entry["name"] == raw.get("name")]
+        try:            # `default_owner` can ask `gh`
+            repository = layout_repository(raw, "", default_owner, []) if same else None
+        except ProjectsError:
+            return False
+        return repository is not None and any(entry["repository"].lower() == repository.lower() for entry in same)
+
+    listed = layout_list(data)
+    return not listed or any(
+        not isinstance(raw, dict) or raw.get("visibility") not in ("internal", "public") and not is_there(raw)
+        for raw in listed)
+
+
+def earlier_layouts(idea):
+    """The bytes of the layout at each commit that was approved or handed off. None for one that is not there."""
+    commits = [*(idea.get("approvedCommits") or []), idea.get("approvedCommit"), idea.get("handedOffCommit"),
+               *(idea.get("copies") or {}).values()]
+    for commit in dict.fromkeys(commit for commit in commits if commit):
+        # Another value, for example a branch, could name a commit that nobody approved.
+        known = isinstance(commit, str) and FULL_COMMIT.fullmatch(commit)
+        yield git_blob(idea["path"], f"{commit}:docs/specs/{LAYOUT_FILE}") if known else None
+
+
+def has_private(data, idea, layout, default_owner):
+    """True when the plan can tell of a private repository (contract 12.57 and 12.59).
 
     Retired entries count, too: the plan still names their repositories. The visibility of a repository that has
-    no entry any more is not known to the plan, so it counts as private.
+    no entry any more is not known to the plan, so it counts as private. A private entry of an earlier plan counts
+    without a project, too: its feature files can still be there.
     """
     projects = idea_projects(data, idea)
     known = {project.get("slug") for project in projects} | {entry["slug"] for entry in layout}
@@ -5413,7 +5479,8 @@ def has_private(data, idea, layout):
     return (any(entry["visibility"] == "private" for entry in layout)
             or any(not any(names_repository(project, entry["repository"]) for entry in layout) for project in projects)
             or any(name not in names for name in idea.get("copies") or {})
-            or any(slug not in known for slug in idea.get("projects") or []))    # its project was removed
+            or any(slug not in known for slug in idea.get("projects") or [])     # its project was removed
+            or any(had_private(earlier, layout, default_owner) for earlier in earlier_layouts(idea)))
 
 
 def gets_copy(who, private):
@@ -5585,7 +5652,7 @@ def without_approval_keys(data):
 def refuse_unapproved(idea, folder, plan):
     """Refuse a plan (as `read_plan` gives it) that differs from the approved one."""
     approved = idea.get("approvedCommit")
-    known = isinstance(approved, str) and re.fullmatch(r"[0-9a-f]{40,64}", approved) and run(
+    known = isinstance(approved, str) and FULL_COMMIT.fullmatch(approved) and run(
         [git_bin(), "-C", str(folder), "cat-file", "-e", f"{approved}^{{commit}}"], check=False).returncode == 0
     if not known:
         raise ProjectsError(f"the approved commit of idea {idea['slug']!r} is not in the planning folder; "
@@ -5628,11 +5695,12 @@ def look_at_plan(home, args):
     idea = find_idea(data, args.slug)
     folder, commit, plan = hand_off_refusals(idea)
     own = next((c for c in data["clients"] if c.get("slug") == idea["client"]), None) or new_client(idea["client"])
-    layout = load_layout(plan, lambda: default_repo_owner(own, settings))
+    default_owner = cache(lambda: default_repo_owner(own, settings))        # it can ask `gh`
+    layout = load_layout(plan, default_owner)
     if idea_head(folder) != commit:         # the lead can commit while this command reads the plan
         raise ProjectsError("the plan changed while it was read; run the same command again")
     refuse_unapproved(idea, folder, plan)
-    private = has_private(data, idea, layout)
+    private = has_private(data, idea, layout, default_owner)
     chosen = layout
     if args.only is not None:
         wanted = [name.strip() for name in args.only.split(",")]
@@ -5729,18 +5797,23 @@ def same_text(one, other):
     return one == other or None not in (one, other) and one.replace(b"\r\n", b"\n") == other.replace(b"\r\n", b"\n")
 
 
+def layout_list(data):
+    """The list of entries in the bytes of a layout, as the file has them. Empty when it cannot be read."""
+    try:
+        layout = json.loads(data or b"")
+    except (ValueError, RecursionError):
+        return []
+    listed = layout.get("repositories") if isinstance(layout, dict) else layout
+    return listed if isinstance(listed, list) else []
+
+
 def layout_files(data):
     """The feature files that the bytes of a layout name, retired entries too. What cannot be read names none.
 
     `data` can be the layout of an older commit, so no file of the planning folder can check it.
     """
-    try:
-        layout = json.loads(data or b"")
-    except (ValueError, RecursionError):
-        return set()
-    listed = layout.get("repositories") if isinstance(layout, dict) else layout
     found = set()
-    for raw in listed if isinstance(listed, list) else []:
+    for raw in layout_list(data):
         features = raw.get("features") if isinstance(raw, dict) else None
         for feature in features if isinstance(features, list) else []:
             try:
