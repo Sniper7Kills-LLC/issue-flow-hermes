@@ -9214,3 +9214,7 @@ issue-flow <new> is on this machine and not in use. Some files can be new alread
 ### 12.81 The notes that PM sessions wrote into their installed skill go into the repository
 
 Reserved for issue #167. Not built yet.
+
+### 12.82 install.sh keeps a changed skill beside the new one and names it
+
+Reserved for issue #171. Not built yet.
