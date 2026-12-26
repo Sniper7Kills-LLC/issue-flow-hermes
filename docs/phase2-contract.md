@@ -1160,7 +1160,7 @@ A discussion that ended at the room's limit (`bounded`) does not change the deri
 | `idea plan --slug S` | Allowed in stage `idea`, `clarifications` or `review` with a valid queue. Each open question becomes `assumed` (`answer.option` = the recommended option, or null) and is committed (`assumptions: plan`); post the PLAN message; set `stage` `plan`. With `blockingOpen` > 0 it needs `--force` and says how many blocking questions it will assume. | `{"slug", "assumed": n, "seq": n}` |
 | `idea approve --slug S [--commit SHA]` | Allowed when `process.action` is `approve`. With `--commit`, SHA is the plan commit that the operator read (12.58). Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder, and add it to `approvedCommits` (12.59). | `{"slug", "commit": sha, "seq": n}` |
 
-`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33). `idea approve` refuses a plan with an uncommitted change below `docs/specs/` (12.56). With `--commit`, it refuses a plan that changed after the operator read it (12.58).
+`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33). `idea approve` refuses a plan with an uncommitted change below `docs/specs/` (12.56). With `--commit`, it refuses a plan that changed after the operator read it (12.58). It refuses a feature file that no entry names, and it writes a ref for each approved commit before the post (12.64).
 
 **Stage messages** (`<pm>` = the lead's handle; exact text, `<...>` filled in; a message
 over 8000 characters is cut in the answer list with a line `(N more: see questions.json)`).
@@ -3401,7 +3401,7 @@ missing one here. Then come an unknown name of `--only`
 entry, joined with `,`. The layout is always checked as a whole. When the plan gets a new commit
 during these checks, the text is `the plan changed while it was read; run the same command again`.
 A plan that differs from the approved one is refused after that, before the names of `--only`, the
-clients and the first call of `gh` (12.54).
+clients and the first call of `gh` (12.54). A plan with a feature file that no entry names comes next (12.64).
 
 The planning agent writes the folder. So `git` runs there with `core.fsmonitor=false`. The problem
 message of the layout hides a credential in a URL and replaces each control character with a space.
@@ -3512,7 +3512,7 @@ Each step sees by itself that it is done, so each is safe to run again.
 2. **The repository**, when it is not there: `gh repo create <owner>/<name> --<visibility>
    --add-readme`, as `add --create-repo` does. A used clone path is refused before that.
 3. **The clone** at `<data dir of the client>/<client>/<slug>`, as `add --clone` does. A clone of the
-   same repository that is there is taken.
+   same repository that is there is taken. A clone that reads another repository is a failure (12.64).
 4. **The seed**: one commit `spec: seed from <idea slug> at <sha7>` on the default branch, pushed. The
    visibility on GitHub is read directly before it (12.54). The more open one of it and the layout decides (12.57).
    A repository without a commit gets the branch that its clone names. When the newest commit of
@@ -6019,7 +6019,8 @@ The plugin version does not change.
 
 ### 12.56 `idea approve` refuses a plan with uncommitted changes
 
-This section extends 12.8, 12.31 and 12.54. 12.58 adds the check of the commit that the operator read.
+This section extends 12.8, 12.31 and 12.54. 12.58 adds the check of the commit that the operator read. 12.64 adds
+the check for a feature file that no entry names, and the refs of the approved commits.
 
 **Cause** (issue #99). `idea approve` stored the newest commit of the planning folder as `approvedCommit`.
 It read the spec status and `repositories.json` from the files, and it did not look for uncommitted changes.
@@ -6045,7 +6046,7 @@ projects.py: the planning folder has uncommitted changes: docs/specs/features/a.
 The paths are joined with `, `. After a commit of the change, the same command approves the plan. A file
 that git ignores needs `git add -f`.
 
-The approval does not check the layout for problems and does not call `gh`. The hand-off does (12.31).
+The approval does not check the layout for other problems and does not call `gh`. The hand-off does (12.31).
 
 **The route** `POST /ideas/{slug}/approve` gives status 409, as the hand-off does. The reason is the line of
 the script.
@@ -6212,7 +6213,8 @@ The plugin version does not change.
   feature file is not there. `PlanReaders` has both ends of the warning on a removal: a project, a replaced seed,
   a replaced seed with the old spec on `dev`, and one with a `dev` that has no spec.
 - `tests/test_ideas.py` `ApproveTests`: each kind of file with both flags, two files, and a listed change together
-  with a hidden one. Changed line ends and names of files that no layout can hold do not stop the approval.
+  with a hidden one. Changed line ends and names of files below `pages/` that git accepts and no layout can hold
+  do not stop the approval.
 - `tests/test_skill_texts.py` `ReadmeHandOffTest`: the sentences of README.
 
 ### 12.58 `idea approve`: approve the commit that the operator read
@@ -6320,7 +6322,7 @@ approvals:
 - A commit that is approved again is in the list once, at its first place.
 - `idea amend` and `idea restart` do not change the list. `idea show` and `idea list` give it with the entry.
 - `idea remove` deletes the list with the entry. A later `idea add` on the same folder stores `earlierLayouts`
-  (12.61), and the commits of that list are read, too.
+  (12.61), and the commits of that list are read, too. The refs of the approved commits stay in the folder (12.64).
 
 The dry run and the run read `docs/specs/repositories.json` at these commits of the planning folder: each one
 of `approvedCommits`, `approvedCommit`, `handedOffCommit` and the values of `copies`. The reads do not follow
@@ -6350,7 +6352,8 @@ A private repository still gets its copy, and a public one never does.
 #### The address of a push
 
 Before each push from a clone, a hand-off compares the addresses of `origin`. This is so for a seed, for a copy
-and for the removal of a copy. `git remote get-url --push --all origin` gives the push addresses, and
+and for the removal of a copy. Before that, it compares the fetch address with the repository of the entry (12.64).
+`git remote get-url --push --all origin` gives the push addresses, and
 `git remote get-url origin` gives the fetch address. Both follow `insteadOf`, and the first one follows
 `pushInsteadOf`, too. Each push address must name the same repository as the fetch address:
 
@@ -6366,7 +6369,7 @@ Otherwise the command refuses before the push. The text names the first address 
 the clone at /srv/x/web-kit pushes origin to another address than it reads: https://github.com/acme/other; remove remote.origin.pushurl first
 ```
 
-- The address is shown without its user and its password.
+- The address is shown without its user and its password, and it ends before the first `?` or `#` (12.64).
 - The text is the same for `pushInsteadOf` and for a second `url` of `origin`. Then remove that setting.
 - In a hand-off this is a failure of the entry (12.32): the text comes after `<name>: `, and nothing is pushed. A
   new repository can be there already, because its clone comes first. The next run continues with it.
@@ -6480,7 +6483,8 @@ gave an internal repository the whole plan, with the feature file of a private o
 
 1. The operator approves a plan with a private and an internal repository. No hand-off runs.
 2. `idea remove`, then `idea add` with the same client and slug.
-3. The private entry is deleted from `docs/specs/repositories.json`. Its feature file stays.
+3. The private entry is deleted from `docs/specs/repositories.json`. Its feature file stays. Since 12.64 the
+   approval refuses such a file. Other files of the plan can still tell of the private repository.
 4. The operator approves, and the hand-off runs.
 
 #### The list `earlierLayouts`
@@ -6491,12 +6495,13 @@ commits that changed this file, newest first.
 
 - Each commit that a ref of the folder reaches counts, also on another branch.
 - A merge hides no commit. A merge commit is in the list, too, when its file differs from the one of a parent.
-- `git replace` hides no commit (12.57).
+- `git replace` hides no commit (12.57), and `.git/info/grafts` hides none (12.64).
 - A commit that deleted the file is not in the list.
 - When there is no such commit, the entry has no key `earlierLayouts`. The same is true for a new folder.
 
 `idea show` and `idea list` give the list with the entry. `idea amend`, `idea restart`, `idea approve` and the
-hand-off do not change it. `idea remove` stays as it is: the folder holds the history. So an entry that an older
+hand-off do not change it. `idea remove` stays as it is: the folder holds the history and the refs of the approved
+commits (12.64). So an entry that an older
 version removed is covered, too.
 
 The dry run and the run read the layout at each commit of `earlierLayouts`, next to the commits of 12.59. The
@@ -6519,7 +6524,10 @@ projects.py: the earlier plans cannot be read; the planning folder /srv/x/_plann
   its new visibility (12.59).
 - A draft whose layout cannot be read closes the copy, too, as in 12.59. A layout that names no repository is
   such a draft. No later approval opens the copy again.
-- A commit that no ref reaches any more is not found, for example after a rewritten history.
+- A commit that no ref reaches any more is not found, for example a draft after a rewritten history. An approved
+  commit has a ref of its own (12.64), so it is found. This is not so when the history was rewritten before the
+  first approval with 12.64, or when somebody deletes the ref.
+- A shallow planning folder does not have its older commits, so they are not found.
 
 The plugin version does not change.
 
@@ -6616,4 +6624,115 @@ refused merge and the deploy of a promotion.
 
 ### 12.64 What the review of #119 found in the hand-off
 
-Reserved for issue #122. Not built yet.
+This section extends 12.31, 12.32, 12.56, 12.57, 12.59 and 12.61.
+
+**Causes** (issue #122, findings S1 to S4 of the review of #119).
+
+1. The lead committed a draft with a private entry and its feature file. Then the entry was deleted before the
+   first approval, and the file stayed. The copy of the plan holds each file below `docs/specs/features/`. No
+   approved layout had the private entry, so an internal repository got the whole plan with that file.
+2. With `url.<public>.insteadOf = <private>` in the git configuration, the clone, the fetch address and the push
+   address all name the public repository. The check of 12.59 compares the two addresses with each other and saw
+   no difference. The visibility was read for the name in the layout. So the seed with the whole plan went to the
+   public repository.
+3. `idea remove` deletes `approvedCommits`, and `idea add` found only what the history still shows. After a
+   rewritten history, an approved private entry was not found. The same was true with a file `.git/info/grafts`:
+   it hides parents, and `--no-replace-objects` does not switch it off.
+4. The refusal of a push address (12.59) hid the user and the password. It showed a token in the query, for
+   example `?access_token=...`.
+
+Every member of the organisation can read an internal repository, and everyone a public one. They must not see a
+text of a private repository of the plan. No message shows a secret of an address of `origin` that it names.
+
+#### A feature file that no entry names
+
+`idea approve` refuses a plan when the commit to approve has a file below `docs/specs/features/` that no entry of
+its `docs/specs/repositories.json` names. A retired entry counts. The check comes after those of 12.56, before the
+post, the refs below and the write of the registry:
+
+```
+projects.py: no repository of the plan has these files: docs/specs/features/02-vault.md, docs/specs/features/03-keys.md; name each one in docs/specs/repositories.json, or delete it
+```
+
+The dry run and the hand-off refuse the same for a plan that an older version approved. The check comes after the
+comparison with the approved plan (12.54), before the first call of `gh` and before the first write. Its text has
+another end:
+
+```
+projects.py: no repository of the plan has these files: docs/specs/features/02-vault.md; name each one in docs/specs/repositories.json, or delete it, and approve the change with idea amend
+```
+
+- The files are sorted by name and joined with `, `. A control character and a line break in a name are shown as a
+  space.
+- A file in a folder below `features/` counts, too. A symbolic link does not count, because no copy holds it.
+- A file with a name that no layout can hold, for example with `\`, can only be renamed or deleted.
+- Drafts do not count as earlier plans. The names of entries change while the lead drafts, and a rule for drafts
+  would close the copy without a reason that anybody sees.
+- No program compares the text of `spec.md` and `pages/` with the entries. The operator reads it before the
+  approval.
+
+The skill `project-planner` says that each feature file belongs to at least one entry.
+
+#### The repository of a clone
+
+A hand-off compares the fetch address of `origin` with the repository of the entry. `git remote get-url origin`
+gives that address as git uses it, so after `insteadOf`. The rule is the one of 12.59: the same host, owner and
+name, without case and without `.git`. HTTPS and SSH addresses of one repository are the same. When they differ,
+the entry fails, and nothing is written into the clone or pushed:
+
+```
+the clone at /srv/x/vault-core reads another repository than acme/vault-core: https://github.com/acme/web-kit; look for insteadOf in the git configuration
+```
+
+- For a new project, the check comes directly after the clone. For a clone that was there before, it comes first,
+  so this text replaces the one of `add --clone` on another clone.
+- For an entry with a project, the check comes before the copy is replaced or removed.
+- For a project that left the layout, the repository is the one that the registry has for the project.
+- The clone stays. When it has commits of the other repository, the next run can stop with
+  `the clone at <path> has work on <branch> that is not on origin; move it away first` (12.32).
+
+#### The refs of the approved commits
+
+`idea approve` writes one ref in the planning folder for each commit of `approvedCommits` that the folder has:
+
+```
+refs/issue-flow/approved/<full commit id>
+```
+
+- It writes the refs after all checks and before the post. A commit that the folder does not have is left out.
+- When git cannot write a ref, the approval stops with the error of git. Nothing is posted, and the registry stays.
+- A second approval of the same commit changes nothing. No hook of the folder runs, and no branch moves.
+- `idea remove` does not delete the refs. `idea add` reads all refs (12.61), so it finds these commits after a
+  rewritten history.
+- When the post fails, the ref stays. The commit then counts for a later `idea add`, as a draft does.
+
+`idea add` reads the history without `.git/info/grafts`, too: `GIT_GRAFT_FILE` names an empty file.
+
+#### The address in a text
+
+The texts of 12.59 and the one above show an address without its user and password. It ends before the first `?` or
+`#`. An `@` after that place can be the end of a password that holds a `?` or a `#`. Then the address is shown only
+when the part before has a host and a path with an owner and a name. Otherwise the text shows `***`.
+
+The plugin and its version do not change.
+
+#### Tests
+
+- `tests/test_ideas.py` `ApproveTests`: a draft with a private entry and two feature files, then only the entry is
+  deleted. The whole text, the same room and the same registry file. The approval after the files are deleted, and
+  with a retired entry that names them. A name that no layout can hold, and a link. The refs after one approval,
+  after a second one, for a list with commits that the folder does not have, and after `idea remove`. A symbolic
+  ref and a hook. A ref that cannot be written: no post and the same registry file.
+- `tests/test_ideas.py` `AddAgainTests`: `.git/info/grafts` hides no commit.
+- `tests/test_handoff.py` `UnnamedFile`: the dry run and the hand-off of an approved plan with such a file, with the
+  whole text. No file changes and `gh` is not called.
+- `tests/test_handoff.py` `OtherRepository`: `insteadOf` from a private repository to a public one, for a new clone,
+  for one that was there before, for the clone of a project and for a project that left the layout. The whole text,
+  also with a password, with `?access_token=secret` and with `#secret`. No repository gets a commit. An SSH address
+  of the same repository works.
+- `tests/test_handoff.py` `AddedAgain`: an approved private entry after a rewritten history, and behind a graft in a
+  folder without the refs. The dry run has `copy` false, and the internal repository has no copy and no text of the
+  private entry.
+- `tests/test_handoff.py` and `tests/test_transfer.py` `PushAddress`: the refusals of 12.59 with
+  `?access_token=secret` and `#secret`. What a text shows of an address.
+- `tests/test_skill_texts.py` `PlannerLayoutTest`: the sentences of the skill.

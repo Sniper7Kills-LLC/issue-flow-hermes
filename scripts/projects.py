@@ -5533,7 +5533,7 @@ def has_private(data, idea, layout, default_owner):
 
     Retired entries count, too: the plan still names their repositories. The visibility of a repository that has
     no entry any more is not known to the plan, so it counts as private. A private entry of an earlier plan counts
-    without a project, too: its feature files can still be there.
+    without a project, too: other files of the plan can still tell of it.
     """
     projects = idea_projects(data, idea)
     known = {project.get("slug") for project in projects} | {entry["slug"] for entry in layout}
