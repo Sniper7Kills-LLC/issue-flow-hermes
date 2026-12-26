@@ -1185,11 +1185,14 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   if (idea.status === 'handed-off') return form
   const rows = plan ? plan.repositories : []
   const refused = rows.filter(r => r.state === 'refused').length
-  const count = rows.filter(r => r.state !== 'retired').length
+  const count = rows.filter(r => r.state === 'create' || r.state === 'empty').length
   // The route counts the entries with a dry run before it starts the real run.
   const timeout = (rows.length + 1) * SLOW_MS
   const write = () => run('write', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { discordCreate }, timeout), onDone, timeout)
-  const update = !!idea.projects?.length
+  const update = !!idea.handedOffCommit || count === 0
+  const updateQuestion = count
+    ? 'Update the projects from this plan, and create ' + count + ' repositories on GitHub?'
+    : 'Update the projects from this plan?'
   const states = { create: 'will be made', empty: 'is there and empty', project: update ? 'gets the new plan' : 'has a project already', retired: 'retired' }
   const cell = { textAlign: 'left', verticalAlign: 'top', padding: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' }
   return div(S.box,
@@ -1208,11 +1211,11 @@ function HandOffPanel({ idea, api, locked, onDone }) {
         h('td', { style: cell }, r.visibility),
         h('td', { style: cell }, r.state === 'refused' ? r.reason : states[r.state]))))) : null,
     refused ? span(S.problem, 'Change the plan first: ' + refused + ' repositories cannot be made.') : null,
-    count && !refused ? div(S.group,
+    !refused && (count || rows.some(r => r.state === 'project')) ? div(S.group,
       h('label', { style: S.row }, h('input', { id: 'ifp-hand-discord', type: 'checkbox', checked: discordCreate,
         disabled: off || confirm, onChange: e => setDiscordCreate(e.target.checked) }), 'Also make a Discord channel for each project'),
       confirm ? div(S.row,
-        span(null, update ? 'Update the projects from this plan?' : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?'),
+        span(null, update ? updateQuestion : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?'),
         btn(error ? 'Continue' : 'Confirm', write, off),
         sbtn('Cancel', () => { setConfirm(false); setError('') }, off))
         : div(S.row, btn(update ? 'Update the projects' : 'Create the projects (' + count + ')', () => setConfirm(true), off))) : null,

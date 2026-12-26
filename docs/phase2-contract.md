@@ -3480,22 +3480,31 @@ No test reads a real idea or a real room.
 
 Approval alone makes no projects. The owner checks the plan before a write to GitHub.
 For `approved`, the page says "The plan is approved. Create its projects." The current stage is Projects.
+While the team works, the page keeps "The team is working."
 "Show what will be made" sends `POST /ideas/{slug}/hand-off` with `{"dryRun":true}` (12.32).
 The table shows Repository, Client (with "(new)" for a new client), Visibility and What happens:
 
 - `create`: "will be made".
 - `empty`: "is there and empty".
-- `project`: "has a project already". For an approved amendment with projects, it says "gets the new plan".
+- `project`: "has a project already". For an update, it says "gets the new plan".
 - `retired`: "retired". The count excludes these rows.
 - `refused`: the reason. Instead of the create control, show "Change the plan first: N repositories cannot be made."
 
-"Also make a Discord channel for each project" starts off. "Create the projects (N)" asks in place:
-"Create N repositories on GitHub and register N projects?" For an amended plan with projects,
-"Update the projects" asks "Update the projects from this plan?" "Cancel" returns to the table.
+"Also make a Discord channel for each project" starts off. N counts only `create` and `empty` rows.
+If the idea has `handedOffCommit` or N is zero, the plan is an update.
+A first hand-off can fail after it makes one project. That project alone does not mean the plan is an update.
+
+- "Create the projects (N)" asks "Create N repositories on GitHub and register N projects?"
+- If N is zero, "Update the projects" asks "Update the projects from this plan?"
+- If N is positive, "Update the projects" asks "Update the projects from this plan, and create N repositories on GitHub?"
+
+"Cancel" returns to the table.
 "Confirm" sends `{"discordCreate":bool}` to the same route once. The page says "This can take minutes."
 On failure, show the reason and the count from the route. "Continue" repeats the request.
 On success, read the idea again. For `handed-off`, show "The projects are made." Mark Projects as done.
-Each "Show project <slug>" opens that project in the Projects tab.
+"Show project <slug>" opens the Projects tab and filters the list to that project.
+"Show all projects" clears the filter. If the registry lacks the project, the page says
+"Project <slug> is not in the registry. Select Show all projects."
 
 Only these two statuses show "Change the spec" with a character count and this hint:
 "The team revises the plan and asks you about what is open. Then you approve it again. The projects keep working until you update them."
@@ -3505,6 +3514,7 @@ Use labels, theme colors and a table that wraps at 400 pixels and at full width.
 
 `DesktopHalf` runs `driver.mjs` with the fake SDK. It checks the rows, messages, stages and project controls.
 It checks the requests, confirmation, double click, retry, text limits and the PM conversation cases of 12.38.
+It checks the count after a partial first hand-off and the questions for updates with and without new repositories.
 
 ### 12.35 The hand-off to another machine
 

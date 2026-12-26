@@ -1565,18 +1565,25 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     hand.links.push(made.projects.filter(p => flat(byId('ifp-panel-projects')).includes(p)))
   }
 
-  hand.amend = []
-  {
-    const revised = { ...approved, projects: ['widgets'] }
+  const partial = { ...approved, projects: ['widgets'] }
+  const amended = { ...partial, handedOffCommit: 'a'.repeat(40) }
+  for (const [name, revised, states, control] of [
+    ['partial', partial, ['project', 'create', 'empty'], 'Create the projects (2)'],
+    ['expanded', amended, ['project', 'create', 'retired'], 'Update the projects'],
+    ['update', amended, ['project', 'retired'], 'Update the projects'],
+    ['existing', partial, ['project'], 'Update the projects']
+  ]) {
     const h = await viewLoaded(revised, entry(revised, ready))
     await click('Show what will be made')
-    await reply(h, path, preview(['project', 'retired']))
-    await click('Update the projects')
-    hand.update = pageText()
+    await reply(h, path, preview(states))
+    await click(control)
+    hand[name] = pageText()
+    if (name !== 'update') continue
     const n = h.calls.length
     await click('Confirm')
     hand.updateCall = summary(h, n)
   }
+  hand.amend = []
   for (const i of [approved, made]) {
     const h = await viewLoaded(i, entry(i, i === made ? finished : ready))
     const send = 'Send to the team'
