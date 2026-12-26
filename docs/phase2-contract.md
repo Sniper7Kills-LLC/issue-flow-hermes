@@ -7158,7 +7158,10 @@ told: {}
 version: "0.2"
 ```
 
-**The second run.** The later commits of the branch change only this file.
+**The second run.** The next commit of the branch, `3580994dff35ce97ad1344a9fa62eb3bdde9219b`, changed only this file: it
+added the result above. The step ran again there, with the same verdict and counts,
+`plugin-guard-v17: safe, {"low": 121, "medium": 283}`, the update to the version 0.2, and exit 0. The commit after it
+changed only this paragraph.
 
 The commits that this section names are on the branch of #126. After a squash, `git fetch origin pull/127/head` gets them.
 
