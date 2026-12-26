@@ -7993,6 +7993,10 @@ new: plugins/issue-flow-projects/dashboard/plugin_api.py
 
 The first commit is on the branch of #135. After a squash, `git fetch origin pull/136/head` gets it. The second one was only in
 the temporary folder. No gateway ran: `spike-tick` and `spike-idle` call the functions that the gateway calls (12.63).
+
+The step ran again at `9bde95d9a5f5d5fab63e71e1f235d6befdebecb6`, which has the output above. It gave the same verdict and
+counts, the same last five lines and exit 0. The commit after it changed only this paragraph and a blank line.
+
 #### Tests
 
 No test needs a network. Each one has a temporary home.
