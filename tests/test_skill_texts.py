@@ -557,6 +557,13 @@ class PlanProjectPmTest(TextCase):
             "`idea amend`",
         ])
 
+    def test_the_section_says_that_the_update_of_the_copy_starts_no_ci(self):
+        section = between(self.skill, "## A project that is part of a plan", "## ")
+        self.assert_rules(section, [
+            "The update of the copy starts no CI: a pull request from `dev` gets checks only after the empty "
+            "commit of Stage C2 step 1.",
+        ])
+
     def test_stage_a_reads_a_blocker_of_another_repository(self):
         stage = between(self.skill, "## Stage A — ", "## ")
         unblock = between(stage, "3. **Unblock.**", "4. ")
