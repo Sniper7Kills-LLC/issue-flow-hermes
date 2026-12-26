@@ -1512,6 +1512,24 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     hand.blocked = pageText()
     hand.create = visibleButtons().filter(b => b.startsWith('Create the projects'))
   }
+  {
+    const h = await viewLoaded(approved, entry(approved, ready))
+    await click('Show what will be made')
+    await reply(h, path, preview(['create', 'empty']))
+    hand.initial = byId('ifp-hand-discord').props.checked
+    await check('ifp-hand-discord', true)
+    const n = h.calls.length
+    await click('Create the projects (2)')
+    hand.confirm = [pageText(), summary(h, n)]
+    const send = button('Confirm').props.onClick
+    send(); send(); render(); await settle()
+    hand.running = [pageText(), summary(h, n), buttonDisabled('Confirm')]
+    await fail(h, path, new Error('500: {"detail":"Push failed. 1 of 2 repositories are done; run the same command again to continue"}'))
+    hand.failure = pageText()
+    await click('Continue')
+    await reply(h, path, { projects: ['widgets', 'gadgets'], status: 'handed-off' })
+    hand.retry = summary(h, n + 1)
+  }
 
   // the list row and the idea view for each case: stage with the round, the sentence, the control; the stepper
   {

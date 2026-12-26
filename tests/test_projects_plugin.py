@@ -2192,6 +2192,14 @@ class DesktopHalf(unittest.TestCase):
             ["will be made", "is there and empty", "has a project already", "Wrong owner."])])
         self.assertIn("Change the plan first: 1 repositories cannot be made.", hand["blocked"])
         self.assertEqual(hand["create"], [])
+        self.assertFalse(hand["initial"])
+        self.assertIn("Create 2 repositories on GitHub and register 2 projects?", hand["confirm"][0])
+        self.assertEqual(hand["confirm"][1], [])
+        write = ["POST", "/ideas/stock/hand-off", {"discordCreate": True}, 1860000]
+        self.assertIn("This can take minutes.", hand["running"][0])
+        self.assertEqual(hand["running"][1:], [[write], True])
+        self.assertIn("Push failed. 1 of 2 repositories are done; run the same command again to continue", hand["failure"])
+        self.assertEqual(hand["retry"], [write, ["GET", "/ideas/stock", None, 130000]])
         t = self.sc["ideaProcess"]
         stages = ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"]
         sentences = {"wait": "The team is working.", "answer": "5 questions for you (3 must be answered before a plan).",
