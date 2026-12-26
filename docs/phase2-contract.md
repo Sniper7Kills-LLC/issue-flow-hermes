@@ -8014,3 +8014,7 @@ No test needs a network. Each one has a temporary home.
   nothing. The scanned commit is the one of the checkout.
 
 The version of the plugin `issue-flow-projects` does not change.
+
+### 12.70 README: install by one line, stay current, stop, go back
+
+Reserved for issue #137. Not built yet.
