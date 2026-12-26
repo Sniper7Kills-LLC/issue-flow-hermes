@@ -6816,7 +6816,8 @@ without another name are files of Hermes 1.1.0. `adapter.py` alone is `plugins/p
 
 Each block of output has whole lines of one run. Lines that say nothing new are left out, and `…` marks a line that is
 cut. `S1`, `S2` … are the chats of one profile, the oldest first. The ids of the projects (`p_…`) and of the threads are
-new in each run. A second run on the same day gave the same lines, except for these ids and the tips of `/new`.
+new in each run. Two more runs on the same day gave the same lines, except for these ids, the tips of `/new` and the numbers
+of tokens of `/compress`.
 
 #### Threads (#149)
 
