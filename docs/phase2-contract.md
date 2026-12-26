@@ -7233,7 +7233,8 @@ another file system, below.
 - A new file keeps the mode of the file that it replaces. The scripts and the two files of the planning guard get 755. A
   link at the place of a file or a folder is replaced, and its target stays as it is.
 - When `skills/` or `hooks/` is on another file system than its profile, or `plugins/` or `issue-flow/` than the target,
-  no rename into it is possible. The run ends with exit 1 before its first write:
+  no rename into it is possible. A mount of its own counts too, also from the same disk. The run ends with exit 1 before
+  its first write:
 
   ```
   install.sh: <folder> is on another file system than <folder above it>, so nothing can be renamed into it
@@ -7248,12 +7249,11 @@ The order of the steps:
 
 1. The checks of the sources, of `models.json` and of the profiles, with the texts and exit codes of the older runs.
 2. The lock. The build of everything. After the build, the run reads no file from the repository.
-3. The missing profiles, with `--create-profiles`.
-4. All files of the roles, then those of the dashboard run.
-5. The calls of `hermes` for the guards, the toolsets and the models of new profiles.
-6. The SUMMARY lines and the steps by hand of both runs, then `applied.json`, then the last line.
-
-Between step 3 and step 4, directly before the first rename, the run writes the unfinished `applied.json`, below.
+3. The unfinished `applied.json`, below.
+4. With `--create-profiles`: each missing profile, with its files and its calls of `hermes`, before the next one.
+5. All files of the other roles, then those of the dashboard run.
+6. The calls of `hermes` for the guards and the toolsets of the other roles.
+7. The SUMMARY lines and the steps by hand of both runs, then `applied.json`, then the last line.
 
 **The lock.** `--all` and `--update` take the same one. It is a lock on the empty folder
 `<target>/issue-flow/.install.lock`. The run removes that folder at its end. A lock ends with its process, so a
@@ -7274,14 +7274,14 @@ last, and no other run does:
   the run kept, it has the older checksum. Without an older one, the profile is not in `souls`.
 - `--uninstall` with `--all` removes the file and says `remove <target>/issue-flow/applied.json`.
 
-**A run that stops halfway.** Directly before the first rename, `--all` and `--update` write `applied.json` without a
-commit and with the key `unfinished`:
+**A run that stops halfway.** Directly before the first rename, and before a new profile, `--all` and `--update` write
+`applied.json` without a commit and with the key `unfinished`:
 
 ```
 {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}, "unfinished": {"restart": true, "souls": {"if-pm": "<sha256>"}}}
 ```
 
-- `souls` has the older checksums.
+- `souls` has the older checksums. For a `SOUL.md` that is already equal to the one of the repository, it has that one.
 - `unfinished.restart` is true when this run changes a `.py` file of the page. It is also true when an `unfinished`
   before it had true.
 - `unfinished.souls` has the checksum of each `SOUL.md` that this run is going to write.
@@ -7294,7 +7294,8 @@ After a run that failed or was killed, the commit in use is therefore not known.
 after a way back to the older commit.
 
 **A call of `hermes` that fails.** The older runs report it and exit with 0. A run with `--all` or `--update` reports it
-in the same way, does the rest, leaves the unfinished `applied.json` and exits with 1. The next run does the calls again.
+in the same way, does the rest, leaves the unfinished `applied.json` and exits with 1. The next run does the calls for the
+guards and the toolsets again. The model of a new profile is not set again: the ACTION line of the failed run has the command.
 The last line on stderr is one of these. It has no full stop at its end, because `projects.py` puts it into a sentence:
 
 ```
@@ -7323,6 +7324,7 @@ A profile with other `pre_tool_call` hooks is not a failed call. The run prints 
 | Stop | The line on stderr, after `install.sh: stopped, nothing was changed: ` |
 |---|---|
 | Another run holds the lock (`--all` too) | `another run of install.sh is at work` |
+| The file system has no locks (`--all` too) | `<target>/issue-flow/.install.lock cannot be locked on this file system` |
 | A profile is missing. Several are joined with `, ` | `the profile if-new is missing; run install.sh --all --create-profiles by hand` |
 | `commit` would be null | `the source is not a Git checkout without changes` |
 | An installed plugin gets something new | `plugins/issue-flow-oversight/plugin.yaml declares something new; run install.sh --all by hand` |

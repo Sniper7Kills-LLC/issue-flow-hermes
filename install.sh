@@ -297,21 +297,27 @@ cleanup() {
   if [ -n "$SWAP_DST" ] && [ ! -e "$SWAP_DST" ] && { [ -e "$SWAP_OLD" ] || [ -L "$SWAP_OLD" ]; }; then
     mv -T "$SWAP_OLD" "$SWAP_DST" || return 0
   fi
-  if [ -n "$BUILD" ]; then rm -rf "$HERMES_ROOT"/profiles/*/"${BUILD##*/}" "$BUILD"; fi
+  if [ -n "$BUILD" ]; then rm -rf "$HERMES_ROOT"/profiles/*/"${BUILD##*/}" "$BUILD" || true; fi
   if [ "$LOCKED" = 1 ]; then rmdir "$RUN_LOCK" 2>/dev/null || true; fi
   if [ "$MADE_STATE_DIR" = 1 ]; then rmdir "$STATE_DIR" 2>/dev/null || true; fi
   return 0
 }
 trap cleanup EXIT
 
-# Lock the folder that an open descriptor stands for. Fails when another run holds it, or when the
-# path is another folder by now. The lock ends with the run, so a run that was killed leaves none.
+# Lock the folder that an open descriptor stands for. Exit 1 when another run holds it, or when the path is
+# another folder by now. Exit 2 when this file system has no locks. The lock ends with the run, so a run
+# that was killed leaves none.
 lock_folder() { # descriptor folder
   python3 - "$1" "$2" <<'PY'
 import fcntl, os, sys
 fd, path = int(sys.argv[1]), sys.argv[2]
 try:
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(1)
+except OSError:
+    sys.exit(2)
+try:
     held, there = os.fstat(fd), os.stat(path)
 except OSError:
     sys.exit(1)
@@ -327,20 +333,28 @@ sweep() { # remove the build folders of runs that stopped halfway
   done
   for d in "$HERMES_ROOT"/profiles/*/"$BUILD_NAME".*; do
     [ -d "$d" ] || continue
-    [ -e "$HERMES_ROOT/${d##*/}" ] || rm -rf "$d"
+    [ -e "$HERMES_ROOT/${d##*/}" ] || rm -rf "$d" || true
   done
 }
 
 open_build() {
+  local rc
   if [ "$DRY" = 1 ]; then BUILD="$(mktemp -d)"; return; fi
   mkdir -p "$HERMES_ROOT"
   sweep
-  BUILD="$(mktemp -d "$HERMES_ROOT/$BUILD_NAME.XXXXXX")"
-  exec 8<"$BUILD"
-  lock_folder 8 "$BUILD" || true   # no locks on this file system: then no run sweeps either
+  while :; do
+    BUILD="$(mktemp -d "$HERMES_ROOT/$BUILD_NAME.XXXXXX")"
+    rc=0
+    { exec 8<"$BUILD"; } 2>/dev/null || continue
+    lock_folder 8 "$BUILD" || rc=$?
+    # 1: a sweep of another run took the folder before it had its lock, so take a new one.
+    # 2: no locks on this file system, and then no run sweeps either.
+    [ "$rc" = 1 ] || return 0
+  done
 }
 
-device() { stat -Lc %d "$1"; }
+# The device and the mount: a rename fails between two mounts of one file system, too.
+device() { stat -Lc '%d %m' "$1"; }
 
 # Set NEAR to a build folder on the file system of a place. A profile can be on another one than the target.
 near() { # folder of the place, folder that can hold a build folder
@@ -1104,12 +1118,17 @@ source_commit() { # the full id of the commit of a checkout without changes, els
 # The lock is on an empty folder of its own: projects.py locks <target>/issue-flow/ itself for each
 # write of the registry. The run that holds the lock removes the folder at its end.
 take_lock() {
+  local rc=0
   [ "$DRY" = 0 ] || return 0
   if [ "$UNINSTALL" = 1 ] && [ ! -d "$STATE_DIR" ]; then return 0; fi
   mkdir -p "$HERMES_ROOT"
   if mkdir "$STATE_DIR" 2>/dev/null; then MADE_STATE_DIR=1; fi
   mkdir -p "$RUN_LOCK"
-  if ! { exec 9<"$RUN_LOCK"; } 2>/dev/null || ! lock_folder 9 "$RUN_LOCK"; then
+  if { exec 9<"$RUN_LOCK"; } 2>/dev/null; then lock_folder 9 "$RUN_LOCK" || rc=$?; else rc=1; fi
+  if [ "$rc" = 2 ]; then
+    LOCKED=1   # nobody can hold it, so this run removes the folder
+    stop "$RUN_LOCK cannot be locked on this file system"
+  elif [ "$rc" != 0 ]; then
     MADE_STATE_DIR=0
     stop "another run of install.sh is at work"
   fi
@@ -1153,14 +1172,16 @@ PY
   done
 }
 
-# Directly before the first rename: from here on the commit in use is not known.
+# Before the first change of the target: from here on the commit in use is not known.
 write_unfinished() { # true or false: does the gateway need a restart?
-  local p rows=()
+  local p old rows=()
   for p in "${ROLES[@]}"; do
-    if [ -n "${OLD_SOULS[$p]:-}" ]; then rows+=(souls "$p" "${OLD_SOULS[$p]}"); fi
-    case "$(soul_state "$p" "${CREATED_NOW[$p]}")" in
+    old="${OLD_SOULS[$p]:-}"
+    case "$(soul_state "$p" 0)" in
+      unchanged) old="$(checksum "$SRC/profiles/$p/SOUL.md")" ;;   # it is ours, also when no run recorded it
       installed|overwritten) rows+=(unfinished "$p" "$(checksum "$SRC/profiles/$p/SOUL.md")") ;;
     esac
+    if [ -n "$old" ]; then rows+=(souls "$p" "$old"); fi
   done
   put_applied "" "$1" ${rows[@]+"${rows[@]}"}
 }
@@ -1287,11 +1308,23 @@ run_all() {
     needed=true
   fi
 
-  for p in "${ROLES[@]}"; do start_role "$p"; done
   if [ "$DRY" = 0 ]; then write_unfinished "$needed"; fi
-  for p in "${ROLES[@]}"; do place_role "$p"; done
+  # A new profile is finished before the next one is made, as in the older run. A later run cannot tell
+  # that this one made it: it would keep the SOUL.md that Hermes puts there, and set no model.
+  for p in "${ROLES[@]}"; do
+    start_role "$p"
+    if [ "${CREATED_NOW[$p]}" = 1 ]; then
+      place_role "$p"
+      configure_role "$p"
+    fi
+  done
+  for p in "${ROLES[@]}"; do
+    if [ "${CREATED_NOW[$p]}" = 0 ]; then place_role "$p"; fi
+  done
   place_dashboard
-  for p in "${ROLES[@]}"; do configure_role "$p"; done
+  for p in "${ROLES[@]}"; do
+    if [ "${CREATED_NOW[$p]}" = 0 ]; then configure_role "$p"; fi
+  done
   report_roles
   if [ "$UPDATE" = 0 ]; then role_notes; fi
   report_dashboard

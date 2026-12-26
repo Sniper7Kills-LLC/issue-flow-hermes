@@ -2636,6 +2636,52 @@ class AllInOneRun(OneRunBase):
         self.assertEqual(self.last_line("--all"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
         self.assert_applied(self.sha, self.source_souls())
 
+    def stand_in(self, name, text):
+        """A command on PATH before the real one. REAL in the text is the path of the real one."""
+        (self.tmp / "bin").mkdir(exist_ok=True)
+        self.executable("bin/" + name, "#!/bin/sh\n" + text.replace("REAL", shutil.which(name)))
+        return {"PATH": "%s:%s" % (self.tmp / "bin", os.environ["PATH"])}
+
+    def test_a_creation_that_fails_halfway_leaves_no_new_profile_with_the_soul_of_hermes(self):
+        hermes = self.executable("hermes", "#!/bin/sh\ncase \"$*\" in\n"
+                                 "  'profile create if-qa '*) [ -e '%s/again' ] || { touch '%s/again'; exit 1; } ;;\nesac\n"
+                                 "'%s' \"$@\" || exit $?\ncase \"$*\" in\n"
+                                 "  'profile create '*) echo 'the default of Hermes' > \"$HERMES_HOME/profiles/$3/SOUL.md\" ;;\nesac\n"
+                                 % (self.tmp, self.tmp, FAKE))
+        env = {"ISSUE_FLOW_HERMES_BIN": str(hermes), "ISSUE_FLOW_MODEL_STANDARD": "std-m"}
+        r = self.run_install("--all", "--create-profiles", env=env)
+        self.assertEqual((r.returncode, r.stderr), (1, "install.sh: '%s profile create if-qa' failed\n" % hermes))
+        got = json.loads(self.applied.read_text())
+        self.assertEqual((got["commit"], got["souls"], got["unfinished"]),
+                         (None, {}, {"restart": True, "souls": self.source_souls()}))
+        self.ok("--all", "--create-profiles", env=env)
+        for role in ALL_ROLES:
+            self.assertEqual(sha256(self.profile(role) / "SOUL.md"), self.source_souls()[role], role)
+            if role in CARD_ROLES:
+                self.assertIn("model: std-m\n", (self.profile(role) / "config.yaml").read_text(), role)
+        self.assert_applied(self.sha, self.source_souls())
+
+    def test_a_file_system_without_locks_stops_the_run(self):
+        env = self.stand_in("python3", '[ "$1 $2" != "- 9" ] || exit 2\nexec REAL "$@"\n')
+        r = self.run_install("--all", "--create-profiles", env=env)
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (3, "", self.STOPPED + "%s/issue-flow/.install.lock cannot be locked on this file system\n" % self.home))
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_a_build_folder_that_another_run_sweeps_is_replaced_by_a_new_one(self):
+        env = self.stand_in("python3", "if [ \"$1 $2\" = '- 8' ] && [ ! -e '%s/swept' ]; then touch '%s/swept'; rm -r \"$3\"; exit 1; fi\n"
+                                       "exec REAL \"$@\"\n" % (self.tmp, self.tmp))
+        self.ok("--all", "--create-profiles", env=env)
+        self.assertTrue((self.tmp / "swept").exists())
+        self.assert_applied(self.sha, self.source_souls())
+        self.assertEqual(list(self.home.glob(".issue-flow-install.*")), [])
+
+    def test_a_build_folder_that_cannot_be_removed_does_not_fail_the_run(self):
+        self.make_profiles()
+        env = self.stand_in("rm", "case \"$*\" in *' %s/.issue-flow-install.'*) exit 1 ;; esac\nexec REAL \"$@\"\n" % self.home)
+        self.ok("--all", env=env)
+        self.assert_applied(self.sha, self.source_souls())
+
     def test_options_that_do_not_go_together(self):
         file = str(self.executable("file", "#!/bin/sh\n"))
         both = "install.sh: --all and --update include --dashboard-plugin; leave it out\n"
@@ -2937,6 +2983,17 @@ class Update(OneRunBase):
         self.sha = self.commit()
         self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.NO_RESTART))
         self.assertEqual(soul.read_text(), "mine\n")
+
+    def test_a_failed_first_run_records_a_soul_that_was_equal_already(self):
+        self.applied.unlink()          # as after an install with the two older runs
+        self.new_version()
+        self.fail(restart=False)
+        self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": self.source_souls(),
+                                         "unfinished": {"restart": False, "souls": {}}})
+        self.edit("profiles/if-pm/SOUL.md")
+        self.sha = self.commit()
+        self.ok("--update")
+        self.assert_in_use(self.sha)
 
     # ---- the last line
     def test_the_last_line_in_its_forms(self):
