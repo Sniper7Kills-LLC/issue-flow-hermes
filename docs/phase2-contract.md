@@ -6613,3 +6613,7 @@ reports the merge. Without a deploy of live, there is no such issue. Point 6 poi
 the file where the rule stands. `PromotionTest` has the new sentences of point 4 and of the hard rule.
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a hold, a
 refused merge and the deploy of a promotion.
+
+### 12.63 An install that stays current by itself: facts and design
+
+Reserved for issue #120. Not built yet.
