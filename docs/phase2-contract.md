@@ -3538,7 +3538,8 @@ link is refused: `<path> is a symbolic link in the repository`.
 
 The status of the idea is `handed-off` and `handedOffCommit` is the commit of the plan only when each
 entry of the layout that is not retired has a project, and each of these projects has the plan of this
-commit. No such project can still wait for a transfer (12.50). The idea stores the commits in `copies` (12.35). A second run without a change writes nothing and
+commit. No such project can still wait for a transfer (12.50). The idea stores the commits in
+`copies` (12.35). A second run without a change writes nothing and
 lists every entry in `skipped`.
 
 **After a new commit of the plan** (an amendment, 12.33) the status is `approved` again. Entries
