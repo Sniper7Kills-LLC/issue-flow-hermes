@@ -3019,7 +3019,32 @@ class ScratchSkillTest(ScratchCase):
                          {"card": card, "verdict": verdict, "summary": "audited",
                           "scratchRemoved": False})
         self.assertEqual((path / "verdict.json").read_text(), "{}")
-        self.assertEqual(self.ok("sweep")["removed"], [str(path)])
+        for args, dry in ((("--dry-run",), True), ((), False)):
+            self.assertEqual(self.ok("sweep", *args), {"removed": [], "kept": [str(path)], "unknown": [],
+                                                       "freedBytes": 0, "dryRun": dry})
+        self.assertEqual((path / "verdict.json").read_text(), "{}")
+        self.add_card(card, "archived", assignee="if-auditor")
+        self.patch_card(card, runs=[{"profile": "if-auditor", "metadata": verdict}])
+        self.assertEqual(self.ok("sweep"), {"removed": [str(path)], "kept": [], "unknown": [],
+                                            "freedBytes": 2, "dryRun": False})
+        self.assertFalse(path.exists())
+
+    def test_sweep_removes_the_directory_of_a_done_card_whose_verdict_names_no_file_in_it(self):
+        for number, name in enumerate((None, str(self.work / "verdict.json"))):
+            with self.subTest(verdictFile=name):
+                card = self.done(f"t_0000000{number}", "if-auditor")
+                path = Path(self.shell("if-auditor", self.start("auditor", card))[0])
+                self.patch_card(card, runs=[{"profile": "if-auditor", "metadata": {"verdictFile": name}}])
+                self.assertEqual(self.ok("sweep")["removed"], [str(path)])
+
+    def test_sweep_removes_nothing_when_a_card_cannot_be_read(self):
+        card = self.done("t_0000000b", "if-auditor")
+        path = Path(self.shell("if-auditor", self.start("auditor", card))[0])
+        self.set_hermes(**{**self.hermes(), "failOn": f"show {card} --json"})
+        result = self.cli("sweep")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertTrue(result.stderr.startswith("cards.py: sweep: "), result.stderr)
+        self.assertTrue(path.exists())
 
     def test_the_verdict_command_removes_a_directory_without_the_verdict_file(self):
         outside = str(self.work / "verdict.json")

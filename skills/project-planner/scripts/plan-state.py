@@ -11,7 +11,8 @@
 
 DIR is the root of the clone, by default the current directory. The skills project-planner and
 project-inherit use this script when they work without a planning room. It is the only writer of
-the file, so a new session can go on with the plan of another one.
+the file, so a new session can go on with the plan of another one. When another machine owns the
+project, only show and resume run (contract 12.51).
 
 Success: exit 0 and one JSON object on one line. Failure: exit 1 (2 for a wrong option) and one line
 on stderr that starts with `plan-state.py: `. The git executable is $ISSUE_FLOW_GIT_BIN, by default `git`.
@@ -31,6 +32,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 FILE = "docs/specs/planning.json"
+LOCAL_FILE = ".issue-flow.hermes.local.json"
+READ_COMMANDS = ("show", "resume")      # they also run on a machine that does not own the project
 SKILLS = ("project-planner", "project-inherit")
 STAGES = ("survey", "interview", "writing", "review", "approved")
 WAITING = ("answers", "approval")
@@ -107,6 +110,22 @@ def root_of(args):
     if not root.is_dir():
         raise PlanError(f"no such directory: {root}")
     return root
+
+
+def need_owner(root):
+    """Refuse a write when the local settings file names another machine as the owner (contract 12.51)."""
+    try:
+        data = json.loads((root / LOCAL_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise PlanError(f"cannot read {LOCAL_FILE}: {error.strerror}")
+    except ValueError:
+        raise PlanError(f"cannot read {LOCAL_FILE}: it is not JSON")
+    owner = data.get("owner") if isinstance(data, dict) else None
+    if owner and owner != "local":
+        # The words of cards.py (contract 12.20), so that the operator reads one text for one fact.
+        raise PlanError(f"owner: this project is owned by machine {owner!r}; run its cards there")
 
 
 def load(root):
@@ -301,6 +320,8 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
+        if args.command not in READ_COMMANDS:
+            need_owner(root_of(args))
         out = args.function(args)
     except PlanError as error:
         print(f"plan-state.py: {error}".replace("\n", " "), file=sys.stderr)

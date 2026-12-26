@@ -242,7 +242,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
 | `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
 | `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43), unless it holds the `verdictFile` of the verdict (12.46). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
-| `sweep [--dry-run]` | Remove the scratch directories of cards of this board that are `done` or `archived`. See 12.43. | `{"removed", "kept", "unknown", "freedBytes", "dryRun"}`, and `warnings` when a removal fails |
+| `sweep [--dry-run]` | Remove the scratch directories of cards of this board that are `done` or `archived`. A `done` card whose verdict names a file in its directory keeps it (12.51). See 12.43. | `{"removed", "kept", "unknown", "freedBytes", "dryRun"}`, and `warnings` when a removal fails |
 
 `finish` deletes a branch that starts with `issue/` or `fix/`.
 
@@ -2169,6 +2169,7 @@ cards.py: owner: this project is owned by machine 'thebeast'; run its cards ther
 The allowed commands are the constant `OWNER_FREE_COMMANDS`. `sweep` is one of them because it only
 removes scratch directories of finished cards on this machine. After a transfer they are still here.
 `requeue` is refused, because it can start work on this machine.
+`preflight.py`, `plan-state.py` and six skills stop for such a project, too (12.51).
 
 **Plugin.** `status_for` gives 409 for the two texts with `is owned by machine`. The plugin
 version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json` (12.32 raises it to `0.5.0`). This one change of the
@@ -3422,7 +3423,7 @@ of the idea.
 |---|---|
 | `project` | A project of this idea names the repository. `gh` is not asked. |
 | `create` | The repository does not exist. |
-| `empty` | It exists and has no commit. Or it has one branch with one commit, `README.md` is its only file, and GitHub made the commit: `committer.login` is `web-flow` and the first line of the message is `Initial commit`. Or its newest commit is the seed of this idea (12.32): a hand-off stopped before it made the project. |
+| `empty` | It exists and has no commit. Or it has one branch with one commit, `README.md` is its only file, and GitHub made the commit: `committer.login` is `web-flow` and the first line of the message is `Initial commit`. Or one of its newest 100 commits is the seed of this idea (12.32): a hand-off stopped before it made the project. Later commits can be there (12.51). |
 | `retired` | The entry has `"retired": true` (12.33). `gh` is not asked. |
 | `refused` | It cannot be used. `reason` says why. |
 
@@ -3436,7 +3437,7 @@ of the idea.
 
 The command reads GitHub with these calls, all of them reads:
 `gh repo view <owner>/<name> --json isEmpty,visibility`, and for a repository that is not empty
-`gh api repos/<owner>/<name>/commits?per_page=2`, `.../branches?per_page=2` and `.../contents`
+`gh api repos/<owner>/<name>/commits?per_page=100`, `.../branches?per_page=2` and `.../contents`
 (GitHub REST, "List commits" and "Get repository content"). The commit of the first call gives the
 committer and the message, so no further call reads them. A commit without a committer is not one
 of GitHub. A README that a person pushed, or made on the GitHub web page, is the state `refused`.
@@ -3493,7 +3494,8 @@ Each step sees by itself that it is done, so each is safe to run again.
    same repository that is there is taken.
 4. **The seed**: one commit `spec: seed from <idea slug> at <sha7>` on the default branch, pushed.
    A repository without a commit gets the branch that its clone names. When the newest commit of
-   the default branch is a seed of this idea, the step is done. Then a clone that has the default
+   the default branch is a seed of this idea at this commit of the plan, the step is done. A seed of
+   an older plan is replaced, or it stays with a warning (12.51). Then a clone that has the default
    branch checked out goes forward to it. A clone that could not do that is a failure before the
    push. It has a commit on that branch that `origin` does not have, or a changed or untracked file
    below `docs/specs/`: `the clone at <path> has work on <branch> that is not on origin; move it away first`.
@@ -3502,8 +3504,8 @@ Each step sees by itself that it is done, so each is safe to run again.
    two more keys, `idea` and `component` (the `name` of the entry). The same write adds the slug to
    `projects` of the idea.
 
-When an earlier run pushed the seed and the plan has a newer commit now, step 5 is followed by a new
-copy of the main plan (below).
+When an earlier run pushed a seed, step 5 is followed by a new copy of the main plan (below), if the
+target branch does not have the copy of this commit yet (12.51).
 
 The commit is made in a temporary worktree with the git identity of the clone. No hook of the
 repository runs. After a refused push nothing of the commit is left in the clone. Without an
@@ -3541,7 +3543,8 @@ The content comes from the commit of the plan, not from the files of the plannin
 This is a read-only copy of the plan "<name>" at commit <sha>. Do not change it here. The plan is changed with "idea amend" on the machine that holds the idea.
 ```
 
-A file that is in the repository already is never overwritten. A path that goes through a symbolic
+A file that is in the repository already is never overwritten, except the files of an older seed
+(12.51). A path that goes through a symbolic
 link is refused: `<path> is a symbolic link in the repository`.
 
 #### The end, and a second run
@@ -3736,7 +3739,8 @@ value that is not a boolean is the problem `<entry>: retired is not true or fals
 - The entry gets no repository, no client and no `gh` call for its repository.
 - Its `state` is `retired`, and its `reason` is null. `client` and `path` are those of its project,
   or null without one. `clients` does not list a client for it.
-- Its project stays as it is. It gets no new copy of the main plan.
+- Its project stays as it is. It gets no new copy of the main plan. A project that waits for its
+  transfer stops waiting (12.51).
 - `idea hand-off` lists it in `skipped`. The idea can be `handed-off` without a project for it.
 - No other entry shares a feature with it or is needed by it: not in `sharedFeatures` and `neededBy`,
   and not in the seed of a new repository.
@@ -4120,6 +4124,8 @@ plan-state.py: --spec-commit is not a full commit id or none
 plan-state.py: cannot read docs/specs/planning.json: <reason of the system>
 plan-state.py: cannot write docs/specs/planning.json: <reason of the system>
 ```
+
+For a project of another machine, `set`, `ask` and `answer` are refused (12.51).
 
 No command overwrites a file that is not valid. `<problem>` is one of these texts. `Q1` stands for the
 id, and `1` for the place in the list:
@@ -4801,6 +4807,7 @@ order.
 1. Read the cards of the board with `list --json --archived`.
 2. A directory of a card that is `done` or `archived` is removed. A card in another status keeps
    its directory. A directory of a card that is not on the board is kept and listed as unknown.
+   A `done` card whose verdict names a file in its directory keeps it, too (12.51).
 
 ```
 {"removed": [paths], "kept": [paths], "unknown": [paths], "freedBytes": n, "dryRun": bool}
@@ -5041,7 +5048,8 @@ Tests:
 - The other roles with a card have no skill that writes scratch files. They are the planning roles,
   and they have no skill of this repository. They are not changed.
 - `SCRATCH_PROFILES` in `cards.py` is `if-worker`, `if-checker`, `if-verifier`, `if-auditor`. So
-  `sweep` removes the directory of an auditor card that is `done` or `archived`.
+  `sweep` removes the directory of an auditor card that is `archived`, or `done` without a verdict
+  file in it (12.51).
 - The read-only guard already allows the command and a `write_file` into the directory. The guard is
   not changed.
 - The command makes the only directory that the auditor makes with `terminal`.
@@ -5053,10 +5061,9 @@ only then reads the `verdictFile`. So the command keeps the scratch directory of
 - The output then has `scratchRemoved` false and no `warnings`. The keys do not change.
 - A verdict without a `verdictFile`, or with a file in another place, changes nothing. The command
   removes the directory, as 12.43 says.
-- `sweep` removes a kept directory, because the card is `done`.
-
-Limit: `sweep` does not know whether the PM has read the file. A `sweep` that runs on the same board
-between `verify-verdict` and that read removes the file. The PM skill runs `sweep` only in Phase 0.
+- `sweep` keeps such a directory while the card is `done`, and removes it when the card is
+  `archived` (12.51). So a `sweep` between `verify-verdict` and the read of the file removes nothing
+  that the PM still needs.
 
 **The host of a URL.** `forge.py` ends the user part of a URL with a scheme at the last `@` before
 the next `/`. So the host of `https://user:***@ss@host.example/o/r.git` is `host.example`. The forms
@@ -5305,7 +5312,7 @@ This section extends 12.34 and 12.35. It adds a key to the output of 12.31.
    was to be made.
 
 **A project that waits** is a project of an entry that is not retired, whose owner is `local` and
-that has `sendTo` (12.35).
+that has `sendTo` (12.35). When the entry is retired, the next run ends the wait (12.51).
 
 #### The script
 
@@ -5373,6 +5380,127 @@ Every rule of 11.6 "Cleanup" holds. The plugin version stays `0.5.0` (12.32).
   comes after the question. The warnings: none, after a run, after a second run that sets
   `handed-off`, after "Refresh", after "Close" and after "All ideas"; a warning with `<b>` is text.
 
+### 12.51 Faults between the parts: the owner, an old seed, a retired project, `sweep`
+
+This section extends 12.20, 12.31, 12.32, 12.33, 12.37, 12.43, 12.46 and 12.50.
+
+**Causes** (issue #86). A code audit of `dev` at `b75102b` found faults between parts that were built
+apart.
+
+1. Only `cards.py` stopped on a machine that does not own the project (12.20). A PM or a planner in the
+   old clone made labels, set status labels and wrote `planning.json` before its first card command.
+2. A hand-off pushed the seed and failed before the project was registered. The plan was amended, and
+   the hand-off ran again. The copy of the main plan was new then. `spec.md` and `features/` were old,
+   and nothing said so.
+3. A project waited for its transfer, and an amendment retired its repository. No later run named the
+   project, and it kept `sendTo` for ever.
+4. `sweep` removed the directory of a `done` card whose verdict file nobody had read.
+5. README did not say that the hand-off needs a login of `git` over HTTPS. `gh` can use SSH. The first
+   push then failed after the repository was made.
+
+#### The owner
+
+The file `.issue-flow.hermes.local.json` of the clone can name an `owner` other than `local`.
+
+**`preflight.py`** then prints this line and nothing else, with exit code 0. It prints it also in a
+clone without `.issue-flow.json`. It does not run `git fetch`, and it does not call the forge:
+
+```
+issue-flow preflight: this project runs on machine 'thebeast'. Do no work here: no label, no comment, no card.
+```
+
+With `local`, without the key and without a readable file, the output is as before.
+`ISSUE_FLOW_PREFLIGHT=off` still switches the whole script off.
+
+**`plan-state.py`** refuses `set`, `ask` and `answer` with exit code 1 before any write. `show` and
+`resume` still read. The text is the one of `cards.py`:
+
+```
+plan-state.py: owner: this project is owned by machine 'thebeast'; run its cards there
+```
+
+A local file that cannot be read stops these three commands too, because the owner is not known:
+
+```
+plan-state.py: cannot read .issue-flow.hermes.local.json: it is not JSON
+plan-state.py: cannot read .issue-flow.hermes.local.json: <reason of the system>
+```
+
+**The skills.** `issue-flow-pm`, `project-planner`, `project-inherit`, `spec-to-issues`, `spec-update`
+and `project-review` have this rule at the start of their first phase:
+
+```
+When `.issue-flow.hermes.local.json` names an `owner` other than `local`, say that the project runs on that machine, and stop.
+```
+
+#### A seed of an older plan
+
+The state `empty` of 12.31 also holds for a repository with later commits after the seed of this idea.
+The script looks at the newest 100 commits. An older seed is not found, and the entry is `refused`.
+For an entry without a project, the run looks at the newest seed of this idea on the default branch:
+
+| The newest seed | What the run does |
+|---|---|
+| It is of this commit of the plan | The files stay. There is no new seed. |
+| It is of another commit, and it is the newest commit of the branch | A new seed commit on it, with the message of 12.32. `docs/specs/` is replaced as a whole by the files of the new seed. Files outside `docs/specs/` stay. |
+| It is of another commit, and other commits came after it | `docs/specs/spec.md` and `docs/specs/features/` stay. The copy of the main plan is replaced as in 12.32. The run gives the warning below. |
+
+```
+inventory-web: the repository has commits after its first plan, so docs/specs/spec.md and features/ stay as they are; compare them with docs/specs/program/
+```
+
+- The push has no force. When the branch moves during the run, `origin` refuses the push, the entry
+  fails, and nothing is overwritten. The next run finds the later commit and gives the warning.
+- A clone with work of its own is refused before the push, as in 12.32.
+- A `dev` branch gets only the new copy of the main plan. Its other files stay, so the run gives the
+  same warning.
+
+#### A retired repository whose project waits
+
+A run whose entries include a retired one ends the wait of its project. It removes `sendTo` and leaves
+the project here, also with `--machine`. It gives this warning. The next run finds no `sendTo` and gives
+none:
+
+```
+inventory-web: its repository is retired, so the project stays here; to move it: projects.py transfer --slug inventory-web --to thebeast
+```
+
+A dry run changes nothing.
+
+#### `sweep` and a verdict file
+
+`sweep` keeps the directory of a `done` card when the `verdictFile` of its last run lies below it. This
+is the rule of `verify-verdict` (12.46). The path is in `kept`. `sweep` removes the directory when the
+card is `archived`. It reads each `done` card that has a directory with `show --json`. When one of them
+cannot be read, the command exits 1 and removes nothing. The line is
+`cards.py: sweep: <last line of the failed show>`.
+
+#### README
+
+The section "From an approved plan to its projects" says once: run `gh auth setup-git` on the machine
+that makes the projects.
+
+The plugin version stays `0.5.0`.
+
+#### Tests
+
+- `tests/test_preflight.py` `PreflightTest`: the whole output for another owner, with and without
+  `.issue-flow.json`, and the calls of `git` and `gh`. The same output as before for `local`, for no
+  key and for a file that cannot be read.
+- `tests/test_plan_state.py` `OtherOwner`: each command that writes is refused, and the file is
+  unchanged; `show` and `resume` work; no directory is made; a local file that is not JSON.
+- `tests/test_skill_texts.py` `OtherOwnerTest`: the rule in the first phase of each of the six skills.
+  `ReadmeHandOffTest`: the sentence in README.
+- `tests/test_handoff.py` `SeedOfAnOlderPlan`: an amendment that changes a feature file, removes one
+  and adds one. `docs/specs/` equals the seed of a first run of the new plan. Files outside stay.
+  Another commit after the seed, with a new plan and with the same plan. A `dev` branch. A branch that
+  moves during the run. `Failures`: a newer plan without another change.
+- `tests/test_handoff.py` `OtherMachine`: a project that waits and whose repository is retired, with
+  the whole output of two runs; the same with `--machine`.
+- `tests/test_cards.py` `ScratchSkillTest`: `sweep` and `sweep --dry-run` with a verdict file in the
+  directory of a `done` card, then of the `archived` card; a verdict without a file there; a card that
+  cannot be read.
+
 ### 12.52 Faults between the parts: the seed, the restart, the review comments, a run that stops
 
 This section extends 12.31, 12.32, 12.33, 12.34, 12.37, 12.38 and 12.50, and 12.11.7.
@@ -5401,7 +5529,9 @@ The seed (12.32) has `docs/specs/planning.json`, too. It has the form of 12.37 w
 - "Next step" shows "Go on with the plan" (12.38), and `plan-state.py resume` names the next step.
 - `specCommit` is null because the seed is the first commit of the spec. So the last line of `resume`
   is `The spec changed after this state was written.`
-- A `planning.json` that is in the repository already stays, as each other file does (12.32).
+- A `planning.json` that is in the repository already stays, as each other file does (12.32). Only a new
+  seed on the seed of an older plan replaces it, with the whole of `docs/specs/` (12.51). The state then
+  starts again at `survey`.
 
 #### "Approve the spec" in the Spec view
 
