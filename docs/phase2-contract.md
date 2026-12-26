@@ -8143,12 +8143,12 @@ The other commits were only in the temporary folder. The lines without `$`, `✓
 
 #### The scan
 
-The step before a promotion (12.69) ran at commit `879d75823f272fce9060c53c68785b9ec71db2cc`, which has this README and this section without the
-output below. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
+The step before a promotion (12.69) ran at commit `05d5a3c4004d8c03e7f558c6cdccb960d849184c`, which has this README, the change of 12.72 and
+this section with an earlier result. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
 
 ```
 $ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
-commit 879d75823f272fce9060c53c68785b9ec71db2cc, 146 files
+commit 05d5a3c4004d8c03e7f558c6cdccb960d849184c, 146 files
 plugin-guard-v17: safe, {"low": 121, "medium": 295}
 ```
 
@@ -8162,8 +8162,8 @@ new: issue-flow/projects.py
 new: plugins/issue-flow-projects/dashboard/plugin_api.py
 ```
 
-After the commit of the probe, three paragraphs of the README got other words. No line of a code block changed. The commits are
-on the branch of #137. After a squash, `git fetch origin pull/141/head` gets them.
+The probe ran again at this commit, with the same lines and the same results. Only the object of `update` has one more key there, `"open": []`
+(12.72). The commits are on the branch of #137. After a squash, `git fetch origin pull/141/head` gets them.
 
 #### Tests
 
