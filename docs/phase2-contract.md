@@ -8091,7 +8091,7 @@ oversight agent says `default` in place of `planner`, so that its lines keep the
 
 #### Where each command was run
 
-"The probe" is a run with the real Hermes 1.1.0 at commit `9708814c74302c364175cdcf247943d7b69923d4`. It took each line out of the README of
+"The probe" is a run with the real Hermes 1.1.0 at commit `aa30533082ab40c52784e7da992c1df9a8bea2ef`. It took each line out of the README of
 that commit. The place was a temporary home as in 12.63: `HOME` was the new folder, `HERMES_HOME` was not set, and there was no
 network. The active profile was `if-qa`, not the default one. In the probe, `file://<probe>/origin` took the place of
 `Sniper7Kills-LLC/issue-flow-hermes`. That was a local clone of this repository, and it was the only change besides the commit id.
@@ -8115,65 +8115,101 @@ No run used the address on GitHub. The probe also ran `hermes -p default plugins
 `hermes -p default plugins remove issue-flow` alone, which stand in the text of points 5 and 6. `hermes -p default plugins update issue-flow`
 of point 4 was not run in this form: 12.63 ran `hermes plugins update` with the small plugin.
 
-The output of the probe, shortened to the lines that show the result. Each command ended with exit 0:
+The probe also ran two lines of point 4: `install.sh --all` after an edited guard entry, and `./install.sh` of an older clone.
+Not run there: a guard beside other hooks, a skill that is dropped, and a profile without a role. The tests of 12.71 run these with a fake
+`hermes`.
+
+The output of the probe, shortened to the lines that show the result. `…` stands for a part that is left out. Each command ended with exit 0:
 
 ```
 $ hermes -p default plugins install file://<probe>/origin --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
 ✓ Plugin issue-flow enabled.
-if-qa: SOUL.md kept: <probe>/home/.hermes/profiles/if-qa/SOUL.md is non-empty and differs from profiles/if-qa/SOUL.md (use --force-soul to overwrite)
-issue-flow 9708814 is installed. No restart is needed.
+OPEN: the SOUL.md of if-qa was edited and stays; the new text is in <probe>/home/.hermes/plugins/issue-flow/profiles/if-qa/SOUL.md
+issue-flow aa30533 is installed. No restart is needed.
 registry, settings, config.yaml and SOUL.md are the same
 $ hermes plugins list --user --plain
 (no issue-flow)
 $ hermes -p default plugins list --user --plain
 enabled          git      0.1.0    issue-flow
 not enabled      user     0.1.0    issue-flow-oversight
-not enabled      user     0.6.0    issue-flow-projects
+not enabled      user     0.6.1    issue-flow-projects
 $ hermes -p default plugins enable issue-flow-projects
 ✓ Plugin issue-flow-projects enabled.
 $ bash ~/.hermes/plugins/issue-flow/install.sh --all --force-soul
-issue-flow 9708814 is installed. No restart is needed.
+issue-flow aa30533 is installed. No restart is needed.
 SOUL.md of if-qa is the one of the repository
 
-== a new commit 30fc83c, the update check and one poll of the idle tasks; then the pin to it, and a newer commit
-$ hermes -p default plugins install file://<probe>/origin --force --ref 30fc83c7225d49ba63fd0371ac7066f8eaaacfd6
-check: issue-flow class=git update=False pinned @ 30fc83c7225d
+== a new commit 26d4389, the update check and one poll of the idle tasks: it is in use
+== an edited SOUL.md of if-qa, an edited guard entry of if-checker, a new commit 0c61e90 and the update check
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+"message": "issue-flow 0c61e90 is in use. 2 points need a person: the SOUL.md of if-qa was edited and stays; …; the guard entry of if-checker in config.yaml was edited and stays."
+$ bash ~/.hermes/plugins/issue-flow/install.sh --all
+if-checker: guard entry replaced in config.yaml
+OPEN: the SOUL.md of if-qa was edited and stays; …
+issue-flow 0c61e90 is installed. No restart is needed.
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "current", …, "message": "issue-flow 0c61e90 is in use.", "open": []}
+
+== ./install.sh of a clone at aa30533: the older SKILL.md is in place
 $ python3 ~/.hermes/issue-flow/projects.py version
-"message": "issue-flow 30fc83c is in use. The install is pinned."
+{"applied": null, …, "message": "The commit in use is not known. The checkout has 0c61e90, which is not in use yet. …"}
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+"message": "issue-flow 0c61e90 is in use. 1 point needs a person: the SOUL.md of if-qa was edited and stays; …"
+SKILL.md: the newest one
 
-== the way back to 9708814
-$ hermes -p default plugins install file://<probe>/origin --force --ref 9708814c74302c364175cdcf247943d7b69923d4 && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
-{"state": "applied", "applied": "9708814c74302c364175cdcf247943d7b69923d4", "checkout": "9708814c74302c364175cdcf247943d7b69923d4", "restart": false, "message": "issue-flow 9708814 is in use."}
+== the pin to 0c61e90, and a newer commit 79f6c7c
+$ hermes -p default plugins install file://<probe>/origin --force --ref 0c61e908d7a1b58ce841ba7369fd3e819855fcdd
+check: issue-flow class=git update=False pinned @ 0c61e908d7a1
+$ python3 ~/.hermes/issue-flow/projects.py version
+"message": "issue-flow 0c61e90 is in use. The install is pinned."
 
-== an install with --force and without --ref: the checkout stays at 9708814
+== the way back to aa30533
+$ hermes -p default plugins install file://<probe>/origin --force --ref aa30533082ab40c52784e7da992c1df9a8bea2ef && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "applied", …, "restart": false, "message": "issue-flow aa30533 is in use. 1 point needs a person: …"}
+
+== an install with --force and without --ref: the checkout stays at aa30533
 
 == main again
 $ hermes -p default plugins remove issue-flow && hermes -p default plugins install file://<probe>/origin --enable
 ✓ Plugin issue-flow enabled.
 $ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
-{"state": "applied", "applied": "0b8487bba7b4ef87fca226257f5709df18fb8cb6", "checkout": "0b8487bba7b4ef87fca226257f5709df18fb8cb6", "restart": false, "message": "issue-flow 0b8487b is in use."}
+{"state": "applied", …, "restart": false, "message": "issue-flow 79f6c7c is in use. 1 point needs a person: …"}
 
-== no updates for all plugins, then a new commit 0220807 and the update check
+== no updates for all plugins, then a new commit 08e2ef2 and the update check
 $ hermes -p default plugins auto-update off
 Plugin auto-update: off (checked every 24h by the gateway; updates load in new sessions)
 $ python3 ~/.hermes/issue-flow/projects.py version
-"message": "issue-flow 0b8487b is in use. main is ahead: 0220807."
+"message": "issue-flow 79f6c7c is in use. main is ahead: 08e2ef2."
 
 $ hermes -p default plugins remove issue-flow
 the checkout is gone
 the files in use stay
+
+== the line of point 1 again, then off this machine
+$ bash ~/.hermes/plugins/issue-flow/install.sh --all --uninstall
+ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p default plugins remove issue-flow
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "off", …, "message": "issue-flow was uninstalled on this machine, and nothing is updated. Remove the plugin: hermes -p default plugins remove issue-flow", "open": []}
+$ hermes -p default plugins remove issue-flow
+gone: plugins/issue-flow
+gone: plugins/issue-flow-projects
+gone: plugins/issue-flow-oversight
+gone: issue-flow/projects.py
+there: issue-flow/projects.json
+gone: profiles/if-worker/skills/issue-flow-worker
+there: profiles/if-worker/SOUL.md
 ```
 
 The other commits were only in the temporary folder. The lines without `$`, `✓` or a program name are from the probe itself.
 
 #### The scan
 
-The step before a promotion (12.69) ran at commit `05d5a3c4004d8c03e7f558c6cdccb960d849184c`, which has this README, the change of 12.72 and
-this section with an earlier result. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
+The step before a promotion (12.69) ran at commit `03dcee5e099a9283389dfa5ae6f71d08ddec638c`, which has this README, the changes of 12.71 and
+12.72, and this section with an earlier result. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
 
 ```
 $ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
-commit 05d5a3c4004d8c03e7f558c6cdccb960d849184c, 146 files
+commit 03dcee5e099a9283389dfa5ae6f71d08ddec638c, 146 files
 plugin-guard-v17: safe, {"low": 121, "medium": 295}
 ```
 
@@ -8187,8 +8223,8 @@ new: issue-flow/projects.py
 new: plugins/issue-flow-projects/dashboard/plugin_api.py
 ```
 
-The probe ran again at this commit, with the same lines and the same results. Only the object of `update` has one more key there, `"open": []`
-(12.72). The commits are on the branch of #137. After a squash, `git fetch origin pull/141/head` gets them.
+The probe ran at the commit before this one. Its command lines are the same, and only two sentences of the README differ.
+The commits are on the branch of #137. After a squash, `git fetch origin pull/141/head` gets them.
 
 #### Tests
 
