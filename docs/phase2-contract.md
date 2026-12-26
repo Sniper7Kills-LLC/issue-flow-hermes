@@ -9747,7 +9747,8 @@ can lack it, and each other command then works as before.
 - `set --discord-channel <id>` and `discord file-chats` write it when it is missing.
 - The id comes from `hermes project show <slug>`, with `HERMES_HOME` set to the home of the PM profile. A project with another
   primary folder is another project, and it does not count (12.17).
-- When no id is found, nothing is written, and the warning is:
+- When no id is found, the key is not written. Where chats are to be filed, the text is this one. `add` without a channel
+  gives only the warnings of 12.17:
 
 ```
 the Hermes project of <slug> was not found in the profile <pm>; its chats are not filed
@@ -9841,6 +9842,9 @@ Each chat of <slug> is filed already.
 <slug> has no chat in its Discord channel yet.
 ```
 
+The second one also comes when the chats that are left are in another project, or in none because a person took them out.
+`elsewhere` counts them.
+
 A failure does not stop the other chats. With `failed` above 0, `message` is the first of these sentences, also with 0 filed
 chats, and then this one:
 
@@ -9862,6 +9866,8 @@ and before it files a chat:
 | The plugin is not there or not enabled | `the plugin issue-flow-channels is not enabled in the profile <pm>` |
 | No gateway takes a call for the PM profile | `the gateway of this machine does not run; start it and run discord file-chats again` |
 
+- An unknown slug, a missing PM profile and a `hermes plugins list` that fails stop it too, with the texts that the other
+  commands have for them.
 - The plugin is looked up with `hermes plugins list --json --user`, and the gateway with `hermes gateway tickets --serve`
   without input. Both run in the home of the PM profile and change nothing. The second one never starts a gateway and makes
   no ticket (`hermes_cli/gateway_runtime_tickets.py:122`).
@@ -9876,9 +9882,10 @@ and before it files a chat:
   `<n> chats were not filed: <reason of the first one>.`
 - Until `install.sh` brings the plugin (the second part of #149), the warning on the plugin is the normal case.
 - A transfer uses `add` on the target when the target has no entry (12.23), so it files the chats there. The warning is in the
-  output of the transfer. A hand-off makes a new channel, so it files nothing.
-- `set --discord-channel none` and `remove` leave the chats where they are, and call nothing for them. `set` without
-  `--discord-channel` calls nothing either.
+  output of the transfer.
+- A hand-off files no chat that is there. When it uses a channel again that has chats, run `discord file-chats` once.
+- `set --discord-channel none` and `remove` leave the chats where they are. `set` without `--discord-channel` files no chat
+  either.
 
 Nothing here writes into `state.db` or `projects.db`. The gateway does that, after the call.
 

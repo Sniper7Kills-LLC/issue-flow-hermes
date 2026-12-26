@@ -3405,12 +3405,14 @@ class FileChats(OwnerBase):
     def make_db(self, *rows):
         con = sqlite3.connect(str(self.pm / "state.db"))
         con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, chat_id TEXT, chat_type TEXT, origin_json TEXT, "
-                    "title TEXT, started_at REAL, archived INTEGER, hidden INTEGER, parent_session_id TEXT, project_id TEXT)")
+                    "title TEXT, started_at REAL, archived INTEGER, hidden INTEGER, parent_session_id TEXT, project_id TEXT, "
+                    "ended_at REAL)")
         for number, row in enumerate(rows):
             row = {**dict(source="discord", chat_id=CHANNEL, chat_type="group", origin_json=None, title="SECRET TITLE",
-                          started_at=number, archived=0, hidden=0, parent_session_id=None, project_id=None), **row}
+                          started_at=number, archived=0, hidden=0, parent_session_id=None, project_id=None, ended_at=None),
+                   **row}
             con.execute("INSERT INTO sessions VALUES (:id,:source,:chat_id,:chat_type,:origin_json,:title,:started_at,"
-                        ":archived,:hidden,:parent_session_id,:project_id)", row)
+                        ":archived,:hidden,:parent_session_id,:project_id,:ended_at)", row)
         con.commit()
         con.close()
 
@@ -3452,6 +3454,9 @@ class FileChats(OwnerBase):
         self.assertEqual((1, "", f"projects.py: {error}\n"), (r.returncode, r.stdout, r.stderr))
         self.assertEqual(before, (self.registry.read_bytes(), self.projects() if (self.pm / "state.db").exists() else None))
         self.assertEqual([], self.filing())
+        # Nothing that changes something was called: these three only read.
+        reads = (["project", "show", "widgets"], ["plugins", "list", "--json", "--user"], ["gateway", "tickets", "--serve"])
+        self.assertEqual([], [call for call in self.calls() if call not in reads])
 
     # -- discord file-chats --
     def test_files_the_chats_of_the_channel_and_of_its_threads(self):
@@ -3530,9 +3535,15 @@ class FileChats(OwnerBase):
                      dict(id="other-platform", source="telegram"), dict(id="cli", source="cli", chat_id=None),
                      dict(id="direct", chat_id=self.DM, chat_type="dm", origin_json='{"chat_id": "%s"}' % self.DM),
                      dict(id="broken", chat_id=self.THREAD, origin_json="{"), dict(id="list", chat_id=None, origin_json="[1]"),
-                     dict(id="archived", archived=1), dict(id="hidden", hidden=1))
-        self.assertEqual(self.out("2 chats were filed under the project widgets.", filed=2), self.file())
-        self.assertEqual([("archived", "p_fake"), ("hidden", "p_fake")], self.filing())
+                     dict(id="app", source="desktop", chat_id=None),
+                     dict(id="direct-other", chat_id="523456789012345678", chat_type="dm"),
+                     dict(id="archived", archived=1), dict(id="hidden", hidden=1),
+                     self.thread("archived-thread", archived=1), self.thread("hidden-thread", hidden=1),
+                     dict(id="ended", ended_at=9.0))
+        filed = ["archived", "hidden", "archived-thread", "hidden-thread", "ended"]
+        self.assertEqual(self.out("5 chats were filed under the project widgets.", filed=5), self.file())
+        self.assertEqual([(chat, "p_fake") for chat in filed], self.filing())
+        self.assertEqual(filed, [chat for chat, project in self.projects().items() if project])
 
     def test_the_database_is_only_read(self):
         self.bound()
