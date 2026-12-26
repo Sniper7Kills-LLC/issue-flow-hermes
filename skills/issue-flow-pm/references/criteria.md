@@ -41,6 +41,11 @@ again before the first launch (SKILL.md, Stage B step 3).
    - Bad: One issue adds the endpoint, and its criterion needs the page. A second issue adds the
      page, and its criterion needs the endpoint.
    - Good: One issue adds the endpoint and the page.
+9. **One criterion says who can read a published result, and what is not in it.** This applies
+   to an issue that pushes, publishes, uploads or sends something.
+   - Bad: The hand-off copies the plan into each repository.
+   - Good: The hand-off copies the plan only into private repositories. A public repository gets
+     no file of the plan.
 
 When a criterion breaks a point, change its form, and keep what it demands. When the repair
 needs another demand, that is a question of the product. Ask it, and do not guess (SKILL.md,

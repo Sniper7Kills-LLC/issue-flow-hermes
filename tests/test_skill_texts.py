@@ -3,8 +3,10 @@
 No script enforces these rules, so a lost sentence changes each run and nothing else shows it.
 """
 
+import importlib.util
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -252,7 +254,23 @@ class CheckerSummaryTest(TextCase):
 class CriteriaListTest(TextCase):
     """How to write criteria, and the places that send a reader there (12.29)."""
 
-    def test_the_list_has_its_eight_points_with_a_bad_and_a_good_example(self):
+    def test_no_text_gives_the_old_number_of_points(self):
+        for path in sorted(SKILLS.rglob("*.md")) + sorted((ROOT / "references").glob("*.md")):
+            with self.subTest(file=str(path.relative_to(ROOT))):
+                self.assertNotRegex(flat(path.read_text(encoding="utf-8")),
+                                    r"(?i)\b(eight|8) points\b")
+
+    def test_point_9_names_the_readers_of_a_result(self):
+        text = read("issue-flow-pm/references/criteria.md")
+        self.assert_rules(text[text.index("\n9. "):], [
+            "**One criterion says who can read a published result, and what is not in it.** This "
+            "applies to an issue that pushes, publishes, uploads or sends something.",
+            "- Bad: The hand-off copies the plan into each repository.",
+            "- Good: The hand-off copies the plan only into private repositories. A public "
+            "repository gets no file of the plan.",
+        ])
+
+    def test_the_list_has_its_nine_points_with_a_bad_and_a_good_example(self):
         text = read("issue-flow-pm/references/criteria.md")
         points = re.split(r"\n(?=\d+\. )", text)[1:]
         self.assertEqual([re.match(r"(\d+)\. \*\*(.+?)\*\*", flat(p)).groups() for p in points], [
@@ -265,6 +283,7 @@ class CriteriaListTest(TextCase):
                   "artifact."),
             ("7", "One acceptance section for each issue."),
             ("8", "Two issues that cannot pass without each other are one member."),
+            ("9", "One criterion says who can read a published result, and what is not in it."),
         ])
         for point in points:
             with self.subTest(point=point[:40]):
@@ -302,6 +321,105 @@ class CriteriaListTest(TextCase):
             "breaks a point, rewrite it in the issue body, and post a decision comment that names "
             "the point.",
         ])
+
+
+class PlanRulesTest(TextCase):
+    """What the PM writes into a plan before the first launch (12.60)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.step = between(read("issue-flow-pm/SKILL.md"),
+                           "3. **Plan + claim, per issue (PM):**",
+                           "4. **Cross-check the batch's plans")
+
+    def test_a_plan_says_who_can_read_the_result(self):
+        self.assert_rules(self.step, [
+            "**Who can read the result.** For an issue that pushes, publishes, uploads or sends "
+            "something, the plan comment has the line `Readers: <who can read the result>; must "
+            "not see: <what>`.",
+            "Before the launch, write the same demand into the issue as an acceptance criterion "
+            "([criteria.md](references/criteria.md) point 9).",
+            "When you cannot say who may read the result, that is a product question (Stage A "
+            "step 4), and the issue does not start.",
+        ])
+
+    def test_the_present_code_is_read_before_it_is_described(self):
+        self.assert_rules(self.step, [
+            "**Look before you describe the present code.** Before the issue or the plan says "
+            "\"as today\" or \"with the present message\", open that function at the base branch "
+            "and quote what is there.",
+        ])
+
+
+class PromotionTest(TextCase):
+    """The way from dev to live (12.60)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.section = between(cls.skill, "### Promotion to live", "## Stage D")
+
+    def test_the_section_stands_between_stage_c2_and_stage_d(self):
+        order = [self.skill.index("\n" + line) for line in
+                 ("### C2", "### Promotion to live", "## Stage D")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("**Promotion to live** (dev ≠ live)", self.skill)
+
+    def test_the_hard_rule_on_direct_pushes_keeps_the_reviewed_head(self):
+        self.assert_rules(self.skill, [
+            "Nothing else. While a promotion is reviewed or waits for its approval, none of them "
+            "goes to dev (*Promotion to live* point 4).",
+        ])
+
+    def test_the_section_has_its_rules(self):
+        self.assert_rules(self.section, [
+            "The promotion is never automatic.",
+            "The `dev → live` pull request goes through the same gates as a batch pull request.",
+            "1. **One open promotion pull request for the project.**",
+            "When one is open, update it. Do not open a second one.",
+            "2. **Before the review, one auditor card reads the end state of dev.**",
+            "`conventions`: `Report only faults between two parts.` When an earlier auditor read "
+            "dev, name what it read.",
+            "`recentWork`: the issues that closed since the last promotion.",
+            "A project without an app to walk through needs this card, too.",
+            "3. **The request for the review names the exact head** of dev.",
+            "reproduce each finding;",
+            "run the reproductions of an earlier review again at the new head;",
+            "say for each finding: \"fix before the merge\" or \"can wait\".",
+            "4. **The reviewed head does not move.** While a review runs, or while the merge waits "
+            "for its approval, merge nothing into dev and push nothing to it. New work stays on "
+            "its integration branch.",
+            "A finding that must be fixed before the merge goes into dev through the usual gates, "
+            "and the new head gets a new review.",
+            "A finding that can wait becomes an issue, when it passes the filing gate. It goes on "
+            "an integration branch that stays out of dev until the promotion is merged.",
+            "6. **The merge names the reviewed head and is a merge commit.**",
+            "`gh pr merge <pr> --merge --subject \"<title> (#<pr>)\" --body \"\" "
+            "--match-head-commit <sha>`",
+            "On Gitea, read the head directly before the merge, and stop when it differs "
+            "(Stage C2 step 5).",
+            "Do not delete dev.",
+            "The operator allows the merge, whatever `prAuthority` says.",
+            "In an unattended run it is an operator step (*Unattended run* point 4).",
+        ])
+
+    def test_the_auditor_command_is_one_that_cards_py_accepts(self):
+        commands = re.findall(r"`python3 \$\{HERMES_SKILL_DIR\}/scripts/cards\.py (review-card [^`]+)`",
+                              self.section)
+        self.assertEqual(commands, ["review-card --role auditor --run <YYYY-MM-DD>-<slug> "
+                                    "--brief-file <file> --tier standard"])
+        spec = importlib.util.spec_from_file_location(
+            "cards_for_texts", SKILLS / "issue-flow-pm/scripts/cards.py")
+        cards = importlib.util.module_from_spec(spec)
+        keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        try:
+            spec.loader.exec_module(cards)
+        finally:
+            sys.dont_write_bytecode = keep
+        words = commands[0].replace("<YYYY-MM-DD>-<slug>", "2026-01-02-promotion").split()
+        args = cards.build_parser().parse_args(words)
+        self.assertEqual((args.command, args.role, args.tier), ("review-card", "auditor", "standard"))
+        self.assertTrue(cards.RUN_ID_RE.fullmatch(args.run))
 
 
 class FailedCheckTest(TextCase):
@@ -425,6 +543,20 @@ class BatchGateTest(TextCase):
         self.assertLess(self.merge.index("Ask the operator to change the base"),
                         self.merge.index("merge the batch PR"))
 
+    def test_the_batch_merge_names_the_tested_head(self):
+        self.assert_rules(self.merge, [
+            "**The merge of a batch pull request names the head that was tested.**",
+            "On GitHub, give it to the merge as `--match-head-commit <sha>`.",
+            "GitHub refuses the merge when the head of the pull request is another commit. Then "
+            "test again: run steps 1 and 3 on the new head.",
+            "On Gitea, `references/forge.md` has no such option.",
+            "Read the head of the pull request directly before the merge with `tea api "
+            "/repos/{owner}/{repo}/pulls/<pr> | jq -r .head.sha`.",
+            "When it differs from `<sha>`, stop: do not merge, and test again.",
+            "`gh pr merge <pr> --merge --subject \"<title> (#<pr>)\" --body \"\" "
+            "--match-head-commit <sha>` for a batch PR",
+        ])
+
     def test_the_teardown_keeps_a_branch_that_is_still_a_base(self):
         self.assert_rules(self.teardown, [
             "delete the integration branch, but only when no open pull request has it as its "
@@ -479,6 +611,8 @@ class BatchingReferenceTest(TextCase):
             "A member that moves to another batch has the same order.",
             "On Gitea, the operator changes the base before the merge, and the batch is held "
             "until it is done.",
+            "The merge names the tested head: `--match-head-commit <sha>` on GitHub. On Gitea, "
+            "read the head directly before the merge, and stop when it differs.",
         ])
         self.assert_rules(between(text, "## Branch lifecycle", "## "), [
             "the integration branch is deleted at batch merge, but only when no open pull "

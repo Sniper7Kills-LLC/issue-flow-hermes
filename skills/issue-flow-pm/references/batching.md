@@ -280,6 +280,8 @@ Batch complete = every member `status:batched` or terminally parked.
    A member that moves to another batch has the same order. On Gitea, the operator changes the
    base before the merge, and the batch is held until it is done. The commands and the repair
    are in SKILL.md Stage C2 step 5.
+   The merge names the tested head: `--match-head-commit <sha>` on GitHub. On Gitea, read the
+   head directly before the merge, and stop when it differs.
    Then merge `--merge` (preserves per-member squashed commits; `--squash` only if the
    project's history style demands one commit), always with an explicit subject and an
    **empty** body, then `git fetch <remote> dev -q` and check `<remote>/dev`'s head for the
