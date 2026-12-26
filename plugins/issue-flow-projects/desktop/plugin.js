@@ -1385,8 +1385,13 @@ function handOff(open) {
   return 'I have no comments. The spec is approved.'
 }
 
-// Opens the PM conversation through api.openPm (the page's one door to host.openSession). `text` is put in the message
-// box of that conversation, never sent; '' only opens it. Returns [{busy, note}, run(text)].
+function resumePrompt(project) {
+  const plan = project.state && project.state.planning
+  const skill = plan && plan.skill === 'project-inherit' ? 'project-inherit' : 'project-planner'
+  return 'Load the skill ' + skill + ' and go on with the plan of this project. Repository: ' + project.path + '. Work in that folder.'
+}
+
+// Only a new chat needs the instructions to resume the plan.
 function usePmOpen(api, session) {
   const [state, setState] = useState({ busy: false, note: '' })
   const alive = useRef(true)
@@ -1397,11 +1402,12 @@ function usePmOpen(api, session) {
       alive.current = false
     }
   }, [])
-  function run(text) {
-    if (asking.current || !session) return
+  function run(text, newProfile) {
+    if (asking.current) return
     asking.current = true
     setState({ busy: true, note: '' })
-    api.openPm(session, text).then(result => {
+    const request = newProfile ? api.openChat(text, newProfile) : api.openPm(session, text)
+    request.then(result => {
       asking.current = false
       if (alive.current) setState({ busy: false, note: result.message })
     })
@@ -1592,6 +1598,9 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
   }
 
   const data = show.data
+  const newChat = !idea && !session && data && data.status !== 'approved'
+  const profile = pmProfile || 'if-pm'
+  const draft = newChat ? resumePrompt(project) + '\n' + handOff(data.open) : ''
   const loadingShow = show.state === 'loading'
   const working = busy !== ''
   const where = idea
@@ -1694,7 +1703,8 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
                 span(S.quiet, where),
                 div(S.row,
                   sbtn('Copy the text', () => copy(handOff(data.open)), copying),
-                  session ? sbtn(data.open > 0 ? 'Ask for a revision' : 'Approve the spec', () => openPm(handOff(data.open)), opened.busy) : null,
+                  session || newChat ? sbtn(data.open > 0 ? 'Ask for a revision' : 'Approve the spec',
+                    () => newChat ? openPm(draft, profile) : openPm(handOff(data.open)), opened.busy) : null,
                   session ? sbtn('Open the PM conversation', () => openPm(''), opened.busy) : null,
                   copyNote ? span(S.quiet, copyNote) : null),
                 session ? span(S.quiet, 'Opens the conversation with the PM (' + (session.title || session.id) + ') and puts the text in its message box. You send it.') : null,

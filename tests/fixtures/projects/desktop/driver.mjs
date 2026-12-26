@@ -898,12 +898,13 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   const counts = () => Object.fromEntries(PM_LABELS.map(l => [l, count(l)]))
   const snapshot = h => ({ opened: JSON.parse(JSON.stringify(host().opened)), drafts: JSON.parse(JSON.stringify(host().drafts)), toasts: JSON.parse(JSON.stringify(host().toasts)), clip: h.clipboard.slice(), newChats: host().newChats.length })
   // a loaded page whose pm-session requests are answered: gadgets (spec) and widgets (plan) with `sessions`
-  async function withPm(sessions = { gadgets: SESSION, widgets: SESSION }, spec = SPEC, ctxOpts = {}) {
+  async function withPm(sessions = { gadgets: SESSION, widgets: SESSION }, spec = SPEC, ctxOpts = {}, gadgets = {}) {
     resetHost()
+    const projects = REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, ...gadgets } : p)
     const h = makeCtx('pending', ctxOpts); mountRoot(h)
     await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
-    await reply(h, '/projects?cards=false', { projects: REGISTRY })
-    await reply(h, '/projects?cards=true', { projects: REGISTRY.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
+    await reply(h, '/projects?cards=false', { projects })
+    await reply(h, '/projects?cards=true', { projects: projects.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
     await reply(h, '/discord/channels', CHANNELS)
     for (const slug of ['widgets', 'gadgets', 'zed']) {
       if (!h.calls.some(c => !c.done && c.path === '/projects/' + slug + '/pm-session')) continue
@@ -930,7 +931,16 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     s.asked = h.calls.filter(c => c.path.endsWith('/pm-session')).map(c => [c.options.method, c.path, c.options.body === undefined ? null : c.options.body])
   }
 
-  // no session: the present controls, unchanged
+  s.fresh = []
+  for (const discordChannel of [null, '123456789012345678']) {
+    for (const open of [0, 1]) {
+      const h = await withPm({}, open ? SPEC : { ...SPEC, open, comments: [] }, {}, { discordChannel })
+      const before = h.calls.length
+      await clickLast(open ? 'Ask for a revision' : 'Approve the spec')
+      s.fresh.push({ ...snapshot(h), profiles: host().newChats.slice(), requests: h.calls.length - before })
+    }
+  }
+  // A failed lookup also counts as no session.
   {
     const h = await withPm({ gadgets: null, widgets: null })
     s.noSession = { counts: counts(), text: pageText().includes('puts the text in its message box'), snap: snapshot(h), handOff: pageText().includes('I left 1 review comment on the spec. Revise.') }
