@@ -17,6 +17,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -143,7 +144,7 @@ class DryRun(HandOffBase):
                  "client": "acme-labs", "path": str(data / "acme-labs" / "stock-scanner"), "visibility": "private",
                  "branchModel": "trunk", "features": [], "sharedFeatures": [], "needs": ["inventory-api"],
                  "neededBy": [], "state": "create", "reason": None, "sendTo": None},
-            ]}
+            ], "warnings": []}
 
     def test_prints_the_object_and_writes_nothing(self):
         self.github(acme__inventory_web={"commits": 0})
@@ -442,6 +443,8 @@ NAMES = ["inventory-api", "inventory-web", "Stock Scanner"]
 SLUGS = ["inventory-api", "inventory-web", "stock-scanner"]
 REPOSITORIES = ["acme/inventory-api", "acme/inventory-web", "acme-labs/stock-scanner"]
 RENDER = ROOT / "skills" / "project-planner" / "scripts" / "render-spec.py"
+PLAN_STATE = RENDER.with_name("plan-state.py")
+PLUGIN_API = ROOT / "plugins" / "issue-flow-projects" / "dashboard" / "plugin_api.py"
 MAIN_SPEC = """---
 name: Inventory
 status: approved
@@ -538,9 +541,15 @@ class WriteBase(HandOffBase):
             project.pop("addedAt")
         boards = json.loads(self.state.read_text())
         boards.pop("fail", None)
+        def tree(repository):
+            """The blobs, and the state of the plan without its time."""
+            blobs = self.git("ls-tree", "-r", "HEAD", cwd=self.bare(repository)).splitlines()
+            state = json.loads(self.show(repository, "docs/specs/planning.json"))
+            del state["updatedAt"]
+            return [line for line in blobs if not line.endswith("\tdocs/specs/planning.json")], state
+
         return {"registry": data, "hermes": boards,
-                "github": {r: (self.messages(r), self.git("rev-parse", "HEAD^{tree}", cwd=self.bare(r)))
-                           for r in REPOSITORIES},
+                "github": {r: (self.messages(r), tree(r)) for r in REPOSITORIES},
                 "clones": {str(self.clone(n)): (self.git("status", "--porcelain", "--branch", cwd=self.clone(n)),
                                                 self.git("worktree", "list", cwd=self.clone(n)).count("\n"),
                                                 self.git("branch", "--format=%(refname)", cwd=self.clone(n)))
@@ -574,8 +583,8 @@ class HandOff(WriteBase):
         for repository, features in zip(REPOSITORIES, (FEATURES[:2], (FEATURES[0], FEATURES[2]), ())):
             with self.subTest(repository=repository):
                 self.assertEqual(self.messages(repository), [f"spec: seed from inventory at {sha[:7]}", "Initial commit"])
-                self.assertEqual(self.files(repository), ["README.md", *(f"docs/specs/{f}" for f in features), *copy,
-                                                          "docs/specs/spec.md"])
+                self.assertEqual(self.files(repository), ["README.md", *(f"docs/specs/{f}" for f in features),
+                                                          "docs/specs/planning.json", *copy, "docs/specs/spec.md"])
                 self.assertEqual(self.show(repository, "docs/specs/program/README.md"),
                                  f'This is a read-only copy of the plan "Inventory" at commit {sha}. Do not change it '
                                  'here. The plan is changed with "idea amend" on the machine that holds the idea.\n')
@@ -591,6 +600,32 @@ class HandOff(WriteBase):
             self.assertEqual(self.git("status", "--porcelain", "--branch", cwd=self.clone(n)), "## main...origin/main\n")
             self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.clone(n)),
                              self.git("rev-parse", "HEAD", cwd=self.bare(REPOSITORIES[n])))
+
+    def test_the_state_of_the_plan_of_each_seed(self):
+        """Contract 12.52: the real plan-state.py reads the seed, and a new session knows the next step."""
+        self.ok(*self.RUN)
+        for n, slug in enumerate(SLUGS):
+            with self.subTest(slug=slug):
+                def plan_state(command):
+                    r = subprocess.run([sys.executable, "-B", str(PLAN_STATE), command, "--path", str(self.clone(n))],
+                                       capture_output=True, text=True, env=self.env)
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    return json.loads(r.stdout)
+
+                state = plan_state("show")
+                self.assertEqual(state, json.loads(self.show(REPOSITORIES[n], "docs/specs/planning.json")))
+                at = state["updatedAt"]
+                self.assertEqual(state, {
+                    "version": 1, "skill": "project-planner", "stage": "survey", "waitingFor": None, "questions": [],
+                    "specCommit": None, "updatedAt": at,
+                    "next": "Read docs/specs/program/, then finish the spec of this repository."})
+                self.assertEqual(plan_state("resume"), {"text": (
+                    "The plan is at the stage survey. The skill project-planner looks at the repository before it asks "
+                    "the operator.\nThe plan waits for nothing.\nOpen questions: 0.\nAnswers so far: 0.\n"
+                    "Next step: Read docs/specs/program/, then finish the spec of this repository.\n"
+                    f"This state was written at {at}.\nThe spec changed after this state was written.")})
+                self.assertEqual(self.ok("show", "--slug", slug)["project"]["state"]["planning"], {
+                    "skill": "project-planner", "stage": "survey", "waitingFor": None, "openQuestions": 0})
 
     def test_the_seeded_spec(self):
         self.ok(*self.RUN)
@@ -752,6 +787,92 @@ Python 3.14
             f"{name}: gateway.profile_routes is read once when the gateway starts (gateway/config.py "
             "GatewayConfig.from_dict); a new or removed route applies after `hermes gateway restart`" for name in NAMES])
         self.assertEqual(len({p["discordChannel"] for p in self.entries()} - {None}), 3)
+
+
+class ReviewComments(WriteBase):
+    """Contract 12.52: docs/specs/review-comments.md of an approved plan does not stop its hand-off."""
+
+    FILE = "docs/specs/review-comments.md"
+    ONE = 'the plan has 1 open review comment; a hand-off does not use it; send it to the team with "Change the spec"'
+    TWO = ('the plan has 2 open review comments; a hand-off does not use them; send them to the team with '
+           '"Change the spec"')
+
+    def comment(self, text):
+        return self.ok("spec", "comment", "--idea", "--slug", "inventory", "--page", "index", "--text", text)["comment"]
+
+    def dry_run(self, *warnings):
+        expected = DryRun.expected(self)
+        expected["repositories"][1]["state"] = "create"
+        expected["warnings"] = list(warnings)
+        self.assertEqual(self.ok(*self.ARGS), expected)
+
+    def test_open_comments_give_a_warning(self):
+        first = self.comment("Explain the stock.")
+        self.dry_run(self.ONE)
+        self.comment("Explain the screens.")
+        self.dry_run(self.TWO)
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES, warnings=[self.TWO]))
+        for repository in REPOSITORIES:
+            self.assertEqual([f for f in self.files(repository) if "review-comments" in f], [])
+        self.ok("spec", "comment-remove", "--idea", "--slug", "inventory", "--id", first["id"])
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES, warnings=[self.ONE]))
+
+    def test_a_comment_that_was_removed_gives_none(self):
+        added = self.comment("Explain the stock.")
+        self.ok("spec", "comment-remove", "--idea", "--slug", "inventory", "--id", added["id"])
+        self.assertIn(self.FILE, self.git("status", "--porcelain", "-uall", cwd=self.folder))
+        self.dry_run()
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+
+    def test_a_committed_file_that_is_changed_or_deleted(self):
+        path = self.folder / self.FILE
+        path.write_text("# Review comments\n\n## [index]\nstatus: resolved\n\nDone.\n")
+        self.commit()
+        self.comment("Explain the stock.")
+        self.dry_run(self.ONE)
+        path.unlink()
+        self.dry_run()
+        self.git("checkout", "-q", "--", self.FILE, cwd=self.folder)
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+        for repository in REPOSITORIES:
+            self.assertEqual([f for f in self.files(repository) if "review-comments" in f], [])
+
+    def test_a_file_that_cannot_be_read_does_not_stop_the_run(self):
+        (self.folder / self.FILE).write_bytes(b"\xff")
+        self.dry_run("the open review comments of the plan cannot be counted: review-comments.md is not UTF-8 text; "
+                     "it is not rewritten")
+
+    def test_another_uncommitted_file_is_still_refused(self):
+        self.comment("Explain the stock.")
+        for name in ("docs/specs/features/review-comments.md", "docs/specs/new.md", "review-comments.md"):
+            path = self.folder / name
+            path.write_text("x\n")
+            for command in (self.ARGS, self.RUN):
+                self.assertEqual(self.refused(*command),
+                                 f"projects.py: the planning folder has uncommitted changes: {name}\n")
+            path.unlink()
+        self.assertEqual(self.gh_calls(), [])
+
+
+class RouteOfAStoppedRun(WriteBase):
+    """Contract 12.52: the route gives the warnings of the repositories that are done, with the real script."""
+
+    def test_a_warning_of_the_first_and_a_failure_of_the_second(self):
+        self.write_layout(layout_entries()[:2])
+        discord = projects_tests.FakeDiscord()
+        self.addCleanup(discord.stop)
+        env = dict(self.env, DISCORD_BOT_TOKEN=projects_tests.TOKEN, ISSUE_FLOW_DISCORD_API=discord.url,
+                   ISSUE_FLOW_HERMES_HOME=str(self.home), ISSUE_FLOW_PROJECTS_SCRIPT=str(projects_tests.SCRIPT),
+                   FAKE_GH_FAIL_ON="repo create acme/inventory-web")
+        api = load("plugin_api_for_handoff", PLUGIN_API)
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(api.TICKETS, "take", return_value=None):
+            status, answer = api.dispatch("POST", "/ideas/inventory/hand-off", {"discordCreate": True})
+        self.assertEqual((status, answer), (500, {"detail": (
+            f"projects.py: inventory-web: {self.env['ISSUE_FLOW_GH_BIN']} repo create failed: gh: boom on repo create "
+            "acme/inventory-web; 1 of 2 repositories are done; run the same command again to continue "
+            "Warnings of the part that is done: inventory-api: gateway.profile_routes is read once when the gateway "
+            "starts (gateway/config.py GatewayConfig.from_dict); a new or removed route applies after "
+            "`hermes gateway restart`")}))
 
 
 class Failures(WriteBase):
