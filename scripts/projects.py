@@ -20,6 +20,8 @@
     projects.py [--hermes-home DIR] parked show --slug S --card ID | answer --slug S --card ID --text-file F
     projects.py [--hermes-home DIR] request --slug S --title T --text-file F [--from NAME]
     projects.py [--hermes-home DIR] pm-session --slug S
+    projects.py [--hermes-home DIR] update [--tell]
+    projects.py [--hermes-home DIR] version
     projects.py [--hermes-home DIR] settings get | set --key K --value V [--key K --value V ...]
     projects.py [--hermes-home DIR] client list | add --slug S [--name N] [--github-owner O]
                     [--discord-category ID] [--data-dir DIR] | set --slug S ... | remove --slug S
@@ -65,6 +67,13 @@ For another machine they make one SSH call. `parked answer` comments the card th
 `request` (contract 12.42) makes one issue with the label `from:NAME` on the repository of a project, with `gh`. An open
 issue with the same title is returned instead. It works for every owner, because the forge is the same.
 
+`update` (contract 12.67) brings the commit of the checkout `<hermes home>/plugins/issue-flow` into use with its
+`install.sh --update`. It waits while a card runs on a board of this machine. The last result is in `<hermes home>/issue-flow/
+update.json`. `version` only reads: the commit in use, the one of the checkout, and whether `main` is ahead. The internal
+command `update-look` is the look at the boards that install.sh runs directly before it writes. `update --tell` (contract
+12.68) also posts in the Discord channel of each project of this machine when a restart is needed, and when the new
+version did not come into use. Each text goes to a channel once. After an uninstall, `update` does nothing (contract 12.72).
+
 `spec` (contract 11.7) reads the package `<clone>/docs/specs` and writes exactly one file there, `review-comments.md`
 (atomically, existing text kept byte for byte, a file it cannot parse never rewritten), plus `<hermes home>/issue-flow/
 spec-comments.json`, the ids of the comments this tool added (only those can be removed through it). Every path is opened
@@ -99,6 +108,7 @@ import errno
 import fcntl
 import hashlib
 import html as htmllib
+import http.client
 import json
 import os
 import posixpath
@@ -181,11 +191,19 @@ class ProjectsError(Exception):
 
 # ---- process helpers ------------------------------------------------------------------------
 
-def scrub(text):
-    """Hide credentials in a URL (`https://user:token@host`) before the text is printed.
+AFTER_URL = ";:,.)]}>'\"`"       # what can close a URL in a sentence
 
-    The user part ends at the last `@` before the path: a password can hold an `@` that is not escaped."""
-    return re.sub(r"(://)[^/\s]+@", r"\1***@", text)
+
+def scrub(text):
+    """Hide credentials in a URL (`https://user:token@host/x?token=y`) before the text is printed.
+
+    The user part ends at the last `@` before the path: a password can hold an `@` that is not escaped.
+    The query and the fragment are taken out, because a token can stand there (contract 12.64)."""
+    def without_query(match):
+        rest = match.group(2)       # up to the next white space, so it can hold the punctuation of the sentence
+        return match.group(1) + rest[len(rest.rstrip(AFTER_URL)):]
+
+    return re.sub(r"(://[^\s?#]*)[?#](\S*)", without_query, re.sub(r"(://)[^/\s]+@", r"\1***@", text))
 
 
 def hermes_bin():
@@ -1136,10 +1154,10 @@ def hermes_project(home, settings, slug, path, board):
         return False, f"no Hermes project was made: {error}"
 
 
-def local_cards(home, board):
+def local_cards(home, board, env=None):
     """(counts by status, the shown cards) from `hermes kanban --board B list --json`; (None, None) when it
     cannot be read."""
-    result = run([hermes_bin(), "kanban", "--board", board, "list", "--json"], env=kanban_env(home),
+    result = run([hermes_bin(), "kanban", "--board", board, "list", "--json"], env=env or kanban_env(home),
                  check=False)
     if result.returncode != 0:
         return None, None
@@ -1815,6 +1833,9 @@ def discord_request(method, path, payload=None):
                 if method == "GET":
                     fail("the bot may not read this server's channels (HTTP 403): check that it is in the server "
                          "and may View Channels")
+                if path.endswith("/messages"):
+                    fail("the bot may not post in this channel (HTTP 403): check that it has View Channel and "
+                         "Send Messages there")
                 fail("the bot lacks the Manage Channels permission in this server")
             fail(f"Discord answered HTTP {status}: {_discord_message(body)}")
         except (urllib.error.URLError, OSError, ValueError) as error:
@@ -3269,6 +3290,48 @@ def names_one_repository(one, other):
     return one == other or key(one) is not None and key(one) == key(other)
 
 
+def shown_address(url):
+    """The remote URL without its user and password, up to the first `?` or `#` (contract 12.59 and 12.64)."""
+    head = re.split(r"[?#]", url, maxsplit=1)[0]
+    # An `@` after that place is a part of the query, or the end of a password that holds a `?` or a `#`. Then `head`
+    # can hold the start of the password, so it is shown only when it is a host and a path and nothing else.
+    if "@" in url[len(head):] and not re.match(r"[a-z][a-z0-9+.-]*://[^@:/]+(?::\d+)?/[^@/]+/[^@/]+/?$", head, re.I):
+        return "***"
+    # Up to the last `@`: a password can hold an `@` or a `/` that is not escaped.
+    return re.sub(r"^(?:([a-z][a-z0-9+.-]*://).*@|[^@/]+@(?=[^:/]+:))", r"\1", head, flags=re.I)
+
+
+def other_repository(who, reads, repository):
+    """Why `who` must not be used for `owner/name` on GitHub, or None. `reads` is the address after `insteadOf`.
+
+    `insteadOf` in the git configuration can send each read and each push to another repository (contract 12.64).
+    """
+    if names_one_repository(reads, clone_url(repository)):
+        return None
+    return (f"{who} reads another repository than {repository}: {shown_address(reads)}; "
+            "look for insteadOf in the git configuration")
+
+
+def other_address(path, repository):
+    """Why a hand-off would use another repository than `owner/name`, or None. It writes nothing and opens no connection.
+
+    A clone at `path` decides. Without one, git says which address it would clone.
+    """
+    reads = origin_url(path) if is_git_repo(path) else None
+    if reads:
+        return other_repository(f"the clone at {path}", reads, repository)
+    # In `/`, so that the configuration of no repository counts.
+    reads = run([git_bin(), "ls-remote", "--get-url", clone_url(repository)], cwd="/").stdout.strip()
+    return other_repository("git", reads, repository)
+
+
+def refuse_other_repository(path, repository):
+    """Refuse a clone whose `origin` is not `owner/name` on GitHub (contract 12.64)."""
+    reason = other_repository(f"the clone at {path}", origin_url(path) or "", repository)
+    if reason:
+        raise ProjectsError(reason)
+
+
 def refuse_other_push_address(path):
     """Refuse a clone that pushes `origin` to another repository than it reads (contract 12.59).
 
@@ -3278,10 +3341,8 @@ def refuse_other_push_address(path):
     # git applies `pushurl`, `insteadOf` and `pushInsteadOf` here, as in a push.
     for url in git_text(path, "remote", "get-url", "--push", "--all", "origin").splitlines():
         if reads is None or not names_one_repository(url, reads):
-            # Up to the last `@`: a password can hold an `@` or a `/` that is not escaped.
-            shown = re.sub(r"^(?:([a-z][a-z0-9+.-]*://).*@|[^@/]+@(?=[^:/]+:))", r"\1", url, flags=re.I)
-            raise ProjectsError(f"the clone at {path} pushes origin to another address than it reads: {shown}; "
-                                "remove remote.origin.pushurl first")
+            raise ProjectsError(f"the clone at {path} pushes origin to another address than it reads: "
+                                f"{shown_address(url)}; remove remote.origin.pushurl first")
 
 
 def git_push(path, *args):
@@ -3943,13 +4004,30 @@ def idea_folder(folder, name, client):
 def layout_commits(folder):
     """The full ids of the commits of the folder that changed the layout and hold one, newest first (contract 12.61).
 
-    Every ref counts, and also a commit whose change a merge dropped. Raises ProjectsError when git fails.
+    Every ref counts, so also those of `keep_approved_commits`, and also a commit whose change a merge dropped.
+    Raises ProjectsError when git fails.
     """
     where = f"docs/specs/{LAYOUT_FILE}"
     git = [git_bin(), *NO_REPLACE, "-C", str(folder)]
+    # `.git/info/grafts` hides parents, and NO_REPLACE does not switch it off (contract 12.64).
+    env = dict(os.environ, GIT_GRAFT_FILE=os.devnull)
     # Not `git log`: the config of the folder can change what it shows.
-    changed = run([*git, "rev-list", "--all", "--full-history", "--date-order", "--", where]).stdout.split()
-    return [commit for commit in changed if run([*git, "ls-tree", commit, "--", where]).stdout]
+    changed = run([*git, "rev-list", "--all", "--full-history", "--date-order", "--", where], env=env).stdout.split()
+    return [commit for commit in changed if run([*git, "ls-tree", commit, "--", where], env=env).stdout]
+
+
+def keep_approved_commits(folder, commits):
+    """Write one ref for each of these commits that the folder has (contract 12.64).
+
+    `idea remove` deletes the list of the registry, and a rewritten history leaves the commits without a branch.
+    Raises ProjectsError when git cannot write a ref.
+    """
+    for commit in commits:
+        if (isinstance(commit, str) and FULL_COMMIT.fullmatch(commit)
+                and run([git_bin(), *NO_REPLACE, "-C", str(folder), "cat-file", "-e", f"{commit}^{{commit}}"],
+                        check=False).returncode == 0):
+            # --no-deref: a symbolic ref of this name must not move a branch.
+            git_text(folder, *NO_HOOKS, "update-ref", "--no-deref", f"{APPROVED_REFS}{commit}", commit)
 
 
 def idea_set_context(home, room_id, context):
@@ -5127,11 +5205,13 @@ def cmd_idea_approve(home, args):
             # Without a plan in git, `refuse_unapprovable` names the files. So git failed, and nothing was compared.
             raise ProjectsError(f"the commit of the plan cannot be read in {folder}; run the same command again")
         # The commit that this approval replaces is not in the list yet when an older version stored it.
-        commits = [*(entry.get("approvedCommits") or []), entry.get("approvedCommit"), sha]
+        listed = [*(entry.get("approvedCommits") or []), entry.get("approvedCommit"), sha]
+        commits = [commit for commit in dict.fromkeys(listed) if commit]
+        keep_approved_commits(folder, commits)
         message = STAGE_APPROVED_MESSAGE.format(sha=sha, pm=pm)
         seq = idea_send(home, entry, idea_event_id(entry["room"], "approved", message), message)
         idea_store(home, entry["slug"], drop=("amending",), stage="approved", status="approved", approvedCommit=sha,
-                   approvedCommits=[commit for commit in dict.fromkeys(commits) if commit])
+                   approvedCommits=commits)
     return {"slug": entry["slug"], "commit": sha, "seq": seq}
 
 
@@ -5139,6 +5219,7 @@ def refuse_unapprovable(folder, commit):
     """Refuse a plan whose commit to approve does not hold the files that the operator read (contract 12.56).
 
     `git status` leaves out a file that the index marks as unchanged, so the content is compared, too (12.57).
+    A feature file that no entry names is refused, too (12.64).
     """
     plan = read_plan(folder, commit)
 
@@ -5159,6 +5240,7 @@ def refuse_unapprovable(folder, commit):
     # A change outside docs/specs is no part of the plan.
     changed = [path for path in uncommitted_files(folder) if path.startswith("docs/specs/")]
     refuse_uncommitted(list(dict.fromkeys(changed + [f"docs/specs/{name}" for name in used if differs(name)])))
+    refuse_unnamed_files(plan)
 
 
 def cmd_idea_amend(home, args):
@@ -5197,6 +5279,7 @@ def send_amendment(home, entry, number, sha, text, pm):
 # ---- the layout of a plan and the dry run of its hand-off (contract 12.31) ------------------
 
 LAYOUT_FILE = "repositories.json"      # in docs/specs of the planning folder
+APPROVED_REFS = "refs/issue-flow/approved/"     # in the planning folder: one ref for each approved commit
 FULL_COMMIT = re.compile(r"[0-9a-f]{40,64}")
 LAYOUT_VISIBILITIES = {"private": "private", "internal": "internal", "public": "public", "mirrored": "private"}
 LAYOUT_BRANCH_MODELS = ("trunk", "dev-and-live")
@@ -5491,7 +5574,7 @@ def has_private(data, idea, layout, default_owner):
 
     Retired entries count, too: the plan still names their repositories. The visibility of a repository that has
     no entry any more is not known to the plan, so it counts as private. A private entry of an earlier plan counts
-    without a project, too: its feature files can still be there.
+    without a project, too: other files of the plan can still tell of it.
     """
     projects = idea_projects(data, idea)
     known = {project.get("slug") for project in projects} | {entry["slug"] for entry in layout}
@@ -5601,14 +5684,17 @@ def entry_state(data, idea, entry, path):
         return "retired", None, project and project.get("path"), None
     if project:
         try:
-            return "project", None, project.get("path"), view_repository(repository)[1]
+            visibility = view_repository(repository)[1]
         except ProjectsError as error:
             return "refused", str(error), project.get("path"), None
+        reason = other_address(Path(project.get("path") or ""), repository)
+        return ("refused" if reason else "project"), reason, project.get("path"), visibility
     state, visibility = repository_state(repository, idea["slug"])
     if state == "commits":
         return "refused", f"{repository} exists and has commits; it is not a project of this idea", path, visibility
     visibility = visibility or entry["visibility"]
-    reason = more_open(entry, visibility) or taken_by_another(data, entry, path)
+    reason = (more_open(entry, visibility) or taken_by_another(data, entry, path)
+              or other_address(Path(path), repository))
     return ("refused" if reason else state), reason, path, visibility
 
 
@@ -5720,6 +5806,7 @@ def look_at_plan(home, args):
     if idea_head(folder) != commit:         # the lead can commit while this command reads the plan
         raise ProjectsError("the plan changed while it was read; run the same command again")
     refuse_unapproved(idea, folder, plan)
+    refuse_unnamed_files(plan, ", and approve the change with idea amend")      # an older version approved such a plan
     private = has_private(data, idea, layout, default_owner)
     chosen = layout
     if args.only is not None:
@@ -5865,6 +5952,21 @@ def read_plan(folder, commit):
     used = {"spec.md", LAYOUT_FILE} | layout_files(layout)
     return {name: git_blob(folder, blob) for name, blob in blobs.items()
             if name in used or name.startswith(("features/", "pages/"))}
+
+
+def refuse_unnamed_files(plan, ending=""):
+    """Refuse a plan (as `read_plan` gives it) with a file below features/ that no entry of its layout names.
+
+    The copy of the plan holds each file below features/. Nobody can say who may read such a file, and it can be the
+    one of a private entry that was deleted before the first approval (contract 12.64).
+    """
+    named = layout_files(plan.get(LAYOUT_FILE))
+    # A message is one line, and git accepts a file name with a line break.
+    files = [ODD_CHARS.sub(" ", f"docs/specs/{name}").replace("\n", " ") for name in sorted(plan)
+             if name.startswith("features/") and name not in named]
+    if files:
+        raise ProjectsError(f"no repository of the plan has these files: {', '.join(files)}; "
+                            f"name each one in docs/specs/{LAYOUT_FILE}, or delete it{ending}")
 
 
 def plan_copy(idea, commit, plan):
@@ -6213,6 +6315,16 @@ def names_it(text, repository):
                      text, re.I | re.A) is not None
 
 
+def refuse_other_clone(project, entry, path):
+    """Refuse the clone of a project when it reads another repository than the entry names (contract 12.64).
+
+    Without an entry, the repository is the one of the registry. One that is not on GitHub is refused later.
+    """
+    known = project.get("forge") or {}
+    if known.get("type") == "github":
+        refuse_other_repository(path, entry["repository"] if entry else f"{known.get('owner')}/{known.get('repo')}")
+
+
 def update_copy(project, entry, idea_slug, commit, copy, private):
     """Bring the copy of the main plan in one project to this commit, or remove it (contract 12.54).
 
@@ -6223,6 +6335,7 @@ def update_copy(project, entry, idea_slug, commit, copy, private):
     path = Path(project.get("path") or "")
     if not is_git_repo(path):
         raise ProjectsError(f"there is no clone at {path}")
+    refuse_other_clone(project, entry, path)
     default, heads = origin_heads(path)
     branch = "dev" if "dev" in heads else default
     if branch not in heads:
@@ -6321,7 +6434,10 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
     if state == "create":
         refuse_used_folder(path)
         create_github_repo(*repository.split("/"), entry["visibility"], None)
+    if is_git_repo(path) and origin_url(path):      # `clone_repository` has another text for such a clone
+        refuse_other_repository(path, repository)
     clone_repository(clone_url(repository), path)
+    refuse_other_repository(path, repository)
     # The dry run can be old, and the clone takes time. So the visibility is read again before the push.
     visibility = view_repository(repository)[1]
     reason = more_open(entry, visibility)
@@ -6449,6 +6565,7 @@ def hand_off(home, args):
                     path = Path(project.get("path") or "")
                     if not is_git_repo(path):
                         raise ProjectsError(f"the project runs on {owner!r} and has no clone here")
+                    refuse_other_clone(project, entry, path)        # before the fetch writes into the clone
                     git_text(path, "fetch", "--quiet", "origin")
                 changed, removed, left, who = update_copy(project, entry, idea["slug"], commit, copy, private)
                 if removed:
@@ -6477,6 +6594,434 @@ def hand_off(home, args):
         raise PartialFailure(f"{name}: {out['failed']['reason']}; {count} of {len(work)} repositories are done; {AGAIN}",
                              out)
     return out
+
+
+# ---- a new version of issue-flow (contract 12.67) --------------------------------------------
+# Hermes moves the checkout. `update` brings its commit into use with the `install.sh --update` of the checkout.
+
+PLUGIN = "issue-flow"        # the folder below plugins/, and the name in the two files of Hermes
+INSTALL_STOP = "install.sh: stopped, nothing was changed: "     # exit 3 of `install.sh --update` (contract 12.65)
+INSTALL_RESTART = "Restart the gateway: "                       # in its last line on stdout
+INSTALL_LINE_MAX = 1000      # a stop can name each profile
+IN_USE = "issue-flow {} is in use."
+CARD_RUNS = ("issue-flow {} is here and not in use yet: the card {} on the board {} is running. "
+             "The next look is in about one hour.")
+BOARD_UNREAD = ("issue-flow {} is here and not in use yet: the board {} cannot be read. "
+                "The next look is in about one hour.")
+CARD_STARTED = "The card {} on the board {} started during the update; look at its result with care."
+NEED_RESTART = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
+                "a plugin of issue-flow still runs the old version.")
+INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a person (contract 12.71)
+BOARD_GONE = "the board {} of the project {} is not there"
+UNINSTALLED = ("issue-flow was uninstalled on this machine, and nothing is updated. "
+               "Remove the plugin: hermes -p default plugins remove issue-flow")
+# The texts for the Discord channels (contract 12.68).
+TELL_RESTART = ("issue-flow {} is in use on this machine. Please restart the gateway at a quiet moment: "
+                "a plugin of issue-flow still runs the old version.")
+TELL_NOT_IN_USE = "issue-flow {} is on this machine and not in use: {}. {}"
+TELL_ENDS = {"stopped": "The version before stays in use.", "failed": "Some files can be new already."}
+# Where Hermes is on this machine and how it is managed: the names that Hermes itself keeps for a card
+# (hermes_cli/kanban_worker_env.py:35-45), without the ones that name a home, a scratch folder or a board.
+HOST_VARIABLES = ("HERMES_RUNTIME_DIR", "HERMES_INSTALL_ROOT", "HERMES_PYTHON_SRC_ROOT", "HERMES_DATA_DIR_SUFFIX",
+                  "HERMES_HOME_MODE", "HERMES_MANAGED", "HERMES_MANAGED_DIR", "HERMES_CONTAINER", "HERMES_SKIP_CHMOD",
+                  "HERMES_GATEWAY_LOCK_DIR", "HERMES_DISABLE_LAZY_INSTALLS", "HERMES_INSTALL_STATE_DIR")
+
+
+def host_env(home):
+    """The environment without the HERMES variables of a profile or a card, and with `home` as HERMES_HOME."""
+    env = {key: value for key, value in os.environ.items()
+           if key in HOST_VARIABLES or not key.startswith(("HERMES_", "_HERMES_"))}
+    return dict(env, HERMES_HOME=str(home))
+
+
+def look_env(home):
+    """The environment of a look at the boards.
+
+    In a card, `HERMES_KANBAN_DB` wins over `--board`, so each look would read the board of that card.
+    `HERMES_KANBAN_HOME` stays, because it says where the boards of the machine are."""
+    env = host_env(home)
+    if "HERMES_KANBAN_HOME" in os.environ:
+        env["HERMES_KANBAN_HOME"] = os.environ["HERMES_KANBAN_HOME"]
+    return env
+
+
+def running_cards(home, board):
+    """The ids of the running cards of a board, or None when it cannot be read."""
+    try:
+        _, cards = local_cards(home, board, look_env(home))
+    except ProjectsError:
+        return None
+    ids = [card["id"] for card in cards or () if card["status"] == "running"]
+    return None if cards is None or not all(isinstance(card, str) for card in ids) else ids
+
+
+def live_boards(home):
+    """The names of the boards that Hermes has, or None when the list cannot be read.
+
+    An archived board is not in the list. Its database is moved away, so no card can run on it (contract 12.72)."""
+    try:
+        boards = json.loads(run([hermes_bin(), "kanban", "boards", "list", "--json"], env=look_env(home)).stdout)
+        live = {board["slug"] for board in boards}
+    except (ProjectsError, ValueError, KeyError, TypeError):
+        return None
+    return live or None         # Hermes always lists its board `default`, so an empty list is no answer
+
+
+def look_at_boards(home, unread=True):
+    """(the first running card in the order of the registry or None, the open points for boards that are gone).
+
+    The card is {"board", "card"}. With `unread`, a board that cannot be read counts too, with `card` None."""
+    boards = {}         # board: the first project that has it
+    for entry in load_registry(home)["projects"]:
+        if has_local_board(entry):
+            boards.setdefault(entry["board"], entry.get("slug"))
+    live = live_boards(home)
+    # Hermes takes a board name in any case and lists it in lower case.
+    gone = [board for board in boards if live is not None and board.strip().lower() not in live]
+    points = [remote_reason(BOARD_GONE.format(board, boards[board]), None, INSTALL_LINE_MAX) for board in gone]
+    there = [board for board in boards if board not in gone]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=KANBAN_JOBS) as pool:
+        for board, cards in zip(there, list(pool.map(lambda b: running_cards(home, b), there))):
+            if cards or (cards is None and unread):
+                return {"board": board, "card": cards[0] if cards else None}, points
+    return None, points
+
+
+def read_quiet(path, kind=dict):
+    """The JSON value of a file, or an empty `kind` when it is missing, cannot be read or has another type."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return kind()
+    return data if isinstance(data, kind) else kind()
+
+
+def full_commit(value):
+    return value if isinstance(value, str) and FULL_COMMIT.fullmatch(value) else None
+
+
+def applied_commit(home):
+    return full_commit(read_quiet(home / "issue-flow" / "applied.json").get("commit"))
+
+
+def is_uninstalled(home):
+    """Did `install.sh --uninstall` run here, with the tracked plugin still in place (contract 12.71)?"""
+    return read_quiet(home / "issue-flow" / "applied.json").get("uninstalled") is True
+
+
+def tracked_folder(home):
+    return home / "plugins" / PLUGIN
+
+
+def checkout_commit(home):
+    """The commit of the tracked checkout, or None. A repository above the folder is never taken for it."""
+    try:
+        result = run([git_bin(), f"--git-dir={tracked_folder(home) / '.git'}", "rev-parse", "--verify",
+                      "HEAD^{commit}"], check=False)
+    except ProjectsError:
+        return None
+    return full_commit(result.stdout.strip()) if result.returncode == 0 else None
+
+
+def by_hand_since(home, stored):
+    """Did a run of `install.sh --all` by hand end after the result in `update.json`? No, when a time cannot be read.
+
+    An `appliedAt` without a commit is of a run that did not end well (contract 12.65), so it does not count."""
+    record = read_quiet(home / "issue-flow" / "applied.json")
+    try:
+        ended, at = (datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+                     for value in (record.get("appliedAt"), stored.get("at")))
+    except (TypeError, ValueError):
+        return False
+    return full_commit(record.get("commit")) is not None and ended > at
+
+
+def last_open(home, stored):
+    """The open points of the last `applied` in `update.json`. A result in between has them in `openBefore`.
+
+    After a run by hand there are none: its lines `OPEN: ` were in the terminal of the operator (contract 12.72)."""
+    points = stored.get("openBefore") or stored.get("open")
+    if not isinstance(points, list) or by_hand_since(home, stored):
+        return []
+    return [point for point in points if isinstance(point, str)]
+
+
+def with_open(message, points):
+    """The message with one more sentence for the open points, when there are some."""
+    if not points:
+        return message
+    count = "1 point needs" if len(points) == 1 else f"{len(points)} points need"
+    return f"{message} {count} a person: {'; '.join(points)}."
+
+
+def save_update(home, state, commit, message, restart=False, points=()):
+    """Write `update.json`, but not for a `waiting` that says the same as before."""
+    path = home / "issue-flow" / "update.json"
+    before, at = read_quiet(path), now()
+    if state == "waiting" and (before.get("state"), before.get("message")) == (state, message):
+        return
+    since = before.get("restartSince")
+    data = {"version": 1, "at": at, "state": state, "checkout": commit, "message": message,
+            "restartSince": at if restart else since if isinstance(since, str) else None, "open": list(points)}
+    # The version before can come back into use. Its open points are then true again.
+    if state in ("waiting", "stopped", "failed") and last_open(home, before):
+        data["openBefore"] = last_open(home, before)
+    data.update({key: before[key] for key in ("told", "toTell") if key in before})
+    write_json_atomic(path, data)
+
+
+def update_result(home, state, commit, message, restart=False, points=()):
+    message = with_open(message, points)
+    save_update(home, state, commit, message, restart, points)
+    return {"state": state, "applied": applied_commit(home), "checkout": commit, "restart": restart,
+            "message": message, "open": list(points)}
+
+
+class UpdateFailure(ProjectsError):
+    """The result `failed` of an update, with the commit of the checkout or None."""
+
+    def __init__(self, message, commit):
+        super().__init__(message)
+        self.commit = commit
+
+
+def update_failure(home, commit, message):
+    """Store the failure, and return the error to raise."""
+    save_update(home, "failed", commit, message)
+    return UpdateFailure(message, commit)
+
+
+def waiting_result(home, commit, busy):
+    short = commit[:7]
+    return update_result(home, "waiting", commit, CARD_RUNS.format(short, busy["card"], busy["board"])
+                         if busy["card"] else BOARD_UNREAD.format(short, busy["board"]))
+
+
+def run_installer(home):
+    """(the finished `install.sh --update`, what the second look at the boards found or None)."""
+    with tempfile.TemporaryDirectory(prefix="update-", dir=home / "issue-flow", ignore_cleanup_errors=True) as work:
+        look, found = Path(work) / "look", Path(work) / "found.json"
+        env = look_env(home)
+        lines = ["#!/bin/sh"]
+        if "HERMES_KANBAN_HOME" in env:         # install.sh does not get this variable
+            lines.append("export HERMES_KANBAN_HOME=" + shlex.quote(env["HERMES_KANBAN_HOME"]))
+        lines.append("exec " + shlex.join([sys.executable, os.path.abspath(__file__), "--hermes-home", str(home),
+                                           "update-look", "--found", str(found)]))
+        look.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        look.chmod(0o700)
+        done = run(["bash", str(tracked_folder(home) / "install.sh"), "--update", "--before-write", str(look)],
+                   cwd=home, env=host_env(home), check=False)
+        return done, read_quiet(found) or None
+
+
+def cmd_update_look(home, args):
+    """The second look, which `install.sh --update` runs directly before its first rename. Exit 1 stops it."""
+    busy, _ = look_at_boards(home)
+    if busy:
+        write_json_atomic(Path(args.found), busy)
+        raise ProjectsError(f"the board {busy['board']} has a running card or cannot be read")
+    return {"busy": False}
+
+
+def told_part(stored, key):
+    """`told` or `toTell` of `update.json`. A missing or broken one has no text and no channel."""
+    part = stored.get(key)
+    if isinstance(part, dict) and isinstance(part.get("message"), str) and isinstance(part.get("channels"), list):
+        return {"message": part["message"], "channels": part["channels"]}
+    return {"message": None, "channels": []}
+
+
+def save_told(path, told, to_tell):
+    """Write the two keys into `update.json`, and only when one of them changed."""
+    before = read_quiet(path)
+    data = {key: value for key, value in before.items() if key not in ("told", "toTell")}
+    data.update({key: part for key, part in (("told", told), ("toTell", to_tell)) if part["channels"]})
+    if data != before:
+        write_json_atomic(path, data)
+
+
+def same_names(home, text):
+    """A text of `install.sh` with `*` for the random part of the name of a temporary folder.
+
+    With the random part, the same failure would be a new text at each run, and each channel would get it again."""
+    text = re.sub(r"\.issue-flow-install\.[A-Za-z0-9]{6}(?![A-Za-z0-9])", ".issue-flow-install.*", text)
+    for flow in {str(home / "issue-flow"), os.path.realpath(home / "issue-flow")}:
+        text = re.sub(rf"({re.escape(flow)}/update-)[a-z0-9_]{{8}}(?![a-z0-9_])", r"\1*", text)
+    return text
+
+
+def hide_paths(home, reason):
+    """The reason without the Hermes home and without the home folder of the user, which a channel must not see."""
+    user = os.path.expanduser("~")
+    for folder, name in ((home, "<Hermes home>"), (user, "~")):
+        for form in sorted({str(folder), os.path.realpath(folder)} - {"/"}, key=len, reverse=True):
+            reason = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-]|\.\w)", lambda _: name, reason)
+    return reason
+
+
+def hide_work(data, reason):
+    """The reason without card ids and without the names of the boards of the registry.
+
+    Each channel belongs to one project, and the reason comes from the output of another program."""
+    reason = re.sub(rf"(?<![A-Za-z0-9]){CARD_ID.pattern}(?![A-Za-z0-9])", "***", reason)
+    for board in {entry.get("board") for entry in data["projects"]}:
+        if isinstance(board, str) and board:
+            reason = re.sub(rf"(?<![\w-]){re.escape(board)}(?![\w-])", "***", reason)
+    return reason
+
+
+def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
+    """Post the text of this result in the channel of each project of this machine that has not got it yet
+    (contract 12.68). Returns `notTold`: [{"slug", "error"}].
+
+    `current` and `waiting` have no text of their own. They only send the restart text of the version in use to the
+    channels that a run before could not reach, because no `applied` follows for that version."""
+    path = home / "issue-flow" / "update.json"
+    stored = read_quiet(path)
+    told, to_tell = told_part(stored, "told"), told_part(stored, "toTell")
+    if state == "applied" and restart:
+        told = told_part({}, "told")        # each restart is a new one, also when the text is the one of the last time
+    in_use = commit if state == "applied" else applied
+    text = TELL_RESTART.format(in_use[:7]) if in_use else None
+    again = state in ("current", "waiting") and text is not None and to_tell["message"] == text
+    if not (again or restart or state in TELL_ENDS):
+        save_told(path, told, {"message": None, "channels": []})
+        return []
+    try:
+        data = load_registry(home)
+    except ProjectsError as error:
+        return [{"slug": None, "error": str(error)}]
+    if state in TELL_ENDS:
+        # The paths first: the name of a board can be a part of one, and then the path would not be found.
+        text = TELL_NOT_IN_USE.format(commit[:7] if commit else "(unknown commit)",
+                                      hide_work(data, hide_paths(home, reason)), TELL_ENDS[state])
+    done = told["channels"] if told["message"] == text else []
+    slugs = {}          # channel: the first project that has it
+    for entry in data["projects"]:
+        channel = entry.get("discordChannel")
+        if (owner_of(entry) == "local" and isinstance(channel, str) and CHANNEL.fullmatch(channel)
+                and channel not in done and (not again or channel in to_tell["channels"])):
+            slugs.setdefault(channel, entry.get("slug"))
+    # Each step is stored at once, so a run that is killed between two posts neither loses a channel nor posts twice.
+    waiting = list(slugs)
+    save_told(path, told, {"message": text, "channels": waiting})
+    if not slugs:
+        return []
+    try:
+        discord_token()
+    except ProjectsError as error:
+        return [{"slug": None, "error": str(error)}]
+    not_told = []
+    for channel, slug in slugs.items():
+        try:
+            discord_request("POST", f"/channels/{channel}/messages",
+                            {"content": text, "allowed_mentions": {"parse": []}})
+        except (ProjectsError, http.client.HTTPException, OSError, ValueError) as error:    # also an answer that breaks off
+            not_told.append({"slug": slug, "error": str(error)})
+            continue
+        done = [*done, channel]
+        waiting.remove(channel)
+        save_told(path, {"message": text, "channels": done}, {"message": text, "channels": waiting})
+    return not_told
+
+
+def cmd_update(home, args):
+    home = Path(os.path.abspath(home))
+    if not args.tell:
+        return bring_into_use(home)[0]
+    try:
+        out, reason = bring_into_use(home)
+    except UpdateFailure as error:
+        not_told = tell_channels(home, "failed", error.commit, reason=str(error))
+        if not_told:
+            raise PartialFailure(str(error), {"notTold": not_told})
+        raise
+    not_told = tell_channels(home, out["state"], out["checkout"], out["applied"], out["restart"], reason)
+    return dict(out, notTold=not_told) if not_told else out
+
+
+def bring_into_use(home):
+    """(the output of `update`, the reason of a `stopped` or None). A failure raises UpdateFailure."""
+    commit, folder = checkout_commit(home), tracked_folder(home)
+    if is_uninstalled(home):
+        return update_result(home, "off", commit, UNINSTALLED), None
+    if commit is None:
+        raise update_failure(home, None, "there is no tracked install: " + (
+            f"the commit of {folder} cannot be read" if folder.exists() else f"{folder} is missing"))
+    if applied_commit(home) == commit:
+        points = last_open(home, read_quiet(home / "issue-flow" / "update.json"))
+        return update_result(home, "current", commit, IN_USE.format(commit[:7]), points=points), None
+    busy, _ = look_at_boards(home)
+    if busy:
+        return waiting_result(home, commit, busy), None
+    registry_path(home).parent.mkdir(parents=True, exist_ok=True)
+    done, busy = run_installer(home)
+    stderr = same_names(home, done.stderr)
+    stop = next((line for line in reversed(stderr.splitlines()) if line.startswith(INSTALL_STOP)), None)
+    if done.returncode == 3 and busy:
+        return waiting_result(home, commit, busy), None
+    if done.returncode == 3 and stop:
+        reason = remote_reason(stop[len(INSTALL_STOP):], None, INSTALL_LINE_MAX)
+        message = f"issue-flow {commit[:7]} is here and not in use: {reason}."
+        return update_result(home, "stopped", commit, message), reason
+    if done.returncode != 0:
+        line = remote_reason(stderr, None, INSTALL_LINE_MAX) or f"install.sh ended with exit {done.returncode}"
+        raise update_failure(home, commit, f"issue-flow {commit[:7]} is not completely in place: {line}; "
+                                           "run projects.py update again")
+    # Hermes can move the checkout before install.sh reads its commit. applied.json has the one that was installed.
+    commit = applied_commit(home) or commit
+    message = [IN_USE.format(commit[:7])]
+    try:
+        busy, gone = look_at_boards(home, unread=False)
+    except ProjectsError:           # the files are in place, so a registry that cannot be read is no failure here
+        busy, gone = None, []
+    if busy:
+        message.append(CARD_STARTED.format(busy["card"], busy["board"]))
+    lines = done.stdout.strip().splitlines() or [""]
+    restart = INSTALL_RESTART in lines[-1]
+    if restart:
+        message.append(NEED_RESTART)
+    points = [remote_reason(same_names(home, line[len(INSTALL_OPEN):]), None, INSTALL_LINE_MAX)
+              for line in lines if line.startswith(INSTALL_OPEN)]
+    return update_result(home, "applied", commit, " ".join(message), restart, [*filter(None, points), *gone]), None
+
+
+def main_state(home, record, commit):
+    """(whether `main` is ahead, its commit) from the last update check of Hermes, or (None, None).
+
+    A row counts only for the install record it was made for, as in `cached_git_updates` of Hermes."""
+    checked = {"source": record.get("source"), "revision": commit, "pinned": False}
+    for row in read_quiet(home / "plugin-update-checks" / "results.json", list):
+        if (isinstance(row, dict) and row.get("name") == PLUGIN and row.get("class") == "git"
+                and row.get("checked_install") == checked and isinstance(row.get("update_available"), bool)
+                and full_commit(row.get("latest"))):
+            return row["update_available"], row["latest"]
+    return None, None
+
+
+def cmd_version(home, args):
+    applied, commit = applied_commit(home), checkout_commit(home)
+    pinned = ahead = latest = None
+    message = [UNINSTALLED + "." if is_uninstalled(home) else IN_USE.format(applied[:7]) if applied
+               else "The commit in use is not known."]
+    if commit is None:
+        message.append("There is no tracked install.")
+    else:
+        record = read_quiet(home / "plugins" / ".install-metadata.json").get(PLUGIN)
+        if isinstance(record, dict):
+            pinned = record.get("pinned") is True
+            if not pinned:          # Hermes does not look for a pinned install
+                ahead, latest = main_state(home, record, commit)
+        if commit != applied:
+            message.append(f"The checkout has {commit[:7]}, which is not in use yet.")
+        if pinned:
+            message.append("The install is pinned.")
+        elif ahead is None:
+            message.append("Hermes has not looked at main for this version yet.")
+        else:
+            message.append(f"main is ahead: {latest[:7]}." if ahead else "main is not ahead.")
+    return {"applied": applied, "checkout": commit, "pinned": pinned, "mainAhead": ahead, "latest": latest,
+            "message": " ".join(message), "update": read_quiet(home / "issue-flow" / "update.json") or None}
 
 
 class Parser(argparse.ArgumentParser):
@@ -6674,6 +7219,11 @@ def build_parser():
     p.add_argument("--slug", required=True)
     p.add_argument("--idea", action="store_true")
     p.add_argument("--id", required=True)
+    p = command("update")
+    p.add_argument("--tell", action="store_true")
+    command("version")
+    p = command("update-look")          # internal: `update` gives it to install.sh
+    p.add_argument("--found", required=True)
     return parser
 
 
@@ -6683,6 +7233,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
             ("parked", "show"): cmd_parked_show, ("parked", "answer"): cmd_parked_answer,
             ("request", None): cmd_request,
+            ("update", None): cmd_update, ("update-look", None): cmd_update_look, ("version", None): cmd_version,
             ("settings", "get"): cmd_settings_get, ("settings", "set"): cmd_settings_set,
             ("client", "list"): cmd_client_list, ("client", "add"): cmd_client_add,
             ("client", "set"): cmd_client_set, ("client", "remove"): cmd_client_remove,

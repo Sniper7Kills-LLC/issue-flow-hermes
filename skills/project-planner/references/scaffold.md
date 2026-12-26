@@ -53,9 +53,9 @@ Planner duties around it:
 
 ### CLAUDE.md
 
-Write `CLAUDE.md` at the project root, **under 200 lines** (Claude Code loads it into
-every session; longer files reduce adherence). Write it in STE, using the spec's `Terms`
-words. Spec-derived facts only:
+The planner writes `CLAUDE.md` at the project root, **under 200 lines** (Claude Code loads
+it into every session; longer files reduce adherence). Write it in STE, using the spec's
+`Terms` words. Spec-derived facts only:
 
 - One-paragraph project summary and its current state.
 - Stack, project layout, and where things belong.
@@ -132,8 +132,8 @@ finding, regenerates the churn regardless of what the filing gate says.
 
 ### AGENTS.md
 
-Write `AGENTS.md` at the project root, after `CLAUDE.md`. It is the project instruction
-file for Hermes and Codex operators. It is written for these reasons:
+The planner writes `AGENTS.md` at the project root, after `CLAUDE.md`. It is the project
+instruction file for Hermes and Codex operators. It is written for these reasons:
 
 - Hermes loads one project instruction file for each session. It prefers `AGENTS.md` over
   `CLAUDE.md`. A Hermes session, and a Hermes worker card that runs in a worktree of the

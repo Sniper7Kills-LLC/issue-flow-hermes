@@ -1026,7 +1026,8 @@ class RouterLayer(PluginBase):
         remote = {("GET", "/projects/{slug}/remote"), ("GET", "/machines")}        # contracts 12.21 and 12.35
         remote |= {("GET", "/projects/{slug}/parked/{card}"),       # contract 12.22
                    ("POST", "/projects/{slug}/parked/{card}/answer")}
-        self.assertEqual(found, first_version | added | spec | pm | ideas | remote)
+        version = {("GET", "/version")}                             # contract 12.68
+        self.assertEqual(found, first_version | added | spec | pm | ideas | remote | version)
 
     def test_full_round_trip_over_http(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
@@ -1105,6 +1106,99 @@ class SpecRouterLayer(PluginBase, SpecBase):
         self.assertEqual((r.status_code, r.json()), (200, {"removed": added["id"], "open": 0}))
         self.assertEqual(self.client.delete(f"{self.base}/projects/widgets/spec/comments/{added['id']}").status_code, 404)
         self.assertEqual(self.client.get(f"{self.base}/projects/ghost/spec").status_code, 404)
+
+
+@unittest.skipUnless(router_available(), "fastapi or httpx is not importable in this interpreter: "
+                     "GET /version is not exercised")
+class VersionRoute(PluginBase):
+    """GET /version (contract 12.68), over HTTP and over the RPC, from an own copy of the plugin."""
+
+    COMMIT = "0123456789abcdef0123456789abcdef01234567"
+    UPDATE = {"version": 1, "at": "2026-12-26T10:00:00Z", "state": "applied", "checkout": COMMIT,
+              "message": "issue-flow 0123456 is in use.", "restartSince": None}
+
+    def setUp(self):
+        super().setUp()
+        self.plugin = self.tmp / "plugin"
+        shutil.copytree(PLUGIN, self.plugin, ignore=shutil.ignore_patterns("__pycache__"))
+        flow = self.home / "issue-flow"
+        flow.mkdir(exist_ok=True)
+        (flow / "applied.json").write_text(json.dumps({"version": 1, "commit": self.COMMIT}))
+        (flow / "update.json").write_text(json.dumps(self.UPDATE))
+
+    def answer(self, restart):
+        return {"applied": self.COMMIT, "checkout": None, "pinned": None, "mainAhead": None, "latest": None,
+                "message": "issue-flow 0123456 is in use. There is no tracked install.", "update": self.UPDATE,
+                "restart": restart}
+
+    def http(self):
+        """A process that loads the routes now: a function that asks GET /version."""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        app.include_router(load_api(self.plugin / "dashboard" / "plugin_api.py", "ifp_version_http").router,
+                           prefix="/api/plugins/issue-flow-projects")
+        self.addCleanup(sys.modules.pop, "ifp_version_http", None)
+        client = TestClient(app)
+
+        def ask():
+            response = client.get("/api/plugins/issue-flow-projects/version")
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+        return ask
+
+    def rpc(self):
+        """A process that loads the Python half now: a function that asks over the RPC."""
+        module = load_api(self.plugin / "__init__.py", "ifp_version_init")
+        self.addCleanup(sys.modules.pop, "ifp_version_init", None)
+        self.addCleanup(sys.modules.pop, module._MODULE, None)
+        sys.modules.pop(module._MODULE, None)
+
+        def ask():
+            answer = module._call({"method": "GET", "path": "/version"})
+            self.assertEqual((answer["done"], answer["status"]), (True, 200), answer)
+            return answer["body"]
+        return ask
+
+    def change(self, name):
+        with open(self.plugin / name, "a", encoding="utf-8") as out:
+            out.write("# a new version\n")
+
+    def test_the_whole_object_and_restart(self):
+        for load in (self.http, self.rpc):
+            for name in ("dashboard/plugin_api.py", "__init__.py", "dashboard/another.py"):
+                with self.subTest(load.__name__, name=name):
+                    ask = load()
+                    self.assertEqual(ask(), self.answer(False))
+                    self.change(name)
+                    self.assertEqual(ask(), self.answer(True))
+                    self.assertEqual(load()(), self.answer(False))
+
+    def test_a_file_that_is_not_python_needs_no_restart(self):
+        ask = self.http()
+        self.change("dashboard/dist/index.js")
+        self.assertEqual(ask(), self.answer(False))
+
+    def test_each_copy_answers_for_itself(self):
+        rpc = self.rpc()
+        self.assertEqual(rpc(), self.answer(False))
+        self.change("dashboard/plugin_api.py")
+        self.assertEqual((self.http()(), rpc()), (self.answer(False), self.answer(True)))
+
+    def test_the_python_half_that_changed_before_the_first_call(self):
+        """The RPC copy of plugin_api.py loads at the first call, and `__init__.py` loaded before it."""
+        ask = self.rpc()
+        self.change("__init__.py")
+        self.assertEqual(ask(), self.answer(True))
+
+    def test_an_older_routes_module_that_is_still_loaded_answers_404(self):
+        ask = self.rpc()
+        ask()
+        module = sys.modules["issue_flow_projects_plugin_api"]
+        del module.LOADED
+        module.router.routes[:] = [route for route in module.router.routes if route.path != "/version"]
+        answer = sys.modules["ifp_version_init"]._call({"method": "GET", "path": "/version"})
+        self.assertEqual(answer, {"done": True, "status": 404, "body": {"detail": "Not Found"}})
 
 
 class RpcTransport(PluginBase):
@@ -1398,8 +1492,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.5.0")
-        self.assertIn('\nversion: "0.5.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.6.1")
+        self.assertIn('\nversion: "0.6.1"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -1431,6 +1525,44 @@ class Manifest(unittest.TestCase):
         self.assertIn("def register(ctx)", text)
 
 
+def version_answer(message, restart=False, state=None, last="issue-flow 0123456 is in use.", **more):
+    """An answer of GET /version, with a last result of `update` when there is a state. `more` are more keys of it."""
+    update = {"version": 1, "at": "2026-12-26T10:00:00Z", "state": state, "checkout": None, "message": last,
+              "restartSince": None, **more}
+    return {"applied": None, "checkout": None, "pinned": None, "mainAhead": None, "latest": None, "message": message,
+            "update": update if state else None, "restart": restart}
+
+
+# The answers of GET /version for eleven loads of the page, null for a 404, the notices of each load, and the lines at the
+# foot that are not only the message of the answer (contract 12.68 and 12.72). An `update` without `open` is of 12.68.
+RESTART_NOTICE = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
+                  "this page still runs the old version.")
+STOPPED_NOTICE = "issue-flow 0123456 is here and not in use: another run of install.sh is at work."
+FAILED_NOTICE = "issue-flow 0123456 is not completely in place: cp failed; run projects.py update again"
+WAITING_TEXT = ("issue-flow fedcba9 is here and not in use yet: the card t_1 on the board if-one is running. "
+                "The next look is in about one hour.")
+OPEN_SOUL = "the SOUL.md of if-pm was edited and stays; the new text is in /src/issue-flow/profiles/if-pm/SOUL.md"
+OPEN_BOARD = "the board if-old of the project old is not there"
+OFF_TEXT = ("issue-flow was uninstalled on this machine, and nothing is updated. "
+            "Remove the plugin: hermes -p default plugins remove issue-flow.")
+VERSION_ANSWERS = [version_answer("issue-flow 0123456 is in use. main is not ahead."),
+                   version_answer("issue-flow 0123456 is in use.", restart=True, state="applied"),
+                   version_answer("The commit in use is not known.", restart=True, state="stopped", last=STOPPED_NOTICE),
+                   version_answer("The commit in use is not known.", state="failed", last=FAILED_NOTICE),
+                   None,
+                   version_answer("issue-flow 0123456 is in use.", state="waiting", last=WAITING_TEXT, open=[],
+                                  openBefore=[OPEN_BOARD]),
+                   version_answer("issue-flow 0123456 is in use.", restart=True, state="applied", open=[OPEN_BOARD]),
+                   version_answer("issue-flow 0123456 is in use.", state="current", open=[OPEN_SOUL, OPEN_BOARD]),
+                   version_answer(OFF_TEXT, state="off", last="a text of off", open=[]),
+                   version_answer(OFF_TEXT, restart=True, state="off", last="a text of off", open=[]),
+                   version_answer("issue-flow 0123456 is in use.", state="applied", open=[])]
+VERSION_NOTICES = [[], [RESTART_NOTICE], [RESTART_NOTICE, STOPPED_NOTICE], [FAILED_NOTICE], [], [],
+                   [RESTART_NOTICE, f"1 point needs a person: {OPEN_BOARD}."],
+                   [f"2 points need a person: {OPEN_SOUL}; {OPEN_BOARD}."], [], [RESTART_NOTICE], []]
+VERSION_FEET = {5: f"issue-flow 0123456 is in use. {WAITING_TEXT}"}
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not on PATH: the page of the web dashboard is not run")
 class DashboardOwner(unittest.TestCase):
     """The web dashboard shows a project of another owner only by name (contract 12.45)."""
@@ -1444,10 +1576,10 @@ class DashboardOwner(unittest.TestCase):
                      "discordChannel": None, "forge": {"type": "github", "owner": "acme", "repo": slug},
                      "cards": {"ready": 2}}, **more)
 
-    def show(self, *projects):
+    def show(self, *projects, versions=(None,)):
         driver = ROOT / "tests" / "fixtures" / "projects" / "dashboard" / "driver.js"
-        r = subprocess.run(["node", str(driver), str(DASH / "dist" / "index.js"), json.dumps(projects)],
-                           capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["node", str(driver), str(DASH / "dist" / "index.js"), json.dumps(projects),
+                            json.dumps(versions)], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         return json.loads(r.stdout)
 
@@ -1467,6 +1599,24 @@ class DashboardOwner(unittest.TestCase):
         out = self.show(self.row("widgets", owner="local"), self.row("older", cards=None))
         self.assertEqual(out["tables"], [{"rows": [
             self.shown("widgets"), self.shown("older", counts="unavailable")], "lines": []}])
+
+    def test_the_version_and_the_notices(self):
+        """Contract 12.68: the notices stand between the head of the page and the list, the line at its foot."""
+        loads = self.show(self.row("widgets"), versions=VERSION_ANSWERS)["loads"]
+        self.assertEqual(len(loads), len(VERSION_ANSWERS))
+        for number, (load, answer, notices) in enumerate(zip(loads, VERSION_ANSWERS, VERSION_NOTICES, strict=True)):
+            with self.subTest(answer):
+                self.assertEqual(load["asked"], ["/version", "/projects?cards=false", "/projects?cards=true"])
+                head, *shown, table = load["blocks"][:len(notices) + 2]
+                self.assertEqual((head["type"], table["type"]), ("Card", "Card"))
+                self.assertTrue(head["text"].startswith("Projects Refresh "), head)
+                self.assertTrue(table["text"].startswith("acme (1) "), table)
+                self.assertEqual(shown, [{"type": "div", "text": text, "props": {
+                    "key": text, "className": "ifp-panel", "role": "status"}} for text in notices])
+                self.assertEqual(load["blocks"][len(notices) + 2:], [
+                    {"type": "p", "text": VERSION_FEET.get(number, answer["message"]), "props": {"className": "text-sm text-muted-foreground"}}]
+                    if answer else [])
+                self.assertNotIn("Not Found", json.dumps(load))
 
 
 class Bundle(unittest.TestCase):
@@ -1493,7 +1643,7 @@ class Bundle(unittest.TestCase):
         self.assertTrue(paths)
         self.assertIn('var API = "/api/plugins/issue-flow-projects";', self.js)
         for path in paths:
-            self.assertTrue(path.startswith("/projects"), path)
+            self.assertTrue(path.startswith("/projects") or path == "/version", path)
 
     @unittest.skipUnless(shutil.which("node"), "node is not on PATH: the syntax check is skipped")
     def test_node_check(self):
@@ -1713,7 +1863,8 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
                                 ("DELETE", "/clients/{}"), ("GET", "/settings"), ("PUT", "/settings"),
                                 ("GET", "/discord/channels"), ("POST", "/discord/channels"),
-                                ("GET", "/github/owners"), ("GET", "/machines"), ("GET", "/projects/{}/spec"),
+                                ("GET", "/github/owners"), ("GET", "/machines"), ("GET", "/version"),
+                                ("GET", "/projects/{}/spec"),
                                 ("GET", "/projects/{}/spec/page"), ("POST", "/projects/{}/spec/comments"),
                                 ("DELETE", "/projects/{}/spec/comments/{}"), ("GET", "/projects/{}/pm-session"),
                                 ("GET", "/ideas"), ("GET", "/ideas/{}"), ("POST", "/ideas"), ("DELETE", "/ideas/{}"),
@@ -1745,7 +1896,8 @@ class DesktopHalf(unittest.TestCase):
             (module / "package.json").write_text(json.dumps({"name": name, "type": "module", "exports": exports}))
         shutil.copy2(DESKTOP, tmp / "plugin.mjs")
         shutil.copy2(DESKTOP_FIX / "driver.mjs", tmp / "driver.mjs")
-        r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs")], capture_output=True, text=True,
+        r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs"), json.dumps(VERSION_ANSWERS)],
+                           capture_output=True, text=True,
                            cwd=str(tmp), timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         self.out = json.loads(r.stdout)
@@ -1781,12 +1933,30 @@ class DesktopHalf(unittest.TestCase):
         self.check_idea_restart_wake()
         self.check_idea_challenger()
         self.check_transport()
+        self.check_version()
         self.assertEqual(self.sc["ownership"], {
             "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": 0},
             "remote": {"buttons": ["Spec"], "next": False, "owner": 1},
         })
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
+
+    def check_version(self):
+        """Contract 12.68: the notices stand between the head of the panel and the list, the line at its foot."""
+        loads = self.sc["version"]
+        self.assertEqual(len(loads), len(VERSION_ANSWERS))
+        for number, (load, answer, notices) in enumerate(zip(loads, VERSION_ANSWERS, VERSION_NOTICES, strict=True)):
+            with self.subTest(answer):
+                self.assertEqual(load["asked"], ["GET"], "one look at each load")
+                head, *shown, table = load["blocks"][:len(notices) + 2]
+                self.assertTrue(head["text"].startswith("Projects Refresh "), head)
+                self.assertTrue(table["text"].startswith("zeta (1) "), table)
+                self.assertEqual([(n["tag"], n["props"]["role"], n["props"]["style"], n["text"]) for n in shown],
+                                 [("div", "status", head["props"]["style"], text) for text in notices])
+                self.assertEqual([(n["tag"], n["props"], n["text"]) for n in load["blocks"][len(notices) + 2:]],
+                                 [("span", {"style": {"color": "var(--ui-text-tertiary)"}},
+                                   VERSION_FEET.get(number, answer["message"]))] if answer else [])
+        self.assertEqual(len(loads[0]["before"]), 2, "nothing is shown before the answer")
 
     def check_transport(self):
         """Contract 12.15: the routes over plugin JSON-RPC, ctx.rest only for a backend without the methods."""
@@ -2614,12 +2784,12 @@ class DesktopHalf(unittest.TestCase):
     def check_loading(self):
         steps = {s["label"]: s for s in self.sc["loading"]["steps"]}
         self.assertEqual(steps["mounted"]["calls"][0][:2], ["GET", "/clients/full"])
-        self.assertEqual([c[1] for c in steps["mounted"]["calls"]], ["/clients/full", "/settings", "/projects?cards=false", "/ideas"])
+        self.assertEqual([c[1] for c in steps["mounted"]["calls"]], ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version"])
         self.assertIn("Loading the registry", steps["mounted"]["text"])
         for label in ("registry", "registry-later"):       # registry visible, counts still being read
             text = steps[label]["text"]
             self.assertEqual([c[1] for c in steps[label]["calls"]],
-                             ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/projects?cards=true", "/discord/channels",
+                             ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version", "/projects?cards=true", "/discord/channels",
                               "/projects/widgets/pm-session", "/projects/gadgets/pm-session", "/projects/zed/pm-session"])
             self.assertNotIn("Loading card counts", text, "the row text says it; the header does not repeat it")
             for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
@@ -2628,7 +2798,7 @@ class DesktopHalf(unittest.TestCase):
             self.assertLess(text.index("acme (2)"), text.index("zeta (1)"), "grouped by client, sorted")
             self.assertIn("loading…", text)
             self.assertNotIn("unavailable", text)
-        self.assertGreater(steps["registry"]["calls"][4][2], 180_000, "longer than the backend's 180 s")
+        self.assertGreater(steps["registry"]["calls"][5][2], 180_000, "longer than the backend's 180 s")
         done = steps["counts"]["text"]
         self.assertIn("todo 2", done)
         self.assertIn("done 1", done)
@@ -2668,7 +2838,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(remove["callsAfterCancel"], 0)
         self.assertEqual(remove["deleteCall"], [["DELETE", "/projects/widgets?archive_board=true", None, 620000]])
         self.assertTrue(remove["disabledWhileBusy"], "one request in flight: the control is disabled meanwhile")
-        self.assertEqual(remove["reloadCalls"], ["/clients/full", "/settings", "/projects?cards=false", "/ideas"])
+        self.assertEqual(remove["reloadCalls"], ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version"])
         self.assertIn("The route of the channel is dropped after the gateway is restarted", remove["confirmShown"])
         usage = sc["usage"]
         self.assertTrue(usage["loading"])

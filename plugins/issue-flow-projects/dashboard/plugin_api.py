@@ -31,6 +31,9 @@ POST /ideas/{slug}/answers, POST /ideas/{slug}/plan, POST /ideas/{slug}/approve,
 `machines`. POST /ideas/{slug}/amend (contract 12.33) maps to
 `idea amend --text-file=...`.
 
+GET /version (contract 12.68) maps to `version` and adds `restart`: whether a `.py` file of this plugin changed on the disk
+after this process loaded it.
+
 The route logic is in plain functions (`list_projects`, `add_project`, ...) that raise
 `PluginError`; the FastAPI `router` at the bottom is a thin layer over them. The handlers are
 plain `def`, so Hermes runs them in a worker thread, not on its event loop.
@@ -49,6 +52,7 @@ registry for the installation. $ISSUE_FLOW_PROJECTS_SCRIPT overrides the path of
 """
 
 import atexit
+import hashlib
 import inspect
 import json
 import logging
@@ -158,9 +162,12 @@ def status_for(message):
                 r"the spec of idea '|the planning folder has uncommitted changes: |the repository layout has \d+ problem|"
                 r"a hand-off of idea '[^']*' runs already$|the plan changed while it was read; |"
                 r"the plan changed after its approval at |the plan changed since you read it at |"
-                r"the approved commit of idea ')", message) or re.search(
+                r"the approved commit of idea '|"
+                # The names of the files can hold any words (contract 12.64).
+                r"no repository of the plan has these files: )", message) or re.search(
                 r": the clients .* name the GitHub owner |exists and has commits; it is not a project of this idea|"
                 r": \S+ is (the repository of the project '|\w+, but the layout says )|"
+                r": (git|the clone at .*) reads another repository than \S+: |"
                 r": the slug '[^']*' belongs to another project|: the path .* belongs to the project '", message):
         return 409
     if re.match(r"projects\.py: project '[^']*' on the target is (another project$|owned by )", message):
@@ -924,6 +931,29 @@ def list_machines():
     return projects_cli(["machines"], QUICK_TIMEOUT)
 
 
+# ---- the version in use (contract 12.68) -------------------------------------------------------
+
+def python_files():
+    """{path in the plugin: checksum} of each `.py` file on the disk now. None stands for one that cannot be read."""
+    root, found = Path(__file__).resolve().parent.parent, {}
+    for path in root.rglob("*.py"):
+        try:
+            found[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            found[path.relative_to(root).as_posix()] = None
+    return found
+
+
+LOADED = python_files()     # at the load of this module; ../__init__.py sets its own checksum in the RPC copy
+
+
+def get_version():
+    """GET /version: the object of `projects.py version`, and whether this process runs an older code than the disk has.
+
+    The HTTP routes and the RPC methods have a copy of this module each. Each copy answers for itself."""
+    return {**projects_cli(["version"], QUICK_TIMEOUT), "restart": python_files() != LOADED}
+
+
 def start_idea(slug):
     return projects_cli(["idea", "start", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
 
@@ -1027,6 +1057,10 @@ else:
     @router.get("/machines")
     def route_machines():
         return _call(list_machines)
+
+    @router.get("/version")
+    def route_version():
+        return _call(get_version)
 
     @router.get("/github/owners")
     def route_github_owners():
