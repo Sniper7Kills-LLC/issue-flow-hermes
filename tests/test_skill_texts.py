@@ -1473,8 +1473,8 @@ class ReadmeInstallTest(TextCase):
                 "| You edited a `SOUL.md` (point 2 says what does not count as edited) |",
                 "| You have a skill of your own in a profile, and a new version has a skill with the same name |",
                 "| Give your folder another name, below `~/.hermes/profiles/<name>/skills/`. Then run "
-                "`bash ~/.hermes/plugins/issue-flow/install.sh --all`. Without the new name, this run deletes your "
-                "folder. An uninstall keeps it |",
+                "`bash ~/.hermes/plugins/issue-flow/install.sh --all`. Without the new name, this run moves your "
+                "folder to `~/.hermes/profiles/<name>/replaced-skills/`. An uninstall keeps it |",
                 "| Nobody approved the guard of a profile that a gateway serves: `if-pm`, `if-interviewer` and the six "
                 "roles of a planning room |",
                 "| A new version has another `timeout` or `fail_closed` for a guard |",
@@ -1566,6 +1566,48 @@ class ReadmeInstallTest(TextCase):
         self.assert_rules(self.by_hand, [
             "`./install.sh --all` does the run for the profiles and the one of `--dashboard-plugin` in one run.",
             "`--update` is the internal way of the update: `projects.py update` calls it. Do not run it by hand.",
+        ])
+
+
+class ReadmeChangedSkillTest(TextCase):
+    """The README says where a changed skill goes, and that an update sets the toolsets again (12.82)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+        cls.table = between(cls.readme, "### 4. What is never done by itself\n", "### ")
+
+    def test_point_4_has_the_two_rows(self):
+        rows = self.table.splitlines()
+        for row in (
+                "| You, an agent or Hermes changed a skill of issue-flow in a profile | The new version comes into use, without "
+                "the change. The old folder goes to `~/.hermes/profiles/<name>/replaced-skills/`, and this is a point that needs "
+                "a person: `the skill <skill> of <name> was changed; the old folder is in <path>`. The first update after a "
+                "version without this rule does not know which skills were changed. It moves each one that differs, and one point "
+                "stands for all: `it is not known which skills were changed before this run; the old folders are in "
+                "<Hermes home>/profiles/*/replaced-skills/` | Compare the old folder with the new one below "
+                "`~/.hermes/profiles/<name>/skills/`. Bring what you need into the repository of issue-flow, or into a skill of "
+                "your own with another name. A change in the new folder does not stay in use: the next version of this skill "
+                "moves it again. Delete the old folder when you do not need it, because no run does that |",
+                "| You switched a toolset on or off for one of the 14 profiles | Each update sets the toolsets of the role again. "
+                "When issue-flow sets this toolset for the role, your change is set back, and no point says so | Make a profile of "
+                "your own with another name, and switch the toolset there. No update changes that profile |"):
+            with self.subTest(row=row[:60]):
+                self.assertEqual(rows.count(row), 1)
+
+    def test_the_two_messages_are_the_ones_of_the_code(self):
+        self.assertIn("OPEN: the skill $skill of $p was changed; the old folder is in $KEEP", self.installer)
+        self.assertIn('echo "OPEN: it is not known which skills were changed before this run; the old folders are in '
+                      '$HERMES_ROOT/profiles/*/replaced-skills/"', self.installer)
+
+    def test_no_sentence_says_that_a_change_in_a_skill_is_lost(self):
+        self.assertNotIn("deletes your folder", self.readme)
+        self.assert_rules(self.readme, [
+            "A skill folder that differs from the new one goes to `~/.hermes/profiles/<name>/replaced-skills/`, and a line that "
+            "starts with `OPEN: ` says so (point 4). A change that you made in a guard, a script or a plugin is lost.",
+            "An update deletes no skill of issue-flow that was changed. It moves the old folder (point 4).",
+            "A skill that was changed goes to `~/.hermes/profiles/<name>/replaced-skills/`, and a line names it.",
         ])
 
 
