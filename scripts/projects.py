@@ -20,7 +20,7 @@
     projects.py [--hermes-home DIR] parked show --slug S --card ID | answer --slug S --card ID --text-file F
     projects.py [--hermes-home DIR] request --slug S --title T --text-file F [--from NAME]
     projects.py [--hermes-home DIR] pm-session --slug S
-    projects.py [--hermes-home DIR] update
+    projects.py [--hermes-home DIR] update [--tell]
     projects.py [--hermes-home DIR] version
     projects.py [--hermes-home DIR] settings get | set --key K --value V [--key K --value V ...]
     projects.py [--hermes-home DIR] client list | add --slug S [--name N] [--github-owner O]
@@ -70,7 +70,9 @@ issue with the same title is returned instead. It works for every owner, because
 `update` (contract 12.67) brings the commit of the checkout `<hermes home>/plugins/issue-flow` into use with its
 `install.sh --update`. It waits while a card runs on a board of this machine. The last result is in `<hermes home>/issue-flow/
 update.json`. `version` only reads: the commit in use, the one of the checkout, and whether `main` is ahead. The internal
-command `update-look` is the look at the boards that install.sh runs directly before it writes.
+command `update-look` is the look at the boards that install.sh runs directly before it writes. `update --tell` (contract
+12.68) also posts in the Discord channel of each project of this machine when a restart is needed, and when the new
+version did not come into use. Each text goes to a channel once.
 
 `spec` (contract 11.7) reads the package `<clone>/docs/specs` and writes exactly one file there, `review-comments.md`
 (atomically, existing text kept byte for byte, a file it cannot parse never rewritten), plus `<hermes home>/issue-flow/
@@ -106,6 +108,7 @@ import errno
 import fcntl
 import hashlib
 import html as htmllib
+import http.client
 import json
 import os
 import posixpath
@@ -1830,6 +1833,9 @@ def discord_request(method, path, payload=None):
                 if method == "GET":
                     fail("the bot may not read this server's channels (HTTP 403): check that it is in the server "
                          "and may View Channels")
+                if path.endswith("/messages"):
+                    fail("the bot may not post in this channel (HTTP 403): check that it has View Channel and "
+                         "Send Messages there")
                 fail("the bot lacks the Manage Channels permission in this server")
             fail(f"Discord answered HTTP {status}: {_discord_message(body)}")
         except (urllib.error.URLError, OSError, ValueError) as error:
@@ -6605,6 +6611,11 @@ BOARD_UNREAD = ("issue-flow {} is here and not in use yet: the board {} cannot b
 CARD_STARTED = "The card {} on the board {} started during the update; look at its result with care."
 NEED_RESTART = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                 "the Projects page still runs the old version.")
+# The texts for the Discord channels (contract 12.68).
+TELL_RESTART = ("issue-flow {} is in use on this machine. Please restart the gateway at a quiet moment: "
+                "the Projects page still runs the old version.")
+TELL_NOT_IN_USE = "issue-flow {} is on this machine and not in use: {}. {}"
+TELL_ENDS = {"stopped": "The version before stays in use.", "failed": "Some files can be new already."}
 # Where Hermes is on this machine and how it is managed: the names that Hermes itself keeps for a card
 # (hermes_cli/kanban_worker_env.py:35-45), without the ones that name a home, a scratch folder or a board.
 HOST_VARIABLES = ("HERMES_RUNTIME_DIR", "HERMES_INSTALL_ROOT", "HERMES_PYTHON_SRC_ROOT", "HERMES_DATA_DIR_SUFFIX",
@@ -6691,7 +6702,8 @@ def save_update(home, state, commit, message, restart=False):
         return
     since = before.get("restartSince")
     write_json_atomic(path, {"version": 1, "at": at, "state": state, "checkout": commit, "message": message,
-                             "restartSince": at if restart else since if isinstance(since, str) else None})
+                             "restartSince": at if restart else since if isinstance(since, str) else None,
+                             **{key: before[key] for key in ("told", "toTell") if key in before}})
 
 
 def update_result(home, state, commit, message, restart=False):
@@ -6700,10 +6712,18 @@ def update_result(home, state, commit, message, restart=False):
             "message": message}
 
 
+class UpdateFailure(ProjectsError):
+    """The result `failed` of an update, with the commit of the checkout or None."""
+
+    def __init__(self, message, commit):
+        super().__init__(message)
+        self.commit = commit
+
+
 def update_failure(home, commit, message):
     """Store the failure, and return the error to raise."""
     save_update(home, "failed", commit, message)
-    return ProjectsError(message)
+    return UpdateFailure(message, commit)
 
 
 def waiting_result(home, commit, busy):
@@ -6738,25 +6758,121 @@ def cmd_update_look(home, args):
     return {"busy": False}
 
 
+def told_part(stored, key):
+    """`told` or `toTell` of `update.json`. A missing or broken one has no text and no channel."""
+    part = stored.get(key)
+    if isinstance(part, dict) and isinstance(part.get("message"), str) and isinstance(part.get("channels"), list):
+        return {"message": part["message"], "channels": part["channels"]}
+    return {"message": None, "channels": []}
+
+
+def save_told(path, told, to_tell):
+    """Write the two keys into `update.json`, and only when one of them changed."""
+    before = read_quiet(path)
+    data = {key: value for key, value in before.items() if key not in ("told", "toTell")}
+    data.update({key: part for key, part in (("told", told), ("toTell", to_tell)) if part["channels"]})
+    if data != before:
+        write_json_atomic(path, data)
+
+
+def hide_work(data, reason):
+    """The reason without card ids and without the names of the boards of the registry.
+
+    Each channel belongs to one project, and the reason comes from the output of another program."""
+    reason = re.sub(rf"\b{CARD_ID.pattern}\b", "***", reason)
+    for board in {entry.get("board") for entry in data["projects"]}:
+        if isinstance(board, str) and board:
+            reason = re.sub(rf"(?<![\w-]){re.escape(board)}(?![\w-])", "***", reason)
+    return reason
+
+
+def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
+    """Post the text of this result in the channel of each project of this machine that has not got it yet
+    (contract 12.68). Returns `notTold`: [{"slug", "error"}].
+
+    `current` and `waiting` have no text of their own. They only send the restart text of the version in use to the
+    channels that a run before could not reach, because no `applied` follows for that version."""
+    path = home / "issue-flow" / "update.json"
+    stored = read_quiet(path)
+    told, to_tell = told_part(stored, "told"), told_part(stored, "toTell")
+    in_use = commit if state == "applied" else applied
+    text = TELL_RESTART.format(in_use[:7]) if in_use else None
+    again = state in ("current", "waiting") and text is not None and to_tell["message"] == text
+    if not (again or restart or state in TELL_ENDS):
+        save_told(path, told, {"message": None, "channels": []})
+        return []
+    try:
+        data = load_registry(home)
+    except ProjectsError as error:
+        return [{"slug": None, "error": str(error)}]
+    if state in TELL_ENDS:
+        text = TELL_NOT_IN_USE.format(commit[:7] if commit else "(unknown commit)", hide_work(data, reason),
+                                      TELL_ENDS[state])
+    done = told["channels"] if told["message"] == text else []
+    slugs = {}          # channel: the first project that has it
+    for entry in data["projects"]:
+        channel = entry.get("discordChannel")
+        if (owner_of(entry) == "local" and isinstance(channel, str) and CHANNEL.fullmatch(channel)
+                and channel not in done and (not again or channel in to_tell["channels"])):
+            slugs.setdefault(channel, entry.get("slug"))
+    # Each step is stored at once, so a run that is killed neither loses a channel nor posts there twice.
+    waiting = list(slugs)
+    save_told(path, told, {"message": text, "channels": waiting})
+    if not slugs:
+        return []
+    try:
+        discord_token()
+    except ProjectsError as error:
+        return [{"slug": None, "error": str(error)}]
+    not_told = []
+    for channel, slug in slugs.items():
+        try:
+            discord_request("POST", f"/channels/{channel}/messages",
+                            {"content": text, "allowed_mentions": {"parse": []}})
+        except (ProjectsError, http.client.HTTPException) as error:
+            not_told.append({"slug": slug, "error": str(error)})
+            continue
+        done = [*done, channel]
+        waiting.remove(channel)
+        save_told(path, {"message": text, "channels": done}, {"message": text, "channels": waiting})
+    return not_told
+
+
 def cmd_update(home, args):
     home = Path(os.path.abspath(home))
+    if not args.tell:
+        return bring_into_use(home)[0]
+    try:
+        out, reason = bring_into_use(home)
+    except UpdateFailure as error:
+        not_told = tell_channels(home, "failed", error.commit, reason=str(error))
+        if not_told:
+            raise PartialFailure(str(error), {"notTold": not_told})
+        raise
+    not_told = tell_channels(home, out["state"], out["checkout"], out["applied"], out["restart"], reason)
+    return dict(out, notTold=not_told) if not_told else out
+
+
+def bring_into_use(home):
+    """(the output of `update`, the reason of a `stopped` or None). A failure raises UpdateFailure."""
     commit, folder = checkout_commit(home), tracked_folder(home)
     if commit is None:
         raise update_failure(home, None, "there is no tracked install: " + (
             f"the commit of {folder} cannot be read" if folder.exists() else f"{folder} is missing"))
     if applied_commit(home) == commit:
-        return update_result(home, "current", commit, IN_USE.format(commit[:7]))
+        return update_result(home, "current", commit, IN_USE.format(commit[:7])), None
     busy = busy_board(home)
     if busy:
-        return waiting_result(home, commit, busy)
+        return waiting_result(home, commit, busy), None
     registry_path(home).parent.mkdir(parents=True, exist_ok=True)
     done, busy = run_installer(home)
     stop = next((line for line in reversed(done.stderr.splitlines()) if line.startswith(INSTALL_STOP)), None)
     if done.returncode == 3 and busy:
-        return waiting_result(home, commit, busy)
+        return waiting_result(home, commit, busy), None
     if done.returncode == 3 and stop:
         reason = remote_reason(stop[len(INSTALL_STOP):], None, INSTALL_LINE_MAX)
-        return update_result(home, "stopped", commit, f"issue-flow {commit[:7]} is here and not in use: {reason}.")
+        message = f"issue-flow {commit[:7]} is here and not in use: {reason}."
+        return update_result(home, "stopped", commit, message), reason
     if done.returncode != 0:
         line = remote_reason(done.stderr, None, INSTALL_LINE_MAX) or f"install.sh ended with exit {done.returncode}"
         raise update_failure(home, commit, f"issue-flow {commit[:7]} is not completely in place: {line}; "
@@ -6773,7 +6889,7 @@ def cmd_update(home, args):
     restart = INSTALL_RESTART in (done.stdout.strip().splitlines() or [""])[-1]
     if restart:
         message.append(NEED_RESTART)
-    return update_result(home, "applied", commit, " ".join(message), restart)
+    return update_result(home, "applied", commit, " ".join(message), restart), None
 
 
 def main_state(home, record, commit):
@@ -7008,7 +7124,8 @@ def build_parser():
     p.add_argument("--slug", required=True)
     p.add_argument("--idea", action="store_true")
     p.add_argument("--id", required=True)
-    command("update")
+    p = command("update")
+    p.add_argument("--tell", action="store_true")
     command("version")
     p = command("update-look")          # internal: `update` gives it to install.sh
     p.add_argument("--found", required=True)

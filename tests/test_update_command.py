@@ -1,4 +1,4 @@
-"""Tests for `projects.py update` and `projects.py version` (contract section 12.67).
+"""Tests for `projects.py update` and `projects.py version` (contract sections 12.67 and 12.68).
 
 Each test has a temporary Hermes home with a real Git checkout at `plugins/issue-flow`. Its `install.sh` is a fake
 that keeps the interface of section 12.65. The fake `hermes` of tests/fixtures/projects/ gives the boards.
@@ -13,9 +13,9 @@ import sys
 import unittest
 
 try:
-    from tests.test_projects import SCRIPT, Base
+    from tests.test_projects import SCRIPT, TOKEN, Base, FakeDiscord
 except ImportError:
-    from test_projects import SCRIPT, Base
+    from test_projects import SCRIPT, TOKEN, Base, FakeDiscord
 
 # FAKE_INSTALL_MODE: ok (default), restart, silent, killed, or `<exit code> <text for stderr>`.
 # FAKE_INSTALL_SOURCE: the commit that applied.json gets, when it is not the one of the checkout.
@@ -378,6 +378,205 @@ class UpdateFile(UpdateCommandBase):
     def test_a_file_that_cannot_be_read_is_replaced(self):
         self.write("update.json", "{")
         self.updates("applied", f"{self.new} is in use.", applied=self.commit)
+
+
+class UpdateTell(UpdateCommandBase):
+    """`update --tell` (contract 12.68): one post in the channel of each project of this machine."""
+
+    A, B, C = "111111111111111111", "222222222222222222", "333333333333333333"
+    STAYS = " The version before stays in use."
+    SOME = " Some files can be new already."
+    NO_TOKEN = ("no Discord bot token: DISCORD_BOT_TOKEN is not in the environment of this process "
+                "and not in the .env file of the Hermes home")
+
+    def setUp(self):
+        super().setUp()
+        self.discord = FakeDiscord()
+        self.addCleanup(self.discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+        self.projects(self.one(), self.two())
+        self.restart = (f"{self.new} is in use on this machine. Please restart the gateway at a quiet moment: "
+                        "the Projects page still runs the old version.")
+
+    def one(self, **more):
+        return dict({"slug": "one", "board": "if-one", "discordChannel": self.A}, **more)
+
+    def two(self, **more):
+        return dict({"slug": "two", "board": "if-two", "discordChannel": self.B}, **more)
+
+    def not_in_use(self, reason, end):
+        return f"{self.new} is on this machine and not in use: {reason}.{end}"
+
+    def posted(self):
+        """The posts since the last call: (channel, text). Each request is checked as a whole."""
+        out = []
+        for request in self.discord.requests:
+            channel = request["path"].split("/")[2]
+            text = request["body"]["content"]
+            self.assertEqual({key: request[key] for key in ("method", "path", "auth", "body")},
+                             {"method": "POST", "path": f"/channels/{channel}/messages", "auth": "Bot " + TOKEN,
+                              "body": {"content": text, "allowed_mentions": {"parse": []}}})
+            out.append((channel, text))
+        self.discord.requests.clear()
+        return out
+
+    def tells(self, state, *posts, not_told=None, told=None, to_tell=None, **env):
+        """`update --tell` exits with 0. The posts, `notTold`, `told` and `toTell`, each as a whole."""
+        out = self.ok("update", "--tell", env=env)
+        self.assertEqual((out["state"], out.get("notTold")), (state, not_told))
+        self.assertEqual(self.posted(), list(posts))
+        self.assert_told(told, to_tell)
+        return out
+
+    def fails_and_tells(self, *posts, not_told=None, told=None, to_tell=None, **env):
+        r = self.cli("update", "--tell", env=env)
+        self.assertEqual((r.returncode, r.stdout), (1, json.dumps({"notTold": not_told}) + "\n" if not_told else ""))
+        self.assertEqual(r.stderr, f"projects.py: {self.stored()['message']}\n")
+        self.assertEqual(self.stored()["state"], "failed")
+        self.assertEqual(self.posted(), list(posts))
+        self.assert_told(told, to_tell)
+
+    def assert_told(self, told, to_tell=None):
+        stored = self.stored()
+        self.assertEqual((stored.get("told"), stored.get("toTell")), (told, to_tell))
+        self.assertNotIn(TOKEN, json.dumps(stored))
+
+    def refuse(self, channel, times=1):
+        self.discord.script[("POST", f"/channels/{channel}/messages")] = [(500, {"message": "broken"}, None)] * times
+
+    def test_applied_with_a_restart(self):
+        out = self.tells("applied", (self.A, self.restart), (self.B, self.restart),
+                         told={"message": self.restart, "channels": [self.A, self.B]}, FAKE_INSTALL_MODE="restart")
+        self.assertEqual(out, {"state": "applied", "applied": self.commit, "checkout": self.commit, "restart": True,
+                               "message": f"{self.new} is in use." + RESTART})
+        self.tells("current", told={"message": self.restart, "channels": [self.A, self.B]})
+
+    def test_stopped_is_told_once(self):
+        text = self.not_in_use("why", self.STAYS)
+        told = {"message": text, "channels": [self.A, self.B]}
+        mode = {"FAKE_INSTALL_MODE": f"3 {STOPPED}why"}
+        out = self.tells("stopped", (self.A, text), (self.B, text), told=told, **mode)
+        self.assertEqual(out, {"state": "stopped", "applied": None, "checkout": self.commit, "restart": False,
+                               "message": f"{self.new} is here and not in use: why."})
+        self.tells("stopped", told=told, **mode)
+        self.cards(one="t_1")
+        self.tells("waiting", told=told)
+        self.cards()
+        self.tells("stopped", told=told, **mode)
+        other = self.not_in_use("another", self.STAYS)
+        self.tells("stopped", (self.A, other), (self.B, other), told={"message": other, "channels": [self.A, self.B]},
+                   FAKE_INSTALL_MODE=f"3 {STOPPED}another")
+
+    def test_failed_is_told_once(self):
+        text = self.not_in_use(f"{self.new} is not completely in place: install.sh: cp failed; "
+                               "run projects.py update again", self.SOME)
+        told = {"message": text, "channels": [self.A, self.B]}
+        self.fails_and_tells((self.A, text), (self.B, text), told=told, FAKE_INSTALL_MODE="1 install.sh: cp failed")
+        self.fails_and_tells(told=told, FAKE_INSTALL_MODE="1 install.sh: cp failed")
+
+    def test_failed_without_a_checkout(self):
+        self.checkout.rename(self.tmp / "away")
+        text = ("issue-flow (unknown commit) is on this machine and not in use: there is no tracked install: "
+                f"{self.checkout} is missing.{self.SOME}")
+        self.fails_and_tells((self.A, text), (self.B, text), told={"message": text, "channels": [self.A, self.B]})
+
+    def test_the_other_results_are_not_told(self):
+        self.cards(one="t_1")
+        self.tells("waiting")
+        self.cards()
+        self.tells("applied")
+        self.tells("current")
+
+    def test_a_channel_that_failed_gets_the_text_at_the_next_run(self):
+        self.refuse(self.A)
+        error = {"slug": "one", "error": "Discord answered HTTP 500: broken"}
+        mode = {"FAKE_INSTALL_MODE": f"3 {STOPPED}why"}
+        text = self.not_in_use("why", self.STAYS)
+        self.tells("stopped", (self.A, text), (self.B, text), not_told=[error],
+                   told={"message": text, "channels": [self.B]}, to_tell={"message": text, "channels": [self.A]}, **mode)
+        self.tells("stopped", (self.A, text), told={"message": text, "channels": [self.B, self.A]}, **mode)
+        self.tells("stopped", told={"message": text, "channels": [self.B, self.A]}, **mode)
+
+    def test_a_channel_that_failed_gets_the_restart_from_the_next_current_run(self):
+        """After `applied` the next run is `current`. A project that came later does not get the old text."""
+        self.refuse(self.A, times=2)
+        error = {"slug": "one", "error": "Discord answered HTTP 500: broken"}
+        told, to_tell = ({"message": self.restart, "channels": [channel]} for channel in (self.B, self.A))
+        self.tells("applied", (self.A, self.restart), (self.B, self.restart), not_told=[error], told=told,
+                   to_tell=to_tell, FAKE_INSTALL_MODE="restart")
+        self.projects(self.one(), self.two(), {"slug": "late", "board": None, "discordChannel": self.C})
+        self.tells("current", (self.A, self.restart), not_told=[error], told=told, to_tell=to_tell)
+        both = {"message": self.restart, "channels": [self.B, self.A]}
+        self.tells("current", (self.A, self.restart), told=both)
+        self.tells("current", told=both)
+
+    def test_a_restart_text_of_an_older_version_is_not_sent_later(self):
+        self.refuse(self.A)
+        self.tells("applied", (self.A, self.restart), (self.B, self.restart),
+                   not_told=[{"slug": "one", "error": "Discord answered HTTP 500: broken"}],
+                   told={"message": self.restart, "channels": [self.B]},
+                   to_tell={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+        self.apply(OLD)
+        self.tells("applied", told={"message": self.restart, "channels": [self.B]})
+        self.tells("current", told={"message": self.restart, "channels": [self.B]})
+
+    def test_a_channel_that_the_bot_may_not_use(self):
+        self.projects(self.one())
+        self.discord.script[("POST", f"/channels/{self.A}/messages")] = [(403, {"message": "Missing Access"}, None)]
+        self.tells("applied", (self.A, self.restart), to_tell={"message": self.restart, "channels": [self.A]},
+                   not_told=[{"slug": "one", "error": "the bot may not post in this channel (HTTP 403): check that it "
+                                                      "has View Channel and Send Messages there"}],
+                   FAKE_INSTALL_MODE="restart")
+
+    def test_the_channels_that_get_a_text(self):
+        """One post for two projects with one channel. None for another machine, and none without a channel."""
+        self.projects(self.one(), self.two(discordChannel=self.A), {"slug": "far", "board": "if-far", "owner": "laptop",
+                                                                 "discordChannel": self.C},
+                      {"slug": "none", "board": None, "discordChannel": None}, {"slug": "odd", "discordChannel": "x/y"})
+        self.refuse(self.A)
+        self.tells("applied", (self.A, self.restart), to_tell={"message": self.restart, "channels": [self.A]},
+                   not_told=[{"slug": "one", "error": "Discord answered HTTP 500: broken"}], FAKE_INSTALL_MODE="restart")
+        self.tells("current", (self.A, self.restart), told={"message": self.restart, "channels": [self.A]})
+
+    def test_no_token(self):
+        del self.env["DISCORD_BOT_TOKEN"]
+        to_tell = {"message": self.restart, "channels": [self.A, self.B]}
+        reason = [{"slug": None, "error": self.NO_TOKEN}]
+        self.tells("applied", not_told=reason, to_tell=to_tell, FAKE_INSTALL_MODE="restart")
+        self.tells("current", not_told=reason, to_tell=to_tell)
+        self.env["DISCORD_BOT_TOKEN"] = TOKEN
+        self.tells("current", (self.A, self.restart), (self.B, self.restart),
+                   told={"message": self.restart, "channels": [self.A, self.B]})
+
+    def test_a_failure_with_channels_that_were_not_told(self):
+        del self.env["DISCORD_BOT_TOKEN"]
+        text = self.not_in_use(f"{self.new} is not completely in place: why; run projects.py update again", self.SOME)
+        self.fails_and_tells(not_told=[{"slug": None, "error": self.NO_TOKEN}],
+                             to_tell={"message": text, "channels": [self.A, self.B]}, FAKE_INSTALL_MODE="1 why")
+
+    def test_without_the_option_nothing_is_posted_and_told_stays(self):
+        told = {"message": "an earlier text", "channels": [self.A]}
+        to_tell = {"message": "an earlier text", "channels": [self.B]}
+        self.write("update.json", {"version": 1, "told": told, "toTell": to_tell})
+        for mode, code in (("restart", 0), (f"3 {STOPPED}why", 0), ("1 why", 1)):
+            with self.subTest(mode):
+                self.apply(OLD)
+                r = self.cli("update", env={"FAKE_INSTALL_MODE": mode})
+                self.assertEqual((r.returncode, "notTold" in r.stdout, self.posted()), (code, False, []))
+                self.assert_told(told, to_tell)
+
+    def test_a_reason_from_outside(self):
+        """The reason has an address with a password, a card id and two boards of the registry."""
+        reason = ("cannot read https://will:pass@w0rd@example.com/x?token=s3cret for t_0a1b2c3d on if-one and if-far, "
+                  "not if-one-more @everyone")
+        shown = "cannot read https://***@example.com/x for *** on *** and ***, not if-one-more @everyone"
+        self.projects(self.one(), {"slug": "far", "board": "if-far", "owner": "laptop"})
+        text = self.not_in_use(shown, self.STAYS)
+        self.tells("stopped", (self.A, text), told={"message": text, "channels": [self.A]},
+                   FAKE_INSTALL_MODE=f"3 {STOPPED}{reason}")
+        text = self.not_in_use(f"{self.new} is not completely in place: {shown}; run projects.py update again", self.SOME)
+        self.fails_and_tells((self.A, text), told={"message": text, "channels": [self.A]},
+                             FAKE_INSTALL_MODE=f"1 {reason}")
 
 
 class Version(UpdateBase):
