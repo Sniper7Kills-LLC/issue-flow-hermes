@@ -7,6 +7,8 @@
     POST /ideas/{slug}/approve -> projects.py idea approve --slug S
     POST /ideas/{slug}/continue            -> projects.py idea continue --slug S
 
+POST /ideas/{slug}/hand-off (contract 12.32) has the class HandOffRoute.
+
 The ticket server of contract 12.11.9 and the routes POST /ideas/{slug}/restart and /wake have their classes at the end.
 
 Like the idea cases of tests/test_projects_plugin.py (class IdeaRoutes), the plugin is pointed at a stand-in for
@@ -65,7 +67,7 @@ FAKE_SCRIPT = textwrap.dedent("""
     if os.environ.get("FAKE_IDEA_FAIL"):
         print(os.environ["FAKE_IDEA_FAIL"], file=sys.stderr)
         sys.exit(1)
-    print(json.dumps({"ok": True}))
+    print(json.dumps({"ok": True, "repositories": [1, 2, 3]} if "hand-off" in argv else {"ok": True}))
 """)
 
 
@@ -744,6 +746,78 @@ class RestartAndWakeRoutes(Fake):
         r = client.post(f"{base}/inv/wake")
         self.assertEqual((r.status_code, r.json()["detail"]), (409, "no member waits to be woken"))
         self.assertEqual([self.tail(r)[:2] for r in self.runs()], [["idea", "restart"], ["idea", "wake"], ["idea", "wake"]])
+
+
+class HandOffRoute(Fake):
+    """Contract 12.32: POST /ideas/{slug}/hand-off is `idea hand-off`."""
+
+    COMMAND = ["idea", "hand-off", "--slug", "inventory"]
+
+    def test_the_argument_lists_and_the_time_limits(self):
+        limit = self.api.SCRIPT_TIMEOUT
+        dry = [*self.COMMAND, "--dry-run"]
+        seen = self.timeouts()
+        for body, runs, limits in (
+                ({"dryRun": True}, [dry], [limit]),
+                ({"dryRun": True, "only": ["Stock Scanner"], "discordCreate": True},
+                 [[*self.COMMAND, "--only=Stock Scanner", "--dry-run"]], [limit]),
+                ({}, [dry, self.COMMAND], [limit, 3 * limit]),
+                ({"dryRun": False, "discordCreate": True}, [dry, [*self.COMMAND, "--discord-create"]],
+                 [limit, 3 * limit]),
+                ({"only": ["inventory-api", "Stock Scanner"], "discordCreate": True},
+                 [[*self.COMMAND, "--only=inventory-api,Stock Scanner", "--discord-create"]], [2 * limit])):
+            with self.subTest(body=body):
+                self.log.unlink(missing_ok=True)
+                seen.clear()
+                self.assertEqual(self.api.hand_off_idea("inventory", body), {"ok": True, "repositories": [1, 2, 3]})
+                self.assertEqual([self.tail(r) for r in self.runs()], runs)
+                self.assertEqual(seen, limits)
+
+    def test_each_400_before_any_process(self):
+        self.fails_with(400, self.api.hand_off_idea, "Bad", {})
+        for body, detail in (
+                (None, "the request body must be a JSON object"),
+                ({"machine": "x"}, "unknown field 'machine'"),
+                ({"dryRun": "yes"}, "dryRun is not valid: true or false"),
+                ({"dryRun": None}, "dryRun is not valid: true or false"),
+                ({"discordCreate": 1}, "discordCreate is not valid: true or false"),
+                ({"discordCreate": None}, "discordCreate is not valid: true or false"),
+                *(({"only": only}, "only is not valid: a list of repository names of the layout")
+                  for only in (None, "a", [], [""], [5], ["a,b"], ["a\nb"], ["x" * 201]))):
+            with self.subTest(body=body):
+                self.assertEqual(self.fails_with(400, self.api.hand_off_idea, "inventory", body).detail, detail)
+
+    def test_the_script_lines_and_their_statuses(self):
+        end = "1 of 3 repositories are done; run the same command again to continue"
+        for message, status in (
+                ("idea 'inventory' is 'planning'; approve the plan first", 409),
+                ("there is no planning folder at /x", 409),
+                ("the spec of idea 'inventory' has the status 'review'; the lead has not confirmed the approval yet", 409),
+                ("the planning folder has uncommitted changes: docs/specs/spec.md", 409),
+                ("the repository layout has 1 problem: docs/specs/repositories.json is not valid JSON: x", 409),
+                ("inventory-web: the clients a and b both name the GitHub owner acme; set one of them", 409),
+                ("inventory-web: acme/inventory-web exists and has commits; it is not a project of this idea", 409),
+                ("inventory-web: the slug 'inventory-web' belongs to another project", 409),
+                ("inventory-web: the path /x belongs to the project 'other'", 409),
+                ("a hand-off of idea 'inventory' runs already", 409),
+                ("the plan changed while it was read; run the same command again", 409),
+                ("inventory-web: acme/inventory-web is public, but the layout says private", 409),
+                ("inventory-web: acme/inventory-web is the repository of the project 'web'", 409),
+                ("no repository named x in the layout", 400),
+                ("no idea with slug 'inventory'", 404),
+                ("cannot read the repository acme/x: gh failed: is not valid", 502),
+                ("no Discord bot token: DISCORD_BOT_TOKEN is not in the environment", 503),
+                (f"inventory-web: clone destination /x already exists; {end}", 500)):
+            line = "projects.py: " + message
+            with self.subTest(message=message), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
+                err = self.error(self.api.hand_off_idea, "inventory", {"only": ["a"]})
+                self.assertEqual((err.status, err.detail), (status, line))
+
+    def test_the_route(self):
+        self.assertEqual(self.api.dispatch("POST", "/ideas/inventory/hand-off", {"dryRun": True}),
+                         (200, {"ok": True, "repositories": [1, 2, 3]}))
+        self.assertEqual(self.api.dispatch("POST", "/ideas/inventory/hand-off", {"dryRun": 1}),
+                         (400, {"detail": "dryRun is not valid: true or false"}))
 
 
 class MembersRoute(Fake):

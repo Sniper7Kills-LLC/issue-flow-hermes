@@ -715,6 +715,13 @@ may equal a project slug). `name` is free text, 1 to 80 characters, one line. `s
 `planning`, `approved` or `handed-off`; this section only ever writes `planning`. `client
 remove` is refused while an idea names the client.
 
+The hand-off (12.32) writes these keys:
+
+- In the idea: `projects`, the slugs of its projects; `status` `handed-off`; and
+  `handedOffCommit`, the commit of the plan that was handed off.
+- In each project it makes: `idea`, the slug of the idea, and `component`, the `name` of the
+  layout entry.
+
 ### 12.2 `scripts/room_client.py` (installed beside `projects.py`)
 
 Importable module, standard library only, no CLI. `projects.py` imports it from its own
@@ -940,8 +947,9 @@ on stdout and exit 2). Standard library only.
    whose `id` is the payload's `session_id` (run live: a room turn's session has `source`
    `bot_room`). The profile home is the directory above the script's `hooks/` directory.
    - `source` is `bot_room`: the rules below apply.
-   - Another source, no row, no `session_id`, or no `state.db`: exit 0 at once. The PM's
-     work outside a room is not this guard's business.
+   - Another source, no row, no `session_id`, or no `state.db`: exit 0 at once, but for one
+     rule: `write_file` and `patch` below `docs/specs/program/` are blocked (12.32). The PM's
+     other work outside a room is not this guard's business.
    - The database cannot be read after 3 tries 0.3 seconds apart: block, and say so.
 2. **Tools.** `execute_code`, `skill_manage`, `delegate_task` and `cronjob` are blocked.
    Tools the hook is not registered for are not checked.
@@ -953,7 +961,8 @@ on stdout and exit 2). Standard library only.
    to that folder must be one of: `idea.md`; `open-questions.md`; a file under `docs/specs/`
    whose suffix is `.md`, `.json`, `.html`, `.css`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`
    or `.webp`; `docs/specs/render-spec.py`; `docs/specs/assets/mermaid.min.js`. Directories
-   on the way to such a file may be made. Nothing under `.git/` is written directly. The
+   on the way to such a file may be made. Nothing under `.git/` is written directly. Nothing
+   below `docs/specs/program/` is written (12.32). The
    scratch roots of the read-only guard (`$TMPDIR`, `/tmp`, `/var/tmp`) stay writable.
 5. **The content rule**, for `write_file` (`content`) and `patch` (`new_string`, and the
    added lines of a `patch` body) when the target's suffix is `.html` or `.svg`: the text
@@ -965,7 +974,7 @@ on stdout and exit 2). Standard library only.
    - git: the read-only list, and also `add`, `commit`, `mv`, `rm`, `restore` and `init`
      when the repository the command works on (the working directory, or `-C <dir>`) is a
      planning folder; never `push`, `remote`, `config`, `clone`, `submodule`, `worktree` or
-     any other state change;
+     any other state change. None of them changes `docs/specs/program/` (12.32);
    - blocked whatever their arguments: `npm`, `npx`, `pnpm`, `yarn`, `bun`, `deno`, `node`,
      `pip`, `pip3`, `pipx`, `uv`, `uvx`, `poetry`, `pipenv`, `cargo`, `go`, `make`, `cmake`,
      `docker`, `podman`, `composer`, `gem`, `bundle`, `dotnet`, `mvn`, `gradle`,
@@ -979,7 +988,7 @@ on stdout and exit 2). Standard library only.
    the plan only (idea.md, open-questions.md, docs/specs/). It never builds: no code, no
    working prototype, no scaffold, no repository, no install, no deploy. Describe the
    behaviour in the spec; a mockup is static HTML and CSS with no script. Building starts
-   after the hand-off.`
+   after the hand-off.` Outside a room the message is the text of 12.32 alone.
 8. Any input the script cannot parse and any internal error in a room turn blocks.
 
 The engine gets the smallest extension points this needs (for example a method that
@@ -2152,7 +2161,7 @@ removes scratch directories of finished cards on this machine. After a transfer 
 `requeue` is refused, because it can start work on this machine.
 
 **Plugin.** `status_for` gives 409 for the two texts with `is owned by machine`. The plugin
-version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the
+version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json` (12.32 raises it to `0.5.0`). This one change of the
 version covers all of epic #7. The page does not change.
 
 Tests:
@@ -2165,7 +2174,7 @@ Tests:
   and the spec can still be read.
 - `tests/test_cards.py` `OwnerTest`: each writing command is refused with no call; the five
   other commands work.
-- `tests/test_projects_plugin.py`: `Errors` (409) and `Manifest` (`0.4.0`).
+- `tests/test_projects_plugin.py`: `Errors` (409) and `Manifest` (the version).
 
 ### 12.21 The status of a project on another machine
 
@@ -3091,12 +3100,13 @@ Then come the problems of the layout. A file of the plan that git ignores (`spec
 `repositories.json` or a feature file of the layout) is refused with the same text of uncommitted
 changes, because no commit holds it. Then come an unknown name of `--only`
 (`no repository named <name> in the layout`) and the clients. `--only` takes the `name` of each
-entry, joined with `,`. The layout is always checked as a whole.
+entry, joined with `,`. The layout is always checked as a whole. When the plan gets a new commit
+during these checks, the text is `the plan changed while it was read; run the same command again`.
 
 The planning agent writes the folder. So `git` runs there with `core.fsmonitor=false`. The problem
 message of the layout hides a credential in a URL and replaces each control character with a space.
 
-Without `--dry-run`, until 12.32 replaces it: `the hand-off is not built yet; use --dry-run`.
+Without `--dry-run` the command does the hand-off (12.32).
 
 Output:
 
@@ -3124,7 +3134,7 @@ of the idea.
 |---|---|
 | `project` | A project of this idea names the repository. `gh` is not asked. |
 | `create` | The repository does not exist. |
-| `empty` | It exists and has no commit. Or it has one branch with one commit, `README.md` is its only file, and GitHub made the commit: `committer.login` is `web-flow` and the first line of the message is `Initial commit`. |
+| `empty` | It exists and has no commit. Or it has one branch with one commit, `README.md` is its only file, and GitHub made the commit: `committer.login` is `web-flow` and the first line of the message is `Initial commit`. Or its newest commit is the seed of this idea (12.32): a hand-off stopped before it made the project. |
 | `refused` | It cannot be used. `reason` says why. |
 
 | Reason | Text |
@@ -3132,9 +3142,11 @@ of the idea.
 | Commits, and no project of this idea | `<owner>/<name> exists and has commits; it is not a project of this idea` |
 | Another project has the slug | `the slug '<slug>' belongs to another project` |
 | Another project has the path | `the path <path> belongs to the project '<slug>'` |
+| Another project has the repository | `<owner>/<name> is the repository of the project '<slug>'` |
+| An empty repository that more people can read than the layout says, because the seed holds the whole plan | `<owner>/<name> is <visibility>, but the layout says <visibility>` |
 
 The command reads GitHub with these calls, all of them reads:
-`gh repo view <owner>/<name> --json isEmpty`, and for a repository that is not empty
+`gh repo view <owner>/<name> --json isEmpty,visibility`, and for a repository that is not empty
 `gh api repos/<owner>/<name>/commits?per_page=2`, `.../branches?per_page=2` and `.../contents`
 (GitHub REST, "List commits" and "Get repository content"). The commit of the first call gives the
 committer and the message, so no further call reads them. A commit without a committer is not one
@@ -3158,7 +3170,201 @@ commit without a committer.
 
 ### 12.32 The hand-off of an approved plan
 
-Reserved for issue #27. Not built yet.
+Cause (issue #27): `idea approve` ended the work. No repository, no project and no spec was made
+from the plan. The operator made each of them by hand.
+
+#### `projects.py idea hand-off --slug S [--only NAME,...] [--discord-create]`
+
+The command makes a project of each entry of the layout, in the order of the file. It makes no
+scaffold and no code. The checks are those of 12.31, for all entries before the first write. These
+refusals come next, each with exit 1 and before any write:
+
+| Refusal | Text |
+|---|---|
+| Entries in the state `refused`, joined with `; ` | `<name>: <reason of 12.31>` |
+| `--discord-create` without a bot token or without the PM profile | the texts of `add` |
+| Another hand-off of the idea runs now | `a hand-off of idea '<slug>' runs already` |
+| Two feature files of an entry get the same path in the seed | `the repository layout has 1 problem: <name>: two feature files get the path docs/specs/<path>` |
+| A text of an entry holds half of a character | `the repository layout has 1 problem: <name>: a text of the entry is not valid Unicode` |
+
+`--only` leaves the other entries out, so a refused entry among them does not stop the command. An
+advisory lock on the planning folder keeps a second hand-off out. The registry lock is held for one
+client or one registration, never for the whole run.
+
+#### The steps of one entry
+
+Each step sees by itself that it is done, so each is safe to run again.
+
+1. **The client** of 12.31. A new client is written to the registry.
+2. **The repository**, when it is not there: `gh repo create <owner>/<name> --<visibility>
+   --add-readme`, as `add --create-repo` does. A used clone path is refused before that.
+3. **The clone** at `<data dir of the client>/<client>/<slug>`, as `add --clone` does. A clone of the
+   same repository that is there is taken.
+4. **The seed**: one commit `spec: seed from <idea slug> at <sha7>` on the default branch, pushed.
+   A repository without a commit gets the branch that its clone names. When the newest commit of
+   the default branch is a seed of this idea, the step is done. Then a clone that has the default
+   branch checked out goes forward to it. A clone that could not do that is a failure before the
+   push. It has a commit on that branch that `origin` does not have, or a changed or untracked file
+   below `docs/specs/`: `the clone at <path> has work on <branch> that is not on origin; move it away first`.
+5. **The project**: the board, the local file, the registry entry and the Hermes project, as `add`
+   makes them. A channel is made only with `--discord-create`; its name is the slug. The entry has
+   two more keys, `idea` and `component` (the `name` of the entry). The same write adds the slug to
+   `projects` of the idea.
+
+When an earlier run pushed the seed and the plan has a newer commit now, step 5 is followed by a new
+copy of the main plan (below).
+
+The commit is made in a temporary worktree with the git identity of the clone. No hook of the
+repository runs. After a refused push nothing of the commit is left in the clone. Without an
+identity the reason is `the clone at <path> has no git identity; set user.name and user.email for git`.
+
+#### The seed
+
+The content comes from the commit of the plan, not from the files of the planning folder.
+
+- `docs/specs/features/`: the feature files of the entry, at the same path. A file that the layout
+  names outside `features/` goes below `features/`. A file that other entries have too gets this line
+  after its front matter, with the names joined with `, `:
+  `Shared with: <names>. This repository builds only its own part.`
+- `docs/specs/spec.md`: the front matter of `references/spec-format.md` with `status: draft`,
+  `repo`, `branch_model`, `visibility` (`mirrored` stays `mirrored`), `features` in the order of the
+  entry, and `parent: {idea: <idea slug>, commit: <sha>}`. Then the sections:
+
+| Section | Content |
+|---|---|
+| Overview | `purpose` of the entry, and a link to `program/spec.md` |
+| Terms | the section `## Terms` of the main spec |
+| Architecture & stack | `stack` of the entry |
+| Needs from other repositories | one line for each item of `needs`: ``- `<name>` (<owner>/<repo>): <what>`` |
+| Needed by other repositories | the same line for each entry that needs this one |
+| Changelog | `- <date>: Seeded from the plan "<name>" at commit <sha7>.` |
+
+  Texts for a missing value: `The main plan names no purpose for this repository.`, `The main plan
+  has no terms.`, `The main plan names no stack for this repository.`, `None.` and, for `what`,
+  `the plan does not say what.`
+- `docs/specs/program/`: the copy of the main plan. It holds `spec.md`, `repositories.json`,
+  `features/` and `pages/` of the planning folder, without links, and `README.md` with this text:
+
+```
+This is a read-only copy of the plan "<name>" at commit <sha>. Do not change it here. The plan is changed with "idea amend" on the machine that holds the idea.
+```
+
+A file that is in the repository already is never overwritten. A path that goes through a symbolic
+link is refused: `<path> is a symbolic link in the repository`.
+
+#### The end, and a second run
+
+When every entry of the layout has a project, the status of the idea is `handed-off` and
+`handedOffCommit` is the commit of the plan. A second run without a change writes nothing and lists
+every entry in `skipped`.
+
+**After a new commit of the plan** (an amendment, 12.33) the status is `approved` again. Entries
+without a project are made as above. For each project of the idea the command compares
+`docs/specs/program/README.md` on the target branch with the text for the new commit. The target
+branch is `dev` of `origin` when it exists, else the default branch. When the text differs or is
+missing, the command replaces the whole
+folder in one commit `spec: main plan of <idea slug> at <sha7> [skip ci]` and pushes it to that
+branch. A file that is gone from the plan is gone there too. The commit is made in a temporary
+worktree at the head of that branch. So the checkout, the uncommitted files and the branches of the
+clone stay as they are. `docs/specs/spec.md` and `docs/specs/features/` are never changed.
+
+- Without `--only`, a project whose entry left the layout gets the new copy too. Its key `idea` must
+  name the idea: the slug of a removed project can belong to another repository now. Its name is its
+  `component`, or else its slug.
+- With `--only`, the copies of the other projects are not checked, and `handedOffCommit` can still
+  become the new commit. A run without `--only` replaces the other copies.
+- A project of another machine is in `skipped`, with the warning `<name>: the project is owned by
+  machine '<id>'; its copy of the main plan was not checked`.
+- A project without its clone is a failure: `there is no clone at <path>`.
+
+#### Output and failure
+
+```
+{"slug", "commit", "status", "done": [names], "updated": [names], "skipped": [names],
+ "failed": {"name", "reason"} or null, "projects": [slugs], "warnings": [...]}
+```
+
+`status` and `projects` are those of the idea after the run. `done` are the new projects, and
+`updated` those with a new copy. A warning starts with `<name>: `. With `--discord-create` the
+note about the gateway restart is a warning.
+
+A failure stops the run at that entry and keeps what is done. The command prints the output on stdout and
+exits 1. The next run goes on. The line on stderr counts the entries of this run:
+
+```
+inventory-web: <reason>; 2 of 3 repositories are done; run the same command again to continue
+```
+
+#### The guard
+
+`hooks/planning-guard.py` (12.6) protects `docs/specs/program/` of every folder. The text is:
+
+```
+docs/specs/program/ is a read-only copy of the main plan; change the plan with idea amend
+```
+
+- In a room turn each write there is refused: `write_file`, `patch` and a write of a `terminal`
+  command. The text is the reason in the message of 12.6, after the name of the tool or command.
+- In a room turn, `git add`, `commit`, `mv`, `rm` and `restore` are refused when they can change the
+  copy in the worktree or in the index. The reason is `git rm: ` (the name of the subcommand) and the
+  text. One check serves all five, with `-C`, after `--` and with a glob:
+  - An operand that is `docs/specs/program` or lies below it is always refused.
+  - An operand that holds it (`docs/specs`, `docs`, `.`) is refused when there is a copy: in the
+    worktree, in the index, or in the commit that `git restore` reads. The same is true for an operand
+    that the guard cannot read (an unknown variable, `xargs`, `--pathspec-from-file`, pathspec magic
+    other than `:/`), and for a command without an operand that takes the whole tree (`git add -A`,
+    `git commit -a`, `git restore -p`).
+  - Every other `git add` and `git commit` is allowed. `git add -A` in a planning folder without a copy
+    works as before. In a folder with a copy, the lead names the files. A plain `git commit` is allowed
+    there, because it does not change the index.
+- In every other session of the PM, `write_file` and `patch` there are refused, and the message is
+  the text alone. The real path and the given path are both checked. Every other call is allowed as
+  before, also when the engine is missing or the check fails. `install.sh` needs no change, because the hook is
+  registered for both tools already.
+
+#### The skill and the route
+
+`project-planner`, Phase 0: a spec with `parent` and the status `draft` is seeded, and it is not a
+revision. The PM reads `docs/specs/program/` first, finishes the spec of this repository only, and
+does not ask what the main plan decided.
+
+Route: `POST /ideas/{slug}/hand-off` with the body `{"dryRun": bool, "only": [names],
+"discordCreate": bool}`. Each key is optional; a missing flag is `false`. A key that is there must have
+its type: `null` is a bad value, so that `{"dryRun": null}` never starts a real run. It runs `idea hand-off`
+with `--only=<names>`, `--dry-run` and `--discord-create`. A dry run has the time limit of `add`. A real run
+has that limit for each entry. Without `only`, the route runs the dry run first to count the entries.
+
+| Status | When |
+|---|---|
+| 400 | a bad slug, an unknown key or a bad value of a key (`null` too), before any process; an unknown name of `only` |
+| 422 | a body that is no JSON object: the answer of the framework, as in every other route of this plugin |
+| 409 | a refusal of the state: each refusal of 12.31, a refused entry, a hand-off that runs already |
+| 500 | a failure after the first write; the detail is the line above |
+| 502 | `cannot read the repository ...` |
+
+The plugin version is `0.5.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change covers
+all of epic #4.
+
+#### Tests
+
+No test reads a real idea. GitHub is a folder of bare repositories behind the fake `gh`.
+
+- `tests/test_handoff.py` `HandOff`: the exact output, entries, client and idea; the seed commit, each
+  file and the whole seeded spec; the real `render-spec.py` on each seeded spec; a repository without
+  a commit; a refused entry, and `--only` for the others; a second run that writes nothing; a layout
+  that gives no seed; a plan that changes during the check; the lock; `--discord-create`.
+- `Failures`: a failure at the creation, at the push and at the registration of the second entry, with
+  the exact text; the next run ends as a run without a failure. A newer plan after a failure; a clone
+  with work of its own; no git identity.
+- `NewCommitOfThePlan`: the new copy on `dev` and on the default branch, a removed file, and an
+  unchanged clone with another branch and uncommitted files; a new entry; an entry that left the
+  layout; the slug of a removed project; a project of another machine; a missing clone; a link.
+- `States`: a repository with only the seed is `empty`; the visibility; the repository of another project.
+- `tests/test_planning_guard.py` `CopyOfTheMainPlan` and `Wire`: both kinds of session, the exact
+  messages, and the writes that stay allowed; each of the five git subcommands on the copy, below it and
+  on what holds it; the whole tree; a copy that only git knows; the usual commits of the lead.
+- `tests/test_idea_routes.py` `HandOffRoute`: the arguments, the time limits, each 400 and each
+  status. `tests/test_projects_plugin.py` `Manifest`: the version.
 
 ### 12.33 Changing an approved plan
 

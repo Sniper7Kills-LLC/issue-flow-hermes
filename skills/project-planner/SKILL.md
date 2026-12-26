@@ -131,7 +131,19 @@ Then, before the first question, spend one round finding out what you can withou
   whole repository and writes the spec backward from what exists, which this skill's
   forward-planning interview does not. When the user takes it, run `plan-state.py set
   --stage survey --skill project-inherit` before you load it.
-- A `docs/specs/spec.md` already present → this is a **revision**, not a new plan. Read
+- A `docs/specs/spec.md` with `parent` in its front matter and the status `draft` → the
+  hand-off of a larger plan **seeded** this spec. It is not a revision. This repository is
+  one part of that plan.
+  - Read `docs/specs/program/` first: `README.md`, `spec.md`, `repositories.json` and the
+    feature files. It is a read-only copy of the main plan. Never change a file there: a
+    guard refuses it, and the next hand-off replaces the folder.
+  - Finish the spec of this repository only: `docs/specs/spec.md` and `docs/specs/features/`.
+    In a feature file with a line `Shared with:`, specify only the part that this
+    repository builds. Keep the front matter key `parent`.
+  - Do not ask what the main plan decided. Ask only what this repository needs and the main
+    plan leaves open. When the main plan is wrong, say so to the user: it is changed with
+    `idea amend`, not here.
+- Any other `docs/specs/spec.md` that is there → this is a **revision**, not a new plan. Read
   it, and interview only about what's changing. For a scoped change to an approved
   spec (one new feature, a retirement, a format refresh), **`/spec-update`** is the
   lighter tool.
