@@ -513,6 +513,12 @@ in `discord.free_response_channels` so that the PM answers without an @mention.
 - The bot token is taken from the gateway's environment or from `~/.hermes/.env`. It is
   never printed or stored anywhere else.
 
+Each chat of a project's channel and of its threads is filed under the Hermes project of that project. The plugin
+`issue-flow-channels` does it for a new chat when it is enabled in the PM profile. For a project that has its channel
+already, start the gateway and run `python3 ~/.hermes/issue-flow/projects.py discord file-chats --slug <slug>` once. A
+second run changes nothing, and a chat that you moved to another project stays there. The project list of the classic side
+bar does not show Discord chats, filed or not.
+
 #### What to do after a project is added
 
 ![A project row with its next step](docs/images/projects-next-step.png)
