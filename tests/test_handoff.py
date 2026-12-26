@@ -44,7 +44,7 @@ def layout_entries():
     return [
         {"name": "inventory-api", "repository": "acme/inventory-api", "features": [FEATURES[0], FEATURES[1]],
          "purpose": "Keeps the stock.", "stack": "Python 3.14\n\n- PostgreSQL",
-         "branch_model": "dev-and-live", "visibility": "internal",
+         "branch_model": "dev-and-live", "visibility": "private",
          "needs": [{"from": "inventory-web", "what": "the screens"}]},
         {"name": "inventory-web", "owner": "acme", "features": [FEATURES[0], FEATURES[2]],
          "visibility": "mirrored", "needs": [{"from": "inventory-api", "what": "the stock API"}]},
@@ -66,13 +66,14 @@ def invented_idea(test, status="approved", spec_status="approved"):
     test.git("init", "-q", "-b", "main", str(folder))
     test.git("add", "-A", cwd=folder)
     test.git("commit", "-q", "-m", "plan", cwd=folder)
+    head = test.git("rev-parse", "HEAD", cwd=folder).strip()
     test.registry.parent.mkdir(parents=True, exist_ok=True)
     test.registry.write_text(json.dumps({
         "version": 1, "projects": [],
         "clients": [{"slug": "acme", "name": "Acme", "githubOwner": "acme", "discordCategory": None,
                      "dataDir": None}],
         "ideas": [{"slug": "inventory", "client": "acme", "name": "Inventory", "path": str(folder),
-                   "status": status, "projects": []}]}))
+                   "status": status, "projects": [], "approvedCommit": head}]}))
     (test.registry.parent / "settings.json").write_text(json.dumps({"dataDir": str(test.tmp / "data")}))
     return folder
 
@@ -89,9 +90,13 @@ class HandOffBase(projects_tests.Base):
         (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
         self.commit()
 
-    def commit(self):
+    def commit(self, approve=True):
+        """Commit the planning folder. With `approve` the new commit is the approved one (contract 12.54)."""
         self.git("add", "-A", cwd=self.folder)
         self.git("commit", "-q", "--allow-empty", "-m", "change", cwd=self.folder)
+        if approve:
+            head = self.git("rev-parse", "HEAD", cwd=self.folder).strip()
+            self.edit_registry(lambda data: data["ideas"][0].update(approvedCommit=head))
 
     def edit_registry(self, change):
         data = json.loads(self.registry.read_text())
@@ -131,19 +136,20 @@ class DryRun(HandOffBase):
                         {"slug": "acme-labs", "githubOwner": "acme-labs", "new": True}],
             "repositories": [
                 {"name": "inventory-api", "slug": "inventory-api", "repository": "acme/inventory-api",
-                 "client": "acme", "path": str(data / "acme" / "inventory-api"), "visibility": "internal",
+                 "client": "acme", "path": str(data / "acme" / "inventory-api"), "visibility": "private",
                  "branchModel": "dev-and-live", "features": [FEATURES[0], FEATURES[1]],
                  "sharedFeatures": [FEATURES[0]], "needs": ["inventory-web"],
-                 "neededBy": ["inventory-web", "Stock Scanner"], "state": "create", "reason": None, "sendTo": None},
+                 "neededBy": ["inventory-web", "Stock Scanner"], "state": "create", "reason": None, "copy": True,
+                 "sendTo": None},
                 {"name": "inventory-web", "slug": "inventory-web", "repository": "acme/inventory-web",
                  "client": "acme", "path": str(data / "acme" / "inventory-web"), "visibility": "private",
                  "branchModel": "trunk", "features": [FEATURES[0], FEATURES[2]],
                  "sharedFeatures": [FEATURES[0]], "needs": ["inventory-api"], "neededBy": ["inventory-api"],
-                 "state": "empty", "reason": None, "sendTo": None},
+                 "state": "empty", "reason": None, "copy": True, "sendTo": None},
                 {"name": "Stock Scanner", "slug": "stock-scanner", "repository": "acme-labs/stock-scanner",
                  "client": "acme-labs", "path": str(data / "acme-labs" / "stock-scanner"), "visibility": "private",
                  "branchModel": "trunk", "features": [], "sharedFeatures": [], "needs": ["inventory-api"],
-                 "neededBy": [], "state": "create", "reason": None, "sendTo": None},
+                 "neededBy": [], "state": "create", "reason": None, "copy": True, "sendTo": None},
             ], "warnings": []}
 
     def test_prints_the_object_and_writes_nothing(self):
@@ -382,7 +388,7 @@ class States(HandOffBase):
     def test_the_four_states(self):
         self.edit_registry(lambda data: data["ideas"][0].update(projects=["inventory-web"]))
         mine = self.project("inventory-web", "Acme/inventory-web")
-        self.github(acme__inventory_api={"commits": 5})
+        self.github(acme__inventory_api={"commits": 5}, acme__inventory_web={"commits": 5})
         out = self.ok(*self.ARGS)["repositories"]
         self.assertEqual([(r["state"], r["reason"]) for r in out], [
             ("refused", "acme/inventory-api exists and has commits; it is not a project of this idea"),
@@ -393,6 +399,7 @@ class States(HandOffBase):
 
     def test_a_project_that_names_the_idea_counts(self):
         self.project("api", "acme/inventory-api", idea="inventory")
+        self.github(acme__inventory_api={"commits": 5})
         self.assertEqual(self.states()[0], ("inventory-api", "project", None))
 
     def test_the_slug_and_the_path_of_another_project(self):
@@ -570,10 +577,11 @@ class HandOff(WriteBase):
         sha = self.head()
         self.assertEqual(self.idea(), {
             "slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
-            "status": "handed-off", "projects": SLUGS, "handedOffCommit": sha, "copies": dict.fromkeys(NAMES, sha)})
+            "status": "handed-off", "projects": SLUGS, "approvedCommit": sha, "handedOffCommit": sha,
+            "copies": dict.fromkeys(NAMES, sha)})
         self.assertEqual([c for c in self.gh_calls() if c[:2] == ["repo", "create"]], [
             ["repo", "create", repository, f"--{visibility}", "--add-readme"]
-            for repository, visibility in zip(REPOSITORIES, ("internal", "private", "private"))])
+            for repository, visibility in zip(REPOSITORIES, ("private", "private", "private"))])
 
     def test_the_seed_commit(self):
         self.ok(*self.RUN)
@@ -640,7 +648,7 @@ created: {today}
 approved: null
 html_generated: null
 branch_model: dev-and-live
-visibility: internal
+visibility: private
 parent: {{idea: inventory, commit: {sha}}}
 features:
   - id: foundation
@@ -950,7 +958,7 @@ class Failures(WriteBase):
             f"spec: seed from inventory at {old[:7]}", "Initial commit"])
 
     def test_a_clone_with_work_of_its_own_is_refused_before_the_push(self):
-        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--internal",
+        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--private",
                         "--add-readme"], env=self.env, check=True, capture_output=True)
         clone = self.clone(0)
         self.git("clone", "-q", str(self.bare("acme/inventory-api")), str(clone))
@@ -974,7 +982,7 @@ class Failures(WriteBase):
         config.write_text(text.replace("[user]\n\tname = T\n\temail = t@example.com\n", ""))
         # The fake GitHub needs an identity for its own commit, so the repository is there before the run.
         env = {f"GIT_{who}_{what}": "t@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
-        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--internal",
+        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--private",
                         "--add-readme"], env={**self.env, **env}, check=True, capture_output=True)
         self.fails_after("inventory-api", f"the clone at {self.clone(0)} has no git identity; set user.name and "
                                           "user.email for git", 0, status="approved", projects=[])
@@ -1103,7 +1111,7 @@ class RetiredDryRun(HandOffBase):
         self.assertEqual(out["repositories"][3], {
             "name": "old-tool", "slug": "old-tool", "repository": "gone/old-tool", "client": None, "path": None,
             "visibility": "private", "branchModel": "trunk", "features": [], "sharedFeatures": [], "needs": [],
-            "neededBy": [], "state": "retired", "reason": None, "sendTo": None})
+            "neededBy": [], "state": "retired", "reason": None, "copy": None, "sendTo": None})
         self.assertEqual([c["slug"] for c in out["clients"]], ["acme", "acme-labs"])
         self.assertNotIn("gone/old-tool", [c[2] for c in self.gh_calls()])
 
@@ -1222,7 +1230,8 @@ class OtherMachine(WriteBase):
         sha = self.head()
         self.assertEqual(self.idea(), {
             "slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
-            "status": status, "projects": SLUGS[:len(owners)], "copies": dict.fromkeys(NAMES[:len(owners)], sha),
+            "status": status, "projects": SLUGS[:len(owners)], "approvedCommit": sha,
+            "copies": dict.fromkeys(NAMES[:len(owners)], sha),
             **({"handedOffCommit": sha} if status == "handed-off" else {})})
 
     def assert_there(self, count):
@@ -1385,7 +1394,7 @@ class AmendBase(WriteBase):
         """What the lead does with the spec status, in one commit."""
         spec = self.folder / "docs" / "specs" / "spec.md"
         spec.write_text(spec.read_text().replace(f"status: {old}\n", f"status: {new}\n", 1))
-        self.commit()
+        self.commit(approve=False)
 
 
 class SeedOfAnOlderPlan(AmendBase):
