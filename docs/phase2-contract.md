@@ -8162,3 +8162,11 @@ on the branch of #137. After a squash, `git fetch origin pull/141/head` gets the
 - `--all` and `--update` in the section on the install by hand.
 
 No plugin version changes.
+
+### 12.71 install.sh: open points, guard entries, skills that are gone, uninstall
+
+Reserved for issue #138. Not built yet.
+
+### 12.72 projects.py update: a board that is gone, open points, an uninstalled machine
+
+Reserved for issue #139. Not built yet.
