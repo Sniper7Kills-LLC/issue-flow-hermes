@@ -26,7 +26,8 @@ Four routes (contract 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /
 `projects.py idea list|show|add|remove`. Five more (contract 12.8: GET /ideas/{slug}/questions, POST /ideas/{slug}/questions/request,
 POST /ideas/{slug}/answers, POST /ideas/{slug}/plan, POST /ideas/{slug}/approve, POST /ideas/{slug}/continue) map to
 `idea questions [--request]|answer|plan|approve|continue`. POST /ideas/{slug}/hand-off (contract 12.32) maps to
-`idea hand-off [--only=...] [--dry-run|--discord-create]`. POST /ideas/{slug}/amend (contract 12.33) maps to
+`idea hand-off [--only=...] [--dry-run|--discord-create] [--machine=...]`, and GET /machines (contract 12.35) to
+`machines`. POST /ideas/{slug}/amend (contract 12.33) maps to
 `idea amend --text-file=...`.
 
 The route logic is in plain functions (`list_projects`, `add_project`, ...) that raise
@@ -66,6 +67,7 @@ from urllib.parse import parse_qsl, urlsplit
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 BOARD = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 CHANNEL = re.compile(r"^[0-9]{17,20}$")
+MACHINE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 LIST_TIMEOUT = 180       # `list --cards` starts `hermes` once for each board
 SCRIPT_TIMEOUT = 600     # add may clone a repository
@@ -143,6 +145,10 @@ def status_for(message):
     # First, because the reason of the other machine can hold any words.
     if re.match(r"projects\.py: machine '[^']*' did not answer: ", message):
         return 502
+    # A hand-off to another machine (contract 12.35) asks it before the first write. Its reason can hold any words.
+    if re.match(r"projects\.py: (machine '[^']*' gave no answer: |the projects\.py on machine '[^']*' is too old )",
+                message):
+        return 502
     # The hand-off (contracts 12.31 and 12.32). A reason of `git` or `gh` and a layout can hold any words, too.
     if re.search(r"; \d+ of \d+ repositories are done; run the same command again to continue$", message):
         return 500
@@ -152,6 +158,8 @@ def status_for(message):
                 r": the clients .* name the GitHub owner |exists and has commits; it is not a project of this idea|"
                 r": \S+ is (the repository of the project '|\w+, but the layout says )|"
                 r": the slug '[^']*' belongs to another project|: the path .* belongs to the project '", message):
+        return 409
+    if re.match(r"projects\.py: project '[^']*' on the target is (another project$|owned by )", message):
         return 409
     if re.match(r"projects\.py: no repository named .* in the layout$", message):
         return 400
@@ -855,12 +863,14 @@ def amend_idea(slug, body):
 
 
 def hand_off_idea(slug, body):
-    """POST /ideas/{slug}/hand-off (contract 12.32), body {"dryRun": bool, "only": [names], "discordCreate": bool}.
+    """POST /ideas/{slug}/hand-off (contracts 12.32 and 12.35), body {"dryRun": bool, "only": [names],
+    "discordCreate": bool, "machine": id}.
 
-    A real run gets the time limit of `add` for each entry. Without `only`, a dry run counts the entries first.
+    A real run gets the time limit of `add` for each entry, and twice that with another machine. Without
+    `only`, a dry run counts the entries first.
     """
     slug, body = need_name(slug, "slug"), need_body(body)
-    unknown = set(body) - {"dryRun", "only", "discordCreate"}
+    unknown = set(body) - {"dryRun", "only", "discordCreate", "machine"}
     if unknown:
         raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
     flags = {}
@@ -875,12 +885,22 @@ def hand_off_idea(slug, body):
                 and not CONTROL.search(name) for name in only):
             raise PluginError(400, "only is not valid: a list of repository names of the layout")
         args.append("--only=" + ",".join(only))
+    machine = body.get("machine", "local")
+    if "machine" in body:
+        need_name(machine, "machine", MACHINE)
     if flags["dryRun"]:
         return projects_cli([*args, "--dry-run"])
     count = len(only) if only else len(projects_cli([*args, "--dry-run"])["repositories"])
     if flags["discordCreate"]:
         args.append("--discord-create")
+    if machine != "local":
+        args.append(f"--machine={machine}")
+        count *= 2              # each entry is made here and then moved
     return projects_cli(args, SCRIPT_TIMEOUT * count)
+
+
+def list_machines():
+    return projects_cli(["machines"], QUICK_TIMEOUT)
 
 
 def start_idea(slug):
@@ -982,6 +1002,10 @@ else:
     @router.post("/discord/channels")
     def route_discord_create(body: dict):
         return _call(create_discord_channel, body)
+
+    @router.get("/machines")
+    def route_machines():
+        return _call(list_machines)
 
     @router.get("/github/owners")
     def route_github_owners():

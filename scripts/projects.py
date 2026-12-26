@@ -3129,6 +3129,7 @@ def change_owner(home, settings, data, entry, owner):
         write_local_file(path, entry["board"], entry.get("notifyTarget"), owner)
         ensure_excluded(path)
     entry["owner"] = owner
+    entry.pop("sendTo", None)       # contract 12.35: a new owner ends the wait of a hand-off for its transfer
     write_json_atomic(registry_path(home), data)
     if owner != "local" and owner not in {m["id"] for m in load_machines(home)}:
         warnings.append(f"no saved SSH machine {owner!r} on this host; its status cannot be read here")
@@ -3352,6 +3353,9 @@ def refuse_startable(home, cards):
                             f"{', '.join(todo)}; archive them on the source machine first")
 
 
+HAND_OFF_KEYS = ("idea", "component")     # what a hand-off adds to an entry; a transfer keeps them
+
+
 def inspect_source(home, request):
     slug, target = request["slug"], request["target"]
     entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
@@ -3367,16 +3371,20 @@ def inspect_source(home, request):
     push, on_origin = branches_to_push(path)
     dirty, detached, warnings = left_in_worktrees(path, on_origin)
     return {"origin": url_without_user(origin_url(path)), "given": owner == target, "push": push,
-            "project": {key: entry.get(key) for key in ("client", "board", "discordChannel", "notifyTarget")},
+            "project": {**{key: entry.get(key) for key in ("client", "board", "discordChannel", "notifyTarget")},
+                        **{key: entry[key] for key in HAND_OFF_KEYS if key in entry}},
             "left": {"dirty": dirty, "detached": detached, "cards": [c["id"] for c in cards]}, "warnings": warnings}
 
 
 def inspect_target(home, request):
-    """{"done": whether an earlier transfer gave the project to this machine already}."""
+    """{"done": whether an earlier transfer gave the project to this machine already, "keepsIdea": true}.
+
+    `keepsIdea` says that the step `take` of this version stores `HAND_OFF_KEYS` (contract 12.35).
+    """
     slug = request["slug"]
     entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
     if entry is None:
-        return {"done": False}
+        return {"done": False, "keepsIdea": True}
     origin = origin_url(Path(entry["path"])) if is_git_repo(Path(entry["path"])) else None
     if origin:
         same = same_url(url_without_user(origin), request["origin"])
@@ -3389,7 +3397,7 @@ def inspect_target(home, request):
     if request["given"] and owner_of(entry) != "local":
         raise ProjectsError(f"project {slug!r} on the target is owned by {owner_of(entry)!r}; "
                             "the source gave it away before")
-    return {"done": request["given"]}
+    return {"done": request["given"], "keepsIdea": True}
 
 
 def step_inspect(home, request):
@@ -3435,6 +3443,12 @@ def step_take(home, request):
             git_text(out["project"]["path"], "fetch", "--quiet", "origin")
         if channel and not notify:          # `add` takes the channel as the notify target when none is given
             cmd_set(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
+        kept = {key: project[key] for key in HAND_OFF_KEYS if key in project}
+        if kept:
+            with registry_lock(home):
+                data = load_registry(home)
+                find(data, slug).update(kept)
+                write_json_atomic(registry_path(home), data)
         return take_output(out, out["created"], [])
     path = Path(entry["path"])
     check_target_board(home, entry["board"], path)
@@ -3458,7 +3472,8 @@ def step_take(home, request):
             change = unbind_channel(home, slug, old_channel, keep_route=bool(channel))
         ensure_client(data, check_name(project["client"], "client"))
         entry.update(client=project["client"], discordChannel=check_channel(channel) if channel else None,
-                     notifyTarget=check_notify(notify) if notify else None)
+                     notifyTarget=check_notify(notify) if notify else None,
+                     **{key: project[key] for key in HAND_OFF_KEYS if key in project})
         out = change_owner(home, load_settings(home)[1], data, entry, "local")
     if gateway_note(change):
         out["gateway"] = gateway_note(change)
@@ -3503,6 +3518,20 @@ def cmd_transfer_step(home, args):
     return TRANSFER_STEPS[args.step](home, request)
 
 
+def too_old(machine):
+    return ProjectsError(f"the projects.py on machine {machine['id']!r} is too old for a transfer; "
+                         "install this version there first")
+
+
+def saved_machine(home, machine_id):
+    """The saved SSH machine of this id, which a transfer can name as an owner."""
+    machine = next((m for m in load_machines(home) if m["id"] == machine_id != "local"), None)
+    if machine is None:
+        raise ProjectsError(f"no saved SSH machine {machine_id!r} on this host")
+    check_machine(machine_id)
+    return machine
+
+
 def remote_step(machine, step, request):
     """Run one step of a transfer with the installed projects.py of another machine."""
     request = json.dumps(dict(request, hermes=machine["hermes"]))
@@ -3513,8 +3542,7 @@ def remote_step(machine, step, request):
     except RemoteError as error:
         text = str(error)
         if "invalid choice: 'transfer-step'" in text:
-            raise ProjectsError(f"the projects.py on machine {machine['id']!r} is too old for a transfer; "
-                                "install this version there first")
+            raise too_old(machine)
         if text.startswith("projects.py: "):
             raise ProjectsError(text[len("projects.py: "):])
         raise ProjectsError(f"machine {machine['id']!r} gave no answer: {text}")
@@ -3527,9 +3555,7 @@ def cmd_transfer(home, args):
     if args.as_name is not None and args.to is not None:
         raise ProjectsError("--as goes with --from")
     other = args.source if args.to is None else args.to
-    machine = next((m for m in load_machines(home) if m["id"] == other != "local"), None)
-    if machine is None:
-        raise ProjectsError(f"no saved SSH machine {other!r} on this host")
+    machine = saved_machine(home, other)
 
     def here(step, request):
         return TRANSFER_STEPS[step](home, request)
@@ -5701,15 +5727,52 @@ def hand_off_client(home, idea, entry):
     return client
 
 
-def make_project(home, settings, idea, entry, state, files, copy, commit, discord):
-    """Make the client, the repository, the clone, the seed and the project of one entry. Returns the warnings."""
+def clone_url(repository):
+    return f"https://github.com/{repository}.git"
+
+
+def check_receiver(settings, machine, entries):
+    """Ask the machine that gets the new projects, before the first write (contract 12.35).
+
+    Raises ProjectsError when it gives no answer, is too old or has another project of the same slug.
+    """
+    # With nothing to make, an empty slug still proves that the machine answers and is new enough.
+    asks = [{"slug": entry["slug"], "origin": clone_url(entry["repository"]),
+             "board": f"{settings['boardPrefix']}{entry['slug']}"} for entry in entries] or [{"slug": ""}]
+    for ask in asks:
+        answer = remote_step(machine, "inspect", {"side": "target", "given": False, **ask})
+        if not answer.get("keepsIdea"):     # it would drop `idea` and `component` without a word
+            raise too_old(machine)
+
+
+def send_project(home, slug, machine_id):
+    """Move one new project with the steps of `transfer --to`. Returns the warnings."""
+    out = cmd_transfer(home, build_parser().parse_args(["transfer", f"--slug={slug}", f"--to={machine_id}"]))
+    return out["warnings"] + [f"{side}: {note['reason']}" for side, note in out["gateway"].items() if note]
+
+
+def record_copy(home, idea_slug, name, commit):
+    """Store that the project of the entry `name` has the plan of `commit` on `origin`."""
+    with registry_lock(home):
+        data = load_registry(home)
+        copies = find_idea(data, idea_slug).setdefault("copies", {})
+        if copies.get(name) != commit:
+            copies[name] = commit
+            write_json_atomic(registry_path(home), data)
+
+
+def make_project(home, settings, idea, entry, state, files, copy, commit, discord, send_to=None):
+    """Make the client, the repository, the clone, the seed and the project of one entry. Returns the warnings.
+
+    `send_to` is the machine that the project goes to next. The entry holds it until the transfer is complete.
+    """
     client = hand_off_client(home, idea, entry)
     slug, repository = entry["slug"], entry["repository"]
     path = check_path_text(default_dest(client, slug, settings))
     if state == "create":
         refuse_used_folder(path)
         create_github_repo(*repository.split("/"), entry["visibility"], None)
-    clone_repository(f"https://github.com/{repository}.git", path)
+    clone_repository(clone_url(repository), path)
     seeded_now = seed_repository(path, idea["slug"], commit, files)
     with registry_lock(home):
         data = load_registry(home)
@@ -5721,7 +5784,7 @@ def make_project(home, settings, idea, entry, state, files, copy, commit, discor
         stored["projects"] = slugs if slug in slugs else [*slugs, slug]
         out = finish_add(home, data, settings, slug, find_client(data, client["slug"]), path,
                          f"{settings['boardPrefix']}{slug}", None, None, {}, slug if discord else None,
-                         {"idea": idea["slug"], "component": entry["name"]})
+                         {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})})
     if not seeded_now:              # the plan can have a newer commit than the run that pushed the seed
         update_copy(out["project"], idea["slug"], commit, copy)
     return out.get("warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else [])
@@ -5735,7 +5798,10 @@ def close_hand_off(home, idea, layout, commit):
         before = json.dumps(stored)
         slugs = stored.get("projects") or []
         stored["projects"] = slugs + [p["slug"] for p in idea_projects(data, stored) if p["slug"] not in slugs]
-        if all(entry_project(data, stored, entry) for entry in layout if not entry["retired"]):
+        copies = stored.get("copies") or {}
+        # A run with `--only` can leave another project with the copy of an older plan (contract 12.35).
+        if all(entry_project(data, stored, entry) and copies.get(entry["name"]) == commit
+               for entry in layout if not entry["retired"]):
             stored.update(status="handed-off", handedOffCommit=commit)
         if json.dumps(stored) != before:
             write_json_atomic(registry_path(home), data)
@@ -5750,6 +5816,7 @@ def cmd_idea_hand_off(home, args):
 
 
 def hand_off(home, args):
+    machine = None if args.machine == "local" else saved_machine(home, args.machine)
     look, found = look_at_plan(home, args)
     idea, settings, layout, commit = found["idea"], found["settings"], found["layout"], look["commit"]
     refused = [f"{r['name']}: {r['reason']}" for r in look["repositories"] if r["state"] == "refused"]
@@ -5770,25 +5837,50 @@ def hand_off(home, args):
                  and not any(names_repository(project, entry["repository"]) for entry in layout)]
     seeds = {entry["slug"]: seed_files(idea, commit, entry, layout, plan)      # each error before the first write
              for _, entry, state, _ in work if state not in ("project", "retired")}
+    send_to = machine and machine["id"]
+    if machine:
+        check_receiver(settings, machine,
+                       [entry for _, entry, state, _ in work if state not in ("project", "retired")])
     out = {"slug": idea["slug"], "commit": commit, "status": idea["status"], "done": [], "updated": [], "skipped": [],
-           "failed": None, "projects": [], "warnings": []}
+           "failed": None, "projects": [], "warnings": [], **({"machine": send_to, "moved": []} if machine else {})}
+
+    def send(name, slug):
+        out["warnings"] += [f"{name}: {text}" for text in send_project(home, slug, send_to)]
+        out["moved"].append(name)
+
     for name, entry, state, project in work:
         try:
             if state == "retired":
                 out["skipped"].append(name)
             elif state != "project":
                 warnings = make_project(home, settings, idea, entry, state, seeds[entry["slug"]], copy, commit,
-                                        args.discord_create)
+                                        args.discord_create, send_to)
                 out["warnings"] += [f"{name}: {text}" for text in warnings]
+                record_copy(home, idea["slug"], name, commit)
+                if machine:
+                    send(name, entry["slug"])
                 out["done"].append(name)
-            elif owner_of(project) != "local":
-                out["warnings"].append(f"{name}: the project is owned by machine {owner_of(project)!r}; its copy of "
-                                       "the main plan was not checked")
-                out["skipped"].append(name)
             else:
-                out["updated" if update_copy(project, idea["slug"], commit, copy) else "skipped"].append(name)
+                owner = owner_of(project)
+                if owner != "local":        # the commit goes to the forge, so 12.20 does not refuse it
+                    path = Path(project.get("path") or "")
+                    if not is_git_repo(path):
+                        raise ProjectsError(f"the project runs on {owner!r} and has no clone here")
+                    git_text(path, "fetch", "--quiet", "origin")
+                changed = update_copy(project, idea["slug"], commit, copy)
+                if entry:
+                    record_copy(home, idea["slug"], name, commit)
+                waits = project.get("sendTo") if owner == "local" else None
+                if waits and waits == send_to:      # an earlier run stopped in the transfer
+                    send(name, project["slug"])
+                elif waits:
+                    out["warnings"].append(f"{name}: the project was made for machine {waits!r} and is still here; "
+                                           f"run the hand-off again with --machine {waits}")
+                out["updated" if changed else "skipped"].append(name)
         except (ProjectsError, OSError) as error:
-            out["failed"] = {"name": name, "reason": one_line(ODD_CHARS.sub(" ", scrub(str(error))))}
+            # A failed transfer ends with the words that the line below adds.
+            reason = str(error).removesuffix(f"; {AGAIN}")
+            out["failed"] = {"name": name, "reason": one_line(ODD_CHARS.sub(" ", scrub(reason)))}
             break
     stored = find_idea(load_registry(home), idea["slug"]) if out["failed"] else close_hand_off(home, idea, layout, commit)
     out.update(status=stored["status"], projects=stored.get("projects") or [])
@@ -5964,6 +6056,7 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--only")
     p.add_argument("--discord-create", action="store_true")
+    p.add_argument("--machine", default="local")
     p = command("continue", g)
     p.add_argument("--slug", required=True)
     p = command("start", g)

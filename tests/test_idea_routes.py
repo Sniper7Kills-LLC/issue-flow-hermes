@@ -778,11 +778,34 @@ class HandOffRoute(Fake):
                 self.assertEqual([self.tail(r) for r in self.runs()], runs)
                 self.assertEqual(seen, limits)
 
+    def test_another_machine_gets_twice_the_time(self):
+        limit = self.api.SCRIPT_TIMEOUT
+        dry = [*self.COMMAND, "--dry-run"]
+        seen = self.timeouts()
+        for body, runs, limits in (
+                ({"machine": "The-Beast_2.lan", "discordCreate": True},
+                 [dry, [*self.COMMAND, "--discord-create", "--machine=The-Beast_2.lan"]], [limit, 6 * limit]),
+                ({"machine": "local"}, [dry, self.COMMAND], [limit, 3 * limit]),
+                ({"machine": "aibox", "dryRun": True}, [dry], [limit])):
+            with self.subTest(body=body):
+                self.log.unlink(missing_ok=True)
+                seen.clear()
+                self.api.hand_off_idea("inventory", body)
+                self.assertEqual([self.tail(r) for r in self.runs()], runs)
+                self.assertEqual(seen, limits)
+
+    def test_the_saved_machines(self):
+        self.assertEqual(self.api.dispatch("GET", "/machines")[0], 200)
+        self.assertEqual([self.tail(r) for r in self.runs()], [["machines"]])
+
     def test_each_400_before_any_process(self):
         self.fails_with(400, self.api.hand_off_idea, "Bad", {})
         for body, detail in (
                 (None, "the request body must be a JSON object"),
-                ({"machine": "x"}, "unknown field 'machine'"),
+                ({"owner": "x"}, "unknown field 'owner'"),
+                ({"machine": None}, "machine None is not valid"),
+                ({"machine": "-oProxyCommand=x"}, "machine '-oProxyCommand=x' is not valid"),
+                ({"machine": "a b"}, "machine 'a b' is not valid"),
                 ({"dryRun": "yes"}, "dryRun is not valid: true or false"),
                 ({"dryRun": None}, "dryRun is not valid: true or false"),
                 ({"discordCreate": 1}, "discordCreate is not valid: true or false"),
@@ -812,7 +835,12 @@ class HandOffRoute(Fake):
                 ("no idea with slug 'inventory'", 404),
                 ("cannot read the repository acme/x: gh failed: is not valid", 502),
                 ("no Discord bot token: DISCORD_BOT_TOKEN is not in the environment", 503),
-                (f"inventory-web: clone destination /x already exists; {end}", 500)):
+                (f"inventory-web: clone destination /x already exists; {end}", 500),
+                ("no saved SSH machine 'aibox' on this host", 503),
+                ("machine 'aibox' gave no answer: the key is not valid", 502),
+                ("the projects.py on machine 'aibox' is too old for a transfer; install this version there first", 502),
+                ("project 'inventory-web' on the target is another project", 409),
+                ("project 'inventory-web' on the target is owned by 'x'; the source gave it away before", 409)):
             line = "projects.py: " + message
             with self.subTest(message=message), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
                 err = self.error(self.api.hand_off_idea, "inventory", {"only": ["a"]})

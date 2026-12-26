@@ -558,9 +558,10 @@ class HandOff(WriteBase):
             for n, (name, slug, repository) in enumerate(zip(NAMES, SLUGS, REPOSITORIES))])
         self.assertEqual(data["clients"][1:], [{"slug": "acme-labs", "name": "acme-labs", "githubOwner": "acme-labs",
                                                 "discordCategory": None, "dataDir": None}])
+        sha = self.head()
         self.assertEqual(self.idea(), {
             "slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
-            "status": "handed-off", "projects": SLUGS, "handedOffCommit": self.head()})
+            "status": "handed-off", "projects": SLUGS, "handedOffCommit": sha, "copies": dict.fromkeys(NAMES, sha)})
         self.assertEqual([c for c in self.gh_calls() if c[:2] == ["repo", "create"]], [
             ["repo", "create", repository, f"--{visibility}", "--add-readme"]
             for repository, visibility in zip(REPOSITORIES, ("internal", "private", "private"))])
@@ -932,12 +933,16 @@ class NewCommitOfThePlan(WriteBase):
         self.assertIn(other, self.entries())
         self.assertEqual(len(self.messages(REPOSITORIES[2])), 2)
 
-    def test_a_project_of_another_machine_is_skipped_with_a_warning(self):
+    def test_a_project_of_another_machine_gets_the_new_copy(self):
         self.edit_registry(lambda data: data["projects"][1].update(owner="aibox"))
-        self.assertEqual(self.ok(*self.RUN), self.output(
-            updated=[NAMES[0], NAMES[2]], skipped=[NAMES[1]],
-            warnings=["inventory-web: the project is owned by machine 'aibox'; its copy of the main plan was not "
-                      "checked"]))
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES))
+        self.assertIn("Another start.", self.show(REPOSITORIES[1], f"docs/specs/program/{FEATURES[0]}"))
+
+    def test_a_project_of_another_machine_without_a_clone_fails(self):
+        self.edit_registry(lambda data: data["projects"][1].update(owner="aibox"))
+        self.clone(1).rename(self.tmp / "away")
+        self.fails_after("inventory-web", "the project runs on 'aibox' and has no clone here", 1, status="approved",
+                         updated=NAMES[:1])
         self.assertEqual(len(self.messages(REPOSITORIES[1])), 2)
 
     def test_a_missing_clone_is_a_failure(self):
@@ -1029,6 +1034,138 @@ class RetiredHandOff(WriteBase):
         self.assertEqual(json.loads(self.registry.read_text())["projects"], projects)
 
 
+class OtherMachine(WriteBase):
+    """Contract 12.35: `--machine` makes each project here and moves it, as `transfer --to` does.
+
+    `box-home` is the other machine. The fake `ssh` runs its half here, so no connection is opened.
+    """
+
+    TO = (*WriteBase.RUN, "--machine", "thebeast")
+    TOO_OLD = "the projects.py on machine 'thebeast' is too old for a transfer; install this version there first"
+
+    def setUp(self):
+        super().setUp()
+        fix = projects_tests.FIX
+        (fix / "ssh").chmod(0o755)
+        self.box, self.box_src = self.tmp / "box-home", self.tmp / "box-src"
+        (self.box / "issue-flow").mkdir(parents=True)
+        shutil.copy(projects_tests.SCRIPT, self.box / "issue-flow" / "projects.py")
+        (self.box / "issue-flow" / "settings.json").write_text(json.dumps({"dataDir": str(self.box_src)}))
+        remote_bin = self.tmp / "remote-bin"
+        remote_bin.mkdir()
+        (remote_bin / "python3").symlink_to(sys.executable)
+        (remote_bin / "git").symlink_to(shutil.which("git"))
+        self.ssh_log = self.tmp / "ssh.log"
+        self.env.update(ISSUE_FLOW_SSH_BIN=str(fix / "ssh"), FAKE_SSH_LOG=str(self.ssh_log),
+                        FAKE_SSH_HOME=str(self.box), FAKE_SSH_STATE=str(self.tmp / "box-state.json"),
+                        FAKE_SSH_HERMES_LOG=str(self.tmp / "box-hermes.log"), FAKE_SSH_PATH=str(remote_bin))
+        self.env.pop("FAKE_SSH_MODE", None)
+        (self.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+            {"id": "thebeast", "kind": "ssh", "label": "The Beast", "host": "10.0.0.2", "user": "will",
+             "remoteHermesPath": str(fix / "hermes")}]}))
+
+    def registered(self, registry):
+        data = json.loads(registry.read_text()) if registry.exists() else {"projects": []}
+        return [{k: v for k, v in p.items() if k != "addedAt"} for p in data["projects"]]
+
+    def assert_on_both(self):
+        """The whole state of both registries after each project moved."""
+        def entry(number, path, owner):
+            client, repo = REPOSITORIES[number].split("/")
+            return {"slug": SLUGS[number], "client": client, "path": str(path), "board": f"if-{SLUGS[number]}",
+                    "forge": {"type": "github", "owner": client, "repo": repo}, "discordChannel": None,
+                    "notifyTarget": None, "owner": owner, "idea": "inventory", "component": NAMES[number]}
+
+        self.assertEqual(self.registered(self.registry), [entry(n, self.clone(n), "thebeast") for n in range(3)])
+        self.assertEqual(self.registered(self.box / "issue-flow" / "projects.json"), [
+            entry(n, self.box_src / REPOSITORIES[n].split("/")[0] / SLUGS[n], "local") for n in range(3)])
+        sha = self.head()
+        self.assertEqual(self.idea(), {
+            "slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
+            "status": "handed-off", "projects": SLUGS, "handedOffCommit": sha, "copies": dict.fromkeys(NAMES, sha)})
+
+    def moved(self, **more):
+        return self.output(**{"machine": "thebeast", "moved": NAMES, **more})
+
+    def stops_before_any_write(self, text, *args):
+        def files():
+            return {path: data for path, data in self.snapshot().items() if path != str(self.ssh_log)}
+
+        before = files()
+        self.assertEqual(self.refused(*(args or self.TO)), f"projects.py: {text}\n")
+        self.assertEqual(files(), before)
+
+    def test_each_project_is_owned_there_and_stays_listed_here(self):
+        self.assertEqual(self.ok(*self.TO), self.moved(done=NAMES))
+        self.assert_on_both()
+        self.assertEqual(self.ok(*self.TO), self.moved(skipped=NAMES, moved=[]))
+        self.assert_on_both()
+
+    def test_local_is_the_default_and_keeps_the_output(self):
+        self.assertEqual(self.ok(*self.RUN, "--machine", "local"), self.output(done=NAMES))
+        self.assertFalse(self.ssh_log.exists())
+
+    def test_an_unknown_machine(self):
+        self.stops_before_any_write("no saved SSH machine 'nowhere' on this host", *self.RUN, "--machine", "nowhere")
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_an_unreachable_machine(self):
+        self.env.update(FAKE_SSH_MODE="fail",
+                        FAKE_SSH_STDERR="ssh: connect to host 10.0.0.2 port 22: Connection refused")
+        self.stops_before_any_write("machine 'thebeast' gave no answer: "
+                                    "ssh: connect to host 10.0.0.2 port 22: Connection refused")
+
+    def test_a_machine_without_transfer(self):
+        (self.box / "issue-flow" / "projects.py").write_text(
+            "import sys\nsys.exit(\"projects.py: argument command: invalid choice: 'transfer-step'\")\n")
+        self.stops_before_any_write(self.TOO_OLD)
+
+    def test_a_machine_whose_transfer_drops_the_idea(self):
+        (self.box / "issue-flow" / "projects.py").write_text("print('{\"done\": false}')\n")
+        self.stops_before_any_write(self.TOO_OLD)
+
+    def test_another_project_of_the_slug_there(self):
+        (self.box / "issue-flow" / "projects.json").write_text(json.dumps({"version": 1, "clients": [], "projects": [
+            {"slug": SLUGS[1], "path": str(self.tmp / "none"), "board": f"if-{SLUGS[1]}",
+             "forge": {"type": "github", "owner": "acme", "repo": "other"}}]}))
+        self.stops_before_any_write(f"project '{SLUGS[1]}' on the target is another project")
+
+    def test_a_failed_transfer_is_finished_by_the_next_run(self):
+        used = self.box_src / REPOSITORIES[1]
+        used.mkdir(parents=True)
+        (used / "keep.txt").write_text("x")
+        reason = f"step take failed on the target machine: clone destination {used} exists and is not empty; " \
+                 f"the clone at {used} was left in place"
+        self.fails_after("inventory-web", reason, 1, *self.TO, status="approved", done=NAMES[:1],
+                         projects=SLUGS[:2], machine="thebeast", moved=NAMES[:1])
+        self.assertEqual(self.registered(self.registry)[1]["sendTo"], "thebeast")
+
+        # A run for this machine does not move it, and says what does.
+        waits = "inventory-web: the project was made for machine 'thebeast' and is still here; " \
+                "run the hand-off again with --machine thebeast"
+        out = self.ok(*self.RUN, "--only", NAMES[1])
+        self.assertEqual((out["skipped"], out["warnings"]), ([NAMES[1]], [waits]))
+
+        # A project that the operator gives an owner by hand waits for no transfer.
+        (used / "keep.txt").unlink()
+        kept = self.registry.read_text()
+        self.ok("set", "--slug", SLUGS[1], "--owner", "local")
+        self.assertNotIn("sendTo", self.registered(self.registry)[1])
+        self.registry.write_text(kept)
+
+        self.assertEqual(self.ok(*self.TO), self.moved(done=NAMES[2:], skipped=NAMES[:2], moved=NAMES[1:]))
+        self.assert_on_both()
+
+    def test_an_amended_plan_reaches_the_projects_there(self):
+        self.ok(*self.TO)
+        (self.folder / "docs" / "specs" / FEATURES[0]).write_text("---\nid: foundation\n---\n\nAnother start.\n")
+        self.commit()
+        self.edit_registry(lambda data: data["ideas"][0].update(status="approved"))
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES))
+        for repository in REPOSITORIES:
+            self.assertIn("Another start.", self.show(repository, f"docs/specs/program/{FEATURES[0]}"))
+
+
 class AmendedPlan(WriteBase):
     """Contract 12.33 from end to end: hand off, amend, approve and hand off again."""
 
@@ -1075,6 +1212,55 @@ class AmendedPlan(WriteBase):
                     self.assertEqual(self.show(repository, f"docs/specs/program/{name}"), (specs / name).read_text())
                 self.assertIn(f" at commit {sha}. ", self.show(repository, "docs/specs/program/README.md"))
         self.assertEqual((self.idea()["status"], self.idea()["handedOffCommit"]), ("handed-off", sha))
+
+    def amended_two_projects(self):
+        """A plan of two projects, handed off, amended and approved again. Returns (old commit, new commit)."""
+        self.write_layout([dict(entry) for entry in layout_entries()[:2]])
+        self.ok(*self.RUN)
+        first = self.head()
+        self.edit_registry(lambda data: data["ideas"][0].update(
+            room="room-1", members=["if-pm"], stage="approved", approvedCommit=first))
+        self.ok("idea", "amend", "--slug", "inventory", "--text", "Change the start.")
+        self.set_spec_status("approved", "review")
+        self.approved = self.ok("idea", "approve", "--slug", "inventory")["commit"]
+        self.set_spec_status("review", "approved")
+        return first, self.head()
+
+    def entry_of_idea(self, status, handed_off, copies):
+        return {"slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
+                "status": status, "projects": SLUGS[:2], "handedOffCommit": handed_off, "copies": copies,
+                "room": "room-1", "members": ["if-pm"], "stage": "approved", "round": 1,
+                "approvedCommit": self.approved}
+
+    def action(self):
+        return self.ok("idea", "show", "--slug", "inventory")["process"]["action"]
+
+    def test_only_one_project_does_not_hand_off_the_amended_plan(self):
+        for rest in (("--only", NAMES[1]), ()):
+            with self.subTest(rest=rest):
+                first, sha = self.amended_two_projects()
+                out = self.ok(*self.RUN, "--only", NAMES[0])
+                self.assertEqual((out["status"], out["updated"]), ("approved", NAMES[:1]))
+                self.assertEqual(self.idea(), self.entry_of_idea(
+                    "approved", first, {NAMES[0]: sha, NAMES[1]: first}))
+                self.assertEqual(self.action(), "hand-off")
+
+                self.ok(*self.RUN, *rest)
+                self.assertEqual(self.idea(), self.entry_of_idea("handed-off", sha, dict.fromkeys(NAMES[:2], sha)))
+                self.assertEqual(self.action(), "none")
+            self.doCleanups()
+            self.setUp()
+
+    def test_a_plan_with_only_retired_repositories(self):
+        self.ok(*self.RUN)
+        before = self.reached()
+        self.write_layout([dict(entry, retired=True) for entry in layout_entries()])
+        self.edit_registry(lambda data: data["ideas"][0].update(status="approved"))
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
+        self.assertEqual((self.idea()["status"], self.idea()["handedOffCommit"]), ("handed-off", self.head()))
+        after = self.reached()
+        self.assertEqual((after["registry"]["projects"], after["github"], after["clones"]),
+                         (before["registry"]["projects"], before["github"], before["clones"]))
 
 
 if __name__ == "__main__":

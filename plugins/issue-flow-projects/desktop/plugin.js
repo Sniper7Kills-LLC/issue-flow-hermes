@@ -1147,11 +1147,19 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   const [error, setError] = useState('')
   const [previewError, setPreviewError] = useState('')
   const [stopped, setStopped] = useState(false) // a write failed: the count of the table is old
+  const [machines, setMachines] = useState([]) // the saved SSH machines of this host
+  const [machine, setMachine] = useState('local')
+  const [machinesError, setMachinesError] = useState('')
   const pending = useRef(false)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
     return () => { alive.current = false }
+  }, [])
+  useEffect(() => {
+    api.call('GET', '/machines', undefined, LIST_MS).then(
+      data => { if (alive.current) setMachines(data.machines || []) },
+      err => { if (alive.current) setMachinesError(messageOf(err, LIST_MS)) })
   }, [])
 
   function showPlan(next) {
@@ -1164,6 +1172,7 @@ function HandOffPanel({ idea, api, locked, onDone }) {
     showPlan(null)
     setPreviewError('')
     setDiscordCreate(false)
+    setMachine('local')
   }
   // The table belongs to one status. The text of the change stays.
   useEffect(drop, [idea.status])
@@ -1208,13 +1217,19 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   const rows = plan ? plan.repositories : []
   const refused = rows.filter(r => r.state === 'refused').length
   const count = rows.filter(r => r.state === 'create' || r.state === 'empty').length
-  // The route counts the entries with a dry run before it starts the real run.
-  const timeout = (rows.length + 1) * SLOW_MS
-  const write = () => run('write', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { discordCreate }, timeout), () => { drop(); onDone() }, timeout)
+  // The route counts the entries with a dry run before it starts the real run. Another machine takes twice as long.
+  const timeout = (rows.length * (machine === 'local' ? 1 : 2) + 1) * SLOW_MS
+  const body = machine === 'local' ? { discordCreate } : { discordCreate, machine }
+  const target = machines.find(m => m.id === machine)
+  const write = () => run('write', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', body, timeout), () => { drop(); onDone() }, timeout)
   const update = !!idea.handedOffCommit || count === 0
   const updateQuestion = count
     ? 'Update the projects from this plan, and create ' + count + ' repositories on GitHub?'
     : 'Update the projects from this plan?'
+  const question = (update ? updateQuestion : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?')
+    + (target ? ' The new projects go to ' + target.label + '.' : '')
+  // A plan with only retired repositories still has an update: the run sets the idea to handed off.
+  const runnable = count || rows.some(r => r.state === 'project') || (rows.length > 0 && rows.every(r => r.state === 'retired'))
   const states = { create: 'will be made', empty: 'is there and empty', project: update ? 'gets the new plan' : 'has a project already', retired: 'retired' }
   const cell = { textAlign: 'left', verticalAlign: 'top', padding: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' }
   return div(S.box,
@@ -1233,15 +1248,18 @@ function HandOffPanel({ idea, api, locked, onDone }) {
         h('td', { style: cell }, r.visibility),
         h('td', { style: cell }, r.state === 'refused' ? r.reason : states[r.state]))))) : null,
     refused ? span(S.problem, 'Change the plan first: ' + refused + ' repositories cannot be made.') : null,
-    !refused && (count || rows.some(r => r.state === 'project')) ? div(S.group,
+    !refused && runnable ? div(S.group,
       h('label', { style: S.row }, h('input', { id: 'ifp-hand-discord', type: 'checkbox', checked: discordCreate,
         disabled: off || confirm, onChange: e => setDiscordCreate(e.target.checked) }), 'Also make a Discord channel for each project'),
       confirm ? div(S.row,
         stopped ? (busy === 'write' ? null : span(null, 'The run stopped. Continue makes what is left.'))
-          : span(null, update ? updateQuestion : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?'),
+          : span(null, question),
         btn(stopped ? 'Continue' : 'Confirm', write, off),
         sbtn('Cancel', () => { if (stopped) drop(); else setConfirm(false) }, off))
-        : div(S.row, btn(update ? 'Update the projects' : 'Create the projects (' + count + ')', () => setConfirm(true), off))) : null,
+        : div(S.row, btn(update ? 'Update the projects' : 'Create the projects (' + count + ')', () => setConfirm(true), off),
+          machines.length ? h(Choice, { id: 'ifp-hand-machine', label: 'Make the projects on', value: machine, onChange: setMachine,
+            disabled: off, options: [{ value: 'local', label: 'This machine' }, ...machines.map(m => ({ value: m.id, label: m.label }))] }) : null,
+          h(ErrorBox, { text: machinesError }))) : null,
     form)
 }
 
