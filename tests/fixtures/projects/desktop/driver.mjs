@@ -1619,6 +1619,57 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     hand.links.push(made.projects.filter(p => flat(byId('ifp-panel-projects')).includes(p)))
   }
 
+  // Contract 12.35: the choice of the machine that gets the projects.
+  const MACHINES = [{ id: 'thebeast', label: 'The Beast', host: '10.0.0.2' }, { id: 'aibox', label: 'AI box', host: '10.0.0.3' }]
+  const withMachines = async (i, answer, states) => {
+    const h = await viewLoaded(i, entry(i, ready))
+    const call = pending(h, '/machines')
+    const asked = [call.options.method, call.path]
+    if (answer instanceof Error) await fail(h, '/machines', answer)
+    else await reply(h, '/machines', { machines: answer })
+    await click('Show what will be made')
+    await reply(h, path, preview(states))
+    return { h, asked }
+  }
+  const both = ['create', 'empty']
+  hand.machine = {}
+  {
+    const { asked } = await withMachines(approved, [], both)
+    hand.machine.none = { asked, choice: has('ifp-hand-machine'), create: hasButton('Create the projects (2)') }
+  }
+  {
+    await withMachines(approved, new Error('No machine list.'), both)
+    hand.machine.failed = { text: pageText(), choice: has('ifp-hand-machine') }
+  }
+  {
+    const { h } = await withMachines(approved, MACHINES, both)
+    hand.machine.options = options('ifp-hand-machine')
+    hand.machine.first = byId('ifp-hand-machine').props.value
+    await type('ifp-hand-machine', 'thebeast')
+    await click('Create the projects (2)')
+    hand.machine.confirm = pageText()
+    const n = h.calls.length
+    await click('Confirm')
+    hand.machine.call = summary(h, n)
+  }
+  {
+    const { h } = await withMachines(approved, MACHINES, both)
+    await click('Create the projects (2)')
+    hand.machine.local = pageText()
+    const n = h.calls.length
+    await click('Confirm')
+    hand.machine.localCall = summary(h, n)
+  }
+  {
+    const retired = { ...approved, projects: ['widgets', 'gadgets'], handedOffCommit: 'a'.repeat(40) }
+    const { h } = await withMachines(retired, [], ['retired', 'retired'])
+    await click('Update the projects')
+    hand.machine.retired = pageText()
+    const n = h.calls.length
+    await click('Confirm')
+    hand.machine.retiredCall = summary(h, n)
+  }
+
   const partial = { ...approved, projects: ['widgets'] }
   const amended = { ...partial, handedOffCommit: 'a'.repeat(40) }
   for (const [name, revised, states, control] of [
