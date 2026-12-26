@@ -1146,7 +1146,13 @@ class OtherMachine(WriteBase):
         out = self.ok(*self.RUN, "--only", NAMES[1])
         self.assertEqual((out["skipped"], out["warnings"]), ([NAMES[1]], [waits]))
 
+        # A project that the operator gives an owner by hand waits for no transfer.
         (used / "keep.txt").unlink()
+        kept = self.registry.read_text()
+        self.ok("set", "--slug", SLUGS[1], "--owner", "local")
+        self.assertNotIn("sendTo", self.registered(self.registry)[1])
+        self.registry.write_text(kept)
+
         self.assertEqual(self.ok(*self.TO), self.moved(done=NAMES[2:], skipped=NAMES[:2], moved=NAMES[1:]))
         self.assert_on_both()
 

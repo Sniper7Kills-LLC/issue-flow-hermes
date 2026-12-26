@@ -3129,6 +3129,7 @@ def change_owner(home, settings, data, entry, owner):
         write_local_file(path, entry["board"], entry.get("notifyTarget"), owner)
         ensure_excluded(path)
     entry["owner"] = owner
+    entry.pop("sendTo", None)       # contract 12.35: a new owner ends the wait of a hand-off for its transfer
     write_json_atomic(registry_path(home), data)
     if owner != "local" and owner not in {m["id"] for m in load_machines(home)}:
         warnings.append(f"no saved SSH machine {owner!r} on this host; its status cannot be read here")
@@ -3496,9 +3497,7 @@ def step_release(home, request):
             commented.append(card["id"])
     with registry_lock(home):
         data = load_registry(home)
-        entry = find(data, slug)
-        entry.pop("sendTo", None)       # written with the owner: the hand-off has nothing left to send
-        out = change_owner(home, load_settings(home)[1], data, entry, target)
+        out = change_owner(home, load_settings(home)[1], data, find(data, slug), target)
     return {"commented": commented, "gateway": out.get("gateway"), "warnings": out.get("warnings", [])}
 
 

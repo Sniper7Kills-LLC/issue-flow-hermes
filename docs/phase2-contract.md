@@ -2079,6 +2079,7 @@ without a message.
 this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
 
 - An entry without the key is owned by `local`.
+- A write of the owner removes the `sendTo` key of a hand-off (section 12.35).
 - `add` writes `"owner": "local"`. It removes an `owner` key that the local file of the clone
   still has. `set` of a project that `local` owns does the same.
 - `list` and `show` always print `owner`, also for an entry without the key.
@@ -2512,8 +2513,7 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
    card that is not `done` or `archived`. A card
    that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
-   the owner last, so the owner marks the end of the transfer. The same write removes `sendTo`
-   (section 12.35). The comment is:
+   the owner last, so the owner marks the end of the transfer. The comment is:
 
 ```
 Moved: this project now runs on machine 'thebeast'. This card stays here as a record; do not run it.
@@ -3840,7 +3840,8 @@ A machine is too old when it has no `transfer-step`. It is also too old when the
 has no `"keepsIdea": true`: its `take` would drop `idea` and `component`.
 
 **A project that waits.** The entry of a new project holds `"sendTo": "M"` until the transfer is
-complete. The step `release` removes the key in the write that stores the new owner. So a second run
+complete. Each change of the owner removes the key in the write that stores the new owner: the step
+`release`, and `set --owner`. So a second run
 with the same `--machine` finds the project and sends it. A run with `--machine local`, or with
 another machine, does not send it. It gives this warning, because `M` can have the project already:
 
