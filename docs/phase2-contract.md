@@ -6706,16 +6706,42 @@ login is used. Open: this was not run against a private repository, because the 
   holds across processes. When the gateway stops, it waits 4 seconds and does not record the run
   (`plugins_idle_tasks.py:85-95`). Then the task runs again later, so it must be safe to repeat. `shown`
   (`run.sh idle`), after an update by the check: `idle task: thread=idle-task-spike-small-apply home=<spike>/hermes`,
-  then `idle tasks that ran: spike-small:apply`, and `none` for the next poll. CLI sessions and `hermes serve` poll, too.
-- **More rights in a new version.** An unattended update refuses a version that declares a new tool, hook, capability,
-  Python package or a desktop half (`plugins_auto_update.py:84-100`, `plugins_cmd_catalog.py:711-732`). Nothing
-  changes, and the user is told once. `shown` (`run.sh widen`):
-  `plugin spike-small has an update that needs your review: run `hermes plugins update spike-small``. Hermes compares
-  only the `plugin.yaml` of the tracked plugin. It does not see a change in a plugin inside it.
+  then `idle tasks that ran: spike-small:apply`, and `none` for the next poll. CLI sessions poll, too. `hermes serve`
+  polls only when no gateway runs for the profile (`web_server_sessions.py:595-608`).
+- **A hook does not fit.** All `read`:
+  - *When.* No hook stands for an update (the list is `plugins.py:114-229`). The load after the update registers the
+    hooks of the new version. Each one then runs at the next event of its kind, for example the start of a session.
+  - *In which process.* The one in which the event happens. `on_session_start` runs in the process of the turn: the
+    gateway, a CLI session or a card (`agent/conversation_loop.py:942-949`). `on_kanban_dispatch_tick` runs in the
+    process that starts the cards, which is mostly the gateway (`gateway/kanban_watchers_dispatcher.py:273-295`).
+    Another process that runs already keeps the hooks of the old version until its own next load.
+  - *In which home.* The one of the profile of that process or turn. Hermes keeps the plugins of each home apart
+    (`plugins.py:853-856`, `plugins_discovery.py:206`). A card of the profile `if-worker` does not load a plugin
+    of the default profile.
+  - *Time limit.* 30 seconds for the hooks in the list `plugins_dispatch.py:44-56` and for `pre_tool_call`
+    (`plugins.hook_callback_timeout`, at most 600, `plugins.py:260-285`). Hermes then goes on, and the thread of the
+    hook runs on without a watcher (`plugins_dispatch.py:547-566`). The other hooks, the Kanban ones too, have no
+    limit, and the caller waits for them (`plugins_dispatch.py:28-29`, `:425-426`).
+  - *Result.* It is no place for this work. It runs in the middle of a turn or of the start of cards, in several
+    processes, and nobody repeats it after a stop. A new hook in `plugin.yaml` is also a new right (next point).
+- **More rights in a new version.** An unattended update refuses a version that adds one. Nothing changes, and the user
+  is told once. `shown` (`run.sh widen`):
+  `plugin spike-small has an update that needs your review: run `hermes plugins update spike-small``. `read`: Hermes
+  compares the installed folder with the new one (`plugins_auto_update.py:84-100`,
+  `plugins_cmd_catalog.py:711-756`). An entry that goes away is not a new right. It compares:
+  - in the `plugin.yaml` at the top of the plugin, the lists of capabilities, tools, hooks, middleware, model
+    providers, Python packages, `requires_auth`, and the OAuth logins;
+  - in the folder, whether there is a desktop half: a file `plugin.js` at the top or in `desktop/`
+    (`desktop_plugin_halves.py:145-152`). Only a half that was not there before counts, not a change in it.
+
+  New Python packages have a second check, which also reads `pyproject.toml` (`plugins_transaction.py:119-140`).
+  Hermes does not look into a plugin inside the plugin: not at its `plugin.yaml`, and not at its desktop half.
 
 #### 5. The security scan
 
-Scanner `plugin-guard-v17`, over this repository at commit 9aa8709 (138 files). `shown` (`run.sh repository`):
+Scanner `plugin-guard-v17`, over this repository at commit 9aa8709 (138 files). That is the base of the branch of this
+issue. The files of the branch were not in the scan: `spikes/self-update/`, `tests/test_self_update_spike.py` and the text
+of this section. Open: their findings. Issue 1 of the split scans the head before its merge. `shown` (`run.sh repository`):
 `Blocked (dangerous verdict, 3 critical of 386 findings (agent_config_mod, prompt_injection_ignore)). --force does not override a dangerous verdict.`
 
 | Severity | Rule | File | What stands there |
@@ -6738,9 +6764,9 @@ What an unattended update does with each verdict:
 | `caution` | Refuses it. The old version stays, and the user is told once. By hand, `--force` takes it | `shown` (`run.sh broken`): `Requires confirmation (caution verdict, 1 findings)`, `told: {"spike-small": ["needs_review", …]}` |
 | `dangerous` | Refuses it. The old version stays, and the user is told once. Nothing by hand takes it | `shown` (`run.sh broken`): `Blocked (dangerous verdict, …`; `read`: `plugins_install_scan.py:556-568` |
 
-`shown` (`run.sh repository`): in a copy without the three lines and with a `plugin.yaml` at the top, the verdict was
-`safe`, the install worked, and `hermes spike-tick` brought the next version. So these lines are the only obstacle
-today. Each later version is scanned again, and a new sentence in a skill can stop it.
+`shown` (`run.sh repository`): in a copy of 9aa8709 without the three lines and with a `plugin.yaml` at the top, the verdict was
+`safe`, the install worked, and `hermes spike-tick` brought the next version. So these lines are the only obstacle in
+that commit. Each later version is scanned again, and a new sentence in a skill can stop it.
 
 #### 6. An install that is there already
 
@@ -6759,26 +6785,66 @@ All `read`. The first column names the files that `install.sh` brings into place
 
 | New files | In use from | Evidence |
 |---|---|---|
-| Skills, in a card | The next card. Each card is a new process. A running card has the `SKILL.md` that it read, and reads a reference that it opens later in the new version | `kanban_db_dispatch.py:2499`, `:2624`; `tools/skills_tool.py:909`, `:935` |
+| Skills, in a card | The next card. Each card is a new process. A running card has the `SKILL.md` that it read, and reads a reference that it opens later in the new version | `kanban_db_dispatch.py:2499`, `:2624`; `tools/skills_tool.py:935`, `:949-952` |
 | Skills and `SOUL.md`, in a PM session | A new session. The stored system prompt stays. A reference that the session opens later is the new one | `agent/prompt_refresh.py:3-5` |
 | Guards (`hooks/*.py`) | The next tool call, also in a running card and session. Hermes starts the script for each call. The consent is for the command, not for the content, so it stays | `agent/shell_hooks/spawn.py:49`, `agent/shell_hooks/consent.py:203-205` |
 | An entry in `config.yaml` for a guard | A new process. In a running gateway, its next look at the configuration | `agent/shell_hooks/registry.py:80-89`, `gateway/run_profile_reconcile.py:200-214` |
-| `cards.py`, `forge.py` and the other scripts | The next call. Each call is a new Python process. So a running PM session uses the new script with the old text of its skill | `skills/issue-flow-pm/SKILL.md:36-48` |
+| `cards.py`, `forge.py` and the other scripts | The next call. Each call is a new Python process. So a running PM session uses the new script with the old text of its skill | `skills/issue-flow-pm/SKILL.md:36-48`, `:873` |
 | `projects.py`, `room_client.py` | The next call, also from the page | `plugins/issue-flow-projects/dashboard/plugin_api.py:222-229` |
-| `plugin_api.py` and `__init__.py` of the page | **A restart of the gateway, and of `hermes serve` or the dashboard when it runs.** The loaded module is kept for the same path | `plugins/issue-flow-projects/__init__.py:19-34`; `web_server_plugin_remount.py:1-11` |
+| `plugin_api.py` and `__init__.py` of the page | It depends on who brought the files and on the way of the call. See the next table | |
 | `dist/` of the page | A reload of the page. The server reads the file for each request | `web_routers/dashboard_ui.py:455` |
-| `desktop/plugin.js` | The next scan of Hermes, then a reload of the app | `desktop_plugin_halves.py:372`, `:497` |
+| `desktop/plugin.js` | The command "Reload desktop plugins" of the app, or the next start of the app. See below | `apps/desktop/src/contrib/runtime-loader.ts:939-1018`, `:1129` |
 | The oversight plugin | The next load of the plugins in its profile, and its tools in a new session | `plugins_activation.py:1-11` |
 
-Open: `dist/` and the desktop half were not tried with a running app.
+**The Python files of the page.** A process keeps two copies of `plugin_api.py`: one for the HTTP routes, and one for
+the RPC methods of the desktop half. The HTTP routes run in each process that serves the dashboard. That is the gateway
+(`gateway/run_api.py:7-13`), and also `hermes serve` or `hermes dashboard` when one runs (`main.py:2326`). The RPC
+methods run in the process that holds the session, which is mostly the gateway (`gateway/session_controls.py:564-565`).
+
+| Case | HTTP routes | RPC methods |
+|---|---|---|
+| `install.sh` copied the files | Nobody tells the process, so the old routes stay. When the process later activates any plugin, it compares the digest of each page and mounts a changed one again (`web_server_plugin_remount.py:153-178`). Nobody knows when that is, so **a restart** is the sure way | **A restart** |
+| The check of the gateway updated the plugin | In the gateway: at once, **without a restart** (`plugins_auto_update.py:122-123`, `plugins_activation.py:268`). `hermes serve` or `hermes dashboard` in a process of its own is not told and needs **a restart** | **A restart** |
+| `hermes plugins update` in a terminal | In `hermes serve` or `hermes dashboard`: at once, **without a restart** (`plugins_activation.py:165-167`, `:312-334`). The gateway loads the plugin again, but its handler does not mount the routes again (`gateway/run_plugin_rewire.py:134-163`), so it needs **a restart** | **A restart** |
+
+The RPC methods need the restart in each case because of this project, and not because of Hermes. A new load runs the
+new `__init__.py`. Its function `_api()` then finds the old `plugin_api.py` in `sys.modules` under the same path and
+keeps it (`plugins/issue-flow-projects/__init__.py:19-34`). Hermes removes only the modules below the name of the plugin
+(`plugins.py:892-902`), and this one has a name of its own. When the new `plugin_api.py` does not load, the old HTTP
+routes stay (`web_server_plugin_remount.py:11-14`).
+
+**The desktop half.** Two steps lie between the new file and the app:
+
+- *The copy.* The app reads `desktop-plugins/<name>/` and not `plugins/<name>/desktop/`. It makes the copy again each time
+  it asks for the folder: at its start and at each scan (`runtime-loader.ts:591-598`,
+  `apps/desktop/electron/fs-ipc.ts:158-164`). For the web app, the server does it
+  (`web_routers/desktop_plugins.py:108-119`). An app on another machine reads the disk of that machine.
+- *The read.* A normal scan skips a plugin that it knows (`runtime-loader.ts:1002-1018`). The command "Reload desktop
+  plugins" reads it again (`:1127-1129`, `apps/desktop/src/app/contrib/controller.tsx:399-405`), and so does a new start.
+
+Open: whether a running app also sees the new copy by itself. It watches the copied file (`runtime-loader.ts:1166-1174`).
+But Hermes replaces the whole folder, and the note in the source says that the watch then does not fire (`:934-938`).
+Also open: `dist/` was not tried with a running app.
 
 #### 8. A failed update
 
 - **Network.** Nothing changes. `shown` (`run.sh broken`): `update=None ls-remote failed`, and the version stayed.
   The next check is 24 hours later, because a failed check counts as a check (`plugins_cadence.py:392-396`).
 - **Scan.** Nothing changes (question 5). The work happens in a copy (`plugins_transaction.py:206-232`).
-- **A stop halfway.** The new folder takes the place of the old one in one step, with a journal. The next start of
-  Hermes finishes the step or takes it back (`pm/publication.py:352-381`, `runtime_state.py:73-103`). `read` only.
+- **A stop halfway.** The change of the folder is not one step. All `read`:
+  - Hermes writes a journal. It then renames the old folder to `.previous-<id>`, and after that renames the new one to
+    the name of the plugin (`pm/publication.py:374-384`). **Between the two renames the folder is not there.** The
+    record of the install comes last (`:389`).
+  - A stop in between leaves the folder away until the next start of a `hermes` process. That start reads the journal
+    and puts the old folder back. When the update was already complete, it only deletes the old folder
+    (`hermes_cli/runtime_state.py:73-103`, `:163-173`). An error without a stop does the same at once
+    (`pm/install.py:967-969`).
+  - *What a process sees that starts in between.* A `hermes` process waits for the lock of the update, at most
+    10 seconds, and then finds the folder (`pm/environments.py:719-722`, `hermes_cli/runtime_state.py:44`,
+    `pm/install.py:1164`). When the lock is still held after that time, the start goes on without it. If the folder
+    is away at the moment of the search, that process runs without the plugin until its next load, and there is no error.
+  - Any other program knows no lock. For it, `python3 …/scripts/projects.py` or `install.sh` in the checkout is a file
+    that does not exist. A program that already runs from the checkout can read files of both versions.
 - **The code of the new version fails.** Hermes does not go back, and it does not tell the user. `shown`
   (`run.sh broken`): `✓ Plugin spike-small updated.`, `told: {}`, and `hermes plugins list` said `enabled`. Only the
   log and `hermes plugins doctor` had the error.
@@ -6808,6 +6874,9 @@ points 2 to 7 of the design, and only the first command and the start of the loo
   that runs would come in behind it. That builds around the refusal.
 - *`plugins.scan_on_install: false`.* It switches the scan off for every plugin of the profile.
 - *`install.sh` in `register()`.* The limit of 10 seconds, and it would run in each CLI session.
+- *A hook of the plugin.* No hook stands for an update (question 4). `on_kanban_dispatch_tick` could hold the start of
+  cards while it runs, but only in its own process. Hermes made it for observers, and it has no time limit. A hook that
+  hangs stops the start of cards on all boards.
 - *`update_url` with a feed.* It can name a commit (`plugins_transaction.py:195-199`), but it is one more file to keep
   correct for each version, and it changes nothing for the scan.
 - *Pause the start of cards with `kanban.max_spawn: 0` during the write.* A stop halfway would leave the boards paused,
@@ -6852,6 +6921,9 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 - It builds each skill beside its target and then renames the folder. Today the folder is removed and copied
   (`install.sh`, `install_skill`), and a card that starts in between finds half a skill.
 - It writes `applied.json` last. A run that stopped halfway is not recorded, and the next run does it again.
+- It reads the commit of the checkout at its start, and again after the build and before the first rename. Hermes can
+  replace the checkout in between (question 8). When the commit differs or the folder is not there, it stops. Nothing is
+  in place yet, and the next look does it again.
 
 **3. Safe moments.** `projects.py update` reads each board of `projects.json` whose project belongs to this machine
 (`has_local_board`), with `hermes kanban --board <board> list --json`.
@@ -6884,13 +6956,16 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 |---|---|
 | A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
 | A `SOUL.md` that the operator edited | It stays, and the message names it. `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Today each different `SOUL.md` stays, so a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
-| A plugin inside declares a new tool, hook, capability or Python package | Stop. Hermes does not see this change (question 4), so `--update` compares the two `plugin.yaml` files with the installed ones |
+| A plugin inside declares a new tool, hook, capability or Python package, or gets a desktop half | Stop. Hermes does not see this change (question 4), so `--update` compares both plugins inside with the installed ones |
 | A restart of the gateway | Never done. When a Python file of the page changed, the page and the channel of each project say it |
 
+The restart has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
+routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
+files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
 The sentence for the restart:
 
 ```
-issue-flow <new> is in place. Restart the gateway of this machine: the Projects page still runs the old version.
+issue-flow <new> is in place. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
 ```
 
 **5. Who can change what the machines run.** After the first install, everyone who can push to `main` or merge into it
