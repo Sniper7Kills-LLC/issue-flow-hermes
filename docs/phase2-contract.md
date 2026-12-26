@@ -7841,3 +7841,7 @@ No test posts to the real Discord. A fake server on this machine records each re
 - `DashboardOwner` and `DesktopHalf` in the same file mount both halves and load them six times: no notice, the restart, the restart with
   `stopped`, `failed`, a 404, and `waiting`. Each load asserts the texts, their places and that the page asked once.
 - `Manifest`: the version in both files.
+
+### 12.69 The repository is the plugin: Hermes updates it, and an idle task brings the files into use
+
+Reserved for issue #135. Not built yet.
