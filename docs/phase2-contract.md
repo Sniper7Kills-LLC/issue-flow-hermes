@@ -6118,14 +6118,16 @@ compared with the approved one (12.54). The spec status, the layout, and whether
 from it. No file on disk decides what is made.
 
 - A change on disk that `git status` names is refused as before (12.31).
-- A change that it does not name has no effect: the hand-off does what the approved commit says.
+- A change that it does not name has no effect: the hand-off does what the approved commit says. The same is true
+  for `git replace`, which gives another content for the same commit id. The reads of the plan do not follow it.
 - A feature file that the commit does not hold, or holds as a symbolic link, gives the problem
   `<entry>: docs/specs/<path> is not there`. So does a feature file that git ignores.
 - Without `repositories.json` in the commit, or with a link there, the problem is
   `docs/specs/repositories.json is not there`. Without `spec.md`, the spec has the status `none`.
 - `questions.json` and the review comments (12.52) are read from the disk as before.
 
-`idea approve` also compares the files of the plan on disk with the newest commit, byte by byte. These are the
+`idea approve` also compares the content of the files of the plan on disk with the newest commit. Only a change of
+the line ends (`\r\n` and `\n`) does not count, because git can make it at a commit. These are the
 files of 12.54: `spec.md`, `repositories.json`, the feature files of the layout, `features/` and `pages/`. A
 file that differs or is missing on disk is refused with the text of 12.31. The files that `git status` names
 come first, then the others. No file is named twice:
@@ -6140,7 +6142,7 @@ For an entry without a project, a run compares the seed that it finds with the s
 is so while the found seed is the newest commit of the default branch. It compares all of `docs/specs/`: the
 names of the files and their content. Three dates do not count: `created` and the date of the Changelog line in
 `spec.md`, and `updatedAt` in `planning.json`. When anything else differs, a new seed replaces it as in 12.51.
-When only the dates differ, nothing is pushed.
+When only the dates differ, nothing is pushed. A change of the line ends does not count here, too.
 
 After later commits, the rules of 12.51 and 12.54 stay.
 
@@ -6161,6 +6163,7 @@ web-kit: docs/specs/ names a repository that fewer people can read: acme/vault-c
 - The warning comes after those of 12.51 and 12.54 on the same repository. A new repository gets it, too, when a
   feature file of the plan has such a name. The dry run does not read the branches, so it does not give this
   warning.
+- Only `owner/name` counts. The name alone does not, for example in the line `Shared with:` of a feature file.
 - A retired repository is not read. Its entry counts for the others.
 - A repository without an entry has no name here. The run does not know who can read it.
 - When the branch cannot be read, the entry fails with that reason, and the next run looks again.
@@ -6175,10 +6178,10 @@ The plugin version does not change.
   A deleted private entry: with its project, after the removal of the project, and with only its slug. A private
   entry that becomes `internal`.
 - `tests/test_handoff.py` `OneSource`: `--assume-unchanged` and `--skip-worktree` on `repositories.json` and on
-  `spec.md`; a status that is only on disk; a feature file that is a link in the commit. A layout that changes on
-  disk after the check for changes, and after the comparison and before the first write.
+  `spec.md`; a status that is only on disk; a feature file that is a link in the commit; `git replace`. A layout that
+  changes on disk after the check for changes, and after the comparison and before the first write.
 - `tests/test_handoff.py` `SeedThatDiffers`: a repository that became public, and the layout says so; another seed
-  of the same plan; a seed that differs only in the dates.
+  of the same plan; a seed that differs only in the dates, or in the line ends.
 - `tests/test_handoff.py` `NamesThatAreLeft`: the exact text for one and for two names, in each run, until the
   names are gone; no warning for an entry that is as open or more open, for the own name and for other files;
   `dev`; a feature file of the plan; what counts as a name.
@@ -6186,5 +6189,5 @@ The plugin version does not change.
   entry that is private at the push gets no copy, a project that left the layout counts as private, and an ignored
   feature file is not there.
 - `tests/test_ideas.py` `ApproveTests`: each kind of file with both flags, two files, and a listed change together
-  with a hidden one.
+  with a hidden one. Changed line ends and names of files that no layout can hold do not stop the approval.
 - `tests/test_skill_texts.py` `ReadmeHandOffTest`: the sentences of README.

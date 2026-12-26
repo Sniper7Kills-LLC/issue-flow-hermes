@@ -2162,6 +2162,16 @@ class SeedThatDiffers(ReadersBase):
         self.finish(self.WEB)
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.bare(self.KIT_REPO)), head)
 
+    def test_a_seed_whose_line_ends_git_changed_stays(self):
+        (self.folder / "docs" / "specs" / KIT).write_bytes(b"One.\r\nTwo.\r\n")
+        self.commit()
+        with (self.tmp / "gitconfig").open("a") as config:
+            config.write("[core]\n\tautocrlf = input\n")
+        self.fails_at_the_registration("web-kit")
+        head = self.git("rev-parse", "HEAD", cwd=self.bare(self.KIT_REPO))
+        self.finish(self.WEB)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.bare(self.KIT_REPO)), head)
+
 
 class NamesThatAreLeft(ReadersBase):
     """Contract 12.57: a run warns while the spec of a repository names one that fewer people can read."""
@@ -2275,6 +2285,18 @@ class OneSource(WriteBase):
         feature.write_text("The screens.\n")
         self.assertEqual(self.refused(*self.RUN), "projects.py: the repository layout has 1 problem: inventory-web: "
                                                   "docs/specs/features/02-screens.md is not there\n")
+
+    def test_a_replaced_object_does_not_change_the_plan(self):
+        """`git replace` changes neither a commit id nor `git status`."""
+        old = self.git("rev-parse", "HEAD:docs/specs/repositories.json", cwd=self.folder).strip()
+        new = self.tmp / "new.json"
+        new.write_text(self.extra)
+        blob = self.git("hash-object", "-w", str(new), cwd=self.folder).strip()
+        self.git("replace", old, blob, cwd=self.folder)
+        self.assertEqual(self.git("show", "HEAD:docs/specs/repositories.json", cwd=self.folder), self.extra)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.folder), "")
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+        self.assertFalse(self.bare("acme/extra").exists())
 
     def new_layout_at(self, program, words):
         """The layout on disk changes directly after the first call of `program` that has these words."""

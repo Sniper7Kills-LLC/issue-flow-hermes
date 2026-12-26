@@ -203,12 +203,12 @@ def ssh_bin():
     return os.environ.get("ISSUE_FLOW_SSH_BIN") or "ssh"
 
 
-def run(argv, cwd=None, env=None, check=True):
+def run(argv, cwd=None, env=None, check=True, errors="replace"):
     """Run an argument list; return the CompletedProcess. With check, a nonzero exit raises."""
     try:
         # A file name can hold bytes that are not UTF-8.
         result = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env, capture_output=True,
-                                text=True, errors="replace", stdin=subprocess.DEVNULL)
+                                text=True, errors=errors, stdin=subprocess.DEVNULL)
     except OSError as error:
         raise ProjectsError(scrub(f"cannot run {argv[0]}: {error}"))
     if check and result.returncode != 0:
@@ -2072,8 +2072,8 @@ def spec_open(entry, parts, directory=False):
 
 
 def spec_read(entry, rel, limit=SPEC_MAX_FILE):
-    """(bytes, stat) of one regular file of docs/specs, at most `limit` bytes."""
-    parts = spec_parts(rel)
+    """(bytes, stat) of one regular file of docs/specs, at most `limit` bytes. `rel` is a path, or its segments."""
+    parts = rel if isinstance(rel, list) else spec_parts(rel)
     fd = spec_open(entry, parts)
     try:
         info = os.fstat(fd)
@@ -5057,12 +5057,13 @@ def refuse_unapprovable(folder):
     plan = read_plan(folder, idea_head(folder))
 
     def on_disk(name):
-        limit = max(SPEC_MAX_FILE, len(plan.get(name) or b""))
-        return spec_read({"path": str(folder)}, name, limit)[0]
+        limit = max(SPEC_MAX_FILE, 2 * len(plan.get(name) or b""))      # with \r\n in place of each \n
+        # git accepts names that `spec_parts` refuses.
+        return spec_read({"path": str(folder)}, name.split("/"), limit)[0]
 
     def differs(name):
         try:
-            return on_disk(name) != plan.get(name)
+            return not same_text(on_disk(name), plan.get(name))
         except ProjectsError:           # not there, or no regular file
             return name in plan
 
@@ -5658,6 +5659,8 @@ OLD_FILES_STAY = ("the repository has commits after its first plan, so docs/spec
 RETIRED_STAYS = ("its repository is retired, so the project stays here; to move it: projects.py transfer --slug {slug} "
                  "--to {machine}")
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")       # a hook of the repository must not run or stop a hand-off
+# `git replace` gives other bytes for the same commit id, so the comparison with the approved commit would not see them.
+NO_REPLACE = ("--no-replace-objects",)
 
 
 @contextmanager
@@ -5680,9 +5683,14 @@ def hand_off_lock(idea):
 
 def git_blob(path, name):
     """The bytes of one blob, or None when git does not find it."""
-    result = subprocess.run([git_bin(), "-C", str(path), "cat-file", "blob", name], capture_output=True,
+    result = subprocess.run([git_bin(), *NO_REPLACE, "-C", str(path), "cat-file", "blob", name], capture_output=True,
                             stdin=subprocess.DEVNULL)
     return result.stdout if result.returncode == 0 else None
+
+
+def same_text(one, other):
+    """True when two files are equal, or differ only in line ends: git can change these at a commit."""
+    return one == other or None not in (one, other) and one.replace(b"\r\n", b"\n") == other.replace(b"\r\n", b"\n")
 
 
 def layout_files(data):
@@ -5709,7 +5717,9 @@ def layout_files(data):
 def spec_blobs(path, commit):
     """{path below docs/specs: blob} of one commit. A link and a submodule have None."""
     blobs = {}
-    for line in git_text(path, "ls-tree", "-r", "-z", commit, "--", "docs/specs/").split("\0"):
+    listed = run([git_bin(), *NO_REPLACE, "-C", str(path), "ls-tree", "-r", "-z", commit, "--", "docs/specs/"],
+                 errors="surrogateescape").stdout
+    for line in listed.split("\0"):
         info, _, name = line.partition("\t")
         if name:
             blobs[name[len("docs/specs/"):]] = info.split()[2] if info.startswith("100") else None
@@ -5987,7 +5997,7 @@ def same_seed(path, head, files):
 
     blobs = {f"docs/specs/{name}": blob for name, blob in spec_blobs(path, head).items()}
     return blobs.keys() == files.keys() and all(
-        blob and undated(name, git_blob(path, blob) or b"") == undated(name, files[name])
+        blob and same_text(undated(name, git_blob(path, blob) or b""), undated(name, files[name]))
         for name, blob in blobs.items())
 
 

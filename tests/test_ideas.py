@@ -1537,6 +1537,19 @@ class ApproveTests(ProcessBase):
         (specs / "new.md").write_text("x\n")
         self.uncommitted("docs/specs/new.md", "docs/specs/features/a.md")
 
+    def test_line_ends_and_odd_names_do_not_stop_the_approval(self):
+        """git can change the line ends at a commit, and it accepts names that no layout can hold."""
+        specs = self.planned()
+        (self.dir / ".gitattributes").write_text("* text=auto\n")
+        (specs / "features" / "a.md").write_bytes(b"# A\r\nmore\r\n")
+        for name in (b"a\\b.md", b"caf\xe9.md"):
+            with open(os.path.join(os.fsencode(specs / "features"), name), "wb") as handle:
+                handle.write(b"x\n")
+        self.commit()
+        self.assertEqual(self.git("show", "HEAD:docs/specs/features/a.md", cwd=self.dir), "# A\nmore\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+        self.approves()
+
     def test_an_ignored_spec_and_layout_are_refused(self):
         self.planned()
         self.ignore("docs/specs/spec.md", "docs/specs/repositories.json")
