@@ -2926,7 +2926,7 @@ def planning_state(entry):
         return None
     if planning_problem(data):
         return None
-    return {"stage": data["stage"], "waitingFor": data["waitingFor"],
+    return {"skill": data["skill"], "stage": data["stage"], "waitingFor": data["waitingFor"],
             "openQuestions": sum(q["status"] == "open" for q in data["questions"])}
 
 

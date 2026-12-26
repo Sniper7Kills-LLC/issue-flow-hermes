@@ -898,12 +898,13 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   const counts = () => Object.fromEntries(PM_LABELS.map(l => [l, count(l)]))
   const snapshot = h => ({ opened: JSON.parse(JSON.stringify(host().opened)), drafts: JSON.parse(JSON.stringify(host().drafts)), toasts: JSON.parse(JSON.stringify(host().toasts)), clip: h.clipboard.slice(), newChats: host().newChats.length })
   // a loaded page whose pm-session requests are answered: gadgets (spec) and widgets (plan) with `sessions`
-  async function withPm(sessions = { gadgets: SESSION, widgets: SESSION }, spec = SPEC, ctxOpts = {}) {
+  async function withPm(sessions = { gadgets: SESSION, widgets: SESSION }, spec = SPEC, ctxOpts = {}, gadgets = {}) {
     resetHost()
+    const projects = REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, ...gadgets } : p)
     const h = makeCtx('pending', ctxOpts); mountRoot(h)
     await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
-    await reply(h, '/projects?cards=false', { projects: REGISTRY })
-    await reply(h, '/projects?cards=true', { projects: REGISTRY.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
+    await reply(h, '/projects?cards=false', { projects })
+    await reply(h, '/projects?cards=true', { projects: projects.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
     await reply(h, '/discord/channels', CHANNELS)
     for (const slug of ['widgets', 'gadgets', 'zed']) {
       if (!h.calls.some(c => !c.done && c.path === '/projects/' + slug + '/pm-session')) continue
@@ -930,7 +931,41 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     s.asked = h.calls.filter(c => c.path.endsWith('/pm-session')).map(c => [c.options.method, c.path, c.options.body === undefined ? null : c.options.body])
   }
 
-  // no session: the present controls, unchanged
+  s.fresh = []
+  for (const discordChannel of [null, '123456789012345678']) {
+    for (const open of [0, 1]) {
+      const h = await withPm({}, open ? SPEC : { ...SPEC, open, comments: [] }, {}, { discordChannel })
+      const before = h.calls.length
+      await clickLast(open ? 'Ask for a revision' : 'Approve the spec')
+      s.fresh.push({ ...snapshot(h), profiles: host().newChats.slice(), requests: h.calls.length - before })
+    }
+  }
+  s.resume = []
+  for (const waitingFor of ['answers', 'approval', null]) {
+    const planning = { skill: 'project-inherit', stage: waitingFor === 'answers' ? 'interview' : waitingFor ? 'review' : 'approved', waitingFor, openQuestions: 2 }
+    const h = await withPm({}, SPEC, {}, { state: { ...REGISTRY[1].state, configured: true, planning } })
+    const label = 'Go on with the plan'
+    if (waitingFor) {
+      await clickLast(label)
+      await clickLast('Ask for a revision')
+    }
+    s.resume.push({ count: count(label), messages: findAll('span', n => /^(Planning is at|The spec waits)/.test(textOf(n))).map(textOf),
+      profiles: host().newChats, drafts: host().drafts, clip: h.clipboard })
+  }
+  s.fallback = []
+  for (const missing of [true, false]) {
+    const saved = sdk.host.newChat
+    if (missing) sdk.host.newChat = undefined
+    const h = await withPm({}, SPEC, {}, { discordChannel: '123456789012345678' })
+    sdk.host.newChat = saved
+    host().newChatFails = true
+    await clickLast('Ask for a revision')
+    await clickLast('Copy the text')
+    await clickLast('Copy the command')
+    s.fallback.push({ clip: h.clipboard, visible: h.clipboard.map(value => findAll('div', n => textOf(n) === value).length),
+      drafts: host().drafts, failed: pageText().includes('Could not open a chat: no chat') })
+  }
+  // A failed lookup also counts as no session.
   {
     const h = await withPm({ gadgets: null, widgets: null })
     s.noSession = { counts: counts(), text: pageText().includes('puts the text in its message box'), snap: snapshot(h), handOff: pageText().includes('I left 1 review comment on the spec. Revise.') }

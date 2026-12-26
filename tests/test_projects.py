@@ -3100,10 +3100,10 @@ class ProjectState(Base):
                      ["ask", "--text", "A?"], ["ask", "--text", "B?"], ["ask", "--text", "C?"],
                      ["answer", "--id", "Q2", "--text", "b"]):
             subprocess.run(script + args, cwd=repo, check=True, capture_output=True)
-        self.assertEqual(self.planning(), {"stage": "interview", "waitingFor": "answers", "openQuestions": 2})
+        self.assertEqual(self.planning(), {"skill": "project-planner", "stage": "interview", "waitingFor": "answers", "openQuestions": 2})
         subprocess.run(script + ["set", "--stage", "approved", "--waiting-for", "nothing"], cwd=repo, check=True,
                        capture_output=True)
-        self.assertEqual(self.planning(), {"stage": "approved", "waitingFor": None, "openQuestions": 2})
+        self.assertEqual(self.planning(), {"skill": "project-planner", "stage": "approved", "waitingFor": None, "openQuestions": 2})
 
     def test_planning_of_an_invalid_file_is_null(self):
         from tests.test_plan_state import IMPOSSIBLE_TIME, INVALID, state
@@ -3111,8 +3111,8 @@ class ProjectState(Base):
         file = self.tmp / "docs" / "specs" / "planning.json"
         file.parent.mkdir(parents=True)
         module = load_module()
-        file.write_text(json.dumps(state()))
-        self.assertEqual(module.planning_state(entry), {"stage": "review", "waitingFor": "approval", "openQuestions": 1})
+        file.write_text(json.dumps(state(skill="project-inherit")))
+        self.assertEqual(module.planning_state(entry), {"skill": "project-inherit", "stage": "review", "waitingFor": "approval", "openQuestions": 1})
         for text, problem in INVALID:
             with self.subTest(problem=problem):
                 file.write_text(text)

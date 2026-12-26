@@ -681,8 +681,7 @@ it opens that conversation with the answer prepared.
   two, puts the hand-off text in its message box through the composer draft API of the SDK
   reference, if the reference gives a way to address that session's draft; the operator
   sends it. When the draft cannot be set, the text is copied to the clipboard and the page
-  says so. Nothing is ever sent by the page itself. With no session, the present controls
-  (copy, new chat) stay as they are.
+  says so. The page sends nothing. Without a session, the Spec view uses a new chat (12.38).
 - Wording: with no comment the hand-off text is "I have no comments. The spec is approved.";
   with one comment "I left 1 review comment on the spec. Revise."; with more, "I left N
   review comments on the spec. Revise."
@@ -3644,7 +3643,7 @@ copy. When the source is missing, `install.sh` stops before any change:
 install.sh: missing plan-state.py
 ```
 
-**`projects.py show` and `list`.** `state.planning` is `{"stage", "waitingFor", "openQuestions": n}`. It is
+**`projects.py show` and `list`.** `state.planning` is `{"skill", "stage", "waitingFor", "openQuestions": n}` (12.38). It is
 null without a file and for a file that is not valid. The file is opened as section 11.7 says, so a
 link gives null. `projects.py` is installed without the skills. So it has a copy of the function
 `planning_problem`, and a test compares the two. `state.spec` does not change: `planning.json` is a file
@@ -3669,7 +3668,45 @@ Tests:
 
 ### 12.38 The page: go on with a plan in a new conversation
 
-Reserved for issue #33. Not built yet.
+The operator can review a spec after the earlier PM conversation ends. A new PM chat can
+continue the plan from the file in 12.37. The host cannot open a chat in a folder, so
+the text names the folder.
+
+For a local project, the Spec view offers one action for a spec that still needs approval.
+With no open comments, it shows "Approve the spec". With open comments, it shows
+"Ask for a revision". A Discord channel is optional. If the page cannot read the comments,
+it shows the error instead. With a PM conversation, 11.8 still applies.
+
+Without a conversation, the action opens `host.newChat(profile)` with the PM profile.
+The page puts this first line in the message box. `show` and `list` give `state.planning.skill`
+from the file. Use `project-inherit` for that skill. Otherwise use `project-planner`.
+
+```
+Load the skill <skill> and go on with the plan of this project. Repository: <path>. Work in that folder.
+```
+
+The second line is the text of 11.8:
+
+- `I have no comments. The spec is approved.`
+- `I left 1 review comment on the spec. Revise.`
+- `I left N review comments on the spec. Revise.`
+
+If `state.planning` exists and its stage is not `approved`, "Next step" shows:
+
+- For `waitingFor: approval`: `The spec waits for your approval.`
+- Otherwise: `Planning is at the stage "<stage>". <N> questions wait for your answer.`
+  `N` is `openQuestions`.
+
+"Go on with the plan" opens a new PM chat with only the first line. Without a plan or
+after approval, the old rules for "Next step" apply. The page sends nothing.
+If the host cannot open the chat or set the draft, the page shows the full draft and
+`cd <path> && hermes -p <profile>`. It offers "Copy the text" and "Copy the command".
+The cleanup rules of 11.6 apply.
+
+Tests: `DesktopHalf` in `tests/test_projects_plugin.py` runs the Node driver. It checks both
+actions with and without a conversation, both channel choices, the drafts and the copy controls.
+It checks both messages in "Next step" and the old page without a plan.
+`ProjectState` in `tests/test_projects.py` checks the whole plan summary in `show` and `list`.
 
 ### 12.39 Model names in one file, and a check
 
