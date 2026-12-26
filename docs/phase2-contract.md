@@ -3095,8 +3095,9 @@ the file that it names. A tracker comment or a card is never one. The five point
    | Other work for another machine | Parks it as a card `AIBOX: <task>` |
 
    Such a card is `blocked` from its creation and has no assignee. Its body needs no other
-   context. The PM lists the board directly before each create. Without the right, each point
-   of kind A that the skill gives to the operator stays parked. No gate changes.
+   context. The PM lists the board directly before each create. 12.81 says how it searches.
+   Without the right, each point of kind A that the skill gives to the operator stays parked.
+   No gate changes.
 5. The PM reads the file of the run instructions again at each digest.
 
 **PM: other places.**
@@ -6464,7 +6465,8 @@ is never automatic, and its pull request goes through the same gates.
    branch that stays out of dev until the promotion is merged.
 6. The merge is a merge commit that names the reviewed head. Dev is not deleted. The head of live is
    checked for the skip token. The operator allows the merge. In an unattended run it is an operator
-   step. 12.62 adds the tracking issue of a merge that starts a deploy.
+   step. 12.62 adds the tracking issue of a merge that starts a deploy. 12.81 adds the two cards for a
+   release that another role runs.
 
 **Changed files.**
 
@@ -9087,4 +9089,143 @@ Reserved for issue #166. Not built yet.
 
 ### 12.81 The notes that PM sessions wrote into their installed skill go into the repository
 
-Reserved for issue #167. Not built yet.
+Issue #167. This section extends 12.28, 12.60 and 12.62. It is text of the PM skill only. No script and no plugin
+changes, and the plugin version does not change.
+
+**Cause.** PM sessions wrote rules into the installed copies of `references/collaboration.md` and
+`references/deploy.md`. A rule there exists on one machine only. The next install deletes it, and the PM on another
+machine never gets it. The two copies were compared with the files of commit `2517b26`, from which they were installed.
+
+**Behaviour.**
+
+- The new file `skills/issue-flow-pm/references/operator-answers.md` holds the rules on answers of the operator and on
+  parked cards. `collaboration.md` would get too long with them.
+- `references/deploy.md` has the new section "A release that another role runs". It stands before the section on the
+  deploy verifier.
+- `SKILL.md` leads to each part at the step that needs it:
+
+  | Step of `SKILL.md` | Part |
+  |---|---|
+  | *Unattended run* point 4, before the command for a parked card | "Create a card only when none fits", "Hand work to a role outside this board" |
+  | Phase 0 step 10 | "A chat session beside an unattended run" |
+  | Stage A0 step 2 | "An answer that is older than the state", "A short answer with no question in this chat", "A decision that changes the plan" |
+  | "Promotion to live" point 6 | "A release that another role runs", "Deletes in a preview that are not deletes" |
+  | Stage D, the end of "Deploy failed" | "A release that another role runs" |
+
+- The new text names no machine, person, customer, channel or project, and no id. `OPS:` is its only prefix, and it is
+  an example. The project defines its prefixes.
+- Where a note and the repository differ, the repository wins. The rows 27, 32, 34, 47 and 54 are such cases.
+
+**The rules of the two copies.** "Answers" is `references/operator-answers.md`, and "Release" is the section "A release
+that another role runs" of `references/deploy.md`.
+
+| # | Rule of the note | Where it is now, or why it is not taken over |
+|---|---|---|
+| | **The copy of `collaboration.md`** | |
+| 1 | Look for a live unattended session first, by its signs | Answers, "A chat session beside an unattended run". The signs are the ones that each project has |
+| 2 | Do only what the answer asks, and record the decision on the issue or pull request | The same section, point 1 |
+| 3 | Leave launches, gates, merges and the status issue to that session, and say so | The same section, point 2 |
+| 4 | Read the answer from the card, because the message can be cut off | The same section, point 3 |
+| 5 | Read the state again before you act | The same section, point 4 |
+| 6 | List the open cards and the newest issues before each create, and create only when none fits | Answers, "Create a card only when none fits", point 1; for issues, the section before it, point 5 |
+| 7 | Search by the subject, not by your own title | "Create a card only when none fits", point 2 |
+| 8 | The create depends on the search, and so does each comment that names the card. An idempotency key does not help | The same section, points 3 to 5. The command also creates nothing when the list fails |
+| 9 | List again after the create. Keep the older duplicate and withdraw yours at once | The same section, point 6 |
+| 10 | Add to the older card only what it lacks, and tell the operator in one line | The same section, point 7 |
+| 11 | Compare an old answer with the facts, and undo or repeat nothing because of it | Answers, "An answer that is older than the state", points 1 and 2 |
+| 12 | One card for the results that the closed card still had open | The same section, point 3 |
+| 13 | Comment on each card that waits for the closed card | The same section, point 4 |
+| 14 | Write a condition as a result, not as the state of a card | The same section, point 5 |
+| 15 | Find the text that the numbers of a short answer belong to. Ask only when no digest fits | Answers, "A short answer with no question in this chat", points 1 and 2 |
+| 16 | An answer to a question that the operator never saw is not an approval | The same section, point 3. For a merge, `SKILL.md` Stage C2 step 4b had conditions already |
+| 17 | A digest states each open question in full | The same section, its last paragraph |
+| 18 | With more than one reading, do what is safe under each one, and change nothing on a guess | The same section, point 4 |
+| 19 | Record the words, the conditions and what was not answered | The same section, point 5 |
+| 20 | Compare a decision with earlier rulings. Put a hold comment, and ask one question | Answers, "A decision that changes the plan", point 1 |
+| 21 | Change the decision text and each criterion that the decision makes wrong | The same section, point 2. `SKILL.md` Stage C1 step 1c had it for a change after a check |
+| 22 | Comment the decision and the changed places on the issue and on its pull request | The same section, point 3 |
+| 23 | Close a dropped issue, and correct the epic and each `Depends on` line in the same step | The same section, point 4 |
+| 24 | An issue for the roadmap is `status:blocked`, and its body says why | The same section, point 5 |
+| 25 | The route to a role outside the board is a parked card. Do not make the operator carry a text | Answers, "Hand work to a role outside this board", its first paragraph |
+| 26 | Find the route in the run instructions and in `done` cards | The same section, point 1 |
+| 27 | A fixed list of three prefixes with their meaning | Not taken over. `SKILL.md` *Unattended run* point 4 has the prefixes. The new text says that the project defines them |
+| 28 | The name of one file with the standing rules of a run | Not taken over. The name belongs to one project. `SKILL.md` *Unattended run* says that the kickoff text names the file |
+| 29 | Find which work is meant. Act on one match, and ask about more than one | "Hand work to a role outside this board", point 2 |
+| 30 | No second card for the same work. A hand-over card names the first one | The same section, point 3 |
+| 31 | Read the state again before the create, and write it into the body with its time | The same section, point 4 |
+| 32 | The command that creates the card, without an assignee | The same section, point 5. The command is the one of `SKILL.md`. The author and the idempotency key of the note are not taken over: the search does that work |
+| 33 | What the reply says, and that `blocked` is the normal state | The same section, point 6 |
+| 34 | Each actor has its own card. The merge and the deploy are separate | The same section, point 7, and Release. The exception of the note for one role with both rights is not taken over: two cards are right there, too |
+| 35 | Do not read silence as progress | The same section, point 8 |
+| 36 | A step that only the operator can start comes first in the reply | The same section, point 9 |
+| 37 | Report "live" and "verified" separately, with each open check | Release, "A green deploy run is not the end of the release", and `SKILL.md` Stage D |
+| 38 | The sentence that begins with "What is **not**" stands once, not twice | `references/collaboration.md`, "Corrections reach work in flight". The repository had the first line twice |
+| | **The copy of `deploy.md`** | |
+| 39 | A merge card and a deploy card, because an approval of operator steps does not cover a merge | Release, its second paragraph |
+| 40 | To whom the merge card goes, what it holds, and which form of approval it needs | Release, "The merge card" |
+| 41 | To whom the deploy card goes, how it starts, and "do not merge" | Release, "The deploy card" |
+| 42 | A refused merge is parked and not run another way | Release, the paragraph before the steps. `SKILL.md` *Unattended run* point 2 has it for each refused command |
+| 43 | Park the cards only when the review covers the exact head | Release, the paragraph before the steps |
+| 44 | A reader with no context can run each card | The same paragraph. `SKILL.md` *Unattended run* point 4 had it already |
+| 45 | Gates with expected results. Another head is a stop | Release, step 1 |
+| 46 | The infrastructure diff before the merge, with the comparison of two trees | Release, step 2 |
+| 47 | The merge names the head | `SKILL.md` "Promotion to live" point 6 had the command already. Release, step 3 points to it |
+| 48 | The deploy, a failure before and after the first change, and the way back | Release, step 4 |
+| 49 | Checks after the deploy that do not write to the data of a real customer | Release, step 5 |
+| 50 | Approved writes to live data come last | Release, step 6 |
+| 51 | What to report, and what the card holds up | Release, step 7 |
+| 52 | A release is "live, checks open" until the results are on a card | Release, "A green deploy run is not the end of the release", and `SKILL.md` Stage D |
+| 53 | What the PM checks without access to the cloud | The same paragraph of Release |
+| 54 | End the freeze of dev with a comment on the status issue | Not taken over. 12.62 puts the hold on the promotion pull request, and it ends when that is merged |
+| 55 | Test your own commands on sample data, and say what was not run | Release, "Test what you write on the cards" |
+| 56 | Test gates against facts, and do not waive one | The same paragraph |
+| 57 | A preview can list deletes that do not happen | `references/deploy.md`, "Deletes in a preview that are not deletes" |
+
+The other differences of the two copies are links that the installer writes. They hold no rule.
+
+One rule is new and comes from the repository. When the merge itself starts the deploy, the merge card also holds the
+deploy step, because Stage C2 step 4c asks for the approval of a deploy before such a merge.
+
+**How each command was checked.**
+
+| Command in the new text | Source |
+|---|---|
+| `hermes kanban --board <slug> list`, `create "<title>" --initial-status blocked --body-file <file>`, `complete <card> --result "<text>"` | `hermes kanban --help`, and `--help` of each of the three, Hermes 1.1.0 |
+| The lines of `list`: a sign, the id, the status, the assignee, the title | `_fmt_task_line` in `hermes_cli/kanban_output.py` of Hermes 1.1.0. Without `--archived`, no archived card is in the list |
+| `forge.py close <n> --reason not-planned --body-file <file>` | `forge.py close --help`. On Gitea the reason has no effect, because `tea` has no such option |
+| `git merge-tree --write-tree <a> <b>` | `git merge-tree -h`, Git 2.98.0 |
+| `git rev-parse <head>^{tree}` | `SKILL.md` Stage C2 uses it already |
+| `cards.py wait` | `SKILL.md` Stage C, and 12.25 |
+
+The tool `session_search` is a toolset of Hermes 1.1.0 (`docs/hermes-capabilities.md`). `install.sh` turns it off for
+the other roles and leaves it on for `if-pm`.
+
+The preview of Pulumi and SST was verified against https://www.pulumi.com/docs/iac/concepts/inputs-outputs/apply,
+https://github.com/pulumi/pulumi/issues/16140 and https://github.com/anomalyco/sst/issues/6959, retrieved 2026-12-26.
+
+**The words of 12.66.** The new text gives no order to change a file that tells agents how to work. It names no such
+file. It has no hidden character.
+
+**Changed files.**
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/references/operator-answers.md` | New: the six sections of the table above |
+| `skills/issue-flow-pm/references/deploy.md` | "A release that another role runs" |
+| `skills/issue-flow-pm/references/collaboration.md` | A pointer after "Same-login sessions", and the sentence of row 38 once |
+| `skills/issue-flow-pm/SKILL.md` | The links of the first table |
+| `tests/test_skill_texts.py`, `upstream.lock` | The tests, and the entry of the new file |
+
+**Tests.** `tests/test_skill_texts.py`, class `PmNotesTest`:
+
+- Each step of the first table has its link, and the target file and heading exist. Each section of the new file has a
+  link from a step. The links inside the new parts have a target.
+- Whole sentences of each new part, in the section where the rule stands.
+- The command that creates a card runs with a fake `hermes`: no card, only a `done` card that fits, an open card that
+  fits, and a list that fails. Only the first two cases create a card.
+- The commands in the new text are exactly the checked ones.
+- The new text has no card id, no issue number, no prefix other than `OPS:` and no hidden character.
+- The sentence of row 38 stands once.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a PM session with these texts,
+and a release with two cards.
