@@ -7014,7 +7014,7 @@ owner spoke of himself. The PM decides it when he plans #149.
 | | |
 |---|---|
 | `add`, `set --discord-channel` | Write nothing more than today. The registry entry is enough |
-| `set --discord-channel none`, `remove` | Take away nothing more than today. A thread that is there loses the route with the channel |
+| `set --discord-channel none`, `remove` | Take away nothing more than today. A thread that is there loses the route with the channel (read, not run) |
 | Restart of the gateway | Once, after the plugin is enabled or gets a new version. A binding needs the restart for its route, as today |
 | A channel without a project | No change: the hook returns nothing |
 | `discord.free_response_auto_thread` | Stays off. When it is on, Hermes makes a thread for each message before the hook |
