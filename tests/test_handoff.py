@@ -1231,7 +1231,9 @@ class OtherMachine(WriteBase):
         client, repo = REPOSITORIES[number].split("/")
         return {"slug": SLUGS[number], "client": client, "path": str(path), "board": f"if-{SLUGS[number]}",
                 "forge": {"type": "github", "owner": client, "repo": repo}, "discordChannel": None,
-                "notifyTarget": None, "hermesProject": "p_fake", "addedAt": self.times.get((registry, SLUGS[number])), "owner": owner,
+                "notifyTarget": None, "addedAt": self.times.get((registry, SLUGS[number])), "owner": owner,
+                # The other machine has no PM profile, so it has no Hermes project (contract 12.17 and 12.83).
+                **({"hermesProject": "p_fake"} if registry == self.registry else {}),
                 "idea": "inventory", "component": NAMES[number], **more}
 
     def assert_here(self, *owners, status="handed-off", waits=None):
