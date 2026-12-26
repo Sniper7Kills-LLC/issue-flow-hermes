@@ -837,7 +837,7 @@ and a repository layout.`
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `idea add --client C --slug S [--name N] [--members P,P,...] [--kickoff TEXT \| --kickoff-file F]` | 1. Validate names; `name` defaults to the slug; refuse an idea slug that exists. Members: 2 to 6 profile names (`[a-z0-9][a-z0-9-]{0,40}`), no repeat, the `pmProfile` among them; each must be a directory under `<home>/profiles/`, else exit 1 naming the missing ones and `install.sh`. A kickoff is 1 to 8000 characters. 2. Client: created when unknown, as `add` does; its entry is written with the idea entry at step 8, so a failed run leaves no client. 3. Folder `<client dataDir or settings dataDir>/<client>/_planning/<slug>`: absent or empty: create it, `git init -b main`, write `idea.md` (`# <name>`, an empty line, `Client: <client>`, an empty line, `## The operator's words`, an empty line), `git add idea.md`, commit `idea: start`. A folder that is a git repository and holds `idea.md` is reused unchanged (a rerun), except that a repository with no commit gets the `idea: start` commit. Any other non-empty folder: exit 1. 4. `groups.capabilities`: every member must be in `seatable_profiles`, else exit 1 naming those that are not and that the gateway does not serve them. 5. `groups.create`. 6. `groups.state`; when the context differs from purpose, notes, routing `lead` and the PM as lead: `groups.context`. 7. With a kickoff: `groups.send`. 8. Write the registry entry, last. A failure after step 3 says the folder is in place; a second run finishes the job (every step is safe to repeat). | `{"idea": {...}, "created": {"folder": bool, "room": bool, "kickoff": bool}, "open": "Webapp > Bots > <room name>"}` |
+| `idea add --client C --slug S [--name N] [--members P,P,...] [--kickoff TEXT \| --kickoff-file F]` | 1. Validate names; `name` defaults to the slug; refuse an idea slug that exists. Members: 2 to 6 profile names (`[a-z0-9][a-z0-9-]{0,40}`), no repeat, the `pmProfile` among them; each must be a directory under `<home>/profiles/`, else exit 1 naming the missing ones and `install.sh`. A kickoff is 1 to 8000 characters. 2. Client: created when unknown, as `add` does; its entry is written with the idea entry at step 8, so a failed run leaves no client. 3. Folder `<client dataDir or settings dataDir>/<client>/_planning/<slug>`: absent or empty: create it, `git init -b main`, write `idea.md` (`# <name>`, an empty line, `Client: <client>`, an empty line, `## The operator's words`, an empty line), `git add idea.md`, commit `idea: start`. A folder that is a git repository and holds `idea.md` is reused unchanged (a rerun), except that a repository with no commit gets the `idea: start` commit. For a folder that is reused, the entry gets the commits of its earlier layouts as `earlierLayouts` (12.61). Any other non-empty folder: exit 1. 4. `groups.capabilities`: every member must be in `seatable_profiles`, else exit 1 naming those that are not and that the gateway does not serve them. 5. `groups.create`. 6. `groups.state`; when the context differs from purpose, notes, routing `lead` and the PM as lead: `groups.context`. 7. With a kickoff: `groups.send`. 8. Write the registry entry, last. A failure after step 3 says the folder is in place; a second run finishes the job (every step is safe to repeat). | `{"idea": {...}, "created": {"folder": bool, "room": bool, "kickoff": bool}, "open": "Webapp > Bots > <room name>"}` |
 | `idea list [--client C] [--state]` | The entries, each with `planCommit` (12.58). With `--state`, each gets `state` as `idea show` does; the warnings are joined with `; ` in one top-level `"warning"`. | `{"ideas": [...]}` |
 | `idea show --slug S` | The entry, with `planCommit` (12.58), and `state`: `{"folder": {"exists": bool, "spec": bool (docs/specs/spec.md is a file), "specStatus": front-matter status or null, "repositories": n or null (entries of docs/specs/repositories.json when it parses as a list or as an object with a `repositories` list)}, "room": {"working": bool, "blocked": bool, "pendingActions": n, "latestSeq": n, "messages": n (user and member messages), "lastActivity": "settled" \| "bounded" \| null (status of the last `room.activity` event after the last `message.user`), "waitingForOperator": bool (not working, and the last member message after the last user message contains `@user`), "lastMessageAt": ISO time or null} \| null}`. A gateway that cannot be reached, or a room it does not know, gives `"room": null` and a top-level `"warning"`; it is not an error. | `{"idea": {...}, "state": {...}}` |
 | `idea say --slug S (--text T \| --text-file F)` | Post one operator message to the room (`groups.send`, 1 to 8000 characters, surrounding white space removed). The `event_id` is random: the same text twice is two messages. | `{"slug", "seq": n}` |
@@ -1158,7 +1158,7 @@ A discussion that ended at the room's limit (`bounded`) does not change the deri
 | `idea questions --slug S --request` | Post the QUEUE message. | `{"slug", "seq": n}` |
 | `idea answer --slug S --answers-file F` | `F` is JSON `{"answers": [{"id", "option": key or null, "text": string or null}], "note": string or null}`: 1 to 200 answers, each for an open question, each with an option of that question or a text (1 to 2000 characters) or both; `note` at most 4000. Under the registry lock: write each answer into `questions.json` (`status` `answered`, `answer` `{"option", "text", "at"}`), `git add questions.json`, commit `answers: round <n>` (author: the repository's configured identity), post the REVIEW message, set `stage` `review` and `round` + 1. A failure to post leaves the file committed and says so; a second run with the same file posts and does not answer twice. | `{"slug", "round": n, "answered": n, "commit": sha, "seq": n}` |
 | `idea plan --slug S` | Allowed in stage `idea`, `clarifications` or `review` with a valid queue. Each open question becomes `assumed` (`answer.option` = the recommended option, or null) and is committed (`assumptions: plan`); post the PLAN message; set `stage` `plan`. With `blockingOpen` > 0 it needs `--force` and says how many blocking questions it will assume. | `{"slug", "assumed": n, "seq": n}` |
-| `idea approve --slug S [--commit SHA]` | Allowed when `process.action` is `approve`. With `--commit`, SHA is the plan commit that the operator read (12.58). Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. | `{"slug", "commit": sha, "seq": n}` |
+| `idea approve --slug S [--commit SHA]` | Allowed when `process.action` is `approve`. With `--commit`, SHA is the plan commit that the operator read (12.58). Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder, and add it to `approvedCommits` (12.59). | `{"slug", "commit": sha, "seq": n}` |
 
 `idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33). `idea approve` refuses a plan with an uncommitted change below `docs/specs/` (12.56). With `--commit`, it refuses a plan that changed after the operator read it (12.58).
 
@@ -2494,6 +2494,7 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    - A card of the source board is in `review`, and `kanban.review_dispatch` of the source is not `false`
      (section 12.44).
    - A card of the source board is in `todo` (section 12.47).
+   - The clone of the source pushes `origin` to another repository than it reads (section 12.59).
    - The local default branch has commits that the default branch of `origin` lacks.
    - Another shared branch holds a commit that must not be pushed (section 12.47).
    - A branch and its counterpart on `origin` both have commits that the other one lacks.
@@ -2507,7 +2508,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
    `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
    12.55. It checks the
-   branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
+   branches again first, and the push address again before the push (section 12.59). It pushes with `--atomic`:
+   `origin` takes all of the branches or none, so
    the next run finds the same list. Without it, a refused branch whose commits are on another
    pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
 3. **`take`**, on the target. It first refuses a board that is archived or that belongs to another folder,
@@ -2560,6 +2562,7 @@ projects.py: project 'widgets' is not owned by the source machine; its owner the
 projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
 projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
 projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
+projects.py: the clone at <path> pushes origin to another address than it reads: <address>; remove remote.origin.pushurl first
 projects.py: branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch
 projects.py: branch dev is ahead of origin/dev by 1 commit(s); a transfer never pushes a branch that pull requests merge into
 projects.py: branch dev is not on origin and holds 1 commit(s) that origin lacks; a transfer never pushes a branch that pull requests merge into
@@ -3150,7 +3153,7 @@ one escalation. The second rework round uses `cards.py rework`. The changed file
 
 | File | What it says now |
 |---|---|
-| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example |
+| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example. 12.60 adds point 9 |
 | `skills/issue-flow-pm/SKILL.md` | Stage A step 2 and Stage B step 3 name the list. Stage C1 steps 1b and 1c, the standalone gate, "Escalation to the strong tier" and the hard rule on tiers have the rules below |
 | `skills/issue-flow-pm/references/issue-worker.md` | "How the PM reacts to each verdict" says the same as Stage C1 |
 | `skills/spec-to-issues/SKILL.md` | Step 3 names the list. A criterion that breaks a point is the one exception to the verbatim quote |
@@ -3158,7 +3161,7 @@ one escalation. The second rework round uses `cards.py rework`. The changed file
 | `docs/pm-port-aliases.json`, `upstream.lock` | The new text of the hard rule, and the entry of the new file |
 | `tests/test_skill_texts.py`, `tests/test_install.py` | The tests |
 
-**How to write criteria.** `criteria.md` has these points:
+**How to write criteria.** `criteria.md` has these points, and point 9 of 12.60:
 
 1. Each criterion can be judged from the branch alone. What must be stated or measured has a
    place in the repository: a document, a comment, a test name.
@@ -3218,7 +3221,7 @@ So a failed check leads to these steps, in this order:
 Who may decide does not change: Stage C1 step 1b, and 12.28 for a run without an operator.
 
 **Tests.** In `tests/test_skill_texts.py`: `CriteriaListTest` and `FailedCheckTest`. They assert
-the eight points, the places that name the list, the seven rules, and the same steps in each
+the points (12.60 has the ninth), the places that name the list, the seven rules, and the same steps in each
 text. One test fails when a text again allows only one rework round. In `tests/test_install.py`,
 the test of the installed files compares `criteria.md` with the repository. Not run live at the
 time of writing: a second rework round.
@@ -3265,6 +3268,9 @@ time of writing: a second rework round.
 4. A batch changes the trigger or the branches of a workflow that deploys: the PM reads what the
    merge itself starts, before the merge. A deploy that it starts needs the approval of the
    operator. `prAuthority` covers the merge only.
+
+12.60 extends these rules: the merge of a batch names the tested head, and the promotion to live has
+rules of its own.
 
 **Phase 0 step 6** asks whether the build command of the deploy runs somewhere without
 credentials, in CI or locally. When it does not, the PM files an issue: a guard that guards
@@ -3707,7 +3713,7 @@ one of `--text` and `--text-file`. The command removes the space at both ends. T
    posts the `text` into a new room (12.52). `handedOff` is true when
    the idea was handed off before, also when a later approval set the status `approved` again.
 
-`projects` and `approvedCommit` stay. Output: `{"slug", "round", "commit": <the approved commit>, "seq"}`.
+`projects`, `approvedCommit` and `approvedCommits` (12.59) stay. Output: `{"slug", "round", "commit": <the approved commit>, "seq"}`.
 For an entry without `approvedCommit`, 12.54 gives the message and the output.
 
 The refusals, in this order. Each one is exit 1, and nothing is posted or stored:
@@ -3743,7 +3749,7 @@ With a challenger in the room, the challenge round of 12.14 follows, as in the s
 
 The rest is the process of 12.8 and 12.13. The lead revises the plan. The operator answers new
 questions with `idea answer`, and `idea approve` approves the plan. `idea approve` sets `status`
-`approved` and `approvedCommit`, and removes `amending`. When the idea was handed off before, the next
+`approved` and `approvedCommit`, adds the commit to `approvedCommits` (12.59), and removes `amending`. When the idea was handed off before, the next
 `idea hand-off` (12.32) makes the new repositories and replaces the copy of the main plan in each
 project whose entry is not retired and that can have the copy (12.54). `projects` stays through all of it. `idea amend` writes into no project.
 
@@ -5742,7 +5748,7 @@ The order of openness is private, internal, public. `mirrored` counts as private
 | Openness of the repository | The copy `docs/specs/program/` |
 |---|---|
 | private | yes |
-| internal | only when no entry of the layout is private; a retired entry counts, too, and so does a repository that is gone from the layout (12.57) |
+| internal | only when no entry of the layout is private; a retired entry counts, too, and so does a repository that is gone from the layout (12.57), also when it was only in an earlier approved plan (12.59) |
 | public | never |
 
 - The openness is the more open one of the visibility on GitHub and the one of the layout entry (12.57). For
@@ -6117,9 +6123,13 @@ An internal repository gets the copy only when nothing of the plan is private. T
 - an entry of the layout with the visibility `private` or `mirrored`, also a retired one (12.54);
 - a project of the idea (12.31) whose repository has no entry in the layout, whatever GitHub says;
 - a name in `copies` of the idea that is the `name` of no entry;
-- a slug in `projects` of the idea that belongs to no project and to no entry. Its project was removed.
+- a slug in `projects` of the idea that belongs to no project and to no entry. Its project was removed;
+- a private entry of an earlier approved plan that the present layout does not have (12.59). When the idea was
+  removed and added again, each earlier layout of its folder counts (12.61).
 
 A private entry that the operator changes to `internal` and approves counts as internal. That is his decision.
+It keeps its name and its repository. With another name or another repository, 12.59 counts the old entry as
+private.
 To keep the copy in internal repositories, the plan keeps the entry of a repository that goes away: with
 `"retired": true` (12.33) and its true visibility.
 
@@ -6284,3 +6294,322 @@ The plugin version does not change.
   first. After another commit it shows the text, closes the question and disables the control, also after
   the view is built again. It sends the new commit only after `I have read it`. It forgets the commit when
   the idea leaves the stage. The cases without `planCommit` and with null.
+
+### 12.59 A private entry of an earlier approved plan, and the address of a push
+
+This section extends 12.23, 12.32, 12.33, 12.54 and 12.57.
+
+**Causes** (issue #107, findings R1 and R2 of the third review of #94).
+
+1. A deleted private entry counted only while the registry knew it. An internal repository got the whole plan,
+   with the feature file of the private one, in three cases:
+   - The private repository was made and seeded, its registration failed, and then the entry was deleted.
+   - The entry was in an approved plan and was deleted before any hand-off.
+   - Its project was removed, and a new internal entry took the same name.
+2. A run reads the visibility of the repository that the fetch address of `origin` names. `git push` uses
+   `remote.origin.pushurl` when it is set. So a plan could go to another repository, also to a public one.
+   `transfer` had the same fault.
+
+#### Earlier approved plans
+
+`idea approve` keeps every approved commit. The idea has `approvedCommits`, a list in the order of the
+approvals:
+
+- The first approval starts the list with its commit.
+- An entry of an older version has only `approvedCommit`. The next approval puts that commit before its own.
+- A commit that is approved again is in the list once, at its first place.
+- `idea amend` and `idea restart` do not change the list. `idea show` and `idea list` give it with the entry.
+- `idea remove` deletes the list with the entry. A later `idea add` on the same folder stores `earlierLayouts`
+  (12.61), and the commits of that list are read, too.
+
+The dry run and the run read `docs/specs/repositories.json` at these commits of the planning folder: each one
+of `approvedCommits`, `approvedCommit`, `handedOffCommit` and the values of `copies`. The reads do not follow
+`git replace` (12.57). These count as private, next to the rules of 12.57:
+
+- an entry there with the visibility `private` or `mirrored`, without a visibility, or with an unknown one. It
+  does not count when the present layout has an entry with the same name and the same repository;
+- a commit that the folder does not have, and a value that is no full commit id;
+- a layout there that cannot be read: the file is not there, it is not JSON, it names no repository, or an
+  entry is not an object.
+
+An entry without `owner` and `repository` has the owner that a new repository gets now (12.31). When that owner
+cannot be read, the entry counts as private. Repositories are compared without case, and names with case.
+
+An entry with the same name and repository that is `internal` or `public` now is the decision of the operator.
+
+This changes only the answer for internal repositories. An unreadable commit gives no message and stops nothing.
+A private repository still gets its copy, and a public one never does.
+
+**Limits.**
+
+- The version before this one stored only the last approved commit. The run does not know the commits that were
+  approved before it, unless `handedOffCommit` or `copies` names them.
+- An entry that left the plan counts for each later hand-off of the idea. To give internal repositories the
+  copy, keep the entry of a repository that goes away, and approve it with its new visibility.
+
+#### The address of a push
+
+Before each push from a clone, a hand-off compares the addresses of `origin`. This is so for a seed, for a copy
+and for the removal of a copy. `git remote get-url --push --all origin` gives the push addresses, and
+`git remote get-url origin` gives the fetch address. Both follow `insteadOf`, and the first one follows
+`pushInsteadOf`, too. Each push address must name the same repository as the fetch address:
+
+- The host, the owner and the name are equal, without case and without `.git` at the end. The whole path counts,
+  so `/a/acme/web-kit` and `/b/acme/web-kit` are two repositories.
+- HTTPS and SSH addresses of one repository are the same. The user, the password and the port do not count.
+- An address without a host, an owner and a name is a path. An address with `?` or `#` counts as one, too. Then
+  both addresses must be equal as text.
+
+Otherwise the command refuses before the push. The text names the first address that differs:
+
+```
+the clone at /srv/x/web-kit pushes origin to another address than it reads: https://github.com/acme/other; remove remote.origin.pushurl first
+```
+
+- The address is shown without its user and its password.
+- The text is the same for `pushInsteadOf` and for a second `url` of `origin`. Then remove that setting.
+- In a hand-off this is a failure of the entry (12.32): the text comes after `<name>: `, and nothing is pushed. A
+  new repository can be there already, because its clone comes first. The next run continues with it.
+- A hand-off with nothing to push does not look at the address.
+
+`transfer` makes this check on the source in the step `inspect`, after the checks of the cards and before those
+of the branches (12.23). So it refuses before it changes anything, also with `--dry-run` and with no branch to
+push. The step `push` checks again directly before its push. With `--from`, the check is the one of the version
+on the source machine. A source with an older version does not make it, so install this version there first.
+
+The plugin version does not change.
+
+#### Tests
+
+- `tests/test_handoff.py` `EarlierPlans`: the three cases with `idea amend`, `idea approve` and `idea hand-off`.
+  The dry run has `copy` false. No file and no commit message of the internal repository has a text of the
+  private entry. A later amendment; each key that names a commit; a private entry that becomes internal. A
+  commit that is not there, a layout that is not JSON and a value that is no commit id: internal repositories get
+  no copy, and the private one gets it. What counts in an earlier layout.
+- `tests/test_handoff.py` `PushAddress`: a seed, a copy and a removal, each with `pushurl`, with a password in
+  it, with a second push address and with `pushInsteadOf`. The exact text, and both repositories without a
+  change. An SSH address of the same repository. Which addresses name one repository.
+- `tests/test_transfer.py` `PushAddress`: the same addresses in both directions, also with `--dry-run`, with
+  nothing changed on both machines. The step `push` alone. An SSH address of the same repository.
+- `tests/test_ideas.py` `ApproveTests`: the whole entry over two amendments, from an entry with only
+  `approvedCommit`. The first approval, and the same commit approved again.
+- `tests/test_skill_texts.py` `ReadmeHandOffTest`: the sentence of README.
+
+### 12.60 Skills: who can read a result, and the way from dev to live
+
+This section extends 12.29 and 12.30. It is text of skills only. No script and no plugin changes, and
+the plugin version does not change.
+
+**Causes** (issue #110, from the PM runs of 2026-12-25 and 2026-12-26):
+
+- A hand-off put the whole plan into each repository. Every check against the criteria confirmed it,
+  so public repositories got private text. A check against criteria cannot find a wrong criterion.
+- The PM wrote a wrong sentence about the present code into three issues. Each worker lost a round.
+- Another session pushed to `dev` while a reader looked at a finished batch.
+- An audit of the end state of `dev` found faults between two parts that no member check could see.
+- A reviewer who reproduced the case on temporary repositories found ways to a leak that reading had
+  missed. The skill had one sentence on the promotion and no rule for the reviewed head.
+
+**Rules before the first launch** (`SKILL.md`, Stage B step 3).
+
+1. An issue that pushes, publishes, uploads or sends something has this line in its plan comment:
+   `Readers: <who can read the result>; must not see: <what>`. The PM writes the same demand into the
+   issue as an acceptance criterion before the launch. When the PM cannot say who may read the result,
+   that is a product question (Stage A step 4), and the issue does not start.
+2. Before an issue or a plan says "as today" or "with the present message", the PM fetches, opens that
+   function at the base branch and quotes what is there.
+
+**Criteria** (`references/criteria.md`). Point 9: one criterion says who can read a published result,
+and what is not in it. It has one bad and one good example. No text of a skill names eight points.
+
+**The merge of a batch** (Stage C2 step 5). The merge names the head that was tested. On GitHub the
+merge gets `--match-head-commit <sha>`. GitHub refuses it when the head is another commit. Then the PM
+runs steps 1 and 3 again on the new head. `references/forge.md` has no such option for Gitea. There the
+PM reads the head directly before the merge with `tea api /repos/{owner}/{repo}/pulls/<pr> | jq -r
+.head.sha`, and stops when it differs. The rule of step 3 for a `dev` that moved does not change.
+12.62 extends this: a held pull request needs a new approval for the new head.
+
+Verified against: https://cli.github.com/manual/gh_pr_merge (`--match-head-commit <SHA>`) and
+https://github.com/go-gitea/gitea/blob/main/modules/structs/pull.go (`head.sha`), retrieved
+2026-12-26.
+
+**Promotion to live** is a section of its own, `### Promotion to live`, after Stage C2. The promotion
+is never automatic, and its pull request goes through the same gates.
+
+1. One open promotion pull request for the project. The PM updates it and opens no second one.
+2. Before the review, one auditor card reads the end state of dev, from a checkout at the head of dev.
+   Its brief names the issues that closed since the last promotion, asks only for faults between two
+   parts, and names what an earlier auditor read. The command is `cards.py review-card --role auditor
+   --run <YYYY-MM-DD>-<slug> --brief-file <file> --tier standard`. A project without an app needs this
+   card, too. 12.62 adds what the PM does with each finding before the request.
+3. The request for the review names the exact head. It asks the reviewer to reproduce each finding, to
+   run the reproductions of an earlier review again, and to say for each finding "fix before the merge"
+   or "can wait".
+4. From the request for the review until the promotion is merged, nothing is merged into dev or pushed
+   to it. The hard rule on direct pushes says the same. 12.62 has the comments that show the hold, the
+   one exception, and the look for the hold before each merge into dev.
+5. A finding that must be fixed goes into dev through the usual gates, and the new head gets a new
+   review. A finding that can wait becomes an issue, when it passes the filing gate, on an integration
+   branch that stays out of dev until the promotion is merged.
+6. The merge is a merge commit that names the reviewed head. Dev is not deleted. The head of live is
+   checked for the skip token. The operator allows the merge. In an unattended run it is an operator
+   step. 12.62 adds the tracking issue of a merge that starts a deploy.
+
+**Changed files.**
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | Stage B step 3, Stage C2 step 5, the section "Promotion to live", the hard rule on direct pushes |
+| `skills/issue-flow-pm/references/criteria.md` | Point 9 |
+| `skills/issue-flow-pm/references/batching.md` | The batch gate checklist names the tested head |
+| `tests/test_skill_texts.py` | The tests |
+
+**Tests.** In `tests/test_skill_texts.py`: `PlanRulesTest`, `PromotionTest`, `CriteriaListTest`,
+`BatchGateTest` and `BatchingReferenceTest`. `PromotionTest` reads the auditor command with the parser
+of `cards.py`. `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing:
+a refused merge, and a promotion.
+
+### 12.61 The earlier layouts of an idea that is added again
+
+This section extends 12.3, 12.54, 12.57 and 12.59.
+
+**Cause** (issue #113, finding 1 of the audit of `dev` at a93c1cd). The hand-off learns from the entry of the
+idea which plans were approved before (12.59). `idea remove` deletes the entry and keeps the planning folder.
+`idea add` with the same client and slug takes the same folder, and its new entry had no history. So these steps
+gave an internal repository the whole plan, with the feature file of a private one:
+
+1. The operator approves a plan with a private and an internal repository. No hand-off runs.
+2. `idea remove`, then `idea add` with the same client and slug.
+3. The private entry is deleted from `docs/specs/repositories.json`. Its feature file stays.
+4. The operator approves, and the hand-off runs.
+
+#### The list `earlierLayouts`
+
+When `idea add` takes a planning folder that was there before, it reads the history of
+`docs/specs/repositories.json` in that folder. The new entry gets the list `earlierLayouts`: the full ids of the
+commits that changed this file, newest first.
+
+- Each commit that a ref of the folder reaches counts, also on another branch.
+- A merge hides no commit. A merge commit is in the list, too, when its file differs from the one of a parent.
+- `git replace` hides no commit (12.57).
+- A commit that deleted the file is not in the list.
+- When there is no such commit, the entry has no key `earlierLayouts`. The same is true for a new folder.
+
+`idea show` and `idea list` give the list with the entry. `idea amend`, `idea restart`, `idea approve` and the
+hand-off do not change it. `idea remove` stays as it is: the folder holds the history. So an entry that an older
+version removed is covered, too.
+
+The dry run and the run read the layout at each commit of `earlierLayouts`, next to the commits of 12.59. The
+rules of 12.59 say what counts as private there. So a private entry that left the plan closes the copy for
+internal repositories. An entry with the same name and repository that is `internal` or `public` now does not.
+
+#### When git fails
+
+`idea add` reads the history before it makes a room or writes the registry. When git cannot give the history, it
+stops with exit 1:
+
+```
+projects.py: the earlier plans cannot be read; the planning folder /srv/x/_planning/inventory is in place, run the same command again
+```
+
+#### Limits
+
+- The list has drafts that nobody approved, too. After `idea remove` and `idea add`, a private entry of a draft
+  that left the plan closes the copy for internal repositories. To open it, keep the entry, and approve it with
+  its new visibility (12.59).
+- A draft whose layout cannot be read closes the copy, too, as in 12.59. A layout that names no repository is
+  such a draft. No later approval opens the copy again.
+- A commit that no ref reaches any more is not found, for example after a rewritten history.
+
+The plugin version does not change.
+
+#### Tests
+
+- `tests/test_handoff.py` `AddedAgain`: the four steps with the commands. The dry run has `copy` false, and the
+  internal repository has no copy and no text of the private entry. A private draft that nobody approved. A
+  history without a private entry, and a private entry that is internal now: the internal repository gets its
+  copy. The list after `idea approve`, a hand-off, `idea amend` and `idea restart`.
+- `tests/test_ideas.py` `AddAgainTests`: the whole entry with two commits of the layout and a later commit of
+  another file. A commit that only another branch has, a commit that deleted the file, a merge that dropped a
+  change, and `git replace`. No key for a new folder and for a folder without the file. The exact text when each
+  of the two git commands fails, with no call to the gateway and the same registry file.
+
+### 12.62 The hold on dev during a promotion
+
+This section extends 12.60. It is text of skills only. No script and no plugin changes, and the plugin
+version does not change.
+
+**Causes** (issue #114, findings 2 to 5 of the audit of `dev` at a93c1cd):
+
+- "Promotion to live" said that the reviewed head does not move. The two places that merge into dev did
+  not look for a running promotion. A later session could merge its batch, and the review was lost.
+- The PM read the verdict of the auditor, and no rule said what to do with its findings. The PM could
+  ask for the review and leave a serious finding unnamed.
+- After a refused merge, the PM tested the new head again. A human approval for the old head was not
+  named there. The rule that a push voids an approval stood only with the approval in the PM session.
+- The merge into live can start a deploy. Stage D and `cards.py verify` need a tracking issue, and a
+  promotion had none.
+
+**The hold on dev** (`### Promotion to live`, point 4). The hold starts with the request for the review
+and ends when the promotion is merged. While dev is on hold, nothing is merged into dev or pushed to it.
+The one exception is a fix that the review asks for, with the recovery commit of its merge (Stage C2
+step 5). Comments on the promotion pull request make the hold visible:
+
+- With the request for the review, the first line is
+  `dev is on hold at <sha>: the review of this pull request runs.`
+- When the PM ends the hold before the merge, the first line is `dev is not on hold: <reason>.` The
+  review of the old head does not count any more, and the next head gets a new review.
+
+The newest of these two comments counts. A promotion pull request that is open and has neither comment
+does not hold dev. Batches go into dev, and the pull request grows.
+
+**Before each merge into dev** (Stage C2 step 5, and Phase 4 step 3 of `project-review`). In Stage C2,
+the look stands at the start of step 5: before the change of the bases of the open pull requests, and
+before each merge of the batch pull request, also the one on Gitea. The PM looks
+for an open pull request from dev to live, and for its hold. The command for GitHub is
+`gh pr list --state open --base <live> --head <dev> --json number --jq '.[].number'`. On Gitea, it is the
+paged list of `references/forge.md`, selected on `.head.ref` and `.base.ref`. While dev is on hold, the
+PM does not merge, and the bases of the open pull requests stay as they are:
+
+- The pull request of the batch stays open. Its title starts with
+  `HELD until #<promotion pull request> is merged: `. The digest names it. Other work goes on.
+- When the hold ends, the PM removes that prefix before the merge.
+- A fix for a finding that must be fixed before the merge is the one exception.
+- A standalone or hotfix pull request into dev follows the same rule. When it cannot wait, the PM ends
+  the hold first.
+
+When dev and live are one branch, there is nothing to look for. The standalone gate of Stage C1 and the
+hard rule on direct pushes point to these rules.
+
+Verified against: https://cli.github.com/manual/gh_pr_list (`--base`, `--head`, `--state`, `--json`,
+`--jq`), and `gh pr list --help` on the build machine, retrieved 2026-12-26.
+
+**The findings of the auditor** (`### Promotion to live`, point 2). Before the PM asks for the review,
+it sorts each finding into "fix before the merge" or "can wait", by the rule of point 5. A finding of
+the first kind goes into dev before the request for the review, and it needs no second auditor card. The
+text of the promotion pull request lists each finding of the auditor and what became of it.
+
+**A new head needs a new approval.** After a refused merge, a pull request that the authority gate (Stage
+C2 step 4b) held needs a new approval for the new head. The PM asks for it after steps 1 and 3. In step
+4b, a push after an approval voids each kind of approval, also an approving review on the forge.
+
+**The deploy of a promotion** (`### Promotion to live`, point 7). When a merge into live starts a deploy
+that Phase 0 found, the PM opens one tracking issue before the merge. Its title is
+`Promotion: <short text>`, its label is `type:batch`, and it links the pull request. It is the tracking
+issue of Stage D for the head of live after the merge. The PM closes it when the deploy is verified. In
+an unattended run, the card of the operator step names this issue, and Stage D starts when the card
+reports the merge. Without a deploy of live, there is no such issue. Point 6 points to point 7.
+
+**Changed files.**
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | "Promotion to live" points 2, 4, 6 and 7, Stage C2 steps 4b and 5, the standalone gate, the hard rule on direct pushes |
+| `skills/project-review/SKILL.md` | Phase 4 step 3 looks for the hold before the merge |
+| `tests/test_skill_texts.py` | The tests |
+| `docs/phase2-contract.md` | This section, and the sentences of 12.60 that it extends |
+
+**Tests.** In `tests/test_skill_texts.py`: `PromotionHoldTest` asserts the sentences, each in the part of
+the file where the rule stands. `PromotionTest` has the new sentences of point 4 and of the hard rule.
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a hold, a
+refused merge and the deploy of a promotion.
