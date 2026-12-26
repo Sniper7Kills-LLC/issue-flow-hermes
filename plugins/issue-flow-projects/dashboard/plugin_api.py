@@ -81,6 +81,7 @@ COMMENT_PAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 COMMENT_SECTION = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 COMMENT_ID = re.compile(r"^c-[0-9a-f]{10}(-[0-9]+)?$")
 CARD_ID = re.compile(r"^t_[0-9a-f]{4,32}\Z")
+COMMIT = re.compile(r"^[0-9a-fA-F]{40,64}\Z")
 TEXT_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufeff]")     # a comment may hold \n and \t
 # The errors that `projects.py parked` writes itself (contract 12.22), and `no such task` of `hermes`.
 PARKED_TEXT = re.compile(r"projects\.py: (machine '|card (id |t_[0-9a-f]+ is )|the answer |cannot read the answer file|"
@@ -846,14 +847,11 @@ def plan_idea(slug, body=None):
     return projects_cli(["idea", "plan", "--slug", slug, *(["--force"] if force else [])], IDEA_ADD_TIMEOUT)
 
 
-SHA = re.compile(r"^[0-9a-fA-F]{40,64}\Z")
-
-
 def approve_idea(slug, body=None):
     """POST /ideas/{slug}/approve (contract 12.58), body {"commit"}: the plan commit that the operator read."""
     slug = need_name(slug, "slug")
     commit = body.get("commit") if isinstance(body, dict) else None
-    if not isinstance(commit, str) or not SHA.match(commit):
+    if not isinstance(commit, str) or not COMMIT.match(commit):
         raise PluginError(422, "commit is not valid: 40 to 64 hexadecimal characters")
     return projects_cli(["idea", "approve", "--slug", slug, "--commit", commit], IDEA_ADD_TIMEOUT)
 
