@@ -6488,8 +6488,8 @@ version does not change.
 
 **The hold on dev** (`### Promotion to live`, point 4). The hold starts with the request for the review
 and ends when the promotion is merged. While dev is on hold, nothing is merged into dev or pushed to it.
-The one exception is a fix that the review asks for. Comments on the promotion pull request make the
-hold visible:
+The one exception is a fix that the review asks for, with the recovery commit of its merge (Stage C2
+step 5). Comments on the promotion pull request make the hold visible:
 
 - With the request for the review, the first line is
   `dev is on hold at <sha>: the review of this pull request runs.`

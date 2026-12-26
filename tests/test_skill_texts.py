@@ -367,8 +367,8 @@ class PromotionTest(TextCase):
 
     def test_the_hard_rule_on_direct_pushes_keeps_the_reviewed_head(self):
         self.assert_rules(self.skill, [
-            "Nothing else. While dev is on hold, none of them goes to dev (*Promotion to live* "
-            "point 4).",
+            "Nothing else. While dev is on hold, none of them goes to dev, except as *Promotion "
+            "to live* point 4 says.",
         ])
 
     def test_the_section_has_its_rules(self):
@@ -446,7 +446,8 @@ class PromotionHoldTest(TextCase):
             "The hold on dev starts with the request for the review and ends when the promotion "
             "is merged.",
             "While dev is on hold, merge nothing into dev and push nothing to it.",
-            "The one exception is a fix that the review asks for (point 5).",
+            "The one exception is a fix that the review asks for (point 5), with the recovery "
+            "commit of its merge (Stage C2 step 5).",
             "With the request for the review, the first line is `dev is on hold at <sha>: the "
             "review of this pull request runs.`",
             "When you end the hold before the merge, the first line is `dev is not on hold: "
