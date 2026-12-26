@@ -156,7 +156,8 @@ def status_for(message):
     if re.match(r"projects\.py: (idea '[^']*' is '[^']*'; approve the plan first$|there is no planning folder at |"
                 r"the spec of idea '|the planning folder has uncommitted changes: |the repository layout has \d+ problem|"
                 r"a hand-off of idea '[^']*' runs already$|the plan changed while it was read; |"
-                r"the plan changed after its approval at |the approved commit of idea ')", message) or re.search(
+                r"the plan changed after its approval at |the plan changed since you read it at |"
+                r"the approved commit of idea ')", message) or re.search(
                 r": the clients .* name the GitHub owner |exists and has commits; it is not a project of this idea|"
                 r": \S+ is (the repository of the project '|\w+, but the layout says )|"
                 r": the slug '[^']*' belongs to another project|: the path .* belongs to the project '", message):
@@ -845,8 +846,16 @@ def plan_idea(slug, body=None):
     return projects_cli(["idea", "plan", "--slug", slug, *(["--force"] if force else [])], IDEA_ADD_TIMEOUT)
 
 
-def approve_idea(slug):
-    return projects_cli(["idea", "approve", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
+SHA = re.compile(r"^[0-9a-fA-F]{40,64}\Z")
+
+
+def approve_idea(slug, body=None):
+    """POST /ideas/{slug}/approve (contract 12.58), body {"commit"}: the plan commit that the operator read."""
+    slug = need_name(slug, "slug")
+    commit = body.get("commit") if isinstance(body, dict) else None
+    if not isinstance(commit, str) or not SHA.match(commit):
+        raise PluginError(422, "commit is not valid: 40 to 64 hexadecimal characters")
+    return projects_cli(["idea", "approve", "--slug", slug, "--commit", commit], IDEA_ADD_TIMEOUT)
 
 
 IDEA_AMEND_MAX = 4000
@@ -1058,8 +1067,8 @@ else:
         return _call(plan_idea, slug, body)
 
     @router.post("/ideas/{slug}/approve")
-    def route_idea_approve(slug: str):
-        return _call(approve_idea, slug)
+    def route_idea_approve(slug: str, body: dict = None):
+        return _call(approve_idea, slug, body)
 
     @router.post("/ideas/{slug}/amend")
     def route_idea_amend(slug: str, body: dict):

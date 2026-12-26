@@ -4116,8 +4116,25 @@ def idea_state(home, entry):
     return {"folder": idea_folder_view(entry), "room": room, "roomGone": gone}, warning
 
 
+def idea_plan_commit(folder, head="HEAD"):
+    """The newest commit at or before `head` that changes something below docs/specs/, or None (contract 12.58).
+
+    A commit of questions.json or idea.md alone does not change what the operator read.
+    """
+    if not is_git_repo(folder):
+        return None
+    logged = run([git_bin(), "-C", str(folder), "log", "-1", "--format=%H", head, "--", "docs/specs"], check=False)
+    return logged.stdout.strip() or None if logged.returncode == 0 else None
+
+
+def with_plan_commit(entry):
+    """`entry` with `planCommit`. The registry does not store it."""
+    return {**entry, "planCommit": idea_plan_commit(Path(entry.get("path") or ""))}
+
+
 def cmd_idea_list(home, args):
-    ideas = [dict(i) for i in ideas_of(load_registry(home)) if not args.client or i.get("client") == args.client]
+    ideas = [with_plan_commit(i) for i in ideas_of(load_registry(home))
+             if not args.client or i.get("client") == args.client]
     warnings = []
     if args.state:
         for entry in ideas:
@@ -4141,7 +4158,7 @@ def cmd_idea_show(home, args):
     elif room is not None and room["unwoken"] and idea_stage_of(entry) in ("idea", "clarifications", "review", "plan"):
         process.update(waitingOn="you", action="wake")
         process.pop("canPlan", None)
-    out = {"idea": entry, "state": state, "process": process}
+    out = {"idea": with_plan_commit(entry), "state": state, "process": process}
     if idea_stage_of(entry) == "interview":
         out["interview"] = idea_interview(home, entry)
     if warning:
@@ -5024,6 +5041,11 @@ def cmd_idea_plan(home, args):
 
 
 def cmd_idea_approve(home, args):
+    read = args.commit
+    if read is not None:
+        if not re.fullmatch(r"[0-9a-fA-F]{40,64}", read):
+            raise ProjectsError("--commit is not valid: 40 to 64 hexadecimal characters")
+        read = read.lower()
     pm = idea_lead(home)
     with registry_lock(home):
         entry = dict(find_idea(load_registry(home), args.slug))
@@ -5032,8 +5054,16 @@ def cmd_idea_approve(home, args):
         if process["action"] != "approve":
             raise ProjectsError(f"the plan is not ready for approval: stage {process['stage']}, nothing to approve "
                                 "(it needs docs/specs/spec.md with status review and a valid repositories.json)")
-        refuse_unapprovable(Path(entry["path"]))
-        sha = idea_head(Path(entry["path"]))
+        folder = Path(entry["path"])
+        # Read the head first: a commit that arrives during the checks must not become the approved one.
+        sha = idea_head(folder)
+        if read is not None:
+            # None: git holds no file of the plan, and `refuse_unapprovable` names the files.
+            plan = idea_plan_commit(folder, sha)
+            if plan is not None and plan != read:
+                raise ProjectsError(f"the plan changed since you read it at {read[:7]}; it is at {plan[:7]} now, "
+                                    "read it again")
+        refuse_unapprovable(folder)
         message = STAGE_APPROVED_MESSAGE.format(sha=sha, pm=pm)
         seq = idea_send(home, entry, idea_event_id(entry["room"], "approved", message), message)
         idea_store(home, entry["slug"], drop=("amending",), stage="approved", status="approved", approvedCommit=sha)
@@ -6360,6 +6390,7 @@ def build_parser():
     p.add_argument("--force", action="store_true")
     p = command("approve", g)
     p.add_argument("--slug", required=True)
+    p.add_argument("--commit")
     p = command("amend", g)
     p.add_argument("--slug", required=True)
     p.add_argument("--text")
