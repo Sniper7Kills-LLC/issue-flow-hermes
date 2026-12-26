@@ -1137,6 +1137,9 @@ function IdeaListRow({ idea, api, active, stamp, onOpen }) {
 }
 
 function HandOffPanel({ idea, api, locked, onDone }) {
+  const [text, setText] = useState('')
+  const length = Array.from(text).length
+  const [amendError, setAmendError] = useState('')
   const [plan, setPlan] = useState(null)
   const [discordCreate, setDiscordCreate] = useState(false)
   const [confirm, setConfirm] = useState(false)
@@ -1154,11 +1157,15 @@ function HandOffPanel({ idea, api, locked, onDone }) {
     pending.current = true
     setBusy(action)
     setError('')
+    setAmendError('')
     try {
       const result = await request()
       if (alive.current) success(result)
     } catch (err) {
-      if (alive.current) setError(messageOf(err, timeout))
+      if (alive.current) {
+        const report = action === 'amend' ? setAmendError : setError
+        report(messageOf(err, timeout))
+      }
     } finally {
       pending.current = false
       if (alive.current) setBusy('')
@@ -1166,6 +1173,16 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   }
 
   const off = locked || !!busy
+  const amend = () => run('amend', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/amend', { text }, LIST_MS), onDone, LIST_MS)
+  const form = div(S.box,
+    h('label', { htmlFor: 'ifp-amend', style: S.title }, 'Change the spec'),
+    span(S.quiet, 'The team revises the plan and asks you about what is open. Then you approve it again. The projects keep working until you update them.'),
+    h('textarea', { id: 'ifp-amend', style: { ...S.input, minHeight: '72px', minWidth: 0 }, value: text,
+      disabled: off, onChange: e => setText(e.target.value), 'aria-describedby': 'ifp-amend-count' }),
+    div(S.row, h('span', { id: 'ifp-amend-count', style: length > NOTE_MAX ? S.problem : S.quiet }, length + ' / ' + NOTE_MAX),
+      sbtn('Send to the team', amend, off || !text.trim() || length > NOTE_MAX)),
+    h(ErrorBox, { text: amendError }))
+  if (idea.status === 'handed-off') return form
   const rows = plan ? plan.repositories : []
   const refused = rows.filter(r => r.state === 'refused').length
   const count = rows.filter(r => r.state !== 'retired').length
@@ -1180,7 +1197,7 @@ function HandOffPanel({ idea, api, locked, onDone }) {
       setConfirm(false)
       run('preview', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { dryRun: true }, SLOW_MS), setPlan, SLOW_MS)
     }, off)),
-    busy ? span(S.quiet, 'This can take minutes.') : null,
+    busy && busy !== 'amend' ? span(S.quiet, 'This can take minutes.') : null,
     h(ErrorBox, { text: error }),
     plan ? h('table', { style: { width: '100%', tableLayout: 'fixed', overflowWrap: 'anywhere', borderCollapse: 'collapse' } },
       h('thead', null, h('tr', null, ...['Repository', 'Client', 'Visibility', 'What happens'].map(name => h('th', { key: name, scope: 'col', style: cell }, name)))),
@@ -1197,7 +1214,8 @@ function HandOffPanel({ idea, api, locked, onDone }) {
         span(null, 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?'),
         btn(error ? 'Continue' : 'Confirm', write, off),
         sbtn('Cancel', () => { setConfirm(false); setError('') }, off))
-        : div(S.row, btn('Create the projects (' + count + ')', () => setConfirm(true), off))) : null)
+        : div(S.row, btn('Create the projects (' + count + ')', () => setConfirm(true), off))) : null,
+    form)
 }
 
 // One idea in full (contract 12.9): heading, stepper, sentence, the stage's controls, then a quiet block.
@@ -1309,7 +1327,8 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
     process ? panel(!done) : null,
     entry.status === 'handed-off' ? div(S.row, ...(entry.projects || []).map(slug =>
       h('div', { key: slug }, sbtn('Show project ' + slug, () => onProject(slug), !done)))) : null,
-    entry.status === 'approved' ? h(HandOffPanel, { idea: entry, api, locked: !done, onDone: load }) : null,
+    entry.status === 'approved' || entry.status === 'handed-off'
+      ? h(HandOffPanel, { key: entry.status, idea: entry, api, locked: !done, onDone: load }) : null,
     done && !process ? div(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
     note ? span(S.quiet, note) : null,

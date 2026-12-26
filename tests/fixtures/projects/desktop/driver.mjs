@@ -1545,6 +1545,25 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     hand.links.push(made.projects.filter(p => flat(byId('ifp-panel-projects')).includes(p)))
   }
 
+  hand.amend = []
+  for (const i of [approved, made]) {
+    const h = await viewLoaded(i, entry(i, i === made ? finished : ready))
+    const send = 'Send to the team'
+    const disabled = []
+    for (const text of ['', 'a', 'x'.repeat(4000), 'x'.repeat(4001), '  Keep the API.\n']) {
+      await type('ifp-amend', text)
+      disabled.push(buttonDisabled(send))
+    }
+    const n = h.calls.length
+    await click(send)
+    await fail(h, '/ideas/stock/amend', new Error('Team busy.'))
+    const failed = [val('ifp-amend'), pageText()]
+    await click(send)
+    await reply(h, '/ideas/stock/amend', {})
+    await reply(h, '/ideas/stock', entry({ ...i, status: 'planning' }, proc({ stage: 'plan', action: 'wait', waitingOn: 'team' })))
+    hand.amend.push({ disabled, failed, calls: summary(h, n), after: [pageText().includes('The team is working.'), has('ifp-amend')] })
+  }
+
   // the list row and the idea view for each case: stage with the round, the sentence, the control; the stepper
   {
     const t = {}

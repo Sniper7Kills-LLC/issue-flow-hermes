@@ -1721,6 +1721,7 @@ class DesktopHalf(unittest.TestCase):
                                 ("POST", "/ideas/{}/answers"), ("POST", "/ideas/{}/plan"), ("POST", "/ideas/{}/approve"),
                                 ("POST", "/ideas/{}/continue"), ("POST", "/ideas/{}/start"),
                                 ("POST", "/ideas/{}/hand-off"),
+                                ("POST", "/ideas/{}/amend"),
                                 ("POST", "/ideas/{}/restart"), ("POST", "/ideas/{}/wake"), ("POST", "/ideas/{}/members"),
                                 ("GET", "/ideas/{}/spec"), ("GET", "/ideas/{}/spec/page"),
                                 ("POST", "/ideas/{}/spec/comments"), ("DELETE", "/ideas/{}/spec/comments/{}")})
@@ -2204,6 +2205,17 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(hand["done"][1:], [None, "Projects ✓ (done)"])
         self.assertEqual(hand["links"], [[True, ["widgets"]], ["widgets", "gadgets"],
                                          [True, ["gadgets"]], ["widgets", "gadgets"]])
+        amend = ["POST", "/ideas/stock/amend", {"text": "  Keep the API.\n"}, 200000]
+        self.assertEqual(len(hand["amend"]), 2)
+        for case in hand["amend"]:
+            self.assertEqual(case["disabled"], [True, False, False, True, False])
+            self.assertEqual(case["failed"][0], amend[2]["text"])
+            self.assertIn("Team busy.", case["failed"][1])
+            self.assertIn("Change the spec", case["failed"][1])
+            self.assertIn("The team revises the plan and asks you about what is open. Then you approve it again. "
+                          "The projects keep working until you update them.", case["failed"][1])
+            self.assertEqual(case["calls"], [amend, amend, ["GET", "/ideas/stock", None, 130000]])
+            self.assertEqual(case["after"], [True, False])
         t = self.sc["ideaProcess"]
         stages = ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"]
         sentences = {"wait": "The team is working.", "answer": "5 questions for you (3 must be answered before a plan).",
