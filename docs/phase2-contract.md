@@ -8213,13 +8213,13 @@ The other commits were only in the temporary folder. The lines without `$`, `✓
 
 #### The scan
 
-The step before a promotion (12.69) ran at commit `03dcee5e099a9283389dfa5ae6f71d08ddec638c`, which has this README, the changes of 12.71 and
-12.72, and this section with an earlier result. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
+The step before a promotion (12.69) ran at commit `09b94201d8c78cc839aa46d9eac4d46b172f2de7`, which has this README, the changes of 12.71 to
+12.73, and this section with an earlier result. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
 
 ```
 $ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
-commit 03dcee5e099a9283389dfa5ae6f71d08ddec638c, 146 files
-plugin-guard-v17: safe, {"low": 121, "medium": 295}
+commit 09b94201d8c78cc839aa46d9eac4d46b172f2de7, 146 files
+plugin-guard-v17: safe, {"low": 121, "medium": 297}
 ```
 
 Its last lines:
