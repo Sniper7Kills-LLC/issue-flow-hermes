@@ -374,8 +374,8 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `parked show --slug S --card ID` | Read one parked card on the machine that owns the project (section 12.22). | the object of section 12.22 |
 | `parked answer --slug S --card ID --text-file F` | Write the answer of the operator to a parked card on that machine, and complete the card (section 12.22). | `{"slug", "card", "answered": true}` |
 | `request --slug S --title T --text-file F [--from NAME]` | Make one issue on the repository of the project, for every owner (section 12.42). | `{"slug", "issue", "url", "created": bool}` |
-| `update` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). | the object of section 12.67 |
-| `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). | the object of section 12.67 |
+| `update` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). After an uninstall it does nothing (section 12.72). | the object of section 12.67, with `open` (section 12.72) |
+| `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). After an uninstall it says so (section 12.72). | the object of section 12.67 |
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
@@ -6981,10 +6981,11 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 The restart has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
 routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
 files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
-The message with the restart (its first sentence is the one of section 12.67, and the channels get the texts of 12.68):
+The message with the restart (its first sentence is the one of section 12.67, the second one is the one of 12.72, and the
+channels get the texts of 12.68 and 12.72):
 
 ```
-issue-flow <new> is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
+issue-flow <new> is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: a plugin of issue-flow still runs the old version.
 ```
 
 **5. Who can change what the machines run.** After the first install, everyone who can push to `main` or merge into it
@@ -7541,7 +7542,8 @@ The plugin version does not change.
 ### 12.67 projects.py update and version: a new version comes into use at a safe moment
 
 This section builds issue 3 of the split in 12.63. It replaces two texts there: exit 1 for a board that cannot be read,
-and the sentence for the restart.
+and the sentence for the restart. Section 12.72 changes this one: a board that is gone, the key `open`, the state `off`, the
+sentence for the restart, and the random part of a folder name. Each place names it.
 
 **Cause** (issue #130). Hermes moves the checkout `<home>/plugins/issue-flow/` to a new commit of `main`. The files that
 the profiles use come into place only when `install.sh --update` runs (12.65). Nothing called it, nothing looked for a
@@ -7554,16 +7556,17 @@ there is no board to read.
 
 #### `projects.py update`
 
-It brings the commit of the checkout into use at a safe moment, and prints one object:
+It brings the commit of the checkout into use at a safe moment, and prints one object. `open` is of 12.72:
 
 ```
-{"state": "...", "applied": "<40 hex>" or null, "checkout": "<40 hex>", "restart": true or false, "message": "..."}
+{"state": "...", "applied": "<40 hex>" or null, "checkout": "<40 hex>", "restart": true or false, "message": "...", "open": ["<text>", ...]}
 ```
 
 `applied` is `commit` of `<home>/issue-flow/applied.json` after the run. It is null when the file does not have one.
 
 | Step | What happens | `state` |
 |---|---|---|
+| 0 | `applied.json` has `"uninstalled": true` (12.72). Nothing is looked at and nothing is installed | `off` |
 | 1 | `applied.json` has the commit of the checkout already. No board is read | `current` |
 | 2 | The first look at the boards finds a running card, or a board that cannot be read. `install.sh` is not called | `waiting` |
 | 3 | `install.sh --update` runs. Directly before its first rename it runs the second look, which finds one of the two | `waiting` |
@@ -7571,13 +7574,16 @@ It brings the commit of the checkout into use at a safe moment, and prints one o
 | 5 | `install.sh` ended with 3 for another reason, for example the lock of another run. Nothing waits for that lock | `stopped` |
 | 6 | `install.sh` ended in another way, or there is no checkout | exit 1 |
 
-Steps 1 to 5 end with exit 0. In step 2, 12.63 had exit 1 for a board that cannot be read. A JSON object needs exit 0.
+Steps 0 to 5 end with exit 0. In step 2, 12.63 had exit 1 for a board that cannot be read. A JSON object needs exit 0.
 
 **A look** reads the board of each project of the registry with a local board (`has_local_board`), and the same board
 once. It names the first board with a running card in the order of the registry. For the first and the second look, a
 board that cannot be read counts as a board with a running card. At the third look it gives no sentence, and neither
 does a registry that cannot be read then: the files are in place already. A registry that cannot be read at the first
 look is the usual failure with exit 1, and `update.json` stays as it was.
+
+Section 12.72 changes this rule: each look first reads the list of the boards that Hermes has. A board that is not in the
+list is not read and does not count.
 
 **The call** is `bash <home>/plugins/issue-flow/install.sh --update --before-write <home>/issue-flow/update-<random>/look`,
 in the folder `<home>`. `look` is an executable that this run makes. It runs the internal command `projects.py update-look
@@ -7606,11 +7612,12 @@ issue-flow <new> is here and not in use: <reason>.
 
 The first one is for `current` and `applied`, the next two are for `waiting`, and the last one is for `stopped`.
 `<reason>` is the line of `install.sh` without `install.sh: stopped, nothing was changed: `. For `applied`, each of these
-sentences that is true follows after a space:
+sentences that is true follows after a space. The second one has the text of 12.72. The sentence of 12.72 for the open
+points comes last, for `applied` and for `current`. The message of `off` is in 12.72 too.
 
 ```
 The card <id> on the board <board> started during the update; look at its result with care.
-Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
+Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: a plugin of issue-flow still runs the old version.
 ```
 
 `restart` is true when the last line of `install.sh` on stdout has `Restart the gateway: ` (12.65). It is false for each
@@ -7629,7 +7636,7 @@ projects.py: there is no tracked install: the commit of <home>/plugins/issue-flo
 exit 3 without the line of a stop is such a failure too. The third text is for a folder that is no Git checkout. A
 repository above the folder is not taken for it. `<reason>` and `<last line>` go through `remote_reason()`: the user part
 and the query of an address and anything that looks like a token or a password are taken out, and the text ends after
-1000 characters.
+1000 characters. Before that, `*` replaces the random part of the name of a temporary folder (12.72).
 
 #### `update.json`
 
@@ -7637,7 +7644,7 @@ and the query of an address and anything that looks like a token or a password a
 keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps them:
 
 ```
-{"version": 1, "at": "<time>", "state": "...", "checkout": "<40 hex>" or null, "message": "...", "restartSince": "<time>" or null}
+{"version": 1, "at": "<time>", "state": "...", "checkout": "<40 hex>" or null, "message": "...", "restartSince": "<time>" or null, "open": ["<text>", ...]}
 ```
 
 - `state` is `failed` for step 6. `message` is then the text after `projects.py: `. `checkout` is null when there is none.
@@ -7645,6 +7652,8 @@ keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps
   cannot know that somebody restarted the gateway.
 - A `waiting` with the `message` of the `waiting` before it does not change the file. So a reader can tell a new message
   from an old one.
+- `open` has the open points of 12.72. A `waiting`, a `stopped` and a `failed` can also have the key `openBefore`, which is
+  explained there.
 
 #### `projects.py version`
 
@@ -7672,7 +7681,7 @@ from its source at commit `064c0c9df2`, in `hermes_cli/`:
 `latest` are null. They are also null for a pinned install, because Hermes does not look at `main` for it
 (`plugins_updates.py:117-120`).
 
-`message` has these sentences, joined with a space, each only when it is true:
+`message` has these sentences, joined with a space, each only when it is true. After an uninstall, the first one is the one of 12.72:
 
 ```
 issue-flow <applied> is in use.
@@ -7713,7 +7722,8 @@ The tests do not run the real `install.sh`. The tests of section 12.69 run both 
 
 ### 12.68 The page and the channels say which version is in use, and when a restart is needed
 
-This section builds issue 5 of the split in 12.63.
+This section builds issue 5 of the split in 12.63. Section 12.72 changes the restart text for the channels, takes the paths of
+the machine out of the texts for the channels, and adds two things to the page. Each place names it.
 
 **Cause** (issue #132). After an update, the Projects page runs its old Python code until the gateway starts again. Nobody
 was told. An update that stops, for example because a profile is missing, stopped in silence. The page did not show which
@@ -7724,10 +7734,10 @@ version of issue-flow is in use.
 It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
 machine and has a channel. It does so for three results only. `<new>` is the commit with 7 characters.
 
-`applied` with `restart` true:
+`applied` with `restart` true (the text of 12.72):
 
 ```
-issue-flow <new> is in use on this machine. Please restart the gateway at a quiet moment: the Projects page still runs the old version.
+issue-flow <new> is in use on this machine. Please restart the gateway at a quiet moment: a plugin of issue-flow still runs the old version.
 ```
 
 `stopped`, and then `failed`:
@@ -7739,7 +7749,8 @@ issue-flow <new> is on this machine and not in use: <reason>. Some files can be 
 
 - For `stopped`, `<reason>` is the reason of 12.67. For `failed`, it is the error text, which is the `message` of
   `update.json`. Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
-- `waiting`, `current` and `applied` without a restart have no text. Their `message` is never posted.
+- `waiting`, `current`, `off` (12.72) and `applied` without a restart have no text. Their `message` is never posted, and
+  neither are the open points of 12.72.
 - A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
 
 **The request** is `POST /channels/<id>/messages` with this body. The empty list `parse` makes Discord ignore each mention
@@ -7753,6 +7764,7 @@ in the text. The bot needs the permissions View Channel and Send Messages.
 12.67 already takes out the user part and the query of an address, and anything that looks like a token or a password.
 For the channels, `***` also replaces each card id and the name of each board of the registry. No text has the title of a
 card: this command does not write one, and `install.sh` does not read one.
+Before that, `<Hermes home>` and `~` replace the paths of this machine (12.72).
 
 **Once for each channel.** `update.json` gets two keys. Each one is there only when it has a channel:
 
@@ -7812,7 +7824,8 @@ and gives it to the RPC copy. A `plugin_api.py` of version `0.5.1` that is still
 
 Both halves, `dashboard/dist/index.js` and `desktop/plugin.js`, show the same. In the desktop half it is on the tab Projects.
 
-- One quiet line at the foot of the project list: the `message` of the answer, word for word.
+- One quiet line at the foot of the project list: the `message` of the answer, word for word. For `waiting`, the `message` of
+  `update` follows it (12.72).
 - When `restart` is true, a notice above the list:
 
   ```
@@ -7820,12 +7833,13 @@ Both halves, `dashboard/dist/index.js` and `desktop/plugin.js`, show the same. I
   ```
 
 - When `state` of `update` is `stopped` or `failed`, its `message` in a notice of the same form, below the first one.
+- When `update` has open points, a notice of the same form with their sentence, below the other ones (12.72).
 
 The page looks once at each load, and not in a loop. A load is the first one, the button Refresh, and the load after a change
 that the page made. A backend without the route (404) shows nothing, and no error. Each other failure of this request
 shows nothing too, because the list does not need the answer.
 
-The plugin version is `0.6.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.6.0` in `plugin.yaml` and `dashboard/manifest.json` (12.72 raises it to `0.6.1`).
 
 #### Tests
 
@@ -7840,8 +7854,8 @@ No test posts to the real Discord. A fake server on this machine records each re
 - `tests/test_projects_plugin.py`, class `VersionRoute`: the whole object over HTTP and over the RPC. `restart` is false after a load,
   true after each `.py` file changed and after a new one, and false after the next load. A changed file that is not Python. The two copies with
   different answers. `__init__.py` that changed before the first call. An old `plugin_api.py` without the route.
-- `DashboardOwner` and `DesktopHalf` in the same file mount both halves and load them six times: no notice, the restart, the restart with
-  `stopped`, `failed`, a 404, and `waiting`. Each load asserts the texts, their places and that the page asked once.
+- `DashboardOwner` and `DesktopHalf` in the same file mount both halves and load them ten times: no notice, the restart, the restart with
+  `stopped`, `failed`, a 404, `waiting`, and the four loads of 12.72. Each load asserts the texts, their places and that the page asked once.
 - `Manifest`: the version in both files.
 
 ### 12.69 The repository is the plugin: Hermes updates it, and an idle task brings the files into use
@@ -8025,4 +8039,160 @@ Reserved for issue #138. Not built yet.
 
 ### 12.72 projects.py update: a board that is gone, open points, an uninstalled machine
 
-Reserved for issue #139. Not built yet.
+This section extends 12.67 and 12.68. Section 12.71 prints and writes what it reads: the lines `OPEN: `, the line with the restart,
+and the key `uninstalled`.
+
+**Causes** (issue #139, from the audit of the epic):
+
+1. A project of the registry whose board was deleted stopped each update for good. The board could not be read, and that counts
+   as a running card. The page did not show the reason.
+2. `install.sh` says which points need a person. `update` read only its last line and said "is in use".
+3. After an uninstall, `update` installed everything again.
+4. A failure text with a random folder name was a new text at each run. So each channel got it again each hour.
+5. The restart texts named only the Projects page. Since 12.71 the oversight plugin counts too.
+
+#### A board that is gone
+
+Each of the three looks of 12.67 makes one call for the list of the boards that Hermes has, before it reads a board:
+
+```
+hermes kanban boards list --json
+```
+
+- The call has the environment of a look (12.67).
+- A board of the registry that is not in the list is gone. It has no running card. It is not read, and it does not stop the update.
+- Each board that is in the list is read with one call, as before. When it cannot be read, it counts as a board with a running card.
+- When the list cannot be read, no board is gone. Each board is read, and one that cannot be read counts as before. An answer that is
+  no list of boards is such a case. An empty list is one too, because Hermes always lists its board `default`.
+- Hermes takes a board name in any case and lists it in lower case. So the names are compared in lower case.
+
+For `applied`, each board that is gone at the third look is an open point. A board of two projects is one point, with the first
+project:
+
+```
+the board if-old of the project old is not there
+```
+
+**Archived boards.** The call has no `--all`, so an archived board is gone too. No card can run on it. Read from the source of Hermes at
+commit `064c0c9df2`, in `hermes_cli/` when the line names no other folder:
+
+- `boards list` without `--all` leaves out the boards with `archived` (`kanban_boards.py:52`, `kanban_db_boards.py:159`).
+- To archive a board, Hermes moves its whole folder with the database to `boards/_archived/`. It leaves only a `board.json` with
+  `"archived": true` at the old place (`kanban_db_boards.py:185-213`). This is the only place that sets `archived`.
+- Hermes refuses to open the database of such a board, and of a board that was deleted (`kanban_db_connect.py:689-734`). So
+  `kanban --board B list --json` ends with 1 for both. Without the list, they look like a board that cannot be read.
+- The gateway starts cards only on the boards of the same list (`gateway/kanban_watchers_common.py:37-40`).
+
+A process of a card that ran when somebody archived or deleted its board can still be at work. Hermes has no record of it at the board, so
+no look can find it.
+
+#### Open points
+
+The output of `update` and `update.json` have the key `open`. It is a list of texts, and it is empty when there is none. For `applied`
+it has, in this order:
+
+1. each line of `install.sh` on stdout that starts with `OPEN: `, without this start (12.71);
+2. each board that is gone.
+
+The texts go through `remote_reason()` (12.67). `message` then has one more sentence at its end. The first form is for one point, and the
+second one is for more:
+
+```
+1 point needs a person: <text>.
+2 points need a person: <text>; <text>.
+```
+
+| `state` | `open` in the output and in `update.json` | `openBefore` in `update.json` |
+|---|---|---|
+| `applied` | the points of this run | not there |
+| `current` | the points of the last `applied`, and `message` has the same sentence | not there |
+| `waiting`, `stopped`, `failed` | empty | the points of the last `applied`, only when there is one |
+| `off` | empty | not there |
+
+- `openBefore` keeps the points for the next `current`. This is the case when the checkout goes back to the version in use before the new one
+  was applied.
+- `failed` has no output (12.67), so its empty list is only in `update.json`.
+- `current` does not look again. A point that a person settled stays until the next `applied`.
+- An `update.json` of 12.68 has no `open`. It counts as an empty list.
+
+#### After an uninstall
+
+`install.sh --uninstall` writes `"uninstalled": true` into `applied.json` when the tracked plugin is there (12.71). Then `update` reads the commit
+of the checkout for its output, and does nothing else. It calls neither `hermes` nor `install.sh`, and it writes only `update.json`. This also
+holds without a checkout; `checkout` is then null. The exit code is 0, `state` is `off`, and `message` is:
+
+```
+issue-flow was uninstalled on this machine, and nothing is updated. Remove the plugin: hermes -p default plugins remove issue-flow
+```
+
+`message` of `version` has this sentence in place of `The commit in use is not known.` A dot ends it there, because other sentences follow.
+`update --tell` posts nothing for `off`. Only the value `true` counts.
+
+#### Texts without a random part and without a path
+
+Before a text of `install.sh` is stored or shown, `*` replaces the random part of two names. This holds for `<reason>`, for `<last line>` and
+for the open points:
+
+| In the text of `install.sh` | Stored and shown |
+|---|---|
+| `.issue-flow-install.<six characters>` | `.issue-flow-install.*` |
+| `<home>/issue-flow/update-<random>` | `<home>/issue-flow/update-*` |
+
+So the same failure gives the same `message` at each run, and each channel gets it once (12.68).
+
+In a text for a channel, `<Hermes home>` replaces the path of `<home>`. After that, `~` replaces the path of the home folder of the user. A folder
+beside it with a longer name is another path and stays. When one of the two is behind a link, its real path is replaced too. The paths are
+replaced before the names of the boards, because a board name can be a part of a path. Two examples:
+
+```
+issue-flow <new> is on this machine and not in use: <Hermes home>/issue-flow/update-*/look ended with exit 1. The version before stays in use.
+issue-flow <new> is on this machine and not in use: issue-flow <new> is not completely in place: cannot copy ~/src/x; run projects.py update again. Some files can be new already.
+```
+
+The output, `update.json` and the page keep the paths, because the operator needs them.
+
+#### The restart
+
+The sentence of 12.67 and the text of 12.68 for the channels are now:
+
+```
+Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: a plugin of issue-flow still runs the old version.
+issue-flow <new> is in use on this machine. Please restart the gateway at a quiet moment: a plugin of issue-flow still runs the old version.
+```
+
+The notice of the page about itself (12.68) stays: `this page still runs the old version.` The output in 12.69 is of a run before this
+section and has the older sentence.
+
+#### The page
+
+Both halves show, beside what 12.68 has:
+
+- For `waiting`: the `message` of `update` in the quiet line at the foot, after the `message` of the answer and a space.
+- For a list `open` that is not empty: a notice with the sentence `1 point needs a person: ...` or `<n> points need a person: ...` in the
+  form above. It stands below the other notices.
+- For `off`: nothing more than the `message` of the answer.
+
+An `update.json` without `open` shows no such notice. The page never shows `openBefore`. The plugin version is `0.6.1` in `plugin.yaml` and
+`dashboard/manifest.json`.
+
+#### Tests
+
+`tests/test_update_command.py` has the fake `install.sh` of 12.67, which can print lines `OPEN: `. No test needs a network.
+
+- `BoardGone`: a board that is gone beside one that can be read, with the whole output, the whole `update.json` and the calls of all three looks.
+  The same with a running card on the other board. A list that cannot be read, in seven forms, and one at the third look. A board in the
+  list that cannot be read. An archived board. A name in upper case. A board of two projects, after a point of `install.sh`.
+- `OpenPoints`: one and two points, and the next `current`. The order of the sentences. `waiting`, `stopped` and `failed` for another commit in
+  between, each alone and all together, and a new `applied` without a point. A point with a password and a random name.
+- `Uninstalled`: the whole object of `update` and of `version`, no call and no other file changed, no checkout, older open points, and a value that is
+  not `true`.
+- `UpdateFailures`: two runs with another random name give the same text, in `failed` and in `stopped`. Three names that only look like these stay.
+- `UpdateTell`: the same two failures give one post in each channel. A text with paths below both homes, and with paths that only look like
+  them. `off` posts nothing. An open point is not posted. The new restart text.
+- The other classes of 12.67 and 12.68 assert `open` in each whole object, and the new restart text in the output and in `update.json`.
+
+`tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: `waiting`, one open point below the restart, two open points, `off`, and an empty
+list. The loads of 12.68 have an `update.json` without `open`. `Manifest` has the version of both files.
+
+`tests/test_self_update.py` runs the real `install.sh` and the real `projects.py` together. Its fake `hermes` now answers the call for the list of
+boards.
