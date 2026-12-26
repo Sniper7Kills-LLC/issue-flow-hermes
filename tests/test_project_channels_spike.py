@@ -23,7 +23,7 @@ echo "args: $*"
 echo "HOME=$HOME HERMES_HOME=$HERMES_HOME TMPDIR=$TMPDIR TOKEN=$DISCORD_BOT_TOKEN"
 echo "networks:" $(sed -n 's/^ *\\([^ :]*\\):.*/\\1/p' /proc/net/dev)
 echo "profiles:" $(ls /home/hermes/.hermes/profiles 2>/dev/null)
-echo "settings:" $(cat /home/hermes/.hermes/config.yaml /home/hermes/.hermes/.env 2>/dev/null | wc -c)
+for name in config.yaml .env; do [ ! -s "/home/hermes/.hermes/$name" ] || echo "$name is not hidden"; done
 ( : > "SCRIPTS/new-file" ) 2>/dev/null && echo "the checkout can be written" || echo "the checkout is read-only"
 """.replace("SCRIPTS", str(SPIKE))
 
@@ -82,7 +82,7 @@ class RunGuard(unittest.TestCase):
         self.assertEqual(["folder: %s" % spike,
                           "args: %s/probe.py <spike> settings" % SPIKE,
                           "HOME=<spike>/home HERMES_HOME=<spike>/home/.hermes TMPDIR=<spike>/tmp TOKEN=",
-                          "networks: lo", "profiles:", "settings: 0", "the checkout is read-only"],
+                          "networks: lo", "profiles:", "the checkout is read-only"],
                          result.stdout.splitlines())
 
 
