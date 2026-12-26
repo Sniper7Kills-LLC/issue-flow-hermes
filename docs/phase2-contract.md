@@ -7054,8 +7054,8 @@ another file system, below.
   that. The next run that installs then brings the new folder.
 - Each run that is not a dry run first removes the build folders of runs that stopped halfway. A run at work holds a
   lock on its build folder, and that one stays.
-- A new file keeps the mode of the file that it replaces. The scripts and the two files of the planning guard get 755. A link at
-  the place of a file or a folder is replaced, and its target stays as it is.
+- A new file keeps the mode of the file that it replaces. The scripts and the two files of the planning guard get 755. A
+  link at the place of a file or a folder is replaced, and its target stays as it is.
 - When `skills/` or `hooks/` is on another file system than its profile, or `plugins/` or `issue-flow/` than the target,
   no rename into it is possible. The run ends with exit 1 before its first write:
 
@@ -7079,8 +7079,8 @@ The order of the steps:
 
 **The lock.** `--all` and `--update` take the same one. It is a lock on the empty folder
 `<target>/issue-flow/.install.lock`. The run removes that folder at its end. A lock ends with its process, so a
-killed run holds none. It is not a lock on `issue-flow/` itself, because `projects.py` takes that one for each write of the registry. A
-dry run takes no lock. The older runs take none either, so do not start one by hand during an update.
+killed run holds none. It is not a lock on `issue-flow/` itself, because `projects.py` takes that one for each write of
+the registry. A dry run takes no lock. The older runs take none either, so do not start one by hand during an update.
 
 **`<target>/issue-flow/applied.json`** says what is installed. A run with `--all` or `--update` that succeeded writes it
 last, and no other run does:
@@ -7110,8 +7110,8 @@ A profile with other `pre_tool_call` hooks is not a failed call. The run prints 
 
 `--update` is `--all` for a run without a person. `--all` beside it changes nothing.
 
-- It builds everything, then makes all checks, then writes. Each stop in the table comes before the first write. It exits with 3
-  and changes nothing but build folders and the lock.
+- It builds everything, then makes all checks, then writes. Each stop in the table comes before the first write. It
+  exits with 3 and changes nothing but build folders and the lock.
 - `--before-write FILE` names an executable. It runs without arguments, after the build and the checks and
   directly before the first rename. When it does not exit with 0, the run stops. The caller uses it to look for running
   cards. A name without a slash is a file in the current folder, not a command on PATH. A dry run does not start it and
