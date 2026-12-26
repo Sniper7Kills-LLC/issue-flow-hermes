@@ -1,5 +1,6 @@
 name: issue-flow-channels
-version: "0.1.0"
-description: "In a Discord channel of an issue-flow project, a message that names the bot starts a thread. It belongs in the PM profile."
+version: "0.2.0"
+description: "In a Discord channel of an issue-flow project, a message that names the bot starts a thread, and each new chat is filed under the Hermes project. It belongs in the PM profile."
 provides_hooks:
   - pre_gateway_dispatch
+  - on_session_start

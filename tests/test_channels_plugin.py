@@ -1,23 +1,30 @@
-"""Tests for plugins/issue-flow-channels (contract section 12.79).
+"""Tests for plugins/issue-flow-channels (contract sections 12.79 and 12.83).
 
 The plugin is copied into a temporary Hermes home. The event, the message, the adapter and the gateway are small fakes
-with the names of Hermes 1.1.0, so no test needs a Hermes installation. `spikes/project-channels/run.sh plugin` is the
-check against the real gateway.
+with the names of Hermes 1.1.0, so no test needs a Hermes installation. `spikes/project-channels/run.sh plugin project`
+is the check against the real gateway.
 """
 
+import argparse
 import asyncio
+import contextlib
 import dataclasses
 import enum
 import importlib.util
+import io
 import json
 import logging
 import re
 import shutil
+import sqlite3
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as Fake
 from typing import Any
+from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parent.parent / "plugins" / "issue-flow-channels"
 SKIP = {"action": "skip", "reason": "issue-flow: a thread was made for the mention"}
@@ -169,7 +176,7 @@ class Base(unittest.TestCase):
 
 
 class Registration(Base):
-    def test_registers_one_hook_and_nothing_else(self):
+    def test_registers_two_hooks_and_one_command_and_nothing_else(self):
         calls = []
 
         class Context:
@@ -177,16 +184,21 @@ class Registration(Base):
                 return lambda *args, **options: calls.append((name, args, options))
 
         self.assertIsNone(self.plugin.register(Context()))
-        self.assertEqual([("register_hook", ("pre_gateway_dispatch", self.plugin.mention_starts_a_thread), {})], calls)
+        self.assertEqual([("register_hook", ("pre_gateway_dispatch", self.plugin.mention_starts_a_thread), {}),
+                          ("register_hook", ("on_session_start", self.plugin.new_chat_is_filed), {}),
+                          ("register_cli_command", (
+                              "issue-flow-file-chat", "File one chat under a Hermes project (issue-flow).",
+                              self.plugin.file_chat_arguments, self.plugin.file_chat_command), {})], calls)
 
-    def test_does_nothing_without_register_hook(self):
+    def test_does_nothing_without_the_parts_of_hermes(self):
         self.assertIsNone(self.plugin.register(object()))
 
-    def test_names_its_version_and_its_hook(self):
+    def test_names_its_version_and_its_hooks(self):
         self.assertEqual(
-            'name: issue-flow-channels\nversion: "0.1.0"\n'
-            'description: "In a Discord channel of an issue-flow project, a message that names the bot starts a thread. '
-            'It belongs in the PM profile."\nprovides_hooks:\n  - pre_gateway_dispatch\n',
+            'name: issue-flow-channels\nversion: "0.2.0"\n'
+            'description: "In a Discord channel of an issue-flow project, a message that names the bot starts a thread, '
+            'and each new chat is filed under the Hermes project. It belongs in the PM profile."\n'
+            'provides_hooks:\n  - pre_gateway_dispatch\n  - on_session_start\n',
             (PLUGIN / "plugin.yaml").read_text(encoding="utf-8"))
 
 
@@ -458,11 +470,277 @@ class TheAdapterFailsAfterTheThread(Base):
         self.assertEqual([], self.lines)
 
 
+class RpcError(ValueError):
+    """The error of a refused gateway call. Its text is a code of Hermes."""
+
+
+RpcError.__name__ = "GatewayRPCError"
+CHAT, HERMES_PROJECT = "20261226_120000_aaaaaaaa", "p_1a2b3c4d"
+FILED = {**PROJECT, "hermesProject": HERMES_PROJECT}
+NOT_FILED = "issue-flow-channels: a chat of widgets was not filed: "
+
+
+class FilingBase(Base):
+    """The gateway of these tests: `calls` has each call. A call writes state.db, as the real gateway does."""
+
+    def setUp(self):
+        super().setUp()
+        self.bind(FILED)
+        self.db = self.home / "profiles" / "someone" / "state.db"
+        self.sql("CREATE TABLE sessions (id TEXT, runtime_revision INTEGER, project_id TEXT)")
+        self.chat()
+        self.calls, self.homes, self.before, self.error = [], [], [], None
+        self.state, self.env = "ready", {}
+        self.release = threading.Event()
+        self.release.set()
+        test = self
+
+        class Client:
+            async def rpc(self, method, **params):
+                await asyncio.to_thread(test.release.wait, 10)
+                test.calls.append((method, params))
+                if test.before:
+                    test.before.pop(0)()
+                if test.error:
+                    raise test.error
+                revision, = test.sql("SELECT runtime_revision FROM sessions WHERE id = ?", params["session_id"])[0]
+                if revision != params["expected_revision"]:
+                    raise RpcError("revision_conflict")
+                test.sql("UPDATE sessions SET project_id = ?, runtime_revision = runtime_revision + 1 WHERE id = ?",
+                         params["payload"]["project_membership"]["project_id"], params["session_id"])
+
+        @contextlib.asynccontextmanager
+        async def connect_gateway(endpoint=None):
+            self.assertEqual("the endpoint", endpoint)
+            yield Client()
+
+        def discover(home):
+            self.homes.append(home)
+            return Fake(state=self.state, endpoint="the endpoint" if self.state == "ready" else None)
+
+        modules = {"gateway": Fake(), "hermes_cli": Fake(),
+                   "gateway.session_context": Fake(get_session_env=lambda name: self.env.get(name, "")),
+                   "hermes_cli.gateway_client": Fake(connect_gateway=connect_gateway),
+                   "hermes_cli.gateway_runtime": Fake(discover_gateway_endpoint=discover,
+                                                      attachable=lambda found: found.endpoint is not None)}
+        patch = mock.patch.dict(sys.modules, modules)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def sql(self, text, *values):
+        with contextlib.closing(sqlite3.connect(self.db)) as db, db:
+            return db.execute(text, values).fetchall()
+
+    def chat(self, revision=0, project=None):
+        self.sql("DELETE FROM sessions")
+        self.sql("INSERT INTO sessions VALUES (?, ?, ?)", CHAT, revision, project)
+
+    def project(self):
+        return self.sql("SELECT project_id FROM sessions")[0][0]
+
+    def start(self, chat=CHANNEL, parent="", platform="discord"):
+        """Run the hook as Hermes does, for a chat in the channel or in a thread of it."""
+        self.env = {"HERMES_SESSION_CHAT_ID": chat, "HERMES_SESSION_PARENT_CHAT_ID": parent}
+        self.assertIsNone(self.plugin.new_chat_is_filed(session_id=CHAT, model="m", platform=platform))
+
+    def wait(self):
+        for thread in threading.enumerate():
+            if thread.name == "issue-flow-channels":
+                thread.join(10)
+
+    def assert_calls(self, *revisions):
+        self.assertEqual([("session.mutate", {
+            "session_id": CHAT, "request_id": params["request_id"], "expected_revision": revision, "operation": "sidebar",
+            "payload": {"project_membership": {"state": "assigned", "project_id": HERMES_PROJECT}}})
+            for revision, (_, params) in zip(revisions, self.calls, strict=True)], self.calls)
+        ids = [params["request_id"] for _, params in self.calls]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(all(re.fullmatch("[0-9a-f]{32}", one) for one in ids), ids)
+
+    def assert_no_call(self, *lines, project=None, **place):
+        self.start(**place)
+        self.wait()
+        self.assertEqual(([], project, list(lines)), (self.calls, self.project(), self.lines))
+
+
+class ANewChatIsFiled(FilingBase):
+    def test_a_chat_of_the_channel(self):
+        self.start()
+        self.wait()
+        self.assert_calls(0)
+        self.assertEqual((HERMES_PROJECT, []), (self.project(), self.lines))
+        self.assertEqual([self.home / "profiles" / "someone"], self.homes)
+
+    def test_a_chat_of_a_thread_of_the_channel(self):
+        self.start(chat=str(THREAD), parent=CHANNEL)
+        self.wait()
+        self.assert_calls(0)
+        self.assertEqual((HERMES_PROJECT, []), (self.project(), self.lines))
+
+    def test_sends_the_number_of_the_last_change(self):
+        self.chat(revision=4)
+        self.start()
+        self.wait()
+        self.assert_calls(4)
+
+    def test_calls_again_after_a_revision_conflict(self):
+        self.before = [lambda: self.chat(revision=1)]
+        self.start()
+        self.wait()
+        self.assert_calls(0, 1)
+        self.assertEqual((HERMES_PROJECT, []), (self.project(), self.lines))
+
+    def test_a_project_that_comes_before_the_call_stays(self):
+        self.before = [lambda: self.chat(revision=1, project="p_other")]
+        self.start()
+        self.wait()
+        self.assert_calls(0)
+        self.assertEqual(("p_other", []), (self.project(), self.lines))
+
+    def test_gives_up_after_five_conflicts(self):
+        self.before = [lambda n=n: self.chat(revision=n) for n in range(1, 7)]
+        self.start()
+        self.wait()
+        self.assert_calls(0, 1, 2, 3, 4)
+        self.assertEqual((None, [NOT_FILED + "revision_conflict"]), (self.project(), self.lines))
+
+    def test_returns_before_the_call_ends(self):
+        self.release.clear()
+        self.start()
+        self.assertEqual(([], None), (self.calls, self.project()))
+        self.release.set()
+        self.wait()
+        self.assert_calls(0)
+
+    def test_sees_a_new_key_without_a_restart(self):
+        self.bind(PROJECT)
+        self.assert_no_call()
+        self.bind(FILED)
+        self.start()
+        self.wait()
+        self.assert_calls(0)
+
+
+class ANewChatIsNotFiled(FilingBase):
+    def test_another_platform(self):
+        self.assert_no_call(platform="telegram")
+        self.assert_no_call(platform="")
+
+    def test_a_channel_without_a_project(self):
+        self.assert_no_call(chat="1301")
+        self.assert_no_call(chat=str(THREAD), parent="1301")
+
+    def test_a_direct_message(self):
+        self.bind({**FILED, "discordChannel": None}, {**FILED, "discordChannel": ""})
+        self.assert_no_call(chat="1500")
+        self.assert_no_call(chat="")
+
+    def test_a_project_of_another_machine(self):
+        self.bind({**FILED, "owner": "thebeast"})
+        self.assert_no_call()
+
+    def test_an_entry_without_hermes_project(self):
+        for entry in (PROJECT, {**PROJECT, "hermesProject": None}):
+            self.bind(entry)
+            self.assert_no_call()
+
+    def test_a_chat_that_has_a_project(self):
+        for project in (HERMES_PROJECT, "p_other"):
+            self.chat(revision=3, project=project)
+            self.assert_no_call(project=project)
+
+    def test_a_chat_that_a_person_took_out_of_each_project(self):
+        self.chat(revision=3, project="")
+        self.assert_no_call(project="")
+
+    def test_a_broken_registry_gives_one_line(self):
+        self.registry.write_text("{", encoding="utf-8")
+        self.assert_no_call(READ + "it is not JSON (line 1)", chat=str(THREAD), parent=CHANNEL)
+
+
+class TheFilingFails(FilingBase):
+    def assert_line(self, reason, *revisions):
+        self.start()
+        self.wait()
+        self.assert_calls(*revisions)
+        self.assertEqual((None, [NOT_FILED + reason]), (self.project(), self.lines))
+
+    def test_a_code_of_hermes(self):
+        self.error = RpcError("invalid_project")
+        self.assert_line("invalid_project", 0)
+
+    def test_the_text_of_an_error_is_not_in_the_line(self):
+        for error, name in ((RpcError(f"Token {TOKEN}"), "GatewayRPCError"), (ValueError(TOKEN), "ValueError"),
+                            (ConnectionError(TOKEN), "ConnectionError")):
+            with self.subTest(name=name):
+                self.calls.clear()
+                self.lines.clear()
+                self.error = error
+                self.assert_line(name, 0)
+
+    def test_a_gateway_that_takes_no_call_is_not_started(self):
+        self.state = "absent"
+        self.assert_line("absent")
+
+    def test_a_database_that_is_not_there(self):
+        self.db.rename(self.db.with_name("moved"))
+        self.start()
+        self.wait()
+        self.assertEqual(([], [NOT_FILED + "OperationalError"], False), (self.calls, self.lines, self.db.exists()))
+
+    def test_a_hermes_without_the_client(self):
+        with mock.patch.dict(sys.modules, {"hermes_cli.gateway_client": None}):
+            self.assert_line("ModuleNotFoundError")
+
+    def test_a_hermes_without_the_context(self):
+        with mock.patch.dict(sys.modules, {"gateway.session_context": None}):
+            self.assert_no_call("issue-flow-channels: a chat was not filed: ModuleNotFoundError")
+
+
+class TheCommand(FilingBase):
+    """`hermes issue-flow-file-chat <chat> <project>`."""
+
+    def run_command(self, *argv):
+        parser, out = argparse.ArgumentParser(), io.StringIO()
+        self.plugin.file_chat_arguments(parser)
+        code = 0
+        with contextlib.redirect_stdout(out):
+            try:
+                self.plugin.file_chat_command(parser.parse_args(argv))
+            except SystemExit as end:
+                code = end.code
+        self.assertEqual([], self.lines)
+        return code, out.getvalue()
+
+    def test_files_the_chat(self):
+        self.assertEqual((0, '{"project": "p_1a2b3c4d", "filed": true}\n'), self.run_command(CHAT, HERMES_PROJECT))
+        self.assert_calls(0)
+
+    def test_leaves_a_chat_that_has_a_project(self):
+        self.chat(project="p_other")
+        self.assertEqual((0, '{"project": "p_other", "filed": false}\n'), self.run_command(CHAT, HERMES_PROJECT))
+        self.assert_calls()
+
+    def test_prints_the_code_of_a_failure(self):
+        self.error = RpcError("invalid_project")
+        self.assertEqual((1, '{"failed": "invalid_project"}\n'), self.run_command(CHAT, HERMES_PROJECT))
+        self.error = ConnectionError(TOKEN)
+        self.assertEqual((1, '{"failed": "ConnectionError"}\n'), self.run_command(CHAT, HERMES_PROJECT))
+
+
 class Source(unittest.TestCase):
-    def test_uses_only_the_standard_library(self):
+    def test_uses_only_the_standard_library_outside_of_a_call(self):
         text = (PLUGIN / "__init__.py").read_text(encoding="utf-8")
-        self.assertEqual(["asyncio", "dataclasses", "json", "logging", "re", "pathlib"],
-                         re.findall(r"^\s*(?:import|from) (\w+)", text, re.M))
+        self.assertEqual(["asyncio", "contextlib", "contextvars", "dataclasses", "json", "logging", "re", "sqlite3",
+                          "threading", "urllib", "uuid", "pathlib"], re.findall(r"^(?:import|from) (\w+)", text, re.M))
+        self.assertEqual(["hermes_cli.gateway_client", "hermes_cli.gateway_runtime", "gateway.session_context"],
+                         re.findall(r"^ +(?:import|from) ([\w.]+)", text, re.M))
+
+    def test_reads_the_database_and_never_writes_it(self):
+        text = (PLUGIN / "__init__.py").read_text(encoding="utf-8")
+        self.assertEqual(["SELECT runtime_revision, project_id FROM sessions WHERE id = ?"],
+                         re.findall(r'execute\("([^"]+)"', text))
+        self.assertEqual((1, 1), (text.count("sqlite3.connect("), text.count('"?mode=ro"')))
 
 
 if __name__ == "__main__":

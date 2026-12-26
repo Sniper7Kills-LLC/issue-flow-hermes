@@ -109,30 +109,28 @@ class ProbeGuard(unittest.TestCase):
                          (result.returncode, result.stdout, result.stderr))
 
 
-class ThreadPlugin(unittest.TestCase):
-    """The threads of the run come from the plugin of the product, so the run is the check of it (contract 12.79)."""
+class ProductPlugin(unittest.TestCase):
+    """The threads and the filing of the run come from the plugin of the product (contract 12.79 and 12.83)."""
 
-    def test_the_plugin_of_the_spike_has_no_hook_for_a_message(self):
+    def test_the_plugin_of_the_spike_has_no_hook(self):
         class Context:
             def __init__(self):
-                self.hooks = []
+                self.commands = []
 
-            def register_hook(self, name, _):
-                self.hooks.append(name)
-
-            def register_cli_command(self, *_):
-                pass
+            def register_cli_command(self, name, *_):
+                self.commands.append(name)
 
         spec = importlib.util.spec_from_file_location("spike_channels_under_test", SPIKE / "channels-plugin" / "__init__.py")
         module, context = importlib.util.module_from_spec(spec), Context()
         spec.loader.exec_module(module)
         module.register(context)
-        self.assertEqual(["on_session_start"], context.hooks)
+        self.assertEqual(["spike-archive", "spike-tree"], context.commands)
 
-    def test_the_run_installs_the_plugin_of_the_product(self):
+    def test_the_run_uses_the_plugin_and_the_command_of_the_product(self):
         probe = (SPIKE / "probe.py").read_text(encoding="utf-8")
         self.assertIn('PRODUCT = HERE.parent.parent / "plugins" / "issue-flow-channels"\n', probe)
         self.assertIn('plugins={"enabled": ["issue-flow-channels", "spike-channels"]}', probe)
+        self.assertIn('str(HERE.parent.parent / "scripts/projects.py"), "discord", "file-chats"', probe)
 
 
 if __name__ == "__main__":

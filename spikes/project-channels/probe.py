@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -26,7 +27,7 @@ if sorted(line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text
     sys.exit("probe.py: this process has a network. Start it with run.sh. Hermes did not run.")
 
 import hermes_yaml as yaml                                                       # noqa: E402
-from tests.e2e.core.platforms._helpers import Director, GatewayUnderTest, wait_until     # noqa: E402
+from tests.e2e.core.platforms._helpers import Director, GatewayUnderTest, hermetic_env, wait_until     # noqa: E402
 from tests.fakes.fake_llm_provider import FakeLLMServer, Text, ToolCall, write_hermes_home      # noqa: E402
 from tests.fakes.platforms import discord_standin                                # noqa: E402
 
@@ -99,22 +100,29 @@ class Rig:
         (home / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
 
     def add_plugin(self, home):
-        """The plugin of the product makes the threads (12.79). The one of the spike files the chats."""
+        """The plugin of the product makes the threads (12.79) and files the chats (12.83)."""
         shutil.copytree(PRODUCT, home / "plugins" / "issue-flow-channels", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(HERE / "channels-plugin", home / "plugins" / "spike-channels")
-        self.bind(home, None)
         self.configure(home, plugins={"enabled": ["issue-flow-channels", "spike-channels"]})
-        self.register([{"slug": "demo", "discordChannel": PROJECT, "owner": "local"}])
+        self.register()
 
-    def register(self, projects):
-        """The registry of `projects.py`, in the default home."""
+    def register(self, **change):
+        """The registry of `projects.py`, in the default home. Without `hermesProject`, no new chat is filed."""
         path = self.home / "issue-flow" / "projects.json"
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps({"version": 1, "projects": projects}), encoding="utf-8")
+        entry = {"slug": "demo", "path": str(self.root / "repository"), "discordChannel": PROJECT, "owner": "local", **change}
+        path.write_text(json.dumps({"version": 1, "projects": [entry]}), encoding="utf-8")
 
-    @staticmethod
-    def bind(home, project):
-        (home / "plugins/spike-channels/bound.json").write_text(json.dumps({PROJECT: project}), encoding="utf-8")
+    def file_chats(self):
+        """The command of the product for the chats that are there, with the real `hermes`."""
+        hermes = SPIKE / "tools" / "hermes"
+        hermes.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m hermes_cli.main "$@"\n', encoding="utf-8")
+        hermes.chmod(0o755)
+        done = subprocess.run([sys.executable, str(HERE.parent.parent / "scripts/projects.py"), "discord", "file-chats",
+                               "--slug", "demo"], env={**hermetic_env(self.root / "home"), "ISSUE_FLOW_HERMES_BIN": str(hermes)},
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        print("$ projects.py discord file-chats --slug demo")
+        print((done.stdout + done.stderr).strip() + f"\n[exit {done.returncode}]")
 
     def command(self, channel, text, seconds=5):
         """A slash command as text. Hermes answers it without the model."""
@@ -191,7 +199,7 @@ class Rig:
         return f"profile {soul}; channel prompt {'yes' if PROMPT in everything else 'no'}; messages of the person {tokens}"
 
     # ---- what is stored --------------------------------------------------------------------------
-    def rows(self, home, columns="id, chat_id, chat_type, project_id, cwd, end_reason, parent_session_id"):
+    def rows(self, home, columns="id, chat_id, chat_type, project_id, cwd, end_reason, parent_session_id, archived"):
         with sqlite3.connect(f"file:{home / 'state.db'}?mode=ro", uri=True) as db:
             db.row_factory = sqlite3.Row
             return [dict(r) for r in db.execute(f"SELECT {columns} FROM sessions WHERE source='discord' ORDER BY started_at")]
@@ -205,11 +213,7 @@ class Rig:
             for r in rows:
                 parent = f", parent {short.get(r['parent_session_id'], '?')}" if r["parent_session_id"] else ""
                 print(f"     {short[r['id']]}: {self.place(r['chat_id'])}, project {r['project_id']}, cwd {r['cwd']}, "
-                      f"end {r['end_reason']}{parent}")
-
-    def calls(self, home):
-        log = home / "plugins" / "spike-channels" / "calls.log"
-        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+                      f"end {r['end_reason']}{parent}{', archived' if r['archived'] else ''}")
 
     def lines(self, *texts):
         """Print the lines of gateway.log of both homes that have one of the texts, without the time."""
@@ -318,9 +322,9 @@ def part_plugin():
 
 # ---- question 5 to 9: the project -------------------------------------------------------------------
 def file_chat(rig, session_id, project, profile="if-pm"):
-    """File a chat from a process outside the gateway: a command of the plugin calls `session.mutate`."""
-    done = rig.gateway.run_cli("-p", profile, "spike-file", session_id, project)
-    print(f"$ hermes -p {profile} spike-file <chat> {project}")
+    """File a chat from a process outside the gateway: the command of the plugin calls `session.mutate`."""
+    done = rig.gateway.run_cli("-p", profile, "issue-flow-file-chat", session_id, project)
+    print(f"$ hermes -p {profile} issue-flow-file-chat <chat> {project}")
     print((done.stdout + done.stderr).strip().replace(session_id, "<chat>") + f"\n[exit {done.returncode}]")
 
 
@@ -387,37 +391,53 @@ def part_project():
         rig.sessions()
         page(rig)
 
-        title("project 3: the hook on_session_start files each new chat")
-        rig.bind(rig.pm, project)
+        title("project 3: the chats that are there, one of them archived: projects.py discord file-chats")
+        rig.command(PROJECT, "/new")
+        rig.send("after /new", PROJECT)
+        rig.gateway.run_cli("-p", "if-pm", "spike-archive", rig.rows(rig.pm)[1]["id"])
+        rig.sessions()
+        rig.file_chats()
+        rig.sessions()
+        print("a second run")
+        rig.file_chats()
+
+        title("project 4: the hook on_session_start files each new chat")
         rig.command(PROJECT, "/new")
         rig.send("after /new", PROJECT)
         thread = rig.send("a mention", PROJECT, mention=True)["channel_id"]
         time.sleep(3)
         rig.sessions()
-        for line in rig.calls(rig.pm)[-6:]:
-            print("   " + line)
+        rig.lines("issue-flow-channels:")
         tree(rig)
 
-        title("project 4: a restart of the gateway")
+        title("project 5: a restart of the gateway, and a Hermes project that is gone")
+        rig.gateway.stop()
+        rig.file_chats()
         rig.restart()
         rig.send("no mention, after the restart", PROJECT)
         rig.send("no mention, in the thread, after the restart", thread)
+        rig.register(hermesProject="p_unknown")
+        rig.command(PROJECT, "/new")
+        rig.send("after /new", PROJECT)
+        time.sleep(3)
         rig.sessions()
+        rig.lines("issue-flow-channels:")
 
-    title("project 5: a compression that makes a new chat (compression.in_place off)")
+    title("project 6: a compression that makes a new chat (compression.in_place off)")
     with Rig("project-rotate", plugin=["if-pm"], pm={"compression": {"in_place": False}}) as rig:
-        rig.bind(rig.pm, rig.project())
+        rig.register(hermesProject=rig.project())
         compress(rig)
         time.sleep(2)
         rig.sessions()
         page(rig)
 
-    title("project 6: the gateway has not loaded the route")
+    title("project 7: the gateway has not loaded the route, and the plugin is only in the default home")
     with Rig("no-route", route=False, plugin=["default"]) as rig:
         project = rig.project()
         rig.send("no mention", PROJECT)
         rig.sessions()
         file_chat(rig, rig.rows(rig.home)[-1]["id"], project, profile="default")
+        rig.file_chats()
         print("the route is written, and the gateway starts again")
         rig.configure(rig.home, gateway={"profile_routes": ROUTES})
         rig.restart()

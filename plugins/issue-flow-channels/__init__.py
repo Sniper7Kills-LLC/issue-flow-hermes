@@ -1,16 +1,26 @@
-"""issue-flow-channels: in the Discord channel of a project, a mention of the bot starts a thread (contract 12.79).
+"""issue-flow-channels: two hooks and a command for the Discord channels of the projects.
 
-The hook `pre_gateway_dispatch` sees each message before Hermes checks who may use the bot. So the hook asks that check
-itself before it makes a thread. In each other case it returns nothing, and Hermes answers as it does without the plugin.
+A mention of the bot starts a thread (contract 12.79). The hook `pre_gateway_dispatch` sees each message before Hermes
+checks who may use the bot. So the hook asks that check itself before it makes a thread. In each other case it returns
+nothing, and Hermes answers as it does without the plugin.
+
+A new chat is filed under the Hermes project of the channel (contract 12.83). The hook `on_session_start` does it for a
+new chat, and the command `hermes issue-flow-file-chat` for one that is there. The gateway writes, never the plugin.
 
 The plugin belongs in the home of the PM profile. The hooks of another home do not see these messages (contract 12.76).
 """
 
 import asyncio
+import contextlib
+import contextvars
 import dataclasses
 import json
 import logging
 import re
+import sqlite3
+import threading
+import urllib.parse
+import uuid
 from pathlib import Path
 
 NAME = "issue-flow-channels"
@@ -18,6 +28,8 @@ LENGTH = 80             # characters of a thread name; Discord takes at most 100
 ARCHIVE = 1440          # minutes without a message, as Hermes sets it for its own threads
 SECONDS = 30            # Hermes sets no limit for this hook, and discord.py waits as long as a rate limit lasts
 SKIP = {"action": "skip", "reason": "issue-flow: a thread was made for the mention"}
+TRIES = 5               # another change of the chat can come between the look and the call
+CODE = re.compile(r"[a-z][a-z_]{0,79}")
 MARKUP = re.compile(r"<(@[!&]?|#)(\d+)>|<a?(:\w+:)\d+>|<(/[^:<>]+):\d+>")
 LINK = re.compile(r"<?https?://(?:\w+\.)?discord(?:app)?\.com/channels/[\w@/]+>?")     # a channel or a message, by its ids
 
@@ -26,14 +38,19 @@ log = logging.getLogger(__name__)       # Hermes loads a plugin below `hermes_pl
 
 # ---- the projects ----------------------------------------------------------------------------
 
+def own_home():
+    """The Hermes home that has this plugin in its folder `plugins`."""
+    return Path(__file__).absolute().parents[2]
+
+
 def default_home():
     """The Hermes home that has the profiles. The plugin is in `<home>/plugins/` or in `<home>/profiles/<name>/plugins/`."""
-    home = Path(__file__).absolute().parents[2]
+    home = own_home()
     return home.parent.parent if home.parent.name == "profiles" else home
 
 
-def project_of(channel):
-    """The entry of the project that this machine owns and that has the channel, or None.
+def project_of(*channels):
+    """The entry of the project that this machine owns and that has one of the channels, or None.
 
     It reads projects.json for each call, so a new binding needs no restart. A file that cannot be read gives one line
     in the log.
@@ -52,7 +69,7 @@ def project_of(channel):
     if not isinstance(projects, list) or not all(isinstance(entry, dict) for entry in projects):
         return unreadable("it has no list of projects")
     for entry in projects:
-        if entry.get("discordChannel") == channel and (entry.get("owner") or "local") == "local":
+        if entry.get("discordChannel") in channels and (entry.get("owner") or "local") == "local":
             return entry
     return None
 
@@ -181,7 +198,102 @@ async def mention_starts_a_thread(event=None, gateway=None, **_):
     return dict(SKIP)
 
 
+# ---- the Hermes project of a chat ------------------------------------------------------------
+
+class GatewayState(Exception):
+    """The gateway takes no call now. The text is the state that Hermes names, for example `absent`."""
+
+
+def code_of(error):
+    """What a line says about an error: a code of Hermes, or the name of the class. Never the text of another error."""
+    if type(error).__name__ in ("GatewayRPCError", "GatewayState") and CODE.fullmatch(str(error)):
+        return str(error)
+    return type(error).__name__
+
+
+def stored(chat):
+    """(number of the last change, project) of a chat, as the gateway stored them.
+
+    No gateway method gives the project of a chat of Discord, so this reads state.db, read-only. The project is None
+    when the chat has none. It is an empty text when a person took the chat out of each project. A chat that is not
+    there gives (0, None), and then the gateway refuses the call.
+    """
+    uri = "file:" + urllib.parse.quote(str(own_home() / "state.db")) + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
+        return db.execute("SELECT runtime_revision, project_id FROM sessions WHERE id = ?", (chat,)).fetchone() or (0, None)
+
+
+async def file_chat(chat, project):
+    """File a chat that has no project. Returns (the project that the chat has now, True when this call filed it).
+
+    The gateway takes the call only with the number of the last change. So a project that a person sets between the look
+    and the call stays: the gateway answers `revision_conflict`, and the next look sees that project.
+    """
+    from hermes_cli.gateway_client import connect_gateway
+    from hermes_cli.gateway_runtime import attachable, discover_gateway_endpoint
+    found = await asyncio.to_thread(discover_gateway_endpoint, own_home())
+    if not attachable(found):           # without an endpoint, connect_gateway starts a gateway
+        raise GatewayState(found.state)
+    async with connect_gateway(endpoint=found.endpoint) as client:
+        for left in reversed(range(TRIES)):
+            revision, current = stored(chat)
+            if current is not None:
+                return current, False
+            try:
+                await client.rpc("session.mutate", session_id=chat, request_id=uuid.uuid4().hex,
+                                 expected_revision=revision, operation="sidebar",
+                                 payload={"project_membership": {"state": "assigned", "project_id": project}})
+                return project, True
+            except ValueError as error:
+                if str(error) != "revision_conflict" or not left:
+                    raise
+
+
+def new_chat_is_filed(session_id=None, platform="", **_):
+    """The hook `on_session_start`. The filing runs in a thread of its own, so the answer does not wait for it."""
+    try:
+        if platform != "discord" or not session_id:
+            return
+        # Hermes gives the hook no channel. The context of the turn has it.
+        from gateway.session_context import get_session_env
+        places = [get_session_env(name) for name in ("HERMES_SESSION_CHAT_ID", "HERMES_SESSION_PARENT_CHAT_ID")]
+        entry = project_of(*filter(None, places))
+        if entry is None or not entry.get("hermesProject"):
+            return
+        # The context names the profile, so the line comes into the log of that profile.
+        threading.Thread(target=contextvars.copy_context().run, args=(file_new_chat, session_id, entry),
+                         name=NAME, daemon=True).start()
+    except Exception as error:
+        log.warning("%s: a chat was not filed: %s", NAME, code_of(error))
+
+
+def file_new_chat(chat, entry):
+    try:
+        asyncio.run(file_chat(chat, entry["hermesProject"]))
+    except Exception as error:
+        log.warning("%s: a chat of %s was not filed: %s", NAME, entry.get("slug"), code_of(error))
+
+
+def file_chat_arguments(parser):
+    parser.add_argument("chat", help="the id of the chat")
+    parser.add_argument("project", help="the id of the Hermes project (p_...)")
+
+
+def file_chat_command(args):
+    """`hermes issue-flow-file-chat <chat> <project>`, for `projects.py discord file-chats`. It prints one JSON line."""
+    try:
+        project, filed = asyncio.run(file_chat(args.chat, args.project))
+    except Exception as error:
+        print(json.dumps({"failed": code_of(error)}))
+        raise SystemExit(1)
+    print(json.dumps({"project": project, "filed": filed}))
+
+
 def register(ctx):
-    add = getattr(ctx, "register_hook", None)
-    if callable(add):
-        add("pre_gateway_dispatch", mention_starts_a_thread)
+    hook, command = getattr(ctx, "register_hook", None), getattr(ctx, "register_cli_command", None)
+    if callable(hook):
+        hook("pre_gateway_dispatch", mention_starts_a_thread)
+        hook("on_session_start", new_chat_is_filed)
+    if callable(command):
+        command("issue-flow-file-chat", "File one chat under a Hermes project (issue-flow).", file_chat_arguments,
+                file_chat_command)
