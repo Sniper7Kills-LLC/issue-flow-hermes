@@ -3032,7 +3032,9 @@ Hermes counts children only in a single-query session (`_oneshot_spawn_budget` i
 an operator has no such limit.
 
 **The change is text only.** No script and no plugin changes. The rules for a run with an
-operator stay. The changed files:
+operator stay. 12.48 extends this section: the paths of a worker, the limits for a child, the
+build in a check, the status issue of the PM, the stop of a worker and the companion skills.
+The changed files:
 
 | File | What it says now |
 |---|---|
@@ -3812,6 +3814,7 @@ with neither behaves as before.
 **The rules.** The PM skill holds them in the section `A project that is part of a plan`:
 
 1. `docs/specs/program/` is a read-only copy of the main plan. No worker and no PM changes it.
+   A wrong text there is no `type:spec-update` issue of this repository (12.48).
 2. A change that a project needs in another one is an issue on the repository of the other
    one. The PM searches the open issues there first. When one asks for the change, the PM uses
    it. Otherwise the PM creates one issue with the label `from:<slug>` and no `status:` label.
@@ -4687,7 +4690,8 @@ and not removed.
   (12.46) give the startup command.
 - The verifier leaves its screenshot at the path that `capture_screenshot()` prints. That path is
   outside the directory, so the PM can still read it after `verify-verdict`.
-- `issue-flow-checker` allows at most one copy of the repository for one run. The guard blocks
+- `issue-flow-checker` allows at most one copy of the repository for one run. The one exception
+  is the copy of the base for a failed build (12.48). The guard blocks
   `git clone` and `git worktree add`, because both can change git state. So the copy comes from
   `git archive`, and the guard did not change:
 
@@ -5005,7 +5009,73 @@ Tests:
 
 ### 12.48 Skill rules from the runs of 2026-12-25
 
-Reserved for issue #78. Not built yet.
+This section extends 12.28 (a run without an operator) and 12.36 (projects of one plan).
+
+**Causes.** The runs of 2026-12-25 showed seven faults:
+
+1. A worker did `cd` into another directory. The file tools take a relative path from the
+   directory of the shell, so its parallel `patch` calls failed. Three runs of one card ended
+   with no progress, and 650 changed lines had no commit.
+2. A review child ran a forbidden kind of script. Nobody told the child the limits of the
+   brief.
+3. A member broke the production build while the tests, lint and typecheck were green. The
+   checker ran `testCommand` only.
+4. The PM did not read the comments of its own status issue. It worked two hours against a
+   limit that was written there.
+5. `hermes kanban block` did not stop a worker that ran. An `unblock` at that moment gives two
+   writers in one worktree.
+6. `project-review` and `spec-maintenance.md` sent each wrong text under `docs/specs/` to a
+   `type:spec-update` issue, also a text in the read-only `docs/specs/program/`.
+7. Phase 0 could load `project-planner` or `project-inherit` in an unattended run. Both ask
+   with `clarify`.
+
+**The change is text only.** No script and no plugin changes.
+
+**Worker** (`issue-flow-worker`).
+
+- The four file tools (`read_file`, `write_file`, `patch`, `search_files`) get absolute paths.
+  A path in the worktree starts with the worktree root that `pwd` printed at the start. A file
+  in the scratch directory or the skill directory gets the full path of that directory.
+- A shell command uses relative paths from the worktree root. The shell never leaves the
+  worktree with `cd`. For another directory the worker uses `git -C` or the `workdir` of one
+  call.
+- The first commit comes after the first slice that passes its test, and a push follows it.
+- The prompt of each child holds the limits of the brief in full: the forbidden commands, the
+  forbidden paths and what is refused.
+
+**Checker** (`issue-flow-checker`).
+
+- The brief has a new optional field: `buildCommand: <the project's build command>`.
+- With the field, the checker runs it once after the tests, in the worktree, and keeps the
+  result in `testsRun`. Without the field nothing changes.
+- When the build fails, the checker runs it on the base, too, in a second copy from
+  `git archive <base>`. This is the one exception to the rule of one copy.
+- The base has the failure when its build fails with the same error. Then no status changes,
+  and `notes` names the failure.
+- A failed build that the base does not have makes `unmet` each criterion that the failing
+  change belongs to. When the checker cannot tell which one, it is each criterion that the
+  change delivers code for. The evidence holds the last lines of the build output.
+
+**PM** (`issue-flow-pm`).
+
+- Stage C1 step 1c: the check brief gets `buildCommand` when the project has a build that runs
+  without credentials (Phase 0 step 6 finds it).
+- Stage A0 step 1: in each sweep the PM reads the new comments of its own `flow:status` issue.
+  A limit or a decision there holds from then on. It is no run instruction: `prAuthority` and
+  the gates stay as they are.
+- Stage A0 step 3: `hermes kanban block` does not stop a run. The PM uses `reclaim`, and
+  queues the card again only when its process is gone.
+- *Unattended run* point 1: the PM does not load a companion skill that asks the operator.
+  For an unfinished plan it schedules nothing, parks one card `WILL: go on with the plan`
+  with the stage and the open questions, and ends the run. Phase 0 step 4 names this rule.
+
+**The copy of the main plan** (`project-review`, `references/spec-maintenance.md`). A wrong
+text in `docs/specs/program/` is no `type:spec-update` issue of this repository. The change
+goes to the owner of the idea (12.36, rule 4).
+
+**Tests**, in `tests/test_skill_texts.py`: `RunRulesTest`. It asserts the sentences of the
+rules, each in the part of the skill where the rule stands. Not run live at the time of
+writing: a session with these texts.
 
 ### 12.49 The worker limit in `cards.py`
 
