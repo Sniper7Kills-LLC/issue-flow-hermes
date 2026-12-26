@@ -6463,3 +6463,11 @@ is never automatic, and its pull request goes through the same gates.
 `BatchGateTest` and `BatchingReferenceTest`. `PromotionTest` reads the auditor command with the parser
 of `cards.py`. `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing:
 a refused merge, and a promotion.
+
+### 12.61 The earlier layouts of an idea that is added again
+
+Reserved for issue #113. Not built yet.
+
+### 12.62 The hold on dev during a promotion
+
+Reserved for issue #114. Not built yet.
