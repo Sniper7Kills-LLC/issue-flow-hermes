@@ -3254,8 +3254,9 @@ every entry in `skipped`.
 
 **After a new commit of the plan** (an amendment, 12.33) the status is `approved` again. Entries
 without a project are made as above. For each project of the idea the command compares
-`docs/specs/program/README.md` on the target branch with the text for the new commit. The target branch is
-`dev` of `origin` when it exists, else the default branch. When the text differs or is missing, the command replaces the whole
+`docs/specs/program/README.md` on the target branch with the text for the new commit. The target
+branch is `dev` of `origin` when it exists, else the default branch. When the text differs or is
+missing, the command replaces the whole
 folder in one commit `spec: main plan of <idea slug> at <sha7> [skip ci]` and pushes it to that
 branch. A file that is gone from the plan is gone there too. The commit is made in a temporary
 worktree at the head of that branch. So the checkout, the uncommitted files and the branches of the
