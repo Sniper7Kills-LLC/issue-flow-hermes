@@ -1160,7 +1160,7 @@ A discussion that ended at the room's limit (`bounded`) does not change the deri
 | `idea plan --slug S` | Allowed in stage `idea`, `clarifications` or `review` with a valid queue. Each open question becomes `assumed` (`answer.option` = the recommended option, or null) and is committed (`assumptions: plan`); post the PLAN message; set `stage` `plan`. With `blockingOpen` > 0 it needs `--force` and says how many blocking questions it will assume. | `{"slug", "assumed": n, "seq": n}` |
 | `idea approve --slug S` | Allowed when `process.action` is `approve`. Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. | `{"slug", "commit": sha, "seq": n}` |
 
-`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33).
+`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33). `idea approve` refuses a plan with an uncommitted change below `docs/specs/` (12.56).
 
 **Stage messages** (`<pm>` = the lead's handle; exact text, `<...>` filled in; a message
 over 8000 characters is cut in the answer list with a line `(N more: see questions.json)`).
@@ -5882,7 +5882,8 @@ Everyone can read the part of the plan in: web-kit.
 
 The dry run and the run compare two commits of the planning folder: `approvedCommit` and the newest one. They
 compare the files that a hand-off uses, all below `docs/specs/`: `spec.md`, `repositories.json`, the feature
-files of the layout, `features/` and `pages/`. Links do not count (12.32).
+files of the layout, `features/` and `pages/`. Links do not count (12.32). `idea approve` refuses
+uncommitted changes of the plan, so `approvedCommit` holds the files that were there at the approval (12.56).
 
 - The layout of each commit says which feature files belong to it. So a file that came into the layout, or left
   it, is named, also when its text is the same in both commits.
@@ -5997,3 +5998,44 @@ The plugin version does not change.
 - `tests/test_transfer.py` `SharedBranches`: `releases`, `release-notes` and `my/release/1` are pushed. A
   name that differs only in its case is pushed.
 - `tests/test_skill_texts.py` `PlanProjectPmTest`: the sentence of the skill.
+
+### 12.56 `idea approve` refuses a plan with uncommitted changes
+
+This section extends 12.8, 12.31 and 12.54.
+
+**Cause** (issue #99). `idea approve` stored the newest commit of the planning folder as `approvedCommit`.
+It read the spec status and `repositories.json` from the files, and it did not look for uncommitted changes.
+So the operator could approve an edit that no commit held. The lead then committed the edit together with
+the status `approved`. Each hand-off stopped with `the plan changed after its approval at ...` (12.54),
+although the operator had approved that text. The only way out was an amendment.
+
+**Behaviour.** `idea approve` refuses before it posts or stores anything. It does so after the checks of
+12.8 and in two cases, each with the text of 12.31:
+
+- The planning folder has an uncommitted change or an untracked file below `docs/specs/`.
+  `docs/specs/review-comments.md` does not count (12.52). A change outside `docs/specs/` does not count.
+  A file that git ignores does not count here, so ignored rendered files do not stop the approval.
+- git does not hold `spec.md`, `repositories.json` or a feature file of the layout, because it ignores the
+  file.
+
+```
+projects.py: the planning folder has uncommitted changes: docs/specs/features/a.md
+```
+
+The paths are joined with `, `. After a commit of the change, the same command approves the plan. A file
+that git ignores needs `git add -f`.
+
+The approval does not check the layout for problems and does not call `gh`. The hand-off does (12.31).
+
+**The route** `POST /ideas/{slug}/approve` gives status 409, as the hand-off does. The reason is the line of
+the script.
+
+The plugin version does not change.
+
+#### Tests
+
+- `tests/test_ideas.py` `ApproveTests`: an edited feature file, a new file, an ignored feature file, and an
+  ignored `spec.md` with an ignored `repositories.json`. Each refusal has the whole line, posts nothing and
+  keeps the registry. The approval after the commit. An open and a removed review comment, an ignored
+  rendered file and changes outside `docs/specs/` do not stop the approval.
+- `tests/test_idea_routes.py` `PlanAndApproveRoutes`: the status and the reason of the route.
