@@ -158,7 +158,9 @@ def status_for(message):
                 r"the spec of idea '|the planning folder has uncommitted changes: |the repository layout has \d+ problem|"
                 r"a hand-off of idea '[^']*' runs already$|the plan changed while it was read; |"
                 r"the plan changed after its approval at |the plan changed since you read it at |"
-                r"the approved commit of idea ')", message) or re.search(
+                r"the approved commit of idea '|"
+                # The names of the files can hold any words (contract 12.64).
+                r"no repository of the plan has these files: )", message) or re.search(
                 r": the clients .* name the GitHub owner |exists and has commits; it is not a project of this idea|"
                 r": \S+ is (the repository of the project '|\w+, but the layout says )|"
                 r": the slug '[^']*' belongs to another project|: the path .* belongs to the project '", message):

@@ -6714,7 +6714,15 @@ The texts of 12.59 and the one above show an address without its user and passwo
 `#`. An `@` after that place can be the end of a password that holds a `?` or a `#`. Then the address is shown only
 when the part before is a host, an owner and a name, and nothing else. Otherwise the text shows `***`.
 
-The plugin and its version do not change.
+#### The page
+
+`status_for` in `plugins/issue-flow-projects/dashboard/plugin_api.py` gives status 409 for
+`projects.py: no repository of the plan has these files: ...`, with both ends of the text. Without this rule the
+page showed the refusal as a fault of the server (status 500). The routes of the approval, of the dry run and of
+the hand-off pass the whole line on. The rule comes before those that look for words anywhere in the line, because
+the name of a file can hold any words.
+
+The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json`.
 
 #### Tests
 
@@ -6736,4 +6744,7 @@ The plugin and its version do not change.
   private entry.
 - `tests/test_handoff.py` and `tests/test_transfer.py` `PushAddress`: the refusals of 12.59 with
   `?access_token=secret` and `#secret`. What a text shows of an address.
+- `tests/test_idea_routes.py` `PlanAndApproveRoutes` and `HandOffRoute`: status 409 and the whole line for the
+  approval, the dry run and the hand-off, also with file names that hold the words of other rules.
+- `tests/test_projects_plugin.py` `Manifest`: the version in both files.
 - `tests/test_skill_texts.py` `PlannerLayoutTest`: the sentences of the skill.

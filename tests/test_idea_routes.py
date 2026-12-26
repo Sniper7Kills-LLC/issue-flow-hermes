@@ -117,6 +117,10 @@ class Fake(PluginBase):
 GOOD = {"answers": [{"id": "Q1", "option": "a", "text": None}, {"id": "Q12", "option": None, "text": "Our own way."}],
         "note": "Thanks.\nSecond line é 日本"}
 READ = {"commit": "1a2b3c4d" * 5}
+# File names with the words of rules that give 400, 404, 500, 502 and 503.
+UNNAMED_FILES = ("docs/specs/features/is not valid.md, docs/specs/features/no idea with slug.md, "
+                 "docs/specs/features/x; 1 of 3 repositories are done; run the same command again to continue, "
+                 "docs/specs/features/cannot reach Discord.md, docs/specs/features/no saved SSH machine.md")
 
 
 class QuestionRoutes(Fake):
@@ -273,6 +277,14 @@ class PlanAndApproveRoutes(Fake):
             with self.subTest(line=line), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
                 err = self.error(self.api.approve_idea, "inventory", READ)
                 self.assertEqual((err.status, err.detail), (409, line))
+
+    def test_approve_gives_409_for_a_feature_file_that_no_entry_names(self):
+        """Contract 12.64. The names of the files hold the words of other rules."""
+        for files in ("docs/specs/features/02-vault.md, docs/specs/features/03-keys.md", UNNAMED_FILES):
+            line = (f"projects.py: no repository of the plan has these files: {files}; name each one in "
+                    "docs/specs/repositories.json, or delete it")
+            with self.subTest(files=files), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
+                self.assertEqual(self.api.dispatch("POST", "/ideas/inventory/approve", READ), (409, {"detail": line}))
 
     def test_continue_is_one_call_and_has_no_body(self):
         seen = self.timeouts()
@@ -882,6 +894,19 @@ class HandOffRoute(Fake):
             with self.subTest(message=message), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
                 err = self.error(self.api.hand_off_idea, "inventory", {"only": ["a"]})
                 self.assertEqual((err.status, err.detail), (status, line))
+
+    def test_the_dry_run_and_the_hand_off_give_409_for_a_feature_file_that_no_entry_names(self):
+        """Contract 12.64. The names of the files hold the words of other rules."""
+        dry = [*self.COMMAND, "--dry-run"]
+        for files in ("docs/specs/features/02-vault.md", UNNAMED_FILES):
+            line = (f"projects.py: no repository of the plan has these files: {files}; name each one in "
+                    "docs/specs/repositories.json, or delete it, and approve the change with idea amend")
+            for body, run in (({"dryRun": True}, dry), ({}, dry), ({"only": ["a"]}, [*self.COMMAND, "--only=a"])):
+                with self.subTest(files=files, body=body), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
+                    self.log.unlink(missing_ok=True)
+                    self.assertEqual(self.api.dispatch("POST", "/ideas/inventory/hand-off", body),
+                                     (409, {"detail": line}))
+                    self.assertEqual([self.tail(r) for r in self.runs()], [run])
 
     def test_a_run_that_stops_gives_the_warnings_of_the_part_that_is_done(self):
         """Contract 12.52. The status is the one of the line, whatever a warning says."""
