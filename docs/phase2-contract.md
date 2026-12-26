@@ -3101,7 +3101,8 @@ Then come the problems of the layout. A file of the plan that git ignores (`spec
 `repositories.json` or a feature file of the layout) is refused with the same text of uncommitted
 changes, because no commit holds it. Then come an unknown name of `--only`
 (`no repository named <name> in the layout`) and the clients. `--only` takes the `name` of each
-entry, joined with `,`. The layout is always checked as a whole.
+entry, joined with `,`. The layout is always checked as a whole. When the plan gets a new commit
+during these checks, the text is `the plan changed while it was read; run the same command again`.
 
 The planning agent writes the folder. So `git` runs there with `core.fsmonitor=false`. The problem
 message of the layout hides a credential in a URL and replaces each control character with a space.
@@ -3142,9 +3143,11 @@ of the idea.
 | Commits, and no project of this idea | `<owner>/<name> exists and has commits; it is not a project of this idea` |
 | Another project has the slug | `the slug '<slug>' belongs to another project` |
 | Another project has the path | `the path <path> belongs to the project '<slug>'` |
+| Another project has the repository | `<owner>/<name> is the repository of the project '<slug>'` |
+| An empty repository that more people can read than the layout says, because the seed holds the whole plan | `<owner>/<name> is <visibility>, but the layout says <visibility>` |
 
 The command reads GitHub with these calls, all of them reads:
-`gh repo view <owner>/<name> --json isEmpty`, and for a repository that is not empty
+`gh repo view <owner>/<name> --json isEmpty,visibility`, and for a repository that is not empty
 `gh api repos/<owner>/<name>/commits?per_page=2`, `.../branches?per_page=2` and `.../contents`
 (GitHub REST, "List commits" and "Get repository content"). The commit of the first call gives the
 committer and the message, so no further call reads them. A commit without a committer is not one
@@ -3182,6 +3185,8 @@ refusals come next, each with exit 1 and before any write:
 | Entries in the state `refused`, joined with `; ` | `<name>: <reason of 12.31>` |
 | `--discord-create` without a bot token or without the PM profile | the texts of `add` |
 | Another hand-off of the idea runs now | `a hand-off of idea '<slug>' runs already` |
+| Two feature files of an entry get the same path in the seed | `the repository layout has 1 problem: <name>: two feature files get the path docs/specs/<path>` |
+| A text of an entry holds half of a character | `the repository layout has 1 problem: <name>: a text of the entry is not valid Unicode` |
 
 `--only` leaves the other entries out, so a refused entry among them does not stop the command. An
 advisory lock on the planning folder keeps a second hand-off out. The registry lock is held for one
@@ -3199,7 +3204,9 @@ Each step sees by itself that it is done, so each is safe to run again.
 4. **The seed**: one commit `spec: seed from <idea slug> at <sha7>` on the default branch, pushed.
    A repository without a commit gets the branch that its clone names. When the newest commit of
    the default branch is a seed of this idea, the step is done. Then a clone that has the default
-   branch checked out goes forward to it.
+   branch checked out goes forward to it. A clone that could not do that is a failure before the
+   push. It has a commit on that branch that `origin` does not have, or a changed or untracked file
+   below `docs/specs/`: `the clone at <path> has work on <branch> that is not on origin; move it away first`.
 5. **The project**: the board, the local file, the registry entry and the Hermes project, as `add`
    makes them. A channel is made only with `--discord-create`; its name is the slug. The entry has
    two more keys, `idea` and `component` (the `name` of the entry). The same write adds the slug to
@@ -3262,9 +3269,11 @@ branch. A file that is gone from the plan is gone there too. The commit is made 
 worktree at the head of that branch. So the checkout, the uncommitted files and the branches of the
 clone stay as they are. `docs/specs/spec.md` and `docs/specs/features/` are never changed.
 
-- Without `--only`, a project whose entry left the layout gets the new copy too. Its name is its
+- Without `--only`, a project whose entry left the layout gets the new copy too. Its key `idea` must
+  name the idea: the slug of a removed project can belong to another repository now. Its name is its
   `component`, or else its slug.
-- With `--only`, the copies of the other projects are not checked. A run without it replaces them.
+- With `--only`, the copies of the other projects are not checked, and `handedOffCommit` can still
+  become the new commit. A run without `--only` replaces the other copies.
 - A project of another machine is in `skipped`, with the warning `<name>: the project is owned by
   machine '<id>'; its copy of the main plan was not checked`.
 - A project without its clone is a failure: `there is no clone at <path>`.
@@ -3329,15 +3338,15 @@ No test reads a real idea. GitHub is a folder of bare repositories behind the fa
 
 - `tests/test_handoff.py` `HandOff`: the exact output, entries, client and idea; the seed commit, each
   file and the whole seeded spec; the real `render-spec.py` on each seeded spec; a repository without
-  a commit; a refused entry, and `--only` for the others; a second run that writes nothing; the
-  lock; `--discord-create`.
+  a commit; a refused entry, and `--only` for the others; a second run that writes nothing; a layout
+  that gives no seed; a plan that changes during the check; the lock; `--discord-create`.
 - `Failures`: a failure at the creation, at the push and at the registration of the second entry, with
-  the exact text; the next run ends as a run without a failure. A newer plan after a failure; no
-  git identity.
+  the exact text; the next run ends as a run without a failure. A newer plan after a failure; a clone
+  with work of its own; no git identity.
 - `NewCommitOfThePlan`: the new copy on `dev` and on the default branch, a removed file, and an
   unchanged clone with another branch and uncommitted files; a new entry; an entry that left the
-  layout; a project of another machine; a missing clone; a link.
-- `States`: a repository with only the seed is `empty`.
+  layout; the slug of a removed project; a project of another machine; a missing clone; a link.
+- `States`: a repository with only the seed is `empty`; the visibility; the repository of another project.
 - `tests/test_planning_guard.py` `CopyOfTheMainPlan` and `Wire`: both kinds of session, the exact
   messages, and the writes that stay allowed.
 - `tests/test_idea_routes.py` `HandOffRoute`: the arguments, the time limits, each 400 and each

@@ -4,7 +4,7 @@ $FAKE_GH_SOURCE into DEST, then points `origin` at URL (as the real gh does). Ca
 $FAKE_GH_LOG, one JSON argv per line. `FAKE_GH_FAIL=1` makes every call fail; FAKE_GH_FAIL_ON="repo clone"
 makes the calls that start with those words fail.
 `repo view OWNER/NAME` succeeds when the name is in $FAKE_GH_EXISTS (comma list), else fails like gh;
-`repo view OWNER/NAME --json isEmpty` and `api repos/...` are described at their branches.
+`repo view OWNER/NAME --json isEmpty,visibility` and `api repos/...` are described at their branches.
 `repo create` succeeds (and prints the URL); `api user` prints {"login": $FAKE_GH_LOGIN or "me"};
 `api user/orgs` prints one {"login": ...} for each name of $FAKE_GH_ORGS (comma list).
 `issue list` is described at its branch. `label list|create` and `issue create` keep their state in the JSON file
@@ -36,6 +36,7 @@ def real_repositories(root, argv):
         tree = git("--git-dir", bare, "mktree", text=f"100644 blob {blob}\tREADME.md\n")
         commit = git("--git-dir", bare, "commit-tree", "-m", "Initial commit", tree, GIT_COMMITTER_NAME="GitHub")
         git("--git-dir", bare, "update-ref", "refs/heads/main", commit)
+        git("--git-dir", bare, "config", "fake.visibility", argv[3].removeprefix("--"))
         print("https://github.com/" + name)
         sys.exit(0)
     if not os.path.isdir(bare):
@@ -47,7 +48,8 @@ def real_repositories(root, argv):
         sys.exit(0)
     heads = git("--git-dir", bare, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
     if argv[:2] == ["repo", "view"]:
-        print(json.dumps({"isEmpty": not heads}))
+        visibility = git("--git-dir", bare, "config", "--default", "private", "fake.visibility")
+        print(json.dumps({"isEmpty": not heads, "visibility": visibility.upper()}))
     elif what == "branches":
         print(json.dumps([{"name": head} for head in heads][:2]))
     elif what == "contents":
@@ -133,11 +135,13 @@ if argv[:2] == ["issue", "create"]:
     print(url)
     sys.exit(0)
 if argv[:2] == ["repo", "view"]:
-    # $FAKE_GH_REPOS: {"owner/name": {"commits": n, "branches": n, "files": [root names]}}; 0 commits is empty.
+    # $FAKE_GH_REPOS: {"owner/name": {"commits": n, "branches": n, "files": [root names], "visibility": "PRIVATE"}};
+    # 0 commits is empty.
     # The commits are those of GitHub unless "message" or "login" says otherwise; "login": null gives no committer.
     known = json.loads(os.environ.get("FAKE_GH_REPOS", "{}"))
-    if argv[3:] == ["--json", "isEmpty"] and argv[2] in known:
-        print(json.dumps({"isEmpty": not known[argv[2]].get("commits", 0)}))
+    if argv[3:] == ["--json", "isEmpty,visibility"] and argv[2] in known:
+        print(json.dumps({"isEmpty": not known[argv[2]].get("commits", 0),
+                          "visibility": known[argv[2]].get("visibility", "PRIVATE")}))
         sys.exit(0)
     if argv[2] in os.environ.get("FAKE_GH_EXISTS", "").split(","):
         print(json.dumps({"name": argv[2]}))

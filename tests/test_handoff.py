@@ -149,7 +149,7 @@ class DryRun(HandOffBase):
         before = self.snapshot()
         self.assertEqual(self.ok(*self.ARGS), self.expected())
         self.assertEqual(self.snapshot(), before)
-        self.assertEqual(self.gh_calls(), [["repo", "view", name, "--json", "isEmpty"] for name in
+        self.assertEqual(self.gh_calls(), [["repo", "view", name, "--json", "isEmpty,visibility"] for name in
                                            ("acme/inventory-api", "acme/inventory-web", "acme-labs/stock-scanner")])
         self.assertEqual(self.calls(), [])
 
@@ -417,6 +417,22 @@ class States(HandOffBase):
                                ("spec: seed from inventory at 0123abcd", "refused")):
             with self.subTest(message=message):
                 self.assertEqual(self.one(commits=2, message=message, login="octo"), state)
+
+    def test_a_repository_that_more_people_can_read_than_the_layout_says(self):
+        for wanted, found, state, reason in (
+                ("private", "PUBLIC", "refused", "acme/tool is public, but the layout says private"),
+                ("mirrored", "INTERNAL", "refused", "acme/tool is internal, but the layout says private"),
+                ("internal", "PUBLIC", "refused", "acme/tool is public, but the layout says internal"),
+                ("internal", "PRIVATE", "empty", None), ("public", "PUBLIC", "empty", None)):
+            with self.subTest(wanted=wanted, found=found):
+                self.write_layout([{"name": "tool", "owner": "acme", "visibility": wanted}])
+                self.github(acme__tool={"commits": 0, "visibility": found})
+                self.assertEqual(self.states(), [("tool", state, reason)])
+
+    def test_the_repository_of_another_project(self):
+        self.project("api", "Acme/inventory-api")
+        self.assertEqual(self.states()[0], ("inventory-api", "refused",
+                                            "acme/inventory-api is the repository of the project 'api'"))
 
 
 # ---- the writes (contract 12.32) --------------------------------------------------------------
@@ -686,6 +702,30 @@ Python 3.14
         after = self.snapshot()
         self.assertEqual({k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}, set())
 
+    def test_a_layout_that_gives_no_seed_is_refused_before_any_write(self):
+        (self.folder / "docs" / "specs" / "01-stock.md").write_text("x\n")
+        cases = (({"features": ["01-stock.md", FEATURES[1]]}, "two feature files get the path docs/specs/" + FEATURES[1]),
+                 ({"purpose": "x\ud800"}, "a text of the entry is not valid Unicode"),
+                 ({"stack": "\ud800"}, "a text of the entry is not valid Unicode"))
+        for change, problem in cases:
+            with self.subTest(problem=problem):
+                entries = layout_entries()
+                entries[2].update(change)
+                self.write_layout(entries)
+                before = self.snapshot()
+                self.assertEqual(self.refused(*self.RUN), "projects.py: the repository layout has 1 problem: "
+                                                          f"Stock Scanner: {problem}\n")
+                self.assertEqual(self.snapshot(), before)
+
+    def test_a_plan_that_changes_during_the_check(self):
+        git = Path(self.env["ISSUE_FLOW_GIT_BIN"])
+        # `ls-files` is the last read of the files, so a commit there is one during the check.
+        git.write_text(git.read_text().replace("esac\n", 'esac\ncase " $* " in *" ls-files "*) git -C '
+                                               f'"{self.folder}" commit -q --allow-empty -m new;; esac\n', 1))
+        self.assertEqual(self.refused(*self.RUN),
+                         "projects.py: the plan changed while it was read; run the same command again\n")
+        self.assertEqual(self.gh_calls(), [])
+
     def test_one_hand_off_at_a_time(self):
         fd = os.open(self.folder, os.O_RDONLY)
         self.addCleanup(os.close, fd)
@@ -786,6 +826,25 @@ class Failures(WriteBase):
             f"spec: main plan of inventory at {self.head()[:7]} [skip ci]",
             f"spec: seed from inventory at {old[:7]}", "Initial commit"])
 
+    def test_a_clone_with_work_of_its_own_is_refused_before_the_push(self):
+        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--internal",
+                        "--add-readme"], env=self.env, check=True, capture_output=True)
+        clone = self.clone(0)
+        self.git("clone", "-q", str(self.bare("acme/inventory-api")), str(clone))
+        self.git("remote", "set-url", "origin", "https://github.com/acme/inventory-api.git", cwd=clone)
+        reason = f"the clone at {clone} has work on main that is not on origin; move it away first"
+        untracked = clone / "docs" / "specs" / "spec.md"
+        untracked.parent.mkdir(parents=True)
+        untracked.write_text("mine\n")
+        self.fails_after("inventory-api", reason, 0, status="approved", projects=[])
+        self.git("add", "-A", cwd=clone)
+        self.git("commit", "-q", "-m", "mine", cwd=clone)
+        self.fails_after("inventory-api", reason, 0, status="approved", projects=[])
+        self.assertEqual(self.messages("acme/inventory-api"), ["Initial commit"])
+        self.assertEqual(untracked.read_text(), "mine\n")
+        self.git("reset", "-q", "--hard", "HEAD~1", cwd=clone)
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+
     def test_without_a_git_identity(self):
         config = self.tmp / "gitconfig"
         text = config.read_text()
@@ -863,6 +922,14 @@ class NewCommitOfThePlan(WriteBase):
         self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES))
         self.write_layout([dict(entry, needs=[]) for entry in layout_entries()[:1]])
         self.assertEqual(self.ok(*self.RUN, "--only", NAMES[0]), self.output(updated=NAMES[:1]))
+
+    def test_the_slug_of_a_removed_project_can_belong_to_another_repository(self):
+        self.write_layout([dict(entry, needs=[]) for entry in layout_entries()[:2]])
+        self.edit_registry(lambda data: data["projects"].pop())
+        other = self.project("stock-scanner", "acme/other")        # its path does not exist: a write would fail
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[:2]))
+        self.assertIn(other, self.entries())
+        self.assertEqual(len(self.messages(REPOSITORIES[2])), 2)
 
     def test_a_project_of_another_machine_is_skipped_with_a_warning(self):
         self.edit_registry(lambda data: data["projects"][1].update(owner="aibox"))
