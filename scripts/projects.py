@@ -5150,9 +5150,12 @@ def read_layout(folder, default_owner):
                                    "private, internal, public or mirrored", problems)
         branch_model = layout_choice(raw, "branch_model", label, LAYOUT_BRANCH_MODELS, "trunk",
                                      "trunk or dev-and-live", problems)
+        retired = raw.get("retired", False)        # a repository that the plan no longer has (contract 12.33)
+        if not isinstance(retired, bool):
+            problems.append(f"{label}: retired is not true or false")
         entries.append({"name": name, "slug": slug, "repository": repository,
                         "visibility": LAYOUT_VISIBILITIES[visibility], "branchModel": branch_model,
-                        "features": features, "needs": needs, "raw": raw})
+                        "features": features, "needs": needs, "retired": retired is True, "raw": raw})
     return entries, problems
 
 
@@ -5273,6 +5276,8 @@ def entry_state(data, idea, entry, path):
     """Return (state, reason, path) of one layout entry that would get its clone at `path`."""
     repository = entry["repository"]
     project = entry_project(data, idea, entry)
+    if entry["retired"]:                    # no repository for it, and its project stays as it is
+        return "retired", None, project and project.get("path")
     if project:
         return "project", None, project.get("path")
     state, visibility = repository_state(repository, idea["slug"])
@@ -5342,16 +5347,21 @@ def look_at_plan(home, args):
                 raise ProjectsError(f"no repository named {name} in the layout")
         chosen = [entry for entry in layout if entry["name"] in wanted]
     used = [feature for entry in layout for feature in entry["features"]]
-    # Every client before the first `gh` call: an unclear client stops the command early.
-    found = [entry_client(data, idea["client"], entry["repository"].split("/")[0], entry["name"]) for entry in chosen]
+    # Every client before the first `gh` call: an unclear client stops the command early. A retired entry needs none.
+    found = [(None, False) if entry["retired"] else
+             entry_client(data, idea["client"], entry["repository"].split("/")[0], entry["name"]) for entry in chosen]
     clients, repositories = {}, []
     for entry, (client, new) in zip(chosen, found):
-        clients.setdefault(client["slug"], {"slug": client["slug"], "githubOwner": client.get("githubOwner"),
-                                            "new": new})
-        state, reason, path = entry_state(data, idea, entry, str(default_dest(client, entry["slug"], settings)))
+        if client:
+            clients.setdefault(client["slug"], {"slug": client["slug"], "githubOwner": client.get("githubOwner"),
+                                                "new": new})
+        state, reason, path = entry_state(data, idea, entry,
+                                          client and str(default_dest(client, entry["slug"], settings)))
+        owned = None if client else entry_project(data, idea, entry)
         repositories.append({
             "name": entry["name"], "slug": entry["slug"], "repository": entry["repository"],
-            "client": client["slug"], "path": path, "visibility": entry["visibility"],
+            "client": client["slug"] if client else owned and owned.get("client"), "path": path,
+            "visibility": entry["visibility"],
             "branchModel": entry["branchModel"], "features": entry["features"],
             "sharedFeatures": [f for f in entry["features"] if used.count(f) > 1], "needs": entry["needs"],
             "neededBy": [other["name"] for other in layout if entry["name"] in other["needs"]],
@@ -5702,7 +5712,7 @@ def close_hand_off(home, idea, layout, commit):
         before = json.dumps(stored)
         slugs = stored.get("projects") or []
         stored["projects"] = slugs + [p["slug"] for p in idea_projects(data, stored) if p["slug"] not in slugs]
-        if all(entry_project(data, stored, entry) for entry in layout):
+        if all(entry_project(data, stored, entry) for entry in layout if not entry["retired"]):
             stored.update(status="handed-off", handedOffCommit=commit)
         if json.dumps(stored) != before:
             write_json_atomic(registry_path(home), data)
@@ -5736,12 +5746,14 @@ def hand_off(home, args):
                  for project in idea_projects(data, idea) if project.get("idea") == idea["slug"]
                  and not any(names_repository(project, entry["repository"]) for entry in layout)]
     seeds = {entry["slug"]: seed_files(idea, commit, entry, layout, plan)      # each error before the first write
-             for _, entry, state, _ in work if state != "project"}
+             for _, entry, state, _ in work if state not in ("project", "retired")}
     out = {"slug": idea["slug"], "commit": commit, "status": idea["status"], "done": [], "updated": [], "skipped": [],
            "failed": None, "projects": [], "warnings": []}
     for name, entry, state, project in work:
         try:
-            if state != "project":
+            if state == "retired":
+                out["skipped"].append(name)
+            elif state != "project":
                 warnings = make_project(home, settings, idea, entry, state, seeds[entry["slug"]], copy, commit,
                                         args.discord_create)
                 out["warnings"] += [f"{name}: {text}" for text in warnings]
