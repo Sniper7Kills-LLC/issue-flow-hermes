@@ -9489,3 +9489,7 @@ check against the real one.
 - `ProbeGuard`: `probe.py` started without `run.sh` refuses a live home and a process with a network.
 
 The plugin version does not change.
+
+### 12.79 In a project channel, a mention starts a thread: the plugin
+
+Reserved for issue #165. Not built yet.
