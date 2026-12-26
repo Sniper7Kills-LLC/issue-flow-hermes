@@ -5206,3 +5206,7 @@ writing: a session with these texts.
 ### 12.49 The worker limit in `cards.py`
 
 Reserved for issue #79. Not built yet.
+
+### 12.50 A project that waits for its transfer, and the warnings of a run
+
+Reserved for issue #83. Not built yet.
