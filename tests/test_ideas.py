@@ -1571,6 +1571,22 @@ class AmendTests(ProcessBase):
         self.ok(*self.AMEND, "--text-file", str(path))
         self.assertEqual(self.last_message()["payload"]["text"], amend_text(sha, "x" * 4000, 3))
 
+    def test_amend_and_restart_without_an_approved_commit(self):
+        """Contract 12.54: the message names no commit, and the entry keeps null."""
+        self.approve()
+        entry = self.entry()
+        del entry["approvedCommit"]
+        self.registry.write_text(json.dumps({**json.loads(self.registry.read_text()), "ideas": [entry]}))
+        out = self.ok(*self.AMEND, "--text", "Add an app.")
+        self.assertEqual(out, {"slug": "inventory", "round": 3, "commit": None, "seq": self.last_message()["seq"]})
+        text = amend_text("x", "Add an app.", 3).replace("approved at commit x.", "approved.")
+        self.assertIn("\nThe plan was approved. The operator wants to change it:\n", text)
+        self.assertEqual(self.last_message()["payload"], {"thread_id": "main", "text": text})
+        amended = {**entry, "status": "planning", "stage": "plan", "round": 3,
+                   "amending": {"commit": None, "handedOff": False, "text": "Add an app."}}
+        self.assertEqual(self.entry(), amended)
+        self.check_restarted(self.ok(*self.RESTART), amended, text)
+
     def test_answer_and_approve_work_after_an_amendment(self):
         self.queue(question("Q1", status="open"))
         self.stage(stage="plan", round=2)
