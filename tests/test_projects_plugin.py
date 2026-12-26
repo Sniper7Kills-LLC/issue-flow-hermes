@@ -1867,6 +1867,8 @@ class DesktopHalf(unittest.TestCase):
         """Contract 11.8: controls, when they appear, what they do, and that nothing is sent."""
         c = self.sc["pmConversation"]
         sid = "20261202_133109_2420660f"
+        self.assertEqual(c["pending"], [[[True, 0, 0], 0, [sid]], [[True, 0, 0], 1, ["new"]]] * 2)
+        self.assertEqual(c["early"], [["/projects/early/pm-session"], 1])
         plain = {"Approve the spec": 0, "Ask for a revision": 0, "Open the PM conversation": 0}
         only = lambda counts, **more: {**{k: v for k, v in counts.items() if k in plain}, **{}} == {**plain, **more}
         # who asks for the conversation: a project that shows a Spec control or a next step that names the PM, by GET, no body

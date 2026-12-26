@@ -1707,7 +1707,8 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
   const newChat = !idea && !session && data && data.status !== 'approved'
   const profile = pmProfile || 'if-pm'
   const draft = newChat ? resumePrompt(project) + '\n' + handOff(data.open) : ''
-  const fallback = newChat && (!api.canOpenChat || opened.failed)
+  const pending = session === undefined
+  const fallback = !pending && newChat && (!api.canOpenChat || opened.failed)
   const command = 'cd ' + project.path + ' && hermes -p ' + profile
   const text = fallback ? draft : data && handOff(data.open)
   const loadingShow = show.state === 'loading'
@@ -1814,7 +1815,7 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
                   sbtn('Copy the text', () => copy(text), copying),
                   fallback ? sbtn('Copy the command', () => copy(command), copying) : null,
                   session || newChat ? sbtn(data.open > 0 ? 'Ask for a revision' : 'Approve the spec',
-                    () => newChat ? openPm(draft, profile) : openPm(handOff(data.open)), opened.busy) : null,
+                    () => { if (!pending) openPm(newChat ? draft : handOff(data.open), newChat ? profile : undefined) }, pending || opened.busy) : null,
                   session ? sbtn('Open the PM conversation', () => openPm(''), opened.busy) : null,
                   copyNote ? span(S.quiet, copyNote) : null),
                 session ? span(S.quiet, 'Opens the conversation with the PM (' + (session.title || session.id) + ') and puts the text in its message box. You send it.') : null,
@@ -1836,14 +1837,15 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
   const [usage, setUsage] = useState(null)
   const [specOpen, setSpecOpen] = useState(false)
   const [note, setNote] = useState('')
-  const [pm, setPm] = useState(null) // the PM's conversation of this project (GET .../pm-session), null when none was found
+  const [pm, setPm] = useState(undefined) // undefined while the request runs, null without a conversation
   const alive = useRef(true)
   const pmAsk = useRef(0)
-  const wantsPm = !!(p.state && (p.state.spec || ['plan', 'review', 'pm'].includes(nextStepKind(p))))
+  const wantsPm = !!(p.state && (p.state.spec || ['plan', 'review', 'pm', 'resume'].includes(nextStepKind(p))))
 
   // The conversation is looked up when a control that opens it could be shown; an answer or a failure that is not the
   // newest request's is dropped. A failure is no session: the present controls stay.
   function loadPm() {
+    setPm(undefined)
     const mine = ++pmAsk.current
     call('GET', '/projects/' + encodeURIComponent(p.slug) + '/pm-session', undefined, QUICK_MS).then(
       result => {
@@ -1857,7 +1859,6 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
   }
   useEffect(() => {
     alive.current = true
-    setPm(null)
     if (wantsPm) loadPm()
     else pmAsk.current++
     return () => {

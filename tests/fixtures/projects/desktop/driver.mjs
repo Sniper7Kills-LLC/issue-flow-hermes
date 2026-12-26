@@ -909,6 +909,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     for (const slug of ['widgets', 'gadgets', 'zed']) {
       if (!h.calls.some(c => !c.done && c.path === '/projects/' + slug + '/pm-session')) continue
       const s = sessions[slug]
+      if (s === 'pending') continue
       if (s instanceof Error) await fail(h, '/projects/' + slug + '/pm-session', s)
       else await reply(h, '/projects/' + slug + '/pm-session', { session: s === undefined ? null : s })
     }
@@ -931,6 +932,25 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     s.asked = h.calls.filter(c => c.path.endsWith('/pm-session')).map(c => [c.options.method, c.path, c.options.body === undefined ? null : c.options.body])
   }
 
+  s.pending = []
+  for (const open of [0, 1]) {
+    for (const failed of [false, true]) {
+      const h = await withPm({ gadgets: 'pending' }, open ? SPEC : { ...SPEC, open, comments: [] })
+      const label = open ? 'Ask for a revision' : 'Approve the spec'
+      const disabled = buttonDisabled(label)
+      button(label).props.onClick(); render(); await more()
+      const before = [disabled, host().newChats.length, host().opened.length]
+      if (failed) await fail(h, '/projects/gadgets/pm-session', new Error('Unavailable.'))
+      else await reply(h, '/projects/gadgets/pm-session', { session: SESSION })
+      await clickLast(label)
+      s.pending.push([before, host().newChats.length, host().drafts.map(d => d[0])])
+    }
+  }
+  {
+    const h = await loaded([w('early', 'acme', { state: { exists: true, spec: false, planning: { stage: 'interview', openQuestions: 1 } } })])
+    if (pmPaths(h).includes('/projects/early/pm-session')) await reply(h, '/projects/early/pm-session', { session: SESSION })
+    s.early = [pmPaths(h), count('Open the PM conversation')]
+  }
   s.fresh = []
   for (const discordChannel of [null, '123456789012345678']) {
     for (const open of [0, 1]) {
