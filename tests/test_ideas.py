@@ -1631,6 +1631,29 @@ class ApproveTests(ProcessBase):
         self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
         self.ok("idea", "approve", "--slug", "inventory", "--commit", now)
 
+    def test_a_plan_commit_that_git_cannot_give_is_refused_and_nothing_changes(self):
+        self.planned()
+        read = self.head()
+        git = self.tmp / "git-without-rev-list"
+        git.write_text('#!/bin/sh\nfor word in "$@"; do\n  [ "$word" = rev-list ] && exit 128\ndone\nexec git "$@"\n')
+        git.chmod(0o755)
+        env = {"ISSUE_FLOW_GIT_BIN": str(git)}
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", "--commit", read, env=env),
+                         f"projects.py: the commit of the plan cannot be read in {self.dir}; run the same command again\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        self.assertEqual(self.ok("idea", "approve", "--slug", "inventory", "--commit", read)["commit"], read)
+
+    def test_a_given_commit_does_not_hide_the_files_that_git_does_not_hold(self):
+        self.planned()
+        read = self.head()
+        self.git("rm", "-r", "-q", "--cached", "docs/specs", cwd=self.dir)
+        tree = self.git("write-tree", cwd=self.dir).strip()         # a history that never had the plan
+        self.git("update-ref", "HEAD", self.git("commit-tree", "-m", "no plan", tree, cwd=self.dir).strip(), cwd=self.dir)
+        self.assertIsNone(self.shown())
+        self.assertIn("projects.py: the planning folder has uncommitted changes: docs/specs/",
+                      self.fails("idea", "approve", "--slug", "inventory", "--commit", read))
+
     def test_a_bad_commit_is_a_bad_argument(self):
         self.planned()
         registry = self.registry.read_bytes()

@@ -1575,8 +1575,10 @@ class ReadersBase(WriteBase):
     WEB = ("web-kit: the repository is public, so it gets no copy of the main plan; everyone who can read the "
            "repository can read these files of the plan: features/00-foundation.md, features/03-kit.md")
     DOCS = "docs-site: the repository is public, so it gets no copy of the main plan"
-    REMOVED = ("{}: the copy of the main plan was removed, because the repository is {}; its older commits still "
-               "hold it")
+    # The whole seed was replaced, so no older file of the spec stays.
+    REPLACED = ("{}: the copy of the main plan was removed, because the repository is {}; its older commits still "
+                "hold it")
+    REMOVED = REPLACED + ", and docs/specs/spec.md can still tell of the main plan, so read it"
     ON_DEFAULT = "{}: the branch {} still holds the copy of the main plan, and the repository is {}; {}"
     NAMES_LEFT = ("{}: docs/specs/ names a repository that fewer people can read: {}; take the name out, the older "
                   "commits still hold it")
@@ -1946,16 +1948,32 @@ TypeScript
     def test_a_seed_with_the_copy_is_replaced_when_the_repository_became_public(self):
         self.stop_with_the_seed()
         self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"],
-                     warnings=[self.WEB, self.REMOVED.format("web-kit", "public")])
+                     warnings=[self.WEB, self.REPLACED.format("web-kit", "public")])
         self.assertEqual(self.with_copy(), [])
         self.assertNotIn("vault-core", self.show(self.KIT_REPO, "docs/specs/spec.md"))
+
+    def test_a_replaced_seed_whose_old_spec_stays_on_dev(self):
+        self.stop_with_the_seed()
+        self.git("branch", "dev", cwd=self.bare(self.KIT_REPO))
+        self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"], warnings=[
+            self.WEB, self.REMOVED.format("web-kit", "public"), self.NAMES_LEFT.format("web-kit", "acme/vault-core")])
+        self.assertEqual(self.plan_files(self.KIT_REPO, "dev"), [])
+        self.assertIn(self.VAULT, self.show(self.KIT_REPO, "docs/specs/spec.md", "dev"))
+
+    def test_a_replaced_seed_and_a_dev_branch_without_a_spec(self):
+        self.stop_with_the_seed()
+        bare = self.bare(self.KIT_REPO)
+        first = self.git("rev-list", "--max-parents=0", "main", cwd=bare).strip()
+        self.git("branch", "dev", first, cwd=bare)
+        out = self.ok(*self.RUN, "--only", "web-kit")
+        self.assertIn(self.REPLACED.format("web-kit", "public"), out["warnings"])
 
     def test_a_later_failure_does_not_lose_the_warning_on_the_removal(self):
         self.stop_with_the_seed()
         self.fake_state(fail=["boards create if-web-kit"])
         out = json.loads(self.cli(*self.RUN, "--only", "web-kit").stdout)
         self.assertEqual((out["failed"]["name"], out["warnings"]),
-                         ("web-kit", [self.WEB, self.REMOVED.format("web-kit", "public")]))
+                         ("web-kit", [self.WEB, self.REPLACED.format("web-kit", "public")]))
         self.assertEqual(self.with_copy(), [])
         self.fake_state(fail=[])
         self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"],
@@ -2048,7 +2066,7 @@ class MoreOpen(ReadersBase):
                            f"repository is {value}; merge dev into main")
         self.run_all(updated=["vault-core", name], skipped=rest, warnings=[
             f"{name}: the copy of the main plan was removed, because the layout says that the repository is {value}; "
-            "its older commits still hold it", *left])
+            "its older commits still hold it, and docs/specs/spec.md can still tell of the main plan, so read it", *left])
         ref = "dev" if dev else "main"
         self.assertEqual(self.messages(f"acme/{name}", ref)[0],
                          f"spec: remove the main plan of inventory, the layout says {value} [skip ci]")

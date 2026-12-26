@@ -5068,13 +5068,16 @@ def cmd_idea_approve(home, args):
         folder = Path(entry["path"])
         # Read the head first: a commit that arrives during the checks must not become the approved one.
         sha = idea_head(folder)
+        plan = None
         if read is not None:
-            # None: git holds no file of the plan, and `refuse_unapprovable` names the files.
             plan = idea_plan_commit(folder, sha)
             if plan is not None and plan != read:
                 raise ProjectsError(f"the plan changed since you read it at {read[:7]}; it is at {plan[:7]} now, "
                                     "read it again")
         refuse_unapprovable(folder, sha)
+        if read is not None and plan is None:
+            # Without a plan in git, `refuse_unapprovable` names the files. So git failed, and nothing was compared.
+            raise ProjectsError(f"the commit of the plan cannot be read in {folder}; run the same command again")
         message = STAGE_APPROVED_MESSAGE.format(sha=sha, pm=pm)
         seq = idea_send(home, entry, idea_event_id(entry["room"], "approved", message), message)
         idea_store(home, entry["slug"], drop=("amending",), stage="approved", status="approved", approvedCommit=sha)
@@ -5680,6 +5683,7 @@ COPY_README = ('This is a read-only copy of the plan "{name}" at commit {commit}
                'The plan is changed with "idea amend" on the machine that holds the idea.\n')
 REMOVE_MESSAGE = "spec: remove the main plan of {slug}, {who} {visibility} [skip ci]"
 COPY_REMOVED = "the copy of the main plan was removed, because {why}; its older commits still hold it"
+SPEC_STAYS = ", and docs/specs/spec.md can still tell of the main plan, so read it"      # the end of COPY_REMOVED
 COPY_ON_DEFAULT = "the branch {branch} still holds the copy of the main plan, and {why}; {action}"
 NAMES_LEFT = ("docs/specs/ names a repository that fewer people can read: {names}; take the name out, the older "
               "commits still hold it")
@@ -6038,8 +6042,9 @@ def seed_repository(path, idea_slug, commit, files):
 
     A seed that this run would make in another way is replaced only while it is the newest commit (contract 12.51
     and 12.57). Later commits can build on its files, so these files stay then.
-    Returns (seeded before, old files stay, copy removed): an earlier run pushed a seed; it is of an older plan
-    and was kept, on this branch or on `dev`; the new seed took the copy of the main plan away.
+    Returns (seeded before, old files stay, copy removed, spec stays): an earlier run pushed a seed; it is of an older
+    plan and was kept, on this branch or on `dev`; the new seed took the copy of the main plan away; `dev` still has
+    another spec than the new seed.
     """
     default, heads = origin_heads(path)
     if heads and default not in heads:
@@ -6063,11 +6068,13 @@ def seed_repository(path, idea_slug, commit, files):
     current = run([git_bin(), "-C", str(path), "symbolic-ref", "--short", "--quiet", "HEAD"], check=False).stdout.strip()
     if current == branch:           # a clone that was there before can have another branch checked out
         git_text(path, *NO_HOOKS, "merge", "--quiet", "--ff-only", head)
+    spec_stays = False
     if seeds and alone and branch != "dev" and "dev" in heads:
         # No copy goes to `dev`, so nothing but its own seed shows that its files are of an older plan.
         need_commit(path, "dev", heads["dev"])
         stays = stays or seeds_in(path, heads["dev"], idea_slug)[1][:1] != [message]
-    return bool(seeds), stays, removed
+        spec_stays = "spec.md" in spec_blobs(path, heads["dev"]) and not same_seed(path, heads["dev"], files)
+    return bool(seeds), stays, removed, spec_stays
 
 
 def copy_on_default(path, default, heads, who):
@@ -6229,9 +6236,9 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
         raise ProjectsError(reason)
     who = openness(entry, visibility)
     files = seed_files(idea, commit, entry, layout, plan, who, private)
-    seeded_before, stays, seed_removed = seed_repository(path, idea["slug"], commit, files)
+    seeded_before, stays, seed_removed, spec_stays = seed_repository(path, idea["slug"], commit, files)
     if seed_removed:        # the next run finds no copy, so it cannot say this any more
-        warn(COPY_REMOVED.format(why=who.reason))
+        warn(COPY_REMOVED.format(why=who.reason) + (SPEC_STAYS if spec_stays else ""))
     with registry_lock(home):
         data = load_registry(home)
         reason = taken_by_another(data, entry, str(path))
@@ -6252,7 +6259,8 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
     where = f"{COPY_FOLDER}/" if gets_copy(who, private) else "the main plan"
     return (out.get("warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else [])
             + ([OLD_FILES_STAY.format(where=where)] if stays else [])
-            + ([COPY_REMOVED.format(why=now_open.reason)] if removed and not seed_removed else []) + left), who, path
+            + ([COPY_REMOVED.format(why=now_open.reason) + SPEC_STAYS] if removed and not seed_removed else [])
+            + left), who, path
 
 
 def close_hand_off(home, idea, layout, commit):
@@ -6351,7 +6359,7 @@ def hand_off(home, args):
                     git_text(path, "fetch", "--quiet", "origin")
                 changed, removed, left, who = update_copy(project, entry, idea["slug"], commit, copy, private)
                 if removed:
-                    out["warnings"].append(f"{name}: {COPY_REMOVED.format(why=who.reason)}")
+                    out["warnings"].append(f"{name}: {COPY_REMOVED.format(why=who.reason)}{SPEC_STAYS}")
                 out["warnings"] += [f"{name}: {text}" for text in left]
                 out["warnings"] += [f"{name}: {text}" for text in names_left(Path(project["path"]), entry, who, layout)]
                 if entry:       # a repository that must not have the copy is up to date, too

@@ -5814,9 +5814,11 @@ spec: remove the main plan of <idea slug>, this repository is <visibility> [skip
 ```
 
 ```
-web-kit: the copy of the main plan was removed, because the repository is public; its older commits still hold it
+web-kit: the copy of the main plan was removed, because the repository is public; its older commits still hold it, and docs/specs/spec.md can still tell of the main plan, so read it
 ```
 
+- The spec stays as it is. It can still have the name of the plan, its terms, or the name of a private
+  repository without its owner. The script cannot see these, so the operator reads the file (12.57).
 - When the layout makes the repository that open, the message and the warnings name the layout (12.57).
 - In both cases the project counts as up to date: the run writes the commit of the plan into `copies`
   (12.35), and the idea can become `handed-off`.
@@ -5844,7 +5846,9 @@ web-kit: the branch main still holds the copy of the main plan, and the reposito
 
 - A seed that has the copy counts as a seed of an older plan, also when it is of the same commit. While it is
   the newest commit, a new seed without the copy replaces it. The warning on the removal is there, also when
-  the run fails after the push. The next run finds no copy and does not repeat it.
+  the run fails after the push. The next run finds no copy and does not repeat it. This warning ends after
+  `still hold it`, because no older spec stays. When `dev` has another spec than the new seed, it has the
+  whole text (12.57).
 - A seed of the same commit without the copy stays as it is when it differs from the new seed only in the
   dates. Otherwise it is replaced while it is the newest commit (12.57).
 - After later commits, only the copy is removed. The run gives both warnings. The one of 12.51 ends with
@@ -6089,9 +6093,16 @@ they say `the layout says that the repository is <visibility>`:
 
 ```
 web-kit: the layout says that the repository is public, so it gets no copy of the main plan; everyone who can read the repository can read these files of the plan: features/a.md, features/b.md
-web-kit: the copy of the main plan was removed, because the layout says that the repository is public; its older commits still hold it
+web-kit: the copy of the main plan was removed, because the layout says that the repository is public; its older commits still hold it, and docs/specs/spec.md can still tell of the main plan, so read it
 web-kit: the branch main still holds the copy of the main plan, and the layout says that the repository is public; merge dev into main
 ```
+
+The warning on a removal has two ends:
+
+- The files of the spec stay: `; its older commits still hold it, and docs/specs/spec.md can still tell of the
+  main plan, so read it`. This is so for each removal from a project. It is also so when a new seed replaced the
+  old one on the default branch, and `dev` still has a `docs/specs/spec.md` and is not equal to the new seed.
+- The whole seed was replaced (12.51), and no older spec stays: `; its older commits still hold it`.
 
 The message of the commit that removes the copy is then:
 
@@ -6188,7 +6199,8 @@ The plugin version does not change.
   `dev`; a feature file of the plan; what counts as a name.
 - `tests/test_handoff.py` `PlanReaders` and `Refusals`: the tests that had the old behaviour are changed. A public
   entry that is private at the push gets no copy, a project that left the layout counts as private, and an ignored
-  feature file is not there.
+  feature file is not there. `PlanReaders` has both ends of the warning on a removal: a project, a replaced seed,
+  a replaced seed with the old spec on `dev`, and one with a `dev` that has no spec.
 - `tests/test_ideas.py` `ApproveTests`: each kind of file with both flags, two files, and a listed change together
   with a hidden one. Changed line ends and names of files that no layout can hold do not stop the approval.
 - `tests/test_skill_texts.py` `ReadmeHandOffTest`: the sentences of README.
@@ -6221,7 +6233,14 @@ projects.py: the plan changed since you read it at 1a2b3c4; it is at 5d6e7f8 now
 ```
 
 Both commits have 7 characters in the text. Without a plan commit there is no comparison, and 12.56 refuses
-the approval. Without `--commit` the command does not compare: a person at a shell reads the files directly.
+the approval. When git fails, the command has no plan commit either, but the checks of 12.56 can pass. Then
+nothing was compared, so with `--commit` the command refuses before it posts or stores anything:
+
+```
+projects.py: the commit of the plan cannot be read in <folder>; run the same command again
+```
+
+Without `--commit` the command does not compare: a person at a shell reads the files directly.
 `approvedCommit` stays the newest commit of the folder. The command reads that commit before its checks, so
 a commit that arrives during the checks is not approved.
 
@@ -6257,7 +6276,8 @@ The plugin version does not change.
 - `tests/test_ideas.py` `ApproveTests`: the whole entry of `idea show` and `idea list` with `planCommit`;
   commits of `questions.json` and `idea.md` alone; a folder that is not there. An approval with the plan
   commit after a commit of `questions.json`. The refusal of an older commit with the whole line, with the
-  room and the registry unchanged. Bad values of `--commit`.
+  room and the registry unchanged. The same when only `git rev-list` fails. A history without the plan gets the
+  text of 12.31. Bad values of `--commit`.
 - `tests/test_idea_routes.py` `PlanAndApproveRoutes` and `RouterLayer`: the commit goes to the script; 422
   without it and for a bad value, over HTTP and over plugin RPC; 409 for the refusal.
 - `tests/test_projects_plugin.py` `DesktopHalf`, the node run: the page sends the commit that it showed
