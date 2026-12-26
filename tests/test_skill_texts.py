@@ -432,8 +432,8 @@ class PromotionHoldTest(TextCase):
         gate = between(skill, "### C2", "### Promotion to live")
         cls.findings = between(section, "2. **", "3. **")
         cls.hold = between(section, "4. **", "5. **")
-        cls.merge_live = between(section, "6. **", "7. **")
-        cls.deploy = section[section.index("\n7. **"):]
+        # A missing point 7 fails its own test and not the whole class.
+        cls.merge_live, _, cls.deploy = section[section.index("\n6. **"):].partition("\n7. **")
         cls.approval = between(gate, "4b. **", "4c. **")
         step5 = between(gate, "5. **", "6. **")
         cls.before_merge = step5[:step5.index("Then merge:")]
