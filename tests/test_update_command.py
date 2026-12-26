@@ -688,6 +688,25 @@ class UpdateTell(UpdateCommandBase):
                                "message": f"{self.new} is in use." + RESTART + OpenPoints.ONE, "open": [GUARD]})
         self.tells("current", told={"message": self.restart, "channels": [self.A, self.B]})
 
+    def test_a_second_restart_for_the_same_commit_is_told_again(self):
+        """Somebody ran `./install.sh` of another clone in between, so the same commit comes into use again (12.75)."""
+        posts = (self.A, self.restart), (self.B, self.restart)
+        both = {"message": self.restart, "channels": [self.A, self.B]}
+        for _ in range(2):
+            self.apply(None)
+            self.tells("applied", *posts, told=both, FAKE_INSTALL_MODE="restart")
+            self.tells("current", told=both)
+        self.apply(None)
+        self.refuse(self.A)
+        self.tells("applied", *posts, not_told=[{"slug": "one", "error": "Discord answered HTTP 500: broken"}],
+                   told={"message": self.restart, "channels": [self.B]},
+                   to_tell={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+        again = {"message": self.restart, "channels": [self.B, self.A]}
+        self.tells("current", (self.A, self.restart), told=again)
+        self.tells("current", told=again)
+        self.apply(None)
+        self.tells("applied", told=again)       # without a restart there is no text
+
     def test_stopped_is_told_once(self):
         text = self.not_in_use("why", self.STAYS)
         told = {"message": text, "channels": [self.A, self.B]}
