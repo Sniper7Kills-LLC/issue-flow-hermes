@@ -2454,8 +2454,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
 - The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
   there. `~/` at its start is the home directory there (section 12.44). Without a saved path the step takes
   the `hermes` of section 12.21.
-- A call ends after 900 seconds. The line of a failed command is cut at 2000 characters, because a
-  refusal can name many cards.
+- A call ends after 900 seconds. The line of a failed command is cut at 20000 characters, because a
+  refusal can name many cards. So the text names all ids for up to 1000 cards (section 12.47).
 - An `http` or `https` URL loses its user part before it goes to the other machine.
 
 **Steps**, in this order. Each one is safe to run again.
@@ -4155,6 +4155,11 @@ refusal in step 1 changes nothing on either side. A refusal in step 4 writes not
 `blocked` does not stop a transfer: Hermes frees it only after `unblock`, a new assignee or a higher
 failure limit.
 
+**The whole text arrives.** With `--from`, a refusal of the source comes through `ssh`. A line from a step
+of a transfer is cut at 20000 characters, not at 2000. So a refusal that names cards has all ids for up to
+1000 cards, and the instruction after them. This holds for each of the three refusals of cards. Every
+other limit of a remote reason stays.
+
 **Shared branches.** `main`, `master`, `dev`, `develop` and `development` are never pushed, and neither is
 the default branch of `origin`. The names are compared exactly. A shared branch other than the default
 branch stops step 1 when it holds a commit that must not be pushed:
@@ -4190,7 +4195,8 @@ The plugin version does not change (rule of this batch).
 Tests:
 
 - `tests/test_transfer.py` `StartableCards`: `todo` in step 1 and in step 4, in both directions; the order
-  of the card refusals; a project with only `blocked` cards is transferred.
+  of the card refusals; a project with only `blocked` cards is transferred; with `--from`, a refusal that
+  names 1000 cards arrives whole, for cards in `todo` and for cards that can start.
 - `tests/test_transfer.py` `SharedBranches`: each of the five names ahead of `origin`, with `main` and with
   `dev` as the default branch; a diverged branch; a branch that `origin` lacks, with and without an own
   commit; a branch that is behind or equal; names that only look like a shared one; the check of step 2.

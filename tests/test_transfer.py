@@ -520,6 +520,20 @@ class StartableCards(TransferBase):
     def test_step_4_refuses_a_card_in_review_when_the_setting_changed(self):
         self.changes_during_the_push(self.IN_REVIEW.format("t_b"), True, t_a="blocked", t_b="review")
 
+    def refuses_all_of_a_thousand(self, status, text):
+        """`--from` gives `text` with 1000 ids of cards in `status`, so `ssh` did not cut the refusal."""
+        self.begin("from")
+        ids = [f"t_{number:08x}" for number in range(1000)]
+        self.cards(self.source, **dict.fromkeys(ids, status))
+        self.refuses(text.format(", ".join(ids)))
+
+    def test_a_refusal_of_1000_cards_in_todo_arrives_whole_from_the_other_machine(self):
+        self.refuses_all_of_a_thousand("todo", TODO)
+
+    def test_a_refusal_of_1000_cards_that_can_start_arrives_whole_from_the_other_machine(self):
+        self.refuses_all_of_a_thousand(
+            "ready", "these cards are running or can start: {}; wait for them or block them first")
+
 
 class BoardErrors(TransferBase):
     """The board of the target stops the step `take` before it changes anything (contract 12.44)."""

@@ -3114,7 +3114,7 @@ def cmd_set(home, args):
 # the other half runs it over SSH as the internal command `transfer-step`. Each step is safe to repeat.
 
 TRANSFER_SECONDS = 900       # one step on the other machine: it can clone or push a large repository
-TRANSFER_REASON_MAX = 2000   # a refusal can name many cards
+TRANSFER_REASON_MAX = 20000  # a refusal names every card it is about; this holds 1000 ids and the text around them
 STARTABLE = ("running", "ready", "scheduled", "triage")   # `kanban.auto_decompose` starts work on a card in `triage`
 SHARED_BRANCHES = ("main", "master", "dev", "develop", "development")   # pull requests merge into them (contract 12.47)
 NEVER_SHARED = "a transfer never pushes a branch that pull requests merge into"
