@@ -1854,7 +1854,8 @@ class AmendTests(ProcessBase):
         before = self.entry()
         self.assertEqual(self.ok("idea", "approve", "--slug", "inventory")["commit"], head)
         del before["amending"]
-        self.assertEqual(self.entry(), {**before, "stage": "approved", "status": "approved", "approvedCommit": head})
+        self.assertEqual(self.entry(), {**before, "stage": "approved", "status": "approved", "approvedCommit": head,
+                                        "approvedCommits": [sha, head]})
 
     def test_process_of_an_approved_and_of_a_handed_off_idea(self):
         self.approve()

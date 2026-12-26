@@ -2770,7 +2770,7 @@ class AmendedPlan(AmendBase):
         """A plan of two projects, handed off, amended and approved again. Returns (old commit, new commit)."""
         self.write_layout([dict(entry) for entry in layout_entries()[:2]])
         self.ok(*self.RUN)
-        first = self.head()
+        first = self.first = self.head()
         self.edit_registry(lambda data: data["ideas"][0].update(
             room="room-1", members=["if-pm"], stage="approved", approvedCommit=first))
         self.ok("idea", "amend", "--slug", "inventory", "--text", "Change the start.")
@@ -2783,7 +2783,7 @@ class AmendedPlan(AmendBase):
         return {"slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
                 "status": status, "projects": SLUGS[:2], "handedOffCommit": handed_off, "copies": copies,
                 "room": "room-1", "members": ["if-pm"], "stage": "approved", "round": 1,
-                "approvedCommit": self.approved}
+                "approvedCommit": self.approved, "approvedCommits": [self.first, self.approved]}
 
     def action(self):
         return self.ok("idea", "show", "--slug", "inventory")["process"]["action"]
