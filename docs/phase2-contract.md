@@ -6404,8 +6404,8 @@ the plugin version does not change.
 - The PM wrote a wrong sentence about the present code into three issues. Each worker lost a round.
 - Another session pushed to `dev` while a reader looked at a finished batch.
 - An audit of the end state of `dev` found faults between two parts that no member check could see.
-- A reviewer found ways to a leak by making the case. The skill had one sentence on the promotion and
-  no rule for the reviewed head.
+- A reviewer who reproduced the case on temporary repositories found ways to a leak that reading had
+  missed. The skill had one sentence on the promotion and no rule for the reviewed head.
 
 **Rules before the first launch** (`SKILL.md`, Stage B step 3).
 

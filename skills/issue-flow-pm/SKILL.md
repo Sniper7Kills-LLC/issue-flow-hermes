@@ -1316,7 +1316,7 @@ This section applies when dev and live are two branches. The promotion is never 
    - run the reproductions of an earlier review again at the new head;
    - say for each finding: "fix before the merge" or "can wait".
 4. **The reviewed head does not move.** While a review runs, or while the merge waits for its approval, merge nothing into dev and push nothing to it. New work stays on its integration branch.
-5. **Each finding has its way.** A finding that must be fixed before the merge goes into dev through the usual gates, and the new head gets a new review. A finding that can wait becomes an issue, when it passes the filing gate. It goes on an integration branch that stays out of dev until the promotion is merged.
+5. **Act on each finding.** A finding that must be fixed before the merge goes into dev through the usual gates, and the new head gets a new review. A finding that can wait becomes an issue, when it passes the filing gate. It goes on an integration branch that stays out of dev until the promotion is merged.
 6. **The merge names the reviewed head and is a merge commit.** On GitHub: `gh pr merge <pr> --merge --subject "<title> (#<pr>)" --body "" --match-head-commit <sha>`. On Gitea, read the head directly before the merge, and stop when it differs (Stage C2 step 5). Do not delete dev. After the merge, check the head of live for the skip token, as step 5 of Stage C2 does for dev. The operator allows the merge, whatever `prAuthority` says. In an unattended run it is an operator step (*Unattended run* point 4).
 
 ## Stage D — Monitor deployment (post-merge)
