@@ -9984,7 +9984,8 @@ projects.py: the plugin issue-flow-channels is not enabled in the profile if-pm
 - `add` and `set` with the whole output, the whole entry and each warning. `set --discord-channel none` and `remove`. The
   other commands with an entry without the key.
 
-`HermesProject` has the calls of `add`, `tests/test_transfer.py` has the key on both machines, and
+`HermesProject` has the calls of `add`. `tests/test_transfer.py` has the key on both machines, and `tests/test_handoff.py`
+has it in each entry of a hand-off.
 `tests/test_project_channels_spike.py` (`ProductPlugin`) says that the run uses the plugin and the command of the product.
 
 The version of `issue-flow-projects` does not change.

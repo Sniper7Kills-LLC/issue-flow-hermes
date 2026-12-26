@@ -582,7 +582,8 @@ class HandOff(WriteBase):
         self.assertEqual([{k: v for k, v in p.items() if k != "addedAt"} for p in data["projects"]], [
             {"slug": slug, "client": repository.split("/")[0], "path": str(self.clone(n)), "board": f"if-{slug}",
              "forge": {"type": "github", "owner": repository.split("/")[0], "repo": repository.split("/")[1]},
-             "discordChannel": None, "notifyTarget": None, "owner": "local", "idea": "inventory", "component": name}
+             "discordChannel": None, "notifyTarget": None, "owner": "local", "idea": "inventory", "component": name,
+             "hermesProject": "p_fake"}
             for n, (name, slug, repository) in enumerate(zip(NAMES, SLUGS, REPOSITORIES))])
         self.assertEqual(data["clients"][1:], [{"slug": "acme-labs", "name": "acme-labs", "githubOwner": "acme-labs",
                                                 "discordCategory": None, "dataDir": None}])
@@ -1230,7 +1231,7 @@ class OtherMachine(WriteBase):
         client, repo = REPOSITORIES[number].split("/")
         return {"slug": SLUGS[number], "client": client, "path": str(path), "board": f"if-{SLUGS[number]}",
                 "forge": {"type": "github", "owner": client, "repo": repo}, "discordChannel": None,
-                "notifyTarget": None, "addedAt": self.times.get((registry, SLUGS[number])), "owner": owner,
+                "notifyTarget": None, "hermesProject": "p_fake", "addedAt": self.times.get((registry, SLUGS[number])), "owner": owner,
                 "idea": "inventory", "component": NAMES[number], **more}
 
     def assert_here(self, *owners, status="handed-off", waits=None):
