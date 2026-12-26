@@ -213,7 +213,11 @@ Sub-agents **report**; only the PM files. On all verdicts collected:
    product (`type:spec-update` — `features/*.md` and `spec.md` alike), and **an app change
    an E2E test needs** — a missing
    test-id, no seed data, no state-reset hook — which is case 3, because without it the
-   suite cannot guard the flow at all. Everything else goes to the Phase 4 deliverables PR
+   suite cannot guard the flow at all. `docs/specs/program/` is the exception to the first
+   one: it is a read-only copy of the main plan. A wrong text in `docs/specs/program/` is no
+   `type:spec-update` issue of this repository. A change of the main plan goes to the owner
+   of the idea (the `issue-flow-pm` skill, *A project that is part of a plan* point 4): name
+   it in the digest. Everything else goes to the Phase 4 deliverables PR
    when it is documentation the scribe already writes, and otherwise to the run ledger only.
    **Carry the routed list forward** — it goes in the scribe's brief at Phase 4, or it does
    not happen.
