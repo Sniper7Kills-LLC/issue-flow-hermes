@@ -2504,7 +2504,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
-   `develop` or `development` (section 12.47). It checks the
+   `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
+   12.55. It checks the
    branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
    the next run finds the same list. Without it, a refused branch whose commits are on another
    pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
@@ -2598,8 +2599,9 @@ target: the project is at <path> already; --dest was not used
 
 - A card in `blocked` does not stop a transfer. Hermes frees it only after `unblock`, a new assignee or a
   higher failure limit. Do none of these on the source after the move (section 12.47).
-- `transfer` protects the names of section 12.47 and the default branch. It does not read the branch names
-  of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other branch.
+- `transfer` protects the names of sections 12.47 and 12.55 and the default branch. It does not read the
+  branch names of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other
+  branch.
 - Between step 3 and step 4 both machines hold the channel. A route applies only after a restart of
   the gateway, and `gateway` names both sides. Restart the gateway of the source first.
 - After a failed run, restart the gateway on both machines. The next run names only the routes that
@@ -2630,7 +2632,7 @@ section 12.22 answers `kanban show` and `kanban comment`.
   an unchanged state of both homes, both clones and `origin`.
 - `Pushes`: which branches are pushed, and that the default branch and force are never used. One
   test asserts the exact arguments of `git push`, with `--atomic`.
-- `SharedBranches`: the shared branches of section 12.47.
+- `SharedBranches`: the shared branches of sections 12.47 and 12.55.
 - `Comments`: one comment for each open card, none for `done` and `archived`, also after two runs.
 - `Continues`: a failure forced in each of the steps 2, 3 and 4, then the same command again. The
   end state equals that of a run without a failure. In one test `origin` refuses only the lower of
@@ -3576,7 +3578,8 @@ other project of the idea the command compares
 branch is `dev` of `origin` when it exists, else the default branch. When the text differs or is
 missing, the command replaces the whole
 folder in one commit `spec: main plan of <idea slug> at <sha7> [skip ci]` and pushes it to that
-branch. A file that is gone from the plan is gone there too. The commit is made in a temporary
+branch. This commit starts no CI (section 12.55). A file that is gone from the plan is gone there
+too. The commit is made in a temporary
 worktree at the head of that branch. So the checkout, the uncommitted files and the branches of the
 clone stay as they are. `docs/specs/spec.md` and `docs/specs/features/` are never changed. A project
 that must not have the copy gets no new one, and the run removes the one that is there (12.54).
@@ -5142,7 +5145,8 @@ of a transfer is cut at 20000 characters, not at 2000. So a refusal that names c
 other limit of a remote reason stays.
 
 **Shared branches.** `main`, `master`, `dev`, `develop` and `development` are never pushed, and neither is
-the default branch of `origin`. The names are compared exactly. A shared branch other than the default
+the default branch of `origin`. Section 12.55 adds more names to this list. The names are compared
+exactly. A shared branch other than the default
 branch stops step 1 when it holds a commit that must not be pushed:
 
 - `origin` has the branch, and the local branch has a commit that it lacks. This holds also for a branch
@@ -5166,7 +5170,7 @@ branches again, so a commit that came after step 1 stops it.
 **A project that was moved by hand.** README, section "Two machines", has a point on it: on the machine
 that does not run the project any more, run `python3 $P set --slug <slug> --owner <machine>` for each
 such project, then restart the gateway. It comes after the install on both machines and before the first
-transfer. `docs/HANDOFF.md` says the same for the two projects that it names.
+transfer. `docs/HANDOFF.md` says the same for the three projects that it names (section 12.55).
 
 Not in this section: the branch names of `.issue-flow.json`, integration branches (`epic/`, `batch/`) and
 every other step of `transfer`.
@@ -5914,3 +5918,62 @@ The plugin version stays `0.5.0` (12.32).
 - `tests/test_skill_texts.py` `ReadmeHandOffTest` and `SeedWithoutTheMainPlanTest`: the texts of README and of
   the skill.
 - The fake `gh` gives a list of answers for the visibility with `FAKE_GH_VIEWS`.
+
+### 12.55 Shared branches of a deploy, and two texts on the copy of a plan and on the owner
+
+This section extends 12.32 and 12.47.
+
+**Causes.** The review of the promotion pull request #94 found three faults:
+
+- The shared branches of 12.47 are `main`, `master`, `dev`, `develop` and `development`. So `transfer`
+  still pushed a local `production` that was ahead. A push to such a branch can start a deploy.
+- A new copy of the main plan is one commit on `dev` with `[skip ci]` in its message (12.32). GitHub skips
+  the workflows of a pull request when its newest commit has that text. So a pull request from `dev` into
+  `main` directly after an update gets no checks, and required checks stay pending. No text said it.
+- `docs/HANDOFF.md` named 1MC and lettermill for the step `set --owner` on the AI box. That registry also
+  holds `issue-flow-hermes` without an owner, and that project runs on thebeast.
+
+**Shared branches.** The shared branches of 12.47 are also:
+
+- `production`, `prod`, `live`, `staging`, `stable` and `release`;
+- each branch whose name starts with `release/`.
+
+The names are compared exactly. So `releases`, `release-notes`, `my/release/1` and `Release/1` are pushed
+as each other branch is. The rules and the two texts of 12.47 stay, for example:
+
+```
+projects.py: branch production is ahead of origin/production by 1 commit(s); a transfer never pushes a branch that pull requests merge into
+projects.py: branch release/1.2 is not on origin and holds 1 commit(s) that origin lacks; a transfer never pushes a branch that pull requests merge into
+```
+
+**The update of a copy starts no CI.** README, section "From an approved plan to its projects", has this
+sentence:
+
+```
+The update of a copy starts no CI, so a pull request from `dev` needs one more commit after it to get its checks.
+```
+
+The PM skill has this sentence in the section `A project that is part of a plan`. The empty commit is the
+one of Stage C2 step 1, without the skip text:
+
+```
+The update of the copy starts no CI: a pull request from `dev` gets checks only after the empty commit of Stage C2 step 1.
+```
+
+The commit message of the copy stays as 12.32 has it.
+
+**The owner.** The step `set --owner` of `docs/HANDOFF.md` names `issue-flow-hermes`, 1MC and lettermill.
+
+Source: GitHub Docs, "Skipping workflow runs",
+https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs (retrieved 2026-12-25).
+
+The plugin version does not change.
+
+#### Tests
+
+- `tests/test_transfer.py` `SharedBranches`: one test for each new name and for `release/1.2`. Each name
+  is refused when it is ahead of `origin`, and when `origin` lacks it and it holds an own commit, in both
+  directions, also with `--dry-run`. A refusal changes nothing on either side.
+- `tests/test_transfer.py` `SharedBranches`: `releases`, `release-notes` and `my/release/1` are pushed. A
+  name that differs only in its case is pushed.
+- `tests/test_skill_texts.py` `PlanProjectPmTest`: the sentence of the skill.
