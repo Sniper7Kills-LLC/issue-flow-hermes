@@ -57,14 +57,19 @@
 #                      (`hermes config set model <value>`). Unset: one ACTION line per created
 #                      card-role profile, nothing changed. A profile that already exists is
 #                      never given a model.
-#   ISSUE_FLOW_ARCHITECT_2_PROVIDER  provider of if-architect-2 when this run creates it (default
-#                      openai-codex): `hermes config set model.provider <value>`.
-#   ISSUE_FLOW_ARCHITECT_2_MODEL     its model (default gpt-6.2-sol): `hermes config set model.default
-#                      <value>`. (`config set model <provider>/<model>` leaves the provider alone.)
-#   ISSUE_FLOW_CHALLENGER_PROVIDER   provider of if-challenger when this run creates it (default
-#                      openai-codex): `hermes config set model.provider <value>`.
-#   ISSUE_FLOW_CHALLENGER_MODEL      its model (default gpt-6.2-astra): `hermes config set model.default
-#                      <value>`.
+#   ISSUE_FLOW_ARCHITECT_2_PROVIDER  provider of if-architect-2 when this run creates it
+#                      (default: the provider of key architect2 of models.json):
+#                      `hermes config set model.provider <value>`.
+#   ISSUE_FLOW_ARCHITECT_2_MODEL     its model (default: the model of key architect2 of models.json):
+#                      `hermes config set model.default <value>`. (`config set model <provider>/<model>`
+#                      leaves the provider alone.)
+#   ISSUE_FLOW_CHALLENGER_PROVIDER   provider of if-challenger when this run creates it
+#                      (default: the provider of key challenger of models.json):
+#                      `hermes config set model.provider <value>`.
+#   ISSUE_FLOW_CHALLENGER_MODEL      its model (default: the model of key challenger of models.json):
+#                      `hermes config set model.default <value>`.
+# models.json (at the root of the repository) holds the default model names. An install without it
+# stops before any write. --uninstall and --dashboard-plugin do not read it.
 # Needs: bash, coreutils, python3; the hermes CLI only for --create-profiles, for registering
 # the guards (`hermes config get|set`) and for the per-role toolsets (`hermes tools ...`, platform cli).
 set -euo pipefail
@@ -86,10 +91,11 @@ ROLES=(if-pm if-worker if-checker if-verifier if-auditor if-explorer if-scribe i
 GUARDED_ROLES=(if-checker if-verifier if-auditor if-explorer if-product if-architect if-ux if-qa if-architect-2 if-challenger)   # read-only roles: they get the guard
 CARD_ROLES=(if-worker if-checker if-verifier if-auditor if-explorer if-scribe if-product if-architect if-ux if-qa if-interviewer)   # get the default model on creation
 MODEL_STANDARD="${ISSUE_FLOW_MODEL_STANDARD:-}"
-ARCHITECT2_PROVIDER="${ISSUE_FLOW_ARCHITECT_2_PROVIDER:-openai-codex}"
-ARCHITECT2_MODEL="${ISSUE_FLOW_ARCHITECT_2_MODEL:-gpt-6.2-sol}"
-CHALLENGER_PROVIDER="${ISSUE_FLOW_CHALLENGER_PROVIDER:-openai-codex}"
-CHALLENGER_MODEL="${ISSUE_FLOW_CHALLENGER_MODEL:-gpt-6.2-astra}"
+# An empty value means the default of models.json: load_models fills it.
+ARCHITECT2_PROVIDER="${ISSUE_FLOW_ARCHITECT_2_PROVIDER:-}"
+ARCHITECT2_MODEL="${ISSUE_FLOW_ARCHITECT_2_MODEL:-}"
+CHALLENGER_PROVIDER="${ISSUE_FLOW_CHALLENGER_PROVIDER:-}"
+CHALLENGER_MODEL="${ISSUE_FLOW_CHALLENGER_MODEL:-}"
 
 # Toolsets per role. Platform `cli` is what Kanban card runs use (plus `kanban`, added at launch).
 # Hermes toolset names; see `hermes tools list`. A role's other toolsets are left as they are.
@@ -181,8 +187,39 @@ check_sources() {
     [ -f "$REPO/references/$f" ] || die "missing $REPO/references/$f"
   done
   [ -f "$REPO/skills/issue-flow-pm/scripts/gitea-ci-watch.sh" ] || die "missing gitea-ci-watch.sh"
+  # project-inherit runs this one from the project-planner skill beside it (contract 12.37).
+  [ -f "$REPO/skills/project-planner/scripts/plan-state.py" ] || die "missing plan-state.py"
   [ -f "$REPO/hooks/$GUARD_NAME" ] || die "missing $REPO/hooks/$GUARD_NAME"
   [ -f "$REPO/hooks/$PLANNING_GUARD_NAME" ] || die "missing $REPO/hooks/$PLANNING_GUARD_NAME"
+}
+
+# ---- default models (contract 12.39): read before the first write --------------------------
+load_models() {
+  local file="$REPO/models.json" out values
+  [ -f "$file" ] || die "missing $file"
+  out="$(python3 - "$file" 2>&1 <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        data = json.load(fh)
+except (OSError, ValueError) as error:
+    sys.exit(str(error))
+defaults = data.get("defaults") if isinstance(data, dict) else None
+found = []
+for key in ("architect2", "challenger"):
+    value = defaults.get(key) if isinstance(defaults, dict) else None
+    pair = [value.get("provider"), value.get("model")] if isinstance(value, dict) else [None]
+    if not all(isinstance(v, str) and v.split() == [v] for v in pair):
+        sys.exit("no model and provider for " + key)
+    found += pair
+print("\n".join(found))
+PY
+)" || die "cannot read the default models from $file: $out"
+  mapfile -t values <<<"$out"
+  ARCHITECT2_PROVIDER="${ARCHITECT2_PROVIDER:-${values[0]}}"
+  ARCHITECT2_MODEL="${ARCHITECT2_MODEL:-${values[1]}}"
+  CHALLENGER_PROVIDER="${CHALLENGER_PROVIDER:-${values[2]}}"
+  CHALLENGER_MODEL="${CHALLENGER_MODEL:-${values[3]}}"
 }
 
 # Do two directory trees hold the same files, contents and exec bits? exit 0 when equal.
@@ -863,6 +900,7 @@ if [ "$DASHBOARD" = 1 ]; then
 fi
 
 check_sources
+[ "$UNINSTALL" = 1 ] || load_models
 STAGE="$(mktemp -d)"
 
 if [ "$UNINSTALL" = 1 ]; then

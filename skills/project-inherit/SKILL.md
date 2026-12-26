@@ -58,7 +58,20 @@ per repository, portable relative paths, no Artifacts, never overwrite existing
   spec written from its observed behaviour. If you cannot determine what a built
   feature does, that is an open question, not a guess.
 
+## The state of the plan — `docs/specs/planning.json`
+
+This skill keeps its state as `project-planner` does. That skill's section "The state of
+the plan" has the rules, and all of them apply here. The script is that skill's:
+`${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py`. The rules that matter most:
+
+- Call the script at each step that changes the stage, asks a question, gets an answer or
+  commits the spec. Call it before your turn ends, and before each `clarify` call.
+- **Never ask an answered question again.**
+
 ## Wrong-entry checks
+
+Run `resume` of Phase 0 before these checks. With a state at a stage other than
+`approved`, go on with the plan and skip the checks.
 
 - `docs/specs/spec.md` already exists → this project is already in the pipeline. Point
   the user at `/spec-update` (change or refresh) or `project-planner`'s revision path,
@@ -68,7 +81,33 @@ per repository, portable relative paths, no Artifacts, never overwrite existing
 
 ## Phase 0 — Harvest what is already written
 
-Before reading code, collect every existing statement of intent:
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop.
+
+**First of all, read the state:**
+
+```
+python3 ${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py resume
+```
+
+Do this in each new session, and also when the user says "go on with the plan", "approve"
+or "revise".
+
+- **A state with a stage other than `approved`** → say in one line where you go on, and go
+  on at that stage. Ask only the open questions, and use the answers that are there.
+  "approve" and "revise" are the answers of Phase 4. At the stage `survey`, do Phases 0
+  and 1 again: their findings are not in the file.
+  When the state names the skill `project-planner`, load that skill instead.
+- **`The spec changed after this state was written.`** → read what changed
+  (`git log -p -- docs/specs/spec.md`) before you go on, and tell the user in one line.
+- **The stage `approved`** → that plan is finished. Do the wrong-entry checks.
+- **No plan was started** → do the wrong-entry checks, then start the state:
+
+```
+python3 ${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py set --stage survey --skill project-inherit --waiting-for nothing --spec-commit none --next 'Read the documents and the code, then start the interview.'
+```
+
+Then, before reading code, collect every existing statement of intent:
 
 - `README*`, `docs/**`, `CONTRIBUTING*`, `ARCHITECTURE*`, `docs/adr/**` or `adr/**`,
   `CHANGELOG*`, OpenAPI/GraphQL schemas, `.github/` templates, wiki exports, and any
@@ -110,8 +149,8 @@ cover all of:
    stubs, dead code and placeholder content.
 
 A child inherits your toolsets, so read-only is an instruction and not a block. Check
-`git status` when the fan-out returns. If the delegation limit is lower than the number
-of areas, split the fan-out into several calls.
+`git status` when the fan-out returns: only `docs/specs/planning.json` may be new. If the
+delegation limit is lower than the number of areas, split the fan-out into several calls.
 
 Reconcile the areas into one working map, then **diff it against the Phase 0 harvest**.
 Three lists come out: *confirmed* (doc and code agree), *contradicted* (code wins; the
@@ -121,7 +160,19 @@ document mentions — usually most of the list).
 ## Phase 2 — Interview: only what the code cannot answer
 
 Use `clarify` in batched rounds (≤4 each), like the planner — but your
-question budget is smaller, because the code answered the mechanical half. Ask about:
+question budget is smaller, because the code answered the mechanical half.
+
+Before each `clarify` call, record each question of the round, then the stage. `ask` prints
+the id of the question. After the call, record each answer in the user's own words, before
+you do anything else. For an assumption of yours, add `--assumed` to `answer`:
+
+```
+python3 ${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py ask --text 'Is the admin page still used?'
+python3 ${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py set --stage interview --waiting-for answers --next 'Ask the open questions, then go on with the interview.'
+python3 ${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py answer --id Q1 --text 'No. Nobody has used it since 2024.'
+```
+
+Ask about:
 
 1. **Product intent** — what the project is for, who uses it, what problem dies. Code
    shows *what*; only the user knows *why* and *for whom*.
@@ -141,6 +192,12 @@ Never ask what a survey agent, a document, or a convention can answer. Anything
 non-critical still unknown becomes a documented assumption.
 
 ## Phase 3 — Author the spec package, backward
+
+Record the stage first:
+
+```
+python3 ${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py set --stage writing --waiting-for nothing --next 'Write the files of docs/specs/ that are missing, then render spec.html.'
+```
 
 Write the same package to the same contract —
 [`../project-planner/references/spec-format.md`](../project-planner/references/spec-format.md)
@@ -184,6 +241,28 @@ the copied `render-spec.py` (vendor the mermaid asset), propose — never impose
 default slop list), and run the review cycle to explicit approval. The digest for the
 first review round leads with the three Phase 1 lists — confirmed / contradicted /
 undocumented — because that is what the user cannot get anywhere else.
+
+Record the state at the same points as the planner's Phase 4:
+
+1. Before you ask for the approval:
+
+   ```
+   python3 ${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py set --stage review --waiting-for approval --next 'Ask the user to approve or revise the spec.'
+   ```
+
+2. On revise, before you edit:
+
+   ```
+   python3 ${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py set --stage writing --waiting-for nothing --next 'Revise the spec: <what the user wants>. Then start the review again.'
+   ```
+
+3. On approval, after you committed the spec. `<SHA or none>` is the output of
+   `git log -1 --format=%H -- docs/specs/spec.md`. Then commit `docs/specs/planning.json`
+   at once, in a second commit, and push both together:
+
+   ```
+   python3 ${HERMES_SKILL_DIR}/../project-planner/scripts/plan-state.py set --stage approved --waiting-for nothing --spec-commit <SHA or none> --next 'Push the spec, then run /spec-to-issues.'
+   ```
 
 ## Phase 5 — Handoff
 

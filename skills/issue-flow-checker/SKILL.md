@@ -30,6 +30,7 @@ headSha:      <full SHA of the commit under review>
 base:         <remote>/<integration branch> the branch it merges into
 remote:       <remote>
 testCommand:  <the project's test command>
+buildCommand: <the project's build command>   optional
 criteria:
   1. <acceptance criterion, verbatim>
   2. ...
@@ -41,6 +42,9 @@ criteria:
   comments, the issue comments, or any verdict file. They carry the worker's verdict, and a check that reads
   it is not independent. The criteria in your brief are all the issue text you need. Do not
   read any other card: call `kanban_show` for your own card only, and never list the board.
+- **A result of another check is no evidence.** The context of your card can show one in the
+  list "Recent work", because older cards still have counts there. Do not use it, and do not
+  name it.
 - **Read-only.** Do not call `write_file` or `patch`. Never commit, push, rebase,
   merge, stash, reset a branch, or change a tracked file. Never write to the tracker: no
   comment, no label, no PR change. `gh` and `tea` are not part of this job. Your profile
@@ -64,7 +68,16 @@ criteria:
   and `git worktree add`. Never copy the dependencies: the second command links them. Write
   the dependency directory of the project in place of `node_modules`, and leave the command
   out when the project has none. Never change a file below the link, because it is the
-  directory of your worktree.
+  directory of your worktree. The one exception to the one copy is the copy of the base for a
+  failed build (step 3).
+- **A refused command stays refused.** Never reach the same result another way. Name the
+  command in `notes`. A criterion that you then cannot observe is `unclear`. Inline
+  interpreter code is always refused (`execute_code`, `python3 -c`, `node -e`, a heredoc into
+  an interpreter or into a script): do not try it. Write a probe input with a plain
+  `printf '<text>' > <scratch file>`.
+- **A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch
+  directory, and leave it there. The policy refuses a delete, and then nothing of that command
+  runs.
 - **Do not fix anything, and do not guess.** If you cannot observe a criterion, its
   status is `unclear`, with the reason. If a criterion is ambiguous, its status is
   `unclear`, and the evidence quotes the two readings.
@@ -80,7 +93,7 @@ The PM created a detached worktree at `headSha` before your run and started you 
 not create it, move it or remove it. The PM removes it after your verdict.
 
 1. Run `pwd`. That path is your worktree root. Every command runs inside it, except the
-   writes to your scratch directory.
+   writes to your scratch directory and the build of the base (step 3).
 2. Fetch, and confirm the commit, in one call:
    `git fetch <remote> && git rev-parse HEAD`.
 3. If the commit does not exist, or `HEAD` is not `headSha`, stop. Return the verdict
@@ -96,7 +109,23 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
    Read the changed files where the diff does not show enough context.
 2. **Run the tests.** Run `testCommand` once, in the worktree, and keep the summary line
    for `testsRun`. A test that fails is evidence. Read which criterion it concerns.
-3. **Check each criterion by itself.** For each one:
+   **When a test fails with a time limit, run that test again alone.** The load of the
+   machine alone can cause such a failure. The evidence reports both runs. A test that passes
+   alone does not contradict the criterion. A test that fails again does.
+3. **Run the build.** When the brief has `buildCommand`, run it once after the tests, in the
+   worktree. Keep its result in `testsRun`, after the test line. A build can pass the tests,
+   lint and typecheck and still be broken. Without the field, skip this step.
+   When the build fails, run it on the base, too, in a second copy:
+   ```bash
+   d=$(mktemp -d) && git archive <base> | tar -x -C "$d" && ln -s "$PWD/node_modules" "$d/node_modules" && echo "$d"
+   ```
+   Write the dependency directory as for the first copy, and run `buildCommand` in that
+   directory (the `workdir` of one call). The base has the failure when its
+   build fails with the same error. Then the failure changes no status, and `notes` names it.
+   A failed build that the base does not have makes `unmet` each criterion that the failing
+   change belongs to. When you cannot tell which one that is, it is each criterion that the
+   change delivers code for. The evidence holds the last lines of the build output.
+4. **Check each criterion by itself.** For each one:
    - Find the code that delivers it, as `file:line`.
    - Find a test that asserts it. Read the test. A test that passes is evidence only for
      what it asserts. The worker wrote these tests, so a green suite does not prove a
@@ -107,7 +136,7 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
      exactly. Code reading alone is not enough when you can run the program.
    - **If the criterion says "every" or "all"**, check every instance it names: every
      command, every field, every layer. One instance is not all of them.
-4. **Give the status.**
+5. **Give the status.**
    - `met`: you observed the behavior, or a test that asserts it passed, and nothing
      contradicts it.
    - `unmet`: an observation contradicts the criterion, or the code that the criterion
@@ -142,8 +171,13 @@ not trust them. Check the branch again from the start.
 - `status` is exactly one of `met`, `unmet`, `unclear`.
 - `headSha` is the commit you checked. The PM merges only that commit.
 
-Call `kanban_complete(summary="<one line: how many criteria are met, unmet, unclear>",
-metadata=<the verdict object>)`. `metadata` is the object itself, not a string. Keep the
+Call `kanban_complete(summary="Check done. The verdict is in the metadata.",
+metadata=<the verdict object>)`. The `summary` is always this text, whatever the result is:
+
+    Check done. The verdict is in the metadata.
+
+Hermes shows the `summary` to later cards of your profile, so a result there would reach the
+next check of the same commit. `metadata` is the object itself, not a string. Keep the
 object under 4096 characters, because Hermes truncates a longer one. You cannot write to the
 tracker, so shorten the evidence instead: quote the decisive line of output, not the whole
 output. After `kanban_complete`, make no further tool call.

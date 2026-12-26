@@ -185,3 +185,43 @@ check, the design worker) and `gpt-6.2-sol` (if-architect-2). The AI box still r
 commit, and a rework after them. Not seen yet: a design worker.
 
 1MC and lettermill moved to thebeast by hand; the cases a transfer must cover are in issue #7.
+
+On the AI box, which does not run these three projects any more, run `python3 $P set --slug <slug>
+--owner <machine>` once for `issue-flow-hermes`, once for 1MC and once for lettermill. The entry of
+`issue-flow-hermes` has no owner there, too, and the project runs on thebeast. `<machine>` is the id
+of thebeast. Then run `hermes gateway restart`. `P` is `~/.hermes/issue-flow/projects.py`. Without
+an owner the old entry counts as `local`, so both machines are owners. Do this after the install of
+this version on both machines and before the first transfer (README, section "Two machines").
+
+## The unattended run on thebeast (2026-12-25)
+
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.58 are built.
+
+| Batch | Contract |
+|---|---|
+| #19 `cards.py` that waits and merges, guards for briefs | 12.25 to 12.27 |
+| #42 host upkeep: scratch directories, `sweep`, `requeue` | 12.40, 12.41, 12.43 |
+| #7 a project lives on one of two machines, the oversight agent | 12.20 to 12.24, 12.42, 12.44, 12.45 |
+| #47 skill rules, model names, two gaps of `transfer` | 12.28 to 12.30, 12.36, 12.39, 12.47 |
+| #4 with #1 the hand-off of a plan, the plan state in a file, the worker limit | 12.31 to 12.35, 12.37, 12.38, 12.46, 12.48 to 12.50 |
+| #86 faults between the parts, found by two code audits of the end state | 12.51, 12.52 |
+| #91 a check card no longer shows the result of an earlier check | 12.53 |
+| #95 who gets the copy of a plan, only the approved plan, more shared branches | 12.54 to 12.56 |
+| #102 the more open of layout and GitHub decides, the commit that the operator read | 12.57, 12.58 |
+
+The Projects plugin is version 0.5.0. The oversight plugin is 0.1.0 and is not enabled.
+
+Seen live in this run: two checks on two vendors for each member, rework rounds, the escalation, a
+worker question that the PM answered, fix workers, and the design worker. These cards ran with the
+installed skills of 2517b26, not with the texts of this run.
+
+Not run live: everything that sections 12.20 to 12.58 add.
+In this run a check that started late could read the counts of an earlier check (12.53). The tests use a fake `ssh`, a fake `gh`
+with bare repositories, and the page with a stand-in for the SDK. `RealHermesConfig` cannot run on
+thebeast.
+
+Known and accepted:
+
+- On the page, a warning of an earlier hand-off run stays until "Close", also when a later run
+  settled it. The warnings of a run that failed are only in the output of the command.
+- The worker limit is a look at the board and not a lock.

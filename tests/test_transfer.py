@@ -29,6 +29,8 @@ HELD = {"kanban.review_dispatch": False}    # both machines keep a card in `revi
 AGAIN = "; run the same command again to continue\n"
 UNSAVED = "source: no saved SSH machine 'laptop' on this host; its status cannot be read here"
 OPEN = ["t_a", "t_b", "t_c"]
+TODO = ("these cards are in todo and Hermes starts them when their parents are done: {}; "
+        "archive them on the source machine first")
 GATEWAY = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
 
 
@@ -93,7 +95,7 @@ class TransferBase(Base):
         self.repo = self.source.src / "acme" / "widgets"
         self.copy = self.target.src / "acme" / "widgets"
         self.branch("issue/5-x")
-        self.cards(self.source, t_a="blocked", t_b="todo", t_c="review", t_d="done", t_e="archived")
+        self.cards(self.source, t_a="blocked", t_b="blocked", t_c="review", t_d="done", t_e="archived")
 
     def both_ways(self):
         """Yield `to` and `from`, each with two fresh machines."""
@@ -451,10 +453,30 @@ class StartableCards(TransferBase):
         self.cards(self.source, t_a="review", t_b="triage")
         self.refuses("these cards are running or can start: t_b; wait for them or block them first")
 
+    def test_a_card_in_todo_is_refused(self):
+        for _ in self.both_ways():
+            self.cards(self.source, t_a="todo", t_b="blocked", t_c="todo", t_d="done")
+            self.refuses(TODO.format("t_a, t_c"))
+            self.refuses(TODO.format("t_a, t_c"), "--dry-run")
+
+    def test_the_other_refusals_of_cards_come_before_the_one_of_todo(self):
+        self.begin("to")
+        self.cards(self.source, t_a="todo", t_b="ready")
+        self.refuses("these cards are running or can start: t_b; wait for them or block them first")
+        self.dispatch_reviews(self.source, None)
+        self.cards(self.source, t_a="todo", t_b="review")
+        self.refuses(self.IN_REVIEW.format("t_b"))
+
+    def test_a_project_with_only_blocked_cards_is_transferred(self):
+        for _ in self.both_ways():
+            self.cards(self.source, t_a="blocked", t_b="blocked", t_c="blocked")
+            self.assertEqual(self.transfer(), self.expected())
+            self.assert_moved()
+
     def test_review_dispatch_is_not_read_without_a_card_in_review(self):
         for _ in self.both_ways():
             self.dispatch_reviews(self.source, None)
-            self.cards(self.source, t_a="blocked", t_b="todo")
+            self.cards(self.source, t_a="blocked", t_b="blocked")
             self.assertEqual(self.transfer()["commented"], ["t_a", "t_b"])
             self.assertNotIn("review_dispatch", self.source.log.read_text())
 
@@ -492,8 +514,25 @@ class StartableCards(TransferBase):
         self.changes_during_the_push("these cards are running or can start: t_b; wait for them or block them first",
                                      False, t_a="blocked", t_b="triage")
 
+    def test_step_4_refuses_a_card_that_came_to_todo(self):
+        self.changes_during_the_push(TODO.format("t_b, t_c"), False, t_a="blocked", t_b="todo", t_c="todo")
+
     def test_step_4_refuses_a_card_in_review_when_the_setting_changed(self):
         self.changes_during_the_push(self.IN_REVIEW.format("t_b"), True, t_a="blocked", t_b="review")
+
+    def refuses_all_of_a_thousand(self, status, text):
+        """`--from` gives `text` with 1000 ids of cards in `status`, so `ssh` did not cut the refusal."""
+        self.begin("from")
+        ids = [f"t_{number:08x}" for number in range(1000)]
+        self.cards(self.source, **dict.fromkeys(ids, status))
+        self.refuses(text.format(", ".join(ids)))
+
+    def test_a_refusal_of_1000_cards_in_todo_arrives_whole_from_the_other_machine(self):
+        self.refuses_all_of_a_thousand("todo", TODO)
+
+    def test_a_refusal_of_1000_cards_that_can_start_arrives_whole_from_the_other_machine(self):
+        self.refuses_all_of_a_thousand(
+            "ready", "these cards are running or can start: {}; wait for them or block them first")
 
 
 class BoardErrors(TransferBase):
@@ -662,6 +701,142 @@ class Pushes(TransferBase):
         self.assertEqual([line for line in log.read_text().splitlines() if " push " in line],
                          [f"-C {self.repo} push --atomic --no-follow-tags origin "
                           "refs/heads/issue/5-x:refs/heads/issue/5-x"])
+
+
+class SharedBranches(TransferBase):
+    """The shared branches are never pushed (contract 12.47 and 12.55)."""
+
+    NEVER = "; a transfer never pushes a branch that pull requests merge into"
+    AHEAD = "branch {0} is ahead of origin/{0} by 1 commit(s)" + NEVER
+    ABSENT = "branch {0} is not on origin and holds 1 commit(s) that origin lacks" + NEVER
+    OTHERS = ("master", "dev", "develop", "development")     # `main` is the default branch of the fixture
+
+    def default_is(self, name):
+        """Make `name` the default branch of `origin`."""
+        self.git("push", "-q", "origin", f"main:refs/heads/{name}", cwd=self.repo)
+        self.git("symbolic-ref", "HEAD", f"refs/heads/{name}", cwd=self.origin)
+
+    def shared(self, name, commits):
+        """A branch that `origin` has at `main`, with `commits` local commits on top."""
+        self.git("push", "-q", "origin", f"main:refs/heads/{name}", cwd=self.repo)
+        self.branch(name, commits=commits)
+
+    def test_a_shared_branch_that_is_ahead_is_refused(self):
+        for _ in self.both_ways():
+            for name in self.OTHERS:
+                with self.subTest(name=name):
+                    self.shared(name, 1)
+                    self.refuses(self.AHEAD.format(name))
+                    self.refuses(self.AHEAD.format(name), "--dry-run")
+                    self.git("branch", "-q", "-D", name, cwd=self.repo)
+
+    def test_main_is_refused_when_another_branch_is_the_default(self):
+        for _ in self.both_ways():
+            self.default_is("dev")
+            self.commit()
+            self.refuses(self.AHEAD.format("main"))
+
+    def test_the_default_branch_keeps_its_own_text(self):
+        self.begin("to")
+        self.default_is("dev")
+        self.shared("dev", 1)
+        self.refuses("branch dev is ahead of origin/dev by 1 commit(s); a transfer never pushes the default branch")
+
+    def test_a_shared_branch_that_has_diverged_is_refused_as_ahead(self):
+        self.begin("to")
+        self.shared("dev", 1)
+        self.git("push", "-q", "origin", "issue/5-x:refs/heads/dev", cwd=self.repo)
+        self.refuses(self.AHEAD.format("dev"))
+
+    def test_a_shared_branch_whose_commit_is_on_another_branch_of_origin_is_refused(self):
+        self.begin("to")
+        self.shared("dev", 0)
+        self.git("push", "-q", "origin", "issue/5-x", cwd=self.repo)
+        self.git("branch", "-f", "dev", "issue/5-x", cwd=self.repo)
+        self.refuses(self.AHEAD.format("dev"))
+
+    def test_a_shared_branch_that_origin_lacks_and_that_holds_an_own_commit_is_refused(self):
+        self.begin("to")
+        for name in self.OTHERS:
+            with self.subTest(name=name):
+                self.branch(name)
+                self.refuses(self.ABSENT.format(name))
+                self.git("branch", "-q", "-D", name, cwd=self.repo)
+
+    def test_main_that_origin_lacks_is_refused_when_it_holds_an_own_commit(self):
+        self.begin("to")
+        self.default_is("dev")
+        self.git("update-ref", "-d", "refs/heads/main", cwd=self.origin)
+        self.commit()
+        self.refuses(self.ABSENT.format("main"))
+
+    def test_a_shared_branch_without_an_own_commit_does_not_stop_the_transfer(self):
+        for _ in self.both_ways():
+            self.shared("dev", 0)                                            # equal to origin
+            self.branch("seed")
+            self.git("push", "-q", "origin", "seed:refs/heads/develop", cwd=self.repo)
+            self.git("branch", "-q", "-D", "seed", cwd=self.repo)
+            self.git("branch", "develop", "main", cwd=self.repo)             # behind origin
+            self.git("branch", "master", "main", cwd=self.repo)              # origin lacks it
+            before = self.heads()
+            self.assertEqual(self.transfer()["pushed"], ["issue/5-x"])
+            self.assertEqual(self.heads(), dict(before, **{"issue/5-x": self.tip("issue/5-x")}))
+
+    def refuses_a_deploy_branch(self, name):
+        """`name` is refused when it is ahead of `origin`, and when `origin` lacks it (12.55)."""
+        for _ in self.both_ways():
+            self.shared(name, 1)
+            self.refuses(self.AHEAD.format(name))
+            self.refuses(self.AHEAD.format(name), "--dry-run")
+            self.git("push", "-q", "origin", "--delete", name, cwd=self.repo)
+            self.refuses(self.ABSENT.format(name))
+            self.refuses(self.ABSENT.format(name), "--dry-run")
+            self.git("branch", "-q", "-D", name, cwd=self.repo)
+
+    def test_production_is_never_pushed(self):
+        self.refuses_a_deploy_branch("production")
+
+    def test_prod_is_never_pushed(self):
+        self.refuses_a_deploy_branch("prod")
+
+    def test_live_is_never_pushed(self):
+        self.refuses_a_deploy_branch("live")
+
+    def test_staging_is_never_pushed(self):
+        self.refuses_a_deploy_branch("staging")
+
+    def test_stable_is_never_pushed(self):
+        self.refuses_a_deploy_branch("stable")
+
+    def test_release_is_never_pushed(self):
+        self.refuses_a_deploy_branch("release")
+
+    def test_a_branch_below_release_is_never_pushed(self):
+        self.refuses_a_deploy_branch("release/1.2")
+
+    def test_a_name_that_only_looks_like_a_release_branch_is_pushed(self):
+        for _ in self.both_ways():
+            names = ["my/release/1", "release-notes", "releases"]
+            for name in names:
+                self.branch(name)
+            self.assertEqual(self.transfer()["pushed"], ["issue/5-x", *names])
+
+    def test_the_names_are_compared_exactly(self):
+        self.begin("to")
+        names = ["DEV", "Release/1", "dev-2"]
+        for name in names:
+            self.branch(name)
+        self.assertEqual(self.transfer()["pushed"], ["DEV", "Release/1", "dev-2", "issue/5-x"])
+
+    def test_the_step_push_checks_the_shared_branches_again(self):
+        self.begin("to")
+        self.shared("dev", 1)
+        before = self.heads()
+        module = load_module()
+        with mock.patch.dict(os.environ, self.env), self.assertRaises(module.ProjectsError) as caught:
+            module.step_push(self.source.home, {"slug": "widgets"})
+        self.assertEqual(str(caught.exception), self.AHEAD.format("dev"))
+        self.assertEqual(self.heads(), before)
 
 
 class Comments(TransferBase):

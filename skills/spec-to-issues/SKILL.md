@@ -34,13 +34,18 @@ patterns for each. Two rules carry the most weight here:
 - **Quote, don't paraphrase.** FR text, acceptance criteria and edge cases you lift from
   a feature file go in **verbatim**. Rewriting a requirement while decomposing it is how
   scope drifts. Your own added prose (context, hints, out-of-scope) is what you write in
-  STE.
+  STE. The one exception is a criterion that breaks a point of `criteria.md` (§ 3).
 
 ## 1 — Locate & validate the spec
+
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop.
 
 - Spec path from the user's argument, else `docs/specs/spec.md` at the project root
   (one project per repo). Older layouts may nest under `docs/specs/<slug>/spec.md` —
   accept those too; several candidates → ask which (`clarify`).
+- **`docs/specs/program/` is a read-only copy of the main plan.** Make no issue from it.
+  Issues come from the `spec.md` of this repository and its `features:` list.
 - Read the front-matter. **`status: approved` is the gate.** If it's `draft`, stop and
   ask: the user can approve it now (confirm explicitly — then set `status: approved` +
   date, same as the planner would) or go back to `/project-planner`. Never silently
@@ -113,10 +118,19 @@ unit of *engineering*, not a heading in the spec:
   every sub-issue must cite the FRs it satisfies. Check both directions before you
   create anything, and report any FR you could not place.
 - Acceptance criteria come from the feature file's `Acceptance criteria`, narrowed to
-  the slice. Edge cases and error states from `Edge cases & failures` belong in the
+  the slice. Read each one against
+  [criteria.md](../issue-flow-pm/references/criteria.md). The PM reads it against the same
+  list before a launch. When a criterion breaks a point, change its form, and keep what it
+  demands. Show each changed criterion in the plan of § 4. When the repair needs another
+  demand, the sub-issue is `status:needs-feedback` with the question. Edge cases and error
+  states from `Edge cases & failures` belong in the
   sub-issue that owns that behaviour — they are not a separate issue.
 - Sequence within the epic with `Depends on`, keeping dependencies inside the epic
   wherever the spec allows.
+- A need of another repository is a dependency in the issue text, not an issue here. The
+  spec lists these under `Needs from other repositories`. In each sub-issue that has such a
+  need, write `Depends on <owner>/<name>: <need>`. Create no issue on the other repository:
+  the issue-flow PM asks for the change.
 - Anything the feature file leaves in `Open questions`, or that you would have to invent
   to write acceptance criteria, becomes `status:needs-feedback` with the question — not
   a guess.
@@ -176,7 +190,8 @@ same call). Then, per epic in milestone order:
 
 - **Approved specs only** (explicit user override counts as approval — record it).
 - **Every issue is STE**, written from the spec's `## Terms` vocabulary. Quoted FRs and
-  acceptance criteria stay verbatim; only your own prose is yours to word.
+  acceptance criteria stay verbatim, except a criterion that breaks a point of `criteria.md`
+  (§ 3); only your own prose is yours to word.
 - **Committed and pushed spec only** — see Preflight. No exceptions; the links are how
   workers read the design.
 - **Never invent scope.** Anything unclear in the spec → `status:needs-feedback` with

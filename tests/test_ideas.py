@@ -7,6 +7,7 @@ the real gateway on port 9121, the network beyond 127.0.0.1, GitHub or Discord.
 """
 
 import datetime
+import fcntl
 import importlib.util
 import json
 import os
@@ -1440,6 +1441,451 @@ class ApproveTests(ProcessBase):
         self.fails("idea", "approve", "--slug", "inventory", text="groups.send")
         self.assertEqual((self.entry()["stage"], self.entry()["status"]), ("plan", "planning"))
         self.ok("idea", "approve", "--slug", "inventory")
+
+    def planned(self):
+        """A plan in review with one committed feature file. Returns the folder docs/specs."""
+        self.stage(stage="plan")
+        specs = self.dir / "docs" / "specs"
+        (specs / "features").mkdir(parents=True)
+        (specs / "features" / "a.md").write_text("# A\n")
+        self.spec("review", repositories=False)
+        self.layout("features/a.md")
+        return specs
+
+    def layout(self, *features):
+        specs = self.dir / "docs" / "specs"
+        (specs / "repositories.json").write_text(json.dumps(
+            {"repositories": [{"name": "api", "features": list(features)}]}))
+        self.commit()
+
+    def commit(self):
+        self.git("add", "-A", cwd=self.dir)
+        self.git("commit", "-q", "-m", "change", cwd=self.dir)
+
+    def ignore(self, *patterns):
+        (self.dir / ".git" / "info" / "exclude").write_text("".join(f"{p}\n" for p in patterns))
+
+    def uncommitted(self, *paths):
+        """Exit 1 with the text of 12.31; the room and the registry stay as they were."""
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory"),
+                         f"projects.py: the planning folder has uncommitted changes: {', '.join(paths)}\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+
+    def approves(self):
+        head = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.assertEqual(self.ok("idea", "approve", "--slug", "inventory")["commit"], head)
+        self.assertEqual(self.entry()["approvedCommit"], head)
+
+    def test_an_edited_file_of_the_plan_is_refused_until_its_commit(self):
+        specs = self.planned()
+        (specs / "features" / "a.md").write_text("# A\nmore\n")
+        self.uncommitted("docs/specs/features/a.md")
+        self.commit()
+        self.approves()
+
+    def test_a_new_file_that_is_not_in_git_is_refused_until_its_commit(self):
+        specs = self.planned()
+        (specs / "features" / "new.md").write_text("# New\n")
+        self.uncommitted("docs/specs/features/new.md")
+        self.commit()
+        self.approves()
+
+    def test_a_file_of_the_layout_that_git_ignores_is_refused(self):
+        specs = self.planned()
+        self.ignore("docs/specs/features/c.md")
+        (specs / "features" / "c.md").write_text("# C\n")
+        self.layout("features/a.md", "features/c.md")
+        self.uncommitted("docs/specs/features/c.md")
+        self.git("add", "-f", "docs/specs/features/c.md", cwd=self.dir)
+        self.git("commit", "-q", "-m", "c", cwd=self.dir)
+        self.approves()
+
+    def hide(self, flag, *names):
+        """Mark files in the index, so that `git status` does not name a change of them."""
+        self.git("update-index", flag, *(f"docs/specs/{name}" for name in names), cwd=self.dir)
+
+    def test_changes_that_git_does_not_list_are_refused(self):
+        """Contract 12.57: the files of the plan are compared with the commit by their content."""
+        specs = self.planned()
+        (specs / "pages").mkdir()
+        (specs / "pages" / "costs.md").write_text("# Costs\n")
+        (specs / "features" / "b.md").write_text("# B\n")
+        self.commit()
+        names = ("spec.md", "repositories.json", "features/b.md", "pages/costs.md")
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag=flag):
+                self.hide(flag, *names)
+                for name in names:
+                    path = specs / name
+                    before = path.read_text()
+                    path.write_text(before + "\n")
+                    self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+                    self.uncommitted(f"docs/specs/{name}")
+                    path.write_text(before)
+                (specs / "spec.md").write_text("---\nstatus: review\n---\nOther\n")
+                (specs / "repositories.json").write_text('[{"name": "other"}]')
+                self.uncommitted("docs/specs/spec.md", "docs/specs/repositories.json")
+                self.hide(flag.replace("--", "--no-", 1), *names)
+                self.git("checkout", "-q", "--", "docs", cwd=self.dir)
+        self.approves()
+
+    def test_a_listed_and_a_hidden_change_are_in_one_text(self):
+        specs = self.planned()
+        self.hide("--assume-unchanged", "features/a.md")
+        (specs / "features" / "a.md").unlink()
+        (specs / "new.md").write_text("x\n")
+        self.uncommitted("docs/specs/new.md", "docs/specs/features/a.md")
+
+    def test_line_ends_and_odd_names_do_not_stop_the_approval(self):
+        """git can change the line ends at a commit, and it accepts names that no layout can hold."""
+        specs = self.planned()
+        (self.dir / ".gitattributes").write_text("* text=auto\n")
+        (specs / "features" / "a.md").write_bytes(b"# A\r\nmore\r\n")
+        for name in (b"a\\b.md", b"caf\xe9.md"):
+            with open(os.path.join(os.fsencode(specs / "features"), name), "wb") as handle:
+                handle.write(b"x\n")
+        self.commit()
+        self.assertEqual(self.git("show", "HEAD:docs/specs/features/a.md", cwd=self.dir), "# A\nmore\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+        self.approves()
+
+    def test_an_ignored_spec_and_layout_are_refused(self):
+        self.planned()
+        self.ignore("docs/specs/spec.md", "docs/specs/repositories.json")
+        self.git("rm", "-q", "--cached", "docs/specs/spec.md", "docs/specs/repositories.json", cwd=self.dir)
+        self.git("commit", "-q", "-m", "untrack", cwd=self.dir)
+        self.uncommitted("docs/specs/spec.md", "docs/specs/repositories.json")
+
+    def test_review_comments_ignored_files_and_outside_changes_do_not_stop_the_approval(self):
+        specs = self.planned()
+        comments = specs / "review-comments.md"
+        comments.write_text("## c1\nstatus: open\n")
+        self.commit()
+        comments.write_text("")                                    # the comment was removed
+        self.ignore("docs/specs/spec.html")
+        (specs / "spec.html").write_text("<p>X</p>\n")
+        (self.dir / "idea.md").write_text("changed\n")
+        (self.dir / "notes.txt").write_text("new\n")
+        self.approves()
+
+    def test_a_new_file_of_open_review_comments_does_not_stop_the_approval(self):
+        specs = self.planned()
+        (specs / "review-comments.md").write_text("## c1\nstatus: open\n")
+        self.approves()
+
+    # -- the commit that the operator read (contract 12.58) --
+
+    def head(self):
+        return self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+
+    def shown(self):
+        """The `planCommit` of `idea show`; `idea list` gives the same, and both give the whole entry."""
+        out = self.ok("idea", "show", "--slug", "inventory")
+        commit = out["idea"]["planCommit"]
+        self.assertEqual(out["idea"], {**self.entry(), "planCommit": commit})
+        self.assertEqual(self.ok("idea", "list"), {"ideas": [{**self.entry(), "planCommit": commit}]})
+        return commit
+
+    def test_the_plan_commit_is_the_newest_commit_below_docs_specs(self):
+        self.assertIsNone(self.shown())
+        specs = self.planned()
+        plan = self.head()
+        self.assertEqual(self.shown(), plan)
+        self.queue()                                                # questions.json alone
+        (self.dir / "idea.md").write_text("changed\n")
+        self.commit()
+        self.assertNotEqual(self.head(), plan)
+        self.assertEqual(self.shown(), plan)
+        (specs / "features" / "a.md").write_text("# A\nmore\n")
+        self.commit()
+        self.assertEqual(self.shown(), self.head())
+        self.assertNotIn("planCommit", self.entry(), "the registry does not store it")
+
+    def test_an_idea_without_a_planning_folder_has_no_plan_commit(self):
+        self.planned()
+        self.stage(path=str(self.tmp / "gone"))
+        self.assertIsNone(self.ok("idea", "show", "--slug", "inventory")["idea"]["planCommit"])
+        self.assertEqual(self.ok("idea", "list"), {"ideas": [{**self.entry(), "planCommit": None}]})
+
+    def test_the_plan_commit_that_was_read_approves(self):
+        self.planned()
+        plan = self.head()
+        self.queue()                                                # a commit of questions.json alone after the reading
+        head = self.head()
+        self.assertNotEqual(head, plan)
+        out = self.ok("idea", "approve", "--slug", "inventory", "--commit", plan.upper())
+        self.assertEqual(out, {"slug": "inventory", "commit": head, "seq": 3})
+        self.assertEqual(self.entry()["approvedCommit"], head)
+
+    def test_an_older_plan_commit_is_refused_and_nothing_changes(self):
+        specs = self.planned()
+        read = self.head()
+        (specs / "features" / "a.md").write_text("# A\nprivate\n")
+        self.commit()
+        now = self.head()
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", "--commit", read),
+                         f"projects.py: the plan changed since you read it at {read[:7]}; it is at {now[:7]} now, "
+                         "read it again\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        self.ok("idea", "approve", "--slug", "inventory", "--commit", now)
+
+    def test_a_plan_commit_that_git_cannot_give_is_refused_and_nothing_changes(self):
+        self.planned()
+        read = self.head()
+        git = self.tmp / "git-without-rev-list"
+        git.write_text('#!/bin/sh\nfor word in "$@"; do\n  [ "$word" = rev-list ] && exit 128\ndone\nexec git "$@"\n')
+        git.chmod(0o755)
+        env = {"ISSUE_FLOW_GIT_BIN": str(git)}
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", "--commit", read, env=env),
+                         f"projects.py: the commit of the plan cannot be read in {self.dir}; run the same command again\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        self.assertEqual(self.ok("idea", "approve", "--slug", "inventory", "--commit", read)["commit"], read)
+
+    def test_a_given_commit_does_not_hide_the_files_that_git_does_not_hold(self):
+        self.planned()
+        read = self.head()
+        self.git("rm", "-r", "-q", "--cached", "docs/specs", cwd=self.dir)
+        tree = self.git("write-tree", cwd=self.dir).strip()         # a history that never had the plan
+        self.git("update-ref", "HEAD", self.git("commit-tree", "-m", "no plan", tree, cwd=self.dir).strip(), cwd=self.dir)
+        self.assertIsNone(self.shown())
+        self.assertIn("projects.py: the planning folder has uncommitted changes: docs/specs/",
+                      self.fails("idea", "approve", "--slug", "inventory", "--commit", read))
+
+    def test_a_bad_commit_is_a_bad_argument(self):
+        self.planned()
+        registry = self.registry.read_bytes()
+        for value in ("", "HEAD", "a" * 39, "a" * 65, "g" * 40, "a" * 40 + "\n"):
+            with self.subTest(value=value):
+                self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", f"--commit={value}"),
+                                 "projects.py: --commit is not valid: 40 to 64 hexadecimal characters\n")
+        self.assertEqual(self.registry.read_bytes(), registry)
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+
+
+def amend_text(sha, text, number=1, pm="pm"):
+    """The AMEND message of contract 12.33, written out here and not taken from the script."""
+    return (f"[Planning process: stage Plan, amendment {number}]\n"
+            f"The plan was approved at commit {sha}. The operator wants to change it:\n\n{text}\n\n"
+            f"@{pm} do this: 1. Revise the spec package and docs/specs/repositories.json for this change only, and "
+            "add a line to the Changelog of spec.md. 2. Ask by @mention only the members whose area the change "
+            "touches, for objections that block it: one reply each. 3. Add to questions.json each new question "
+            "that the operator must decide, and commit. 4. Keep the name of each repository that is there. A "
+            "repository that goes away stays in repositories.json with \"retired\": true. 5. While a question is "
+            "open, leave the spec status at draft and post every open question in full. When none is open, set the "
+            "spec status to review, render spec.html and post what changed in at most 200 words. End with: "
+            "\"Approve the plan on the Projects page, or tell me what to change.\"")
+
+
+CHALLENGE_TEXT = (
+    "\nChallenge round: after the other members have answered and before your closing message, post one message "
+    "that mentions the challenger alone (its handle is \"challenger\") and lists each decision you are about to "
+    "record, the operator's answers among them, and each change to the scope or to the repository layout. The "
+    "challenger answers once. Give each challenge an outcome under \"## Challenges\" in open-questions.md: held "
+    "(with the fact that defeats the challenge), changed (what changed), or a question for the operator in "
+    "questions.json. After the report, your closing message has the line \"Argued against:\" and one line for each "
+    "challenge with its outcome; these lines are outside the word limit.")
+
+
+class AmendTests(ProcessBase):
+    AMEND = ("idea", "amend", "--slug", "inventory")
+
+    def approve(self):
+        """Approve a plan; return its commit. The entry gets one project."""
+        self.stage(stage="plan", round=2)
+        self.spec("review")
+        out = self.ok("idea", "approve", "--slug", "inventory")
+        self.stage(projects=["api"])
+        return out["commit"]
+
+    def amended(self, status, members=None):
+        sha = self.approve()
+        if status == "handed-off":
+            self.stage(status="handed-off", handedOffCommit=sha)
+        if members:
+            self.stage(members=members)
+        before = self.entry()
+        out = self.ok(*self.AMEND, "--text", "  Add a mobile app.\nKeep the API.  ")
+        return sha, before, out
+
+    def test_amend_posts_the_text_and_stores_the_four_fields(self):
+        sha, before, out = self.amended("approved")
+        self.assertEqual(out, {"slug": "inventory", "round": 3, "commit": sha, "seq": self.last_message()["seq"]})
+        self.assertEqual(self.last_message()["payload"],
+                         {"thread_id": "main", "text": amend_text(sha, "Add a mobile app.\nKeep the API.", 3)})
+        self.assertEqual(self.entry(), {**before, "status": "planning", "stage": "plan", "round": 3,
+                                        "amending": {"commit": sha, "handedOff": False,
+                                                     "text": "Add a mobile app.\nKeep the API."}})
+        self.assertEqual((self.entry()["projects"], self.entry()["approvedCommit"]), (["api"], sha))
+
+    def test_amend_of_a_handed_off_idea_with_a_challenger(self):
+        sha, before, _ = self.amended("handed-off", ["if-pm", "if-challenger"])
+        self.assertEqual(self.last_message()["payload"]["text"],
+                         amend_text(sha, "Add a mobile app.\nKeep the API.", 3) + CHALLENGE_TEXT)
+        self.assertEqual(self.entry(), {**before, "status": "planning", "stage": "plan", "round": 3,
+                                        "amending": {"commit": sha, "handedOff": True,
+                                                     "text": "Add a mobile app.\nKeep the API."}})
+
+    RESTART = ("idea", "restart", "--slug", "inventory")
+
+    def check_restarted(self, out, before, text, **more):
+        """The new room holds the AMEND message alone, and only the room of the entry changed."""
+        new = self.room_id() + "-r2"
+        self.assertEqual(out, {"slug": "inventory", "room": new, "roomName": before["roomName"], "roomSeq": 2,
+                               "disbanded": True, "created": True, "stage": "plan", "interview": None, **more})
+        self.assertEqual(self.entry(), {**before, "room": new, "roomSeq": 2})
+        self.assertEqual(list(self.rooms.rooms), [new])
+        self.assertEqual(self.rooms.kinds(new), ["room.context_set", "message.user"])
+        self.assertEqual(self.rooms.rooms[new]["events"][-1]["payload"], {"thread_id": "main", "text": text})
+
+    def test_a_restart_posts_the_change_into_the_new_room(self):
+        sha, _, _ = self.amended("approved")
+        before = self.entry()
+        self.stage(notifiedSeq=9)
+        self.check_restarted(self.ok(*self.RESTART), before, amend_text(sha, "Add a mobile app.\nKeep the API.", 3))
+
+    def test_a_restart_with_a_challenger_after_an_answer_has_the_present_round(self):
+        sha, _, _ = self.amended("handed-off", ["if-pm", "if-challenger"])
+        self.queue(question("Q2", status="open"))
+        self.ok("idea", "answer", "--slug", "inventory", "--answers-file", self.answers({"id": "Q2", "text": "Yes."}))
+        before = self.entry()
+        self.assertEqual((before["round"], before["stage"]), (4, "plan"))
+        self.check_restarted(self.ok(*self.RESTART), before,
+                             amend_text(sha, "Add a mobile app.\nKeep the API.", 4) + CHALLENGE_TEXT)
+
+    def test_a_second_restart_after_a_failed_post_ends_the_same_way(self):
+        sha, _, _ = self.amended("approved")
+        before = self.entry()
+        self.rooms.fail["groups.send"] = 1
+        self.fails(*self.RESTART, text=["projects.py: groups.send: ", "injected failure"])
+        self.assertEqual(self.entry(), before)
+        self.check_restarted(self.ok(*self.RESTART), before,
+                             amend_text(sha, "Add a mobile app.\nKeep the API.", 3), created=False)
+
+    def test_a_second_restart_after_a_failed_store_posts_nothing_again(self):
+        sha, _, _ = self.amended("approved")
+        before, folder = self.entry(), self.registry.parent
+        self.rooms.after["groups.send"] = lambda: folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        self.assertNotEqual(self.cli(*self.RESTART).returncode, 0)
+        del self.rooms.after["groups.send"]
+        folder.chmod(0o700)
+        self.assertEqual(self.entry(), before)
+        self.check_restarted(self.ok(*self.RESTART), before,
+                             amend_text(sha, "Add a mobile app.\nKeep the API.", 3), created=False)
+
+    def test_a_restart_of_an_amendment_without_its_text_starts_with_the_interview(self):
+        sha, _, _ = self.amended("approved")
+        old = {"commit": sha, "handedOff": False}       # an entry of the version before 12.52
+        self.stage(amending=old)
+        before, new = self.entry(), self.room_id() + "-r2"
+        out = self.ok(*self.RESTART)
+        self.assertEqual((out["stage"], out["interview"]["profile"]), ("interview", "if-interviewer"))
+        self.assertEqual(self.entry(), {**before, "room": new, "roomSeq": 2, "stage": "interview", "round": 0})
+        self.assertEqual(self.rooms.kinds(new), ["room.context_set"])
+
+    def test_the_text_can_come_from_a_file_and_hold_4000_characters(self):
+        sha = self.approve()
+        path = self.tmp / "change.txt"
+        path.write_text("x" * 4000 + "\n")
+        self.ok(*self.AMEND, "--text-file", str(path))
+        self.assertEqual(self.last_message()["payload"]["text"], amend_text(sha, "x" * 4000, 3))
+
+    def test_amend_and_restart_without_an_approved_commit(self):
+        """Contract 12.54: the message names no commit, and the entry keeps null."""
+        self.approve()
+        entry = self.entry()
+        del entry["approvedCommit"]
+        self.registry.write_text(json.dumps({**json.loads(self.registry.read_text()), "ideas": [entry]}))
+        out = self.ok(*self.AMEND, "--text", "Add an app.")
+        self.assertEqual(out, {"slug": "inventory", "round": 3, "commit": None, "seq": self.last_message()["seq"]})
+        text = amend_text("x", "Add an app.", 3).replace("approved at commit x.", "approved.")
+        self.assertIn("\nThe plan was approved. The operator wants to change it:\n", text)
+        self.assertEqual(self.last_message()["payload"], {"thread_id": "main", "text": text})
+        amended = {**entry, "status": "planning", "stage": "plan", "round": 3,
+                   "amending": {"commit": None, "handedOff": False, "text": "Add an app."}}
+        self.assertEqual(self.entry(), amended)
+        self.check_restarted(self.ok(*self.RESTART), amended, text)
+
+    def test_answer_and_approve_work_after_an_amendment(self):
+        self.queue(question("Q1", status="open"))
+        self.stage(stage="plan", round=2)
+        self.spec("review")
+        self.queue()
+        sha = self.ok("idea", "approve", "--slug", "inventory")["commit"]
+        self.ok(*self.AMEND, "--text", "Add a mobile app.")
+        self.queue(question("Q2", status="open"))
+        self.assertEqual(self.process(), {"stage": "plan", "round": 3, "waitingOn": "you", "action": "answer",
+                                          "openQuestions": 1, "blockingOpen": 0, "queueProblem": None})
+        out = self.ok("idea", "answer", "--slug", "inventory", "--answers-file",
+                      self.answers({"id": "Q2", "text": "Yes."}))
+        self.assertEqual((out["round"], self.entry()["stage"]), (4, "plan"))
+        self.spec("draft", repositories=False)          # the lead revises the plan
+        self.spec("review", repositories=False)
+        head = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.assertNotEqual(head, sha)
+        before = self.entry()
+        self.assertEqual(self.ok("idea", "approve", "--slug", "inventory")["commit"], head)
+        del before["amending"]
+        self.assertEqual(self.entry(), {**before, "stage": "approved", "status": "approved", "approvedCommit": head})
+
+    def test_process_of_an_approved_and_of_a_handed_off_idea(self):
+        self.approve()
+        same = {"stage": "approved", "round": 2, "openQuestions": 0, "blockingOpen": 0,
+                "queueProblem": "there is no questions.json in the planning folder"}
+        self.assertEqual(self.process(), {**same, "waitingOn": "you", "action": "hand-off"})
+        self.stage(status="handed-off")
+        self.assertEqual(self.process(), {**same, "waitingOn": "nobody", "action": "none"})
+
+    def refusal(self, line, *args):
+        """Exit 1 with exactly `line`; the room and the registry stay as they were."""
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails(*(args or (*self.AMEND, "--text", "Add an app."))), f"projects.py: {line}\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+
+    def test_each_refusal(self):
+        self.refusal("idea 'inventory' is 'planning'; an amendment is for an approved plan")
+        self.approve()
+        self.rooms.status["working"] = True
+        self.refusal("the team is still working")
+        self.rooms.status["working"] = False
+        for text in ("", "  \n "):
+            self.refusal("the change is empty", *self.AMEND, "--text", text)
+        self.refusal("the change must be 1 to 4000 characters", *self.AMEND, "--text", "x" * 4001)
+        self.refusal("give --text or --text-file", *self.AMEND)
+        self.refusal("give --text or --text-file, not both", *self.AMEND, "--text", "a", "--text-file", "b")
+
+    def test_a_running_hand_off_is_refused(self):
+        self.approve()
+        fd = os.open(self.dir, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.refusal("a hand-off of idea 'inventory' runs already")
+
+    def test_a_failed_post_stores_nothing(self):
+        self.approve()
+        before = self.registry.read_bytes()
+        self.rooms.fail["groups.send"] = 1
+        self.fails(*self.AMEND, "--text", "Add an app.", text="groups.send")
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_a_second_run_after_a_failed_store_posts_nothing_again(self):
+        sha = self.approve()
+        before, folder = self.registry.read_bytes(), self.registry.parent
+        # The message arrives, and then the registry folder takes no new file.
+        self.rooms.after["groups.send"] = lambda: folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        self.assertNotEqual(self.cli(*self.AMEND, "--text", "Add an app.").returncode, 0)
+        self.assertEqual(self.registry.read_bytes(), before)
+        del self.rooms.after["groups.send"]
+        folder.chmod(0o700)
+        count = len(self.rooms.rooms[self.room]["events"])
+        self.ok(*self.AMEND, "--text", "Add an app.")
+        self.assertEqual(len(self.rooms.rooms[self.room]["events"]), count)
+        self.assertEqual(self.last_message()["payload"]["text"], amend_text(sha, "Add an app.", 3))
+        self.assertEqual(self.entry()["status"], "planning")
 
 
 class ContinueTests(ProcessBase):

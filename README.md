@@ -69,7 +69,7 @@ sequenceDiagram
     alt all criteria met
         PM->>F: cards.py merge (squash into the batch branch, status:batched)
     else a criterion is unmet
-        PM->>W: cards.py rework (one round)
+        PM->>W: cards.py rework (one round, a second for one small gap)
         W-->>PM: new verdict
         PM->>C: check again
         Note over PM,C: still unmet: cards.py escalate (strong tier, once)
@@ -112,6 +112,15 @@ The PM chooses a tier for each issue when it plans it, and says why in the plan 
 A `light` worker that fails moves to `standard` first (`cards.py step-up`). That step is
 not the escalation. The models behind the tiers are set for each repository in
 `.issue-flow.hermes.json`.
+
+The default model names are in `models.json`, under the keys `modelLight`, `modelStandard`,
+`modelStrong`, `secondCheck`, `designWorker`, `architect2` and `challenger`. `install.sh`
+takes the models of `if-architect-2` and `if-challenger` from the last two. To see which
+names are behind the model catalog of Hermes, run this command:
+
+```bash
+python3 scripts/models_check.py --project <your repository>
+```
 
 ## Install
 
@@ -257,12 +266,60 @@ that has a specification gets a **Spec** control on its row.
   Comments are written to `docs/specs/review-comments.md` in the project, which is the file
   the planner reads on its next round. You can remove a comment of yours while it is open.
 - The view ends with the text to give the PM: that you left comments and it should revise,
-  or that the specification is approved.
+  or that the specification is approved. The state of the plan is in
+  `docs/specs/planning.json`, so a new PM chat can go on when the old one is gone.
 
 ![The comment panel and the text for the PM](docs/images/projects-spec-comments.png)
 
 The view never renders, commits or pushes anything. When the rendered pages are older than
 the markdown it says so; the PM renders again on its next round.
+
+#### From an approved plan to its projects
+
+An idea is planned by a team in a room, on the **Ideas** tab. When you approve its plan, the
+page makes the projects:
+
+1. **Show what will be made** lists each repository of the plan: its client, its visibility and
+   what happens to it. Nothing is written yet.
+2. **Make the projects on** chooses the machine. It is there when this host has a saved SSH
+   machine ([Two machines](#two-machines)).
+3. **Create the projects (N)** asks once more. Then it creates the repositories on GitHub, puts
+   its part of the plan into the first commit of each one, and registers the projects. When a run
+   stops halfway, **Continue** makes what is left.
+
+Before the first run, let `git` use the login of `gh`. The hand-off pushes over HTTPS, and `gh`
+alone can be set to SSH. Run `gh auth setup-git` on the machine that makes the projects.
+
+Each repository gets its own part of the plan under `docs/specs/`. Who can read a repository
+decides whether it also gets a read-only copy of the whole plan under `docs/specs/program/`.
+Two values say who can read it: the visibility on GitHub and the one in the layout of the plan.
+The more open one of the two values decides. So a repository that the layout calls public gets no
+copy while it is still private on GitHub.
+
+- A private repository gets the copy.
+- An internal repository gets the copy only when no repository of the plan is private. A mirrored
+  one counts as private. A repository that was handed off and is gone from the layout counts as
+  private, too.
+- A public repository never gets the copy. The hand-off does not write the names of the private and
+  internal repositories into it. Everyone can read its own part of the plan. **Show what will be
+  made** names these files before anything is written.
+
+When a project became public on GitHub or in the layout, the next update removes the copy from it. The
+older commits still hold the copy. When the repository has a `dev` branch, the update changes only
+`dev`. While the default branch still has the copy, each update warns and says what to do: merge `dev`,
+or remove `docs/specs/program/` there. An update also warns while the spec of a repository names
+another one that fewer people can read. It does not change that spec: take the name out.
+
+**Change the spec** is the way to change an approved plan. The team revises it, you approve it
+again, and **Update the projects** replaces the copies. A plan that changed in another way after its
+approval is refused. The update of a copy starts no CI, so a pull request from `dev` needs one more
+commit after it to get its checks. The same from the command line:
+
+```bash
+python3 $P idea hand-off --slug <idea> --dry-run
+python3 $P idea hand-off --slug <idea>
+python3 $P idea amend --slug <idea> --text "<the change>"
+```
 
 #### Settings
 
@@ -315,7 +372,21 @@ Before the first transfer, do these steps in this order.
    of another owner. With an old `cards.py`, two PMs can work on one project. With an old
    `projects.py` on the other machine, `transfer` stops.
 
-2. **Prepare the machine that calls.**
+2. **A project that was moved by hand.** Do this after step 1 and before the first transfer. On
+   the machine that does not run the project any more, run these commands. Run `set` once for each
+   such project. `<machine>` is the id of the machine that runs the project now:
+
+   ```bash
+   P=~/.hermes/issue-flow/projects.py
+   python3 $P set --slug <slug> --owner <machine>
+   hermes gateway restart
+   ```
+
+   A move before `transfer` existed left the old entry without an owner. No owner counts as
+   `local`. So both machines are owners: two PMs can work on the project, and both can answer in
+   its channel.
+
+3. **Prepare the machine that calls.**
    - Save the other machine as an SSH connection in the Hermes desktop app. The app writes
      `~/.hermes/gateway-connections.json`, which `projects.py` reads.
    - Run `ssh will@10.0.0.2` once as the user that runs Hermes, and check the host key. `projects.py`
@@ -326,7 +397,7 @@ Before the first transfer, do these steps in this order.
    ssh -o BatchMode=yes will@10.0.0.2 true
    ```
 
-3. **Prepare the target**, the machine that gets the project.
+4. **Prepare the target**, the machine that gets the project.
    - It has the profile `if-pm`. Step 1 makes it.
    - Its forge credentials work without a terminal. For GitHub, `gh auth status` shows a login.
      `gh auth setup-git` gives that login to `git`.
@@ -345,7 +416,7 @@ Before the first transfer, do these steps in this order.
    python3 $P settings set --key discord.guildId --value <server id>
    ```
 
-4. **Look first, then transfer.** Run these commands on the machine that calls:
+5. **Look first, then transfer.** Run these commands on the machine that calls:
 
    ```bash
    P=~/.hermes/issue-flow/projects.py
@@ -360,14 +431,14 @@ Before the first transfer, do these steps in this order.
    failure, run the same `transfer` command again. The output lists under `left` what stays behind:
    files without a commit and open cards.
 
-5. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
+6. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
    Until then, both machines can answer in the Discord channel:
 
    ```bash
    hermes gateway restart
    ```
 
-6. **To go back**, transfer in the other direction from the same machine. Then restart both
+7. **To go back**, transfer in the other direction from the same machine. Then restart both
    gateways again, the source first. The source is now `thebeast`:
 
    ```bash
@@ -452,9 +523,8 @@ $0.03. The PM session is not in these numbers and costs more than its cards.
 
 ## Limits
 
-- **Not shown in a live run yet:** a rework round after a failed independent check; a
-  worker question answered by the operator; the light-to-standard step; a fix worker; the
-  project review with its three roles; the planning skills.
+- **Not shown in a live run yet:** the light-to-standard step; the project review with its
+  three roles; the hand-off of a plan; a transfer between two machines; the oversight agent.
 - **Gitea:** the command forms come from the upstream reference only. Nothing ran against
   a Gitea server.
 - **Events:** a card created through the CLI does not wake the PM session. The PM waits

@@ -21,10 +21,18 @@ you handle the third case: **the user, between runs, wants the spec itself moved
 new scope, changed scope, or an old package brought up to the current format. You never
 create tracker issues and you never touch product code.
 
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop.
+
 **Preconditions.** `docs/specs/spec.md` exists (else point at `/project-planner` for
 greenfield or `/project-inherit` for an existing codebase, and stop) and no issue-flow
 session is mid-run on this repo (a live run's spec changes belong to its PM — check
 for a `flow:status` issue with recent activity and ask before proceeding under one).
+
+**The copy of the main plan.** Refuse each edit in `docs/specs/program/`, in both modes: it
+is a read-only copy. A change of the main plan is made only with `idea amend`, on the machine
+that holds the idea. Such a change is a contract between repositories, or one repository more
+or less. Tell the user to use `idea amend` for that part of the request.
 
 Pick the mode from the request; when a request mixes both ("refresh the format and add
 X"), run **refresh first, then change**, as two separately reported passes.

@@ -95,7 +95,7 @@ and the open PR first, and change nothing that a prior attempt already pushed.
 
 ## Escalation — when your brief carries `escalation:`
 
-A lower-tier worker already tried this issue and failed: its re-check after one rework round
+A lower-tier worker already tried this issue and failed: its re-check after the rework
 still found an unmet criterion, or it returned `blocked` for a technical reason. You are
 the one strong-tier attempt. There is no second one: if your work also fails the PM's criteria
 check, the issue goes to `status:blocked` for the operator.
@@ -234,6 +234,9 @@ Within your worktree you have wide latitude to get the issue done well:
   sub-implementations). One `delegate_task` call takes a batch of tasks, so use one call for
   a deterministic fan-out (e.g. parallel specialist review of your diff). Spawn only what you
   will wait for — rule 4 below. A child cannot write to the board and cannot ask questions.
+  Your run is headless, so its number of children is small
+  (`delegation.oneshot_max_children`, default 2). A call with more tasks than are left starts
+  none. Then put several lenses into one task, or do the work inline.
 
 ### Batch independent tool calls into one request
 
@@ -274,7 +277,9 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
 3. **Give every child the whole task.** A child sees nothing of your context. Put the goal,
    the files, the constraints and the shape of the answer you want in its `goal` and
    `context`. Give each parallel child a distinct `goal` (per-lens review, per-job CI-log
-   read, etc.) so its result is readable on its own.
+   read, etc.) so its result is readable on its own. Put the limits of your brief in the
+   prompt of each child in full: the forbidden commands, the forbidden paths and what is
+   refused.
 4. **Wait for every child before you return.** Your verdict is a Kanban tool call, and it
    must be your last call. A `delegate_task` call returns inside your turn, with its
    children finished, so you cannot leave a child running by accident. The risk that remains
@@ -358,11 +363,22 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
     worker does not "fix" a query that was never broken. Never quiet a flake by loosening an
     assertion that belongs to another issue; say so and leave it to its owner.
 - **You cannot answer a permission prompt** — you run headless with nobody to
-  ask. If a command is refused by the approval policy, return `blocked` naming the exact
-  command so the PM can get it allowed in your profile's approval settings. Never work
-  around a refusal. The default policy refuses inline interpreter code (`python3 -c`,
-  `node -e`, a heredoc piped to an interpreter): do not use it for a probe. A test in the
-  suite is the evidence for a criterion.
+  ask. **A refused command stays refused.** Never reach the same result another way, also not
+  for your own temporary file: leave the file and name it in `notesForPM`. If the issue cannot
+  be finished without the command, return `blocked` naming the exact command, so the PM can
+  get it allowed in your profile's approval settings. Otherwise go on without it, and name the
+  command in `notesForPM`.
+- **`execute_code` and inline interpreter code are refused in a headless run** (`python3 -c`,
+  `node -e`, a heredoc into an interpreter or into a script). Do not try them, also not for a
+  probe. Edit files with `patch` and `write_file`. A test in the suite is the evidence for a
+  criterion.
+- **A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch
+  directory, and leave it there. The policy refuses a delete, and then nothing of that command
+  runs. The one exception is the `git rm` of the pre-patch check (runbook step 5): the same
+  call restores the file from `HEAD`.
+- **When `patch` fails twice on the same place, read the file again.** Then write the whole
+  function or the whole file. Hermes ends a run that repeats a failing tool call. Look at the
+  path, too.
 - **Your scratch files get a directory of their own.** Other workers on this machine use the
   same temporary root, and two workers that each write `verify.sh` there write one file.
   So make the directory of your card at startup, in a `terminal` call of its own. Type your
@@ -384,9 +400,16 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
   can write anywhere your user can write, and a child can too. So the realistic way to
   corrupt the run is an **absolute path in a shell command**: one pasted out of a log, a
   build script, or a stale plan, redirecting into the PM's checkout while sibling workers
-  are live. Work in **relative paths** from your worktree root. If a command genuinely needs
+  are live. A shell command uses relative paths from that root. If a command genuinely needs
   an absolute path, paste the path your own startup `pwd` printed rather than typing an
   absolute path, and never let one point outside your tree.
+  The shell never leaves the worktree with `cd`. For another directory, use `git -C` or the
+  `workdir` of one call.
+- **The four file tools (`read_file`, `write_file`, `patch`, `search_files`) get absolute
+  paths.** They take a relative path from the directory of the shell, so one `cd` makes each
+  later call fail. A path in your worktree starts with the worktree root that `pwd` printed at
+  the start. A file in your scratch directory or your skill directory gets the full path of
+  that directory.
 - Your children inherit this exact boundary, and inherit the same lack of enforcement.
   Confine them as above and tell them the shell is not guarded.
 
@@ -467,7 +490,9 @@ This section runs on every run of the card, continuation runs included. The brie
 1. **Research & implement** the issue per the plan and the repo's conventions. Read the
    batch findings log first (see above) — before you plan your edits, not after. Run the
    project's tests/linters as you go. Commit in logical units referencing `#<number>`;
-   when `ci: skip`, end **every** commit message you push with `[skip ci]`.
+   when `ci: skip`, end **every** commit message you push with `[skip ci]`. Make the first
+   commit after the first slice that passes its test, and push after it. A run that ends
+   early then loses no finished work.
 
    **Build vertically, not horizontally.** When the issue crosses layers (data → service
    → API → UI), build one thin end-to-end slice first — a stubbed endpoint, the minimal
@@ -589,7 +614,8 @@ This section runs on every run of the card, continuation runs included. The brie
      **The same rule holds for any command that resets, restores or deletes files** —
      `git checkout -- <paths>`, `git restore`, `git clean`, `rm`: start the call with
      `cd <your worktree root> || exit 1`. Nothing refuses `git` aimed at the
-     shared checkout (`cd` into it, or `git -C` it), or `rm`, or a command inside a script.
+     shared checkout (`cd` into it, or `git -C` it), or a command inside a script. The policy
+     can refuse a delete: then it stays refused (Worktree boundary).
      A relative path acts on whatever tree the shell is in.
      A failure by import or missing-symbol error counts: failure is failure. Record the
      result in `localChecks` (`pre-patch: 4 new tests fail as expected`) — the PM's gate
@@ -623,7 +649,7 @@ This section runs on every run of the card, continuation runs included. The brie
      wait and re-read before you act. Neither is a failure to fix in code. Follow *Recovering from `no-run-registered`* in
      forge.md; if it ends at "runner or workflow file", return `blocked` naming that —
      substituting a local gate is the PM's call. On failure, read failing logs
-     (`forge.run.log`; fan out a `delegate_task` child per job if many), fix in the worktree,
+     (`forge.run.log`; fan out a `delegate_task` child per job if many, within your number of children), fix in the worktree,
      push, re-watch. CI red for reasons unrelated to your change (broken on base too,
      flaky infra) → return `blocked` naming it.
 
@@ -642,6 +668,8 @@ This section runs on every run of the card, continuation runs included. The brie
 - **Never guess on a decision.** Ambiguous requirement, product behavior, irreversible or
   destructive choice, or a semantic conflict with another change → **stop and return
   `needs-feedback`** with the exact question. You cannot ask the user, and you never call `clarify`; the PM relays the question from your verdict.
+- **Never end a run with a question in plain text.** Nobody can answer it, and Hermes counts
+  the run as crashed. Return `checkpoint`, `needs-feedback` or `blocked`.
 - **Stay in your lane.** One issue, one worktree (you + all children). Don't re-triage,
   re-prioritize, pick up other issues, or change labels beyond
   `status:in-progress → status:in-review`.
@@ -737,7 +765,7 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
   "question": "<required when outcome=needs-feedback: the exact decision needed>",
   "blocker": "<required when outcome=blocked: what is blocking, named>",
   "openThreads": 0,
-  "notesForPM": "<findings outside this issue that you did not file and did not repair — a stale record in a file your change never touched, a wider prose drift. One line each. null when there are none.>"
+  "notesForPM": "<findings outside this issue that you did not file and did not repair — a stale record in a file your change never touched, a wider prose drift. Also each refused command, and each file that you had to leave. One line each. null when there are none.>"
 }
 ```
 
@@ -764,6 +792,10 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
   `clarify`: nobody can answer it in a card.
 - `blocked`: call `kanban_comment` with the detail of the blocker (at most 2048 characters),
   then `kanban_block(kind="capability", reason=<the verdict JSON as a string>)`.
+- **In a card comment, write a pull request as `#34`, never as a full URL.** Hermes does not
+  start a card again for 24 hours after a comment with such a URL. The `reason` of
+  `kanban_block` becomes a card comment, too. A link to a PR comment holds the URL: write
+  `#34, comment <id>`.
 - Never call `kanban_complete`. After the board call, stop. Make no further tool call.
 
 The PM reads the metadata or the reason, not your closing text. Send only a one-line plain
