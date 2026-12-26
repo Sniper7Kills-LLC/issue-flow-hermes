@@ -6773,7 +6773,8 @@ The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json`.
   holds only in the new clone, and a project that left the layout: the failure of the entry, and no repository gets
   a commit. An SSH address of the same repository works.
 - `tests/test_handoff.py` `AddedAgain`: an approved private entry after a rewritten history, and behind a graft in a
-  folder without the refs. The dry run has `copy` false, and the internal repository has no copy and no text of the
+  folder without the refs. The change of git comes between `idea remove` and `idea add`, and in one more case each
+  before `idea remove`. The dry run has `copy` false, and the internal repository has no copy and no text of the
   private entry.
 - `tests/test_handoff.py` and `tests/test_transfer.py` `PushAddress`: the refusals of 12.59 with
   `?access_token=secret` and `#secret`. What a text shows of an address. In `test_handoff.py` also `pushInsteadOf`

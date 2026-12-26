@@ -2331,11 +2331,18 @@ class AddedAgain(EarlierBase):
         self.without_approved_refs()
         return commit
 
+    def remove_idea(self):
+        self.ok("idea", "remove", "--slug", "inventory")
+
     def add_again(self, entries):
         """Remove the idea, add it again, and approve these entries. Returns the entry after `idea add`."""
+        self.remove_idea()
+        return self.add_removed(entries)
+
+    def add_removed(self, entries):
+        """Add the removed idea again, and approve these entries. Returns the entry after `idea add`."""
         for profile in ("if-pm", "if-product"):
             (self.home / "profiles" / profile).mkdir(parents=True, exist_ok=True)
-        self.ok("idea", "remove", "--slug", "inventory")
         added = self.ok("idea", "add", "--client", "acme", "--slug", "inventory", "--name", PLAN_NAME,
                         "--members", "if-pm,if-product")
         self.assertEqual((added["created"]["folder"], added["idea"]["path"]), (False, str(self.folder)))
@@ -2355,9 +2362,13 @@ class AddedAgain(EarlierBase):
         self.assertEqual(self.with_copy(), [])
         self.tells_nothing("acme/staff-desk")
 
-    def hidden_plan(self):
-        """`add_again` after a history that lost the approved private entry. The internal repository gets no copy."""
-        entry = self.add_again(self.without_the_vault())
+    def hidden_plan(self, *steps):
+        """These steps remove the idea and hide the approved private entry. The internal repository gets no copy."""
+        for step in steps:
+            step()
+        self.assertEqual(self.git("branch", "--contains", self.first, cwd=self.folder), "")
+        self.assertTrue((self.folder / "docs" / "specs" / FEATURES[1]).exists())     # deleted after `idea add`
+        entry = self.add_removed(self.without_the_vault())
         self.assertFalse((self.folder / "docs" / "specs" / FEATURES[1]).exists())
         self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
         self.run_all(projects=self.ALL[1:], done=self.ALL[1:], warnings=[self.STAFF, self.WEB, self.DOCS])
@@ -2370,23 +2381,36 @@ class AddedAgain(EarlierBase):
         self.git("rm", "-q", "--cached", "docs/specs/repositories.json", cwd=self.folder)
         self.git("commit", "-q", "-m", "no layout", cwd=self.folder)
 
-    def test_an_approved_private_entry_after_a_rewritten_history(self):
-        """Contract 12.64: no branch has the approved commit any more, and its ref still has it."""
+    def rewrite_history(self):
+        """No branch has the approved commit any more, and its ref still has it."""
         self.git("checkout", "-q", "--orphan", "fresh", cwd=self.folder)
         self.untrack_the_layout()
         self.git("branch", "-M", "main", cwd=self.folder)
-        self.assertEqual(self.git("branch", "--contains", self.first, cwd=self.folder), "")
         self.assertEqual(self.approved_refs(), [f"refs/issue-flow/approved/{self.first}"])
-        self.assertEqual(self.hidden_plan()["earlierLayouts"][0], self.git(
-            "log", "-1", "--format=%H", self.first, "--", "docs/specs/repositories.json", cwd=self.folder).strip())
 
-    def test_an_approved_private_entry_behind_a_graft(self):
-        """Contract 12.64: the folder has no refs, and `.git/info/grafts` hides the commit from the branch."""
+    def graft(self):
+        """The folder has no refs, and `.git/info/grafts` hides the approved commit from the branch."""
         self.without_approved_refs()
         self.untrack_the_layout()
         (self.folder / ".git" / "info" / "grafts").write_text(f"{self.head()}\n")
-        self.assertEqual(self.git("branch", "--contains", self.first, cwd=self.folder), "")
-        self.hidden_plan()
+
+    def finds_the_approved_layout(self, *steps):
+        self.assertEqual(self.hidden_plan(*steps)["earlierLayouts"][0], self.git(
+            "log", "-1", "--format=%H", self.first, "--", "docs/specs/repositories.json", cwd=self.folder).strip())
+
+    def test_an_approved_private_entry_after_a_rewritten_history(self):
+        """Contract 12.64: the history is rewritten between `idea remove` and `idea add`."""
+        self.finds_the_approved_layout(self.remove_idea, self.rewrite_history)
+
+    def test_a_history_that_was_rewritten_before_the_idea_was_removed(self):
+        self.finds_the_approved_layout(self.rewrite_history, self.remove_idea)
+
+    def test_an_approved_private_entry_behind_a_graft(self):
+        """Contract 12.64: the graft is written between `idea remove` and `idea add`."""
+        self.hidden_plan(self.remove_idea, self.graft)
+
+    def test_a_graft_that_was_written_before_the_idea_was_removed(self):
+        self.hidden_plan(self.graft, self.remove_idea)
 
     def test_a_draft_that_nobody_approved_counts(self):
         self.only_plan(self.without_the_vault())
