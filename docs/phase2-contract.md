@@ -1154,7 +1154,7 @@ A discussion that ended at the room's limit (`bounded`) does not change the deri
 | `idea questions --slug S --request` | Post the QUEUE message. | `{"slug", "seq": n}` |
 | `idea answer --slug S --answers-file F` | `F` is JSON `{"answers": [{"id", "option": key or null, "text": string or null}], "note": string or null}`: 1 to 200 answers, each for an open question, each with an option of that question or a text (1 to 2000 characters) or both; `note` at most 4000. Under the registry lock: write each answer into `questions.json` (`status` `answered`, `answer` `{"option", "text", "at"}`), `git add questions.json`, commit `answers: round <n>` (author: the repository's configured identity), post the REVIEW message, set `stage` `review` and `round` + 1. A failure to post leaves the file committed and says so; a second run with the same file posts and does not answer twice. | `{"slug", "round": n, "answered": n, "commit": sha, "seq": n}` |
 | `idea plan --slug S` | Allowed in stage `idea`, `clarifications` or `review` with a valid queue. Each open question becomes `assumed` (`answer.option` = the recommended option, or null) and is committed (`assumptions: plan`); post the PLAN message; set `stage` `plan`. With `blockingOpen` > 0 it needs `--force` and says how many blocking questions it will assume. | `{"slug", "assumed": n, "seq": n}` |
-| `idea approve --slug S` | Allowed when `process.action` is `approve`. Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. |  `{"slug", "commit": sha, "seq": n}` |
+| `idea approve --slug S` | Allowed when `process.action` is `approve`. Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. | `{"slug", "commit": sha, "seq": n}` |
 
 `idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33).
 
@@ -3384,7 +3384,7 @@ before and after the hand-off, from the command line and from the page (12.34).
 
 It is allowed when the status of the idea is `approved` or `handed-off` and the team is idle. The
 text is the change that the operator wants, 1 to 4000 characters. It follows the rules of `idea say`:
-one of `--text` and `--text-file`, and no space at either end. The command does these steps:
+one of `--text` and `--text-file`. The command removes the space at both ends. The command does these steps:
 
 1. It posts the AMEND message to the room of the idea.
 2. It stores `status` `planning`, `stage` `plan`, `round` one higher, and
@@ -3429,8 +3429,8 @@ questions with `idea answer`, and `idea approve` approves the plan. `idea approv
 `idea hand-off` (12.32) makes the new repositories and replaces the copy of the main plan in each
 project. `projects` stays through all of it. `idea amend` writes into no project.
 
-`process` of an idea that is not amended: with the status `approved`, `action` `hand-off` and
-`waitingOn` `you`. With the status `handed-off`, `action` `none`, `waitingOn` `nobody` and `stage`
+After the approval, `process` gives these values. With the status `approved`: `action` `hand-off` and
+`waitingOn` `you`. With the status `handed-off`: `action` `none`, `waitingOn` `nobody` and `stage`
 `approved`.
 
 The planning guard (12.6) needs no new rule. The status of an amended idea is `planning`, so a room
