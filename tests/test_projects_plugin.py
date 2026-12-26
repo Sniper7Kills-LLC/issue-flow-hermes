@@ -1492,8 +1492,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.6.0")
-        self.assertIn('\nversion: "0.6.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.6.1")
+        self.assertIn('\nversion: "0.6.1"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -1525,26 +1525,41 @@ class Manifest(unittest.TestCase):
         self.assertIn("def register(ctx)", text)
 
 
-def version_answer(message, restart=False, state=None, last="issue-flow 0123456 is in use."):
-    """An answer of GET /version, with a last result of `update` when there is a state."""
+def version_answer(message, restart=False, state=None, last="issue-flow 0123456 is in use.", **more):
+    """An answer of GET /version, with a last result of `update` when there is a state. `more` are more keys of it."""
     update = {"version": 1, "at": "2026-12-26T10:00:00Z", "state": state, "checkout": None, "message": last,
-              "restartSince": None}
+              "restartSince": None, **more}
     return {"applied": None, "checkout": None, "pinned": None, "mainAhead": None, "latest": None, "message": message,
             "update": update if state else None, "restart": restart}
 
 
-# The answers of GET /version for six loads of the page, null for a 404, and the notices of each load (contract 12.68).
+# The answers of GET /version for ten loads of the page, null for a 404, the notices of each load, and the lines at the
+# foot that are not only the message of the answer (contract 12.68 and 12.72). An `update` without `open` is of 12.68.
 RESTART_NOTICE = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                   "this page still runs the old version.")
 STOPPED_NOTICE = "issue-flow 0123456 is here and not in use: another run of install.sh is at work."
 FAILED_NOTICE = "issue-flow 0123456 is not completely in place: cp failed; run projects.py update again"
+WAITING_TEXT = ("issue-flow fedcba9 is here and not in use yet: the card t_1 on the board if-one is running. "
+                "The next look is in about one hour.")
+OPEN_SOUL = "the SOUL.md of if-pm was edited and stays; the new text is in /src/issue-flow/profiles/if-pm/SOUL.md"
+OPEN_BOARD = "the board if-old of the project old is not there"
+OFF_TEXT = ("issue-flow was uninstalled on this machine, and nothing is updated. "
+            "Remove the plugin: hermes -p default plugins remove issue-flow.")
 VERSION_ANSWERS = [version_answer("issue-flow 0123456 is in use. main is not ahead."),
                    version_answer("issue-flow 0123456 is in use.", restart=True, state="applied"),
                    version_answer("The commit in use is not known.", restart=True, state="stopped", last=STOPPED_NOTICE),
                    version_answer("The commit in use is not known.", state="failed", last=FAILED_NOTICE),
                    None,
-                   version_answer("issue-flow 0123456 is in use.", state="waiting", last="a text of waiting")]
-VERSION_NOTICES = [[], [RESTART_NOTICE], [RESTART_NOTICE, STOPPED_NOTICE], [FAILED_NOTICE], [], []]
+                   version_answer("issue-flow 0123456 is in use.", state="waiting", last=WAITING_TEXT, open=[],
+                                  openBefore=[OPEN_BOARD]),
+                   version_answer("issue-flow 0123456 is in use.", restart=True, state="applied", open=[OPEN_BOARD]),
+                   version_answer("issue-flow 0123456 is in use.", state="current", open=[OPEN_SOUL, OPEN_BOARD]),
+                   version_answer(OFF_TEXT, state="off", last="a text of off", open=[]),
+                   version_answer("issue-flow 0123456 is in use.", state="applied", open=[])]
+VERSION_NOTICES = [[], [RESTART_NOTICE], [RESTART_NOTICE, STOPPED_NOTICE], [FAILED_NOTICE], [], [],
+                   [RESTART_NOTICE, f"1 point needs a person: {OPEN_BOARD}."],
+                   [f"2 points need a person: {OPEN_SOUL}; {OPEN_BOARD}."], [], []]
+VERSION_FEET = {5: f"issue-flow 0123456 is in use. {WAITING_TEXT}"}
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not on PATH: the page of the web dashboard is not run")
@@ -1588,7 +1603,7 @@ class DashboardOwner(unittest.TestCase):
         """Contract 12.68: the notices stand between the head of the page and the list, the line at its foot."""
         loads = self.show(self.row("widgets"), versions=VERSION_ANSWERS)["loads"]
         self.assertEqual(len(loads), len(VERSION_ANSWERS))
-        for load, answer, notices in zip(loads, VERSION_ANSWERS, VERSION_NOTICES):
+        for number, (load, answer, notices) in enumerate(zip(loads, VERSION_ANSWERS, VERSION_NOTICES, strict=True)):
             with self.subTest(answer):
                 self.assertEqual(load["asked"], ["/version", "/projects?cards=false", "/projects?cards=true"])
                 head, *shown, table = load["blocks"][:len(notices) + 2]
@@ -1598,7 +1613,7 @@ class DashboardOwner(unittest.TestCase):
                 self.assertEqual(shown, [{"type": "div", "text": text, "props": {
                     "key": text, "className": "ifp-panel", "role": "status"}} for text in notices])
                 self.assertEqual(load["blocks"][len(notices) + 2:], [
-                    {"type": "p", "text": answer["message"], "props": {"className": "text-sm text-muted-foreground"}}]
+                    {"type": "p", "text": VERSION_FEET.get(number, answer["message"]), "props": {"className": "text-sm text-muted-foreground"}}]
                     if answer else [])
                 self.assertNotIn("Not Found", json.dumps(load))
 
@@ -1929,7 +1944,7 @@ class DesktopHalf(unittest.TestCase):
         """Contract 12.68: the notices stand between the head of the panel and the list, the line at its foot."""
         loads = self.sc["version"]
         self.assertEqual(len(loads), len(VERSION_ANSWERS))
-        for load, answer, notices in zip(loads, VERSION_ANSWERS, VERSION_NOTICES):
+        for number, (load, answer, notices) in enumerate(zip(loads, VERSION_ANSWERS, VERSION_NOTICES, strict=True)):
             with self.subTest(answer):
                 self.assertEqual(load["asked"], ["GET"], "one look at each load")
                 head, *shown, table = load["blocks"][:len(notices) + 2]
@@ -1938,8 +1953,8 @@ class DesktopHalf(unittest.TestCase):
                 self.assertEqual([(n["tag"], n["props"]["role"], n["props"]["style"], n["text"]) for n in shown],
                                  [("div", "status", head["props"]["style"], text) for text in notices])
                 self.assertEqual([(n["tag"], n["props"], n["text"]) for n in load["blocks"][len(notices) + 2:]],
-                                 [("span", {"style": {"color": "var(--ui-text-tertiary)"}}, answer["message"])]
-                                 if answer else [])
+                                 [("span", {"style": {"color": "var(--ui-text-tertiary)"}},
+                                   VERSION_FEET.get(number, answer["message"]))] if answer else [])
         self.assertEqual(len(loads[0]["before"]), 2, "nothing is shown before the answer")
 
     def check_transport(self):

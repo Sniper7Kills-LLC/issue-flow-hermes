@@ -19,6 +19,7 @@
 #   tools disable|enable [--platform P] NAME...   updates that file; unknown names print an error
 #                                   and still exit 0, like the real CLI
 #   kanban --board B list --json    prints the file $FAKE_BOARDS/B.json (for tests/test_self_update.py)
+#   kanban boards list --json       prints the board `default` and each B that has a file in $FAKE_BOARDS
 # FAKE_TOOLS_FAIL set: `tools disable|enable` exits 1 without changing anything.
 set -euo pipefail
 printf 'HERMES_HOME=%s %s\n' "${HERMES_HOME:-}" "$*" >> "${FAKE_LOG:?FAKE_LOG not set}"
@@ -123,6 +124,16 @@ PY
   "kanban --board")
     [ "${*:4}" = "list --json" ] || { echo "fake hermes: unsupported: $*" >&2; exit 64; }
     cat "${FAKE_BOARDS:?FAKE_BOARDS not set}/$3.json"
+    ;;
+  "kanban boards")
+    [ "${*:3}" = "list --json" ] || { echo "fake hermes: unsupported: $*" >&2; exit 64; }
+    printf '[{"slug": "default"}'
+    for file in "${FAKE_BOARDS:?FAKE_BOARDS not set}"/*.json; do
+      [ -e "$file" ] || continue
+      file=${file##*/}
+      printf ', {"slug": "%s"}' "${file%.json}"
+    done
+    echo ']'
     ;;
   *)
     echo "fake hermes: unsupported: $*" >&2

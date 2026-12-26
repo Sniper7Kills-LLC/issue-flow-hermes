@@ -263,13 +263,23 @@
           : null));
   }
 
-  // What the operator must know about the version in use (contract 12.68).
+  // What the operator must know about the version in use (contract 12.68 and 12.72).
   function noticesOf(version) {
     var update = (version && version.update) || {};
+    var open = Array.isArray(update.open) ? update.open : [];     // an older update.json has no `open`
     var notices = [];
     if (version && version.restart === true) notices.push(RESTART);
     if ((update.state === "stopped" || update.state === "failed") && update.message) notices.push(update.message);
+    if (open.length) {
+      notices.push((open.length === 1 ? "1 point needs" : open.length + " points need") + " a person: " + open.join("; ") + ".");
+    }
     return notices;
+  }
+
+  // The quiet line at the foot of the list: the version, and why a new one waits.
+  function footOf(version) {
+    var update = (version && version.update) || {};
+    return [version && version.message, update.state === "waiting" && update.message].filter(Boolean).join(" ");
   }
 
   function ProjectsPage() {
@@ -329,8 +339,8 @@
       clients.map(function (client) {
         return h(ClientTable, { key: client, client: client, projects: groups[client], onChanged: load });
       }),
-      version && version.message
-        ? h("p", { className: "text-sm text-muted-foreground" }, version.message) : null);
+      footOf(version)
+        ? h("p", { className: "text-sm text-muted-foreground" }, footOf(version)) : null);
   }
 
   window.__HERMES_PLUGINS__.register("issue-flow-projects", ProjectsPage);
