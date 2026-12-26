@@ -1,4 +1,4 @@
-"""Tests for spikes/self-update/run.sh: its guard (contract 12.63) and its scan step (contract 12.66).
+"""Tests for spikes/self-update/run.sh: its guard (contract 12.63), its scan (12.66) and its update (12.69).
 
 The script calls `hermes`, and HERMES_HOME of the calling shell can be a live profile. The `hermes` of
 these tests is a fake that records each call. Nothing is written below /home/hermes.
@@ -17,10 +17,23 @@ LIVE = Path("/home/hermes")
 MESSAGE = ("run.sh: %s would be below /home/hermes: %s. No hermes command ran. "
            "Set TMPDIR to a folder outside /home/hermes.\n")
 FAKE = """#!/bin/sh
+here=$(dirname "$0")
+case "$1" in profile|config|tools) FAKE_LOG="$HOME/install.log" exec ROOT/tests/fixtures/install/hermes "$@";; esac
 echo "fake hermes: args=$* HOME=$HOME HERMES_HOME=$HERMES_HOME BOARD=$HERMES_KANBAN_BOARD"
-{ echo "$*" >> "$(dirname "$0")/calls"; } 2>/dev/null || true
-[ "$1" != spike-scan ] || cat "$(dirname "$0")/scan" 2>/dev/null || true
-"""
+{ echo "$*" >> "$here/calls"; } 2>/dev/null || true
+[ "$1" != spike-scan ] || cat "$here/scan" 2>/dev/null || true
+checkout="$HERMES_HOME/plugins/issue-flow"
+case "$*" in
+  "plugins install file://"*"/issue-flow --enable") git clone -q "$3" "$checkout";;
+  spike-tick) [ ! -d "$checkout" ] || git -C "$checkout" pull -q --ff-only;;
+  spike-idle) [ -e "$here/no-task" ] || python3 "$checkout/scripts/projects.py" --hermes-home "$HERMES_HOME" update --tell;;
+esac
+""".replace("ROOT", str(ROOT))
+FILES = ("skills/issue-flow-worker/SKILL.md", "hooks/readonly-guard.py", "skills/issue-flow-pm/scripts/cards.py",
+         "scripts/projects.py", "plugins/issue-flow-projects/dashboard/plugin_api.py")
+PLACES = ("profiles/if-worker/skills/issue-flow-worker/SKILL.md", "profiles/if-checker/hooks/readonly-guard.py",
+          "profiles/if-pm/skills/issue-flow-pm/scripts/cards.py", "issue-flow/projects.py",
+          "plugins/issue-flow-projects/dashboard/plugin_api.py")
 
 
 class RunGuard(unittest.TestCase):
@@ -121,19 +134,31 @@ class RunGuard(unittest.TestCase):
     def test_repository_exits_with_1_when_the_scan_gives_no_verdict(self):
         self.assert_stopped("Traceback (most recent call last):\n", "missing")
 
+    def git(self, folder, *args):
+        return subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True, text=True).stdout
+
     @unittest.skipUnless(shutil.which("bwrap"), "bwrap is not on PATH")
-    def test_repository_exits_with_0_for_safe_and_installs_the_whole_commit(self):
+    def test_repository_exits_with_0_when_the_next_commit_comes_into_use(self):
         result, spike = self.scan_repository('plugin-guard-v17: safe, {"low": 1, "medium": 2}\n')
         self.assertEqual((0, ""), (result.returncode, result.stderr))
         calls = [line.split("args=")[1].split(" HOME=")[0] for line in result.stdout.splitlines()
                  if line.startswith("fake hermes: ")]
         self.assertEqual(["spike-scan <spike>/issue-flow", "plugins install file://<spike>/issue-flow --enable",
-                          "plugins list --user --plain", "spike-tick"], calls[-4:])
-        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
-        # The copy differs from the commit of the checkout only by the two files that make it a plugin.
-        changed = subprocess.run(["git", "-C", str(spike / "issue-flow"), "diff", "--name-status",
-                                  head.stdout.strip(), "main"], check=True, capture_output=True, text=True)
-        self.assertEqual("A\t__init__.py\nA\tplugin.yaml\n", changed.stdout)
+                          "spike-tick", "spike-idle"], calls[-4:])
+        self.assertEqual(["new: " + place for place in PLACES], result.stdout.splitlines()[-5:])
+        # The scan and the first install have the commit of the checkout, without a change.
+        copy = spike / "issue-flow"
+        self.assertEqual(self.git(ROOT, "rev-parse", "HEAD"), self.git(copy, "rev-parse", "main~1"))
+        self.assertEqual(sorted(FILES), self.git(copy, "diff", "--name-only", "main~1", "main").splitlines())
+        self.assertIn("issue-flow %s is installed. " % self.git(ROOT, "rev-parse", "HEAD")[:7], result.stdout)
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bwrap is not on PATH")
+    def test_repository_exits_with_1_when_a_file_is_not_the_new_one(self):
+        (self.bin / "no-task").touch()
+        result, _ = self.scan_repository('plugin-guard-v17: safe, {"low": 1}\n')
+        self.assertEqual((1, "run.sh: a file in the home is not the one of the new commit. "
+                             "Do not promote this commit into main.\n"), (result.returncode, result.stderr))
+        self.assertEqual(["not new: " + place for place in PLACES], result.stdout.splitlines()[-5:])
 
 
 if __name__ == "__main__":

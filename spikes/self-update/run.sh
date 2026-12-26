@@ -250,7 +250,8 @@ part_repository() {
   fi
   title "repository: the first install"
   show hermes plugins install "file://$copy" --enable
-  show bash "$checkout/install.sh" --all --create-profiles | grep -vE '^(SUMMARY|  )'
+  # Of its output, the end says enough. The file has all of it.
+  show bash "$checkout/install.sh" --all --create-profiles | tee "$spike/install.txt" | grep -E '^(\$|\[exit|issue-flow |install\.sh: )'
   title "repository: a new commit that changes one line of five files, then the update check"
   # Each row: the file of the repository, and its place in the home.
   local files=(
@@ -268,7 +269,7 @@ part_repository() {
   title "repository: one poll of the idle tasks"
   show hermes spike-idle
   echo "-- log of Hermes"
-  { grep -hE "hermes_plugins\.issue_flow|plugin=issue-flow " "$HERMES_HOME"/logs/agent.log 2>/dev/null || echo "(none)"; } | sed "s|$spike|<spike>|g"
+  { grep -hE " hermes_plugins\.issue_flow: |plugin idle task plugin=issue-flow " "$HERMES_HOME"/logs/agent.log 2>/dev/null || echo "(none)"; } | sed "s|$spike|<spike>|g"
   show python3 "$checkout/scripts/projects.py" --hermes-home "$HERMES_HOME" version
   title "repository: the five files in the home"
   set -- "${files[@]}"
