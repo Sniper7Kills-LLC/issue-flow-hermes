@@ -6620,8 +6620,9 @@ Issue #120, the first step of #112. This section holds facts and a proposal. It 
 
 **Result.** No design meets "Wanted" 1 and 2 of #112 with this Hermes and with the repository as it is. The
 security scan of Hermes gives this repository the verdict `dangerous`. Hermes then refuses the install and each
-update, and no option of the command overrides that. Three lines of text cause it (question 5). Everything else that
-"Wanted" 1 and 2 need works. The owner decides on the way (see "The decision of the owner"). The design below is
+update, and no option of the command overrides that. Three lines of text cause it (question 5). The spike showed that the
+other parts of Hermes that "Wanted" 1 and 2 need do work. It did not run `install.sh` from a plugin. The owner decides
+on the way (see "The decision of the owner"). The design below is
 for option A, and it is valid only after that decision.
 
 #### How the facts were found
@@ -6656,7 +6657,7 @@ check, `hermes spike-idle` is the poll of the idle tasks.
   `check: spike-inner class=drift update=None provenance drift — sidecar records '…' but the dir has no .git; reinstall from the recorded source`.
   The version stayed `1.0`. The cause: `plugins_provenance.py:126-127` calls each record without `.git` a drift, and
   `plugins_updates.py:105-110` gives it no update. `hermes plugins update spike-inner` by hand worked: `version: "2.0"`.
-  The help text and the documentation do not say this.
+  The help text of `hermes plugins install` does not say this.
 - **Hermes does not see a plugin inside a plugin.** `shown` (`run.sh small`): `hermes plugins list --user --plain`
   listed `spike-small` and not `spike-inner`. `read`: the search stops at the first `plugin.yaml`
   (`plugins_discovery.py:170-183`). The page is looked up only at `plugins/*/dashboard/manifest.json`
@@ -6795,7 +6796,9 @@ Open: `dist/` and the desktop half were not tried with a running app.
 | **B. An entry in the plugin catalog of Hermes.** Its maintainers can review a finding (`plugins_install_scan.py:473-483`) | No: an entry has a fixed commit, not `main` | Each version needs a change in the catalog by the people of Hermes. The scan stays honest |
 | **C. A timer of the machine** runs `git pull --ff-only` in a clone, then `install.sh` | 2 yes, 1 no: it is not the update of Hermes | A timer to install on each machine. No scan. The install by hand has none today, either |
 
-**Proposal: option A.** The owner reads the three lines and says yes or no. After a no, option C is what remains. It uses the
+**Proposal: option A.** The owner reads the three lines and says yes or no. A yes means: the note in `docs/` goes, and
+the two sentences in `scaffold.md` get other words, although the planner does the same as before. After a no, option C is
+what remains. It uses the
 points 2 to 7 of the design, and only the first command and the start of the look differ.
 
 **Options that lost:**
@@ -6880,7 +6883,7 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 | Case | What happens |
 |---|---|
 | A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
-| A `SOUL.md` that the operator edited | It stays, and the message names it. `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Today each different `SOUL.md` stays, so a new rule would never arrive |
+| A `SOUL.md` that the operator edited | It stays, and the message names it. `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Today each different `SOUL.md` stays, so a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
 | A plugin inside declares a new tool, hook, capability or Python package | Stop. Hermes does not see this change (question 4), so `--update` compares the two `plugin.yaml` files with the installed ones |
 | A restart of the gateway | Never done. When a Python file of the page changed, the page and the channel of each project say it |
 
