@@ -8018,3 +8018,7 @@ The version of the plugin `issue-flow-projects` does not change.
 ### 12.70 README: install by one line, stay current, stop, go back
 
 Reserved for issue #137. Not built yet.
+
+### 12.71 install.sh: open points, guard entries, skills that are gone, uninstall
+
+Reserved for issue #138. Not built yet.
