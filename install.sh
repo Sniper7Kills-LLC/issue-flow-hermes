@@ -31,7 +31,8 @@
 #   --create-profiles  create a missing profile with `hermes profile create` (else stop)
 #   --force-soul       overwrite a non-empty SOUL.md that differs from the repository's
 #   --dry-run          print every action, change nothing
-#   --uninstall        remove every installed skill and the guards; keep SOUL.md and the profiles
+#   --uninstall        remove every installed skill, also one that only applied.json names, and the guards;
+#                      keep SOUL.md and the profiles
 #                      (toolsets and models are not touched). With --dashboard-plugin it removes what
 #                      that option installs, plugins/issue-flow-oversight/ too, and nothing else.
 #                      When <target>/plugins/issue-flow is there, Hermes updates it and would install all
@@ -94,7 +95,7 @@
 # models.json (at the root of the repository) holds the default model names. An install without it
 # stops before any write. --uninstall and --dashboard-plugin do not read it.
 # Needs: bash, coreutils, python3; the hermes CLI only for --create-profiles, for registering
-# the guards (`hermes config get|set`) and for the per-role toolsets (`hermes tools ...`, platform cli).
+# the guards (`hermes config get|set|unset`) and for the per-role toolsets (`hermes tools ...`, platform cli).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -669,7 +670,8 @@ other_hooks() { # config.yaml: does it have a pre_tool_call list that is not emp
 # Set GUARD_STATE of a profile with a guard:
 #   equal       the entry is there
 #   absent      it is not there and can be added
-#   others      it is not there, and the read-only guard does not touch a list with other hooks
+#   others      it is not there, and the list has other hooks: the read-only guard touches no such list, and the
+#               other two guards only one that hermes gives as it stands in the file
 #   replace     --all and --update: there is another one, and it may be replaced
 #   edited      --update: there is another one that no run wrote
 #   unreadable  --all and --update: hermes did not give the list
@@ -692,10 +694,31 @@ plan_guard() { # profile
     OLD_GUARDS[$p]="$old"
     if [ "$state" = edited ] && [ "$UPDATE" = 0 ]; then state=replace; fi
   fi
-  if [ "$state" = absent ] && guarded "$p"; then
-    if [ "$cur" != "[]" ] || { [ "$there" = 0 ] && [ -f "$cfg" ] && other_hooks "$cfg"; }; then state=others; fi
+  if [ "$state" = absent ]; then
+    if guarded "$p"; then
+      if [ "$cur" != "[]" ] || { [ "$there" = 0 ] && [ -f "$cfg" ] && other_hooks "$cfg"; }; then state=others; fi
+    elif [ -f "$cfg" ] && grep -qF pre_tool_call "$cfg"; then
+      # When hermes does not give the list, add_planning_entry asks again and reports the failed call.
+      if cur="$(read_pre_tool_call "$(profile_dir "$p")")" && ! as_in_file "$cfg" "$cur"; then state=others; fi
+    fi
   fi
   GUARD_STATE[$p]="$state"
+}
+
+# Did `hermes config get` give each value of the list as it stands in the file? It fills in a ${VARIABLE}, and it
+# masks the value of a key whose name says that it is a secret. Only a list without both may be written back
+# (contract 12.73). These are the keys that Hermes reads in a hook (agent/shell_hooks/spec.py). None is masked.
+as_in_file() { # config.yaml, list that hermes gave
+  [ "$2" != "[]" ] || return 0
+  python3 - "$1" "$2" 2>/dev/null <<'PY'
+import json, sys
+KEYS = {"matcher", "command", "timeout", "fail_closed", "failClosed", "async_rewake", "asyncRewake", "max_consecutive_wakes"}
+with open(sys.argv[1], "rb") as fh:
+    variable = b"${" in fh.read()
+def plain(entry):
+    return isinstance(entry, dict) and set(entry) <= KEYS and not any(isinstance(v, (dict, list)) for v in entry.values())
+sys.exit(0 if not variable and all(map(plain, json.loads(sys.argv[2]))) else 1)
+PY
 }
 
 # -> the state, the checksum of the entry of this version, and the recorded one or nothing. An entry that an
@@ -732,7 +755,7 @@ register_guard() { # profile, after plan_guard and the files of the guard
       word=edited ;;
     others)
       echo "$p: config.yaml already has other pre_tool_call hooks; not replacing them."
-      print_guard_manual "$p" "$(guard_call "$p")"
+      print_manual "$p" "$label"
       GUARDS[$p]="${OLD_GUARDS[$p]:-}"
       word=NOT-registered ;;
     unreadable)
@@ -767,8 +790,8 @@ first_guard_entry() { # profile
   return 1
 }
 
-# Only the one entry is written, by its number in the list. `hermes config get` masks a credential and fills in
-# a ${VARIABLE}, so a list that it gave must not be written back over the hooks of the operator.
+# Only the one entry is written, by its number in the list. `hermes config get` fills in a ${VARIABLE} and masks the
+# value of a key with a secret name, so a list that it gave must not be written back over the hooks of the operator.
 replace_guard_entry() { # profile label
   local p="$1" pd entry cur back i ok=1 rows=()
   pd="$(profile_dir "$p")"
@@ -781,9 +804,7 @@ replace_guard_entry() { # profile label
     done
     if [ "$ok" = 0 ] || ! back="$(read_pre_tool_call "$pd")" || ! same_json "${rows[0]}" "$back"; then
       echo "$p: registering the $2 through 'hermes config get/set' failed or did not read back."
-      if guarded "$p"; then print_guard_manual "$p" "$(guard_call "$p")"
-      else print_planning_manual "$p" "$(guard_call "$p")" "$2"
-      fi
+      print_manual "$p" "$2"
       return 1
     fi
   fi
@@ -802,9 +823,9 @@ PY
 
 # ---- the planning guard (contract 12.6): the PM profile only --------------------------------
 # Two files in <pm>/hooks/ (the guard and its engine), replaced whole, mode 755, unchanged when
-# identical; one hooks.pre_tool_call entry. The entry is merged into the profile's list read with
-# `hermes config get --json` (other entries are kept), written with `hermes config set` and read
-# back. A second older run finds the entry in config.yaml and calls nothing.
+# identical; one hooks.pre_tool_call entry. Hermes cannot add one entry to a list. So the list is read with
+# `hermes config get --json`, the entry is added, and the whole list is written with `hermes config set` and
+# read back, when as_in_file allows it. A second older run finds the entry in config.yaml and calls nothing.
 
 # hooks.pre_tool_call of a profile as a JSON list on stdout ("[]" when not set); fails otherwise.
 read_pre_tool_call() { # profile-dir
@@ -832,15 +853,24 @@ print(json.dumps(value))
 PY
 }
 
-# $1 current list, $2 entry JSON or "" -> the list without planning-guard entries, plus the entry.
+# $1 current list, $2 entry JSON -> the list without planning-guard entries, plus the entry.
 planning_merge() {
   python3 - "$1" "$2" "$PLANNING_GUARD_NAME" <<'PY'
 import json, sys
-cur, entry, name = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+cur, entry, name = json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3]
 keep = [e for e in cur if not (isinstance(e, dict) and name in str(e.get("command", "")))]
-if entry:
-    keep.append(json.loads(entry))
-print(json.dumps(keep))
+print(json.dumps(keep + [entry]))
+PY
+}
+
+# -> the list without planning-guard entries, then the number of each such entry, the highest first: a removal
+# moves the entries after it.
+planning_numbers() { # list
+  python3 - "$1" "$PLANNING_GUARD_NAME" <<'PY'
+import json, sys
+cur, name = json.loads(sys.argv[1]), sys.argv[2]
+own = [i for i, e in enumerate(cur) if isinstance(e, dict) and name in str(e.get("command", ""))]
+print(json.dumps([e for i, e in enumerate(cur) if i not in own]), *reversed(own), sep="\n")
 PY
 }
 
@@ -864,6 +894,12 @@ $1: ACTION NEEDED: add the ${3:-planning guard} to hooks.pre_tool_call in $(prof
           timeout: 10
           fail_closed: true
 EOF
+}
+
+print_manual() { # profile label: the step by hand for its guard
+  if guarded "$1"; then print_guard_manual "$1" "$(guard_call "$1")"
+  else print_planning_manual "$1" "$(guard_call "$1")" "$2"
+  fi
 }
 
 hook_file_state() { # src dst -> installed|replaced|unchanged
@@ -903,7 +939,8 @@ add_planning_entry() { # profile label
     say "$p: register $label: read hooks.pre_tool_call, add {matcher: $PLANNING_MATCHER, command: $cmd, timeout: 10, fail_closed: true}, keep the other entries, HERMES_HOME=$pd $HERMES_BIN config set hooks.pre_tool_call <list>"
     return 0
   fi
-  if cur="$(read_pre_tool_call "$pd")" \
+  # The list is looked at again: the operator can have changed it since plan_guard.
+  if cur="$(read_pre_tool_call "$pd")" && as_in_file "$pd/config.yaml" "$cur" \
      && merged="$(planning_merge "$cur" "$(guard_entry "$p")")" \
      && change_at_home "$pd" config set hooks.pre_tool_call "$merged" >/dev/null \
      && back="$(read_pre_tool_call "$pd")" && same_json "$merged" "$back"; then
@@ -915,20 +952,34 @@ add_planning_entry() { # profile label
   fi
 }
 
+# Hermes takes each entry out of its file by its number, so no value that `hermes config get` gave is written.
+REMOVED=""                        # unregistered, or not-registered when the list has no such entry
+remove_planning_entry() { # profile-dir; exit 1 when the entry can still be there
+  local cur back i rows=()
+  cur="$(read_pre_tool_call "$1")" || return 1
+  mapfile -t rows < <(planning_numbers "$cur")
+  [ "${#rows[@]}" -gt 0 ] || return 1
+  REMOVED=not-registered
+  [ "${#rows[@]}" -gt 1 ] || return 0
+  for i in "${rows[@]:1}"; do
+    at_home "$1" config unset "hooks.pre_tool_call.$i" >/dev/null || return 1
+  done
+  REMOVED=unregistered
+  back="$(read_pre_tool_call "$1")" && same_json "${rows[0]}" "$back"
+}
+
 uninstall_planning_guard() { # profile (the PM, or the interviewer: mode interview); sets PLAN_GD for the summary
   # The entry goes first: when it cannot be removed, the files stay, because an entry with
   # fail_closed: true whose script is gone blocks every matched tool call of the PM.
-  local p="$1" mode="${2:-planning}" pd f files=absent entry="" cur merged back
+  local p="$1" mode="${2:-planning}" pd f files=absent entry=""
   pd="$(profile_dir "$p")"
   if [ -f "$pd/config.yaml" ] && grep -qF "$PLANNING_GUARD_NAME" "$pd/config.yaml"; then
     if [ "$DRY" = 1 ]; then
       say "$p: remove the planning guard entry from hooks.pre_tool_call (the other entries stay)"
       entry=would-unregister
-    elif cur="$(read_pre_tool_call "$pd")" && merged="$(planning_merge "$cur" "")" \
-         && at_home "$pd" config set hooks.pre_tool_call "$merged" >/dev/null \
-         && back="$(read_pre_tool_call "$pd")" && same_json "$merged" "$back"; then
-      say "$p: planning guard entry removed from hooks.pre_tool_call"
-      entry=unregistered
+    elif remove_planning_entry "$pd"; then
+      entry="$REMOVED"
+      if [ "$entry" = unregistered ]; then say "$p: planning guard entry removed from hooks.pre_tool_call"; fi
     else
       echo "$p: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call in $pd/config.yaml," \
            "then run --uninstall again. The guard files are kept until then: with fail_closed: true an" \
@@ -1077,9 +1128,14 @@ uninstall_profile() { # profile
     echo "SUMMARY $p: profile=absent skill=- guard=- tools=left-alone"
     return
   fi
+  # read_applied gives nothing but names of one folder below skills/ (contract 12.73).
+  for skill in ${OLD_SKILLS[$p]:-}; do
+    case " ${names[*]:-} " in *" $skill "*) continue ;; esac
+    if [ -e "$pd/skills/$skill" ] || [ -L "$pd/skills/$skill" ]; then names+=("$skill"); fi
+  done
   for skill in ${names[@]+"${names[@]}"}; do
     target="$pd/skills/$skill"
-    if [ -e "$target" ]; then
+    if [ -e "$target" ] || [ -L "$target" ]; then
       say "$p: remove skill $target"
       [ "$DRY" = 1 ] || rm -rf "$target"
       removed=$((removed+1))
@@ -1638,6 +1694,7 @@ end_uninstall() {
 uninstall_all() {
   local p
   take_lock
+  read_applied      # before begin_uninstall, which can replace the record
   begin_uninstall
   for p in "${ROLES[@]}"; do uninstall_profile "$p"; done
   uninstall_dashboard
@@ -1706,6 +1763,7 @@ if [ "$ALL" = 1 ] && [ "$UNINSTALL" = 0 ]; then COMMIT="$(source_commit)"; fi
 check_sources
 if [ "$UNINSTALL" = 1 ]; then
   if [ "$ALL" = 1 ]; then uninstall_all; exit 0; fi
+  read_applied      # before begin_uninstall, which can replace the record
   begin_uninstall
   for p in "${ROLES[@]}"; do uninstall_profile "$p"; done
   end_uninstall

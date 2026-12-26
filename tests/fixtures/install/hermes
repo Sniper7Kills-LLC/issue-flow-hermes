@@ -6,11 +6,15 @@
 #   config set KEY VALUE            appends "KEY: VALUE" to $HERMES_HOME/config.yaml (for KEY
 #                                   hooks.pre_tool_call, a hooks: block that replaces the file's
 #                                   top-level hooks: block, as the real CLI replaces the whole list;
-#                                   for hooks.pre_tool_call.N, the entry N of that list;
-#                                   FAKE_CONFIG_FAIL set: exit 1)
+#                                   for hooks.pre_tool_call.N, the entry N of that list, and a failure
+#                                   when it has no entry N; FAKE_CONFIG_FAIL set: exit 1)
+#   config unset hooks.pre_tool_call.N   removes the entry N of that list from the file; "KEY: not set" and
+#                                   exit 1 when absent; FAKE_CONFIG_FAIL set: exit 1
 #   config get --json KEY           the last value written for KEY (hooks.pre_tool_call: the JSON on
 #                                   the "  pre_tool_call: " line of the hooks: block) as JSON;
-#                                   "KEY: not set" and exit 1 when absent. FAKE_GET_FAIL set: exit 1.
+#                                   "KEY: not set" and exit 1 when absent. As in the real CLI, a ${VARIABLE}
+#                                   of the environment is filled in, and the value of a key with a secret
+#                                   name is masked (contract 12.73). FAKE_GET_FAIL set: exit 1.
 #                                   FAKE_GET_WARNS set: a line on stderr too.
 #                                   FAKE_SET_DROPS set: `config set hooks.pre_tool_call` writes
 #                                   nothing and exits 0 (a write that does not read back).
@@ -69,13 +73,52 @@ PY
       printf '%s: %s\n' "$3" "$4" >> "${HERMES_HOME:?}/config.yaml"
     fi
     ;;
+  "config unset")
+    [ -z "${FAKE_CONFIG_FAIL:-}" ] || { echo "fake hermes: config unset failed" >&2; exit 1; }
+    [[ "$3" == hooks.pre_tool_call.* ]] || { echo "fake hermes: unsupported: $*" >&2; exit 64; }
+    python3 - "${HERMES_HOME:?}/config.yaml" "${3##*.}" <<'PY'
+import json, sys
+path, number = sys.argv[1], int(sys.argv[2])
+start = "  pre_tool_call: "
+lines = open(path).read().splitlines()
+at = next((i for i, line in enumerate(lines) if line.startswith(start)), None)
+hooks = json.loads(lines[at][len(start):]) if at is not None else []
+if number >= len(hooks):
+    sys.exit("hooks.pre_tool_call.%d: not set" % number)
+del hooks[number]
+lines[at] = start + json.dumps(hooks)
+with open(path, "w") as fh:
+    fh.write("\n".join(lines) + "\n")
+PY
+    ;;
   "config get")
     [ -z "${FAKE_GET_FAIL:-}" ] || { echo "fake hermes: config get failed" >&2; exit 1; }
     [ -z "${FAKE_GET_WARNS:-}" ] || echo "fake hermes: a warning" >&2
     key="${@: -1}"
     python3 - "${HERMES_HOME:?}/config.yaml" "$key" <<'PY'
-import json, os, sys
+import json, os, re, sys
 path, key = sys.argv[1:3]
+SECRET = set("api_key apikey key token access_token refresh_token id_token secret client_secret password passwd "
+             "authorization private_key bearer jwt".split())
+ENDS = ("_api_key", "_token", "_secret", "_password", "_key", "_access_key")
+def secret(name):
+    name = name.rsplit(".", 1)[-1].lower().replace("-", "_")
+    return name in SECRET or name.endswith(ENDS)
+def filled(value):
+    if isinstance(value, str):
+        return re.sub(r"\${([^}]+)}", lambda m: os.environ.get(m.group(1), m.group(0)), value)
+    if isinstance(value, dict):
+        return {k: filled(v) for k, v in value.items()}
+    return [filled(v) for v in value] if isinstance(value, list) else value
+def masked(value, name=""):
+    if isinstance(value, dict):
+        return {k: masked(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [masked(v) for v in value]
+    text = "" if isinstance(value, bool) or value is None else str(value)
+    if not text or not secret(name) or re.match(r"^\${[A-Za-z_][A-Za-z0-9_]*}$", text):
+        return value
+    return "***" if len(text) < 12 else text[:4] + "..." + text[-4:]
 lines = open(path).read().splitlines() if os.path.exists(path) else []
 found = None
 if key == "hooks.pre_tool_call":
@@ -95,9 +138,10 @@ if found is None:
     print("%s: not set" % key, file=sys.stderr)
     sys.exit(1)
 try:
-    print(json.dumps(json.loads(found)))
+    found = json.loads(found)
 except ValueError:
-    print(json.dumps(found))
+    pass
+print(json.dumps(masked(filled(found), key)))
 PY
     ;;
   "tools list"|"tools disable"|"tools enable")
