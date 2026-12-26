@@ -10,10 +10,13 @@ is absent from the repository also gets a placeholder. No test reads skills/issu
 profiles/if-verifier from the real repository.
 """
 
+import fcntl
+import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -2433,6 +2436,650 @@ class ChecksUnderLoad(InstallBase):
         self.assertIn("if-interviewer: interview guard already registered in config.yaml", r.stdout.splitlines())
         self.assertEqual([c for c in self.calls()[n:] if " config " in c], [])
         self.assertEqual(snapshot(self.home), before)
+
+
+def content(root):
+    """Everything under root without the times: relative path -> (kind, bytes, mode)."""
+    return {rel: (kind, data, mode) for rel, (kind, data, _, mode) in snapshot(root).items()}
+
+
+def file_times(root):
+    return {rel: times for rel, (kind, _, times, _) in snapshot(root).items() if kind == "file"}
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class OneRunBase(InstallBase):
+    """Contract 12.65. The source is a Git checkout, as Hermes and a clone make it."""
+
+    RESTART = "Restart the gateway: the Python files of the Projects page changed."
+    NO_RESTART = "No restart is needed."
+    STOPPED = "install.sh: stopped, nothing was changed: "
+
+    def setUp(self):
+        super().setUp()
+        self.applied = self.home / "issue-flow" / "applied.json"
+        self.plugin = self.home / "plugins" / "issue-flow-projects"
+        self.git("init", "-q", "-b", "main")
+        self.sha = self.commit()
+
+    def git(self, *args):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null", GIT_AUTHOR_NAME="T",
+                   GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="T", GIT_COMMITTER_EMAIL="t@example.com")
+        r = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "x")
+        return self.git("rev-parse", "HEAD")
+
+    def edit(self, rel, text="\nchanged\n"):
+        path = self.repo / rel
+        path.write_text(path.read_text() + text)
+
+    def ok(self, *args, env=None):
+        r = self.run_install(*args, env=env)
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return r.stdout
+
+    def last_line(self, *args):
+        return self.ok(*args).splitlines()[-1]
+
+    def executable(self, name, text):
+        path = self.tmp / name
+        path.write_text(text)
+        path.chmod(0o755)
+        return path
+
+    def source_souls(self):
+        return {role: sha256(self.repo / "profiles" / role / "SOUL.md") for role in ALL_ROLES}
+
+
+class AllInOneRun(OneRunBase):
+    """--all does the work of the two runs, and applied.json says what is installed."""
+
+    def test_all_leaves_the_tree_of_the_two_runs_and_applied_json(self):
+        self.ok("--create-profiles")
+        self.ok("--dashboard-plugin")
+        two = content(self.home)
+        self.assertNotIn("issue-flow/applied.json", two)
+        # config.yaml holds the path of the home, so the second home gets the same path
+        self.home.rename(self.tmp / "first-home")
+        self.home.mkdir()
+        self.ok("--all", "--create-profiles")
+        one = content(self.home)
+        self.assertEqual(one.pop("issue-flow/applied.json")[0], "file")
+        self.assertEqual(one, two)
+        times = file_times(self.home)
+        self.ok("--all")
+        again = content(self.home)
+        again.pop("issue-flow/applied.json")
+        self.assertEqual(again, two)
+        after = file_times(self.home)
+        times.pop("issue-flow/applied.json"), after.pop("issue-flow/applied.json")
+        self.assertEqual(after, times)
+
+    def assert_applied(self, commit, souls):
+        got = json.loads(self.applied.read_text())
+        self.assertRegex(got["appliedAt"], r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+        self.assertEqual(got, {"version": 1, "commit": commit, "appliedAt": got["appliedAt"], "souls": souls})
+
+    def test_applied_json_has_the_commit_and_the_checksum_of_each_soul(self):
+        self.ok("--all", "--create-profiles")
+        self.assert_applied(self.sha, self.source_souls())
+
+    def test_a_source_that_is_no_clean_checkout_has_no_commit(self):
+        self.make_profiles()
+        self.edit("skills/issue-flow-pm/SKILL.md")
+        with self.subTest("a changed file"):
+            self.assertEqual(self.last_line("--all"), "issue-flow without a commit is installed. " + self.RESTART)
+            self.assert_applied(None, self.source_souls())
+        self.git("checkout", "-q", "--", ".")
+        (self.repo / "skills" / "issue-flow-pm" / "new.md").write_text("x\n")
+        with self.subTest("a new file"):
+            self.assertEqual(self.last_line("--all"), "issue-flow without a commit is installed. " + self.NO_RESTART)
+            self.assert_applied(None, self.source_souls())
+        (self.repo / ".git").rename(self.tmp / "git-folder")
+        with self.subTest("no checkout"):
+            self.ok("--all")
+            self.assert_applied(None, self.source_souls())
+        subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)
+        (self.tmp / ".gitignore").write_text("*\n")
+        with self.subTest("a copy inside another repository"):
+            self.ok("--all")
+            self.assert_applied(None, self.source_souls())
+
+    def test_a_commit_that_moves_during_all_is_not_recorded(self):
+        self.make_profiles()
+        real = shutil.which("git")
+        (self.tmp / "bin").mkdir()
+        self.executable("bin/git", "#!/bin/sh\nout=\"$(%s \"$@\")\" || exit $?\ncase \"$*\" in *'--verify HEAD')\n"
+                        "  if [ -e '%s/seen' ]; then echo %s; exit 0; fi; touch '%s/seen' ;; esac\n"
+                        "[ -z \"$out\" ] || echo \"$out\"\n" % (real, self.tmp, "b" * 40, self.tmp))
+        self.ok("--all", env={"PATH": "%s:%s" % (self.tmp / "bin", os.environ["PATH"])})
+        self.assertTrue((self.tmp / "seen").exists())
+        self.assert_applied(None, self.source_souls())
+
+    def test_the_two_older_runs_leave_applied_json_alone(self):
+        self.ok("--all", "--create-profiles")
+        before = snapshot(self.home)["issue-flow/applied.json"]
+        self.edit("skills/issue-flow-pm/SKILL.md")
+        self.ok()
+        self.ok("--dashboard-plugin")
+        self.ok("--uninstall")
+        self.ok("--uninstall", "--dashboard-plugin")
+        self.assertEqual(snapshot(self.home)["issue-flow/applied.json"], before)
+
+    def test_all_keeps_a_soul_that_differs_and_its_older_checksum(self):
+        self.ok("--all", "--create-profiles")
+        old = self.source_souls()
+        self.edit("profiles/if-pm/SOUL.md")
+        kept = self.profile("if-pm") / "SOUL.md"
+        before = kept.read_bytes()
+        self.assertIn("if-pm: SOUL.md kept: %s is non-empty and differs from profiles/if-pm/SOUL.md "
+                      "(use --force-soul to overwrite)" % kept, self.ok("--all").splitlines())
+        self.assertEqual(kept.read_bytes(), before)
+        self.assert_applied(None, old)
+        self.ok("--all", "--force-soul")
+        self.assert_applied(None, self.source_souls())
+
+    def test_a_kept_soul_without_an_older_checksum_has_none(self):
+        self.make_profiles()
+        (self.profile("if-qa") / "SOUL.md").write_text("mine\n")
+        self.ok("--all")
+        souls = self.source_souls()
+        del souls["if-qa"]
+        self.assert_applied(self.sha, souls)
+
+    def test_uninstall_with_all_removes_applied_json_and_both_parts(self):
+        self.ok("--all", "--create-profiles")
+        before = snapshot(self.home)
+        out = self.ok("--all", "--uninstall", "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(out.splitlines()[-1], "[dry-run] remove %s" % self.applied)
+        self.assertEqual(self.last_line("--all", "--uninstall"), "remove %s" % self.applied)
+        self.assertEqual(list((self.home / "issue-flow").iterdir()), [])
+        self.assertEqual(list((self.home / "plugins").iterdir()), [])
+        for role in ROLES:
+            self.assertEqual(list((self.profile(role) / "skills").iterdir()), [], role)
+
+    def test_uninstall_with_all_on_an_empty_home_leaves_it_empty(self):
+        self.ok("--all", "--uninstall")
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_a_dry_run_changes_nothing(self):
+        out = self.ok("--all", "--create-profiles", "--dry-run")
+        self.assertEqual(list(self.home.rglob("*")), [])
+        self.assertEqual(self.all_calls(), [])
+        self.assertEqual(out.splitlines()[-1], "[dry-run] write %s" % self.applied)
+
+    def test_all_without_the_profiles_stops_as_the_run_for_the_roles(self):
+        r = self.run_install("--all")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", self.run_install().stderr))
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_a_failed_call_of_hermes_leaves_no_applied_json_and_the_next_run_does_it_again(self):
+        self.make_profiles()
+        for name in ("FAKE_TOOLS_FAIL", "FAKE_CONFIG_FAIL"):
+            with self.subTest(name):
+                (self.profile("if-qa") / "config.yaml").unlink(missing_ok=True)      # so there is a guard to register
+                r = self.run_install("--all", env={name: "1"})
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual(r.stderr.splitlines()[-1],
+                                 "install.sh: the files are in place, but a call of hermes failed. applied.json was not "
+                                 "written; run it again. " + (self.RESTART if name == "FAKE_TOOLS_FAIL" else self.NO_RESTART))
+                self.assertFalse(self.applied.exists())
+        self.ok("--all")
+        self.assert_applied(self.sha, self.source_souls())
+
+    def test_options_that_do_not_go_together(self):
+        file = str(self.executable("file", "#!/bin/sh\n"))
+        both = "install.sh: --all and --update include --dashboard-plugin; leave it out\n"
+        update = "install.sh: --update does not take --create-profiles, --force-soul or --uninstall\n"
+        for args, text in (
+                (("--all", "--dashboard-plugin"), both), (("--update", "--dashboard-plugin"), both),
+                (("--update", "--force-soul"), update), (("--update", "--create-profiles"), update),
+                (("--update", "--uninstall"), update),
+                (("--before-write", file), "install.sh: --before-write works only with --update\n"),
+                (("--all", "--before-write", file), "install.sh: --before-write works only with --update\n"),
+                (("--update", "--before-write"), "install.sh: --before-write needs a file\n"),
+                (("--update", "--before-write", "/no/file"),
+                 "install.sh: --before-write: not an executable file: /no/file\n")):
+            with self.subTest(args=args):
+                r = self.run_install(*args)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", text))
+        self.assertEqual(list(self.home.rglob("*")), [])
+
+    def test_the_help_names_the_new_options_and_the_file(self):
+        out = self.ok("--help")
+        for text in ("  --all  ", "  --update  ", "  --before-write FILE  ", "<target>/issue-flow/applied.json"):
+            self.assertIn(text, out)
+
+
+class Update(OneRunBase):
+    """--update: --all for a run without a person."""
+
+    def setUp(self):
+        super().setUp()
+        self.ok("--all", "--create-profiles")
+        self.log.unlink()
+
+    def assert_stops(self, text, *args, option="--update"):
+        """Exit 3, the one line, no output, no call of hermes, and the same tree."""
+        before = content(self.home)
+        r = self.run_install(option, *args)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (3, "", self.STOPPED + text + "\n"))
+        self.assertEqual(content(self.home), before)
+        self.assertEqual(self.all_calls(), [])
+
+    def marker(self):
+        """A --before-write file that notes that it ran."""
+        return self.executable("marker", "#!/bin/sh\ntouch '%s/ran'\n" % self.tmp)
+
+    def new_version(self):
+        self.edit("skills/issue-flow-pm/SKILL.md")
+        self.sha = self.commit()
+
+    # ---- the stops
+    def test_stops_when_another_run_is_at_work(self):
+        lock = self.home / "issue-flow" / ".install.lock"
+        lock.mkdir()
+        self.new_version()
+        fd = os.open(lock, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            for option in ("--update", "--all"):
+                self.assert_stops("another run of install.sh is at work", option=option)
+        finally:
+            os.close(fd)
+        self.ok("--update")        # the folder that a killed run left is no lock
+        self.assertFalse(lock.exists())
+
+    def test_the_lock_of_the_registry_does_not_stop_it(self):
+        fd = os.open(self.home / "issue-flow", os.O_RDONLY)      # projects.py, registry_lock
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.ok("--update")
+        finally:
+            os.close(fd)
+
+    def test_stops_when_a_profile_is_missing(self):
+        self.new_version()
+        shutil.rmtree(self.profile("if-qa"))
+        self.assert_stops("the profile if-qa is missing; run install.sh --all --create-profiles by hand")
+        shutil.rmtree(self.profile("if-ux"))
+        self.assert_stops("the profile if-ux, if-qa is missing; run install.sh --all --create-profiles by hand")
+
+    def test_stops_without_a_target_and_does_not_make_it(self):
+        gone = self.tmp / "no-home"
+        r = self.run_install("--update", env={"HERMES_HOME": str(gone)})
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (3, "", self.STOPPED + "the profile %s is missing; run install.sh --all --create-profiles by hand\n"
+                          % ", ".join(ALL_ROLES)))
+        self.assertFalse(gone.exists())
+
+    def test_stops_when_the_source_is_no_checkout_without_changes(self):
+        text = "the source is not a Git checkout without changes"
+        self.edit("skills/issue-flow-pm/SKILL.md")
+        self.assert_stops(text)
+        self.git("checkout", "-q", "--", ".")
+        (self.repo / ".git").rename(self.tmp / "git-folder")
+        self.assert_stops(text)
+
+    def test_stops_when_a_plugin_declares_something_new(self):
+        for name, rel, add in (("issue-flow-projects", "plugin.yaml", "provides_tools:\n  - new_tool\n"),
+                               ("issue-flow-oversight", "plugin.yaml", "  other:\n    type: str\n")):
+            with self.subTest(name):
+                self.edit("plugins/%s/%s" % (name, rel), add)
+                self.commit()
+                self.assert_stops("plugins/%s/plugin.yaml declares something new; run install.sh --all by hand" % name,
+                                  "--before-write", str(self.marker()))
+                self.git("revert", "--no-edit", "HEAD")
+        self.assertFalse((self.tmp / "ran").exists(), "the file runs after the checks")
+
+    def test_stops_when_a_plugin_gets_a_desktop_half(self):
+        folder = self.repo / "plugins" / "issue-flow-oversight" / "desktop"
+        folder.mkdir()
+        (folder / "plugin.js").write_text("// new\n")
+        self.commit()
+        self.assert_stops("plugins/issue-flow-oversight/plugin.yaml declares something new; run install.sh --all by hand")
+
+    def test_stops_when_the_installed_plugin_yaml_cannot_be_compared(self):
+        (self.plugin / "plugin.yaml").unlink()
+        self.assert_stops("plugins/issue-flow-projects/plugin.yaml declares something new; run install.sh --all by hand")
+
+    def test_a_new_version_and_description_declare_nothing_new(self):
+        path = self.repo / "plugins" / "issue-flow-projects" / "plugin.yaml"
+        path.write_text('name: issue-flow-projects\nversion: "99.0"\ndescription: >\n  Two lines\n\n  of text.\n')
+        self.commit()
+        self.ok("--update")
+        self.assertEqual((self.plugin / "plugin.yaml").read_bytes(), path.read_bytes())
+
+    def test_a_plugin_that_is_not_installed_is_no_stop(self):
+        shutil.rmtree(self.plugin)
+        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
+        self.assertTrue((self.plugin / "plugin.yaml").is_file())
+
+    def test_stops_when_the_source_moves_during_the_run(self):
+        self.new_version()
+        move = self.executable("move", "#!/bin/sh\ncd '%s' && git -c user.name=T -c user.email=t@example.com "
+                                       "commit -q --allow-empty -m moved\n" % self.repo)
+        before, old = content(self.home), self.sha
+        r = self.run_install("--update", "--before-write", str(move))
+        new = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(new, old)
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (3, "", self.STOPPED + "the source moved from %s to %s during the run\n" % (old[:7], new[:7])))
+        self.assertEqual(content(self.home), before)
+
+    def test_stops_when_the_source_is_gone_during_the_run(self):
+        self.new_version()
+        gone = self.executable("gone", "#!/bin/sh\nmv '%s' '%s'\n" % (self.repo, self.tmp / "away"))
+        self.assert_stops("the source moved from %s to no commit during the run" % self.sha[:7], "--before-write", str(gone))
+
+    def test_stops_when_the_file_before_the_write_does_not_exit_with_0(self):
+        self.new_version()
+        for code in (1, 7):
+            file = self.executable("no", "#!/bin/sh\nexit %d\n" % code)
+            self.assert_stops("%s ended with exit %d" % (file, code), "--before-write", str(file))
+
+    # ---- a run that goes on
+    def test_the_file_before_the_write_sees_the_old_tree_and_then_the_new_files_come(self):
+        self.new_version()
+        self.edit("plugins/issue-flow-projects/dashboard/plugin_api.py", "\n# changed\n")
+        self.edit("hooks/readonly-guard.py", "\n# changed\n")
+        self.edit("profiles/if-qa/SOUL.md")
+        self.edit("scripts/projects.py", "\n# changed\n")
+        self.sha = self.commit()
+        copy = self.tmp / "seen-home"
+        file = self.executable("look", "#!/bin/sh\necho \"arguments: $#\"\ncp -a '%s' '%s'\n" % (self.home, copy))
+        before = content(self.home)
+        out = self.ok("--update", "--before-write", str(file))
+        self.assertEqual(out.splitlines()[0], "arguments: 0")
+        seen = {rel: entry for rel, entry in content(copy).items()
+                if not rel.startswith(".issue-flow-install.") and rel != "issue-flow/.install.lock"}
+        self.assertEqual(seen, before)
+        for place, source in ((self.installed(PM) / "SKILL.md", "skills/issue-flow-pm/SKILL.md"),
+                              (self.plugin / "dashboard/plugin_api.py", "plugins/issue-flow-projects/dashboard/plugin_api.py"),
+                              (self.profile("if-qa") / "hooks/readonly-guard.py", "hooks/readonly-guard.py"),
+                              (self.profile("if-qa") / "SOUL.md", "profiles/if-qa/SOUL.md"),
+                              (self.home / "issue-flow/projects.py", "scripts/projects.py")):
+            self.assertEqual(place.read_bytes(), (self.repo / source).read_bytes().replace(b"../../references/", b"references/"),
+                             source)
+        self.assertEqual(json.loads(self.applied.read_text())["commit"], self.sha)
+
+    def test_a_bare_name_before_the_write_is_a_file_and_not_a_command(self):
+        self.executable("true", "#!/bin/sh\nexit 5\n")
+        self.assert_stops("true ended with exit 5", "--before-write", "true")
+
+    def test_a_dry_run_makes_the_checks_and_changes_nothing(self):
+        self.new_version()
+        before = snapshot(self.home)
+        out = self.ok("--update", "--dry-run", "--before-write", str(self.marker()))
+        self.assertEqual(snapshot(self.home), before)
+        self.assertFalse((self.tmp / "ran").exists())
+        self.assertEqual(out.splitlines()[0], "[dry-run] run %s/marker" % self.tmp)
+        self.assertEqual(out.splitlines()[-1], "[dry-run] write %s" % self.applied)
+        shutil.rmtree(self.profile("if-qa"))
+        self.assert_stops("the profile if-qa is missing; run install.sh --all --create-profiles by hand", "--dry-run")
+
+    def test_a_soul_with_the_recorded_checksum_is_replaced_and_an_edited_one_stays(self):
+        old = self.source_souls()
+        for role in ("if-pm", "if-qa"):
+            self.edit("profiles/%s/SOUL.md" % role)
+        self.commit()
+        mine = self.profile("if-qa") / "SOUL.md"
+        mine.write_text("mine\n")
+        lines = self.ok("--update").splitlines()
+        replaced = self.profile("if-pm") / "SOUL.md"
+        self.assertEqual(replaced.read_bytes(), (self.repo / "profiles/if-pm/SOUL.md").read_bytes())
+        self.assertIn("if-pm: overwritten SOUL.md -> %s" % replaced, lines)
+        self.assertEqual(mine.read_text(), "mine\n")
+        kept = ("if-qa: SOUL.md kept: %s is non-empty and differs from profiles/if-qa/SOUL.md "
+                "(use --force-soul to overwrite)" % mine)
+        self.assertIn(kept, lines)
+        souls = dict(self.source_souls(), **{"if-qa": old["if-qa"]})
+        self.assertNotEqual(souls["if-pm"], old["if-pm"])
+        self.assertEqual(json.loads(self.applied.read_text())["souls"], souls)
+
+    def test_without_a_readable_applied_json_a_soul_that_differs_stays(self):
+        soul = self.profile(PM) / "SOUL.md"
+        before = soul.read_bytes()
+        self.edit("profiles/if-pm/SOUL.md")
+        self.commit()
+        for text in (None, "x", "[]", '{"souls": {"if-pm": 1}}'):
+            with self.subTest(text):
+                self.applied.unlink()
+                if text is not None:
+                    self.applied.write_text(text)
+                self.ok("--update")
+                self.assertEqual(soul.read_bytes(), before)
+                self.assertNotIn(PM, json.loads(self.applied.read_text())["souls"])
+
+    def test_it_changes_no_profile_setting_and_prints_no_step_by_hand(self):
+        self.new_version()
+        out = self.ok("--update")
+        self.assertEqual(self.calls(), [])
+        for text in ("ACTION NEEDED", "After install, by hand", "NOTE:"):
+            self.assertNotIn(text, out)
+
+    def test_a_failed_call_of_hermes_keeps_the_old_applied_json(self):
+        old = self.applied.read_bytes()
+        self.new_version()
+        (self.profile(PM) / "fake-tools").unlink()
+        r = self.run_install("--update", env={"FAKE_TOOLS_FAIL": "1"})
+        self.assertEqual((r.returncode, r.stderr.splitlines()[-1]),
+                         (1, "install.sh: the files are in place, but a call of hermes failed. applied.json was not "
+                             "written; run it again. " + self.NO_RESTART))
+        self.assertEqual(self.applied.read_bytes(), old)
+        self.ok("--update")
+        self.assertEqual(json.loads(self.applied.read_text())["commit"], self.sha)
+
+    # ---- the last line
+    def test_the_last_line_in_its_forms(self):
+        self.new_version()
+        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. No restart is needed." % self.sha[:7])
+        self.edit("plugins/issue-flow-projects/dashboard/plugin_api.py", "\n# changed\n")
+        sha = self.commit()
+        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. Restart the gateway: the Python files "
+                                                     "of the Projects page changed." % sha[:7])
+        self.assertEqual(self.last_line("--all"), "issue-flow %s is installed. No restart is needed." % sha[:7])
+        self.edit("skills/issue-flow-pm/SKILL.md")
+        self.assertEqual(self.last_line("--all"), "issue-flow without a commit is installed. No restart is needed.")
+
+
+# Stands in for mv, cp, rm, mkdir and chmod. It runs the real command, and then writes one line: the
+# command, the inode of the source of a rename, and what each watched folder holds.
+RECORDER = '''#!/usr/bin/env python3
+import hashlib, json, os, signal, subprocess, sys
+name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+
+def tree(root):
+    if not os.path.isdir(root):
+        return None
+    out = {}
+    for folder, _, files in os.walk(root):
+        for f in files:
+            p = os.path.join(folder, f)
+            with open(p, "rb") as fh:
+                out[os.path.relpath(p, root)] = hashlib.sha256(fh.read()).hexdigest()
+    return out
+
+moved = os.stat(args[-2]).st_ino if name == "mv" else None
+code = subprocess.run([os.path.join(os.environ["REC_REAL"], name), *args]).returncode
+watch = os.environ["REC_WATCH"].split(":")
+row = {"command": [name, *args], "inode": moved, "trees": [tree(w) for w in watch],
+       "names": sorted({n for w in watch if os.path.isdir(os.path.dirname(w)) for n in os.listdir(os.path.dirname(w))})}
+row["there"] = os.stat(args[-1]).st_ino if name == "mv" else None
+with open(os.environ["REC_LOG"], "a") as fh:
+    fh.write(json.dumps(row) + "\\n")
+if os.environ.get("REC_SIGNAL") and name == "mv" and args[-2] == watch[0]:
+    os.kill(os.getppid(), int(os.environ["REC_SIGNAL"]))
+sys.exit(code)
+'''
+
+
+class WholeFolders(OneRunBase):
+    """Contract 12.65: what is in its place is whole at any time, in every mode."""
+
+    def setUp(self):
+        super().setUp()
+        self.ok("--all", "--create-profiles")
+        self.skill = self.installed("if-worker")
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.rows = self.tmp / "rows"
+
+    def recorded(self, *watch):
+        for name in ("mv", "cp", "rm", "mkdir", "chmod"):
+            self.executable("bin/" + name, RECORDER)
+        return {"PATH": "%s:%s" % (self.bin, os.environ["PATH"]), "REC_REAL": str(Path(shutil.which("mv")).parent),
+                "REC_LOG": str(self.rows), "REC_WATCH": ":".join(map(str, watch))}
+
+    def remains(self):
+        return [p.name for p in self.home.rglob(".issue-flow-install.*")]
+
+    def hashes(self, root):
+        return {str(p.relative_to(root)): sha256(p) for p in Path(root).rglob("*") if p.is_file()}
+
+    def assert_only_renames(self, places, args):
+        """Run the installer. Each place goes from the old tree to none to the new one, by two renames."""
+        old = [self.hashes(p) for p in places]
+        names = {n for p in places for n in os.listdir(p.parent)}
+        self.rows.write_text("")
+        self.ok(*args, env=self.recorded(*places))
+        rows = [json.loads(line) for line in self.rows.read_text().splitlines()]
+        self.assertGreater(len(rows), 5)
+        self.assertLessEqual({n for r in rows for n in r["names"]}, names, "no build folder beside the others")
+        for i, place in enumerate(places):
+            new = self.hashes(place)
+            self.assertNotEqual(new, old[i])
+            seen = [r["trees"][i] for r in rows]
+            self.assertEqual([t for k, t in enumerate(seen) if k == 0 or t != seen[k - 1]], [old[i], None, new])
+            touching = [r for r in rows if any(a == str(place) or a.startswith(str(place) + "/") for a in r["command"][1:])]
+            self.assertEqual([r["command"][:2] for r in touching], [["mv", "-T"], ["mv", "-T"]])
+            away, into = touching
+            self.assertEqual(away["command"][2], str(place))
+            self.assertEqual(into["command"][3], str(place))
+            for r in touching:
+                self.assertEqual(r["there"], r["inode"], "a rename keeps the inode, a copy does not")
+        self.assertEqual(self.remains(), [])
+        return rows
+
+    def change(self):
+        self.edit("skills/issue-flow-worker/SKILL.md")
+        self.edit("plugins/issue-flow-projects/dashboard/plugin_api.py", "\n# changed\n")
+        self.edit("plugins/issue-flow-oversight/__init__.py", "\n# changed\n")
+        self.sha = self.commit()
+
+    def plugins(self):
+        return [self.plugin, self.home / "plugins" / "issue-flow-oversight"]
+
+    def test_update_replaces_a_skill_and_the_plugins_by_renames(self):
+        self.change()
+        self.assert_only_renames([self.skill, *self.plugins()], ["--update"])
+
+    def test_the_two_older_runs_do_so_too(self):
+        self.change()
+        self.assert_only_renames([self.skill], [])
+        self.assert_only_renames(self.plugins(), ["--dashboard-plugin"])
+
+    def test_a_reader_of_a_guard_or_a_soul_keeps_the_whole_old_file(self):
+        places = {self.profile("if-qa") / "hooks/readonly-guard.py": "hooks/readonly-guard.py",
+                  self.profile(PM) / "hooks/planning-guard.py": "hooks/planning-guard.py",
+                  self.profile("if-qa") / "SOUL.md": "profiles/if-qa/SOUL.md",
+                  self.home / "issue-flow/room_client.py": "scripts/room_client.py"}
+        (self.profile("if-qa") / "SOUL.md").chmod(0o600)
+        old = {p: p.read_bytes() for p in places}
+        modes = {p: p.stat().st_mode for p in places}
+        for rel in places.values():
+            self.edit(rel, "\n# changed\n")
+        self.commit()
+        handles = {p: open(p, "rb") for p in places}
+        try:
+            self.ok("--all", "--force-soul")
+            for p, rel in places.items():
+                self.assertEqual(handles[p].read(), old[p], rel)
+                self.assertEqual(p.read_bytes(), (self.repo / rel).read_bytes(), rel)
+                self.assertEqual(p.stat().st_mode, modes[p], rel)
+        finally:
+            for h in handles.values():
+                h.close()
+
+    def stopped(self, number):
+        """A run that gets a signal between the two renames of the skill."""
+        self.change()
+        env = dict(self.recorded(self.skill), REC_SIGNAL=str(int(number)))
+        self.assertEqual(self.run_install("--update", env=env).returncode, -number)
+
+    def test_the_remains_of_a_killed_run_are_gone_after_the_next_one(self):
+        self.stopped(signal.SIGKILL)
+        self.assertFalse(self.skill.exists())
+        self.assertEqual(len(self.remains()), 1)
+        self.assertEqual([p.parent for p in self.home.rglob(".issue-flow-install.*")], [self.home])
+        self.ok("--update")
+        self.assertEqual(self.remains(), [])
+        self.assertFalse((self.home / "issue-flow" / ".install.lock").exists())
+        self.assertIn(b"changed", (self.skill / "SKILL.md").read_bytes())
+
+    def test_a_run_that_is_ended_between_the_renames_puts_the_old_folder_back(self):
+        old = self.hashes(self.skill)
+        self.stopped(signal.SIGTERM)
+        self.assertEqual(self.hashes(self.skill), old)
+        self.assertEqual(self.remains(), [])
+        self.assertFalse((self.home / "issue-flow" / ".install.lock").exists())
+
+    def test_each_mode_removes_remains_and_leaves_the_folder_of_a_run_at_work(self):
+        live = self.home / ".issue-flow-install.live"
+        live.mkdir()
+        fd = os.open(live, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            for args in ((), ("--dashboard-plugin",), ("--all",), ("--update",), ("--uninstall",),
+                         ("--dashboard-plugin", "--uninstall"), ("--all", "--uninstall")):
+                with self.subTest(args=args):
+                    (self.home / ".issue-flow-install.dead" / "skill.x").mkdir(parents=True)
+                    (self.profile(PM) / ".issue-flow-install.dead").mkdir()
+                    self.ok(*args)
+                    self.assertEqual(self.remains(), [live.name])
+        finally:
+            os.close(fd)
+
+    def other_file_system(self, folder):
+        """A stat that gives another device number for everything below the folder."""
+        self.executable("bin/stat", "#!/bin/sh\nfor last; do :; done\ncase \"$1 $last/\" in\n"
+                        "  \"-Lc %s/\"*) echo 999 ;;\n  *) exec %s \"$@\" ;;\nesac\n" % (folder, shutil.which("stat")))
+        return {"PATH": "%s:%s" % (self.bin, os.environ["PATH"])}
+
+    def test_a_profile_on_another_file_system_gets_its_build_folder_in_the_profile(self):
+        self.change()
+        env = dict(self.recorded(self.skill), **self.other_file_system(self.profile("if-worker")))
+        self.rows.write_text("")
+        self.ok("--update", env=env)
+        into = [r["command"] for r in map(json.loads, self.rows.read_text().splitlines())
+                if r["command"][0] == "mv" and r["command"][-1] == str(self.skill)]
+        self.assertEqual(len(into), 1)
+        self.assertRegex(into[0][2], r"\A%s/\.issue-flow-install\.\w+/new\.\d+\Z" % re.escape(str(self.profile("if-worker"))))
+        self.assertEqual(self.remains(), [])
+        self.assertIn(b"changed", (self.skill / "SKILL.md").read_bytes())
+
+    def test_a_folder_on_another_file_system_stops_the_run_before_a_write(self):
+        self.change()
+        before = content(self.home)
+        for folder, beside, runs in ((self.home / "plugins", self.home, (("--dashboard-plugin",), ("--all",), ("--update",))),
+                                     (self.profile(PM) / "skills", self.profile(PM), ((), ("--all",), ("--update",)))):
+            env = self.other_file_system(folder)
+            for args in runs:
+                with self.subTest(folder=folder.name, args=args):
+                    r = self.run_install(*args, env=env)
+                    self.assertEqual((r.returncode, r.stdout, r.stderr),
+                                     (1, "", "install.sh: %s is on another file system than %s, so nothing can be "
+                                             "renamed into it\n" % (folder, beside)))
+        self.assertEqual(content(self.home), before)
 
 
 if __name__ == "__main__":

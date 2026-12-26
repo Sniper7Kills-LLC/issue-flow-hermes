@@ -4743,7 +4743,7 @@ plugin in the profile, and the link that the operator made in the profile:
 NOTE: when a profile uses issue-flow-oversight, run in that profile: hermes plugins disable issue-flow-oversight. Then remove its link <Hermes home>/profiles/<name>/plugins/issue-flow-oversight
 ```
 
-The default profile has no link. An installation without `--dashboard-plugin` does not have the plugin. Without
+The default profile has no link. An installation without `--dashboard-plugin` or `--all` does not have the plugin. Without
 the operator's steps, no profile has the tools, and everything works as before.
 
 Not in this section: who answers in the channel of a project (its PM), shared chat history, a page control, a
@@ -6920,11 +6920,11 @@ hermes plugins remove issue-flow && hermes plugins install Sniper7Kills-LLC/issu
 **2. Which code writes.** Only `install.sh` of the checkout, with a new option `--update`. The idle task calls
 `projects.py update` of the checkout, and that calls `install.sh --update` with `HERMES_HOME` set to the home that holds
 the checkout. No rule about a file is in Python. `--update` does the work of a run without options and of
-`--dashboard-plugin`. In addition:
+`--dashboard-plugin`. Section 12.65 has the exact behaviour, and it wins where the two differ. In addition:
 
 - It takes a lock, so a run by hand and the idle task never write together.
-- It builds each skill beside its target and then renames the folder. Today the folder is removed and copied
-  (`install.sh`, `install_skill`), and a card that starts in between finds half a skill.
+- It builds each skill outside `skills/` and then renames the folder. Before section 12.65, the folder was removed and
+  copied, and a card that started in between found half a skill.
 - It writes `applied.json` last. A run that stopped halfway is not recorded, and the next run does it again.
 - It reads the commit of the checkout at its start, and again after the build and before the first rename. Hermes can
   replace the checkout in between (question 8). When the commit differs or the folder is not there, it stops. Nothing is
@@ -6960,7 +6960,7 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 | Case | What happens |
 |---|---|
 | A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
-| A `SOUL.md` that the operator edited | It stays, and the message names it. `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Today each different `SOUL.md` stays, so a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
+| A `SOUL.md` that the operator edited | It stays, and the message names it. `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
 | A plugin inside declares a new tool, hook, capability or Python package, or gets a desktop half | Stop. Hermes does not see this change (question 4), so `--update` compares both plugins inside with the installed ones |
 | A restart of the gateway | Never done. When a Python file of the page changed, the page and the channel of each project say it |
 
@@ -7004,7 +7004,7 @@ the old files stay in use, and the page shows that the checkout is ahead of `app
 | # | Issue | Files | After |
 |---|---|---|---|
 | 1 | The three lines, by the decision of the owner. The scan becomes a step before each promotion (`run.sh repository`). Built in section 12.66 | `docs/hermes-capabilities.md`, `skills/project-planner/references/scaffold.md`, `README.md`, `docs/HANDOFF.md`, `spikes/self-update/run.sh`, `tests/test_skill_texts.py`, `tests/test_self_update_spike.py` | The decision |
-| 2 | `install.sh --all` and `--update`: lock, rename, `applied.json`, checksums, the stops of point 4. A test compares the tree with the two runs of today | `install.sh`, `tests/test_install.py` | 1 |
+| 2 | `install.sh --all` and `--update`: lock, rename, `applied.json`, checksums, the stops of point 4. A test compares the tree with the two older runs. Built in section 12.65 | `install.sh`, `tests/test_install.py` | 1 |
 | 3 | `projects.py update` and `version`: boards, messages, exit codes | `scripts/projects.py`, `tests/test_projects.py` | 2 |
 | 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
 | 5 | The page: version, "main is ahead", the restart. The message in the channels | `plugins/issue-flow-projects/`, `tests/test_projects_plugin.py`, `scripts/projects.py` | 3 |
@@ -7025,7 +7025,170 @@ The plugin version does not change.
 
 ### 12.65 install.sh: one run, whole folders, and a run without a person
 
-Reserved for issue #125. Not built yet.
+Issue #125, the second step of the split in section 12.63. Who starts `install.sh` is not part of it.
+
+**Cause.**
+
+1. An install was two runs: `./install.sh` and `./install.sh --dashboard-plugin`.
+2. The installer removed the folder of a skill or a plugin and then copied the new one. A card or a session that started
+   in between found no skill or half of one. The read-only guard and `SOUL.md` were copied over the file in use.
+3. Nothing on the machine said which commit is installed.
+4. A `SOUL.md` that differs from the repository stays, because the operator can have edited it. So a new rule in a
+   `SOUL.md` that nobody edited never arrived without `--force-soul`.
+5. A run without a person needs stops that a run by hand does not need.
+
+The runs without the new options keep their output, their steps and their exit codes. The one exception is a folder on
+another file system, below.
+
+#### Whole files and folders, in every mode
+
+- Each skill, plugin, guard, script and `SOUL.md` is built in a build folder first. Then it is renamed into its place.
+- The build folder is `<target>/.issue-flow-install.<six characters>/`. It is on the file system of the target. It is
+  never below a folder `skills/` or `plugins/`, because Hermes finds a skill or a plugin in any folder there.
+- When a profile is on another file system than the target, its files are copied into a folder of the same name in the
+  profile. They are renamed from there.
+- **The short moment.** A file needs one rename, so its place always holds a whole file. A folder needs two: the old one
+  goes away, and then the new one comes. Between the two renames there is a very short moment without the folder. A
+  process that looks then finds no skill or no plugin. It never finds a part of one.
+- A run that ends between the two renames puts the old folder back. A run that is killed (SIGKILL, no power) cannot do
+  that. The next run that installs then brings the new folder.
+- Each run that is not a dry run first removes the build folders of runs that stopped halfway. A run at work holds a
+  lock on its build folder, and that one stays.
+- A new file keeps the mode of the file that it replaces. The scripts and the two files of the planning guard get 755. A link at
+  the place of a file or a folder is replaced, and its target stays as it is.
+- When `skills/` or `hooks/` is on another file system than its profile, or `plugins/` or `issue-flow/` than the target,
+  no rename into it is possible. The run ends with exit 1 before its first write:
+
+  ```
+  install.sh: <folder> is on another file system than <folder above it>, so nothing can be renamed into it
+  ```
+
+#### `--all`
+
+`--all` does the run for the roles and the one of `--dashboard-plugin`. It takes `--create-profiles`, `--force-soul`,
+`--dry-run` and `--uninstall` with the meaning that they have without it.
+
+The order of the steps:
+
+1. The checks of the sources, of `models.json` and of the profiles, with the texts and exit codes of the older runs.
+2. The lock. The build of everything. After the build, the run reads no file from the repository.
+3. The missing profiles, with `--create-profiles`.
+4. All files of the roles, then those of the dashboard run.
+5. The calls of `hermes` for the guards, the toolsets and the models of new profiles.
+6. The SUMMARY lines and the steps by hand of both runs, then `applied.json`, then the last line.
+
+**The lock.** `--all` and `--update` take the same one. It is a lock on the empty folder
+`<target>/issue-flow/.install.lock`. The run removes that folder at its end. A lock ends with its process, so a
+killed run holds none. It is not a lock on `issue-flow/` itself, because `projects.py` takes that one for each write of the registry. A
+dry run takes no lock. The older runs take none either, so do not start one by hand during an update.
+
+**`<target>/issue-flow/applied.json`** says what is installed. A run with `--all` or `--update` that succeeded writes it
+last, and no other run does:
+
+```
+{"version": 1, "commit": "<40 hex>", "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}}
+```
+
+- `commit` is the full id of the checkout. It is null when the folder of `install.sh` is not the top of a Git checkout, or
+  when the checkout has uncommitted changes. A new file that Git does not ignore is a change. It is also null when the
+  commit changed while `--all` ran, because the build can then hold files of two commits.
+- `souls` has the checksum of each `SOUL.md` that the run wrote or found equal to the one of the repository. For one that
+  the run kept, it has the older checksum. Without an older one, the profile is not in `souls`.
+- `--uninstall` with `--all` removes the file and says `remove <target>/issue-flow/applied.json`.
+
+**A call of `hermes` that fails.** The older runs report it and exit with 0. A run with `--all` or `--update` reports it
+in the same way, does the rest, writes no `applied.json` and exits with 1. The next run does the calls again. `<restart>`
+is one of the two sentences of the last line:
+
+```
+install.sh: the files are in place, but a call of hermes failed. applied.json was not written; run it again. <restart>
+```
+
+A profile with other `pre_tool_call` hooks is not a failed call. The run prints the step by hand, as before.
+
+#### `--update`
+
+`--update` is `--all` for a run without a person. `--all` beside it changes nothing.
+
+- It builds everything, then makes all checks, then writes. Each stop in the table comes before the first write. It exits with 3
+  and changes nothing but build folders and the lock.
+- `--before-write FILE` names an executable. It runs without arguments, after the build and the checks and
+  directly before the first rename. When it does not exit with 0, the run stops. The caller uses it to look for running
+  cards. A name without a slash is a file in the current folder, not a command on PATH. A dry run does not start it and
+  prints `[dry-run] run FILE`.
+- The commit of the checkout is read at the start, and again after FILE. When it differs, the run stops.
+- A `SOUL.md` that has the checksum in `applied.json` was not edited, so it is replaced. Another one that differs stays,
+  with the line of the older run. When `applied.json` cannot be read, each `SOUL.md` that differs stays.
+- After the first rename come all files, and then the calls of `hermes` for the guards and the toolsets.
+- It enables no plugin and never restarts the gateway. It prints the SUMMARY lines and no steps by hand.
+
+| Stop | The line on stderr, after `install.sh: stopped, nothing was changed: ` |
+|---|---|
+| Another run holds the lock (`--all` too) | `another run of install.sh is at work` |
+| A profile is missing. Several are joined with `, ` | `the profile if-new is missing; run install.sh --all --create-profiles by hand` |
+| `commit` would be null | `the source is not a Git checkout without changes` |
+| An installed plugin gets something new | `plugins/issue-flow-oversight/plugin.yaml declares something new; run install.sh --all by hand` |
+| The second look finds another commit | `the source moved from <sha7> to <sha7> during the run` |
+| The second look finds none, or a change | `the source moved from <sha7> to no commit during the run` |
+| FILE did not exit with 0 | `<FILE> ended with exit 1` |
+
+**"Something new"** is one of two things:
+
+- `plugin.yaml` differs from the installed one in anything but the values of the top-level keys `version` and
+  `description`. A comment counts too, and so does an installed `plugin.yaml` that cannot be read.
+- The plugin has a `desktop/plugin.js`, and the installed one has none.
+
+A plugin that is not installed yet is no stop.
+
+A missing source file and an unreadable `models.json` are errors and not stops: exit 1, with the older texts, also before the
+first write.
+
+**One limit.** A run that replaced a `SOUL.md` and then failed did not record its checksum. The next run records it when
+the repository still has the same text. When the repository changed again in between, that `SOUL.md` counts as edited and
+stays. The printed line names it, and `--all --force-soul` brings the new one.
+
+#### The last line
+
+After success, the last line on stdout of `--all` and `--update` is one of:
+
+```
+issue-flow <sha7> is installed. Restart the gateway: the Python files of the Projects page changed.
+issue-flow <sha7> is installed. No restart is needed.
+```
+
+"Changed" means the `.py` files of `plugins/issue-flow-projects/`, compared with what was there before the run. A first
+install counts as changed. Without a commit, the text has `without a commit` in place of `<sha7>`. A dry run has the last
+line `[dry-run] write <target>/issue-flow/applied.json`.
+
+#### Options that do not go together
+
+Each one ends with exit 1 before any check:
+
+```
+install.sh: --all and --update include --dashboard-plugin; leave it out
+install.sh: --update does not take --create-profiles, --force-soul or --uninstall
+install.sh: --before-write works only with --update
+install.sh: --before-write needs a file
+install.sh: --before-write: not an executable file: <FILE>
+```
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home, a fake `hermes` and a Git checkout of its own:
+
+- `AllInOneRun`: the tree of the two older runs and the one of `--all` are equal but for `applied.json`, and a second
+  `--all` changes no other file. The whole `applied.json`, with its commit and with null in each case. The older runs do
+  not write it. The older checksum of a `SOUL.md` that stays. `--uninstall`, `--dry-run`, a failed call of `hermes`, the
+  options that do not go together, and the help.
+- `Update`: each stop with exit 3, the whole line, no output, no call of `hermes` and the same tree. FILE copies the
+  target, and the copy equals the tree before the run. A `SOUL.md` that is replaced, one that stays, and the new `souls`. The
+  last line in its forms. The lock of `projects.py` is no stop.
+- `WholeFolders`: stand-ins for `mv`, `cp`, `rm`, `mkdir` and `chmod` write down the place after each command, in the
+  older runs and in `--update`. The place goes from the old tree to none to the new one. Only two `mv` name it, and the inode
+  stays the same. No other name comes up in `skills/` or `plugins/`. A run that is killed or ended between the two
+  renames. The remains, in each mode. Another file system, with a stand-in for `stat`.
+
+The plugin version does not change.
 
 ### 12.66 The security scan of Hermes
 
