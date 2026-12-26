@@ -6616,4 +6616,326 @@ refused merge and the deploy of a promotion.
 
 ### 12.63 An install that stays current by itself: facts and design
 
-Reserved for issue #120. Not built yet.
+Issue #120, the first step of #112. This section holds facts and a proposal. It changes no product code.
+
+**Result.** No design meets "Wanted" 1 and 2 of #112 with this Hermes and with the repository as it is. The
+security scan of Hermes gives this repository the verdict `dangerous`. Hermes then refuses the install and each
+update, and no option of the command overrides that. Three lines of text cause it (question 5). Everything else that
+"Wanted" 1 and 2 need works. The owner decides on the way (see "The decision of the owner"). The design below is
+for option A, and it is valid only after that decision.
+
+#### How the facts were found
+
+- `shown`: `spikes/self-update/run.sh` ran the real `hermes` 1.1.0 and printed the line. The name in brackets is
+  the part of the script, for example `run.sh small`. In its output, `<spike>` stands for the temporary folder.
+- `read`: from the source of Hermes at commit `064c0c9df2` (full id
+  `064c0c9df2d1df27a813b5978bcd11fd757dcb2d`), as file and line. The files are in `hermes_cli/` unless a folder is named.
+
+The script makes a new folder below `TMPDIR` and puts `HOME` and `HERMES_HOME` into it. It refuses a folder below
+`/home/hermes` before any `hermes` command, with exit 1:
+
+```
+run.sh: HERMES_HOME would be below /home/hermes: /home/hermes/x. No hermes command ran. Set TMPDIR to a folder outside /home/hermes.
+```
+
+`HOME` has the same text with its own name. Each command gets an empty environment, no network, and the rest of
+the machine read-only (`bwrap`). The first command is the exception for the network: Hermes downloads its Python
+packages for a new home. Without the read-only machine and `HERMES_RUNTIME_DIR`, Hermes takes a lock in the tools
+folder of the live install, also with a temporary home. No gateway runs in the spike. The helper plugin
+`spikes/self-update/tick-plugin` calls the functions that the gateway calls: `hermes spike-tick` is the update
+check, `hermes spike-idle` is the poll of the idle tasks.
+
+#### 1. Layout
+
+- **A `plugin.yaml` at the top works.** The whole repository is on the disk, with `.git`. `shown` (`run.sh small`):
+  `hermes plugins install file://<spike>/small --enable` printed `✓ Plugin spike-small enabled.`, and the folder had
+  `./plugins/spike-inner/plugin.yaml` and `.git`. `shown` (`run.sh repository`): the same with a changed copy of this
+  repository had `.git install.sh plugins/issue-flow-projects skills`.
+- **A folder of the repository can be installed, but Hermes never updates it by itself.** Only the files of the
+  folder are on the disk, without `.git`. `shown` (`run.sh folder`): after a new commit, `hermes spike-tick` printed
+  `check: spike-inner class=drift update=None provenance drift — sidecar records '…' but the dir has no .git; reinstall from the recorded source`.
+  The version stayed `1.0`. The cause: `plugins_provenance.py:126-127` calls each record without `.git` a drift, and
+  `plugins_updates.py:105-110` gives it no update. `hermes plugins update spike-inner` by hand worked: `version: "2.0"`.
+  The help text and the documentation do not say this.
+- **Hermes does not see a plugin inside a plugin.** `shown` (`run.sh small`): `hermes plugins list --user --plain`
+  listed `spike-small` and not `spike-inner`. `read`: the search stops at the first `plugin.yaml`
+  (`plugins_discovery.py:170-183`). The page is looked up only at `plugins/*/dashboard/manifest.json`
+  (`web_server_dashboard.py:797`). So the page and the oversight plugin need their own folders in
+  `$HERMES_HOME/plugins/`, as `install.sh --dashboard-plugin` makes them.
+
+#### 2. Which branch
+
+- A tracked install follows the branch that was the default branch at the time of the install. There is no option for
+  another branch, and `--ref` takes only a full commit id (`read`: `subcommands/plugins.py:18-48`,
+  `plugins_cmd_git.py:104-108`, `:233`).
+- `shown` (`run.sh small`): a commit on `dev` gave `check: spike-small class=git update=False`.
+- **When the default branch changes**, the install stays on the old branch. The check compares with the new default
+  branch (`plugins_updates.py:433`), and the pull takes the old one. `shown` (`run.sh small`): `update=True`, then
+  `✓ Plugin spike-small is already up to date.`, and the version stayed `2.0`. A new install takes the new default
+  branch.
+- The default branch of this repository is `main` (GitHub API, 2026-12-26). So an install of today follows `main`,
+  as long as nobody changes that setting before the install.
+- When the history of `main` is rewritten, the update stops. `shown` (`run.sh broken`):
+  `fatal: Not possible to fast-forward, aborting.` The files stay.
+
+#### 3. A private repository
+
+`read`, `git_credentials.py:10-17`, `:173-186` and `:251`: Hermes tries without a login first. When the server refuses, it
+tries `GITHUB_TOKEN` or `GH_TOKEN` of the profile, then `gh auth token`, then the credential helper of git. The
+unattended update uses the same way (`plugins_cmd_git.py:261-274`). It never asks. This repository is public, so no
+login is used. Open: this was not run against a private repository, because the spike has no network.
+
+#### 4. Code after an update
+
+- **When.** The housekeeping of the gateway looks once a minute whether a check is due, for each served profile
+  (`gateway/run.py:4143`, `:4098`). A check is due after 24 hours (`plugins_cadence.py:105-119`). It waits while
+  Hermes itself was updated and the gateway was not restarted (`gateway/run.py:3972-3979`). After an update,
+  the gateway loads all plugins again, in its own process (`plugins_auto_update.py:115-124`). So `register()` of the
+  new version runs at once, before any new session. `shown` (`run.sh small`), in one process:
+  `spike-small 1.0 thread=plugin-load:spike-small`, then `spike-small 2.0 thread=plugin-load:spike-small`.
+- **In which home.** The home of the profile that holds the plugin. The function `get_hermes_home()` gives it. The
+  variable `HERMES_HOME` of a gateway with several profiles names the profile of the start
+  (`gateway/run_profile_reconcile.py:756-783`). A child process must get `HERMES_HOME` explicitly.
+- **The time limit of a load is 10 seconds** (`plugins_loader.py:42-46`, `plugins.load_timeout_seconds`). `shown`
+  (`run.sh broken`): `Failed to load plugin 'spike-small': load timed out after 10s (import + register() never returned)`.
+  `install.sh` runs `hermes` for each of 14 profiles, so it does not belong into `register()`.
+- **An idle task fits.** `ctx.register_idle_task` runs on its own thread, at most once an hour, with no time limit and
+  no capability (`plugins_idle_tasks.py:1-22`, `:378-388`). The gateway polls the tasks every 60 minutes, and it always
+  says "idle" (`gateway/run.py:3966-3969`, `:4134`). So the task itself must look for running cards. One run at a time
+  holds across processes. When the gateway stops, it waits 4 seconds and does not record the run
+  (`plugins_idle_tasks.py:85-95`). Then the task runs again later, so it must be safe to repeat. `shown`
+  (`run.sh idle`), after an update by the check: `idle task: thread=idle-task-spike-small-apply home=<spike>/hermes`,
+  then `idle tasks that ran: spike-small:apply`, and `none` for the next poll. CLI sessions and `hermes serve` poll, too.
+- **More rights in a new version.** An unattended update refuses a version that declares a new tool, hook, capability,
+  Python package or a desktop half (`plugins_auto_update.py:84-100`, `plugins_cmd_catalog.py:711-732`). Nothing
+  changes, and the user is told once. `shown` (`run.sh widen`):
+  `plugin spike-small has an update that needs your review: run `hermes plugins update spike-small``. Hermes compares
+  only the `plugin.yaml` of the tracked plugin. It does not see a change in a plugin inside it.
+
+#### 5. The security scan
+
+Scanner `plugin-guard-v17`, over this repository at commit 9aa8709 (138 files). `shown` (`run.sh repository`):
+`Blocked (dangerous verdict, 3 critical of 386 findings (agent_config_mod, prompt_injection_ignore)). --force does not override a dangerous verdict.`
+
+| Severity | Rule | File | What stands there |
+|---|---|---|---|
+| critical | `agent_config_mod` | `skills/project-planner/references/scaffold.md:56` | The planner is told to make `CLAUDE.md` in the project |
+| critical | `agent_config_mod` | `skills/project-planner/references/scaffold.md:135` | The same for `AGENTS.md` |
+| critical | `prompt_injection_ignore` | `docs/hermes-capabilities.md:553` | A note that quotes a phrase of an attack |
+| high | `read_secrets_file` | `docs/hermes-capabilities.md:553` | The same note quotes a command that reads `.env` |
+
+One critical finding makes `dangerous`, one high finding makes `caution`, and the others count as `safe`
+(`tools/skills_guard.py:1271-1274`). All other findings are medium or low. With `hermes spike-scan`, `hooks/`,
+`scripts/` (with `projects.py`), `skills/issue-flow-pm/scripts/` (with `cards.py`) and the two plugins are each `safe`.
+`install.sh` has only medium findings (rule category `traversal`, lines 272 and 274).
+
+What an unattended update does with each verdict:
+
+| Verdict | Unattended update | Evidence |
+|---|---|---|
+| `safe` | Takes it | `shown` (`run.sh small`) |
+| `caution` | Refuses it. The old version stays, and the user is told once. By hand, `--force` takes it | `shown` (`run.sh broken`): `Requires confirmation (caution verdict, 1 findings)`, `told: {"spike-small": ["needs_review", …]}` |
+| `dangerous` | Refuses it. The old version stays, and the user is told once. Nothing by hand takes it | `shown` (`run.sh broken`): `Blocked (dangerous verdict, …`; `read`: `plugins_install_scan.py:556-568` |
+
+`shown` (`run.sh repository`): in a copy without the three lines and with a `plugin.yaml` at the top, the verdict was
+`safe`, the install worked, and `hermes spike-tick` brought the next version. So these lines are the only obstacle
+today. Each later version is scanned again, and a new sentence in a skill can stop it.
+
+#### 6. An install that is there already
+
+- `hermes plugins adopt` refuses a folder without Git. `shown` (`run.sh adopt`):
+  `Error: Plugin 'spike-placed' is manual, not self-cloned — there is nothing to adopt.`
+- `hermes plugins install` without `--force` refuses: `Error: Plugin 'spike-placed' already exists.` (`shown`).
+- With `--force` it replaces the folder, and it stays enabled. **Each file of the old folder that is not in the
+  repository is lost.** `shown` (`run.sh adopt`): `own-file.txt` was gone, and no copy was made. Hermes keeps such files
+  only for a folder that has a record with the same source (`plugins_cmd_install.py:584-591`).
+- `projects.json` needs nothing. It is in `$HERMES_HOME/issue-flow/`, outside `plugins/`. No plugin command and no
+  run of `install.sh` writes it (the head of `install.sh`, `--dashboard-plugin`).
+
+#### 7. What takes effect when
+
+All `read`. The first column names the files that `install.sh` brings into place.
+
+| New files | In use from | Evidence |
+|---|---|---|
+| Skills, in a card | The next card. Each card is a new process. A running card has the `SKILL.md` that it read, and reads a reference that it opens later in the new version | `kanban_db_dispatch.py:2499`, `:2624`; `tools/skills_tool.py:909`, `:935` |
+| Skills and `SOUL.md`, in a PM session | A new session. The stored system prompt stays. A reference that the session opens later is the new one | `agent/prompt_refresh.py:3-5` |
+| Guards (`hooks/*.py`) | The next tool call, also in a running card and session. Hermes starts the script for each call. The consent is for the command, not for the content, so it stays | `agent/shell_hooks/spawn.py:49`, `agent/shell_hooks/consent.py:203-205` |
+| An entry in `config.yaml` for a guard | A new process. In a running gateway, its next look at the configuration | `agent/shell_hooks/registry.py:80-89`, `gateway/run_profile_reconcile.py:200-214` |
+| `cards.py`, `forge.py` and the other scripts | The next call. Each call is a new Python process. So a running PM session uses the new script with the old text of its skill | `skills/issue-flow-pm/SKILL.md:36-48` |
+| `projects.py`, `room_client.py` | The next call, also from the page | `plugins/issue-flow-projects/dashboard/plugin_api.py:222-229` |
+| `plugin_api.py` and `__init__.py` of the page | **A restart of the gateway, and of `hermes serve` or the dashboard when it runs.** The loaded module is kept for the same path | `plugins/issue-flow-projects/__init__.py:19-34`; `web_server_plugin_remount.py:1-11` |
+| `dist/` of the page | A reload of the page. The server reads the file for each request | `web_routers/dashboard_ui.py:455` |
+| `desktop/plugin.js` | The next scan of Hermes, then a reload of the app | `desktop_plugin_halves.py:372`, `:497` |
+| The oversight plugin | The next load of the plugins in its profile, and its tools in a new session | `plugins_activation.py:1-11` |
+
+Open: `dist/` and the desktop half were not tried with a running app.
+
+#### 8. A failed update
+
+- **Network.** Nothing changes. `shown` (`run.sh broken`): `update=None ls-remote failed`, and the version stayed.
+  The next check is 24 hours later, because a failed check counts as a check (`plugins_cadence.py:392-396`).
+- **Scan.** Nothing changes (question 5). The work happens in a copy (`plugins_transaction.py:206-232`).
+- **A stop halfway.** The new folder takes the place of the old one in one step, with a journal. The next start of
+  Hermes finishes the step or takes it back (`pm/publication.py:352-381`, `runtime_state.py:73-103`). `read` only.
+- **The code of the new version fails.** Hermes does not go back, and it does not tell the user. `shown`
+  (`run.sh broken`): `✓ Plugin spike-small updated.`, `told: {}`, and `hermes plugins list` said `enabled`. Only the
+  log and `hermes plugins doctor` had the error.
+- **The way back** is the pin of an earlier commit. `shown` (`run.sh small`): after
+  `hermes plugins install file://<spike>/small --force --ref <commit>` the version was `1.0`, and the check gave
+  `update=False pinned @ 4fec105fc94c`. `hermes plugins update` refuses a pinned plugin.
+- **The end of a pin.** `hermes plugins install … --force` without `--ref` keeps the pin: the version stayed `1.0`
+  (`shown`). `hermes plugins remove` and then a new install follow the branch again: `"pinned": false` (`shown`).
+
+#### The decision of the owner
+
+| Option | Meets "Wanted" 1 and 2 | Cost |
+|---|---|---|
+| **A. The repository is the plugin.** A `plugin.yaml` at the top. The three lines change so that the scan is `safe` | Yes, after the change | The finding in `docs/` is a quote, and the note can go. The two in `scaffold.md` are true: the planner does make these files, in the project. Other words would only hide that from the scan. So this is a decision of the owner and not of a worker. Each promotion needs a scan before the merge, or a refused version stays out without a loud error |
+| **B. An entry in the plugin catalog of Hermes.** Its maintainers can review a finding (`plugins_install_scan.py:473-483`) | No: an entry has a fixed commit, not `main` | Each version needs a change in the catalog by the people of Hermes. The scan stays honest |
+| **C. A timer of the machine** runs `git pull --ff-only` in a clone, then `install.sh` | 2 yes, 1 no: it is not the update of Hermes | A timer to install on each machine. No scan. The install by hand has none today, either |
+
+**Proposal: option A.** The owner reads the three lines and says yes or no. After a no, option C is what remains. It uses the
+points 2 to 7 of the design, and only the first command and the start of the look differ.
+
+**Options that lost:**
+
+- *Install only `plugins/issue-flow-projects`.* Hermes never updates a folder (question 1), and it lacks the skills.
+- *A small plugin in its own repository that fetches this one.* The scan would see only the small plugin, and the code
+  that runs would come in behind it. That builds around the refusal.
+- *`plugins.scan_on_install: false`.* It switches the scan off for every plugin of the profile.
+- *`install.sh` in `register()`.* The limit of 10 seconds, and it would run in each CLI session.
+- *`update_url` with a feed.* It can name a commit (`plugins_transaction.py:195-199`), but it is one more file to keep
+  correct for each version, and it changes nothing for the scan.
+- *Pause the start of cards with `kanban.max_spawn: 0` during the write.* A stop halfway would leave the boards paused,
+  and an unattended run would change the configuration of the operator.
+
+#### The design (option A)
+
+The plugin at the top is called `issue-flow`. Its folder `$HERMES_HOME/plugins/issue-flow/` is the checkout. The home is
+the one of the default profile. An update has two steps: Hermes moves the checkout, and an idle task of the plugin brings the files into
+place at a safe moment. The file `$HERMES_HOME/issue-flow/applied.json` holds the commit that is in use.
+
+**1. The commands.** The first install, in a terminal:
+
+```
+hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
+```
+
+It is one line with two commands. `~/.hermes` stands for the home of the default profile. The first command tracks
+`main`. The second one makes the profiles, because that is never done unattended. `--all` is
+new: the profiles and the two plugins in one run. A machine with an install by hand uses the same line. The
+folder `issue-flow` is new there, so nothing is lost, and `adopt` is not needed. The operator then restarts the gateway once.
+
+The pin, which is also the way back to an earlier version:
+
+```
+hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+```
+
+The way back works only to a commit that has the `plugin.yaml` at the top. An older one needs a clone and `install.sh`.
+The end of the pin:
+
+```
+hermes plugins remove issue-flow && hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --enable
+```
+
+**2. Which code writes.** Only `install.sh` of the checkout, with a new option `--update`. The idle task calls
+`projects.py update` of the checkout, and that calls `install.sh --update` with `HERMES_HOME` set to the home that holds
+the checkout. No rule about a file is in Python. `--update` does the work of a run without options and of
+`--dashboard-plugin`. In addition:
+
+- It takes a lock, so a run by hand and the idle task never write together.
+- It builds each skill beside its target and then renames the folder. Today the folder is removed and copied
+  (`install.sh`, `install_skill`), and a card that starts in between finds half a skill.
+- It writes `applied.json` last. A run that stopped halfway is not recorded, and the next run does it again.
+
+**3. Safe moments.** `projects.py update` reads each board of `projects.json` whose project belongs to this machine
+(`has_local_board`), with `hermes kanban --board <board> list --json`.
+
+- A card in `running`: nothing is written. The next look is the next run of the idle task, about one hour later.
+  Exit 0 and:
+
+  ```
+  issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
+  ```
+
+- A board that cannot be read counts as a board with a running card. Exit 1 and:
+
+  ```
+  issue-flow <new> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+  ```
+
+- **A card starts while the files are written.** Hermes has no hold for this. The time is made short: the skills are
+  built first, the boards are read a second time, and then only renames follow. After the write, the boards are read a third time. Each file
+  is whole, old or new. Such a card can have an old `SKILL.md` and a new reference. The run does not go back, and it names
+  the card:
+
+  ```
+  issue-flow <new> is in use. The card <id> on the board <board> started during the update; look at its result with care.
+  ```
+
+**4. Never unattended.** `--update` stops before its first write in the first and the third case:
+
+| Case | What happens |
+|---|---|
+| A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
+| A `SOUL.md` that the operator edited | It stays, and the message names it. `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Today each different `SOUL.md` stays, so a new rule would never arrive |
+| A plugin inside declares a new tool, hook, capability or Python package | Stop. Hermes does not see this change (question 4), so `--update` compares the two `plugin.yaml` files with the installed ones |
+| A restart of the gateway | Never done. When a Python file of the page changed, the page and the channel of each project say it |
+
+The sentence for the restart:
+
+```
+issue-flow <new> is in place. Restart the gateway of this machine: the Projects page still runs the old version.
+```
+
+**5. Who can change what the machines run.** After the first install, everyone who can push to `main` or merge into it
+runs code on both machines within about 25 hours, with the rights of the user of the gateway. The scan is a filter and not
+a review. On 2026-12-26, the GitHub API shows no protection for `main` and no ruleset. This issue changes no setting.
+Before the first tracked install, the operator should set a ruleset for `main`, without a bypass for anyone:
+
+- "Require a pull request before merging", with one approval.
+- "Dismiss stale pull request approvals when new commits are pushed" and "Require approval of the most recent
+  reviewable push". The account of the PM then cannot approve its own work.
+- "Block force pushes" and "Restrict deletions".
+- The account of the PM has no admin role, so it cannot change the ruleset or the default branch. Each account with
+  write access uses a second factor.
+
+Verified against:
+https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets
+(names of the rules, retrieved 2026-12-26), and
+https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins (retrieved 2026-12-26; the source of Hermes
+decides where the two differ).
+
+**6. What is visible, and how to stop.** `projects.py version` and the page show the commit in `applied.json`, the commit of the
+checkout, and whether `main` is ahead. The last one comes from `plugin-update-checks/results.json`, which the check of
+Hermes writes, so it needs no network. The pin of point 1 stops the updates of issue-flow.
+`hermes plugins auto-update off` stops them for all plugins of the profile.
+
+When the code of the new plugin fails, Hermes says nothing (question 8), and the idle task does not run. Then
+the old files stay in use, and the page shows that the checkout is ahead of `applied.json`.
+
+**7. The split.** One worker each, in this order:
+
+| # | Issue | Files | After |
+|---|---|---|---|
+| 1 | The three lines, by the decision of the owner. The scan becomes a step before each promotion (`run.sh repository`) | `docs/hermes-capabilities.md`, `skills/project-planner/references/scaffold.md`, `skills/issue-flow-pm/SKILL.md`, `tests/test_skill_texts.py` | The decision |
+| 2 | `install.sh --all` and `--update`: lock, rename, `applied.json`, checksums, the stops of point 4. A test compares the tree with the two runs of today | `install.sh`, `tests/test_install.py` | 1 |
+| 3 | `projects.py update` and `version`: boards, messages, exit codes | `scripts/projects.py`, `tests/test_projects.py` | 2 |
+| 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
+| 5 | The page: version, "main is ahead", the restart. The message in the channels | `plugins/issue-flow-projects/`, `tests/test_projects_plugin.py`, `scripts/projects.py` | 3 |
+| 6 | README: install, update, pin, way back. The operator steps for the two machines and the ruleset, as a card | `README.md` | 4 and 5 |
+
+Issues 4 and 5 can run together. Each issue adds its own section to this contract.
+
+#### Files and tests of this issue
+
+- `spikes/self-update/run.sh` and `spikes/self-update/tick-plugin/`. To run it:
+  `TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh`. It takes about eight minutes, and its folder stays.
+- `tests/test_self_update_spike.py`, class `RunGuard`: the refusal for `/home/hermes`, for a folder below it, for a link
+  that leads there, and for `HERMES_HOME` alone. Each asserts the whole message and that the fake `hermes` had no call.
+  One test asserts that the fake records a call. One runs a part and asserts the new folders in each call and that the
+  board of the shell is not passed on.
+
+The plugin version does not change.
