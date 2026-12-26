@@ -684,5 +684,15 @@ class OtherOwnerTest(TextCase):
                 self.assert_rules(between(read(f"{name}/SKILL.md"), start, end), [self.RULE])
 
 
+class ReadmeHandOffTest(TextCase):
+    """README names what the hand-off needs before its first push (12.51)."""
+
+    def test_the_section_on_the_hand_off_names_the_login_of_git(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        section = between(text, "#### From an approved plan to its projects", "#### ")
+        self.assert_rules(section, ["Run `gh auth setup-git` on the machine that makes the projects."])
+        self.assertEqual(section.count("gh auth setup-git"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
