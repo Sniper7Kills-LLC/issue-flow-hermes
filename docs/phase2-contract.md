@@ -9070,8 +9070,11 @@ This holds when `<target>/plugins/issue-flow` is there and `applied.json` has th
 - `./install.sh` and `./install.sh --dashboard-plugin` keep `uninstalled`, and their last line is the one of 12.75.
 
 Without the tracked plugin, the record does not change with this section. `--uninstall` leaves `applied.json` as it is, and
-`--all --uninstall` removes it (12.65). So after `--uninstall`, that record still names the skills. A second `--uninstall` then
-removes a folder that the operator made in between with one of these names.
+`--all --uninstall` removes it (12.65). So a second run there can still remove a folder of the operator with the name of one of our skills:
+
+- After `--uninstall`, the record still names the skills. A second `--uninstall` removes a folder that the operator made in between.
+- After `--all --uninstall`, there is no record. A second uninstall removes each skill of this version by its name, also a folder that the
+  first one kept.
 
 #### README
 
