@@ -1,11 +1,11 @@
-"""The two hooks and two commands of the spike (issue #152, contract 12.76). This is a proof, not the product.
+"""One hook and two commands of the spike (issue #152, contract 12.76). This is a proof, not the product.
 
+The hook files each new chat under a project. The threads come from plugins/issue-flow-channels (contract 12.79).
 `bound.json` beside this file maps the id of a bound channel to the id of a Hermes project (or to null).
 Each call of a hook writes a line into `calls.log` beside this file, with the home that the hook ran for.
 """
 
 import asyncio
-import dataclasses
 import json
 import threading
 import uuid
@@ -26,30 +26,6 @@ def home():
 def note(text, where=None):
     with open(HERE / "calls.log", "a", encoding="utf-8") as log:
         log.write("%s [home %s]\n" % (text, (where or home()).name))
-
-
-async def mention_makes_a_thread(event, gateway, **_):
-    """Move a mention in a bound channel into a new thread. Each other message goes on as before."""
-    source, message = event.source, event.raw_message
-    note("pre_gateway_dispatch chat_type=%s text=%r" % (source.chat_type, event.text))
-    if source.platform.value != "discord" or source.chat_type != "group" or source.chat_id not in bound():
-        return None
-    if message.guild.me not in message.mentions or message.type.name == "reply" or event.get_command():
-        return None
-    name = " ".join((event.text or "").split())[:80] or "Conversation"
-    try:
-        thread = await message.create_thread(name=name, auto_archive_duration=1440)
-    except Exception as error:      # without the right to make a thread, the channel answers
-        note("no thread: %s" % error)
-        return None
-    adapter = gateway.adapters[source.platform]
-    moved = adapter.build_source(
-        chat_id=str(thread.id), chat_name=f"{source.chat_name} / {name}", chat_type="thread", user_id=source.user_id,
-        user_name=source.user_name, thread_id=str(thread.id), chat_topic=source.chat_topic, is_bot=source.is_bot,
-        guild_id=source.guild_id, parent_chat_id=source.chat_id, message_id=source.message_id,
-        role_authorized=source.role_authorized, auto_thread_created=True, auto_thread_initial_name=name)
-    await adapter.handle_message(dataclasses.replace(event, source=moved))
-    return {"action": "skip", "reason": "a thread was made for the mention"}
 
 
 async def rpc(where, method, **params):
@@ -109,7 +85,6 @@ def file_arguments(parser):
 
 
 def register(ctx):
-    ctx.register_hook("pre_gateway_dispatch", mention_makes_a_thread)
     ctx.register_hook("on_session_start", new_session)
     ctx.register_cli_command("spike-file", "File one chat under a project.", file_arguments,
                              command(lambda args: file_session(home(), args.session, args.project)))
