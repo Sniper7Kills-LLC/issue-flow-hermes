@@ -8043,7 +8043,7 @@ stops that, or how he goes back. Two more things came up:
    `hermes profile use X`, the plugin or the pin lands in the home of X. The second half of the line then works on the
    default home and calls its old version `current`. So each line has `-p default` now, in 12.63 too.
 2. *An edited `SOUL.md`.* 12.63 said that the message names it. Only the output of `install.sh` does. `projects.py update`
-   does not pass it on. The README says that no message comes, and 12.63 is corrected.
+   passes on only the lines `OPEN: ` (12.72), and this is not one. The README says that no message comes, and 12.63 is corrected.
 
 #### What the README says
 
@@ -8054,7 +8054,7 @@ the machine, and that a version waits as long as a card runs at each look. One s
 |---|---|
 | 1. Install | The one line, what it makes, the page, one restart. This run does not look for running cards |
 | 2. From an install by hand | The same line. What stays, what is replaced, and `--force-soul` with what it overwrites |
-| 3. What happens then | The daily look at `main`, the hourly look for cards, no restart, and the three places where it is visible |
+| 3. What happens then | The daily look at `main`, the hourly look for cards, no restart, and the three places where it is visible, with 12.72 |
 | 4. What is never done by itself | The cases of 12.63, point 4, and the refusal by Hermes itself, each with the step of the operator |
 | 5. Stop | The pin to the commit in use, and `auto-update off` with its effect |
 | 6. Go back | The line, its limit, and what to do for an older commit |

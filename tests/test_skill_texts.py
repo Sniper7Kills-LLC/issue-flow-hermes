@@ -1159,6 +1159,9 @@ class ReadmeInstallTest(TextCase):
                 self.assertIn(source, text)
         self.assertIn("`The install is pinned.`", self.point("5. Stop"))
         self.assertIn('"The install is pinned."', self.projects)
+        restart = "a plugin of issue-flow still runs the old version."
+        self.assertIn(f"`{restart}`", self.point("3. What happens then"))
+        self.assertIn(f'"{restart}")', self.projects)
 
     def test_each_option_of_install_sh_exists(self):
         used = set(re.findall(r"install\.sh((?: --[a-z-]+)+)", self.section + self.by_hand))

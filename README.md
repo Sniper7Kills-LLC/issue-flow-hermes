@@ -191,16 +191,17 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    checkout `~/.hermes/plugins/issue-flow/` to it. The files in use do not change yet.
 2. About once an hour, the plugin looks for running cards on the boards of this machine's projects.
    When no card runs, it brings the new version into use. When a card runs, or a board cannot be read,
-   the next look is about an hour later.
+   the next look is about an hour later. A board that was deleted or archived does not count.
 3. The gateway is never restarted by an update. When the Python files of the Projects page changed, the
-   page runs its old version until you restart the gateway.
+   message says `a plugin of issue-flow still runs the old version.` That is so until you restart
+   the gateway.
 
 You see it at three places:
 
-- The foot of the Projects page says which version is in use. A notice says when a restart is needed, or
-  that an update stopped or failed.
-- The Discord channel of each project of this machine gets a message in the same cases. An update
-  that waits for a card gives no message.
+- The foot of the Projects page says which version is in use, and why a new one waits. A notice says when
+  a restart is needed, when an update stopped or failed, or when a point needs a person.
+- The Discord channel of each project of this machine gets a message when a restart is needed, and when an
+  update stopped or failed. An update that waits for a card gives no message.
 - This command says which commit is in use, and whether `main` is ahead:
 
 ```bash
