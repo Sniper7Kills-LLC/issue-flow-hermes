@@ -59,7 +59,8 @@ def tea_bin():
 
 def remote_host(url):
     url = url.strip()
-    match = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+)", url, re.I)
+    # The user part ends at the last `@` before the path, because a password can hold an `@`.
+    match = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^/]*@)?(\[[^\]]+\]|[^:/]+)", url, re.I)
     if match:
         return match.group(1).lower()
     match = re.match(r"^(?:[^@/]+@)?([^:/]+):", url)  # scp form: git@host:owner/repo.git

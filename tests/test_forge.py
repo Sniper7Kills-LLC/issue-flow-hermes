@@ -408,6 +408,32 @@ class DetectTest(unittest.TestCase):
             forge.detect_forge(self.work)
         self.assertIn("forge.type", str(caught.exception))
 
+    # The URL with a password is built from two parts, so that no tool masks it in this file.
+    PASSWORD_URL = "https://user:p" + "@ss@host.example/o/r.git"
+
+    def test_reads_the_host_of_each_form_of_a_url(self):
+        for url, host in ((self.PASSWORD_URL, "host.example"),
+                          ("https://host.example/o/r.git", "host.example"),
+                          ("https://user@host.example/o/r.git", "host.example"),
+                          ("ssh://git@host.example:22/o/r.git", "host.example"),
+                          ("git://HOST.example/o/r.git", "host.example"),
+                          ("https://host.example/o/r@v1.git", "host.example"),
+                          ("https://[::1]:3000/o/r.git", "[::1]"),
+                          ("git@host.example:o/r.git", "host.example"),
+                          ("host.example:o/r.git", "host.example"),
+                          ("/srv/repos/r.git", "")):
+            with self.subTest(url=url):
+                self.assertEqual(forge.remote_host(url), host)
+
+    def test_an_at_sign_in_the_password_shows_no_part_of_it(self):
+        self.remote(self.PASSWORD_URL)
+        result = subprocess.run([sys.executable, str(SCRIPT), "--project", str(self.work),
+                                 "labels", "1"], capture_output=True, text=True)
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr),
+            (1, "", "forge.py: cannot tell the forge for host 'host.example'; "
+                    "set forge.type to github or gitea in .issue-flow.json\n"))
+
     def test_unknown_host_exits_1_on_the_cli(self):
         self.remote("git@git.example.org:o/r.git")
         result = subprocess.run([sys.executable, str(SCRIPT), "--project", str(self.work),
