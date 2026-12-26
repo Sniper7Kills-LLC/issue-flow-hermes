@@ -5,12 +5,15 @@ that keeps the interface of section 12.65. The fake `hermes` of tests/fixtures/p
 No test runs the real installer.
 """
 
+import importlib.util
 import json
 import os
 import re
+import string
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 try:
     from tests.test_projects import SCRIPT, TOKEN, Base, FakeDiscord
@@ -69,6 +72,14 @@ BOARDS = ["kanban", "boards", "list", "--json"]
 OFF = ("issue-flow was uninstalled on this machine, and nothing is updated. "
        "Remove the plugin: hermes -p default plugins remove issue-flow")
 GUARD = "the guard of if-worker is not registered, because its config.yaml has other pre_tool_call hooks"
+
+
+def load_projects():
+    """Return a new copy of scripts/projects.py as a module, so that a test can change its constants."""
+    spec = importlib.util.spec_from_file_location("projects_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class UpdateBase(Base):
@@ -620,8 +631,8 @@ class UpdateTell(UpdateCommandBase):
     """`update --tell` (contract 12.68): one post in the channel of each project of this machine."""
 
     A, B, C = "111111111111111111", "222222222222222222", "333333333333333333"
-    STAYS = " The version before stays in use."
-    SOME = " Some files can be new already."
+    STAYS = "The version before stays in use."
+    SOME = "Some files can be new already."
     NO_TOKEN = ("no Discord bot token: DISCORD_BOT_TOKEN is not in the environment of this process "
                 "and not in the .env file of the Hermes home")
 
@@ -640,8 +651,8 @@ class UpdateTell(UpdateCommandBase):
     def two(self, **more):
         return dict({"slug": "two", "board": "if-two", "discordChannel": self.B}, **more)
 
-    def not_in_use(self, reason, end):
-        return f"{self.new} is on this machine and not in use: {reason}.{end}"
+    def not_in_use(self, end, new=None):
+        return f"{new or self.new} is on this machine and not in use. {end} The Projects page has the reason."
 
     def posted(self):
         """The posts since the last call: (channel, text). Each request is checked as a whole."""
@@ -708,7 +719,8 @@ class UpdateTell(UpdateCommandBase):
         self.tells("applied", told=again)       # without a restart there is no text
 
     def test_stopped_is_told_once(self):
-        text = self.not_in_use("why", self.STAYS)
+        """Another reason for the same commit gives the same text, so no channel gets a second post."""
+        text = self.not_in_use(self.STAYS)
         told = {"message": text, "channels": [self.A, self.B]}
         mode = {"FAKE_INSTALL_MODE": f"3 {STOPPED}why"}
         out = self.tells("stopped", (self.A, text), (self.B, text), told=told, **mode)
@@ -719,44 +731,23 @@ class UpdateTell(UpdateCommandBase):
         self.tells("waiting", told=told)
         self.cards()
         self.tells("stopped", told=told, **mode)
-        other = self.not_in_use("another", self.STAYS)
-        self.tells("stopped", (self.A, other), (self.B, other), told={"message": other, "channels": [self.A, self.B]},
-                   FAKE_INSTALL_MODE=f"3 {STOPPED}another")
+        self.tells("stopped", told=told, FAKE_INSTALL_MODE=f"3 {STOPPED}another")
+        self.assertEqual(self.stored()["message"], f"{self.new} is here and not in use: another.")
 
     def test_failed_is_told_once(self):
-        text = self.not_in_use(f"{self.new} is not completely in place: install.sh: cp failed; "
-                               "run projects.py update again", self.SOME)
+        text = self.not_in_use(self.SOME)
         told = {"message": text, "channels": [self.A, self.B]}
         self.fails_and_tells((self.A, text), (self.B, text), told=told, FAKE_INSTALL_MODE="1 install.sh: cp failed")
-        self.fails_and_tells(told=told, FAKE_INSTALL_MODE="1 install.sh: cp failed")
+        self.fails_and_tells(told=told, FAKE_INSTALL_MODE="1 install.sh: mv failed")
+        self.assertEqual(self.stored()["message"], f"{self.new} is not completely in place: install.sh: mv failed; "
+                                                   "run projects.py update again")
 
-    def test_the_same_failure_with_another_random_name_is_told_once(self):
-        text = self.not_in_use(f"{self.new} is not completely in place: cp: cannot write <Hermes home>/"
-                               ".issue-flow-install.*/x; run projects.py update again", self.SOME)
-        told = {"message": text, "channels": [self.A, self.B]}
-        mode = f"1 cp: cannot write {self.home}/.issue-flow-install."
-        self.fails_and_tells((self.A, text), (self.B, text), told=told, FAKE_INSTALL_MODE=mode + "aB3xY9/x")
-        message = self.stored()["message"]
-        self.fails_and_tells(told=told, FAKE_INSTALL_MODE=mode + "Zz0000/x")
-        self.assertEqual(self.stored()["message"], message)
-        text = self.not_in_use("<Hermes home>/issue-flow/update-*/look ended with exit 1", self.STAYS)
-        told = {"message": text, "channels": [self.A, self.B]}
-        mode = {"FAKE_INSTALL_MODE": f"3 {STOPPED}@LOOK@ ended with exit 1"}
-        self.tells("stopped", (self.A, text), (self.B, text), told=told, **mode)
-        self.tells("stopped", told=told, **mode)
-
-    def test_a_channel_does_not_see_a_path_of_this_machine(self):
-        """The Hermes home, the home folder of the user, and three paths that only look like the second one."""
-        user = self.env["HOME"]
-        self.projects(self.one(board=self.home.name))       # the name of a board is a part of the path
-        self.state.write_text(json.dumps({"boards": {self.home.name: {"slug": self.home.name, "archived": False}},
-                                          "cards": {self.home.name: []}}))
-        text = self.not_in_use(
-            f"{self.new} is not completely in place: cannot copy ~/src/x and file://~/y to <Hermes home>/plugins/x, "
-            f"see ~. Not {user}2/x, {user}-old and /mnt{user}/x; run projects.py update again", self.SOME)
-        self.fails_and_tells((self.A, text), told={"message": text, "channels": [self.A]}, FAKE_INSTALL_MODE=(
-            f"1 cannot copy {user}/src/x and file://{user}/y to {self.home}/plugins/x, "
-            f"see {user}. Not {user}2/x, {user}-old and /mnt{user}/x"))
+    def test_a_stopped_and_then_a_failed_are_two_posts(self):
+        stopped, failed = self.not_in_use(self.STAYS), self.not_in_use(self.SOME)
+        self.tells("stopped", (self.A, stopped), (self.B, stopped),
+                   told={"message": stopped, "channels": [self.A, self.B]}, FAKE_INSTALL_MODE=f"3 {STOPPED}why")
+        self.fails_and_tells((self.A, failed), (self.B, failed),
+                             told={"message": failed, "channels": [self.A, self.B]}, FAKE_INSTALL_MODE="1 why")
 
     def test_an_uninstalled_machine_posts_nothing(self):
         self.write("applied.json", {"version": 1, "commit": None, "uninstalled": True})
@@ -767,9 +758,39 @@ class UpdateTell(UpdateCommandBase):
 
     def test_failed_without_a_checkout(self):
         self.checkout.rename(self.tmp / "away")
-        text = ("issue-flow (unknown commit) is on this machine and not in use: there is no tracked install: "
-                f"<Hermes home>/plugins/issue-flow is missing.{self.SOME}")
+        text = self.not_in_use(self.SOME, "issue-flow (unknown commit)")
         self.fails_and_tells((self.A, text), (self.B, text), told={"message": text, "channels": [self.A, self.B]})
+
+    def tell_in_process(self, module, state, commit, **more):
+        """Call `tell_channels` of a loaded module. Return the posts and `notTold`."""
+        names = ("DISCORD_BOT_TOKEN", "ISSUE_FLOW_DISCORD_API")
+        with mock.patch.dict(os.environ, {name: self.env[name] for name in names}):
+            not_told = module.tell_channels(self.home, state, commit, **more)
+        return self.posted(), not_told
+
+    def test_stopped_without_a_commit(self):
+        """`update` always has a commit for `stopped`, so the test calls `tell_channels` itself."""
+        text = self.not_in_use(self.STAYS, "issue-flow (unknown commit)")
+        self.assertEqual(self.tell_in_process(load_projects(), "stopped", None),
+                         ([(self.A, text), (self.B, text)], []))
+
+    def test_only_the_commit_is_put_into_a_posted_constant(self):
+        module = load_projects()
+        posted = {name for name in module.tell_channels.__code__.co_names if name.startswith("TELL_")}
+        self.assertEqual(posted, {"TELL_RESTART", "TELL_NOT_IN_USE"})
+        self.assertEqual(sorted(module.TELL_NOT_IN_USE), ["failed", "stopped"])
+        for constant in (module.TELL_RESTART, *module.TELL_NOT_IN_USE.values()):
+            fields = [field for _, field, _, _ in string.Formatter().parse(constant) if field is not None]
+            self.assertEqual(fields, [""])
+        # A marker in place of each constant shows that nothing is added to it before the post.
+        module.TELL_RESTART = "restart {}"
+        module.TELL_NOT_IN_USE = {"stopped": "stopped {}", "failed": "failed {}"}
+        for state, more, marker in (("stopped", {}, "stopped"), ("failed", {}, "failed"),
+                                    ("applied", {"restart": True}, "restart")):
+            with self.subTest(state):
+                text = f"{marker} {self.commit[:7]}"
+                self.assertEqual(self.tell_in_process(module, state, self.commit, **more),
+                                 ([(self.A, text), (self.B, text)], []))
 
     def test_the_other_results_are_not_told(self):
         self.cards(one="t_1")
@@ -782,7 +803,7 @@ class UpdateTell(UpdateCommandBase):
         self.refuse(self.A)
         error = {"slug": "one", "error": "Discord answered HTTP 500: broken"}
         mode = {"FAKE_INSTALL_MODE": f"3 {STOPPED}why"}
-        text = self.not_in_use("why", self.STAYS)
+        text = self.not_in_use(self.STAYS)
         self.tells("stopped", (self.A, text), (self.B, text), not_told=[error],
                    told={"message": text, "channels": [self.B]}, to_tell={"message": text, "channels": [self.A]}, **mode)
         self.tells("stopped", (self.A, text), told={"message": text, "channels": [self.B, self.A]}, **mode)
@@ -848,7 +869,7 @@ class UpdateTell(UpdateCommandBase):
 
     def test_a_failure_with_channels_that_were_not_told(self):
         del self.env["DISCORD_BOT_TOKEN"]
-        text = self.not_in_use(f"{self.new} is not completely in place: why; run projects.py update again", self.SOME)
+        text = self.not_in_use(self.SOME)
         self.fails_and_tells(not_told=[{"slug": None, "error": self.NO_TOKEN}],
                              to_tell={"message": text, "channels": [self.A, self.B]}, FAKE_INSTALL_MODE="1 why")
 
@@ -864,17 +885,27 @@ class UpdateTell(UpdateCommandBase):
                 self.assert_told(told, to_tell)
 
     def test_a_reason_from_outside(self):
-        """The reason has an address with a password, a card id and two boards of the registry."""
-        reason = ("cannot read https://will:pass@w0rd@example.com/x?token=s3cret for t_0a1b2c3d and x_t_0a1b2c3d_y on if-one and if-far, "
-                  "not if-one-more @everyone")
-        shown = "cannot read https://***@example.com/x for *** and x_***_y on *** and ***, not if-one-more @everyone"
-        self.projects(self.one(), {"slug": "far", "board": "if-far", "owner": "laptop"})
-        text = self.not_in_use(shown, self.STAYS)
-        self.tells("stopped", (self.A, text), told={"message": text, "channels": [self.A]},
+        """The reason names another project in each way, an address with a password and a path in the home folder."""
+        user = self.env["HOME"]
+        clone = f"{user}/src/acme/other-site"
+        other = {"slug": "other-site", "name": "Acme Other Site", "board": "if-other", "path": clone,
+                 "owner": "laptop"}
+        self.projects(self.one(), other)
+        words = ["t_0a1b2c3d", "if-other", "IF-OTHER", "other-site", "Acme Other Site", clone,
+                 "will:pass", "s3cret", f"{user}/notes.txt"]
+        reason = (f"t_0a1b2c3d on if-other and IF-OTHER, other-site, Acme Other Site, {clone}, "
+                  f"https://will:pass@example.com/x?token=s3cret, {user}/notes.txt @everyone")
+        shown = reason.replace("will:pass@", "***@").replace("?token=s3cret", "")
+        stopped, failed = self.not_in_use(self.STAYS), self.not_in_use(self.SOME)
+        for text in (stopped, failed):
+            self.assertEqual([word for word in words if word in text], [])
+        self.tells("stopped", (self.A, stopped), told={"message": stopped, "channels": [self.A]},
                    FAKE_INSTALL_MODE=f"3 {STOPPED}{reason}")
-        text = self.not_in_use(f"{self.new} is not completely in place: {shown}; run projects.py update again", self.SOME)
-        self.fails_and_tells((self.A, text), told={"message": text, "channels": [self.A]},
+        self.assertEqual(self.stored()["message"], f"{self.new} is here and not in use: {shown}.")
+        self.fails_and_tells((self.A, failed), told={"message": failed, "channels": [self.A]},
                              FAKE_INSTALL_MODE=f"1 {reason}")
+        self.assertEqual(self.stored()["message"],
+                         f"{self.new} is not completely in place: {shown}; run projects.py update again")
 
 
 class Version(UpdateBase):
