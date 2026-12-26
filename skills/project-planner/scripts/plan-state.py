@@ -10,9 +10,10 @@
     plan-state.py resume [--path DIR]
 
 DIR is the root of the clone, by default the current directory. The skills project-planner and
-project-inherit use this script when they work without a planning room. It is the only writer of
-the file, so a new session can go on with the plan of another one. When another machine owns the
-project, only show and resume run (contract 12.51).
+project-inherit use this script when they work without a planning room. A hand-off writes the first
+file into a new repository (contract 12.52). After the first file, this script is the only writer,
+so a new session can go on with the plan of another one. When another machine owns the project,
+only show and resume run (contract 12.51).
 
 Success: exit 0 and one JSON object on one line. Failure: exit 1 (2 for a wrong option) and one line
 on stderr that starts with `plan-state.py: `. The git executable is $ISSUE_FLOW_GIT_BIN, by default `git`.

@@ -2,7 +2,8 @@
 
 Every route calls `<hermes home>/issue-flow/projects.py` (or, for usage, the PM profile's
 installed `usage.py`) as a subprocess with an argument list, and returns its JSON. A failing
-script becomes an HTTP error whose detail is the script's one stderr line. Input is validated
+script becomes an HTTP error whose detail is the script's one stderr line, and the warnings of the part that
+is done when its output has some (contract 12.52). Input is validated
 here with the script's own patterns first; nothing reaches a shell.
 
 The four spec routes (contract 11.7: GET /projects/{slug}/spec, GET .../spec/page?path=, POST .../spec/comments,
@@ -229,11 +230,22 @@ def run_script(script, args, timeout, label="projects.py", stdin_text=None):
     if result.returncode != 0:
         lines = (result.stderr.strip() or result.stdout.strip()).splitlines()
         message = lines[-1] if lines else f"{label} exited with {result.returncode}"
-        raise PluginError(status_for(message), message)
+        # The status comes from the line alone: a warning can hold any words.
+        raise PluginError(status_for(message), message + done_warnings(result.stdout))
     try:
         return json.loads(result.stdout)
     except ValueError:
         raise PluginError(500, f"{label} printed output that is not JSON")
+
+
+def done_warnings(output):
+    """The warnings in the output of a script that failed, as the end of the detail (contract 12.52), or ''."""
+    try:
+        warnings = json.loads(output).get("warnings")
+    except (ValueError, AttributeError):    # no JSON, or no object
+        return ""
+    return f" Warnings of the part that is done: {'; '.join(map(str, warnings))}" \
+        if isinstance(warnings, list) and warnings else ""
 
 
 # ---- the ticket server (contract 12.11.9) --------------------------------------------------

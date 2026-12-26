@@ -70,6 +70,7 @@ FAKE_SCRIPT = textwrap.dedent("""
     with open(os.environ["FAKE_IDEA_LOG"], "a") as handle:
         handle.write(json.dumps(entry) + "\\n")
     if os.environ.get("FAKE_IDEA_FAIL"):
+        print(os.environ.get("FAKE_IDEA_OUT", ""))
         print(os.environ["FAKE_IDEA_FAIL"], file=sys.stderr)
         sys.exit(1)
     print(json.dumps({"ok": True, "repositories": [1, 2, 3]} if "hand-off" in argv else {"ok": True}))
@@ -845,6 +846,21 @@ class HandOffRoute(Fake):
             with self.subTest(message=message), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
                 err = self.error(self.api.hand_off_idea, "inventory", {"only": ["a"]})
                 self.assertEqual((err.status, err.detail), (status, line))
+
+    def test_a_run_that_stops_gives_the_warnings_of_the_part_that_is_done(self):
+        """Contract 12.52. The status is the one of the line, whatever a warning says."""
+        end = "1 of 3 repositories are done; run the same command again to continue"
+        for message, status in ((f"inventory-web: boom; {end}", 500), ("the team is still working", 409)):
+            line = "projects.py: " + message
+            for output, more in (
+                    ({"warnings": ["a: is not valid", "b: no idea with slug"]},
+                     " Warnings of the part that is done: a: is not valid; b: no idea with slug"),
+                    ({"warnings": ["a: one"]}, " Warnings of the part that is done: a: one"),
+                    ({"warnings": []}, ""), ({"warnings": "x"}, ""), ({}, ""), (["warnings"], ""), (None, "")):
+                with self.subTest(message=message, output=output), mock.patch.dict(
+                        os.environ, {"FAKE_IDEA_FAIL": line, "FAKE_IDEA_OUT": json.dumps(output)}):
+                    self.assertEqual(self.api.dispatch("POST", "/ideas/inventory/hand-off", {"only": ["a"]}),
+                                     (status, {"detail": line + more}))
 
     def test_the_route(self):
         self.assertEqual(self.api.dispatch("POST", "/ideas/inventory/hand-off", {"dryRun": True}),

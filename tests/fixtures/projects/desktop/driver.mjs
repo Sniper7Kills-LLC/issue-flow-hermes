@@ -676,7 +676,7 @@ const PLAN_PAGE = 'html/page-plan.html'
 const sec = (...names) => [{ id: 'page-title', title: 'Title' }, ...names.map(n => ({ id: n, title: n.toUpperCase() }))]
 const pg = (path, id, title, kind, sections, rendered = true) => ({ path, id, title, kind, sections, rendered })
 const SPEC = {
-  exists: true, status: 'draft', title: 'Gadgets', rendered: true, stale: false, commentsError: null, warnings: [],
+  exists: true, status: 'review', title: 'Gadgets', rendered: true, stale: false, commentsError: null, warnings: [],
   pages: [
     pg('spec.html', 'index', 'Gadgets', 'index', sec('overview')),
     pg('html/feature-a.html', 'feature-a', 'Alpha', 'feature', sec('a-purpose', 'a-flows')),
@@ -971,6 +971,44 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     }
     s.resume.push({ count: count(label), messages: findAll('span', n => /^(Planning is at|The spec waits)/.test(textOf(n))).map(textOf),
       profiles: host().newChats, drafts: host().drafts, clip: h.clipboard })
+  }
+  // Contract 12.52: "Approve the spec" is there only when the plan is ready for it.
+  s.ready = {}
+  for (const [name, status, planning, session] of [
+    ['review', 'review', null], ['waits', 'draft', ['review', 'approval']], ['reviewSession', 'review', null, SESSION],
+    ['draft', 'draft', null], ['noStatus', null, null], ['draftSession', 'draft', null, SESSION],
+    ['seed', 'draft', ['survey', null]], ['writing', 'review', ['writing', null]], ['answers', 'review', ['interview', 'answers']],
+    ['finished', 'review', ['approved', null]], ['approved', 'approved', null, SESSION]
+  ]) {
+    const state = { ...REGISTRY[1].state, configured: true,
+      planning: planning && { skill: 'project-planner', stage: planning[0], waitingFor: planning[1], openQuestions: 0 } }
+    const h = await withPm({ gadgets: session }, { ...SPEC, status, open: 0, comments: [] }, {}, { state })
+    const t = s.ready[name] = { approve: count('Approve the spec'), goOn: count('Go on with the plan'), conversation: count('Open the PM conversation'),
+      sentence: findAll('span', n => textOf(n) === 'The plan is not ready for your approval yet.').length,
+      text: findAll('div', n => textOf(n) === 'I have no comments. The spec is approved.').length }
+    if (t.sentence) await clickLast('Go on with the plan')
+    t.drafts = snapshot(h).drafts
+  }
+  {
+    // The plan gets ready while the Spec view is open. "Reload" reads the state of the plan again.
+    const at = (stage, waitingFor) => ({ ...REGISTRY[1].state, configured: true, planning: { skill: 'project-planner', stage, waitingFor, openQuestions: 0 } })
+    const none = { ...SPEC, open: 0, comments: [] }
+    const h = await withPm({}, none, {}, { state: at('writing', null) })
+    const before = count('Approve the spec')
+    await clickLast('Reload')
+    await reply(h, showPath, none)
+    await reply(h, '/projects?cards=false', { projects: REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, state: at('review', 'approval') } : p) })
+    await reply(h, '/projects/gadgets/pm-session', { session: null })
+    s.ready.reload = [before, count('Approve the spec')]
+  }
+  {
+    // The texts to copy, when no chat opens.
+    const h = await withPm({}, { ...SPEC, status: 'draft', open: 0, comments: [] })
+    host().newChatFails = true
+    await clickLast('Go on with the plan')
+    await clickLast('Copy the text')
+    await clickLast('Copy the command')
+    s.ready.copied = h.clipboard
   }
   s.fallback = []
   for (const missing of [true, false]) {
@@ -1351,6 +1389,22 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       t.note = pageText().includes('A new room is ready. Start the team when you are ready.'); t.closed = !hasButton('Confirm restart')
       t.reload = summary(h, n + 1)
     }
+    // the end of the question goes by `amending` of the entry, the note by the stage of the answer (contract 12.52)
+    t.amending = {}
+    const cases = {
+      withText: [{ commit: 'a'.repeat(40), handedOff: false, text: 'Add a login.' }, 'plan'],
+      withoutText: [{ commit: 'a'.repeat(40), handedOff: false }, 'interview'],
+      none: [undefined, 'interview']
+    }
+    for (const [name, [amending, stage]] of Object.entries(cases)) {
+      const j = idea('inv', 'acme', { roomName: 'Acme / Inventory planning', ...(amending ? { amending } : {}) })
+      const h = await viewLoaded(j, { ...plain, idea: j })
+      await click('Restart the room')
+      const question = findAll('span').map(x => textOf(x).trim()).filter(x => x.startsWith('Disband the room '))
+      await click('Confirm restart')
+      await reply(h, '/ideas/inv/restart', { slug: 'inv', room: 'ifp-idea-acme-inv-r2', stage })
+      t.amending[name] = { question, note: findAll('span').map(x => textOf(x).trim()).filter(x => x.startsWith('A new room is ready.')) }
+    }
     // the room is gone: the stage panel
     {
       const h = await viewLoaded(i, gone)
@@ -1726,6 +1780,29 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const confirm = pageText()
     await click('Confirm')
     hand.waits.asked = { confirm, call: summary(h, n) }
+  }
+
+  // Contract 12.52: the warnings of the dry run are above the table. An older backend gives none.
+  {
+    const lines = ['the plan has 2 open review comments; a hand-off does not use them; send them to the team with "Change the spec"', 'a <b>second</b> one']
+    const h = await viewLoaded(approved, entry(approved, ready))
+    const see = async more => {
+      await click('Show what will be made')
+      await reply(h, path, { ...preview(['create']), ...more })
+      const order = []
+      walk(tree, n => { if (n.props['data-ifp-plan-warning']) order.push(textOf(n)); else if (n.tag === 'table') order.push('table') })
+      return order
+    }
+    hand.planWarnings = [await see({ warnings: lines }), await see({ warnings: [] }), await see({}), findAll('b').length]
+  }
+  // The plan of an idea in the Spec view is as before (contract 12.12).
+  {
+    const i = idea('stock', 'acme')
+    const h = await viewLoaded(i, { ...entry(i, proc({ stage: 'plan' })), state: { folder: { ...FOLDER_NONE, spec: true, specStatus: 'draft' }, room: roomState() } })
+    await click('Read the plan')
+    await reply(h, '/ideas/stock/spec', { ...SPEC, status: 'draft', rendered: false, pages: [], open: 0, comments: [] })
+    out.scenarios.pmConversation.ready.idea = ['The plan is not ready for your approval yet.', 'Go on with the plan', 'I have no comments. The spec is approved.']
+      .map(text => pageText().split(text).length - 1)
   }
 
   // Contract 12.50: the warnings of a run that ended well.

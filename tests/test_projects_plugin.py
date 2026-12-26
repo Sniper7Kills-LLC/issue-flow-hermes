@@ -1887,6 +1887,7 @@ class DesktopHalf(unittest.TestCase):
             for message in ('Planning is at the stage "interview". 2 questions wait for your answer.',
                             'The spec waits for your approval.')
         ] + [{"count": 0, "messages": [], "profiles": [], "drafts": [], "clip": []}])
+        self.check_ready_for_approval(c["ready"], first)
         self.assertEqual(c["fallback"], [
             {"clip": [first + "\nI left 1 review comment on the spec. Revise.", "cd /src/gadgets && hermes -p if-pm"],
              "visible": [1, 1], "drafts": [], "failed": failed} for failed in (False, True)
@@ -1945,6 +1946,29 @@ class DesktopHalf(unittest.TestCase):
         # Reload of the spec asks again; a conversation that appeared meanwhile is found
         self.assertEqual((c["beforeReload"], c["reloadAsks"]), (0, ["/projects/gadgets/pm-session"]))
         self.assertTrue(only(c["afterReload"], **{"Ask for a revision": 1, "Open the PM conversation": 2}))
+
+    def check_ready_for_approval(self, ready, first):
+        """Contract 12.52: "Approve the spec" is there only when the plan is ready for it."""
+        def case(approve, go_on, conversation, sentence, text, drafts):
+            return {"approve": approve, "goOn": go_on, "conversation": conversation, "sentence": sentence, "text": text,
+                    "drafts": drafts}
+
+        go = [["new", first]]
+        self.assertEqual(ready, {
+            "review": case(1, 0, 0, 0, 1, []),
+            "waits": case(1, 1, 0, 0, 1, []),               # "Next step" has "Go on with the plan"
+            "reviewSession": case(1, 0, 1, 0, 1, []),
+            "draft": case(0, 1, 0, 1, 0, go),
+            "noStatus": case(0, 1, 0, 1, 0, go),
+            "draftSession": case(0, 1, 1, 1, 0, go),
+            "seed": case(0, 2, 0, 1, 0, go),
+            "writing": case(0, 2, 0, 1, 0, go),
+            "answers": case(0, 2, 0, 1, 0, go),
+            "finished": case(0, 1, 0, 1, 0, go),
+            "approved": case(0, 0, 1, 0, 1, []),
+            "reload": [0, 1],
+            "copied": [first, "cd /src/gadgets && hermes -p if-pm"],
+            "idea": [0, 0, 1]})
 
     def check_idea_form(self):
         """Contract 12.5 and 12.9: the button, the Ideas tab when there is nothing, the form's two modes, fields and rules."""
@@ -2116,6 +2140,14 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(t["note"], "the note after a success")
         self.assertTrue(t["closed"])
         self.assertEqual(t["reload"], [["GET", "/ideas/inv", None, 130000]], "a state reload")
+        question = ("Disband the room Acme / Inventory planning and create a new room with the same members? "
+                    "The room's messages are lost. The planning folder /data/acme/_planning/inv is kept. ")
+        first = {"question": [question + "Afterwards: Start the team."],
+                 "note": ["A new room is ready. Start the team when you are ready."]}
+        self.assertEqual(t["amending"], {
+            "withText": {"question": [question + "Afterwards the team gets your change again."],
+                         "note": ["A new room is ready. The team has your change again."]},
+            "withoutText": first, "none": first}, "a restart during an amendment (contract 12.52)")
         gone = "The planning room is gone (disbanded, or deleted in Bots). Restart the room to continue; the planning folder is intact."
         self.assertIn(gone, t["gone"]["text"])
         self.assertEqual(t["gone"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Restart the room", "Add the challenger", "Refresh", "Copy the path"],
@@ -2301,6 +2333,10 @@ class DesktopHalf(unittest.TestCase):
         self.check_hand_off_machine(hand["machine"])
         self.check_hand_off_waits(hand["waits"])
         self.check_hand_off_warnings(hand["warnings"])
+        # Contract 12.52: the warnings of the dry run, as text and above the table.
+        self.assertEqual(hand["planWarnings"], [
+            ['the plan has 2 open review comments; a hand-off does not use them; send them to the team with '
+             '"Change the spec"', "a <b>second</b> one", "table"], ["table"], ["table"], 0])
         amend = ["POST", "/ideas/stock/amend", {"text": "  Keep the API.\n"}, 200000]
         self.assertEqual(len(hand["amend"]), 2)
         self.assertIn("has a project already", hand["partial"])
