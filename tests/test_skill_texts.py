@@ -1165,6 +1165,13 @@ class ReadmeInstallTest(TextCase):
                 "An update that waits for a card gives no message, and a point that needs a person gives none either."],
             "4. What is never done by itself": [
                 "| You edited a `SOUL.md` (point 2 says what does not count as edited) |",
+                "| You have a skill of your own in a profile, and a new version has a skill with the same name |",
+                "| Give your folder another name, below `~/.hermes/profiles/<name>/skills/`. Then run "
+                "`bash ~/.hermes/plugins/issue-flow/install.sh --all`. Without the new name, this run and an uninstall "
+                "delete your folder |",
+                "| Nobody approved the guard of a profile that a gateway serves: `if-pm`, `if-interviewer` and the six "
+                "roles of a planning room |",
+                "| A new version has another `timeout` or `fail_closed` for a guard |",
                 "| The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a "
                 "read-only role, each other hook counts. For `if-pm` and `if-interviewer`, they count only when it is "
                 "not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere "
@@ -1211,6 +1218,16 @@ class ReadmeInstallTest(TextCase):
             ("the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks",
              'echo "OPEN: the guard of $p is not registered, because its config.yaml has other pre_tool_call hooks"',
              self.installer),
+            ("the skill <skill> of <name> is not from issue-flow and stays; this version has a skill with the same name",
+             'echo "OPEN: the skill $skill of $p is not from issue-flow and stays; this version has a skill with the same name"',
+             self.installer),
+            ("the guard of <name> is registered and not approved, so a gateway skips it; approve it as in step 1 of the "
+             "install by hand",
+             'echo "OPEN: the guard of $p is registered and not approved, so a gateway skips it; approve it as in step 1 of '
+             'the install by hand"', self.installer),
+            ("the guard entry of <name> has a new timeout or fail_closed; a running gateway uses it after its next restart",
+             'echo "OPEN: the guard entry of $p has a new timeout or fail_closed; a running gateway uses it after its next '
+             'restart"', self.installer),
             ("the profile <name> belongs to no role any more and stays",
              'echo "OPEN: the profile $p belongs to no role any more and stays"', self.installer),
             ("the board <board> of the project <project> is not there",
@@ -1231,6 +1248,13 @@ class ReadmeInstallTest(TextCase):
         for option in {option for options in used for option in options.split()}:
             with self.subTest(option=option):
                 self.assertIn(f"\n    {option}) ", self.installer)
+
+    def test_the_install_by_hand_says_when_the_updates_are_off(self):
+        line = ("ACTION NEEDED: the updates of issue-flow are off, because it was uninstalled here. "
+                "Switch them on: bash %s/install.sh --all")
+        self.assertIn("\n```\n" + line % "<target>/plugins/issue-flow" + "\n```\n", self.by_hand)
+        self.assertIn('echo "' + line % "$TRACKED" + '"', self.installer)
+        self.assertIn('\nTRACKED="$HERMES_ROOT/plugins/issue-flow"\n', self.installer)
 
     def test_the_install_by_hand_names_all_and_the_internal_update(self):
         self.assert_rules(self.by_hand, [

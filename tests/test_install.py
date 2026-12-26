@@ -3397,6 +3397,8 @@ class GuardEntries(RecordBase):
         self.assertEqual(self.open_lines(self.ok("--all")), [
             "OPEN: the guard entry of %s has a new timeout or fail_closed; a running gateway uses it after its next restart" % role
             for role in (PM, "if-checker", INTERVIEWER)])
+        for role in self.ROLES:
+            self.assertEqual(self.hooks(role), [OTHER_HOOK, self.new_entry(role)], role)
         self.assertEqual(self.record()["guards"], self.sums())
 
     def test_the_timeout_and_fail_closed_are_compared_too(self):

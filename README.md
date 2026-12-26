@@ -227,6 +227,9 @@ python3 ~/.hermes/issue-flow/projects.py version
 | You edited a `SOUL.md` (point 2 says what does not count as edited) | It stays, and this is a point that needs a person: `the SOUL.md of <name> was edited and stays; the new text is in <checkout>/profiles/<name>/SOUL.md` | Compare the two files and take over what you want. Or overwrite it as in point 2 |
 | You edited the entry of a guard in the `config.yaml` of a profile | It stays, and this is a point that needs a person: `the guard entry of <name> in config.yaml was edited and stays` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all` to replace this entry. The other hooks stay. Or leave yours |
 | The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a read-only role, each other hook counts. For `if-pm` and `if-interviewer`, they count only when it is not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere in the file, or with a key that Hermes masks | The profile runs without the guard, and this is a point that needs a person: `the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. It prints the entry and does not add it. Add it to the list by hand, and approve it as in step 1 of [the install by hand](#install-by-hand) |
+| You have a skill of your own in a profile, and a new version has a skill with the same name | Yours stays, and the profile runs without the new one. This is a point that needs a person: `the skill <skill> of <name> is not from issue-flow and stays; this version has a skill with the same name` | Give your folder another name, below `~/.hermes/profiles/<name>/skills/`. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. Without the new name, this run and an uninstall delete your folder |
+| Nobody approved the guard of a profile that a gateway serves: `if-pm`, `if-interviewer` and the six roles of a planning room | The gateway runs the profile without the guard, and this is a point that needs a person: `the guard of <name> is registered and not approved, so a gateway skips it; approve it as in step 1 of the install by hand` | Do step 1 of [the install by hand](#install-by-hand) for this profile. When you start the gateway with `--accept-hooks` or `HERMES_ACCEPT_HOOKS`, the guard runs already, and the update cannot see that |
+| A new version has another `timeout` or `fail_closed` for a guard | The entry in the `config.yaml` is replaced, and this is a point that needs a person: `the guard entry of <name> has a new timeout or fail_closed; a running gateway uses it after its next restart` | Run `hermes -p default gateway restart` at a quiet moment |
 | A new version has no role for a profile any more | The profile stays with everything in it, and this is a point that needs a person: `the profile <name> belongs to no role any more and stays` | Delete the profile when you do not need it. Or leave it |
 | The board of a project was deleted or archived | The update goes on, and this is a point that needs a person: `the board <board> of the project <project> is not there` | Remove the project on the Projects page when you do not need it. Or leave it |
 | The page or the oversight plugin declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
@@ -376,7 +379,15 @@ hermes -p default plugins remove issue-flow
 ```
 
 Until you do it, Hermes still updates the plugin. Nothing is installed again, because the uninstall
-is recorded. To install again, run `install.sh --all` by hand.
+is recorded. To install again, run `install.sh --all` by hand. `./install.sh` and
+`./install.sh --dashboard-plugin` install again too, but the updates stay off. Their last line says so:
+
+```
+ACTION NEEDED: the updates of issue-flow are off, because it was uninstalled here. Switch them on: bash <target>/plugins/issue-flow/install.sh --all
+```
+
+Only one run of `install.sh` works at a time. When an update is at work, a run by hand changes nothing and
+says `another run of install.sh is at work`. Run it again later.
 
 ## The security scan of Hermes
 

@@ -6925,7 +6925,8 @@ The pin, which is also the way back to an earlier version:
 hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
 ```
 
-The way back works only to a commit that has the `plugin.yaml` at the top. An older one needs a clone and `install.sh`.
+The way back works only to a commit that has the `plugin.yaml` at the top. For an older one, first remove the plugin with
+`hermes -p default plugins remove issue-flow`. Then use a clone at that commit and its `install.sh` (sections 12.70 and 12.75).
 The end of the pin:
 
 ```
@@ -6982,7 +6983,9 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 
 Section 12.71 adds three cases that do not stop the run. An edited entry of a guard stays, a guard is not registered beside other hooks
 (12.73 says when, for `if-pm` and `if-interviewer`),
-and a profile that is no role any more stays. Each one is a line `OPEN: `, as for `SOUL.md`.
+and a profile that is no role any more stays. Each one is a line `OPEN: `, as for `SOUL.md`. Section 12.75 adds three more: a skill of the
+operator with the name of a new one stays, a guard is registered and nobody approved it, and a guard entry has a new `timeout` or
+`fail_closed`, which a running gateway uses only after a restart.
 
 The restart for the page has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
 routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
@@ -7222,7 +7225,8 @@ Issue #125, the second step of the split in section 12.63. Who starts `install.s
 
 The runs without the new options keep their output, their steps and their exit codes. The one exception is a folder on
 another file system, below. Section 12.71 adds what the older runs do with `applied.json`, and what `--uninstall` writes and
-prints when the tracked plugin is there.
+prints when the tracked plugin is there. Since section 12.75 they take the lock too, record what they wrote, and say when the updates
+are off.
 
 #### Whole files and folders, in every mode
 
@@ -7268,10 +7272,10 @@ The order of the steps:
 7. The SUMMARY lines and the steps by hand of both runs, then the lines `OPEN: ` (section 12.71), then `applied.json`, then
    the last line.
 
-**The lock.** `--all` and `--update` take the same one. It is a lock on the empty folder
+**The lock.** Each run that can change the target takes the same one (section 12.75). It is a lock on the empty folder
 `<target>/issue-flow/.install.lock`. The run removes that folder at its end. A lock ends with its process, so a
 killed run holds none. It is not a lock on `issue-flow/` itself, because `projects.py` takes that one for each write of
-the registry. A dry run takes no lock. The older runs take none either, so do not start one by hand during an update.
+the registry. A dry run takes no lock.
 
 **`<target>/issue-flow/applied.json`** says what is installed. A run with `--all` or `--update` that succeeded writes it
 last. Only one other run makes it: `--uninstall`, when the tracked plugin is there (section 12.71). Section 12.71 also adds
@@ -7303,7 +7307,7 @@ and to `unfinished`. The form without them:
   before it had true.
 - `unfinished.souls` has the checksum of each `SOUL.md` that this run is going to write.
 - `unfinished.guards` follows the same rule for the guard entries. `unfinished.skills` has the older names of the skills and
-  the new ones together (section 12.71).
+  the new ones together (section 12.71), without a skill of the operator (section 12.75).
 - A run that ends well writes the file without `unfinished`. Its last line asks for the restart also when
   `unfinished.restart` was true.
 - A `SOUL.md` counts as not edited when its checksum is in `souls` or in `unfinished.souls`. When the file in place has the
@@ -7349,8 +7353,8 @@ For the PM and the interviewer, this holds only for a list that must not be writ
 | Stop | The line on stderr, after `install.sh: stopped, nothing was changed: ` |
 |---|---|
 | `applied.json` says that issue-flow was uninstalled (section 12.71) | `issue-flow was uninstalled here; run install.sh --all by hand` |
-| Another run holds the lock (`--all` too) | `another run of install.sh is at work` |
-| The file system has no locks (`--all` too) | `<target>/issue-flow/.install.lock cannot be locked on this file system` |
+| Another run holds the lock (each other run too, section 12.75) | `another run of install.sh is at work` |
+| The file system has no locks (each other run too, section 12.75) | `<target>/issue-flow/.install.lock cannot be locked on this file system` |
 | A profile is missing. Several are joined with `, ` | `the profile if-new is missing; run install.sh --all --create-profiles by hand` |
 | `commit` would be null | `the source is not a Git checkout without changes` |
 | An installed plugin gets something new | `plugins/issue-flow-oversight/plugin.yaml declares something new; run install.sh --all by hand` |
@@ -7802,7 +7806,8 @@ Before that, `<Hermes home>` and `~` replace the paths of this machine (12.72).
 ```
 
 - `told` has the text that was posted last, and the channels that got it. The same text is not posted there again, also when
-  the next runs give the same result. Another text is posted, and it replaces the one in `told`.
+  the next runs give the same result. Another text is posted, and it replaces the one in `told`. An `applied` with `restart` true starts
+  with an empty `told`, so each restart is posted, also a second one for the same commit (section 12.75).
 - `toTell` has the last text and the channels that did not get it. The command writes it before the first post and after each
   post that Discord took. So a run that is killed between two posts does not lose a channel.
 - A text can come twice in two rare cases: Discord took the post but its answer did not arrive, or two runs post at the same
@@ -8085,7 +8090,7 @@ the machine, and that a version waits as long as a card runs at each look. One s
 | 1. Install | The one line, what it makes, the page, one restart. This run does not look for running cards |
 | 2. From an install by hand | The same line. What stays, what is replaced, which `SOUL.md` does not count as edited, and `--force-soul` with what it overwrites |
 | 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69) |
-| 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, one of them with the rules of 12.73 and 12.74, a board that is gone (12.72), and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
+| 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, one of them with the rules of 12.73 and 12.74, the three of 12.75, a board that is gone (12.72), and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
 | 5. Stop | The pin to the commit in use, `auto-update off` and `on` with the effect, and the uninstall in two lines |
 | 6. Go back | The line, its limit, and what to do for an older commit |
 | 7. Follow `main` again | The line, and why it removes the plugin first |
@@ -8248,7 +8253,7 @@ The commits are on the branch of #137. After a squash, `git fetch origin pull/14
 - both warnings before the install line, and one or more exact sentences of each point;
 - each `hermes ... plugins` command of the README has a `-p`. It is `planner` in the section on the oversight agent, and `default` everywhere else.
   In points 1 and 6 of the design in 12.63 it is `default`. The sentence that says why;
-- the quoted messages, with the four lines `OPEN: ` of 12.71 and the board that is gone of 12.72, are in `install.sh` and `scripts/projects.py`, and `install.sh` has each option that the README names for it;
+- the quoted messages, with the four lines `OPEN: ` of 12.71, the three of 12.75 and the board that is gone of 12.72, are in `install.sh` and `scripts/projects.py`, and `install.sh` has each option that the README names for it;
 - `--all` and `--update` in the section on the install by hand.
 
 No plugin version changes.
@@ -8273,7 +8278,7 @@ restart, exit code 3, and `commit`, `appliedAt` and `uninstalled` in `applied.js
 #### Open points
 
 `--all` and `--update` print one line for each point that needs a person. The lines stand directly before the last line. When there is
-no such point, there is no line that starts with `OPEN: `. The four texts:
+no such point, there is no line that starts with `OPEN: `. Section 12.75 adds three texts. The four texts of this section:
 
 ```
 OPEN: the SOUL.md of if-pm was edited and stays; the new text is in <repo>/profiles/if-pm/SOUL.md
@@ -8283,7 +8288,8 @@ OPEN: the profile if-old belongs to no role any more and stays
 ```
 
 - First come the lines for `SOUL.md`, then those for the guards, then those for the profiles. Within the first two kinds, the order is the
-  one of the roles.
+  one of the roles. The lines for the skills of section 12.75 stand after those for `SOUL.md`. Its two kinds for the guards stand after the
+  guards of this section.
 - `--all` by hand never replaces a `SOUL.md` that differs, without `--force-soul` (12.65). So it prints the first line also for one that is only older.
 - A dry run prints the lines too. After a failed call of `hermes`, they are the last lines on stdout, and the last line is on stderr.
 - The lines of 12.65 in the middle of the output stay.
@@ -8298,7 +8304,8 @@ The whole form of a finished `applied.json`:
 
 - `guards` has the checksum of each guard entry that the run wrote or found equal. The checksum is the one of the entry as canonical JSON:
   sorted keys and no spaces. When an edited entry stays, or the guard is not registered, it has the older checksum, as `souls` does.
-- `skills` has the names of the skills that the run installed. A profile without a skill is not in it.
+- `skills` has the names of the skills that the run installed. A profile without a skill is not in it. A skill of the operator that
+  `--update` keeps is not in it either (section 12.75).
 - A file of 12.65 without the two keys is read as one with empty ones. So the first run removes no skill, and it records an entry that is
   equal to the one of this version.
 
@@ -8311,6 +8318,7 @@ While a run writes, and after a run that failed, `unfinished` has the two keys t
 - `unfinished.guards` follows the rule of `unfinished.souls`: the checksum of each entry that this run is going to write. When the entry in place has
   that checksum, the next run takes it over into `guards`. When a run cannot read the list, it keeps the older `unfinished.guards` of the profile.
 - `unfinished.skills` has the older list and the new one together, for each profile with a skill. The top-level `skills` has the older list.
+  A skill of the operator with a new name is in neither (section 12.75).
   A run reads both. So a run after a stop finds each skill that can be in place.
 
 **A profile that is no role any more.** When `souls`, `guards` or `skills` names one and its folder is there, the profile stays with
@@ -8329,7 +8337,7 @@ file (sections 12.73 and 12.74).
 |---|---|
 | Equal to the one of this version | Nothing is written |
 | Different, and `guards` or `unfinished.guards` has its checksum | It is replaced |
-| Different, with `--all` by hand | It is replaced |
+| Different, with `--all` by hand | It is replaced. With another `timeout` or `fail_closed`, this row and the one before also print a line `OPEN: ` (section 12.75) |
 | Different and not recorded, with `--update` | It stays, with its line `OPEN: ` |
 | Not there | The entry is added. The read-only guard does not touch a list with other hooks, and then prints its line `OPEN: `. Hermes gives that list, in each YAML form (section 12.74). The other two guards do so when the list must not be written back (section 12.73) |
 
@@ -8341,7 +8349,8 @@ file (sections 12.73 and 12.74).
 - The lists are read before the file of `--before-write` runs, so the first write follows that file directly. A stop can therefore come after
   these reads. They change nothing.
 - A dry run reads the lists too, and writes nothing.
-- The older runs look for the name of the guard file only, as before.
+- The older runs look for the name of the guard file only, as before. When such an entry is not in the record, `./install.sh` reads the list
+  to see whether it is equal (section 12.75).
 
 The new lines of the output. The label is `guard`, `planning guard` or `interview guard`:
 
@@ -8364,7 +8373,8 @@ if-pm: remove skill old-name
 ```
 
 - It goes away by one rename into the build folder (12.65). The new skills are in place before that.
-- A skill that the record does not name is never touched.
+- A skill that the record does not name is not removed. `--update` does not replace it either, also when this version has a skill with the
+  same name. `--all` by hand does (section 12.75).
 - `--uninstall` removes the skills of the record too (section 12.73).
 - A record that somebody broke leads to no other folder. A name counts only when the whole of it matches `[a-z0-9][a-z0-9_-]*`, and a profile
   only when it matches `if-[a-z0-9-]+`. Any other name is left out.
@@ -8372,13 +8382,14 @@ if-pm: remove skill old-name
 #### The older runs
 
 `./install.sh` and `./install.sh --dashboard-plugin` write an `applied.json` that is there again, with `commit` null. They do it directly
-before their first change of the target. The other keys stay. A call of `hermes` that writes is a change too.
+before their first change of the target. The other keys stay, but for what section 12.75 adds. A call of `hermes` that writes is a change too.
 
 - So the next look of the idle task brings the tracked version back.
-- When they change nothing, or when `commit` is null already, they do not write the file. When there is no file, they make none. A file that cannot
-  be read stays as it is.
-- Their output does not change.
-- `--force-soul` without `--all` writes the checksum of each `SOUL.md` that it wrote into `souls`.
+- When they change nothing, `commit` stays. When `commit` is null already and there is nothing to add, they do not write the file. When there
+  is no file, they make none. A file that cannot be read stays as it is.
+- Their output does not change, but for the last line of section 12.75 after an uninstall.
+- `./install.sh` writes the skills and the checksums of the guard entries and of the `SOUL.md` files that it wrote or found equal into the file
+  (section 12.75). `--force-soul` has no rule of its own any more.
 
 #### Uninstall beside the tracked plugin
 
@@ -8403,7 +8414,7 @@ ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p 
   install.sh: stopped, nothing was changed: issue-flow was uninstalled here; run install.sh --all by hand
   ```
 
-- `--all` installs, and its `applied.json` has no `uninstalled`.
+- `--all` installs, and its `applied.json` has no `uninstalled`. The older runs install and keep `uninstalled`. Their last line says so (section 12.75).
 - Without the tracked plugin, `--uninstall` behaves as in 12.65.
 - Section 12.73 changes how each run with `--uninstall` removes a guard entry and the skills.
 
@@ -8494,7 +8505,7 @@ no look can find it.
 The output of `update` and `update.json` have the key `open`. It is a list of texts, and it is empty when there is none. For `applied`
 it has, in this order:
 
-1. each line of `install.sh` on stdout that starts with `OPEN: `, without this start (12.71);
+1. each line of `install.sh` on stdout that starts with `OPEN: `, without this start (12.71 and 12.75);
 2. each board that is gone.
 
 The texts go through `remote_reason()` (12.67). `message` then has one more sentence at its end. The first form is for one point, and the
@@ -8539,7 +8550,8 @@ issue-flow was uninstalled on this machine, and nothing is updated. Remove the p
 ```
 
 `message` of `version` has this sentence in place of `The commit in use is not known.` A dot ends it there, because other sentences follow.
-`update --tell` posts nothing for `off`. Only the value `true` counts.
+`update --tell` posts nothing for `off`. Only the value `true` counts. The state stays `off` after `./install.sh` or
+`./install.sh --dashboard-plugin`, and these runs name the command that switches the updates on (12.75).
 
 #### Texts without a random part and without a path
 
@@ -8574,7 +8586,8 @@ issue-flow <new> is in use on this machine. Please restart the gateway at a quie
 ```
 
 The notice of the page about itself (12.68) stays: `this page still runs the old version.` The output in 12.69 is of a run before this
-section and has the older sentence.
+section and has the older sentence. Since section 12.75, a channel gets the second text at each restart, also when it is the same text as the
+last time.
 
 #### The page
 
@@ -8808,4 +8821,184 @@ The plugin version does not change.
 
 ### 12.75 install.sh: a skill of the operator, the lock for each run, a guard that nobody approved
 
-Reserved for issue #150. Not built yet.
+This section extends 12.65, 12.68, 12.70, 12.71 and 12.72, and one sentence of the design in 12.63.
+
+**Causes** (issue #150, from the second audit of the epic):
+
+1. `--update` replaced a skill of the operator that has the name of a new skill of issue-flow, and deleted it. A run that stopped before that
+   had written the name into `unfinished.skills`. So a way back removed the folder, although issue-flow had never placed one there.
+2. `./install.sh`, `--dashboard-plugin` and the `--uninstall` of each took no lock. An `--uninstall` beside the hourly update was undone, and
+   `uninstalled` was lost.
+3. After an uninstall, `./install.sh` or `./install.sh --dashboard-plugin` installed again. The updates stayed off, and no line said so.
+4. `--update` registered a guard that nobody had approved. Hermes skips such a hook in a gateway and writes that only into its log.
+5. `./install.sh` did not record the skills, the guard entries and most of the `SOUL.md` files that it wrote. The next update took them for the
+   ones of the operator and kept them.
+6. A new `timeout` or `fail_closed` of a guard entry reaches a running gateway only after a restart. No line said so.
+7. When the same commit came into use a second time with a restart, its text was the one in `told`. So no channel got it.
+8. Section 12.63 did not say that the plugin must be removed before the way back to an older commit. The README did.
+
+#### A skill that is not from issue-flow
+
+A folder `<profile>/skills/<name>` is not from issue-flow when all of these are true at the start of the run:
+
+- This version gives a skill `<name>` to the role.
+- The folder is there and differs from that skill.
+- `applied.json` has the key `skills`, and neither `skills` nor `unfinished.skills` names it for this profile.
+
+| Run | What happens |
+|---|---|
+| `--update` | The folder stays as it is. `skills` in the new record does not name it. A later version without this skill does not remove it |
+| `--all` by hand | It is replaced and recorded, as before |
+| `./install.sh` | The same as `--all` |
+
+`--update` prints this line in the middle of its output, and then the open point:
+
+```
+if-pm: skill <name> is not from issue-flow and stays
+OPEN: the skill <name> of <profile> is not from issue-flow and stays; this version has a skill with the same name
+```
+
+- In the SUMMARY line, `skill=` has the word `kept`, and `skills=` does not have the name.
+- `unfinished.skills` never names such a skill when the run writes it. `--all` adds the name directly after it replaced the folder. So a run that
+  stops before that leaves the folder to the operator, and one that stops after it does not forget the skill.
+- An `applied.json` without the key `skills` says nothing about the folder. Then `--update` replaces it, as before.
+- `--uninstall` removes each skill of this version by its name, also this folder (12.73). So the operator gives his folder another name first.
+  The README says this.
+
+#### The lock
+
+Each run that can change the target takes the lock of 12.65 before it reads `applied.json`: `./install.sh`, `--dashboard-plugin`, `--all`,
+`--update` and each `--uninstall`. When another run has it, the run ends with exit 3, changes nothing and prints this line on stderr:
+
+```
+install.sh: stopped, nothing was changed: another run of install.sh is at work
+```
+
+- A dry run takes no lock, so it goes on.
+- The checks of the sources and of the missing profiles come before the lock, with their older texts and exit 1.
+- On a file system without locks, the older runs stop too, with the line of 12.65.
+- An `--uninstall` without a target folder takes no lock. It has nothing to remove and must not make the folder.
+
+#### Installed again after an uninstall
+
+When `applied.json` has `uninstalled` and `<target>/plugins/issue-flow` is there, the last line of `./install.sh` and of
+`./install.sh --dashboard-plugin` is:
+
+```
+ACTION NEEDED: the updates of issue-flow are off, because it was uninstalled here. Switch them on: bash <target>/plugins/issue-flow/install.sh --all
+```
+
+These runs keep `uninstalled`. An update brings all profiles and both plugins, and the operator asked for less. In every other case the output is
+as before. A dry run prints the line too.
+
+#### A guard that is not approved
+
+Hermes runs a shell hook only with consent. These are the ways in which it approves one. Read in the source of Hermes at commit `064c0c9df2`,
+below `agent/shell_hooks/` when no other folder is named:
+
+| Way | Place | Does the installer see it? |
+|---|---|---|
+| The allowlist `<profile>/shell-hooks-allowlist.json` has the event and the whole command | `consent.py:32`, `:47-49`, `:71-72`, `registry.py:105` | Yes |
+| The setting `hooks_auto_accept` of the profile is true, or a text `1`, `true`, `yes` or `on` | `consent.py:191-192`, `registry.py:102` | Yes, with `hermes config get --json hooks_auto_accept` |
+| The variable `HERMES_ACCEPT_HOOKS` of the gateway | `consent.py:189` | No. It belongs to another process |
+| The gateway was started with `--accept-hooks` | `consent.py:195-200`, `hermes_cli/main.py:2592-2594` | No, for the same reason |
+| A session was started with `--accept-hooks`, and the allowlist could not be written | `registry.py:149-160` | No. The consent is only in the memory of the gateway |
+| An answer at the prompt of a terminal | `consent.py:56-67` | Yes. Hermes writes it into the allowlist |
+
+Without one of them, a gateway skips the hook, also one with `fail_closed: true` (`registry.py:69-75`, `:104-111`). A gateway never asks
+(`gateway/run_startup.py:1158-1172`).
+
+A gateway can serve these eight profiles: `if-pm`, `if-product`, `if-architect`, `if-ux`, `if-qa`, `if-interviewer`, `if-architect-2` and
+`if-challenger`. They are the roles of a planning room and the interviewer. `if-checker`, `if-verifier`, `if-auditor` and `if-explorer` only run
+cards. A card approves its hooks itself (`gateway/session_kanban.py:57`, `gateway/session_policy.py:943-947`), so they get no line.
+
+At their end, `--all` and `--update` look at each of the eight whose guard entry is in the list. First they read the allowlist, and only
+without an approval there they ask for the setting. When neither approves the command:
+
+```
+OPEN: the guard of <profile> is registered and not approved, so a gateway skips it; approve it as in step 1 of the install by hand
+```
+
+- For an entry that was edited and stays, the command of that entry counts.
+- An allowlist or a setting that cannot be read is no approval.
+- With one of the ways that the installer cannot see, the line is printed although the gateway runs the guard. The setting of step 1 ends that.
+- The output has no value of a setting and no command of a hook.
+- A guard that is not registered has only its line of 12.71. In a dry run, a profile that is not there yet gets no line.
+- A first install prints the line for each of the eight, until the operator did step 1.
+
+#### The older runs record what they write
+
+When `applied.json` is there, `./install.sh` adds for each role:
+
+- to `skills`, the names of its skills of this version;
+- to `souls`, the checksum of a `SOUL.md` that it wrote or found equal;
+- to `guards`, the checksum of a guard entry that it wrote or found equal.
+
+The other names and checksums stay, and so does `commit` when the run changes nothing else. So the next update to the tracked version removes a
+skill of another clone, and it replaces the guard entry and the `SOUL.md` of that clone.
+
+- The run writes the files of a role into the record directly after they are in place, and its guard entry after the call of `hermes`.
+- The older runs know a guard entry by the name of its file (12.71). When the record does not have the checksum of this version for it, the run
+  reads the list with `hermes config get` and compares. An entry that differs, or a list that cannot be read, is not recorded.
+- A `SOUL.md` that the run keeps is not recorded.
+- `--dashboard-plugin` writes none of the three, so it adds nothing.
+
+#### A changed guard entry
+
+A running gateway knows a hook by its event, matcher, command and mode (`agent/shell_hooks/registry.py:177-179`). It keeps the older `timeout` and
+`fail_closed` of a hook that it knows. So when `--all` or `--update` replaces an entry, and one of the two differs:
+
+```
+OPEN: the guard entry of <profile> has a new timeout or fail_closed; a running gateway uses it after its next restart
+```
+
+- A new matcher alone gives no line, because the gateway takes it over by itself.
+- The last line of the run does not ask for a restart for this reason.
+- An entry that could not be written gives no line. When the entry was written and another call of `hermes` failed, only the output of that run
+  has the line. The next run finds the entry equal.
+
+#### The order of the open points
+
+1. each `SOUL.md` that stays (12.71);
+2. each skill that is not from issue-flow;
+3. each guard that is not registered, and each entry that was edited (12.71);
+4. each guard that is not approved;
+5. each entry with a new `timeout` or `fail_closed`;
+6. each profile that is no role any more (12.71).
+
+Within each kind, the order is the one of the roles.
+
+#### A second restart
+
+When `update --tell` ends with `applied` and `restart` true, `told` starts empty. So each channel gets the text, also when the same commit came
+into use before. The rest of `told` and `toTell` (12.68) does not change: a `current` after it posts only to a channel that failed, and that
+channel gets the text once.
+
+#### README
+
+Point 4 has a row for each of the three new lines `OPEN: `. The end of the install by hand has the line `ACTION NEEDED`.
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home, the fake `hermes` and a Git checkout of its own:
+
+- `SkillOfTheOperator`: the folder before and after `--update`, twice, in a dry run and after a way back. The whole record. `--all` by hand. A
+  run that is killed directly after the unfinished record, with `--update` and with `--all`, and then the older version. A failed `--all`. A
+  record without `skills`. An equal folder and a recorded one. The order of the open points.
+- `LockOfEachRun`: the four older runs while the lock is held, with the whole line, exit 3 and the same tree, with and without the tracked
+  plugin. Their dry runs. An `--uninstall` without `issue-flow/`, and one without a target.
+- `InstalledAgainAfterAnUninstall`: the last line and the whole record after both runs, twice each. The whole output without the plugin and
+  without the key.
+- `GuardThatIsNotApproved`: all eight profiles without an approval, and none of the four that only run cards. A guard that the run registers. Eight
+  forms of the allowlist and eight of the setting. An edited entry with a token. A guard that is not registered.
+- `OlderRunsRecordWhatTheyWrite`: a clone with one more skill, another guard entry and another `SOUL.md`, and then the tracked version. What is
+  equal, what the operator edited, and a run that is killed at a call of `hermes`.
+- `ChangedGuardEntry`: another `timeout` and another `fail_closed` in the source, a new matcher alone, an edited entry with `--all`, and a write
+  that fails.
+- `OpenPoints` and `GuardEntries` of 12.71 have the new line where `--all` replaces an entry with another `timeout`. The classes from 12.65 on
+  approve the eight guards first.
+
+`tests/test_update_command.py`, `UpdateTell`: the same commit comes into use three times with a restart, with a `current` after each, a channel
+that fails at the third one, and an `applied` without a restart. `tests/test_skill_texts.py`, `ReadmeInstallTest`: the three rows and the line.
+
+The plugin version does not change.
