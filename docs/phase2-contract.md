@@ -9250,7 +9250,8 @@ takes away. A folder that counts as changed goes, by one rename, to:
 - The new version comes into use, as before. A folder that is equal to the skill of this version is not moved.
 - This holds for `--update`, `--all`, `./install.sh` and each `--uninstall`. It holds for a skill that this version does not have any more, and
   for a skill of the operator that `--all` or `./install.sh` replaces.
-- When `replaced-skills/` is on another file system than its profile, an install stops before its first write, with the line of 12.65.
+- When `replaced-skills/` is on another file system than its profile, an install stops before its first write, with the line of 12.65. An uninstall
+  makes no check of file systems, as before.
 
 #### The checksum
 
@@ -9376,7 +9377,7 @@ where a changed skill goes.
 - `ReplacedSkillOfTheOperator`: `--all` and `./install.sh`, each with a record with and without `skillSums`.
 - The classes from 12.65 on assert the whole new record.
 
-`tests/test_self_update.py`, `WholeWay`: `open` has the line after an update. `tests/test_skill_texts.py`, `ReadmeInstallTest`: the two rows and the
-texts of the code.
+`tests/test_self_update.py`, `WholeWay`: `open` has the line after an update. `tests/test_skill_texts.py`, `ReadmeChangedSkillTest`: the two rows, the
+sentences and the texts of the code.
 
 The plugin version does not change.

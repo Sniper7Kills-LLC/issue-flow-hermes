@@ -573,12 +573,11 @@ settle_skill() { # profile, skill; after take_skill and the new folder, if one c
 }
 
 clear_away() { # build folder, skill folder in it, profile, skill
+  # A profile that is gone gets no new folder, and no line names one. The build folder stays then.
+  [ -d "$(profile_dir "$3")" ] || return 1
   judge_skill "$2" "$3" "$4"
-  if [ -z "$KEEP" ]; then
-    mv -T "$2" "$1/trash.$3.$4"
-  else
-    # A profile that is gone gets no new folder. The build folder stays then.
-    [ -d "$(profile_dir "$3")" ] && mkdir -p "$(dirname "$KEEP")" && mv -T "$2" "$KEEP"
+  if [ -z "$KEEP" ]; then mv -T "$2" "$1/trash.$3.$4"
+  else mkdir -p "$(dirname "$KEEP")" && mv -T "$2" "$KEEP"
   fi
 }
 
@@ -613,7 +612,8 @@ numbered_skill() { # build folder, skill folder in it: find its name and its pro
   return 1
 }
 
-# Between the two renames the place is empty for a very short moment. The old folder goes at the end of the run.
+# Between the two renames the place is empty for a very short moment. The old folder is deleted at the end of the run, but
+# for a changed skill, which take_skill puts into replaced-skills/.
 place_folder() { # built folder, its place, folder that can hold a build folder; for a skill also: profile, skill
   local new="$1" dst="$2"
   before_change

@@ -3250,8 +3250,10 @@ class WholeFolders(OneRunBase):
 
     def test_a_folder_on_another_file_system_stops_the_run_before_a_write(self):
         self.change()
+        (self.profile("if-qa") / "replaced-skills").mkdir()         # contract 12.82
         before = content(self.home)
         for folder, beside, runs in ((self.home / "plugins", self.home, (("--dashboard-plugin",), ("--all",), ("--update",))),
+                                     (self.profile("if-qa") / "replaced-skills", self.profile("if-qa"), ((), ("--all",), ("--update",))),
                                      (self.profile(PM) / "skills", self.profile(PM), ((), ("--all",), ("--update",)))):
             env = self.other_file_system(folder)
             for args in runs:
@@ -5048,7 +5050,7 @@ class LeftBuildFolders(ChangedSkillBase):
         (nameless / "old.1" / "SKILL.md").write_text("no name\n")
         before = [snapshot(folder) for folder in (self.dead / "old", nameless)]
         for args in (self.UPDATE, self.UNINSTALL):
-            self.ok(*args)
+            self.assertEqual(self.lines_of(self.ok(*args)), [])
             self.assertEqual([snapshot(folder) for folder in (self.dead / "old", nameless)], before)
             self.assertFalse(self.profile("if-away").exists())
         self.assertEqual(self.all_replaced(), [])
