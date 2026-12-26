@@ -674,9 +674,10 @@ it opens that conversation with the answer prepared.
   "profile"} | null}`. Choice, in order: for a project with a Discord channel, the session
   with `source = 'discord'` and `chat_id` = the channel that has the latest activity; else
   the session whose `cwd` or `git_repo_root` is the project's folder with the latest
-  activity; archived or hidden sessions are never chosen. A session with `parent_session_id`
-  set is chosen only when it continues its parent after a reset or a compression (12.77); a
-  run of a delegated agent is never chosen. A missing database or table is `null`, not an error.
+  activity. The choice never takes an archived or hidden session. It takes a session with
+  `parent_session_id` set only when it continues its parent after a reset or a compression
+  (12.77). It never takes a run of a delegated agent. A missing database or table is `null`,
+  not an error.
   No write, no lock that could block the gateway (a busy database is retried for at most
   two seconds, then `null` with a `warning`).
 - The page, in the Spec view's hand-off block and in a row's next step: when a session was
@@ -9017,13 +9018,14 @@ off. So the page opened the ended chat.
 
 | Case | Column of the row and value | Source |
 |---|---|---|
-| Reset: the new chat | `parent_session_id` = the old chat; `model_config` has `_reset_from` = the old chat; no `cwd` from the gateway | `gateway/session_recovery.py:502-522`, `gateway/session.py:1396` and `:1279` |
+| Reset: the new chat | `parent_session_id` = the old chat; `model_config` has `_reset_from` = the old chat | `gateway/session_recovery.py:502-522`, `gateway/session.py:1396` and `:1279` |
+| Reset: the new chat | `cwd` and `git_repo_root` = the values of the old chat, when the gateway gives none | `persistence/sqlite/conversation/_store/worker_lifecycle.py:95-98`, `persistence/sqlite/conversation/_store/sessions.py:338-345` and `:407` |
 | Reset: the old chat | `end_reason` = `session_reset` for `/new` | `gateway/session.py:1409` |
 | Automatic reset: the old chat | `end_reason` = the reason of the reset, for example `suspended` | `gateway/session.py:1150`, `gateway/session_lifecycle.py:217-219` |
 | All reasons of a reset | `session_reset`, `session_switch`, `idle`, `daily`, `suspended`, `resume_pending_expired` | `persistence/sqlite/_state/common.py:84` |
 | Reset of a local chat (TUI) | the same values, and `cwd` | `persistence/sqlite/authority/_local.py:380-385` |
 | Compression: the old chat | `end_reason` = `compression` | `persistence/sqlite/conversation/_store/compression.py:464-466` |
-| Compression: the new chat | `parent_session_id` = the old chat; `chat_id` and `cwd` of the old chat; `_reset_from` in `model_config` stays as it was | `persistence/sqlite/conversation/_store/compression.py:329-336`, `persistence/sqlite/workers/_compression.py:374-378` |
+| Compression: the new chat | `parent_session_id` = the old chat; `chat_id` of the old chat; `cwd` of the agent or else of the old chat; `model_config` can keep the `_reset_from` of the old chat | `persistence/sqlite/conversation/_store/compression.py:329-336`, `persistence/sqlite/workers/_compression.py:374-378` |
 | Delegated run | `source` = `subagent`; `parent_session_id`; `model_config` has `_delegate_from` = the parent | `agent/subagents/child_run.py:76-78` |
 | Delegated run | `created_source` = `subagent`: a new row gets its `source` also as `created_source` | `persistence/sqlite/conversation/_store/worker_lifecycle.py:87` |
 
@@ -9042,13 +9044,13 @@ off. So the page opened the ended chat.
   - after a compression, a session whose `_reset_from` or `_delegate_from` names the parent.
 - A session is not chosen while the choice also has a session that continues it, directly or through other sessions.
   The latest activity does not change this.
-- When the continuation is archived or hidden, it is not there. The ended session is a candidate again, and it is
-  chosen as before. An archived or hidden session between two others does not bring back the first one.
-- A continuation with no `cwd` and no `git_repo_root` has the folder of the nearest session that it continues. This is
-  for the choice by folder, because a reset of the gateway records no folder.
+- The choice ignores an archived or hidden continuation. Then the ended session is a candidate again.
+- An archived or hidden session in the middle of a chain does not make the first session a candidate again.
+- The choice by folder uses the `cwd` and the `git_repo_root` of each session itself. Hermes copies them from the parent
+  into a new chat.
 - A thread of the channel is a chat of its own. Its `chat_id` is the thread, so the channel does not choose it.
-- A database that lacks `end_reason`, `model_config` or `created_source` leaves out every session with a parent. There
-  is no error and no warning.
+- If the database lacks `end_reason`, `model_config` or `created_source`, no session with a parent is a candidate.
+  There is no error and no warning.
 
 Everything else of 11.8 stays. The database is opened read-only. The output of `pm-session` and the route do not change.
 
@@ -9058,13 +9060,19 @@ Everything else of 11.8 stays. The database is opened read-only. The output of `
 
 - After a reset with each reason, after two resets, and after a compression, the new session is chosen.
 - An ended session with the later activity is not chosen while its continuation is there.
-- An archived or hidden continuation gives the ended session. A hidden session in the middle does not.
-- A delegated run with the later activity is not chosen: parent in use, parent ended by a reset or a compression, and
-  each of the two marks alone. The compression of a delegated run is not chosen.
-- A branch, a tool session, a parent that ended for another reason, an open parent and a missing parent leave out the
-  child.
-- A thread is not chosen for the channel.
-- A project without a channel gets both continuations by its folder, also without a folder in the new row.
+- If the continuation is archived or hidden, the choice takes the ended session. A hidden session in the middle does
+  not change the choice.
+- The choice does not take a delegated run with the later activity. The cases are:
+  - the parent is in use.
+  - the parent ended by a reset or by a compression.
+  - only one of the two marks is there.
+  - the delegated run was compressed.
+- The choice does not take the child in these cases:
+  - it is a branch or a tool session.
+  - its parent is open, is missing, or ended for another reason.
+- A `model_config` that is not JSON does not stop the choice.
+- The channel does not choose a thread.
+- A project without a channel gets both continuations by its folder.
 - A database without one of the columns, or without all three, gives the output of before.
 
 The plugin version does not change.

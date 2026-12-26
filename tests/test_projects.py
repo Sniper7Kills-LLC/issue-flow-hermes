@@ -3214,7 +3214,6 @@ class PmSession(Base):
         for r in rows:
             row = dict(source="discord", chat_id=None, cwd=None, git_repo_root=None, title=None, parent_session_id=None,
                        last_activity_at=1.0, started_at=1.0, archived=0, hidden=0, profile_name="if-pm")
-            row.update(dict.fromkeys(lineage))
             row.update(r)
             if isinstance(row.get("model_config"), dict):
                 row["model_config"] = json.dumps(row["model_config"])
@@ -3334,7 +3333,6 @@ class PmSession(Base):
             "a tool session": ("compression", None, {"source": "tool"}),
             "a parent that ended for another reason": ("agent_close", None, {}),
             "a parent that is open": (None, None, {}),
-            "model_config that is not JSON": ("branched", "{not json", {}),
         }
         for name, (reason, config, more) in cases.items():
             with self.subTest(name):
@@ -3361,18 +3359,11 @@ class PmSession(Base):
                                      last_activity_at=200.0))
                 self.assertEqual(self.session(), self.chosen("s2", 200.0, "tui"))
 
-    def test_a_continuation_without_a_folder_has_the_folder_of_the_session_before_it(self):
-        path = self.project()["path"]
-        self.lineage_db(dict(id="s1", source="discord", git_repo_root=path, title="title of s1",
-                             end_reason="session_reset", last_activity_at=100.0),
-                        self.after_reset("s2", 200.0, "s1", end_reason="session_reset"),
-                        self.after_reset("s3", 300.0, "s2"))
-        self.assertEqual(self.session(), self.chosen("s3", 300.0))
-        # a continuation with a folder of its own keeps it
-        self.lineage_db(dict(id="s1", source="tui", cwd=path, title="title of s1", end_reason="session_reset",
-                             last_activity_at=100.0),
-                        self.after_reset("s2", 200.0, "s1", cwd=path + "-other"))
-        self.assertEqual(self.session(), self.chosen("s1", 100.0, "tui"))
+    def test_a_model_config_that_is_not_json_does_not_stop_the_choice(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("p", 100.0, end_reason="session_reset"),
+                        self.chat("kid", 900.0, parent_session_id="p", model_config="{not json"))
+        self.assertEqual(self.session(), self.chosen("kid", 900.0))
 
     def test_a_database_without_the_columns_leaves_out_every_session_with_a_parent(self):
         self.project(self.CHAN)

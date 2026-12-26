@@ -2878,8 +2878,7 @@ def pm_session_candidates(stored):
     """The candidate rows from all rows of `sessions`, archived and hidden ones included.
 
     Each candidate gets `replaces`: the ids of the sessions that it continues, directly or through
-    other sessions. A candidate without a folder of its own gets the folder of the nearest of them,
-    because a reset of the gateway records none."""
+    other sessions."""
     by_id = {r["id"]: r for r in stored}
     continued = {r["id"]: r["parent_session_id"] for r in stored
                  if r["parent_session_id"] in by_id
@@ -2892,8 +2891,7 @@ def pm_session_candidates(stored):
         while sid in continued and continued[sid] not in before:
             sid = continued[sid]
             before.append(sid)
-        folder = next((s for s in [r] + [by_id[i] for i in before] if s["cwd"] or s["git_repo_root"]), r)
-        rows.append(dict(r, cwd=folder["cwd"], git_repo_root=folder["git_repo_root"], replaces=set(before)))
+        rows.append(dict(r, replaces=set(before)))
     return rows
 
 
@@ -2902,9 +2900,9 @@ def pm_session_rows(db):
 
     (rows, warning). A missing file or table is ([], None); a database that stays busy for
     PM_SESSION_WAIT seconds, or cannot be read, is ([], <why>). Archived and hidden sessions are no
-    candidates. A session with a parent is one only when it continues the parent; a database without
-    PM_LINEAGE_COLUMNS cannot say that, so there it is none. Nothing is written, and each statement
-    takes only a read lock, so the gateway is never blocked."""
+    candidates. A session with a parent is one only when it continues the parent. If the database
+    lacks one of PM_LINEAGE_COLUMNS, no session with a parent is a candidate. Nothing is written, and
+    each statement takes only a read lock, so the gateway is never blocked."""
     if not db.is_file():
         return [], None
     uri = "file:" + urllib.parse.quote(str(db)) + "?mode=ro"
@@ -2914,7 +2912,7 @@ def pm_session_rows(db):
         return [], f"{db} cannot be opened: {error}"
     try:
         columns = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
-        # A column that is missing reads as NULL: no parent then has an end reason, so no child continues one.
+        # If one column is missing, the query reads all three as NULL. Then no child continues its parent.
         lineage = columns.issuperset(PM_LINEAGE_COLUMNS)
         cur = con.execute(
             "SELECT id, source, chat_id, cwd, git_repo_root, title, last_activity_at, started_at, "
