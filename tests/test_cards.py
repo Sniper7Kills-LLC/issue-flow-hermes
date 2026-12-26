@@ -371,7 +371,9 @@ class CheckTest(CardsTest):
         self.set_hermes(**state)
         out = self.ok("check-verdict", "--issue", "19", "--card", card, "--second")
         self.assertEqual(out, {"card": card, "issue": 19, "verdict": {"verdict": "pass"},
-                               "summary": "ok", "scratchRemoved": False})
+                               "summary": "ok", "scratchRemoved": False,
+                               "warnings": [f"the summary of check card {card} is not the neutral "
+                                            "text of 12.53; a later check can read it"]})
         self.assertFalse((self.project / ".worktrees" / "check2_19").exists())
         self.assertTrue((self.project / ".worktrees" / "check_19").exists())
 
@@ -450,15 +452,43 @@ class VerdictTest(CardsTest):
         state["cards"][card]["task"]["status"] = "done"
         state["cards"][card]["runs"] = [
             {"outcome": "crashed", "summary": "old", "metadata": {"verdict": "stale"}},
-            {"outcome": "completed", "summary": "all criteria met",
+            {"outcome": "completed", "summary": "Check done. The verdict is in the metadata.",
              "metadata": {"verdict": "pass", "criteria": [1, 2]}}]
         self.set_hermes(**state)
         out = self.ok("check-verdict", "--issue", "19", "--card", card)
         self.assertEqual(out, {"card": card, "issue": 19,
                                "verdict": {"verdict": "pass", "criteria": [1, 2]},
-                               "summary": "all criteria met", "scratchRemoved": False})
+                               "summary": "Check done. The verdict is in the metadata.",
+                               "scratchRemoved": False})
         self.assertFalse((self.project / ".worktrees" / "check_19").exists())
         self.assertNotIn("check_19", git(self.project, "worktree", "list"))
+
+
+class CheckSummaryTest(CardsTest):
+    """Contract 12.53: a summary with a result is visible to a later check, so the PM hears of it."""
+
+    def finished(self, card, **run):
+        self.add_card(card, status="done")
+        state = self.hermes()
+        state["cards"][card]["runs"] = [{"outcome": "completed", **run}]
+        self.set_hermes(**state)
+        return self.ok("check-verdict", "--issue", "19", "--card", card)
+
+    def test_another_summary_gives_a_warning(self):
+        summary = "check #19 @6cd0f9d: 7 criteria met, 0 unmet, 0 unclear"
+        self.assertEqual(self.finished("t_a", summary=summary), {
+            "card": "t_a", "issue": 19, "verdict": None, "summary": summary,
+            "scratchRemoved": False,
+            "warnings": ["the summary of check card t_a is not the neutral text of 12.53; "
+                         "a later check can read it"]})
+
+    def test_the_neutral_summary_and_no_summary_give_no_warning(self):
+        for card, summary in (("t_a", "Check done. The verdict is in the metadata."),
+                              ("t_b", None), ("t_c", "")):
+            with self.subTest(summary=summary):
+                self.assertEqual(self.finished(card, summary=summary), {
+                    "card": card, "issue": 19, "verdict": None, "summary": summary or None,
+                    "scratchRemoved": False})
 
 
 class ReworkTest(CardsTest):
@@ -1524,7 +1554,9 @@ class OwnerTest(CardExtras, CardsTest):
         self.assertEqual(self.ok("block-reason", "--card", blocked),
                          {"card": blocked, "reason": "waiting", "verdict": None})
         self.assertEqual(self.ok("check-verdict", "--issue", "19", "--card", done),
-                         {"card": done, "issue": 19, "verdict": {"v": 1}, "summary": "ok", "scratchRemoved": False})
+                         {"card": done, "issue": 19, "verdict": {"v": 1}, "summary": "ok", "scratchRemoved": False,
+                          "warnings": ["the summary of check card t_done is not the neutral text of "
+                                       "12.53; a later check can read it"]})
         self.assertEqual(self.ok("verify-verdict", "--card", done),
                          {"card": done, "verdict": {"v": 1}, "summary": "ok", "scratchRemoved": False})
 
@@ -2820,6 +2852,18 @@ class ScratchTest(ScratchCase):
                 self.assertEqual(self.ok(*command, "--card", card), self.expected(
                     profile, card, scratchRemoved=False,
                     warnings=[f"cannot remove {mine}: Permission denied"]))
+
+    def test_a_failed_removal_and_another_summary_give_both_warnings(self):
+        card = self.done("t_0000000a", "if-checker")
+        self.patch_card(card, runs=[{"outcome": "completed", "summary": "7 met"}])
+        mine = self.scratch(card)
+        self.lock(mine.parent)
+        self.assertEqual(self.ok("check-verdict", "--issue", "19", "--card", card), {
+            "card": card, "issue": 19, "verdict": None, "summary": "7 met",
+            "scratchRemoved": False, "warnings": [
+                f"the summary of check card {card} is not the neutral text of 12.53; "
+                "a later check can read it",
+                f"cannot remove {mine}: Permission denied"]})
 
     def test_leaves_a_file_and_a_symbolic_link_alone(self):
         target = self.work / "target"

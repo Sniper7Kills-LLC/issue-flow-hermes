@@ -225,6 +225,30 @@ class CheckerUnattendedTest(TextCase):
         ])
 
 
+class CheckerSummaryTest(TextCase):
+    """Hermes shows each summary to later cards of the profile, so it holds no result (12.53)."""
+
+    TEXT = "Check done. The verdict is in the metadata."
+
+    def test_the_skill_gives_the_text_the_reason_and_the_rule_on_other_results(self):
+        skill = read("issue-flow-checker/SKILL.md")
+        self.assert_rules(skill[skill.index("\n## Return contract"):], [
+            f'Call `kanban_complete(summary="{self.TEXT}", metadata=<the verdict object>)`.',
+            f"The `summary` is always this text, whatever the result is: {self.TEXT} Hermes shows "
+            "the `summary` to later cards of your profile, so a result there would reach the next "
+            "check of the same commit.",
+        ])
+        self.assert_rules(between(skill, "## Hard limits", "## "), [
+            "**A result of another check is no evidence.** The context of your card can show one "
+            'in the list "Recent work", because older cards still have counts there. Do not use '
+            "it, and do not name it.",
+        ])
+
+    def test_the_text_of_the_skill_is_the_constant_of_cards_py(self):
+        source = (SKILLS / "issue-flow-pm/scripts/cards.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r'^NEUTRAL_SUMMARY = "(.*)"$', source, re.M), [self.TEXT])
+
+
 class CriteriaListTest(TextCase):
     """How to write criteria, and the places that send a reader there (12.29)."""
 
