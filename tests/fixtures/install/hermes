@@ -11,6 +11,7 @@
 #   config get --json KEY           the last value written for KEY (hooks.pre_tool_call: the JSON on
 #                                   the "  pre_tool_call: " line of the hooks: block) as JSON;
 #                                   "KEY: not set" and exit 1 when absent. FAKE_GET_FAIL set: exit 1.
+#                                   FAKE_GET_WARNS set: a line on stderr too.
 #                                   FAKE_SET_DROPS set: `config set hooks.pre_tool_call` writes
 #                                   nothing and exits 0 (a write that does not read back).
 #   tools list [--platform P]       prints the toolset state in the real `hermes tools list` format,
@@ -70,6 +71,7 @@ PY
     ;;
   "config get")
     [ -z "${FAKE_GET_FAIL:-}" ] || { echo "fake hermes: config get failed" >&2; exit 1; }
+    [ -z "${FAKE_GET_WARNS:-}" ] || echo "fake hermes: a warning" >&2
     key="${@: -1}"
     python3 - "${HERMES_HOME:?}/config.yaml" "$key" <<'PY'
 import json, os, sys

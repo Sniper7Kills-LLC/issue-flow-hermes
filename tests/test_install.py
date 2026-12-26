@@ -3434,6 +3434,32 @@ class GuardEntries(RecordBase):
         self.ok("--update")
         self.assertEqual(self.hooks(PM), [self.new_entry(PM)])
 
+    def test_a_run_that_cannot_read_the_list_keeps_what_the_failed_run_recorded(self):
+        self.new_matcher("one")
+        self.stopped_halfway()
+        self.assertEqual(self.run_install("--update", env={"FAKE_GET_FAIL": "1"}).returncode, 1)
+        self.assertEqual(self.record()["unfinished"]["guards"], self.sums("one"))
+        self.source(("\nGUARD_MATCHER='one|", "\nGUARD_MATCHER='two|"), ("\nPLANNING_MATCHER='one|", "\nPLANNING_MATCHER='two|"))
+        self.assertEqual(self.open_lines(self.ok("--update")), [])
+        self.assertEqual(self.record()["guards"], self.sums("two"))
+
+    def test_a_warning_of_hermes_beside_the_list_is_no_failure(self):
+        self.new_matcher()
+        r = self.run_install("--update", env={"FAKE_GET_WARNS": "1"})
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, self.installed_line()))
+        self.assertEqual(self.record(), self.finished(self.sha, guards=self.sums()))
+
+    def test_a_profile_without_a_role_keeps_the_checksum_of_the_entry_in_place(self):
+        self.profile("if-old").mkdir()
+        entries = [dict(self.guard_entry("if-qa"), timeout=n) for n in (1, 2)]
+        old, new = map(entry_sum, entries)
+        for entry, want in zip(entries, (old, new)):
+            with self.subTest(timeout=entry["timeout"]):
+                self.set_hooks("if-old", [OTHER_HOOK, entry])
+                self.change_record(guards={"if-old": old}, unfinished={"restart": False, "guards": {"if-old": new}})
+                self.ok("--update")
+                self.assertEqual(self.record()["guards"]["if-old"], want)
+
     def test_a_record_of_12_65_ends_well(self):
         old = json.loads(self.applied.read_text())
         del old["guards"], old["skills"]

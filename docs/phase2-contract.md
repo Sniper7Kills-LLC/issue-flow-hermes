@@ -8094,7 +8094,7 @@ While a run writes, and after a run that failed, `unfinished` has the two keys t
 ```
 
 - `unfinished.guards` follows the rule of `unfinished.souls`: the checksum of each entry that this run is going to write. When the entry in place has
-  that checksum, the next run takes it over into `guards`.
+  that checksum, the next run takes it over into `guards`. When a run cannot read the list, it keeps the older `unfinished.guards` of the profile.
 - `unfinished.skills` has the older list and the new one together, for each profile with a skill. The top-level `skills` has the older list.
   A run reads both. So a run after a stop finds each skill that can be in place.
 
@@ -8120,6 +8120,7 @@ command is the one of the guard. The whole entry is compared: `matcher`, `comman
   not written back whole, because `hermes config get` masks a credential and fills in a `${VARIABLE}`. Read from the source of Hermes:
   `get_config_value`, `_set_nested` and `load_config` in `hermes_cli/config.py`.
 - After the write, the list is read back and compared.
+- A warning of `hermes` on stderr beside the list is no failure.
 - The lists are read before the file of `--before-write` runs, so the first write follows that file directly. A stop can therefore come after
   these reads. They change nothing.
 - A dry run reads the lists too, and writes nothing.
@@ -8207,7 +8208,8 @@ The output in 12.69 is of a run before this section and has the older text.
   such a line. The record of a profile without a role, for each of the three keys.
 - `GuardEntries`: another matcher in the source, with the new entry of all three guards between two other entries, the whole record and the calls
   of `hermes`. An edited entry with `--update` and then with `--all`. `timeout` and `fail_closed`. The older run. A failed run, a second one, and a
-  way back. A list that cannot be read, and a write that does not read back. A name in a comment. An `applied.json` of 12.65.
+  way back. A list that cannot be read, also after a failed run, a warning beside it, and a write that does not read back. A name in a comment.
+  A profile without a role, with each of its two checksums in place. An `applied.json` of 12.65.
 - `GoneSkills`: a skill that is removed, one that is renamed, a way back, a way back after two failed runs, and a killed run. A skill of the
   operator stays each time. A record with `../x`, an empty name, `.` and other broken names changes nothing.
 - `OlderRunsAndTheRecord`: both runs with a change, with the output compared to a run without the file. The record before the first change. A run

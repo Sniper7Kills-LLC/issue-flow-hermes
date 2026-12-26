@@ -809,7 +809,9 @@ PY
 # hooks.pre_tool_call of a profile as a JSON list on stdout ("[]" when not set); fails otherwise.
 read_pre_tool_call() { # profile-dir
   local out rc=0
-  out="$(at_home "$1" config get --json hooks.pre_tool_call 2>&1)" || rc=$?
+  # A warning on stderr is no part of the list. Only a call that failed is made again, to see why.
+  out="$(at_home "$1" config get --json hooks.pre_tool_call 2>/dev/null)" || rc=$?
+  if [ "$rc" != 0 ]; then out="$(at_home "$1" config get --json hooks.pre_tool_call 2>&1)" || true; fi
   python3 - "$rc" "$out" <<'PY'
 import json, sys
 rc, out = int(sys.argv[1]), sys.argv[2]
@@ -1312,7 +1314,7 @@ take_lock() {
 # read as one with empty ones. A name that is no profile or no skill is left out, because a skill of the
 # record can be removed.
 read_applied() {
-  local kind p value dst
+  local kind p value dst cur
   [ -f "$APPLIED" ] || return 0
   while read -r kind p value; do
     case "$kind" in
@@ -1366,7 +1368,10 @@ PY
   done
   # plan_guard does the same for the guard entry of a role. A profile that is no role any more has no plan.
   for p in "${!UNFINISHED_GUARDS[@]}"; do
-    is_role "$p" || OLD_GUARDS[$p]="${UNFINISHED_GUARDS[$p]}"
+    if is_role "$p" || [ ! -d "$(profile_dir "$p")" ]; then continue; fi
+    cur="$(read_pre_tool_call "$(profile_dir "$p")")" || continue
+    read -r _ _ value < <(compare_guard "$cur" '{}' -guard.py "${OLD_GUARDS[$p]:-}" "${UNFINISHED_GUARDS[$p]}")
+    OLD_GUARDS[$p]="$value"
   done
   while read -r p; do
     if [ -n "$p" ] && ! is_role "$p" && [ -d "$(profile_dir "$p")" ]; then LEFT+=("$p"); fi
@@ -1403,6 +1408,7 @@ write_unfinished() { # true or false: does the gateway need a restart?
     case "${GUARD_STATE[$p]:-}" in
       equal) old="$new" ;;
       absent|replace) add_row unfinished.guards "$p" "$new" ;;
+      unreadable) add_row unfinished.guards "$p" "${UNFINISHED_GUARDS[$p]:-}" ;;   # the entry in place can be that one
     esac
     add_row guards "$p" "$old"
     add_rows skills "$p" ${OLD_SKILLS[$p]:-}
