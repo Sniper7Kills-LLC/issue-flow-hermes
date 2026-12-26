@@ -1574,6 +1574,73 @@ class ApproveTests(ProcessBase):
         (specs / "review-comments.md").write_text("## c1\nstatus: open\n")
         self.approves()
 
+    # -- the commit that the operator read (contract 12.58) --
+
+    def head(self):
+        return self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+
+    def shown(self):
+        """The `planCommit` of `idea show`; `idea list` gives the same, and both give the whole entry."""
+        out = self.ok("idea", "show", "--slug", "inventory")
+        commit = out["idea"]["planCommit"]
+        self.assertEqual(out["idea"], {**self.entry(), "planCommit": commit})
+        self.assertEqual(self.ok("idea", "list"), {"ideas": [{**self.entry(), "planCommit": commit}]})
+        return commit
+
+    def test_the_plan_commit_is_the_newest_commit_below_docs_specs(self):
+        self.assertIsNone(self.shown())
+        specs = self.planned()
+        plan = self.head()
+        self.assertEqual(self.shown(), plan)
+        self.queue()                                                # questions.json alone
+        (self.dir / "idea.md").write_text("changed\n")
+        self.commit()
+        self.assertNotEqual(self.head(), plan)
+        self.assertEqual(self.shown(), plan)
+        (specs / "features" / "a.md").write_text("# A\nmore\n")
+        self.commit()
+        self.assertEqual(self.shown(), self.head())
+        self.assertNotIn("planCommit", self.entry(), "the registry does not store it")
+
+    def test_an_idea_without_a_planning_folder_has_no_plan_commit(self):
+        self.planned()
+        self.stage(path=str(self.tmp / "gone"))
+        self.assertIsNone(self.ok("idea", "show", "--slug", "inventory")["idea"]["planCommit"])
+        self.assertEqual(self.ok("idea", "list"), {"ideas": [{**self.entry(), "planCommit": None}]})
+
+    def test_the_plan_commit_that_was_read_approves(self):
+        self.planned()
+        plan = self.head()
+        self.queue()                                                # a commit of questions.json alone after the reading
+        head = self.head()
+        self.assertNotEqual(head, plan)
+        out = self.ok("idea", "approve", "--slug", "inventory", "--commit", plan.upper())
+        self.assertEqual(out, {"slug": "inventory", "commit": head, "seq": 3})
+        self.assertEqual(self.entry()["approvedCommit"], head)
+
+    def test_an_older_plan_commit_is_refused_and_nothing_changes(self):
+        specs = self.planned()
+        read = self.head()
+        (specs / "features" / "a.md").write_text("# A\nprivate\n")
+        self.commit()
+        now = self.head()
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", "--commit", read),
+                         f"projects.py: the plan changed since you read it at {read[:7]}; it is at {now[:7]} now, "
+                         "read it again\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        self.ok("idea", "approve", "--slug", "inventory", "--commit", now)
+
+    def test_a_bad_commit_is_a_bad_argument(self):
+        self.planned()
+        registry = self.registry.read_bytes()
+        for value in ("", "HEAD", "a" * 39, "a" * 65, "g" * 40, "a" * 40 + "\n"):
+            with self.subTest(value=value):
+                self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", f"--commit={value}"),
+                                 "projects.py: --commit is not valid: 40 to 64 hexadecimal characters\n")
+        self.assertEqual(self.registry.read_bytes(), registry)
+        self.assertEqual(self.rooms.kinds(self.room).count("message.user"), 1)
+
 
 def amend_text(sha, text, number=1, pm="pm"):
     """The AMEND message of contract 12.33, written out here and not taken from the script."""

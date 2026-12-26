@@ -4,7 +4,7 @@
     POST /ideas/{slug}/questions/request   -> projects.py idea questions --slug S --request
     POST /ideas/{slug}/answers             -> projects.py idea answer --slug S --answers-file=<temporary file>
     POST /ideas/{slug}/plan                -> projects.py idea plan --slug S [--force]
-    POST /ideas/{slug}/approve -> projects.py idea approve --slug S
+    POST /ideas/{slug}/approve -> projects.py idea approve --slug S --commit SHA
     POST /ideas/{slug}/continue            -> projects.py idea continue --slug S
 
 POST /ideas/{slug}/hand-off (contract 12.32) has the class HandOffRoute.
@@ -116,6 +116,7 @@ class Fake(PluginBase):
 
 GOOD = {"answers": [{"id": "Q1", "option": "a", "text": None}, {"id": "Q12", "option": None, "text": "Our own way."}],
         "note": "Thanks.\nSecond line é 日本"}
+READ = {"commit": "1a2b3c4d" * 5}
 
 
 class QuestionRoutes(Fake):
@@ -157,7 +158,7 @@ class QuestionRoutes(Fake):
         for message, status in cases:
             with self.subTest(message=message), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": message}):
                 for call in (lambda: self.api.get_idea_questions("inventory"), lambda: self.api.request_idea_questions("inventory"),
-                             lambda: self.api.plan_idea("inventory", None), lambda: self.api.approve_idea("inventory")):
+                             lambda: self.api.plan_idea("inventory", None), lambda: self.api.approve_idea("inventory", READ)):
                     err = self.error(call)
                     self.assertEqual((err.status, err.detail), (status, message))
 
@@ -249,17 +250,29 @@ class PlanAndApproveRoutes(Fake):
             with self.subTest(body=body):
                 self.fails_with(400, self.api.plan_idea, "inventory", body)
 
-    def test_approve_is_one_call(self):
+    def test_approve_is_one_call_and_hands_the_commit_on(self):
         seen = self.timeouts()
-        self.assertEqual(self.api.approve_idea("inventory"), {"ok": True})
-        self.assertEqual([self.tail(r) for r in self.runs()], [["idea", "approve", "--slug", "inventory"]])
+        self.assertEqual(self.api.approve_idea("inventory", READ), {"ok": True})
+        self.assertEqual([self.tail(r) for r in self.runs()],
+                         [["idea", "approve", "--slug", "inventory", "--commit", READ["commit"]]])
         self.assertEqual(seen, [self.api.IDEA_ADD_TIMEOUT])
 
-    def test_approve_gives_409_and_the_line_of_the_script_for_uncommitted_changes(self):
-        line = "projects.py: the planning folder has uncommitted changes: docs/specs/spec.md"
-        with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
-            err = self.error(self.api.approve_idea, "inventory")
-        self.assertEqual((err.status, err.detail), (409, line))
+    def test_approve_without_a_commit_or_with_a_bad_one_is_a_422(self):
+        for body in (None, {}, [], "x", {"commit": None}, {"commit": 5}, {"commit": ""}, {"commit": "HEAD"},
+                     {"commit": "a" * 39}, {"commit": "a" * 65}, {"commit": "g" * 40}, {"commit": "a" * 40 + "\n"},
+                     {"commit": "--force"}):
+            with self.subTest(body=body):
+                err = self.error(self.api.approve_idea, "inventory", body)
+                self.assertEqual((err.status, err.detail),
+                                 (422, "commit is not valid: 40 to 64 hexadecimal characters"))
+        self.assertEqual(self.runs(), [])
+
+    def test_approve_gives_409_and_the_line_of_the_script(self):
+        for line in ("projects.py: the planning folder has uncommitted changes: docs/specs/spec.md",
+                     "projects.py: the plan changed since you read it at 1a2b3c4; it is at 5d6e7f8 now, read it again"):
+            with self.subTest(line=line), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
+                err = self.error(self.api.approve_idea, "inventory", READ)
+                self.assertEqual((err.status, err.detail), (409, line))
 
     def test_continue_is_one_call_and_has_no_body(self):
         seen = self.timeouts()
@@ -356,7 +369,8 @@ class InterviewRoutes(Fake):
                 self.assertEqual(err.detail, message)
                 if status:
                     self.assertEqual(err.status, status)
-        for call in (self.api.get_idea_questions, self.api.request_idea_questions, self.api.approve_idea,
+        for call in (self.api.get_idea_questions, self.api.request_idea_questions,
+                     lambda slug: self.api.approve_idea(slug, READ),
                      self.api.continue_idea, lambda slug: self.api.plan_idea(slug, None),
                      lambda slug: self.api.post_idea_answers(slug, GOOD)):
             with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": cases[0][0]}):
@@ -394,7 +408,7 @@ class RouterLayer(Fake):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(c.post(f"{b}/inv/plan").status_code, 200)
         self.assertEqual(c.post(f"{b}/inv/plan", json={"force": True}).status_code, 200)
-        self.assertEqual(c.post(f"{b}/inv/approve").status_code, 200)
+        self.assertEqual(c.post(f"{b}/inv/approve", json=READ).status_code, 200)
         self.assertEqual(c.post(f"{b}/inv/continue").json(), {"ok": True})
         runs = self.runs()
         self.assertEqual([self.tail(r)[:2] for r in runs], [["idea", "questions"], ["idea", "questions"], ["idea", "answer"],
@@ -402,6 +416,17 @@ class RouterLayer(Fake):
                                                            ["idea", "continue"]])
         self.assertEqual(json.loads(runs[2]["answers"]), GOOD)
         self.assertEqual(["--force" in r["argv"] for r in runs[3:5]], [False, True])
+
+    def test_the_approve_route_without_a_commit_is_a_422_over_http_and_rpc(self):
+        c, b = self.client, self.base
+        detail = "commit is not valid: 40 to 64 hexadecimal characters"
+        for body in (None, {}, {"commit": "HEAD"}):
+            with self.subTest(body=body):
+                r = c.post(f"{b}/inv/approve", json=body)
+                self.assertEqual((r.status_code, r.json()), (422, {"detail": detail}))
+                self.assertEqual(self.api.dispatch("POST", "/ideas/inv/approve", body), (422, {"detail": detail}))
+        self.assertEqual(c.post(f"{b}/inv/approve", json=["x"]).status_code, 422)
+        self.assertEqual(self.runs(), [])
 
     def test_the_start_route_and_the_interview_body(self):
         c, b = self.client, self.base
@@ -426,7 +451,7 @@ class RouterLayer(Fake):
         self.assertEqual(r.status_code, 400)
         self.assertEqual(self.runs(), [])
         with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": "projects.py: the team is still working"}):
-            for r in (c.post(f"{b}/inv/answers", json=GOOD), c.post(f"{b}/inv/plan"), c.post(f"{b}/inv/approve"),
+            for r in (c.post(f"{b}/inv/answers", json=GOOD), c.post(f"{b}/inv/plan"), c.post(f"{b}/inv/approve", json=READ),
                       c.post(f"{b}/inv/continue"),
                       c.post(f"{b}/inv/questions/request")):
                 self.assertEqual((r.status_code, r.json()["detail"]), (409, "projects.py: the team is still working"))
@@ -620,7 +645,7 @@ class TicketOnStdin(TicketServerBase):
         self.api.list_ideas()
         self.assertEqual(self.events(), [], "idea list asks for no ticket")
         self.api.get_idea("a"); self.api.delete_idea("a", True); self.api.get_idea_questions("a"); self.api.request_idea_questions("a")
-        self.api.plan_idea("a"); self.api.approve_idea("a"); self.api.start_idea("a"); self.api.continue_idea("a")
+        self.api.plan_idea("a"); self.api.approve_idea("a", READ); self.api.start_idea("a"); self.api.continue_idea("a")
         self.api.restart_idea("a"); self.api.wake_idea("a")
         self.api.post_idea_answers("a", GOOD)
         self.api.add_idea({"client": "acme", "slug": "a", "kickoff": "Hi"})
