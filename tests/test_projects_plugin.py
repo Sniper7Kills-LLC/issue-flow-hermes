@@ -1023,7 +1023,7 @@ class RouterLayer(PluginBase):
                  ("POST", "/ideas/{slug}/hand-off"), ("POST", "/ideas/{slug}/amend"),
                  ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
                  ("POST", "/ideas/{slug}/spec/comments"), ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")}
-        remote = {("GET", "/projects/{slug}/remote")}        # contract 12.21
+        remote = {("GET", "/projects/{slug}/remote"), ("GET", "/machines")}        # contracts 12.21 and 12.35
         remote |= {("GET", "/projects/{slug}/parked/{card}"),       # contract 12.22
                    ("POST", "/projects/{slug}/parked/{card}/answer")}
         self.assertEqual(found, first_version | added | spec | pm | ideas | remote)
@@ -1713,7 +1713,7 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
                                 ("DELETE", "/clients/{}"), ("GET", "/settings"), ("PUT", "/settings"),
                                 ("GET", "/discord/channels"), ("POST", "/discord/channels"),
-                                ("GET", "/github/owners"), ("GET", "/projects/{}/spec"),
+                                ("GET", "/github/owners"), ("GET", "/machines"), ("GET", "/projects/{}/spec"),
                                 ("GET", "/projects/{}/spec/page"), ("POST", "/projects/{}/spec/comments"),
                                 ("DELETE", "/projects/{}/spec/comments/{}"), ("GET", "/projects/{}/pm-session"),
                                 ("GET", "/ideas"), ("GET", "/ideas/{}"), ("POST", "/ideas"), ("DELETE", "/ideas/{}"),
@@ -2187,6 +2187,23 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["removedAtOnce"], {"one": True, "two": True})
         self.assertEqual(t["after"], {"one": False, "two": True})
 
+    def check_hand_off_machine(self, m):
+        """Contract 12.35: the choice of the machine, and a plan whose repositories are all retired."""
+        self.assertEqual(m["none"], {"asked": ["GET", "/machines"], "choice": False, "create": True})
+        self.assertFalse(m["failed"]["choice"])
+        self.assertIn("No machine list.", m["failed"]["text"])
+        self.assertEqual([(o["value"], o["label"]) for o in m["options"]],
+                         [("local", "This machine"), ("thebeast", "The Beast"), ("aibox", "AI box")])
+        self.assertEqual(m["first"], "local")
+        question = "Create 2 repositories on GitHub and register 2 projects?"
+        self.assertIn(question + " The new projects go to The Beast. Confirm", m["confirm"])
+        self.assertIn(question + " Confirm", m["local"])
+        self.assertEqual(m["call"], [["POST", "/ideas/stock/hand-off",
+                                      {"discordCreate": False, "machine": "thebeast"}, 3100000]])
+        self.assertEqual(m["localCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+        self.assertIn("Update the projects from this plan?", m["retired"])
+        self.assertEqual(m["retiredCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+
     def check_idea_process(self):
         """Contract 12.8 and 12.9: the six stages, the current one marked, the sentence for each case, the list row, the old backend."""
         hand = self.sc["handOff"]
@@ -2242,6 +2259,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(hand["done"][1:], [None, "Projects ✓ (done)"])
         self.assertEqual(hand["links"], [[True, ["widgets"]], ["widgets", "gadgets"],
                                          [True, ["gadgets"]], ["widgets", "gadgets"]])
+        self.check_hand_off_machine(hand["machine"])
         amend = ["POST", "/ideas/stock/amend", {"text": "  Keep the API.\n"}, 200000]
         self.assertEqual(len(hand["amend"]), 2)
         self.assertIn("has a project already", hand["partial"])
