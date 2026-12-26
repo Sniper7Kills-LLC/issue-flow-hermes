@@ -5347,7 +5347,11 @@ Every rule of 11.6 "Cleanup" holds. The plugin version stays `0.5.0` (12.32).
 - `tests/test_handoff.py` `OtherMachine`: a failed transfer, then a run with `--machine local`, then
   one with `--machine thebeast`, with the whole entry of the idea and of each project after each
   run; `set --owner local` and the next run; the whole object of the dry run with a project that
-  waits; a retired entry whose project has `sendTo`. `DryRun` and `RetiredDryRun`: `sendTo` is null.
+  waits; a retired entry whose project has `sendTo`. A whole entry has its `addedAt`: each later run
+  keeps it here, and the entry on the other machine has a time of its own. `DryRun` and
+  `RetiredDryRun`: `sendTo` is null.
+- The git configuration of `Base` in `tests/test_projects.py` switches the background maintenance of
+  git off. It can change a repository between two snapshots of a test.
 - `DesktopHalf` with `driver.mjs`: the row, the choice, the request and the question for one project
   that waits; a new repository beside it; no project that waits; another chosen machine; a machine
   that is not saved; two machines; a list of machines that comes after the preview, and one that

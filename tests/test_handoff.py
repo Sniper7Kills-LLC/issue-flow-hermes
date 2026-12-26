@@ -850,7 +850,7 @@ class Failures(WriteBase):
     def test_without_a_git_identity(self):
         config = self.tmp / "gitconfig"
         text = config.read_text()
-        config.write_text("[init]\n\tdefaultBranch = main\n")
+        config.write_text(text.replace("[user]\n\tname = T\n\temail = t@example.com\n", ""))
         # The fake GitHub needs an identity for its own commit, so the repository is there before the run.
         env = {f"GIT_{who}_{what}": "t@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
         subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--internal",
@@ -1063,23 +1063,40 @@ class OtherMachine(WriteBase):
         (self.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
             {"id": "thebeast", "kind": "ssh", "label": "The Beast", "host": "10.0.0.2", "user": "will",
              "remoteHermesPath": str(fix / "hermes")}]}))
+        self.there = self.box / "issue-flow" / "projects.json"
+        self.times = {}     # (registry, slug): the `addedAt` that the entry must keep
+        self.start = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def registered(self, registry):
-        data = json.loads(registry.read_text()) if registry.exists() else {"projects": []}
-        return [{k: v for k, v in p.items() if k != "addedAt"} for p in data["projects"]]
+        """The whole entries of one registry. The time of a new entry is one of this test."""
+        projects = json.loads(registry.read_text())["projects"]
+        for project in projects:
+            if (registry, project["slug"]) not in self.times:
+                self.assertRegex(project["addedAt"], r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+                self.assertGreaterEqual(project["addedAt"], self.start)
+                self.times[registry, project["slug"]] = project["addedAt"]
+        return projects
 
-    def entry(self, number, path, owner, **more):
-        """The whole registry entry of one project, without its time."""
+    def make_old(self, registry):
+        """Give each entry an old time of its own. A run that writes a new time is then seen in the same second."""
+        data = json.loads(registry.read_text())
+        for n, project in enumerate(data["projects"]):
+            project["addedAt"] = self.times[registry, project["slug"]] = f"2001-01-01T00:00:0{n}Z"
+        registry.write_text(json.dumps(data))
+
+    def entry(self, number, path, owner, registry, **more):
+        """The whole registry entry of one project."""
         client, repo = REPOSITORIES[number].split("/")
         return {"slug": SLUGS[number], "client": client, "path": str(path), "board": f"if-{SLUGS[number]}",
                 "forge": {"type": "github", "owner": client, "repo": repo}, "discordChannel": None,
-                "notifyTarget": None, "owner": owner, "idea": "inventory", "component": NAMES[number], **more}
+                "notifyTarget": None, "addedAt": self.times.get((registry, SLUGS[number])), "owner": owner,
+                "idea": "inventory", "component": NAMES[number], **more}
 
     def assert_here(self, *owners, status="handed-off", waits=None):
         """The whole entry of the idea and of each project on this machine. `waits` is the number of the one
         project that still waits for its transfer."""
         self.assertEqual(self.registered(self.registry), [
-            self.entry(n, self.clone(n), owner, **({"sendTo": "thebeast"} if n == waits else {}))
+            self.entry(n, self.clone(n), owner, self.registry, **({"sendTo": "thebeast"} if n == waits else {}))
             for n, owner in enumerate(owners)])
         sha = self.head()
         self.assertEqual(self.idea(), {
@@ -1087,11 +1104,16 @@ class OtherMachine(WriteBase):
             "status": status, "projects": SLUGS[:len(owners)], "copies": dict.fromkeys(NAMES[:len(owners)], sha),
             **({"handedOffCommit": sha} if status == "handed-off" else {})})
 
+    def assert_there(self, count):
+        """The whole entry of each of the first `count` projects on the other machine."""
+        self.assertEqual(self.registered(self.there), [
+            self.entry(n, self.box_src / REPOSITORIES[n].split("/")[0] / SLUGS[n], "local", self.there)
+            for n in range(count)])
+
     def assert_on_both(self):
         """The whole state of both registries after each project moved."""
         self.assert_here(*["thebeast"] * 3)
-        self.assertEqual(self.registered(self.box / "issue-flow" / "projects.json"), [
-            self.entry(n, self.box_src / REPOSITORIES[n].split("/")[0] / SLUGS[n], "local") for n in range(3)])
+        self.assert_there(3)
 
     def moved(self, **more):
         return self.output(**{"machine": "thebeast", "moved": NAMES, **more})
@@ -1107,6 +1129,8 @@ class OtherMachine(WriteBase):
     def test_each_project_is_owned_there_and_stays_listed_here(self):
         self.assertEqual(self.ok(*self.TO), self.moved(done=NAMES))
         self.assert_on_both()
+        self.make_old(self.registry)
+        self.make_old(self.there)
         self.assertEqual(self.ok(*self.TO), self.moved(skipped=NAMES, moved=[]))
         self.assert_on_both()
 
@@ -1153,6 +1177,8 @@ class OtherMachine(WriteBase):
         self.fails_after("inventory-web", reason, 1, *self.TO, status="approved", done=NAMES[:1],
                          projects=SLUGS[:2], machine="thebeast", moved=NAMES[:1])
         self.assert_here("thebeast", "local", status="approved", waits=1)
+        self.assert_there(1)
+        self.make_old(self.registry)
 
     def test_a_failed_transfer_is_finished_by_the_next_run(self):
         self.fail_the_second_transfer()
@@ -1166,19 +1192,20 @@ class OtherMachine(WriteBase):
         self.assertEqual(self.ok(*local), self.output(
             status="approved", done=NAMES[2:], skipped=NAMES[:2], warnings=[self.WAITS]))
         self.assert_here("thebeast", "local", "local", status="approved", waits=1)
+        self.make_old(self.registry)
         self.assertEqual(self.ok(*local), self.output(status="approved", skipped=NAMES, warnings=[self.WAITS]))
         self.assert_here("thebeast", "local", "local", status="approved", waits=1)
 
         (self.used / "keep.txt").unlink()
         self.assertEqual(self.ok(*self.TO), self.moved(skipped=NAMES, moved=NAMES[1:2]))
         self.assert_here("thebeast", "thebeast", "local")
+        self.assert_there(2)
 
     def test_set_owner_local_keeps_a_project_that_waits_here(self):
         self.fail_the_second_transfer()
         self.ok(*self.RUN)
         out = self.ok("set", "--slug", SLUGS[1], "--owner", "local")
-        out["project"].pop("addedAt")
-        self.assertEqual(out, {"project": self.entry(1, self.clone(1), "local")})
+        self.assertEqual(out, {"project": self.entry(1, self.clone(1), "local", self.registry)})
         self.assert_here("thebeast", "local", "local", status="approved")
         self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
         self.assert_here("thebeast", "local", "local")
