@@ -181,11 +181,19 @@ class ProjectsError(Exception):
 
 # ---- process helpers ------------------------------------------------------------------------
 
-def scrub(text):
-    """Hide credentials in a URL (`https://user:token@host`) before the text is printed.
+AFTER_URL = ";:,.)]}>'\"`"       # what can close a URL in a sentence
 
-    The user part ends at the last `@` before the path: a password can hold an `@` that is not escaped."""
-    return re.sub(r"(://)[^/\s]+@", r"\1***@", text)
+
+def scrub(text):
+    """Hide credentials in a URL (`https://user:token@host/x?token=y`) before the text is printed.
+
+    The user part ends at the last `@` before the path: a password can hold an `@` that is not escaped.
+    The query and the fragment are taken out, because a token can stand there (contract 12.64)."""
+    def without_query(match):
+        rest = match.group(2)       # up to the next white space, so it can hold the punctuation of the sentence
+        return match.group(1) + rest[len(rest.rstrip(AFTER_URL)):]
+
+    return re.sub(r"(://[^\s?#]*)[?#](\S*)", without_query, re.sub(r"(://)[^/\s]+@", r"\1***@", text))
 
 
 def hermes_bin():
@@ -3269,6 +3277,48 @@ def names_one_repository(one, other):
     return one == other or key(one) is not None and key(one) == key(other)
 
 
+def shown_address(url):
+    """The remote URL without its user and password, up to the first `?` or `#` (contract 12.59 and 12.64)."""
+    head = re.split(r"[?#]", url, maxsplit=1)[0]
+    # An `@` after that place is a part of the query, or the end of a password that holds a `?` or a `#`. Then `head`
+    # can hold the start of the password, so it is shown only when it is a host and a path and nothing else.
+    if "@" in url[len(head):] and not re.match(r"[a-z][a-z0-9+.-]*://[^@:/]+(?::\d+)?/[^@/]+/[^@/]+/?$", head, re.I):
+        return "***"
+    # Up to the last `@`: a password can hold an `@` or a `/` that is not escaped.
+    return re.sub(r"^(?:([a-z][a-z0-9+.-]*://).*@|[^@/]+@(?=[^:/]+:))", r"\1", head, flags=re.I)
+
+
+def other_repository(who, reads, repository):
+    """Why `who` must not be used for `owner/name` on GitHub, or None. `reads` is the address after `insteadOf`.
+
+    `insteadOf` in the git configuration can send each read and each push to another repository (contract 12.64).
+    """
+    if names_one_repository(reads, clone_url(repository)):
+        return None
+    return (f"{who} reads another repository than {repository}: {shown_address(reads)}; "
+            "look for insteadOf in the git configuration")
+
+
+def other_address(path, repository):
+    """Why a hand-off would use another repository than `owner/name`, or None. It writes nothing and opens no connection.
+
+    A clone at `path` decides. Without one, git says which address it would clone.
+    """
+    reads = origin_url(path) if is_git_repo(path) else None
+    if reads:
+        return other_repository(f"the clone at {path}", reads, repository)
+    # In `/`, so that the configuration of no repository counts.
+    reads = run([git_bin(), "ls-remote", "--get-url", clone_url(repository)], cwd="/").stdout.strip()
+    return other_repository("git", reads, repository)
+
+
+def refuse_other_repository(path, repository):
+    """Refuse a clone whose `origin` is not `owner/name` on GitHub (contract 12.64)."""
+    reason = other_repository(f"the clone at {path}", origin_url(path) or "", repository)
+    if reason:
+        raise ProjectsError(reason)
+
+
 def refuse_other_push_address(path):
     """Refuse a clone that pushes `origin` to another repository than it reads (contract 12.59).
 
@@ -3278,10 +3328,8 @@ def refuse_other_push_address(path):
     # git applies `pushurl`, `insteadOf` and `pushInsteadOf` here, as in a push.
     for url in git_text(path, "remote", "get-url", "--push", "--all", "origin").splitlines():
         if reads is None or not names_one_repository(url, reads):
-            # Up to the last `@`: a password can hold an `@` or a `/` that is not escaped.
-            shown = re.sub(r"^(?:([a-z][a-z0-9+.-]*://).*@|[^@/]+@(?=[^:/]+:))", r"\1", url, flags=re.I)
-            raise ProjectsError(f"the clone at {path} pushes origin to another address than it reads: {shown}; "
-                                "remove remote.origin.pushurl first")
+            raise ProjectsError(f"the clone at {path} pushes origin to another address than it reads: "
+                                f"{shown_address(url)}; remove remote.origin.pushurl first")
 
 
 def git_push(path, *args):
@@ -3943,13 +3991,30 @@ def idea_folder(folder, name, client):
 def layout_commits(folder):
     """The full ids of the commits of the folder that changed the layout and hold one, newest first (contract 12.61).
 
-    Every ref counts, and also a commit whose change a merge dropped. Raises ProjectsError when git fails.
+    Every ref counts, so also those of `keep_approved_commits`, and also a commit whose change a merge dropped.
+    Raises ProjectsError when git fails.
     """
     where = f"docs/specs/{LAYOUT_FILE}"
     git = [git_bin(), *NO_REPLACE, "-C", str(folder)]
+    # `.git/info/grafts` hides parents, and NO_REPLACE does not switch it off (contract 12.64).
+    env = dict(os.environ, GIT_GRAFT_FILE=os.devnull)
     # Not `git log`: the config of the folder can change what it shows.
-    changed = run([*git, "rev-list", "--all", "--full-history", "--date-order", "--", where]).stdout.split()
-    return [commit for commit in changed if run([*git, "ls-tree", commit, "--", where]).stdout]
+    changed = run([*git, "rev-list", "--all", "--full-history", "--date-order", "--", where], env=env).stdout.split()
+    return [commit for commit in changed if run([*git, "ls-tree", commit, "--", where], env=env).stdout]
+
+
+def keep_approved_commits(folder, commits):
+    """Write one ref for each of these commits that the folder has (contract 12.64).
+
+    `idea remove` deletes the list of the registry, and a rewritten history leaves the commits without a branch.
+    Raises ProjectsError when git cannot write a ref.
+    """
+    for commit in commits:
+        if (isinstance(commit, str) and FULL_COMMIT.fullmatch(commit)
+                and run([git_bin(), *NO_REPLACE, "-C", str(folder), "cat-file", "-e", f"{commit}^{{commit}}"],
+                        check=False).returncode == 0):
+            # --no-deref: a symbolic ref of this name must not move a branch.
+            git_text(folder, *NO_HOOKS, "update-ref", "--no-deref", f"{APPROVED_REFS}{commit}", commit)
 
 
 def idea_set_context(home, room_id, context):
@@ -5127,11 +5192,13 @@ def cmd_idea_approve(home, args):
             # Without a plan in git, `refuse_unapprovable` names the files. So git failed, and nothing was compared.
             raise ProjectsError(f"the commit of the plan cannot be read in {folder}; run the same command again")
         # The commit that this approval replaces is not in the list yet when an older version stored it.
-        commits = [*(entry.get("approvedCommits") or []), entry.get("approvedCommit"), sha]
+        listed = [*(entry.get("approvedCommits") or []), entry.get("approvedCommit"), sha]
+        commits = [commit for commit in dict.fromkeys(listed) if commit]
+        keep_approved_commits(folder, commits)
         message = STAGE_APPROVED_MESSAGE.format(sha=sha, pm=pm)
         seq = idea_send(home, entry, idea_event_id(entry["room"], "approved", message), message)
         idea_store(home, entry["slug"], drop=("amending",), stage="approved", status="approved", approvedCommit=sha,
-                   approvedCommits=[commit for commit in dict.fromkeys(commits) if commit])
+                   approvedCommits=commits)
     return {"slug": entry["slug"], "commit": sha, "seq": seq}
 
 
@@ -5139,6 +5206,7 @@ def refuse_unapprovable(folder, commit):
     """Refuse a plan whose commit to approve does not hold the files that the operator read (contract 12.56).
 
     `git status` leaves out a file that the index marks as unchanged, so the content is compared, too (12.57).
+    A feature file that no entry names is refused, too (12.64).
     """
     plan = read_plan(folder, commit)
 
@@ -5159,6 +5227,7 @@ def refuse_unapprovable(folder, commit):
     # A change outside docs/specs is no part of the plan.
     changed = [path for path in uncommitted_files(folder) if path.startswith("docs/specs/")]
     refuse_uncommitted(list(dict.fromkeys(changed + [f"docs/specs/{name}" for name in used if differs(name)])))
+    refuse_unnamed_files(plan)
 
 
 def cmd_idea_amend(home, args):
@@ -5197,6 +5266,7 @@ def send_amendment(home, entry, number, sha, text, pm):
 # ---- the layout of a plan and the dry run of its hand-off (contract 12.31) ------------------
 
 LAYOUT_FILE = "repositories.json"      # in docs/specs of the planning folder
+APPROVED_REFS = "refs/issue-flow/approved/"     # in the planning folder: one ref for each approved commit
 FULL_COMMIT = re.compile(r"[0-9a-f]{40,64}")
 LAYOUT_VISIBILITIES = {"private": "private", "internal": "internal", "public": "public", "mirrored": "private"}
 LAYOUT_BRANCH_MODELS = ("trunk", "dev-and-live")
@@ -5491,7 +5561,7 @@ def has_private(data, idea, layout, default_owner):
 
     Retired entries count, too: the plan still names their repositories. The visibility of a repository that has
     no entry any more is not known to the plan, so it counts as private. A private entry of an earlier plan counts
-    without a project, too: its feature files can still be there.
+    without a project, too: other files of the plan can still tell of it.
     """
     projects = idea_projects(data, idea)
     known = {project.get("slug") for project in projects} | {entry["slug"] for entry in layout}
@@ -5601,14 +5671,17 @@ def entry_state(data, idea, entry, path):
         return "retired", None, project and project.get("path"), None
     if project:
         try:
-            return "project", None, project.get("path"), view_repository(repository)[1]
+            visibility = view_repository(repository)[1]
         except ProjectsError as error:
             return "refused", str(error), project.get("path"), None
+        reason = other_address(Path(project.get("path") or ""), repository)
+        return ("refused" if reason else "project"), reason, project.get("path"), visibility
     state, visibility = repository_state(repository, idea["slug"])
     if state == "commits":
         return "refused", f"{repository} exists and has commits; it is not a project of this idea", path, visibility
     visibility = visibility or entry["visibility"]
-    reason = more_open(entry, visibility) or taken_by_another(data, entry, path)
+    reason = (more_open(entry, visibility) or taken_by_another(data, entry, path)
+              or other_address(Path(path), repository))
     return ("refused" if reason else state), reason, path, visibility
 
 
@@ -5720,6 +5793,7 @@ def look_at_plan(home, args):
     if idea_head(folder) != commit:         # the lead can commit while this command reads the plan
         raise ProjectsError("the plan changed while it was read; run the same command again")
     refuse_unapproved(idea, folder, plan)
+    refuse_unnamed_files(plan, ", and approve the change with idea amend")      # an older version approved such a plan
     private = has_private(data, idea, layout, default_owner)
     chosen = layout
     if args.only is not None:
@@ -5865,6 +5939,21 @@ def read_plan(folder, commit):
     used = {"spec.md", LAYOUT_FILE} | layout_files(layout)
     return {name: git_blob(folder, blob) for name, blob in blobs.items()
             if name in used or name.startswith(("features/", "pages/"))}
+
+
+def refuse_unnamed_files(plan, ending=""):
+    """Refuse a plan (as `read_plan` gives it) with a file below features/ that no entry of its layout names.
+
+    The copy of the plan holds each file below features/. Nobody can say who may read such a file, and it can be the
+    one of a private entry that was deleted before the first approval (contract 12.64).
+    """
+    named = layout_files(plan.get(LAYOUT_FILE))
+    # A message is one line, and git accepts a file name with a line break.
+    files = [ODD_CHARS.sub(" ", f"docs/specs/{name}").replace("\n", " ") for name in sorted(plan)
+             if name.startswith("features/") and name not in named]
+    if files:
+        raise ProjectsError(f"no repository of the plan has these files: {', '.join(files)}; "
+                            f"name each one in docs/specs/{LAYOUT_FILE}, or delete it{ending}")
 
 
 def plan_copy(idea, commit, plan):
@@ -6213,6 +6302,16 @@ def names_it(text, repository):
                      text, re.I | re.A) is not None
 
 
+def refuse_other_clone(project, entry, path):
+    """Refuse the clone of a project when it reads another repository than the entry names (contract 12.64).
+
+    Without an entry, the repository is the one of the registry. One that is not on GitHub is refused later.
+    """
+    known = project.get("forge") or {}
+    if known.get("type") == "github":
+        refuse_other_repository(path, entry["repository"] if entry else f"{known.get('owner')}/{known.get('repo')}")
+
+
 def update_copy(project, entry, idea_slug, commit, copy, private):
     """Bring the copy of the main plan in one project to this commit, or remove it (contract 12.54).
 
@@ -6223,6 +6322,7 @@ def update_copy(project, entry, idea_slug, commit, copy, private):
     path = Path(project.get("path") or "")
     if not is_git_repo(path):
         raise ProjectsError(f"there is no clone at {path}")
+    refuse_other_clone(project, entry, path)
     default, heads = origin_heads(path)
     branch = "dev" if "dev" in heads else default
     if branch not in heads:
@@ -6321,7 +6421,10 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
     if state == "create":
         refuse_used_folder(path)
         create_github_repo(*repository.split("/"), entry["visibility"], None)
+    if is_git_repo(path) and origin_url(path):      # `clone_repository` has another text for such a clone
+        refuse_other_repository(path, repository)
     clone_repository(clone_url(repository), path)
+    refuse_other_repository(path, repository)
     # The dry run can be old, and the clone takes time. So the visibility is read again before the push.
     visibility = view_repository(repository)[1]
     reason = more_open(entry, visibility)
@@ -6449,6 +6552,7 @@ def hand_off(home, args):
                     path = Path(project.get("path") or "")
                     if not is_git_repo(path):
                         raise ProjectsError(f"the project runs on {owner!r} and has no clone here")
+                    refuse_other_clone(project, entry, path)        # before the fetch writes into the clone
                     git_text(path, "fetch", "--quiet", "origin")
                 changed, removed, left, who = update_copy(project, entry, idea["slug"], commit, copy, private)
                 if removed:
