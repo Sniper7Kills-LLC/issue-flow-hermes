@@ -309,6 +309,12 @@ def part_plugin():
         rig.send("a mention", PROJECT, seconds=5, mention=True)
         rig.lines("Unauthorized user", "issue-flow-channels:")
 
+    title("plugin 7: the person may use the bot only through group_allowed_chats, a right for the channel")
+    with Rig("plugin-channel", {"group_allowed_chats": [PROJECT]}, plugin=["if-pm"],
+             people={"DISCORD_ALLOWED_CHANNELS": PROJECT}) as rig:
+        rig.send("a mention", PROJECT, seconds=8, mention=True)
+        rig.lines("Unauthorized user", "issue-flow-channels:")
+
 
 # ---- question 5 to 9: the project -------------------------------------------------------------------
 def file_chat(rig, session_id, project, profile="if-pm"):

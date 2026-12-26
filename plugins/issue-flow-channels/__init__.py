@@ -19,6 +19,7 @@ ARCHIVE = 1440          # minutes without a message, as Hermes sets it for its o
 SECONDS = 30            # Hermes sets no limit for this hook, and discord.py waits as long as a rate limit lasts
 SKIP = {"action": "skip", "reason": "issue-flow: a thread was made for the mention"}
 MARKUP = re.compile(r"<(@[!&]?|#)(\d+)>|<a?(:\w+:)\d+>|<(/[^:<>]+):\d+>")
+LINK = re.compile(r"<?https?://(?:\w+\.)?discord(?:app)?\.com/channels/[\w@/]+>?")     # a channel or a message, by its ids
 
 log = logging.getLogger(__name__)       # Hermes loads a plugin below `hermes_plugins`, which gateway.log takes
 
@@ -91,8 +92,9 @@ def thread_name(message):
             return " "
         return "@" + next((user.display_name for user in message.mentions if user.id == int(number)), "unknown-user")
 
+    text = MARKUP.sub(shown, LINK.sub("#channel", message.content or ""))
     # Discord removes a space at the end. Hermes gives the thread its title only while the name is the one it knows.
-    return " ".join(MARKUP.sub(shown, message.content or "").split())[:LENGTH].rstrip() or "Conversation"
+    return " ".join(text.split())[:LENGTH].rstrip() or "Conversation"
 
 
 # ---- the thread ------------------------------------------------------------------------------
@@ -141,12 +143,22 @@ async def mention_starts_a_thread(event=None, gateway=None, **_):
         log.warning("%s: this Hermes has no %s; no thread is made", NAME, missing)
         return None
 
+    def place(thread):
+        return adapter.build_source(
+            chat_id=str(thread), chat_name=f"{source.chat_name} / {name}", chat_type="thread",
+            user_id=source.user_id, user_name=source.user_name, thread_id=str(thread), chat_topic=source.chat_topic,
+            is_bot=source.is_bot, guild_id=source.guild_id, parent_chat_id=source.chat_id, message_id=source.message_id,
+            role_authorized=source.role_authorized, auto_thread_created=True, auto_thread_initial_name=name)
+
     try:
-        allowed = await gateway._authorize_source_prepared(source)
+        if await gateway._authorize_source_prepared(source) is not True:
+            return None         # Hermes refuses the person itself, and its log says so
+        # Hermes asks again for the event in the thread. A right that is only for the channel does not count there.
+        # Discord gives the thread the id of the message.
+        if await gateway._authorize_source_prepared(place(message.id)) is not True:
+            return no_thread("the person may use the bot only in the channel")
     except Exception as error:
         return no_thread(f"the check of the person failed ({reason_of(error)})")
-    if allowed is not True:
-        return None             # Hermes refuses the person itself, and its log says so
 
     try:
         thread = await asyncio.wait_for(message.create_thread(name=name, auto_archive_duration=ARCHIVE), SECONDS)
@@ -155,18 +167,17 @@ async def mention_starts_a_thread(event=None, gateway=None, **_):
     except Exception as error:
         return no_thread(reason_of(error))
 
-    moved = None
+    # The adapter marks an event that it took. It can also refuse one without an error, for example while the gateway
+    # stops. The channel answers only an event that was not taken: no message is lost, and none is answered twice.
+    moved, failed = None, None
     try:
-        moved = dataclasses.replace(event, source=adapter.build_source(
-            chat_id=str(thread.id), chat_name=f"{source.chat_name} / {name}", chat_type="thread",
-            user_id=source.user_id, user_name=source.user_name, thread_id=str(thread.id), chat_topic=source.chat_topic,
-            is_bot=source.is_bot, guild_id=source.guild_id, parent_chat_id=source.chat_id, message_id=source.message_id,
-            role_authorized=source.role_authorized, auto_thread_created=True, auto_thread_initial_name=name))
+        moved = dataclasses.replace(event, source=place(thread.id))
         await adapter.handle_message(moved)
     except Exception as error:
-        # The adapter marks an event that it took. After that mark the channel must not answer too.
-        if getattr(moved, "_gateway_accepted", False) is not True:
-            return no_thread(f"the thread was made, but Hermes did not take the message ({reason_of(error)})")
+        failed = f" ({reason_of(error)})"
+    taken = getattr(moved, "_gateway_accepted", failed is None)
+    if taken is not True:
+        return no_thread("the thread was made, but Hermes did not take the message" + (failed or ""))
     return dict(SKIP)
 
 

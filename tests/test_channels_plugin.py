@@ -76,15 +76,18 @@ class Message:
 class Adapter:
     """`events` has what the gateway gets for an answer. `error` comes before the adapter takes the event."""
 
-    def __init__(self, error=None, late_error=None):
-        self.events, self.error, self.late_error = [], error, late_error
+    def __init__(self, error=None, late_error=None, refuses=False):
+        self.events, self.error, self.late_error, self.refuses = [], error, late_error, refuses
 
     def build_source(self, **fields):
         return Fake(platform=DISCORD, **fields)
 
     async def handle_message(self, event):
+        event._gateway_accepted = False
         if self.error:
             raise self.error
+        if self.refuses:
+            return
         self.events.append(event)
         event._gateway_accepted = True
         if self.late_error:
@@ -100,7 +103,7 @@ class Gateway:
         self.asked.append(source)
         if self.error:
             raise self.error
-        return self.allowed
+        return self.allowed(source) if callable(self.allowed) else self.allowed
 
 
 def source(**change):
@@ -194,15 +197,16 @@ class AMention(Base):
         self.assertEqual({"action": "skip", "reason": "issue-flow: a thread was made for the mention"},
                          self.hook(event, gateway))
         self.assertEqual([((), {"name": "build the login page", "auto_archive_duration": 1440})], event.raw_message.calls)
-        self.assertEqual([event.source], gateway.asked)
+        thread = dict(platform=DISCORD, chat_name="Acme / #widgets / build the login page", chat_type="thread",
+                      user_id=str(PERSON), user_name="Olga", chat_topic="the topic", is_bot=False, guild_id="1000",
+                      parent_chat_id="1300", message_id="7001", role_authorized=True, auto_thread_created=True,
+                      auto_thread_initial_name="build the login page")
+        # The check gets the channel, and then the thread, whose id is the one of the message.
+        self.assertEqual([event.source, Fake(chat_id="7001", thread_id="7001", **thread)], gateway.asked)
         self.assertEqual([Event(
             text="build the login page", raw_message=event.raw_message, message_id="7001", media_urls=["/cache/a.png"],
-            channel_prompt="the prompt of the channel",
-            source=Fake(platform=DISCORD, chat_id="9001", chat_name="Acme / #widgets / build the login page",
-                        chat_type="thread", user_id=str(PERSON), user_name="Olga", thread_id="9001",
-                        chat_topic="the topic", is_bot=False, guild_id="1000", parent_chat_id="1300", message_id="7001",
-                        role_authorized=True, auto_thread_created=True,
-                        auto_thread_initial_name="build the login page"))], adapter.events)
+            channel_prompt="the prompt of the channel", source=Fake(chat_id="9001", thread_id="9001", **thread))],
+            adapter.events)
         self.assertEqual([], self.lines)
 
     def test_works_for_an_entry_without_an_owner(self):
@@ -283,6 +287,12 @@ class WhoMayUseTheBot(Base):
                 self.assertEqual([event.source], gateway.asked)
                 self.assertEqual([], adapter.events)
 
+    def test_a_person_who_may_use_the_bot_only_in_the_channel(self):
+        adapter = Adapter()
+        self.assert_as_today(self.event(), Gateway(adapter, allowed=lambda source: source.chat_type == "group"),
+                             [NO_THREAD + "the person may use the bot only in the channel"])
+        self.assertEqual([], adapter.events)
+
     def test_a_check_that_raises(self):
         adapter = Adapter()
         self.assert_as_today(self.event(), Gateway(adapter, error=RuntimeError(TOKEN)),
@@ -326,6 +336,10 @@ class TheNameOfTheThread(Base):
     def test_no_id_of_a_role_a_channel_an_emoji_or_somebody_unknown(self):
         self.assert_name(f"<@&{ROLE}> <@&61> <@62> <#{OTHER_CHANNEL}> <:ship:63> <a:wave:64> </new:65>",
                          "@editors @unknown-role @unknown-user #channel :ship: :wave: /new")
+
+    def test_no_id_of_a_link_to_a_channel_or_a_message(self):
+        self.assert_name("see https://discord.com/channels/1000/1400/7001, <https://ptb.discord.com/channels/1000/1400> "
+                         "and https://example.com/channels/1", "see #channel, #channel and https://example.com/channels/1")
 
     def test_the_text_of_an_attached_file_is_not_in_the_name(self):
         event = self.event(Message("read this"), text="[Content of notes.txt]:\nsecret\n\nread this")
@@ -410,18 +424,32 @@ class WhenItDoesNotWork(Base):
 
 
 class TheAdapterFailsAfterTheThread(Base):
-    REASON = NO_THREAD + "the thread was made, but Hermes did not take the message (%s)"
+    REASON = NO_THREAD + "the thread was made, but Hermes did not take the message"
 
     def test_the_channel_answers_when_the_adapter_did_not_take_the_event(self):
         adapter = Adapter(error=RuntimeError(TOKEN))
-        self.assert_as_today(self.event(), Gateway(adapter), [self.REASON % "RuntimeError"], threads=1)
+        self.assert_as_today(self.event(), Gateway(adapter), [self.REASON + " (RuntimeError)"], threads=1)
         self.assertEqual([], adapter.events)
 
-    def test_the_channel_answers_when_the_place_cannot_be_made(self):
+    def test_the_channel_answers_when_the_adapter_refuses_the_event_without_an_error(self):
+        adapter = Adapter(refuses=True)
+        self.assert_as_today(self.event(), Gateway(adapter), [self.REASON], threads=1)
+        self.assertEqual([], adapter.events)
+
+    def test_no_thread_is_made_when_the_place_cannot_be_made(self):
         adapter = Adapter()
         adapter.build_source = lambda: None         # a later Hermes with other arguments
-        self.assert_as_today(self.event(), Gateway(adapter), [self.REASON % "TypeError"], threads=1)
+        self.assert_as_today(self.event(), Gateway(adapter), [NO_THREAD + "the check of the person failed (TypeError)"])
         self.assertEqual([], adapter.events)
+
+    def test_an_adapter_without_a_mark_took_the_event_when_it_gives_no_error(self):
+        class Plain(Adapter):
+            async def handle_message(self, event):
+                self.events.append(event)
+
+        adapter = Plain()
+        self.assertEqual(SKIP, self.hook(self.event(), Gateway(adapter)))
+        self.assertEqual(1, len(adapter.events))
 
     def test_the_channel_does_not_answer_too_when_the_adapter_took_the_event(self):
         adapter = Adapter(late_error=RuntimeError(TOKEN))
