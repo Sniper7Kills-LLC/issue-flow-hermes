@@ -703,6 +703,61 @@ class Pushes(TransferBase):
                           "refs/heads/issue/5-x:refs/heads/issue/5-x"])
 
 
+class PushAddress(TransferBase):
+    """Contract 12.59: a transfer pushes only to the repository that it reads."""
+
+    def test_another_push_address_is_refused_before_any_change(self):
+        for way in self.both_ways():
+            other = self.make_bare("acme", "gadgets")
+            refs = self.git("for-each-ref", cwd=other)
+            config = self.repo / ".git" / "config"
+            plain = config.read_text()
+            for lines, shown in (
+                    (f'[remote "origin"]\n\tpushurl = {other}\n', other),
+                    (f'[remote "origin"]\n\tpushurl = {self.origin}\n\tpushurl = {other}\n', other),
+                    (f'[url "{other}"]\n\tpushInsteadOf = {self.origin}\n', other),
+                    ('[remote "origin"]\n\tpushurl = https://me:secret@git.invalid/acme/gadgets\n',
+                     "https://git.invalid/acme/gadgets"),
+                    ('[remote "origin"]\n\tpushurl = me@git.invalid:acme/gadgets.git\n', "git.invalid:acme/gadgets.git")):
+                with self.subTest(way=way, lines=lines):
+                    config.write_text(plain + lines)
+                    text = (f"the clone at {self.repo} pushes origin to another address than it reads: {shown}; "
+                            "remove remote.origin.pushurl first")
+                    self.refuses(text)
+                    self.refuses(text, "--dry-run")
+                    self.assertEqual(self.git("for-each-ref", cwd=other), refs)
+            config.write_text(plain)
+            self.assertEqual(self.transfer()["pushed"], ["issue/5-x"])
+
+    def test_the_step_push_looks_again(self):
+        self.begin("to")
+        other = self.make_bare("acme", "gadgets")
+        self.git("config", "remote.origin.pushurl", str(other), cwd=self.repo)
+        before = self.photo()
+        self.assertEqual(self.fails("transfer-step", "push", "--request", json.dumps({"slug": "widgets"})), (
+            f"projects.py: the clone at {self.repo} pushes origin to another address than it reads: {other}; "
+            "remove remote.origin.pushurl first\n"))
+        self.assertEqual(self.photo(), before)
+
+    def test_an_ssh_address_of_the_same_repository_is_accepted(self):
+        self.begin("to")
+        reads, pushes = "https://git.invalid/acme/widgets.git", "git@git.invalid:Acme/Widgets.git"
+        # Both addresses are on the disk. `git remote get-url` shows a URL after `insteadOf`, so it must not have them.
+        wrapper, git = self.tmp / "git-wrapper", shutil.which("git")
+        wrapper.write_text(f'#!/bin/sh\ncase " $* " in *" remote get-url "*) exec {git} "$@";; esac\n'
+                           f'exec {git} -c "url.{self.origin}.insteadOf={reads}" -c "url.{self.origin}.insteadOf={pushes}"'
+                           ' "$@"\n')
+        wrapper.chmod(0o755)
+        self.env["ISSUE_FLOW_GIT_BIN"] = str(wrapper)
+        remote = self.tmp / "remote-bin" / "git"
+        remote.unlink()
+        remote.symlink_to(wrapper)
+        self.git("remote", "set-url", "origin", reads, cwd=self.repo)
+        self.git("remote", "set-url", "--push", "origin", pushes, cwd=self.repo)
+        self.assertEqual(self.transfer(), self.expected())
+        self.assertEqual(self.heads()["issue/5-x"], self.tip("issue/5-x"))
+
+
 class SharedBranches(TransferBase):
     """The shared branches are never pushed (contract 12.47 and 12.55)."""
 
