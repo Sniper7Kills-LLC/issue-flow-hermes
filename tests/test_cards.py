@@ -2506,6 +2506,8 @@ class CheckBriefTest(GuardCase):
         out = self.ok("check", "--issue", "19", "--head-sha", self.sha,
                       "--brief-file", str(self.brief))
         self.assertEqual(out["warnings"], warnings)
+        self.assertEqual(out["card"], "t_00000001")
+        self.assertEqual(len(self.hermes()["cards"]), 1)
 
     def test_has_no_warnings_key_without_a_warning(self):
         self.write_check_brief()
