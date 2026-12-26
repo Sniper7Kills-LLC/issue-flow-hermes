@@ -1442,6 +1442,89 @@ class ApproveTests(ProcessBase):
         self.assertEqual((self.entry()["stage"], self.entry()["status"]), ("plan", "planning"))
         self.ok("idea", "approve", "--slug", "inventory")
 
+    def planned(self):
+        """A plan in review with one committed feature file. Returns the folder docs/specs."""
+        self.stage(stage="plan")
+        specs = self.dir / "docs" / "specs"
+        (specs / "features").mkdir(parents=True)
+        (specs / "features" / "a.md").write_text("# A\n")
+        self.spec("review", repositories=False)
+        self.layout("features/a.md")
+        return specs
+
+    def layout(self, *features):
+        specs = self.dir / "docs" / "specs"
+        (specs / "repositories.json").write_text(json.dumps(
+            {"repositories": [{"name": "api", "features": list(features)}]}))
+        self.commit()
+
+    def commit(self):
+        self.git("add", "-A", cwd=self.dir)
+        self.git("commit", "-q", "-m", "change", cwd=self.dir)
+
+    def ignore(self, *patterns):
+        (self.dir / ".git" / "info" / "exclude").write_text("".join(f"{p}\n" for p in patterns))
+
+    def uncommitted(self, *paths):
+        """Exit 1 with the text of 12.31; the room and the registry stay as they were."""
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory"),
+                         f"projects.py: the planning folder has uncommitted changes: {', '.join(paths)}\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+
+    def approves(self):
+        head = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.assertEqual(self.ok("idea", "approve", "--slug", "inventory")["commit"], head)
+        self.assertEqual(self.entry()["approvedCommit"], head)
+
+    def test_an_edited_file_of_the_plan_is_refused_until_its_commit(self):
+        specs = self.planned()
+        (specs / "features" / "a.md").write_text("# A\nmore\n")
+        self.uncommitted("docs/specs/features/a.md")
+        self.commit()
+        self.approves()
+
+    def test_a_new_file_that_is_not_in_git_is_refused_until_its_commit(self):
+        specs = self.planned()
+        (specs / "features" / "new.md").write_text("# New\n")
+        self.uncommitted("docs/specs/features/new.md")
+        self.commit()
+        self.approves()
+
+    def test_a_file_of_the_layout_that_git_ignores_is_refused(self):
+        specs = self.planned()
+        self.ignore("docs/specs/features/c.md")
+        (specs / "features" / "c.md").write_text("# C\n")
+        self.layout("features/a.md", "features/c.md")
+        self.uncommitted("docs/specs/features/c.md")
+        self.git("add", "-f", "docs/specs/features/c.md", cwd=self.dir)
+        self.git("commit", "-q", "-m", "c", cwd=self.dir)
+        self.approves()
+
+    def test_an_ignored_spec_and_layout_are_refused(self):
+        self.planned()
+        self.ignore("docs/specs/spec.md", "docs/specs/repositories.json")
+        self.git("rm", "-q", "--cached", "docs/specs/spec.md", "docs/specs/repositories.json", cwd=self.dir)
+        self.git("commit", "-q", "-m", "untrack", cwd=self.dir)
+        self.uncommitted("docs/specs/spec.md", "docs/specs/repositories.json")
+
+    def test_review_comments_ignored_files_and_outside_changes_do_not_stop_the_approval(self):
+        specs = self.planned()
+        comments = specs / "review-comments.md"
+        comments.write_text("## c1\nstatus: open\n")
+        self.commit()
+        comments.write_text("")                                    # the comment was removed
+        self.ignore("docs/specs/spec.html")
+        (specs / "spec.html").write_text("<p>X</p>\n")
+        (self.dir / "idea.md").write_text("changed\n")
+        (self.dir / "notes.txt").write_text("new\n")
+        self.approves()
+
+    def test_a_new_file_of_open_review_comments_does_not_stop_the_approval(self):
+        specs = self.planned()
+        (specs / "review-comments.md").write_text("## c1\nstatus: open\n")
+        self.approves()
+
 
 def amend_text(sha, text, number=1, pm="pm"):
     """The AMEND message of contract 12.33, written out here and not taken from the script."""

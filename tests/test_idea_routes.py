@@ -255,6 +255,12 @@ class PlanAndApproveRoutes(Fake):
         self.assertEqual([self.tail(r) for r in self.runs()], [["idea", "approve", "--slug", "inventory"]])
         self.assertEqual(seen, [self.api.IDEA_ADD_TIMEOUT])
 
+    def test_approve_gives_409_and_the_line_of_the_script_for_uncommitted_changes(self):
+        line = "projects.py: the planning folder has uncommitted changes: docs/specs/spec.md"
+        with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
+            err = self.error(self.api.approve_idea, "inventory")
+        self.assertEqual((err.status, err.detail), (409, line))
+
     def test_continue_is_one_call_and_has_no_body(self):
         seen = self.timeouts()
         self.assertEqual(self.api.continue_idea("inventory"), {"ok": True})

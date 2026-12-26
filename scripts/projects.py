@@ -5032,11 +5032,20 @@ def cmd_idea_approve(home, args):
         if process["action"] != "approve":
             raise ProjectsError(f"the plan is not ready for approval: stage {process['stage']}, nothing to approve "
                                 "(it needs docs/specs/spec.md with status review and a valid repositories.json)")
+        refuse_unapprovable(Path(entry["path"]))
         sha = idea_head(Path(entry["path"]))
         message = STAGE_APPROVED_MESSAGE.format(sha=sha, pm=pm)
         seq = idea_send(home, entry, idea_event_id(entry["room"], "approved", message), message)
         idea_store(home, entry["slug"], drop=("amending",), stage="approved", status="approved", approvedCommit=sha)
     return {"slug": entry["slug"], "commit": sha, "seq": seq}
+
+
+def refuse_unapprovable(folder):
+    """Refuse a plan whose newest commit does not hold the files that the operator read (contract 12.56)."""
+    # A change outside docs/specs is no part of the plan.
+    refuse_uncommitted([path for path in uncommitted_files(folder) if path.startswith("docs/specs/")])
+    # Only the feature files are used, so no owner is asked for: the approval calls no `gh`.
+    refuse_ignored(folder, read_layout(folder, lambda: "")[0])
 
 
 def cmd_idea_amend(home, args):
@@ -5414,12 +5423,7 @@ def hand_off_refusals(idea):
     if status != "approved":
         raise ProjectsError(f"the spec of idea {slug!r} has the status {status or 'none'!r}; "
                             "the lead has not confirmed the approval yet")
-    # The planning agent writes the folder, so its config must not start a program here.
-    # --no-optional-locks: a plain `git status` can write the index.
-    listed = run([git_bin(), "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(folder), "status",
-                  "--porcelain", "-z", "--no-renames", "--untracked-files=all"]).stdout
-    # The page writes the comments there. The hand-off reads the plan from the commit, so they change nothing.
-    refuse_uncommitted([item[3:] for item in listed.split("\0") if item and item[3:] != f"docs/specs/{SPEC_REVIEW}"])
+    refuse_uncommitted(uncommitted_files(folder))
     return folder
 
 
@@ -5435,6 +5439,16 @@ def comment_warnings(idea):
     comments, them = ("comment", "it") if count == 1 else ("comments", "them")
     return [f"the plan has {count} open review {comments}; a hand-off does not use {them}; "
             f"send {them} to the team with \"Change the spec\""]
+
+
+def uncommitted_files(folder):
+    """The paths of the planning folder that differ from its newest commit, without the review comments."""
+    # The planning agent writes the folder, so its config must not start a program here.
+    # --no-optional-locks: a plain `git status` can write the index.
+    listed = run([git_bin(), "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(folder), "status",
+                  "--porcelain", "-z", "--no-renames", "--untracked-files=all"]).stdout
+    # The page writes the comments there. The hand-off reads the plan from the commit, so they change nothing.
+    return [item[3:] for item in listed.split("\0") if item and item[3:] != f"docs/specs/{SPEC_REVIEW}"]
 
 
 def refuse_uncommitted(changed):
