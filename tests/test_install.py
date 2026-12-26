@@ -45,6 +45,7 @@ GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING 
 NO_SKILL = PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)                     # roles with a SOUL.md and no skill
 PM = "if-pm"                                                        # contract 12.6: the planning guard
 UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED and r not in (PM, INTERVIEWER))
+READONLY_MATCHER = "terminal|write_file|patch|execute_code|skill_manage"
 PLANNING_MATCHER = "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
 CARD_ROLES = tuple(r for r in ALL_ROLES if r not in ("if-pm", ARCHITECT2, CHALLENGER))   # get ISSUE_FLOW_MODEL_STANDARD on creation
 SKILL_CARD_ROLES = tuple(r for r in ROLES if r != "if-pm")         # card roles that carry one skill
@@ -2451,10 +2452,15 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def entry_sum(entry):
+    """The checksum of a guard entry in applied.json: canonical JSON, with sorted keys and no spaces."""
+    return hashlib.sha256(json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 class OneRunBase(InstallBase):
     """Contract 12.65. The source is a Git checkout, as Hermes and a clone make it."""
 
-    RESTART = "Restart the gateway: the Python files of the Projects page changed."
+    RESTART = "Restart the gateway: the Python files of a plugin changed."
     NO_RESTART = "No restart is needed."
     STOPPED = "install.sh: stopped, nothing was changed: "
 
@@ -2498,6 +2504,19 @@ class OneRunBase(InstallBase):
     def source_souls(self):
         return {role: sha256(self.repo / "profiles" / role / "SOUL.md") for role in ALL_ROLES}
 
+    def guard_entry(self, role):
+        """The entry of hooks.pre_tool_call that the real repository gives to a profile."""
+        name = "readonly-guard.py" if role in GUARDED else "planning-guard.py"
+        return {"matcher": READONLY_MATCHER if role in GUARDED else PLANNING_MATCHER,
+                "command": "python3 %s%s" % (self.profile(role) / "hooks" / name, " --interview" if role == INTERVIEWER else ""),
+                "timeout": 10, "fail_closed": True}
+
+    def finished(self, commit, **keys):
+        """The whole applied.json of a finished run without its time, when nobody edited anything."""
+        guards = {role: entry_sum(self.guard_entry(role)) for role in GUARDED + (PM, INTERVIEWER)}
+        return dict({"version": 1, "commit": commit, "souls": self.source_souls(), "guards": guards,
+                     "skills": ROLE_SKILLS}, **keys)
+
 
 class AllInOneRun(OneRunBase):
     """--all does the work of the two runs, and applied.json says what is installed."""
@@ -2526,7 +2545,7 @@ class AllInOneRun(OneRunBase):
     def assert_applied(self, commit, souls):
         got = json.loads(self.applied.read_text())
         self.assertRegex(got["appliedAt"], r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
-        self.assertEqual(got, {"version": 1, "commit": commit, "appliedAt": got["appliedAt"], "souls": souls})
+        self.assertEqual(got, dict(self.finished(commit, souls=souls), appliedAt=got["appliedAt"]))
 
     def test_applied_json_has_the_commit_and_the_checksum_of_each_soul(self):
         self.ok("--all", "--create-profiles")
@@ -2564,12 +2583,9 @@ class AllInOneRun(OneRunBase):
         self.assertTrue((self.tmp / "seen").exists())
         self.assert_applied(None, self.source_souls())
 
-    def test_the_two_older_runs_leave_applied_json_alone(self):
+    def test_the_two_older_uninstalls_leave_applied_json_alone(self):
         self.ok("--all", "--create-profiles")
         before = snapshot(self.home)["issue-flow/applied.json"]
-        self.edit("skills/issue-flow-pm/SKILL.md")
-        self.ok()
-        self.ok("--dashboard-plugin")
         self.ok("--uninstall")
         self.ok("--uninstall", "--dashboard-plugin")
         self.assertEqual(snapshot(self.home)["issue-flow/applied.json"], before)
@@ -2653,7 +2669,8 @@ class AllInOneRun(OneRunBase):
         self.assertEqual((r.returncode, r.stderr), (1, "install.sh: '%s profile create if-qa' failed\n" % hermes))
         got = json.loads(self.applied.read_text())
         self.assertEqual((got["commit"], got["souls"], got["unfinished"]),
-                         (None, {}, {"restart": True, "souls": self.source_souls()}))
+                         (None, {}, {"restart": True, "souls": self.source_souls(), "guards": self.finished(None)["guards"],
+                                     "skills": ROLE_SKILLS}))
         self.ok("--all", "--create-profiles", env=env)
         for role in ALL_ROLES:
             self.assertEqual(sha256(self.profile(role) / "SOUL.md"), self.source_souls()[role], role)
@@ -2715,12 +2732,12 @@ class Update(OneRunBase):
         self.log.unlink()
 
     def assert_stops(self, text, *args, option="--update"):
-        """Exit 3, the one line, no output, no call of hermes, and the same tree."""
+        """Exit 3, the one line, no output, no call of hermes but the reads of the guard entries, and the same tree."""
         before = content(self.home)
         r = self.run_install(option, *args)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (3, "", self.STOPPED + text + "\n"))
         self.assertEqual(content(self.home), before)
-        self.assertEqual(self.all_calls(), [])
+        self.assertEqual([c for c in self.all_calls() if " config get --json hooks.pre_tool_call" not in c], [])
 
     def marker(self):
         """A --before-write file that notes that it ran."""
@@ -2909,7 +2926,7 @@ class Update(OneRunBase):
     def test_it_changes_no_profile_setting_and_prints_no_step_by_hand(self):
         self.new_version()
         out = self.ok("--update")
-        self.assertEqual(self.calls(), [])
+        self.assertEqual([c for c in self.calls() if " config get --json hooks.pre_tool_call" not in c], [])
         for text in ("ACTION NEEDED", "After install, by hand", "NOTE:"):
             self.assertNotIn(text, out)
 
@@ -2920,13 +2937,13 @@ class Update(OneRunBase):
         self.assertRegex(got.pop("appliedAt"), r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
         return got
 
-    def fail(self, restart):
+    def fail_halfway(self, restart):
         """A run whose last call of hermes fails, after all files are in place."""
         (self.profile(PM) / "fake-tools").unlink(missing_ok=True)
         r = self.run_install("--update", env={"FAKE_TOOLS_FAIL": "1"})
         self.assertEqual((r.returncode, r.stderr.splitlines()[-1]),
                          (1, "install.sh: the files are in place, but a call of hermes failed. Run it again. "
-                             + ("Restart the gateway: the Python files of the Projects page changed" if restart
+                             + ("Restart the gateway: the Python files of a plugin changed" if restart
                                 else "No restart is needed")))
 
     def halfway(self):
@@ -2935,14 +2952,14 @@ class Update(OneRunBase):
         self.edit("plugins/issue-flow-projects/dashboard/plugin_api.py", "\n# changed\n")
         self.edit("profiles/if-pm/SOUL.md")
         self.new_version()
-        self.fail(restart=True)
-        self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": souls, "unfinished": {
-            "restart": True, "souls": {"if-pm": self.source_souls()["if-pm"]}}})
+        self.fail_halfway(restart=True)
+        self.assertEqual(self.record(), dict(self.finished(None, souls=souls), unfinished={
+            "restart": True, "souls": {"if-pm": self.source_souls()["if-pm"]}, "guards": {}, "skills": ROLE_SKILLS}))
         self.assertEqual((self.profile(PM) / "SOUL.md").read_bytes(), (self.repo / "profiles/if-pm/SOUL.md").read_bytes())
         return old, souls
 
     def assert_in_use(self, sha):
-        self.assertEqual(self.record(), {"version": 1, "commit": sha, "souls": self.source_souls()})
+        self.assertEqual(self.record(), self.finished(sha))
         self.assertEqual((self.profile(PM) / "SOUL.md").read_bytes(), (self.repo / "profiles/if-pm/SOUL.md").read_bytes())
         self.assertEqual((self.plugin / "dashboard/plugin_api.py").read_bytes(),
                          (self.repo / "plugins/issue-flow-projects/dashboard/plugin_api.py").read_bytes())
@@ -2965,9 +2982,9 @@ class Update(OneRunBase):
     def test_two_failed_runs_keep_the_restart_and_do_not_take_a_soul_for_edited(self):
         _, souls = self.halfway()
         written = self.source_souls()["if-pm"]
-        self.fail(restart=True)
-        self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": dict(souls, **{"if-pm": written}),
-                                         "unfinished": {"restart": True, "souls": {}}})
+        self.fail_halfway(restart=True)
+        self.assertEqual(self.record(), dict(self.finished(None, souls=dict(souls, **{"if-pm": written})), unfinished={
+            "restart": True, "souls": {}, "guards": {}, "skills": ROLE_SKILLS}))
         self.edit("profiles/if-pm/SOUL.md", "\nthe third text\n")
         self.sha = self.commit()
         self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
@@ -2976,7 +2993,7 @@ class Update(OneRunBase):
     def test_a_failed_run_without_a_new_page_needs_no_restart_and_an_edited_soul_stays(self):
         self.edit("profiles/if-pm/SOUL.md")
         self.new_version()
-        self.fail(restart=False)
+        self.fail_halfway(restart=False)
         soul = self.profile(PM) / "SOUL.md"
         soul.write_text("mine\n")
         self.edit("profiles/if-pm/SOUL.md")
@@ -2987,9 +3004,9 @@ class Update(OneRunBase):
     def test_a_failed_first_run_records_a_soul_that_was_equal_already(self):
         self.applied.unlink()          # as after an install with the two older runs
         self.new_version()
-        self.fail(restart=False)
-        self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": self.source_souls(),
-                                         "unfinished": {"restart": False, "souls": {}}})
+        self.fail_halfway(restart=False)
+        self.assertEqual(self.record(), dict(self.finished(None, skills={}), unfinished={
+            "restart": False, "souls": {}, "guards": {}, "skills": ROLE_SKILLS}))
         self.edit("profiles/if-pm/SOUL.md")
         self.sha = self.commit()
         self.ok("--update")
@@ -3002,7 +3019,7 @@ class Update(OneRunBase):
         self.edit("plugins/issue-flow-projects/dashboard/plugin_api.py", "\n# changed\n")
         sha = self.commit()
         self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. Restart the gateway: the Python files "
-                                                     "of the Projects page changed." % sha[:7])
+                                                     "of a plugin changed." % sha[:7])
         self.assertEqual(self.last_line("--all"), "issue-flow %s is installed. No restart is needed." % sha[:7])
         self.edit("skills/issue-flow-pm/SKILL.md")
         self.assertEqual(self.last_line("--all"), "issue-flow without a commit is installed. No restart is needed.")
@@ -3138,7 +3155,8 @@ class WholeFolders(OneRunBase):
         self.assertFalse(self.skill.exists())
         self.assertEqual(len(self.remains()), 1)
         got = json.loads((self.home / "issue-flow" / "applied.json").read_text())
-        self.assertEqual((got["commit"], got["unfinished"]), (None, {"restart": True, "souls": {}}))
+        self.assertEqual((got["commit"], got["unfinished"]), (None, {
+            "restart": True, "souls": {}, "guards": {}, "skills": ROLE_SKILLS}))
         self.assertEqual([p.parent for p in self.home.rglob(".issue-flow-install.*")], [self.home])
         self.ok("--update")
         self.assertEqual(self.remains(), [])
@@ -3199,6 +3217,511 @@ class WholeFolders(OneRunBase):
                                      (1, "", "install.sh: %s is on another file system than %s, so nothing can be "
                                              "renamed into it\n" % (folder, beside)))
         self.assertEqual(content(self.home), before)
+
+
+class RecordBase(OneRunBase):
+    """Contract 12.71. A home that --all of this version made."""
+
+    def setUp(self):
+        super().setUp()
+        self.first = self.sha
+        self.ok("--all", "--create-profiles")
+        self.log.unlink()
+
+    def record(self):
+        """applied.json without its time."""
+        got = json.loads(self.applied.read_text())
+        self.assertRegex(got.pop("appliedAt"), r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+        return got
+
+    def change_record(self, **keys):
+        self.applied.write_text(json.dumps(dict(json.loads(self.applied.read_text()), **keys)) + "\n")
+
+    def source(self, *changes):
+        """A new commit of the repository whose install.sh has other texts."""
+        text = self.install.read_text()
+        for old, new in changes:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        self.install.write_text(text)
+        self.sha = self.commit()
+
+    def hooks(self, role):
+        """hooks.pre_tool_call of the profile."""
+        lines = (self.profile(role) / "config.yaml").read_text().splitlines()
+        (line,) = [l for l in lines if l.startswith("  pre_tool_call: ")]
+        return json.loads(line[len("  pre_tool_call: "):])
+
+    def set_hooks(self, role, hooks):
+        (self.profile(role) / "config.yaml").write_text("model: m\nhooks:\n  pre_tool_call: %s\n" % json.dumps(hooks))
+
+    def open_lines(self, out):
+        return [l for l in out.splitlines() if l.startswith("OPEN: ")]
+
+    def installed_line(self, restart=None):
+        return "issue-flow %s is installed. %s" % (self.sha[:7], restart or self.NO_RESTART)
+
+    def stopped_halfway(self):
+        """A run whose last calls of hermes fail, after all files are in place."""
+        (self.profile(PM) / "fake-tools").unlink(missing_ok=True)
+        r = self.run_install("--update", env={"FAKE_TOOLS_FAIL": "1"})
+        self.assertEqual((r.returncode, r.stderr.splitlines()[-1]),
+                         (1, "install.sh: the files are in place, but a call of hermes failed. Run it again. "
+                             "No restart is needed"))
+        return r.stdout
+
+
+OTHER_HOOK = {"matcher": "terminal", "command": "/usr/local/bin/audit.sh", "timeout": 5}
+
+
+class OpenPoints(RecordBase):
+    """--all and --update print one line for each point that needs a person."""
+
+    def test_a_run_without_an_open_point_has_no_such_line(self):
+        for option in ("--update", "--all"):
+            self.assertNotIn("OPEN: ", self.ok(option))
+
+    def test_each_of_the_four_lines_stands_directly_before_the_last_line(self):
+        self.edit("profiles/if-pm/SOUL.md")
+        self.sha = self.commit()
+        (self.profile(PM) / "SOUL.md").write_text("mine\n")
+        self.set_hooks("if-checker", [OTHER_HOOK])
+        edited = dict(self.guard_entry("if-qa"), timeout=99)
+        self.set_hooks("if-qa", [edited])
+        (self.profile("if-old") / "skills" / "old-skill").mkdir(parents=True)
+        skills = dict(self.record()["skills"], **{"if-old": ["old-skill"]})
+        self.change_record(skills=skills)
+        soul = "OPEN: the SOUL.md of if-pm was edited and stays; the new text is in %s/profiles/if-pm/SOUL.md" % self.repo
+        others = "OPEN: the guard of if-checker is not registered, because its config.yaml has other pre_tool_call hooks"
+        entry = "OPEN: the guard entry of if-qa in config.yaml was edited and stays"
+        left = "OPEN: the profile if-old belongs to no role any more and stays"
+        dry = self.ok("--update", "--dry-run")
+        self.assertEqual(dry.splitlines()[-5:], [soul, others, entry, left, "[dry-run] write %s" % self.applied])
+        out = self.ok("--update")
+        self.assertEqual(out.splitlines()[-5:], [soul, others, entry, left, self.installed_line()])
+        self.assertEqual(self.open_lines(out), [soul, others, entry, left])
+        self.assertEqual((self.hooks("if-checker"), self.hooks("if-qa")), ([OTHER_HOOK], [edited]))
+        self.assertTrue((self.profile("if-old") / "skills" / "old-skill").is_dir())
+        self.assertEqual(self.record()["skills"], skills)
+        self.assertEqual(self.open_lines(self.stopped_halfway()), [soul, others, entry, left])
+        self.assertEqual(self.record()["skills"], skills)
+        # by hand the entry is replaced, and the other three points stay open
+        self.assertEqual(self.ok("--all").splitlines()[-4:], [soul, others, left, self.installed_line()])
+        shutil.rmtree(self.profile("if-old"))
+        self.assertEqual(self.ok("--update").splitlines()[-3:], [soul, others, self.installed_line()])
+        self.assertEqual(self.record()["skills"], ROLE_SKILLS)
+
+    def test_the_record_keeps_everything_of_a_profile_without_a_role(self):
+        self.profile("if-old").mkdir()
+        before = self.record()
+        for key, value in (("souls", "a" * 64), ("guards", "b" * 64), ("skills", ["one", "two"])):
+            with self.subTest(key):
+                self.change_record(**dict(before, **{key: dict(before[key], **{"if-old": value})}))
+                want = self.record()
+                self.assertEqual(self.open_lines(self.ok("--update")),
+                                 ["OPEN: the profile if-old belongs to no role any more and stays"])
+                self.assertEqual(self.record(), want)
+
+
+class GuardEntries(RecordBase):
+    """The whole entry of each of the three guards is compared, and not the name of its file."""
+
+    ROLES = ("if-checker", PM, INTERVIEWER)
+    LABELS = {"if-checker": "guard", PM: "planning guard", INTERVIEWER: "interview guard"}
+
+    def new_matcher(self, tool="web_new"):
+        self.source(("\nGUARD_MATCHER='", "\nGUARD_MATCHER='%s|" % tool),
+                    ("\nPLANNING_MATCHER='", "\nPLANNING_MATCHER='%s|" % tool))
+
+    def new_entry(self, role, tool="web_new"):
+        entry = self.guard_entry(role)
+        return dict(entry, matcher=tool + "|" + entry["matcher"])
+
+    def sums(self, tool="web_new"):
+        return {role: entry_sum(self.new_entry(role, tool)) for role in GUARDED + (PM, INTERVIEWER)}
+
+    def test_an_equal_entry_is_not_written(self):
+        for option in ("--update", "--all"):
+            out = self.ok(option).splitlines()
+            for role in self.ROLES:
+                self.assertIn("%s: %s already registered in config.yaml" % (role, self.LABELS[role]), out)
+        self.assertEqual([c for c in self.calls() if " config get " not in c], [])
+
+    def test_update_replaces_a_recorded_entry_and_keeps_the_others(self):
+        # The order of the list and the raw text of the other entries stay.
+        secret = {"matcher": "x", "command": "audit.sh --token=${TOKEN}"}
+        for role in self.ROLES:
+            self.set_hooks(role, [OTHER_HOOK, self.guard_entry(role), secret])
+        self.new_matcher()
+        dry = self.ok("--update", "--dry-run").splitlines()
+        self.assertEqual(self.hooks(PM), [OTHER_HOOK, self.guard_entry(PM), secret])
+        out = self.ok("--update").splitlines()
+        self.assertEqual([l for l in out if l.startswith("OPEN: ")], [])
+        for role in self.ROLES:
+            self.assertEqual(self.hooks(role), [OTHER_HOOK, self.new_entry(role), secret], role)
+            line = "%s: %s entry replaced in config.yaml" % (role, self.LABELS[role])
+            self.assertIn(line, out)
+            self.assertIn("[dry-run] " + line, dry)
+        self.assertEqual(self.record(), self.finished(self.sha, guards=self.sums()))
+        sets = [c.split(" config set ")[1].split(" ")[0] for c in self.calls() if " config set " in c]
+        self.assertEqual(sorted(set(sets)), ["hooks.pre_tool_call.0", "hooks.pre_tool_call.1"])
+        self.assertEqual(len(sets), len(GUARDED) + 2, "no list is written back")
+
+    def test_update_keeps_an_edited_entry_and_all_replaces_it(self):
+        old = self.record()["guards"]
+        edited = {role: dict(self.guard_entry(role), timeout=60) for role in self.ROLES}
+        for role in self.ROLES:
+            self.set_hooks(role, [OTHER_HOOK, edited[role]])
+        self.new_matcher()
+        out = self.ok("--update")
+        self.assertEqual(self.open_lines(out), ["OPEN: the guard entry of %s in config.yaml was edited and stays" % role
+                                                for role in (PM, "if-checker", INTERVIEWER)])
+        for role in self.ROLES:
+            self.assertEqual(self.hooks(role), [OTHER_HOOK, edited[role]], role)
+            self.assertIn("%s: %s entry in config.yaml was edited and stays" % (role, self.LABELS[role]), out.splitlines())
+        self.assertIn(" guard=unchanged,edited ", [l for l in out.splitlines() if l.startswith("SUMMARY if-checker:")][0])
+        self.assertEqual(self.record()["guards"], dict(self.sums(), **{role: old[role] for role in self.ROLES}))
+        self.assertEqual(self.open_lines(self.ok("--all")), [])
+        for role in self.ROLES:
+            self.assertEqual(self.hooks(role), [OTHER_HOOK, self.new_entry(role)], role)
+        self.assertEqual(self.record()["guards"], self.sums())
+
+    def test_the_timeout_and_fail_closed_are_compared_too(self):
+        for change in ({"timeout": 60}, {"fail_closed": False}):
+            with self.subTest(change):
+                self.set_hooks(PM, [dict(self.guard_entry(PM), **change)])
+                self.ok("--all")
+                self.assertEqual(self.hooks(PM), [self.guard_entry(PM)])
+
+    def test_the_older_run_looks_for_the_name_only(self):
+        edited = [dict(self.guard_entry("if-checker"), timeout=60)]
+        self.set_hooks("if-checker", edited)
+        self.assertIn("if-checker: guard already registered in config.yaml", self.ok().splitlines())
+        self.assertEqual(self.hooks("if-checker"), edited)
+        self.assertEqual([c for c in self.calls() if " config " in c], [])
+
+    def test_a_name_in_a_comment_is_no_entry(self):
+        (self.profile("if-checker") / "config.yaml").write_text("# readonly-guard.py\n")
+        self.ok("--update")
+        self.assertEqual(self.hooks("if-checker"), [self.guard_entry("if-checker")])
+
+    def test_a_failed_run_does_not_make_its_own_entry_an_edited_one(self):
+        old = self.record()["guards"]
+        self.new_matcher()
+        self.stopped_halfway()
+        self.assertEqual(self.record(), dict(self.finished(None, guards=old), unfinished={
+            "restart": False, "souls": {}, "guards": self.sums(), "skills": ROLE_SKILLS}))
+        self.stopped_halfway()
+        self.assertEqual(self.record()["guards"], self.sums())
+        self.git("checkout", "-q", self.first)
+        self.sha = self.first
+        self.assertEqual(self.last_line("--update"), self.installed_line())
+        self.assertEqual(self.hooks(PM), [self.guard_entry(PM)])
+        self.assertEqual(self.record(), self.finished(self.first))
+
+    def test_a_list_that_cannot_be_read_or_written_is_a_failed_call(self):
+        self.new_matcher()
+        for name, line in (("FAKE_GET_FAIL", "if-pm: 'hermes config get hooks.pre_tool_call' failed, so the planning guard "
+                                             "entry was not compared."),
+                           ("FAKE_SET_DROPS", "if-pm: registering the planning guard through 'hermes config get/set' failed "
+                                              "or did not read back.")):
+            with self.subTest(name):
+                r = self.run_install("--update", env={name: "1"})
+                self.assertEqual((r.returncode, r.stderr), (
+                    1, "install.sh: the files are in place, but a call of hermes failed. Run it again. No restart is needed\n"))
+                self.assertIn(line, r.stdout.splitlines())
+                self.assertEqual(self.hooks(PM), [self.guard_entry(PM)])
+        self.ok("--update")
+        self.assertEqual(self.hooks(PM), [self.new_entry(PM)])
+
+    def test_a_run_that_cannot_read_the_list_keeps_what_the_failed_run_recorded(self):
+        self.new_matcher("one")
+        self.stopped_halfway()
+        self.assertEqual(self.run_install("--update", env={"FAKE_GET_FAIL": "1"}).returncode, 1)
+        self.assertEqual(self.record()["unfinished"]["guards"], self.sums("one"))
+        self.source(("\nGUARD_MATCHER='one|", "\nGUARD_MATCHER='two|"), ("\nPLANNING_MATCHER='one|", "\nPLANNING_MATCHER='two|"))
+        self.assertEqual(self.open_lines(self.ok("--update")), [])
+        self.assertEqual(self.record()["guards"], self.sums("two"))
+
+    def test_a_warning_of_hermes_beside_the_list_is_no_failure(self):
+        self.new_matcher()
+        r = self.run_install("--update", env={"FAKE_GET_WARNS": "1"})
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, self.installed_line()))
+        self.assertEqual(self.record(), self.finished(self.sha, guards=self.sums()))
+
+    def test_a_profile_without_a_role_keeps_the_checksum_of_the_entry_in_place(self):
+        self.profile("if-old").mkdir()
+        entries = [dict(self.guard_entry("if-qa"), timeout=n) for n in (1, 2)]
+        old, new = map(entry_sum, entries)
+        for entry, want in zip(entries, (old, new)):
+            with self.subTest(timeout=entry["timeout"]):
+                self.set_hooks("if-old", [OTHER_HOOK, entry])
+                self.change_record(guards={"if-old": old}, unfinished={"restart": False, "guards": {"if-old": new}})
+                self.ok("--update")
+                self.assertEqual(self.record()["guards"]["if-old"], want)
+
+    def test_a_record_of_12_65_ends_well(self):
+        old = json.loads(self.applied.read_text())
+        del old["guards"], old["skills"]
+        mine = self.profile(PM) / "skills" / "mine"
+        mine.mkdir()
+        self.source(("project-review repo-mirror ;;", "project-review ;;"))
+        self.applied.write_text(json.dumps(old) + "\n")
+        out = self.ok("--update")
+        self.assertEqual(out.splitlines()[-1], self.installed_line())
+        self.assertNotIn("remove skill", out)
+        self.assertTrue(mine.is_dir() and self.installed(PM, "repo-mirror").is_dir())
+        self.assertEqual(self.record(), self.finished(self.sha, skills=dict(ROLE_SKILLS, **{PM: PM_SKILLS[:-1]})))
+
+
+class GoneSkills(RecordBase):
+    """A skill of the record that this version does not have goes away."""
+
+    LAST = "project-review repo-mirror ;;"
+
+    def setUp(self):
+        super().setUp()
+        self.mine = self.profile(PM) / "skills" / "mine" / "SKILL.md"
+        self.mine.parent.mkdir()
+        self.mine.write_text("mine\n")
+
+    def skills(self):
+        return sorted(p.name for p in (self.profile(PM) / "skills").iterdir())
+
+    def assert_skills(self, names):
+        self.assertEqual(self.skills(), sorted([*names, "mine"]))
+        self.assertEqual(self.mine.read_text(), "mine\n")
+        self.assertEqual(self.record()["skills"], dict(ROLE_SKILLS, **{PM: names}))
+        self.assertEqual([p for p in self.home.rglob(".issue-flow-install.*")], [])
+
+    def add_skill(self):
+        shutil.copytree(self.repo / "skills" / "spec-update", self.repo / "skills" / "new-skill")
+        self.source((self.LAST, "project-review repo-mirror new-skill ;;"))
+
+    def back(self):
+        self.git("checkout", "-q", self.first)
+
+    def test_a_skill_that_a_version_removes(self):
+        shutil.rmtree(self.repo / "skills" / "repo-mirror")
+        self.source((self.LAST, "project-review ;;"))
+        self.assertIn("[dry-run] if-pm: remove skill repo-mirror", self.ok("--update", "--dry-run").splitlines())
+        self.assertTrue(self.installed(PM, "repo-mirror").is_dir())
+        self.assertIn("if-pm: remove skill repo-mirror", self.ok("--update").splitlines())
+        self.assert_skills(PM_SKILLS[:-1])
+        self.assertNotIn("remove skill", self.ok("--update"))
+
+    def assert_rename(self, option):
+        (self.repo / "skills" / "repo-mirror").rename(self.repo / "skills" / "mirror-two")
+        self.source((self.LAST, "project-review mirror-two ;;"))
+        self.assertIn("if-pm: remove skill repo-mirror", self.ok(option).splitlines())
+        self.assert_skills(PM_SKILLS[:-1] + ["mirror-two"])
+
+    def test_update_removes_the_old_folder_of_a_skill_that_a_version_renames(self):
+        self.assert_rename("--update")
+
+    def test_all_removes_the_old_folder_of_a_skill_that_a_version_renames(self):
+        self.assert_rename("--all")
+
+    def test_a_way_back_removes_the_skill_of_the_newer_version(self):
+        self.add_skill()
+        self.ok("--update")
+        self.assert_skills(PM_SKILLS + ["new-skill"])
+        self.back()
+        self.assertIn("if-pm: remove skill new-skill", self.ok("--update").splitlines())
+        self.assert_skills(PM_SKILLS)
+
+    def test_a_way_back_after_a_run_that_failed_halfway(self):
+        self.add_skill()
+        self.stopped_halfway()
+        got = self.record()
+        self.assertEqual((got["skills"], got["unfinished"]["skills"]),
+                         (ROLE_SKILLS, dict(ROLE_SKILLS, **{PM: PM_SKILLS + ["new-skill"]})))
+        self.back()
+        self.stopped_halfway()
+        self.ok("--update")
+        self.assert_skills(PM_SKILLS)
+
+    def test_a_removed_skill_goes_after_a_run_that_was_killed(self):
+        self.source((self.LAST, "project-review ;;"))
+        kill = self.executable("hermes", "#!/bin/sh\ncase \"$*\" in 'tools list'*) kill -9 $PPID ;; esac\n'%s' \"$@\"\n" % FAKE)
+        # The record of the run names the skill also when the run ends before it writes the finished one.
+        self.assertNotEqual(self.run_install("--update", env={"ISSUE_FLOW_HERMES_BIN": str(kill)}).returncode, 0)
+        self.assertEqual(self.record()["unfinished"]["skills"][PM], PM_SKILLS)
+        self.ok("--update")
+        self.assert_skills(PM_SKILLS[:-1])
+
+    def test_a_broken_record_leads_to_no_other_folder(self):
+        outside = self.profile(PM) / "x"
+        outside.mkdir()
+        (self.profile("other") / "skills" / "theirs").mkdir(parents=True)
+        names = ["../x", "", ".", "..", "/", "mine/SKILL.md", "*", "mine x", "mine\n", str(outside), 1, None, ["mine"]]
+        for skills in ({PM: names}, {PM: "mine"}, {"other": ["theirs"], "../profiles/if-pm": ["mine"]}, ["mine"], None):
+            with self.subTest(skills=skills):
+                self.change_record(skills=skills)
+                before = content(self.home)
+                self.assertNotIn("remove skill", self.ok("--update"))
+                after = content(self.home)
+                before.pop("issue-flow/applied.json"), after.pop("issue-flow/applied.json")
+                self.assertEqual(after, before)
+                self.assertEqual(self.record()["skills"], ROLE_SKILLS)
+
+
+class OlderRunsAndTheRecord(RecordBase):
+    """./install.sh and ./install.sh --dashboard-plugin take the commit out before their first change."""
+
+    def lines(self, args, record):
+        """The output of the run on a copy of the home, with or without applied.json."""
+        kept = self.tmp / "kept"
+        shutil.copytree(self.home, kept, symlinks=True)
+        if not record:
+            self.applied.unlink()
+        out = self.ok(*args)
+        self.assertEqual(self.applied.exists(), record, "no run makes the file")
+        shutil.rmtree(self.home)
+        kept.rename(self.home)
+        return out
+
+    def test_a_run_that_changes_something_takes_the_commit_out(self):
+        self.edit("skills/issue-flow-worker/SKILL.md")
+        self.edit("scripts/projects.py", "\n# changed\n")
+        before = json.loads(self.applied.read_text())
+        self.assertEqual(before["commit"], self.sha)
+        for args in ((), ("--dashboard-plugin",)):
+            with self.subTest(args=args):
+                self.change_record(commit=self.sha)
+                self.assertEqual(self.lines(args, record=True), self.lines(args, record=False))
+                self.ok(*args)
+                self.assertEqual(json.loads(self.applied.read_text()), dict(before, commit=None))
+
+    def test_the_commit_goes_before_the_first_change(self):
+        self.edit("skills/issue-flow-worker/SKILL.md")
+        (self.tmp / "bin").mkdir()
+        self.executable("bin/mv", "#!/bin/sh\ncase \"$*\" in *issue-flow-worker*) cp '%s' '%s/seen'; exit 1 ;; esac\n"
+                                  "exec %s \"$@\"\n" % (self.applied, self.tmp, shutil.which("mv")))
+        r = self.run_install(env={"PATH": "%s:%s" % (self.tmp / "bin", os.environ["PATH"])})
+        self.assertEqual(r.returncode, 1)
+        self.assertIsNone(json.loads((self.tmp / "seen").read_text())["commit"])
+
+    def test_a_call_of_hermes_is_a_change_too(self):
+        (self.profile("if-worker") / "fake-tools").unlink()
+        self.ok()
+        self.assertEqual(self.record(), self.finished(None))
+
+    def test_a_run_that_changes_nothing_leaves_the_file(self):
+        before = snapshot(self.home)["issue-flow/applied.json"]
+        self.ok()
+        self.ok("--dashboard-plugin")
+        self.assertEqual(snapshot(self.home)["issue-flow/applied.json"], before)
+        self.edit("skills/issue-flow-worker/SKILL.md")
+        self.edit("scripts/projects.py", "\n# changed\n")
+        self.ok("--dry-run")
+        self.ok("--dashboard-plugin", "--dry-run")
+        self.assertEqual(snapshot(self.home)["issue-flow/applied.json"], before)
+
+    def test_a_file_that_cannot_be_read_stays(self):
+        self.edit("skills/issue-flow-worker/SKILL.md")
+        for text in ("x", "[]"):
+            self.applied.write_text(text)
+            self.edit("skills/issue-flow-worker/SKILL.md")
+            self.ok()
+            self.assertEqual(self.applied.read_text(), text)
+
+    def test_force_soul_records_the_checksum_that_it_wrote(self):
+        old = self.source_souls()
+        self.edit("profiles/if-qa/SOUL.md")
+        self.commit()
+        self.ok("--force-soul")
+        self.assertNotEqual(self.source_souls(), old)
+        self.assertEqual(self.record(), self.finished(None))
+        self.edit("profiles/if-qa/SOUL.md")
+        self.sha = self.commit()
+        self.assertEqual(self.open_lines(self.ok("--update")), [])
+        self.assertEqual(self.record(), self.finished(self.sha))
+
+
+class UninstallBesideTheTrackedPlugin(RecordBase):
+    """Hermes updates <target>/plugins/issue-flow, and its idle task must not install again."""
+
+    ACTION = ("ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: "
+              "hermes -p default plugins remove issue-flow")
+    RUNS = (("--uninstall",), ("--dashboard-plugin", "--uninstall"), ("--all", "--uninstall"))
+
+    def setUp(self):
+        super().setUp()
+        self.tracked = self.home / "plugins" / "issue-flow"
+
+    def test_each_run_says_so_in_the_record_and_names_the_step(self):
+        self.tracked.mkdir()
+        for args in self.RUNS:
+            with self.subTest(args=args):
+                self.ok("--all")
+                before = snapshot(self.home)
+                dry = self.ok(*args, "--dry-run").splitlines()
+                self.assertEqual(snapshot(self.home), before)
+                self.assertEqual((dry[0], dry[-1]), ("[dry-run] write %s" % self.applied, self.ACTION))
+                out = self.ok(*args).splitlines()
+                self.assertEqual((out[-1], out.count(self.ACTION)), (self.ACTION, 1))
+                self.assertNotIn("remove %s" % self.applied, out)
+                self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": {}, "uninstalled": True})
+                self.assertTrue(self.tracked.is_dir())
+                before = content(self.home)
+                r = self.run_install("--update")
+                self.assertEqual((r.returncode, r.stdout, r.stderr),
+                                 (3, "", self.STOPPED + "issue-flow was uninstalled here; run install.sh --all by hand\n"))
+                self.assertEqual(content(self.home), before)
+        self.ok("--all")
+        self.assertEqual(self.record(), self.finished(self.sha))
+        self.assertTrue(self.installed(PM).is_dir())
+        self.ok("--update")
+
+    def test_a_link_is_the_plugin_too_and_the_record_is_made(self):
+        shutil.rmtree(self.home / "issue-flow")
+        self.tracked.symlink_to(self.repo)
+        self.assertEqual(self.last_line("--all", "--uninstall"), self.ACTION)
+        self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": {}, "uninstalled": True})
+        self.assertEqual([p.name for p in (self.home / "issue-flow").iterdir()], ["applied.json"])
+
+    def test_the_record_comes_before_the_first_removal(self):
+        self.tracked.mkdir()
+        (self.tmp / "bin").mkdir()
+        self.executable("bin/rm", "#!/bin/sh\ncase \"$*\" in *skills/*) cp '%s' '%s/seen'; exit 1 ;; esac\nexec %s \"$@\"\n"
+                        % (self.applied, self.tmp, shutil.which("rm")))
+        r = self.run_install("--uninstall", env={"PATH": "%s:%s" % (self.tmp / "bin", os.environ["PATH"])})
+        self.assertEqual(r.returncode, 1)
+        self.assertIs(json.loads((self.tmp / "seen").read_text())["uninstalled"], True)
+
+    def test_without_the_plugin_the_runs_are_as_before(self):
+        before = snapshot(self.home)["issue-flow/applied.json"]
+        for args in self.RUNS[:2]:
+            self.assertNotIn(self.ACTION, self.ok(*args))
+            self.assertEqual(snapshot(self.home)["issue-flow/applied.json"], before)
+        self.assertEqual(self.last_line("--all", "--uninstall"), "remove %s" % self.applied)
+        self.assertFalse(self.applied.exists())
+
+
+class RestartLine(RecordBase):
+    """The .py files of both plugins count."""
+
+    def oversight(self, rel, old, new):
+        path = self.repo / "plugins" / "issue-flow-oversight" / rel
+        path.write_text(re.sub(old, new, path.read_text(), count=1))
+        self.sha = self.commit()
+
+    def test_a_python_file_of_the_oversight_plugin_needs_a_restart(self):
+        self.oversight("__init__.py", r"\Z", "\n# changed\n")
+        self.assertEqual(self.last_line("--update"), self.installed_line(
+            "Restart the gateway: the Python files of a plugin changed."))
+        self.assertEqual(self.last_line("--update"), self.installed_line("No restart is needed."))
+
+    def test_the_version_of_the_oversight_plugin_alone_needs_none(self):
+        self.oversight("plugin.yaml", r"(?m)^version:.*$", 'version: "99.0"')
+        self.assertEqual(self.last_line("--update"), self.installed_line("No restart is needed."))
+        self.assertIn('version: "99.0"', (self.home / "plugins/issue-flow-oversight/plugin.yaml").read_text())
+
+    def test_an_oversight_plugin_that_was_not_there_needs_none(self):
+        shutil.rmtree(self.home / "plugins" / "issue-flow-oversight")
+        self.assertEqual(self.last_line("--update"), self.installed_line("No restart is needed."))
+        self.assertTrue((self.home / "plugins/issue-flow-oversight/__init__.py").is_file())
 
 
 if __name__ == "__main__":
