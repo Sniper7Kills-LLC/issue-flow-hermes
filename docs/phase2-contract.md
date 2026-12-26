@@ -7258,7 +7258,8 @@ The order of the steps:
 1. The checks of the sources, of `models.json` and of the profiles, with the texts and exit codes of the older runs.
 2. The lock. The build of everything. After the build, the run reads no file from the repository. Then `hermes` gives the
    list `hooks.pre_tool_call` of each profile whose `config.yaml` names its guard. These calls only read (section 12.71).
-   For the PM and the interviewer, a `config.yaml` that has `pre_tool_call` is enough (section 12.73).
+   A `config.yaml` that has `pre_tool_call` is enough too (section 12.73 for the PM and the interviewer, 12.74 for the
+   read-only guard).
 3. The unfinished `applied.json`, below.
 4. With `--create-profiles`: each missing profile, with its files and its calls of `hermes`, before the next one.
 5. All files of the other roles, then those of the dashboard run. A skill that is gone is removed here (section 12.71).
@@ -8319,6 +8320,8 @@ record forgets the profile.
 This holds for `--all` and `--update`, and for the read-only guard, the planning guard and the interview guard. The run reads
 `hooks.pre_tool_call` of each profile whose `config.yaml` has the name of the guard file. An entry of the list with that name in its
 command is the one of the guard. The whole entry is compared: `matcher`, `command`, `timeout`, `fail_closed` and any other key.
+The run also reads the list to look for other hooks, when the `config.yaml` has `pre_tool_call` without the name of the guard
+file (sections 12.73 and 12.74).
 
 | The entry | What happens |
 |---|---|
@@ -8326,7 +8329,7 @@ command is the one of the guard. The whole entry is compared: `matcher`, `comman
 | Different, and `guards` or `unfinished.guards` has its checksum | It is replaced |
 | Different, with `--all` by hand | It is replaced |
 | Different and not recorded, with `--update` | It stays, with its line `OPEN: ` |
-| Not there | The entry is added. The read-only guard does not touch a list with other hooks, and then prints its line `OPEN: `. The other two guards do so when the list must not be written back (section 12.73) |
+| Not there | The entry is added. The read-only guard does not touch a list with other hooks, and then prints its line `OPEN: `. Hermes gives that list, in each YAML form (section 12.74). The other two guards do so when the list must not be written back (section 12.73) |
 
 - **Only this entry is written**, with `hermes config set hooks.pre_tool_call.<number> <entry>`. The other entries and their order stay. The list is
   not written back whole, because `hermes config get` fills in a `${VARIABLE}` and masks the value of a key with a secret name. It does not
@@ -8611,7 +8614,7 @@ boards.
 ### 12.73 install.sh: the hooks of the operator stay as they are, and uninstall knows the recorded skills
 
 This section extends 12.6, 12.65 and 12.71. It holds for the planning guard of `if-pm` and the interview guard of `if-interviewer`. The read-only
-guard does not change: it touches no list with other hooks (12.71).
+guard does not change: it touches no list with other hooks (12.71). Section 12.74 changes how it finds them.
 
 **Causes** (issue #143):
 
@@ -8726,4 +8729,77 @@ The plugin version does not change.
 
 ### 12.74 The read-only guard and other hooks in each YAML form
 
-Reserved for issue #145. Not built yet.
+This section extends 12.71. It holds for the read-only guard, in every run of `install.sh`: without `--all`, with `--all` and
+with `--update`.
+
+**Cause** (issue #145). The installer looked for other hooks with a text search for a line that starts with `pre_tool_call:`.
+Valid YAML has more forms, for example these two:
+
+```yaml
+hooks: {pre_tool_call: [{command: /usr/local/bin/audit.sh}]}
+```
+
+```yaml
+hooks:
+  "pre_tool_call":
+    - command: /usr/local/bin/audit.sh
+```
+
+The search did not see them. So the installer called `hermes config set hooks.pre_tool_call` with the guard only. This replaced
+the list, and the hooks of the operator were gone without a message.
+
+#### The behaviour
+
+The text search is gone. When the `config.yaml` of the profile has the text `pre_tool_call` and the guard is not in it, the run asks
+`hermes config get --json hooks.pre_tool_call`. The list decides:
+
+| What hermes gives | What happens |
+|---|---|
+| An empty list, or no value | The guard is added |
+| A list with other hooks and without the guard | Nothing is written to `config.yaml` |
+| No list, because the call failed | Nothing is written to `config.yaml` |
+
+A `config.yaml` without the text `pre_tool_call` gets no such call. The run does not write the list of hermes back, so a
+`${VARIABLE}` or a masked value cannot damage a hook.
+
+**Other hooks.** The texts do not change:
+
+```
+if-checker: config.yaml already has other pre_tool_call hooks; not replacing them.
+if-checker: ACTION NEEDED: register the read-only guard in <profile>/config.yaml:
+    hooks:
+      pre_tool_call:
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage"
+          command: "python3 <profile>/hooks/readonly-guard.py"
+          timeout: 10
+          fail_closed: true
+```
+
+`--all` and `--update` also print this line:
+
+```
+OPEN: the guard of if-checker is not registered, because its config.yaml has other pre_tool_call hooks
+```
+
+**A failed call.** Each run prints this line, and `guard=` in the SUMMARY line ends with `NOT-compared`:
+
+```
+if-checker: 'hermes config get hooks.pre_tool_call' failed, so the guard entry was not compared.
+```
+
+- A run without `--all` then prints the step by hand, the block above that starts with `ACTION NEEDED`. It ends with 0.
+- `--all` and `--update` end with 1, as for each failed call of `hermes` (12.65). Their last line on stderr is
+  `install.sh: the files are in place, but a call of hermes failed. Run it again. <restart>`.
+
+#### Tests
+
+`tests/test_install.py`, class `ReadOnlyGuardAndYamlForms`, with `if-checker` and each of the three runs. The fake `hermes` reads
+a flow mapping, a quoted key and a block list.
+
+- The two forms with a hook: `config.yaml` byte for byte, no `config set`, the whole step by hand, and the line `OPEN: ` with
+  `--all` and `--update`.
+- The two forms with an empty list: the guard is registered.
+- The two forms with a failed `config get`: `config.yaml` byte for byte, the message, and the exit code of each run.
+- A `config.yaml` without the text, and no `config.yaml`: no `config get`, and the guard is registered.
+
+The plugin version does not change.

@@ -61,6 +61,8 @@ for line in lines:
     if line == "hooks:":
         skip = True
         continue
+    if line.startswith("hooks: {"):
+        continue
     if skip and (line.startswith(" ") or not line):
         continue
     skip = False
@@ -121,15 +123,34 @@ def masked(value, name=""):
     return "***" if len(text) < 12 else text[:4] + "..." + text[-4:]
 lines = open(path).read().splitlines() if os.path.exists(path) else []
 found = None
+# No YAML library. The list is read from these forms only: JSON on the line of the key, a block list of
+# plain mappings, and `hooks: {pre_tool_call: [...]}`. The key can have double quotes.
+def pairs(text):
+    return re.sub(r'(\w+): ([^,{}\[\]"]+)', r'"\1": "\2"', text)
 if key == "hooks.pre_tool_call":
-    in_hooks = False
+    in_hooks, block = False, None
     for line in lines:
-        if line == "hooks:":
+        flow = re.match(r'^hooks: \{"?pre_tool_call"?: (\[.*\])\}$', line)
+        head = re.match(r'^  "?pre_tool_call"?:(.*)$', line)
+        item = re.match(r"^    (- |  )(\w+): (.*)$", line)
+        if flow:
+            found = pairs(flow.group(1))
+        elif line == "hooks:":
             in_hooks = True
-        elif in_hooks and line.startswith("  pre_tool_call: "):
-            found = line[len("  pre_tool_call: "):]
-        elif not line.startswith(" "):
-            in_hooks = False
+        elif in_hooks and head:
+            if head.group(1).strip():
+                found = head.group(1).strip()
+            else:
+                block = []
+        elif block is not None and item:
+            if item.group(1) == "- ":
+                block.append({})
+            block[-1][item.group(2)] = item.group(3)
+            found = json.dumps(block)
+        else:
+            block = None
+            if not line.startswith(" "):
+                in_hooks = False
 else:
     for line in lines:
         if line.startswith(key + ": "):
