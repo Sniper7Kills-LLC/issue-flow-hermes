@@ -5818,7 +5818,19 @@ web-kit: the copy of the main plan was removed, because the repository is public
   (12.35), and the idea can become `handed-off`.
 - With the removal the entry is in `updated`, otherwise in `skipped`.
 - Only the target branch changes. When that is `dev`, the default branch loses the folder with the next
-  merge of `dev`.
+  merge of `dev`. The run pushes to no second branch.
+- While the default branch on `origin` still has the folder, each run gives this warning. `main` is the name
+  of the default branch. The warning comes after the one on the removal, when both are there:
+
+```
+web-kit: the branch main still holds the copy of the main plan, and the repository is public; merge dev into main
+```
+
+- When a merge of `dev` would not remove the folder, the text ends with `remove docs/specs/program/ there` in
+  place of `merge dev into main`. This is so when the merge base of the two branches does not have the folder:
+  `dev` never had it, or the default branch got it in another commit, for example by a squash merge.
+- Without `dev`, the default branch is the target branch, so this warning does not come. The dry run does not
+  read the branches, so it does not give this warning.
 - `docs/specs/spec.md` and `docs/specs/features/` stay as they are (12.32).
 - The rule holds for a project whose entry left the layout, too.
 - A project that is private again gets the copy again with the next run.
@@ -5872,6 +5884,10 @@ The dry run and the run compare two commits of the planning folder: `approvedCom
 compare the files that a hand-off uses, all below `docs/specs/`: `spec.md`, `repositories.json`, the feature
 files of the layout, `features/` and `pages/`. Links do not count (12.32).
 
+- The layout of each commit says which feature files belong to it. So a file that came into the layout, or left
+  it, is named, also when its text is the same in both commits.
+- When the layout of the approved commit cannot be read, the feature files that it still names are compared. It
+  differs from the newest layout, which has no problem (12.31), so the plan is always refused.
 - In the front matter of `spec.md`, the lines of the keys `status`, `approved` and `html_generated` may
   differ. The lead changes them after the approval.
 - Other files are not compared: the rendered `spec.html` and `html/`, `review-comments.md` and the rest of the
@@ -5905,11 +5921,13 @@ The plugin version stays `0.5.0` (12.32).
   the whole warnings of both commands; the files of each seed; a search in every file and in the message of
   the first commit of the public repositories; the whole seeded spec; the real `plan-state.py`; only public
   and only internal repositories; a retired and a mirrored entry; a project that became public or internal,
-  with the message, the warning, `copies` and the next run; `dev`; an entry that left the layout; a
+  with the message, the warning, `copies` and the next run; `dev`; the warning on the default branch in each
+  run until the merge, with both ends, and none for a private repository; an entry that left the layout; a
   visibility that changes, or cannot be read, between the check and the push; the three cases of a seed that
   an earlier run pushed, and a failure after its replacement.
 - `tests/test_handoff.py` `ApprovedPlan`: each kind of file, changed, new and removed; several files in one
-  text; what may differ; no known approved commit. `AmendedPlan`: `idea amend`, the approval and the dry run
+  text; a feature file that left the layout or is new in it; a layout of the approved commit that cannot be
+  read; what may differ; no known approved commit. `AmendedPlan`: `idea amend`, the approval and the dry run
   after that refusal.
 - The layout of the other classes has only private repositories, so each of them gets the copy there.
 - `tests/test_ideas.py` `AmendTests`: `idea amend` and `idea restart` without `approvedCommit`, with the whole

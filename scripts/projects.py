@@ -5457,7 +5457,7 @@ def without_approval_keys(data):
     return re.sub(r"(?m)^(?:status|approved|html_generated):.*\n", "", head) + text[len(head):]
 
 
-def read_approved_plan(idea, folder, commit, layout):
+def read_approved_plan(idea, folder, commit):
     """The plan at `commit`, as `read_plan` gives it. Refuses a plan that differs from the approved one."""
     approved = idea.get("approvedCommit")
     known = isinstance(approved, str) and re.fullmatch(r"[0-9a-f]{40,64}", approved) and run(
@@ -5465,7 +5465,7 @@ def read_approved_plan(idea, folder, commit, layout):
     if not known:
         raise ProjectsError(f"the approved commit of idea {idea['slug']!r} is not in the planning folder; "
                             "change the plan with idea amend and approve it again")
-    before, plan = read_plan(folder, approved, layout), read_plan(folder, commit, layout)
+    before, plan = read_plan(folder, approved), read_plan(folder, commit)
 
     def differs(name):
         old, new = before.get(name), plan.get(name)
@@ -5508,7 +5508,7 @@ def look_at_plan(home, args):
     refuse_ignored(folder, layout)
     if idea_head(folder) != commit:         # the lead can commit while this command reads the files
         raise ProjectsError("the plan changed while it was read; run the same command again")
-    plan = read_approved_plan(idea, folder, commit, layout)
+    plan = read_approved_plan(idea, folder, commit)
     chosen = layout
     if args.only is not None:
         wanted = [name.strip() for name in args.only.split(",")]
@@ -5559,6 +5559,8 @@ COPY_README = ('This is a read-only copy of the plan "{name}" at commit {commit}
 REMOVE_MESSAGE = "spec: remove the main plan of {slug}, this repository is {visibility} [skip ci]"
 COPY_REMOVED = ("the copy of the main plan was removed, because the repository is {visibility}; its older commits "
                 "still hold it")
+COPY_ON_DEFAULT = ("the branch {branch} still holds the copy of the main plan, and the repository is {visibility}; "
+                   "{action}")
 SHARED_LINE = "Shared with: {names}. This repository builds only its own part."
 SHARED_WITH_OTHERS = "Shared with other repositories of the plan. This repository builds only its own part."
 OTHERS_LEFT_OUT = "- Others are not named here."
@@ -5594,19 +5596,41 @@ def git_blob(path, name):
     return result.stdout if result.returncode == 0 else None
 
 
-def read_plan(folder, commit, layout):
+def layout_files(data):
+    """The feature files that the bytes of a layout name, retired entries too. What cannot be read names none.
+
+    `data` can be the layout of an older commit, so no file of the planning folder can check it.
+    """
+    try:
+        layout = json.loads(data or b"")
+    except (ValueError, RecursionError):
+        return set()
+    listed = layout.get("repositories") if isinstance(layout, dict) else layout
+    found = set()
+    for raw in listed if isinstance(listed, list) else []:
+        features = raw.get("features") if isinstance(raw, dict) else None
+        for feature in features if isinstance(features, list) else []:
+            try:
+                found.add("/".join(spec_parts(feature)))
+            except ProjectsError:
+                pass
+    return found
+
+
+def read_plan(folder, commit):
     """{path below docs/specs: bytes} of the main plan at `commit`: what the copy and the seeds need.
 
-    Links are left out: a link can point outside the plan.
+    The layout of the same commit names the feature files. Links are left out: a link can point outside the plan.
     """
-    used = {"spec.md", LAYOUT_FILE} | {feature for entry in layout for feature in entry["features"]}
-    plan = {}
+    blobs = {}
     for line in git_text(folder, "ls-tree", "-r", "-z", commit, "--", "docs/specs/").split("\0"):
         info, _, path = line.partition("\t")
-        name = path[len("docs/specs/"):]
-        if info.startswith("100") and (name in used or name.startswith(("features/", "pages/"))):
-            plan[name] = git_blob(folder, info.split()[2])
-    return plan
+        if info.startswith("100"):
+            blobs[path[len("docs/specs/"):]] = info.split()[2]
+    layout = git_blob(folder, blobs[LAYOUT_FILE]) if LAYOUT_FILE in blobs else None
+    used = {"spec.md", LAYOUT_FILE} | layout_files(layout)
+    return {name: git_blob(folder, blob) for name, blob in blobs.items()
+            if name in used or name.startswith(("features/", "pages/"))}
 
 
 def plan_copy(idea, commit, plan):
@@ -5892,11 +5916,26 @@ def seed_repository(path, idea_slug, commit, files):
     return bool(seeds), stays, removed
 
 
+def copy_on_default(path, default, heads, visibility):
+    """The warning about the copy on the default branch of a repository with `dev`, as a list (contract 12.54).
+
+    The run pushes only to `dev`. A merge of `dev` removes the folder only when their merge base has it.
+    """
+    if default not in heads or default == "dev" or "dev" not in heads:
+        return []
+    need_commit(path, default, heads[default])
+    if not has_copy(path, heads[default]):
+        return []
+    base = run([git_bin(), "-C", str(path), "merge-base", heads[default], heads["dev"]], check=False).stdout.strip()
+    action = f"merge dev into {default}" if base and has_copy(path, base) else f"remove {COPY_FOLDER}/ there"
+    return [COPY_ON_DEFAULT.format(branch=default, visibility=visibility, action=action)]
+
+
 def update_copy(project, idea_slug, commit, copy, layout):
     """Bring the copy of the main plan in one project to this commit, or remove it (contract 12.54).
 
     The visibility is read here, directly before the push. It is the one of the repository that `origin` names.
-    Returns (a commit was pushed, visibility after a removal or None).
+    Returns (a commit was pushed, visibility after a removal or None, warnings about the default branch).
     """
     path = Path(project.get("path") or "")
     if not is_git_repo(path):
@@ -5912,17 +5951,19 @@ def update_copy(project, idea_slug, commit, copy, layout):
         raise ProjectsError(f"cannot read the repository {forge['owner']}/{forge['repo']}: it is not on GitHub")
     visibility = view_repository(f"{forge['owner']}/{forge['repo']}")[1]
     if not gets_copy(visibility, layout):
+        # A failure after the push would lose the warning on the removal, so this comes first.
+        left = copy_on_default(path, default, heads, visibility)
         if not has_copy(path, head):
-            return False, None
+            return False, None, left
         commit_and_push(path, branch, head, REMOVE_MESSAGE.format(slug=idea_slug, visibility=visibility),
                         lambda tree: replace_folder(tree, COPY_FOLDER, {}))
-        return True, visibility
+        return True, visibility, left
     readme = f"{COPY_FOLDER}/README.md"
     if git_blob(path, f"{head}:{readme}") == copy[readme]:
-        return False, None
+        return False, None, []
     commit_and_push(path, branch, head, COPY_MESSAGE.format(slug=idea_slug, commit=commit[:7]),
                     lambda tree: replace_folder(tree, COPY_FOLDER, copy))
-    return True, None
+    return True, None, []
 
 
 def hand_off_client(home, idea, entry):
@@ -6017,14 +6058,15 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, disco
                          f"{settings['boardPrefix']}{slug}", None, None, {}, slug if discord else None,
                          {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})})
     # A new copy after an earlier seed means that the branch, which can be `dev`, still has the files of the older plan.
-    removed = None
+    removed, left = None, []
     if seeded_before:
-        changed, removed = update_copy(out["project"], idea["slug"], commit, plan_copy(idea, commit, plan), layout)
+        changed, removed, left = update_copy(out["project"], idea["slug"], commit, plan_copy(idea, commit, plan),
+                                             layout)
         stays = stays or changed and not removed
     where = f"{COPY_FOLDER}/" if gets_copy(visibility, layout) else "the main plan"
     return (out.get("warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else [])
             + ([OLD_FILES_STAY.format(where=where)] if stays else [])
-            + ([COPY_REMOVED.format(visibility=removed)] if removed and not seed_removed else [])), visibility
+            + ([COPY_REMOVED.format(visibility=removed)] if removed and not seed_removed else []) + left), visibility
 
 
 def close_hand_off(home, idea, layout, commit):
@@ -6120,9 +6162,10 @@ def hand_off(home, args):
                     if not is_git_repo(path):
                         raise ProjectsError(f"the project runs on {owner!r} and has no clone here")
                     git_text(path, "fetch", "--quiet", "origin")
-                changed, removed = update_copy(project, idea["slug"], commit, copy, layout)
+                changed, removed, left = update_copy(project, idea["slug"], commit, copy, layout)
                 if removed:
                     out["warnings"].append(f"{name}: {COPY_REMOVED.format(visibility=removed)}")
+                out["warnings"] += [f"{name}: {text}" for text in left]
                 if entry:       # a repository that must not have the copy is up to date, too
                     record_copy(home, idea["slug"], name, commit)
                 waits = waits_for(project)

@@ -301,7 +301,9 @@ decides whether it also gets a read-only copy of the whole plan under `docs/spec
   made** names these files before anything is written.
 
 When a project became public, the next update removes the copy from it. The older commits still hold
-the copy.
+the copy. When the repository has a `dev` branch, the update changes only `dev`. While the default
+branch still has the copy, each update warns and says what to do: merge `dev`, or remove
+`docs/specs/program/` there.
 
 **Change the spec** is the way to change an approved plan. The team revises it, you approve it
 again, and **Update the projects** replaces the copies. A plan that changed in another way after its

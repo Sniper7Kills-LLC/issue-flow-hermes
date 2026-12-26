@@ -1576,6 +1576,7 @@ class PlanReaders(WriteBase):
     DOCS = "docs-site: the repository is public, so it gets no copy of the main plan"
     REMOVED = ("{}: the copy of the main plan was removed, because the repository is {}; its older commits still "
                "hold it")
+    ON_DEFAULT = "{}: the branch {} still holds the copy of the main plan, and the repository is {}; {}"
     ALONE = "Finish the spec of this repository. The main plan is not here: ask the operator for what is missing."
 
     def setUp(self):
@@ -1785,10 +1786,47 @@ TypeScript
         self.git("branch", "dev", cwd=self.bare("acme/vault-core"))
         self.visibility("acme/vault-core", "public")
         self.new_plan()
+        on_main = self.ON_DEFAULT.format("vault-core", "main", "public", "merge dev into main")
         self.run_all(updated=["vault-core"], skipped=self.ALL[1:],
-                     warnings=[self.REMOVED.format("vault-core", "public")])
+                     warnings=[self.REMOVED.format("vault-core", "public"), on_main])
         self.assertEqual(self.plan_files("acme/vault-core", "dev"), [])
         self.assertEqual(len(self.messages("acme/vault-core", "main")), 2)
+        for _ in range(2):              # each run says it while main has the folder
+            self.run_all(skipped=self.ALL, warnings=[on_main])
+        bare = self.bare("acme/vault-core")
+        merge = self.git("commit-tree", "-p", "main", "-p", "dev", "-m", "merge", "dev^{tree}", cwd=bare).strip()
+        self.git("update-ref", "refs/heads/main", merge, cwd=bare)
+        self.run_all(skipped=self.ALL)
+
+    def test_the_copy_is_only_on_the_default_branch(self):
+        self.ok(*self.RUN)
+        bare = self.bare("acme/vault-core")
+        self.git("branch", "-m", "main", "live", cwd=bare)
+        self.git("branch", "dev", "live~1", cwd=bare)
+        self.visibility("acme/vault-core", "internal")
+        before = self.git("for-each-ref", cwd=bare)
+        for _ in range(2):
+            self.run_all(skipped=self.ALL, warnings=[
+                self.ON_DEFAULT.format("vault-core", "live", "internal", "remove docs/specs/program/ there")])
+        self.assertEqual(self.git("for-each-ref", cwd=bare), before)
+
+    def test_a_merge_of_dev_would_not_remove_the_copy(self):
+        """The default branch got the copy in its own commit, as after a squash merge."""
+        self.ok(*self.RUN)
+        bare = self.bare("acme/vault-core")
+        self.git("branch", "dev", cwd=bare)
+        squash = self.git("commit-tree", "-p", "main~1", "-m", "squash", "main^{tree}", cwd=bare).strip()
+        self.git("update-ref", "refs/heads/main", squash, cwd=bare)
+        self.visibility("acme/vault-core", "public")
+        self.run_all(updated=["vault-core"], skipped=self.ALL[1:], warnings=[
+            self.REMOVED.format("vault-core", "public"),
+            self.ON_DEFAULT.format("vault-core", "main", "public", "remove docs/specs/program/ there")])
+
+    def test_a_private_project_with_dev_gives_no_warning_on_the_default_branch(self):
+        self.ok(*self.RUN)
+        self.git("branch", "dev", cwd=self.bare("acme/vault-core"))
+        self.new_plan()
+        self.run_all(updated=["vault-core"], skipped=self.ALL[1:])
 
     def test_a_project_that_left_the_layout_loses_the_copy_too(self):
         self.ok(*self.RUN)
@@ -1896,6 +1934,17 @@ TypeScript
         self.assertEqual(self.with_copy(), [])
         self.assertEqual(self.show(self.KIT_REPO, "docs/specs/spec.md"), spec)
 
+    def test_a_new_project_with_the_copy_on_the_default_branch_and_on_dev(self):
+        self.stop_with_the_seed()
+        bare = self.bare(self.KIT_REPO)
+        self.git("branch", "dev", cwd=bare)
+        work = self.git("commit-tree", "-p", "main", "-m", "work", "main^{tree}", cwd=bare).strip()
+        self.git("update-ref", "refs/heads/main", work, cwd=bare)
+        self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"], warnings=[
+            self.WEB, "web-kit: the repository has commits after its first plan, so docs/specs/spec.md and features/ "
+            "stay as they are; compare them with the main plan", self.REMOVED.format("web-kit", "public"),
+            self.ON_DEFAULT.format("web-kit", "main", "public", "merge dev into main")])
+
     def test_a_dev_branch_with_an_old_seed_and_no_copy_gives_the_warning(self):
         self.fake_state(fail=["boards create if-web-kit"])
         self.assertEqual(self.cli(*self.RUN, "--only", "web-kit").returncode, 1)
@@ -1968,6 +2017,47 @@ class ApprovedPlan(WriteBase):
         self.approved = self.head()
         (self.specs / "extra.md").write_text("two\n")
         self.changed("extra.md")
+
+    def layout_with(self, *features):
+        """Write a layout whose last entry has these feature files. It makes no commit."""
+        entries = layout_entries()
+        entries[2]["features"] = list(features)
+        (self.specs / "repositories.json").write_text(json.dumps({"repositories": entries}))
+
+    def test_a_feature_file_that_leaves_the_layout(self):
+        (self.specs / "extra.md").write_text("one\n")
+        self.layout_with("./extra.md")
+        self.commit()
+        self.approved = self.head()
+        for gone in (True, False):
+            with self.subTest(gone=gone):
+                self.layout_with()
+                if gone:
+                    (self.specs / "extra.md").unlink()
+                self.changed("extra.md", "repositories.json")
+
+    def test_a_feature_file_that_is_new_in_the_layout(self):
+        self.layout_with("extra.md")
+        (self.specs / "extra.md").write_text("one\n")
+        self.changed("extra.md", "repositories.json")
+        (self.specs / "extra.md").write_text("one\n")       # the approved commit has the file, but not in its layout
+        self.commit()
+        self.approved = self.head()
+        self.layout_with("extra.md")
+        self.changed("extra.md", "repositories.json")
+
+    def test_a_layout_of_the_approved_commit_that_cannot_be_read(self):
+        (self.specs / "extra.md").write_text("one\n")
+        layout = self.specs / "repositories.json"
+        for text, files in (
+                ("{", ()), ("[" * 100000, ()), ("5", ()), ('{"repositories": 5}', ()), (None, ()),
+                ('[5, {"features": 5}, {"features": [7, "../x", "\\ud800", "extra.md"]}]', ("extra.md",))):
+            with self.subTest(text=text and text[:20]):
+                layout.unlink() if text is None else layout.write_text(text)
+                self.commit()
+                self.approved = self.head()
+                self.layout_with()
+                self.changed(*files, "repositories.json")
 
     def test_what_changes_at_the_approval_is_accepted(self):
         self.edit("spec.md", "status: approved\n", "status: approved\napproved: 2026-12-25\nhtml_generated: now\n")

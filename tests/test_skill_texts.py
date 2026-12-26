@@ -732,6 +732,8 @@ class ReadmeHandOffTest(TextCase):
             "A public repository never gets the copy.",
             "The hand-off does not write the names of the private and internal repositories into it.",
             "A plan that changed in another way after its approval is refused.",
+            "While the default branch still has the copy, each update warns and says what to do: merge `dev`, or "
+            "remove `docs/specs/program/` there.",
         ])
 
 
