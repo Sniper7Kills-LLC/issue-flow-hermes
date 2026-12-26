@@ -9019,7 +9019,7 @@ off. So the page opened the ended chat.
 | Case | Column of the row and value | Source |
 |---|---|---|
 | Reset: the new chat | `parent_session_id` = the old chat; `model_config` has `_reset_from` = the old chat | `gateway/session_recovery.py:502-522`, `gateway/session.py:1396` and `:1279` |
-| Reset: the new chat | `cwd` and `git_repo_root` = the values of the old chat, when the gateway gives none | `persistence/sqlite/conversation/_store/worker_lifecycle.py:95-98`, `persistence/sqlite/conversation/_store/sessions.py:338-345` and `:407` |
+| Reset: the new chat | `cwd` and `git_repo_root` = the values of the old chat, when the gateway gives none | `persistence/sqlite/conversation/_store/worker_lifecycle.py:95-98`, `persistence/sqlite/conversation/_store/sessions.py:329-332` and `:407` |
 | Reset: the old chat | `end_reason` = `session_reset` for `/new` | `gateway/session.py:1409` |
 | Automatic reset: the old chat | `end_reason` = the reason of the reset, for example `suspended` | `gateway/session.py:1150`, `gateway/session_lifecycle.py:217-219` |
 | All reasons of a reset | `session_reset`, `session_switch`, `idle`, `daily`, `suspended`, `resume_pending_expired` | `persistence/sqlite/_state/common.py:84` |
