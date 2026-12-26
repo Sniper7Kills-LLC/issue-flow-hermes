@@ -674,8 +674,9 @@ it opens that conversation with the answer prepared.
   "profile"} | null}`. Choice, in order: for a project with a Discord channel, the session
   with `source = 'discord'` and `chat_id` = the channel that has the latest activity; else
   the session whose `cwd` or `git_repo_root` is the project's folder with the latest
-  activity; archived or hidden sessions and sessions with `parent_session_id` set
-  (subagent runs) are never chosen. A missing database or table is `null`, not an error.
+  activity; archived or hidden sessions are never chosen. A session with `parent_session_id`
+  set is chosen only when it continues its parent after a reset or a compression (12.77); a
+  run of a delegated agent is never chosen. A missing database or table is `null`, not an error.
   No write, no lock that could block the gateway (a busy database is retried for at most
   two seconds, then `null` with a `warning`).
 - The page, in the Spec view's hand-off block and in a row's next step: when a session was
@@ -9005,7 +9006,68 @@ The plugin version does not change.
 
 ### 12.77 After /new in a project channel, the Projects page opens the ended chat
 
-Reserved for issue #154. Not built yet.
+Issue #154. This section overrides 11.8 where 11.8 leaves out every session with `parent_session_id` set.
+
+**Cause.** `pm_session_rows` in `scripts/projects.py` read only sessions without a parent. Hermes 1.1.0 gives the chat
+after `/new` the old chat as its parent. It does the same for the chat after a compression with `compression.in_place`
+off. So the page opened the ended chat.
+
+**What Hermes 1.1.0 writes.** The paths are in the install of Hermes. All columns are columns of `sessions`
+(`persistence/sqlite/_schema_ddl.py`).
+
+| Case | Column of the row and value | Source |
+|---|---|---|
+| Reset: the new chat | `parent_session_id` = the old chat; `model_config` has `_reset_from` = the old chat; no `cwd` from the gateway | `gateway/session_recovery.py:502-522`, `gateway/session.py:1396` and `:1279` |
+| Reset: the old chat | `end_reason` = `session_reset` for `/new` | `gateway/session.py:1409` |
+| Automatic reset: the old chat | `end_reason` = the reason of the reset, for example `suspended` | `gateway/session.py:1150`, `gateway/session_lifecycle.py:217-219` |
+| All reasons of a reset | `session_reset`, `session_switch`, `idle`, `daily`, `suspended`, `resume_pending_expired` | `persistence/sqlite/_state/common.py:84` |
+| Reset of a local chat (TUI) | the same values, and `cwd` | `persistence/sqlite/authority/_local.py:380-385` |
+| Compression: the old chat | `end_reason` = `compression` | `persistence/sqlite/conversation/_store/compression.py:464-466` |
+| Compression: the new chat | `parent_session_id` = the old chat; `chat_id` and `cwd` of the old chat; `_reset_from` in `model_config` stays as it was | `persistence/sqlite/conversation/_store/compression.py:329-336`, `persistence/sqlite/workers/_compression.py:374-378` |
+| Delegated run | `source` = `subagent`; `parent_session_id`; `model_config` has `_delegate_from` = the parent | `agent/subagents/child_run.py:76-78` |
+| Delegated run | `created_source` = `subagent`: a new row gets its `source` also as `created_source` | `persistence/sqlite/conversation/_store/worker_lifecycle.py:87` |
+
+`compression.in_place` is on by default (`hermes_cli/config_defaults.py:666`). Then a compression makes no new session.
+
+**Behaviour.**
+
+- A session without a parent is a candidate, as before.
+- A session with a parent is a candidate only when it continues the parent. That is so when the `end_reason` of the
+  parent is `compression` or a reason of a reset.
+- These sessions never continue a parent:
+  - a run of a delegated agent: `model_config` has `_delegate_from`, or `created_source` is `subagent`. A session with
+    `_reset_from` or `_chat_adopted` belongs to a chat and is not such a run.
+  - a branch: `_branched_from` names the parent.
+  - a tool session: `source` is `tool`.
+  - after a compression, a session whose `_reset_from` or `_delegate_from` names the parent.
+- A session is not chosen while the choice also has a session that continues it, directly or through other sessions.
+  The latest activity does not change this.
+- When the continuation is archived or hidden, it is not there. The ended session is a candidate again, and it is
+  chosen as before. An archived or hidden session between two others does not bring back the first one.
+- A continuation with no `cwd` and no `git_repo_root` has the folder of the nearest session that it continues. This is
+  for the choice by folder, because a reset of the gateway records no folder.
+- A thread of the channel is a chat of its own. Its `chat_id` is the thread, so the channel does not choose it.
+- A database that lacks `end_reason`, `model_config` or `created_source` leaves out every session with a parent. There
+  is no error and no warning.
+
+Everything else of 11.8 stays. The database is opened read-only. The output of `pm-session` and the route do not change.
+
+**Messages.** This section adds no text and changes no text.
+
+**Tests.** `tests/test_projects.py`, `PmSession`, with a temporary `state.db`. Each new case asserts the whole output.
+
+- After a reset with each reason, after two resets, and after a compression, the new session is chosen.
+- An ended session with the later activity is not chosen while its continuation is there.
+- An archived or hidden continuation gives the ended session. A hidden session in the middle does not.
+- A delegated run with the later activity is not chosen: parent in use, parent ended by a reset or a compression, and
+  each of the two marks alone. The compression of a delegated run is not chosen.
+- A branch, a tool session, a parent that ended for another reason, an open parent and a missing parent leave out the
+  child.
+- A thread is not chosen for the channel.
+- A project without a channel gets both continuations by its folder, also without a folder in the new row.
+- A database without one of the columns, or without all three, gives the output of before.
+
+The plugin version does not change.
 
 ### 12.78 install.sh --uninstall deletes a skill of the operator that --update kept
 
