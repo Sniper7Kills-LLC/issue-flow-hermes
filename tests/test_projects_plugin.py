@@ -2201,8 +2201,43 @@ class DesktopHalf(unittest.TestCase):
         write = ["POST", "/ideas/stock/hand-off", {"discordCreate": True}, 1860000]
         self.assertIn("This can take minutes.", hand["running"][0])
         self.assertEqual(hand["running"][1:], [[write], True])
-        self.assertIn("Push failed. 1 of 2 repositories are done; run the same command again to continue", hand["failure"])
-        self.assertEqual(hand["retry"], [write, ["GET", "/ideas/stock", None, 130000]])
+        read = ["GET", "/ideas/stock", None, 130000]
+        done = " 1 of 2 repositories are done; run the same command again to continue"
+        stopped, question = "The run stopped. Continue makes what is left.", "Create 2 repositories on GitHub"
+        self.assertTrue(hand["reading"][1], "Continue waits for the new state of the idea")
+        for text, reason in ((hand["reading"][0], "Push failed."), (hand["failure"], "Push failed."),
+                             (hand["secondFailure"], "Quota reached."), (hand["stays"]["text"], "Push failed.")):
+            self.assertIn(reason + done, text)
+            self.assertIn(stopped + " Continue Cancel", text)
+            self.assertLess(text.index(reason), text.index(stopped))
+            self.assertNotIn(question, text)
+            self.assertNotIn("Create the projects (", text)
+        self.assertNotIn("Push failed.", hand["secondFailure"])
+        self.assertIn("This can take minutes.", hand["again"])
+        for text in (stopped, question, "Push failed."):
+            self.assertNotIn(text, hand["again"])
+        self.assertEqual(hand["retry"], [read, write, read, write, read])
+        self.assertNotIn(stopped, hand["finishing"])
+        for text in (stopped, "Push failed.", "Create the projects (", "Continue"):
+            self.assertNotIn(text, hand["dropped"]["text"])
+        self.assertEqual([hand["dropped"][k] for k in ("rows", "choice", "amend")], [0, False, "Keep this text."])
+        preview = ["POST", "/ideas/stock/hand-off", {"dryRun": True}, 620000]
+        self.assertIn("Plan not readable.", hand["previewFailed"]["text"])
+        self.assertNotIn(stopped, hand["previewFailed"]["text"])
+        self.assertEqual(hand["previewFailed"]["calls"], [preview])
+        self.assertFalse(hand["newChoice"])
+        self.assertIn("Create 1 repositories on GitHub and register 1 projects?", hand["newCount"])
+        self.assertIn("has a project already", hand["newCount"])
+        for text in ("Plan not readable.", "Team busy."):
+            self.assertIn(text, hand["stays"]["text"])
+        self.assertEqual(hand["stays"]["amend"], "Keep this text.")
+        self.assertFalse(hand["stays"]["disabled"])
+        self.assertEqual(hand["stays"]["calls"], [preview, ["POST", "/ideas/stock/amend", {"text": "Keep this text."}, 200000]])
+        self.assertTrue(hand["replaced"]["create"])
+        for text in (stopped, "Push failed.", "Plan not readable."):
+            self.assertNotIn(text, hand["replaced"]["text"])
+        self.assertIn("The projects are made.", hand["lost"]["text"])
+        self.assertEqual([hand["lost"]["amend"], hand["lost"]["more"]], ["Keep this text.", False])
         self.assertIn("The projects are made.", hand["done"][0])
         self.assertEqual(hand["done"][1:], [None, "Projects ✓ (done)"])
         self.assertEqual(hand["links"], [[True, ["widgets"]], ["widgets", "gadgets"],

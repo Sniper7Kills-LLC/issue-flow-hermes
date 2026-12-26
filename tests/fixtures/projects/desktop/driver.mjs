@@ -1524,6 +1524,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const hand = out.scenarios.handOff = {}
   const made = { ...approved, status: 'handed-off', projects: ['widgets', 'gadgets'] }
   const finished = { ...ready, action: 'none', waitingOn: 'nobody' }
+  const half = { ...approved, projects: ['widgets'] }
+  const stoppedRun = reason => new Error('500: {"detail":"' + reason + ' 1 of 2 repositories are done; run the same command again to continue"}')
   {
     const h = await viewLoaded(approved, entry(approved, ready))
     const n = h.calls.length
@@ -1546,13 +1548,65 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const send = button('Confirm').props.onClick
     send(); send(); render(); await settle()
     hand.running = [pageText(), summary(h, n), buttonDisabled('Confirm')]
-    await fail(h, path, new Error('500: {"detail":"Push failed. 1 of 2 repositories are done; run the same command again to continue"}'))
+    await fail(h, path, stoppedRun('Push failed.'))
+    hand.reading = [pageText(), buttonDisabled('Continue')]
+    await reply(h, '/ideas/stock', entry(half, ready))
     hand.failure = pageText()
+    await click('Continue')
+    hand.again = pageText()
+    await fail(h, path, stoppedRun('Quota reached.'))
+    await reply(h, '/ideas/stock', entry(half, ready))
+    hand.secondFailure = pageText()
     await click('Continue')
     await reply(h, path, { projects: ['widgets', 'gadgets'], status: 'handed-off' })
     hand.retry = summary(h, n + 1)
+    hand.finishing = pageText()
     await reply(h, '/ideas/stock', entry(made, finished))
     hand.done = [pageText(), findAll('li')[4].props['aria-current'] || null, flat(findAll('li')[4])]
+  }
+  // A view with a run that stopped. The idea is read again and gives `after`.
+  const stopped = async (after, process) => {
+    const h = await viewLoaded(approved, entry(approved, ready))
+    await type('ifp-amend', 'Keep this text.')
+    await click('Show what will be made')
+    await reply(h, path, preview(['create', 'empty']))
+    await check('ifp-hand-discord', true)
+    await click('Create the projects (2)')
+    await click('Confirm')
+    await fail(h, path, stoppedRun('Push failed.'))
+    await reply(h, '/ideas/stock', entry(after, process))
+    return h
+  }
+  {
+    const h = await stopped(half, ready)
+    await click('Cancel')
+    hand.dropped = { text: pageText(), rows: findAll('tr').length, choice: has('ifp-hand-discord'), amend: val('ifp-amend') }
+    const n = h.calls.length
+    await click('Show what will be made')
+    await fail(h, path, new Error('Plan not readable.'))
+    hand.previewFailed = { text: pageText(), calls: summary(h, n) }
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', 'create']))
+    hand.newChoice = byId('ifp-hand-discord').props.checked
+    await click('Create the projects (1)')
+    hand.newCount = pageText()
+  }
+  {
+    const h = await stopped(half, ready)
+    const n = h.calls.length
+    await click('Show what will be made')
+    await fail(h, path, new Error('Plan not readable.'))
+    await click('Send to the team')
+    await fail(h, '/ideas/stock/amend', new Error('Team busy.'))
+    hand.stays = { text: pageText(), amend: val('ifp-amend'), calls: summary(h, n), disabled: buttonDisabled('Continue') }
+    await click('Show what will be made')
+    await reply(h, path, preview(['project', 'create']))
+    hand.replaced = { text: pageText(), create: hasButton('Create the projects (1)') }
+  }
+  {
+    // The answer of the route is lost, but the hand-off is complete.
+    await stopped(made, finished)
+    hand.lost = { text: pageText(), amend: val('ifp-amend'), more: hasButton('Continue') }
   }
   hand.links = []
   for (const slug of made.projects) {

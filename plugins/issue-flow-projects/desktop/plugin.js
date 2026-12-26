@@ -1145,6 +1145,8 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [previewError, setPreviewError] = useState('')
+  const [stopped, setStopped] = useState(false) // a write failed: the count of the table is old
   const pending = useRef(false)
   const alive = useRef(true)
   useEffect(() => {
@@ -1152,19 +1154,39 @@ function HandOffPanel({ idea, api, locked, onDone }) {
     return () => { alive.current = false }
   }, [])
 
+  function showPlan(next) {
+    setPlan(next)
+    setConfirm(false)
+    setStopped(false)
+    setError('')
+  }
+  function drop() {
+    showPlan(null)
+    setPreviewError('')
+    setDiscordCreate(false)
+  }
+  // The table belongs to one status. The text of the change stays.
+  useEffect(drop, [idea.status])
+
   async function run(action, request, success, timeout) {
     if (locked || pending.current) return
     pending.current = true
     setBusy(action)
-    setError('')
+    // The reason of a stopped run stays until the next write.
+    if (action === 'write') setError('')
+    if (action !== 'amend') setPreviewError('')
     setAmendError('')
     try {
       const result = await request()
       if (alive.current) success(result)
     } catch (err) {
       if (alive.current) {
-        const report = action === 'amend' ? setAmendError : setError
+        const report = { amend: setAmendError, preview: setPreviewError, write: setError }[action]
         report(messageOf(err, timeout))
+        if (action === 'write') {
+          setStopped(true)
+          onDone()
+        }
       }
     } finally {
       pending.current = false
@@ -1188,7 +1210,7 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   const count = rows.filter(r => r.state === 'create' || r.state === 'empty').length
   // The route counts the entries with a dry run before it starts the real run.
   const timeout = (rows.length + 1) * SLOW_MS
-  const write = () => run('write', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { discordCreate }, timeout), onDone, timeout)
+  const write = () => run('write', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { discordCreate }, timeout), () => { drop(); onDone() }, timeout)
   const update = !!idea.handedOffCommit || count === 0
   const updateQuestion = count
     ? 'Update the projects from this plan, and create ' + count + ' repositories on GitHub?'
@@ -1197,11 +1219,11 @@ function HandOffPanel({ idea, api, locked, onDone }) {
   const cell = { textAlign: 'left', verticalAlign: 'top', padding: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' }
   return div(S.box,
     div(S.row, sbtn('Show what will be made', () => {
-      setPlan(null)
-      setConfirm(false)
-      run('preview', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { dryRun: true }, SLOW_MS), setPlan, SLOW_MS)
+      if (!stopped) showPlan(null)
+      run('preview', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { dryRun: true }, SLOW_MS), showPlan, SLOW_MS)
     }, off)),
     busy && busy !== 'amend' ? span(S.quiet, 'This can take minutes.') : null,
+    h(ErrorBox, { text: previewError }),
     h(ErrorBox, { text: error }),
     plan ? h('table', { style: { width: '100%', tableLayout: 'fixed', overflowWrap: 'anywhere', borderCollapse: 'collapse' } },
       h('thead', null, h('tr', null, ...['Repository', 'Client', 'Visibility', 'What happens'].map(name => h('th', { key: name, scope: 'col', style: cell }, name)))),
@@ -1215,9 +1237,10 @@ function HandOffPanel({ idea, api, locked, onDone }) {
       h('label', { style: S.row }, h('input', { id: 'ifp-hand-discord', type: 'checkbox', checked: discordCreate,
         disabled: off || confirm, onChange: e => setDiscordCreate(e.target.checked) }), 'Also make a Discord channel for each project'),
       confirm ? div(S.row,
-        span(null, update ? updateQuestion : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?'),
-        btn(error ? 'Continue' : 'Confirm', write, off),
-        sbtn('Cancel', () => { setConfirm(false); setError('') }, off))
+        stopped ? (busy === 'write' ? null : span(null, 'The run stopped. Continue makes what is left.'))
+          : span(null, update ? updateQuestion : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?'),
+        btn(stopped ? 'Continue' : 'Confirm', write, off),
+        sbtn('Cancel', () => { if (stopped) drop(); else setConfirm(false) }, off))
         : div(S.row, btn(update ? 'Update the projects' : 'Create the projects (' + count + ')', () => setConfirm(true), off))) : null,
     form)
 }
@@ -1332,7 +1355,7 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
     entry.status === 'handed-off' ? div(S.row, ...(entry.projects || []).map(slug =>
       h('div', { key: slug }, sbtn('Show project ' + slug, () => onProject(slug), !done)))) : null,
     entry.status === 'approved' || entry.status === 'handed-off'
-      ? h(HandOffPanel, { key: entry.status, idea: entry, api, locked: !done, onDone: load }) : null,
+      ? h(HandOffPanel, { idea: entry, api, locked: !done, onDone: load }) : null,
     done && !process ? div(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
     note ? span(S.quiet, note) : null,

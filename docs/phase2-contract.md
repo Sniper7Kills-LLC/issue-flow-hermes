@@ -3498,10 +3498,23 @@ A first hand-off can fail after it makes one project. That project alone does no
 - If N is zero, "Update the projects" asks "Update the projects from this plan?"
 - If N is positive, "Update the projects" asks "Update the projects from this plan, and create N repositories on GitHub?"
 
-"Cancel" returns to the table.
+Before a run, "Cancel" returns to the table.
 "Confirm" sends `{"discordCreate":bool}` to the same route once. The page says "This can take minutes."
-On failure, show the reason and the count from the route. "Continue" repeats the request.
-On success, read the idea again. For `handed-off`, show "The projects are made." Mark Projects as done.
+
+A run that fails can make some projects first. The count of the table is then old.
+
+- The page shows the reason and the count from the route.
+- Below them, "The run stopped. Continue makes what is left." replaces the question with the count.
+- "Continue" repeats the same request. Each failure shows its own reason. While the request runs, the sentence is not there.
+- After each failure, the page reads the idea again. "Continue" is disabled until the answer is there.
+- The reason, "Continue" and the text in "Change the spec" stay through this read.
+- If the idea is now `handed-off`, the page shows its projects and not the reason or "Continue". The text stays.
+- "Cancel" drops the table, the reason and the choice for the Discord channels. The view is as before the first "Show what will be made".
+- A new "Show what will be made" gives the new count. Its table replaces the old table and "Continue".
+- If "Show what will be made" fails, the page shows that reason. It does not read the idea again.
+  The reason of a stopped run and "Continue" stay.
+
+On success, drop the table and read the idea again. For `handed-off`, show "The projects are made." Mark Projects as done.
 "Show project <slug>" opens the Projects tab and filters the list to that project.
 "Show all projects" clears the filter. If the registry lacks the project, the page says
 "Project <slug> is not in the registry. Select Show all projects."
@@ -3515,6 +3528,8 @@ Use labels, theme colors and a table that wraps at 400 pixels and at full width.
 `DesktopHalf` runs `driver.mjs` with the fake SDK. It checks the rows, messages, stages and project controls.
 It checks the requests, confirmation, double click, retry, text limits and the PM conversation cases of 12.38.
 It checks the count after a partial first hand-off and the questions for updates with and without new repositories.
+After a stopped run, it checks the sentence beside "Continue", the missing count, a second failure and the success.
+It checks "Cancel" with a new count, a failed preview, the text that stays, and a lost answer of a complete hand-off.
 
 ### 12.35 The hand-off to another machine
 
