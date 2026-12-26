@@ -6783,7 +6783,7 @@ Open: `dist/` and the desktop half were not tried with a running app.
   log and `hermes plugins doctor` had the error.
 - **The way back** is the pin of an earlier commit. `shown` (`run.sh small`): after
   `hermes plugins install file://<spike>/small --force --ref <commit>` the version was `1.0`, and the check gave
-  `update=False pinned @ 4fec105fc94c`. `hermes plugins update` refuses a pinned plugin.
+  `update=False pinned @ <commit>`. `hermes plugins update` refuses a pinned plugin.
 - **The end of a pin.** `hermes plugins install … --force` without `--ref` keeps the pin: the version stayed `1.0`
   (`shown`). `hermes plugins remove` and then a new install follow the branch again: `"pinned": false` (`shown`).
 
@@ -6932,7 +6932,7 @@ Issues 4 and 5 can run together. Each issue adds its own section to this contrac
 #### Files and tests of this issue
 
 - `spikes/self-update/run.sh` and `spikes/self-update/tick-plugin/`. To run it:
-  `TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh`. It takes about eight minutes, and its folder stays.
+  `TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh`. It takes about six minutes, and its folder stays.
 - `tests/test_self_update_spike.py`, class `RunGuard`: the refusal for `/home/hermes`, for a folder below it, for a link
   that leads there, and for `HERMES_HOME` alone. Each asserts the whole message and that the fake `hermes` had no call.
   One test asserts that the fake records a call. One runs a part and asserts the new folders in each call and that the
