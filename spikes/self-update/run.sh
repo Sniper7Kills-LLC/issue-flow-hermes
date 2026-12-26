@@ -252,7 +252,7 @@ part_repository() {
   title "repository: the install, and the update to the next version"
   show hermes plugins install "file://$copy" --enable
   show hermes plugins list --user --plain
-  echo "from the top: $(cd "$HERMES_HOME/plugins/issue-flow" && ls -d .git install.sh plugins/issue-flow-projects skills | tr '\n' ' ')"
+  echo "from the top: $(cd "$HERMES_HOME/plugins/issue-flow" 2>/dev/null && ls -d .git install.sh plugins/issue-flow-projects skills | tr '\n' ' ')"
   write_plugin "$copy" issue-flow 0.2; commit "$copy" "the next version"
   tick
   version_of issue-flow

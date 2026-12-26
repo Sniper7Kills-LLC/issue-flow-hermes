@@ -1,4 +1,4 @@
-"""Tests for the guard of spikes/self-update/run.sh (contract 12.63).
+"""Tests for spikes/self-update/run.sh: its guard (contract 12.63) and its scan step (contract 12.66).
 
 The script calls `hermes`, and HERMES_HOME of the calling shell can be a live profile. The `hermes` of
 these tests is a fake that records each call. Nothing is written below /home/hermes.
@@ -18,7 +18,8 @@ MESSAGE = ("run.sh: %s would be below /home/hermes: %s. No hermes command ran. "
            "Set TMPDIR to a folder outside /home/hermes.\n")
 FAKE = """#!/bin/sh
 echo "fake hermes: args=$* HOME=$HOME HERMES_HOME=$HERMES_HOME BOARD=$HERMES_KANBAN_BOARD"
-echo "$*" >> "$(dirname "$0")/calls" 2>/dev/null || true
+{ echo "$*" >> "$(dirname "$0")/calls"; } 2>/dev/null || true
+[ "$1" != spike-scan ] || cat "$(dirname "$0")/scan" 2>/dev/null || true
 """
 
 
@@ -90,6 +91,49 @@ class RunGuard(unittest.TestCase):
                          calls[0])
         self.assertEqual({"HOME=<spike>/home HERMES_HOME=<spike>/hermes BOARD="},
                          {line[line.index(" HOME=") + 1:] for line in calls})
+
+    def scan_repository(self, answer):
+        """Run the part `repository`. The fake scan prints `answer`. Return the result and the folder of the run."""
+        (self.bin / "scan").write_text(answer, encoding="utf-8")
+        folder = self.outside()
+        result = self.run_script(folder, "repository")
+        (spike,) = folder.iterdir()
+        return result, spike
+
+    def assert_stopped(self, answer, verdict):
+        result, _ = self.scan_repository(answer)
+        self.assertEqual((1, "run.sh: the verdict of the scan is %s, not safe. "
+                             "Do not promote this commit into main.\n" % verdict),
+                         (result.returncode, result.stderr))
+        self.assertTrue(result.stdout.endswith("BOARD=\n%s[exit 0]\n" % answer), result.stdout)
+        self.assertNotIn("args=plugins install file://<spike>/issue-flow ", result.stdout)
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bwrap is not on PATH")
+    def test_repository_exits_with_1_for_dangerous_and_prints_each_finding(self):
+        self.assert_stopped("critical agent_config_mod skills/a.md:56\nhigh read_secrets_file docs/b.md:553\n"
+                            'plugin-guard-v17: dangerous, {"critical": 1, "high": 1}\n', "dangerous")
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bwrap is not on PATH")
+    def test_repository_exits_with_1_for_caution(self):
+        self.assert_stopped('high read_secrets_file docs/b.md:553\nplugin-guard-v17: caution, {"high": 1}\n', "caution")
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bwrap is not on PATH")
+    def test_repository_exits_with_1_when_the_scan_gives_no_verdict(self):
+        self.assert_stopped("Traceback (most recent call last):\n", "missing")
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bwrap is not on PATH")
+    def test_repository_exits_with_0_for_safe_and_installs_the_whole_commit(self):
+        result, spike = self.scan_repository('plugin-guard-v17: safe, {"low": 1, "medium": 2}\n')
+        self.assertEqual((0, ""), (result.returncode, result.stderr))
+        calls = [line.split("args=")[1].split(" HOME=")[0] for line in result.stdout.splitlines()
+                 if line.startswith("fake hermes: ")]
+        self.assertEqual(["spike-scan <spike>/issue-flow", "plugins install file://<spike>/issue-flow --enable",
+                          "plugins list --user --plain", "spike-tick"], calls[-4:])
+        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+        # The copy differs from the commit of the checkout only by the two files that make it a plugin.
+        changed = subprocess.run(["git", "-C", str(spike / "issue-flow"), "diff", "--name-status",
+                                  head.stdout.strip(), "main"], check=True, capture_output=True, text=True)
+        self.assertEqual("A\t__init__.py\nA\tplugin.yaml\n", changed.stdout)
 
 
 if __name__ == "__main__":

@@ -11,9 +11,10 @@ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
 ```
 
 It runs the security scan of Hermes over that commit. A verdict other than `safe` stops the
-promotion, and the command then exits with 1. Hermes refuses such a version on each machine.
-With `safe`, look at the last line too: it must say `version: "0.2"`. Contract section 12.66 has an example
-of the output. This step is for this repository only.
+promotion, and the command then exits with 1. Hermes does not take such a version by itself on
+any machine. With `safe`, read the last line, too. It must say `version: "0.2"`: the update check
+brought the next version. Contract section 12.66 has an example of the output. This step is for
+this repository only.
 
 ## Done
 
