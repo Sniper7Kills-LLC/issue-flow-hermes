@@ -324,13 +324,13 @@ Runner cost:
 
 The operator's rule: the PM chooses the model for each task by what the task needs, and mechanical work must not run on the top model. This differs from upstream, where each agent definition fixes its model and the PM may not override it.
 
-| Tier | Model (initial) | Used for |
+| Tier | Default model: key of `models.json` | Used for |
 |---|---|---|
 | none | no model | Anything a script can do: label swaps, branch and worktree handling, renames, CI and deploy waits |
-| light | `claude-haiku-5-5` | Mechanical issues with no logic change (renames, config bumps, text edits), log and thread reads, locate passes, the batch cross-check of plan comments |
-| standard | `claude-sonnet-5-5` | Default for workers, the criteria checker, the deploy verifier, reviews |
-| strong | `claude-opus-5-5` | Escalation after a failed re-check or a technical block; issues the PM judges hard at plan time |
-| PM | `claude-fable-5-2` (the current default profile model) | The PM session only |
+| light | `modelLight` | Mechanical issues with no logic change (renames, config bumps, text edits), log and thread reads, locate passes, the batch cross-check of plan comments |
+| standard | `modelStandard` | Default for workers, the criteria checker, the deploy verifier, reviews |
+| strong | `modelStrong` | Escalation after a failed re-check or a technical block; issues the PM judges hard at plan time |
+| PM | no key: the model of the default profile | The PM session only |
 
 Rules:
 
@@ -338,4 +338,4 @@ Rules:
 - The PM states the tier and a one-line reason in the plan comment. The card is created with that model.
 - The criteria checker never runs below `standard`, whatever the worker's tier: it is the guard against a cheap worker's partial fix.
 - A `light` worker that fails goes to `standard` first. That step is not the escalation. The one-escalation rule applies to the move to `strong`.
-- Model names are taken from this machine's provider model list on 2026-12-01. Whether each one is usable with the configured Anthropic login is checked in the spike.
+- The default model names are in `models.json`. `scripts/models_check.py` says when a name is behind the model catalog of Hermes (`docs/phase2-contract.md`, 12.39). Whether each model is usable with the configured Anthropic login is checked in the spike.

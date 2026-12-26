@@ -1,0 +1,580 @@
+"""Tests for rules that live only in the text of a skill (docs/phase2-contract.md, 12.28, 12.29).
+
+No script enforces these rules, so a lost sentence changes each run and nothing else shows it.
+"""
+
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SKILLS = ROOT / "skills"
+POINTER = "*Unattended run*"
+
+
+def flat(text):
+    """Return `text` with each run of white space as one space, so a line break hides nothing."""
+    return re.sub(r"\s+", " ", text)
+
+
+def read(name):
+    return (SKILLS / name).read_text(encoding="utf-8")
+
+
+def between(text, start, end):
+    """Return the text from the line `start` up to the next line that starts with `end`."""
+    begin = text.index("\n" + start) + 1
+    return text[begin:text.index("\n" + end, begin)]
+
+
+def blocks(text):
+    """Split at empty lines and at list items, so that one block holds one rule."""
+    return [flat(b) for b in re.split(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+[a-z]?\.) )", text)]
+
+
+class TextCase(unittest.TestCase):
+    def assert_rules(self, text, rules):
+        text = flat(text)
+        for rule in rules:
+            with self.subTest(rule=rule):
+                self.assertIn(rule, text)
+
+
+class PmUnattendedTest(TextCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+
+    def test_the_section_has_its_five_points(self):
+        section = between(self.skill, "## Unattended run", "## ")
+        self.assertEqual(re.findall(r"^(\d)\. \*\*(.+?)\*\*", section, re.M | re.S), [
+            ("1", "Do not ask, and do not end the turn to wait."),
+            ("2", "A refused command stays refused."),
+            ("3", "`delegate_task` answers in the same turn, and its budget is small."),
+            ("4", "Who decides."),
+            ("5", "The run instructions can change while the run works."),
+        ])
+        self.assert_rules(section, [
+            "Never call `clarify`: nobody answers it. An ended turn does not resume.",
+            "Wait for cards with `cards.py wait` in the foreground (Stage C, contract 12.25).",
+            "Write a file with `write_file` or `patch`. Put logic in a script file, and run it with "
+            "a plain `bash <file>` or `python3 <file>`.",
+            "Write the report with the file tool, because a shell command that quotes a refused "
+            "command is refused, too.",
+            "Use it for the batch review first (Stage C2 step 2), and then for the cross-check of a "
+            "batch with shared files (Stage B step 4). Do the rest yourself.",
+            "record the decision with its reason on the issue, add the label `decided:pm`",
+            'list it in the next digest under "Decided by the PM"',
+            "Park it as a card `OPS: <step>`.",
+            "Park it as a card `WILL: <decision>`.",
+            "Park it as a card `AIBOX: <task>`.",
+            "A parked card is `blocked` from its creation and has no assignee.",
+            "a reader with no other context can run it or decide it",
+            "List the board directly before each create.",
+            'hermes kanban --board <slug> create "OPS: <step>" --initial-status blocked --body-file <file>',
+            "Without them, each point of kind A that this skill gives to the operator stays parked",
+            "When the kickoff text names a file, read that file again at each digest.",
+        ])
+
+    def test_the_named_places_carry_their_rule(self):
+        for start, end, rules in [
+            ("12. **State recovery.**", "---", [
+                "**After a machine restart**, look for three more things.",
+                "A card that Hermes blocked with `gave_up`",
+                "A check worktree with no live card",
+                "A file of your own with size 0",
+            ]),
+            ("## Stage A0", "## Stage A ", [
+                "**Sweep by content, not by login.** Agents share a login",
+                "Read the new comments of the parked cards, too, also when the card is `done`",
+            ]),
+            ("**How an event reaches you.**", "Read each event in this order:", [
+                "In an unattended run (*Unattended run*) an ended turn does not resume",
+                "In an unattended run the result comes back in the same call (*Unattended run* point 3).",
+            ]),
+            ("### C1", "### C2", [
+                "**Read `notesForPM` first, on every outcome.**",
+                "When it holds a security claim, reproduce that claim before anything else of this card.",
+            ]),
+        ]:
+            with self.subTest(place=start):
+                self.assert_rules(between(self.skill, start, end), rules)
+
+    def test_each_rule_that_uses_clarify_points_at_the_section(self):
+        rest = self.skill.replace(between(self.skill, "## Unattended run", "## "), "")
+        found = [b for b in blocks(rest) if "`clarify`" in b]
+        self.assertGreaterEqual(len(found), 5)
+        for block in found:
+            with self.subTest(block=block[:80]):
+                self.assertIn(POINTER, block)
+
+    def test_no_sentence_says_that_a_child_resumes_an_unattended_session(self):
+        self.assertNotIn("resume a session with no operator", flat(self.skill))
+
+    def test_the_sweep_reference_does_not_filter_by_login(self):
+        text = flat(read("issue-flow-pm/references/collaboration.md"))
+        self.assertIn("Sweep by content, not by login: agents share a login.", text)
+        self.assertNotIn("Skip comments and label changes that your own login made", text)
+
+
+class ReferenceUnattendedTest(TextCase):
+    """The reference files that the PM reads: its own ones and the shared ones."""
+
+    # A question to the operator, or a turn that ends so that something later starts the next one.
+    TURN = re.compile(
+        r"`clarify`|AskUserQuestion|\bnext turn\b|\bends? (?:your|its|the|that) turn\b"
+        r"|\bturn ends\b|\bone turn to launch\b|\bstarts? (?:a|the|your) turn\b|\bwakes?\b")
+    # A background command whose exit is an event.
+    EXIT = re.compile(r"\bshell exits\b|\bwhen it exits\b|\bon its exit\b|\bexit notice\b")
+
+    @classmethod
+    def needs_pointer(cls, block):
+        return bool(cls.TURN.search(block) or ("background" in block and cls.EXIT.search(block)))
+
+    def test_the_search_finds_each_kind_of_sentence(self):
+        for sentence in [
+            "Ambiguity is a `clarify` question.",
+            "Two plausible answers are an `AskUserQuestion`.",
+            "Launch a background shell, and react when the shell exits.",
+            "The harness wakes you.",
+            "Dispatch the child and end your turn.",
+            "The result of the child arrives when your turn ends.",
+            "Check again at your next turn.",
+        ]:
+            with self.subTest(sentence=sentence):
+                self.assertTrue(self.needs_pointer(sentence))
+        self.assertFalse(self.needs_pointer("The watch runs in a background shell."))
+
+    def test_each_question_and_each_wait_points_at_the_section(self):
+        files = sorted((SKILLS / "issue-flow-pm/references").glob("*.md"))
+        files += sorted((ROOT / "references").glob("*.md"))
+        found = set()
+        for path in files:
+            # A comment inside a code block is not a rule.
+            text = re.sub(r"^ *```.*?^ *```$", "", path.read_text(encoding="utf-8"),
+                          flags=re.M | re.S)
+            for block in filter(self.needs_pointer, blocks(text)):
+                found.add(path.name)
+                with self.subTest(file=path.name, block=block[:80]):
+                    self.assertIn(POINTER, block)
+        self.assertEqual(found, {
+            "collaboration.md", "deploy.md", "forge.md", "parallelism.md", "session-config.md"})
+
+    def test_the_named_places_say_what_an_unattended_run_does(self):
+        for name, rules in [
+            ("issue-flow-pm/references/deploy.md", [
+                "In an unattended run that exit starts no turn: wait for the shell as SKILL.md, "
+                "*Unattended run* point 1, says.",
+                "In an unattended run, park the question (SKILL.md, *Unattended run* point 4).",
+                "In an unattended run with no child left, read the log yourself (SKILL.md, "
+                "*Unattended run* point 3).",
+            ]),
+            ("issue-flow-pm/references/worktrees.md", [
+                "In an unattended run with no child left, run the suite yourself (SKILL.md, "
+                "*Unattended run* point 3).",
+            ]),
+            ("issue-flow-pm/references/parallelism.md", [
+                "In an unattended run with no child left, write the artifact to a file and read "
+                "only the part you need (SKILL.md, *Unattended run* point 3).",
+            ]),
+            ("issue-flow-pm/references/batching.md", [
+                "In an unattended run it has the first claim on the small budget for children "
+                "(SKILL.md, *Unattended run* point 3).",
+            ]),
+            ("issue-flow-pm/references/issue-worker.md", [
+                "In an unattended run it waits with `cards.py wait` (SKILL.md, *Unattended run* "
+                "point 1).",
+                "in an unattended run, never ask: SKILL.md, *Unattended run* point 4",
+            ]),
+            ("../references/forge.md", [
+                "In a run with no operator an ended turn does not resume. Wait for the shell in the "
+                "same turn, with the wait action of `process_manage`.",
+            ]),
+        ]:
+            with self.subTest(file=name):
+                self.assert_rules(read(name), rules)
+
+
+class WorkerUnattendedTest(TextCase):
+    def test_the_six_rules(self):
+        self.assert_rules(read("issue-flow-worker/SKILL.md"), [
+            "**A refused command stays refused.** Never reach the same result another way, also not "
+            "for your own temporary file: leave the file and name it in `notesForPM`.",
+            "**A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch "
+            "directory, and leave it there.",
+            "**`execute_code` and inline interpreter code are refused in a headless run**",
+            "Edit files with `patch` and `write_file`.",
+            "**When `patch` fails twice on the same place, read the file again.** Then write the "
+            "whole function or the whole file.",
+            "**Never end a run with a question in plain text.** Nobody can answer it, and Hermes "
+            "counts the run as crashed. Return `checkpoint`, `needs-feedback` or `blocked`.",
+            "**In a card comment, write a pull request as `#34`, never as a full URL.**",
+        ])
+
+
+class CheckerUnattendedTest(TextCase):
+    def test_the_rules_on_time_limits_refused_commands_and_proofs(self):
+        self.assert_rules(read("issue-flow-checker/SKILL.md"), [
+            "**When a test fails with a time limit, run that test again alone.**",
+            "The evidence reports both runs. A test that passes alone does not contradict the "
+            "criterion. A test that fails again does.",
+            "**A refused command stays refused.** Never reach the same result another way.",
+            "**A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch "
+            "directory, and leave it there.",
+        ])
+
+
+class CriteriaListTest(TextCase):
+    """How to write criteria, and the places that send a reader there (12.29)."""
+
+    def test_the_list_has_its_eight_points_with_a_bad_and_a_good_example(self):
+        text = read("issue-flow-pm/references/criteria.md")
+        points = re.split(r"\n(?=\d+\. )", text)[1:]
+        self.assertEqual([re.match(r"(\d+)\. \*\*(.+?)\*\*", flat(p)).groups() for p in points], [
+            ("1", "Each criterion can be judged from the branch alone."),
+            ("2", "It stands alone."),
+            ("3", "It names a behavior, not a technique."),
+            ("4", "It says nothing about the conduct of the worker."),
+            ("5", "A limit has a number. A guard says what is permitted,"),
+            ("6", "For a dependency or a security fix, one criterion names the built or deployed "
+                  "artifact."),
+            ("7", "One acceptance section for each issue."),
+            ("8", "Two issues that cannot pass without each other are one member."),
+        ])
+        for point in points:
+            with self.subTest(point=point[:40]):
+                self.assertEqual(re.findall(r"^   - (Bad|Good): ", point, re.M), ["Bad", "Good"])
+        self.assert_rules(text, [
+            "What must be stated or measured has a place in the repository: a document, a comment, "
+            "a test name.",
+            'It repeats the text or the number that it needs. It does not say "above", "below" or '
+            '"as listed".',
+            "A ruling is written into it as a fact.",
+            "That goes into the limits of the brief.",
+            "not a list of what is forbidden.",
+            "The number of criteria in the brief equals the number in the issue.",
+        ])
+
+    def test_each_place_that_writes_or_checks_criteria_names_the_list(self):
+        skill = read("issue-flow-pm/SKILL.md")
+        link = "[criteria.md](references/criteria.md)"
+        for start, end in [
+            ("2. **Epics → sub-issues.**", "3. **Unblock.**"),
+            ("3. **Plan + claim, per issue (PM):**", "4. **Cross-check the batch's plans"),
+            ("  1c. **Independent criteria check.**", "  2. **Conflict vs the integration branch**"),
+        ]:
+            with self.subTest(place=start):
+                self.assertIn(link, between(skill, start, end))
+        self.assertIn("[criteria.md](../issue-flow-pm/references/criteria.md)",
+                      between(read("spec-to-issues/SKILL.md"), "## 3 ", "## 4 "))
+
+    def test_the_pm_reads_each_criterion_before_the_first_launch(self):
+        self.assert_rules(between(read("issue-flow-pm/SKILL.md"),
+                                  "3. **Plan + claim, per issue (PM):**",
+                                  "4. **Cross-check the batch's plans"), [
+            "**Read each acceptance criterion of the member against "
+            "[criteria.md](references/criteria.md) before the first launch.** When a criterion "
+            "breaks a point, rewrite it in the issue body, and post a decision comment that names "
+            "the point.",
+        ])
+
+
+class FailedCheckTest(TextCase):
+    """What a failed check leads to, in each place that says it (12.29)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.step = between(cls.skill, "  1c. **Independent criteria check.**",
+                           "  2. **Conflict vs the integration branch**")
+        cls.escalation = between(cls.skill, "  **Escalation to the strong tier.**", "### C2")
+        cls.worker = read("issue-flow-pm/references/issue-worker.md")
+
+    def test_step_1c_has_the_seven_rules(self):
+        self.assert_rules(self.step, [
+            "**A ruling or a changed criterion goes into the issue body and into the next check "
+            "brief.**",
+            "A decision is never a verdict: after a change of a criterion, the check that did not "
+            "say `met` runs again, also on the same commit.",
+            "**A criterion is made narrower after a verdict only when it cannot be built as "
+            "written, or when it would break something.** The reason stands on the issue and in the "
+            "digest. Never narrow a criterion that states a behavior that the code just does not "
+            "have.",
+            "**A rework round holds the criteria that failed, and nothing else.**",
+            "A side note of a checker becomes its own issue when it passes the filing gate, or a "
+            "pending repair.",
+            "**A second rework round is allowed, once for each issue,** when one small named gap is "
+            "left and the repair is clear.",
+            "It is also allowed when only one checker names the gap. It comes before the "
+            "escalation. Both checks must be green on the new head. A card that started on "
+            "`strong` gets it, too.",
+            "**When a rework finds another path of the same rule,** the next findings ask for one "
+            "place that covers all paths.",
+            "**A red base:** the fix of the base merges first. Then the members merge the new base "
+            "before their checks.",
+            "**Questions for the check brief, when they fit.**",
+            "is the read consistent, and is there a condition in the write?",
+            "does the role of the function have the right for it?",
+        ])
+
+    def test_a_failed_check_leads_to_the_same_step_everywhere(self):
+        self.assert_rules(self.step, [
+            "Otherwise, escalate the issue to the strong tier",
+        ])
+        self.assert_rules(self.escalation, [
+            "the worker had its rework round, the re-check on the new head still finds one, and "
+            "the second rework round of step 1c is used or not allowed.",
+            "It gets the rework rounds of step 1c like any other card, and the second one is its "
+            "last.",
+            "It gets no rework round and no second escalation.",
+        ])
+        self.assert_rules(between(self.skill, "# Hard rules", "- **A deploy is done"), [
+            "A failed criteria check gets one rework round, and a second one only for one small "
+            "named gap (Stage C1 step 1c). Both come before the escalation.",
+        ])
+        self.assert_rules(between(self.worker, "## How the PM reacts", "## Why this"), [
+            "a re-check that still finds one → a **second rework round**, once for each issue, only "
+            "when one small named gap is left and the repair is clear; otherwise → **escalate to "
+            "the strong tier** (below)",
+            "the same rework rounds, then escalation",
+            "Triggered only by a failed re-check when no rework round of SKILL.md C1 step 1c is "
+            "left, or by a technical `blocked`.",
+            "A card that started on `strong` gets the same rework rounds and has no escalation: "
+            "then `status:blocked`.",
+        ])
+
+    def test_no_text_still_allows_only_one_round(self):
+        for name in ("issue-flow-pm/SKILL.md", "issue-flow-pm/references/issue-worker.md",
+                     "issue-flow-worker/SKILL.md"):
+            text = flat(read(name))
+            for old in ("one rework round, and a failed re-check", "had its one rework round",
+                        "the member's one rework round", "do not send it back a second time",
+                        "in the one rework round", "for **one rework round**",
+                        "after the one rework round", "the same one rework round",
+                        "its re-check after one rework round"):
+                with self.subTest(file=name, old=old):
+                    self.assertNotIn(old, text)
+
+    def test_the_alias_of_the_hard_rule_is_its_text(self):
+        aliases = json.loads((ROOT / "docs/pm-port-aliases.json").read_text(encoding="utf-8"))
+        self.assertIn(aliases["rule-global-2a26da9e"]["alias"], flat(self.skill))
+
+
+class BatchGateTest(TextCase):
+    """The three rules of Stage C2 (contract 12.30)."""
+
+    @classmethod
+    def setUpClass(cls):
+        gate = between(read("issue-flow-pm/SKILL.md"), "### C2", "## Stage D")
+        cls.stack = between(gate, "**More than one finished batch waits", "1. Open ")
+        cls.trigger = between(gate, "4c. ", "5. ")
+        cls.merge = between(gate, "5. ", "6. ")
+        cls.teardown = between(gate, "7. Tear down", "8. ")
+
+    def test_the_merge_changes_the_base_of_open_pull_requests_first(self):
+        self.assert_rules(self.merge, [
+            "5. **First, change the base of each open pull request on the integration branch.**",
+            "GitHub can close such a pull request without a message when its base branch is "
+            "deleted.",
+            "`gh pr list --state open --base <integration-branch> --limit 100 --json number "
+            "--jq '.[].number'`",
+            "`gh pr edit <pr> --base <dev or the next integration branch>`",
+            "Delete the integration branch only when no open pull request has it as its base.",
+            "A member that moves to another batch has the same order: first change the base of "
+            "its pull request to the integration branch of that batch.",
+            "push the old branch again (`git push <remote> <headRefOid of the batch "
+            "PR>:refs/heads/<integration-branch>`), reopen the pull request (`gh pr reopen "
+            "<pr>`), change its base, and delete the branch.",
+            "`references/forge.md` has no command that changes the base of a pull request. Do "
+            "not invent one.",
+            "Ask the operator to change the base of each one in the web page of Gitea "
+            "(*Unattended run*: an operator step), and hold the batch until it is done.",
+            "Then list them again, merge the batch PR, and delete the integration branch only "
+            "when no open pull request has it as its base.",
+            "A batch without such a pull request does not wait.",
+            "`forge.pr.merge.commit` (on Gitea plus `forge.branch.delete`, only when no open "
+            "pull request has the integration branch as its base)",
+        ])
+        self.assertLess(self.merge.index("change the base of each open pull request"),
+                        self.merge.index("forge.pr.merge.commit"))
+        self.assertLess(self.merge.index("Ask the operator to change the base"),
+                        self.merge.index("merge the batch PR"))
+
+    def test_the_teardown_keeps_a_branch_that_is_still_a_base(self):
+        self.assert_rules(self.teardown, [
+            "delete the integration branch, but only when no open pull request has it as its "
+            "base (step 5)",
+        ])
+
+    def test_finished_batches_are_stacked_and_the_tree_is_compared(self):
+        self.assert_rules(self.stack, [
+            "**More than one finished batch waits: stack them.**",
+            "Do this before step 1 starts CI, and before you ask for an approval.",
+            "Merge one branch into another only through a pull request, from a copy of the source "
+            "branch.",
+            "`git push <remote> <remote>/<source>:refs/heads/stack/<tracking issue>`",
+            "`gh pr create --head stack/<tracking issue> --base <target-branch>`",
+            "`gh pr merge <pr> --merge --subject \"<title> (#<pr>)\" --body \"[skip ci]\"`",
+            "merge dev into the lowest branch first.",
+            "Merge each integration branch into the next one, from the lowest up.",
+            "Run the suite once, on the top branch.",
+            "Then start CI for all of the batches (step 1).",
+            "A batch merges only after each batch below it is merged. When a lower batch is held, "
+            "hold each batch above it, too",
+            "`git merge-tree --write-tree <remote>/<dev> <sha>` prints exactly the tree that "
+            "`git rev-parse <sha>^{tree}` prints",
+            "`<sha>` is the head that was tested",
+            "Another tree, or a conflict: test that batch again.",
+            "A new head needs a new approval.",
+        ])
+
+    def test_a_changed_deploy_trigger_is_read_before_the_merge(self):
+        self.assert_rules(self.trigger, [
+            "4c. **A batch that changes the trigger or the branches of a workflow that "
+            "deploys.** Read what the merge itself starts, before the merge.",
+            "A push event reads the workflow file of the pushed commit",
+            "When the merge starts a deploy, it needs the approval that a deploy needs.",
+        ])
+
+
+class BatchingReferenceTest(TextCase):
+    def test_the_checklist_agrees_with_stage_c2(self):
+        text = read("issue-flow-pm/references/batching.md")
+        checklist = between(text, "## Batch gate checklist", "## ")
+        self.assert_rules(checklist, [
+            "**More than one finished batch waits: stack them** before step 1",
+            "merge each integration branch into the next one, run the suite once on the top "
+            "one, and start CI for all of them",
+            "`git merge-tree --write-tree` gives exactly the tree that was tested",
+            "6. **A changed trigger or branch list of a deploy workflow:** read what the merge "
+            "itself starts, before the merge. A deploy needs the approval that a deploy needs.",
+            "7. **Before the merge, change the base of each open pull request** that has the "
+            "integration branch as its base.",
+            "Delete the branch only when no open pull request has it as its base.",
+            "A member that moves to another batch has the same order.",
+            "On Gitea, the operator changes the base before the merge, and the batch is held "
+            "until it is done.",
+        ])
+        self.assert_rules(between(text, "## Branch lifecycle", "## "), [
+            "the integration branch is deleted at batch merge, but only when no open pull "
+            "request has it as its base",
+        ])
+
+
+class DeployBuildTest(TextCase):
+    def test_step_6_asks_where_the_build_of_the_deploy_runs(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "6. **Deploy target detection.**",
+                       "7. **CI check.**")
+        self.assert_rules(step, [
+            "**Does the build command of the deploy run somewhere without credentials**, in CI "
+            "or locally?",
+            "When it does not, file an issue for it: a guard that guards nothing.",
+        ])
+
+
+class ReviewWithoutSignInTest(TextCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("project-review/SKILL.md")
+
+    def test_only_the_auditor_half_runs(self):
+        self.assert_rules(between(self.skill, "# Phase 0", "# Phase 1"), [
+            "**A sign-in that this machine cannot do.**",
+            "When the walk needs such a sign-in, only the auditor half runs.",
+            "Launch no explorer card and no scribe card, and skip Phase 1 and Phase 4.",
+        ])
+
+    def test_the_report_says_it_first_and_the_run_is_not_a_full_review(self):
+        report = between(self.skill, "# Phase 5", "# Hard rules")
+        self.assert_rules(report, [
+            "The first lines of the summary issue and of the digest are:",
+            "`Not a full review: this machine cannot do the sign-in. Only the code audit ran.`",
+            "`Flows that nobody walked: <flow>, <flow>.`",
+            "Phase 0 step 4 skips a run whose summary issue starts with the first line.",
+        ])
+        self.assert_rules(self.skill, [
+            "A run without a sign-in does not count as a full review.",
+            "Skip each run whose summary issue starts with `Not a full review:`",
+        ])
+
+
+class PlanProjectPmTest(TextCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+
+    def test_the_section_has_its_four_points(self):
+        section = between(self.skill, "## A project that is part of a plan", "## ")
+        self.assertEqual(re.findall(r"^(\d)\. \*\*(.+?)\*\*", section, re.M | re.S), [
+            ("1", "`docs/specs/program/` is a read-only copy of the main plan."),
+            ("2", "A change that this project needs in another one is an issue there."),
+            ("3", "An issue with a `from:` label on this repository is triaged like an issue of a person."),
+            ("4", "A change of the main plan goes to the owner of the idea."),
+        ])
+        self.assert_rules(section, [
+            "`docs/specs/spec.md` has `parent` in its front matter, or `docs/specs/program/` is there",
+            "No worker and no PM changes it.",
+            "`docs/specs/program/ is a read-only copy of the main plan. Do not change it.`",
+            "Search the open issues of that repository first.",
+            "do not create a second one",
+            "create one issue there, with the label `from:<slug>`",
+            "`<slug>` is the slug of this project in `projects.py list`.",
+            "Create the label there when it is missing.",
+            "what is needed, why, and the issue here that waits",
+            "Set the issue here to `status:blocked`, with a comment that links the issue there.",
+            "Never write to the board, a branch or a spec of the other project.",
+            "When it changes a contract of the spec, it is a question of the plan",
+            "When it is done, comment on it",
+            "The asking PM finds it in its sweep of its blocked issues (Stage A step 3).",
+            "a contract between repositories, or one repository more or less",
+            "`WILL: amend the plan <idea>: <change>`",
+            "Never send it into a planning room.",
+            "`idea amend`",
+        ])
+
+    def test_stage_a_reads_a_blocker_of_another_repository(self):
+        stage = between(self.skill, "## Stage A — ", "## ")
+        unblock = between(stage, "3. **Unblock.**", "4. ")
+        self.assert_rules(unblock, [
+            "A blocker can be an issue of another repository",
+            "Read it there (`--repo <owner>/<name>`).",
+            "It is resolved when that issue is closed, or a comment there says that the change is done.",
+        ])
+        self.assert_rules(stage, ["A line `Depends on <owner>/<name>: <need>` is a need of another repository"])
+
+
+class PlanProjectReferenceTest(TextCase):
+    def test_labels_md_has_the_source_label(self):
+        text = read("issue-flow-pm/references/labels.md")
+        self.assert_rules(between(text, "## Source", "## "), [
+            "| `from:<slug>` | `C5DEF5` |",
+            "`from:oversight` comes from `projects.py request`, and that sender is no project.",
+            "Triage it like an issue of a person",
+            "*A project that is part of a plan*",
+        ])
+
+    def test_spec_to_issues_makes_no_issue_from_the_copy(self):
+        self.assert_rules(read("spec-to-issues/SKILL.md"), [
+            "**`docs/specs/program/` is a read-only copy of the main plan.** Make no issue from it.",
+            "A need of another repository is a dependency in the issue text, not an issue here.",
+            "`Depends on <owner>/<name>: <need>`",
+        ])
+
+    def test_spec_update_refuses_to_edit_the_copy(self):
+        self.assert_rules(read("spec-update/SKILL.md"), [
+            "Refuse each edit in `docs/specs/program/`, in both modes",
+            "is made only with `idea amend`",
+        ])
+
+    def test_no_skill_asks_through_a_file_or_a_board_of_another_project(self):
+        for path in sorted(SKILLS.rglob("*.md")):
+            text = flat(path.read_text(encoding="utf-8")).lower()
+            for old in ("upstream-requests", "card on the board of the other project",
+                        "card on another project"):
+                with self.subTest(file=str(path.relative_to(ROOT)), old=old):
+                    self.assertNotIn(old, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

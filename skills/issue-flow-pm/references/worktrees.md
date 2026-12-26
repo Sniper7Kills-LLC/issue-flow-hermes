@@ -252,7 +252,8 @@ python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task suite_
 ```
 
 Tell the child the full path of the tree, that it may write only inside it and in a scratch
-directory of its own, and that it must change no tracked file and push nothing.
+directory of its own, and that it must change no tracked file and push nothing. In an
+unattended run with no child left, run the suite yourself (SKILL.md, *Unattended run* point 3).
 
 For a fix PR, give `--detach` the fix PR's head SHA. With no CI, when dev has commits that
 the integration head lacks (SKILL.md Stage C2 step 3), test the merge result: after the

@@ -95,7 +95,7 @@ and the open PR first, and change nothing that a prior attempt already pushed.
 
 ## Escalation — when your brief carries `escalation:`
 
-A lower-tier worker already tried this issue and failed: its re-check after one rework round
+A lower-tier worker already tried this issue and failed: its re-check after the rework
 still found an unmet criterion, or it returned `blocked` for a technical reason. You are
 the one strong-tier attempt. There is no second one: if your work also fails the PM's criteria
 check, the issue goes to `status:blocked` for the operator.
@@ -234,6 +234,9 @@ Within your worktree you have wide latitude to get the issue done well:
   sub-implementations). One `delegate_task` call takes a batch of tasks, so use one call for
   a deterministic fan-out (e.g. parallel specialist review of your diff). Spawn only what you
   will wait for — rule 4 below. A child cannot write to the board and cannot ask questions.
+  Your run is headless, so its number of children is small
+  (`delegation.oneshot_max_children`, default 2). A call with more tasks than are left starts
+  none. Then put several lenses into one task, or do the work inline.
 
 ### Batch independent tool calls into one request
 
@@ -358,11 +361,22 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
     worker does not "fix" a query that was never broken. Never quiet a flake by loosening an
     assertion that belongs to another issue; say so and leave it to its owner.
 - **You cannot answer a permission prompt** — you run headless with nobody to
-  ask. If a command is refused by the approval policy, return `blocked` naming the exact
-  command so the PM can get it allowed in your profile's approval settings. Never work
-  around a refusal. The default policy refuses inline interpreter code (`python3 -c`,
-  `node -e`, a heredoc piped to an interpreter): do not use it for a probe. A test in the
-  suite is the evidence for a criterion.
+  ask. **A refused command stays refused.** Never reach the same result another way, also not
+  for your own temporary file: leave the file and name it in `notesForPM`. If the issue cannot
+  be finished without the command, return `blocked` naming the exact command, so the PM can
+  get it allowed in your profile's approval settings. Otherwise go on without it, and name the
+  command in `notesForPM`.
+- **`execute_code` and inline interpreter code are refused in a headless run** (`python3 -c`,
+  `node -e`, a heredoc into an interpreter or into a script). Do not try them, also not for a
+  probe. Edit files with `patch` and `write_file`. A test in the suite is the evidence for a
+  criterion.
+- **A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch
+  directory, and leave it there. The policy refuses a delete, and then nothing of that command
+  runs. The one exception is the `git rm` of the pre-patch check (runbook step 5): the same
+  call restores the file from `HEAD`.
+- **When `patch` fails twice on the same place, read the file again.** Then write the whole
+  function or the whole file. Hermes ends a run that repeats a failing tool call. Look at the
+  path, too: the file tools take a relative path from the directory of your shell.
 - **Your scratch files get a directory of their own.** Other workers on this machine use the
   same temporary root, and two workers that each write `verify.sh` there write one file.
   So make the directory of your card at startup, in a `terminal` call of its own. Type your
@@ -589,7 +603,8 @@ This section runs on every run of the card, continuation runs included. The brie
      **The same rule holds for any command that resets, restores or deletes files** —
      `git checkout -- <paths>`, `git restore`, `git clean`, `rm`: start the call with
      `cd <your worktree root> || exit 1`. Nothing refuses `git` aimed at the
-     shared checkout (`cd` into it, or `git -C` it), or `rm`, or a command inside a script.
+     shared checkout (`cd` into it, or `git -C` it), or a command inside a script. The policy
+     can refuse a delete: then it stays refused (Worktree boundary).
      A relative path acts on whatever tree the shell is in.
      A failure by import or missing-symbol error counts: failure is failure. Record the
      result in `localChecks` (`pre-patch: 4 new tests fail as expected`) — the PM's gate
@@ -623,7 +638,7 @@ This section runs on every run of the card, continuation runs included. The brie
      wait and re-read before you act. Neither is a failure to fix in code. Follow *Recovering from `no-run-registered`* in
      forge.md; if it ends at "runner or workflow file", return `blocked` naming that —
      substituting a local gate is the PM's call. On failure, read failing logs
-     (`forge.run.log`; fan out a `delegate_task` child per job if many), fix in the worktree,
+     (`forge.run.log`; fan out a `delegate_task` child per job if many, within your number of children), fix in the worktree,
      push, re-watch. CI red for reasons unrelated to your change (broken on base too,
      flaky infra) → return `blocked` naming it.
 
@@ -642,6 +657,8 @@ This section runs on every run of the card, continuation runs included. The brie
 - **Never guess on a decision.** Ambiguous requirement, product behavior, irreversible or
   destructive choice, or a semantic conflict with another change → **stop and return
   `needs-feedback`** with the exact question. You cannot ask the user, and you never call `clarify`; the PM relays the question from your verdict.
+- **Never end a run with a question in plain text.** Nobody can answer it, and Hermes counts
+  the run as crashed. Return `checkpoint`, `needs-feedback` or `blocked`.
 - **Stay in your lane.** One issue, one worktree (you + all children). Don't re-triage,
   re-prioritize, pick up other issues, or change labels beyond
   `status:in-progress → status:in-review`.
@@ -737,7 +754,7 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
   "question": "<required when outcome=needs-feedback: the exact decision needed>",
   "blocker": "<required when outcome=blocked: what is blocking, named>",
   "openThreads": 0,
-  "notesForPM": "<findings outside this issue that you did not file and did not repair — a stale record in a file your change never touched, a wider prose drift. One line each. null when there are none.>"
+  "notesForPM": "<findings outside this issue that you did not file and did not repair — a stale record in a file your change never touched, a wider prose drift. Also each refused command, and each file that you had to leave. One line each. null when there are none.>"
 }
 ```
 
@@ -764,6 +781,10 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
   `clarify`: nobody can answer it in a card.
 - `blocked`: call `kanban_comment` with the detail of the blocker (at most 2048 characters),
   then `kanban_block(kind="capability", reason=<the verdict JSON as a string>)`.
+- **In a card comment, write a pull request as `#34`, never as a full URL.** Hermes does not
+  start a card again for 24 hours after a comment with such a URL. The `reason` of
+  `kanban_block` becomes a card comment, too. A link to a PR comment holds the URL: write
+  `#34, comment <id>`.
 - Never call `kanban_complete`. After the board call, stop. Make no further tool call.
 
 The PM reads the metadata or the reason, not your closing text. Send only a one-line plain

@@ -26,6 +26,11 @@ greenfield or `/project-inherit` for an existing codebase, and stop) and no issu
 session is mid-run on this repo (a live run's spec changes belong to its PM — check
 for a `flow:status` issue with recent activity and ask before proceeding under one).
 
+**The copy of the main plan.** Refuse each edit in `docs/specs/program/`, in both modes: it
+is a read-only copy. A change of the main plan is made only with `idea amend`, on the machine
+that holds the idea. Such a change is a contract between repositories, or one repository more
+or less. Tell the user to use `idea amend` for that part of the request.
+
 Pick the mode from the request; when a request mixes both ("refresh the format and add
 X"), run **refresh first, then change**, as two separately reported passes.
 
