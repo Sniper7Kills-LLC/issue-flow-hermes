@@ -5071,7 +5071,8 @@ This section extends 12.28 (a run without an operator) and 12.36 (projects of on
   For an unfinished plan it schedules nothing, parks one card `WILL: go on with the plan`
   with the stage and the open questions, and ends the run. Phase 0 step 4 names this rule.
 
-**The copy of the main plan** (`project-review`, `references/spec-maintenance.md`). A wrong
+**The copy of the main plan** (`project-review`, `references/spec-maintenance.md`, and the
+filing gate and Stage C2 step 8 of the PM skill). A wrong
 text in `docs/specs/program/` is no `type:spec-update` issue of this repository. The change
 goes to the owner of the idea (12.36, rule 4).
 

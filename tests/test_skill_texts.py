@@ -642,6 +642,17 @@ class RunRulesTest(TextCase):
             with self.subTest(file=name):
                 self.assert_rules(between(read(name), start, end), [rule])
 
+    def test_the_pm_skill_files_no_spec_update_issue_for_the_copy_of_the_main_plan(self):
+        rule = ("A wrong text in `docs/specs/program/` is no `type:spec-update` issue of this "
+                "repository.")
+        skill = read("issue-flow-pm/SKILL.md")
+        for start, end in [
+            ("**One carve-out: anything under `docs/specs/`", "\n"),
+            ("8. **Keep the spec honest**", "9. "),
+        ]:
+            with self.subTest(place=start):
+                self.assert_rules(between(skill, start, end), [rule])
+
     def test_an_unattended_run_loads_no_companion_skill_that_asks(self):
         skill = read("issue-flow-pm/SKILL.md")
         self.assert_rules(between(skill, "## Unattended run", "## "), [
