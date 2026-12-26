@@ -1063,6 +1063,182 @@ class SecurityScanWordsTest(TextCase):
         ])
 
 
+class ReadmeInstallTest(TextCase):
+    """The README says how to install, stay current, stop and go back, with whole commands (12.70)."""
+
+    INSTALL = "hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes"
+    CHECKOUT = "~/.hermes/plugins/issue-flow"
+    VERSION = "python3 ~/.hermes/issue-flow/projects.py version"
+    POINTS = {      # each point, and the lines of its code blocks
+        "1. Install": [f"{INSTALL} --enable && bash {CHECKOUT}/install.sh --all --create-profiles",
+                       "hermes -p default plugins enable issue-flow-projects",
+                       "hermes -p default gateway restart"],
+        "2. From an install by hand": [f"bash {CHECKOUT}/install.sh --all --force-soul"],
+        "3. What happens then": [VERSION],
+        "4. What is never done by itself": [],
+        "5. Stop": [VERSION,
+                    f"{INSTALL} --force --ref <full commit id>",
+                    "hermes -p default plugins auto-update off",
+                    "hermes -p default plugins auto-update on",
+                    f"bash {CHECKOUT}/install.sh --all --uninstall",
+                    "hermes -p default plugins remove issue-flow"],
+        "6. Go back": [f"{INSTALL} --force --ref <full commit id> && python3 {CHECKOUT}/scripts/projects.py update",
+                       "hermes -p default plugins remove issue-flow"],
+        "7. Follow `main` again": [f"hermes -p default plugins remove issue-flow && {INSTALL} --enable",
+                                   f"python3 {CHECKOUT}/scripts/projects.py update"],
+        "8. Who decides what runs here": [],
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.section = between(cls.readme, "## Install and stay current\n", "## ")
+        cls.by_hand = between(cls.readme, "## Install by hand\n", "## ")
+        cls.installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+        cls.projects = (ROOT / "scripts" / "projects.py").read_text(encoding="utf-8")
+
+    def point(self, title):
+        return between(self.section + "\n### ", f"### {title}\n", "### ")
+
+    def test_the_eight_points_stand_in_their_order_before_the_install_by_hand(self):
+        self.assertEqual(re.findall(r"^### (.+)$", self.section, re.M), list(self.POINTS))
+        self.assertLess(self.readme.index("\n## Install and stay current\n"), self.readme.index("\n## Install by hand\n"))
+
+    def test_each_command_is_a_whole_line(self):
+        for title, commands in self.POINTS.items():
+            with self.subTest(point=title):
+                found = re.findall(r"^```bash\n(.*?)^```$", self.point(title), re.M | re.S)
+                self.assertEqual("".join(found).splitlines(), commands)
+
+    def test_no_command_stands_inside_a_sentence(self):
+        for title in self.POINTS:
+            if title.startswith("4."):      # its table has the commands in its cells
+                continue
+            with self.subTest(point=title):
+                prose = re.sub(r"^```bash\n.*?^```$", "", self.point(title), flags=re.M | re.S)
+                self.assertEqual(re.findall(r"`(?:hermes|bash|python3) [^`]+`", flat(prose)), [])
+
+    @staticmethod
+    def profiles_of_plugins_commands(text):
+        """The words after `hermes` in each `hermes ... plugins` command, cut after the name of the profile."""
+        return {" ".join(words.split()[:2]) for words in re.findall(r"\bhermes ([^`&|;]*?)\bplugins\b", flat(text))}
+
+    def test_each_plugins_command_names_its_profile(self):
+        oversight = between(self.readme, "### The oversight agent\n", "### ")
+        self.assertEqual(self.profiles_of_plugins_commands(oversight), {"-p planner"})
+        self.assertEqual(self.profiles_of_plugins_commands(self.readme.replace(oversight, "")), {"-p default"})
+        self.assert_rules(self.section[:self.section.index("### 1. Install")], [
+            "Each `hermes` line has `-p default`, because `hermes` without it acts on the active profile.",
+        ])
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        design = between(contract, "#### The design (option A)", "#### ")
+        for start, end in (("**1. The commands.**", "**2. "), ("**6. What is visible", "**7. ")):
+            with self.subTest(point=start):
+                point = between(design, start, end)
+                self.assertEqual(self.profiles_of_plugins_commands(point), {"-p default"})
+
+    def test_the_two_warnings_stand_before_the_install_line(self):
+        self.assert_rules(self.section[:self.section.index("### 1. Install")], [
+            "- Everyone who can merge into `main` of this repository changes the code on this machine, within about a day.",
+            "- A new version waits as long as a card runs at each look. A machine whose cards never stop stays on its version.",
+        ])
+
+    def test_each_point_says_what_the_operator_must_know(self):
+        for title, rules in {
+            "1. Install": ["Run it while no card runs. This run does not look for running cards."],
+            "2. From an install by hand": [
+                "A `SOUL.md` that differs from the one of the repository stays too. The run prints a line that starts "
+                "with `OPEN: the SOUL.md of` for each one.",
+                "Two kinds of `SOUL.md` do not count as edited: - One that is empty or has only blanks. Each run "
+                "replaces it. - One with exactly the text that `install.sh` recorded at an earlier run. A run by hand "
+                "keeps it, and an update to a new version replaces it. No update replaces any other `SOUL.md` that differs.",
+                "It overwrites each `SOUL.md` of the 14 profiles that differs, also one that you edited. It makes no copy."],
+            "3. What happens then": [
+                "About once an hour, the plugin looks whether a new version is in the checkout. Only then it reads the "
+                "boards of this machine's projects and looks for running cards.",
+                "The Discord channel of each project of this machine gets a message from the hourly look",
+                "`projects.py update` by hand (points 6 and 7) prints its result and posts nothing.",
+                "When the new version drops a skill, the update removes it from the profile. A skill of your own, with a "
+                "name that issue-flow does not use, is never touched.",
+                "The gateway is never restarted by an update. When the Python files of the Projects page or of the "
+                "oversight plugin changed, the message says",
+                "An update that waits for a card gives no message, and a point that needs a person gives none either."],
+            "4. What is never done by itself": [
+                "| You edited a `SOUL.md` (point 2 says what does not count as edited) |",
+                "| The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a "
+                "read-only role, each other hook counts. For `if-pm` and `if-interviewer`, they count only when it is "
+                "not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere "
+                "in the file, or with a key that Hermes masks |",
+                "The message of `projects.py update` and a notice on the page name each point that needs a person, for "
+                "example `1 point needs a person: the guard entry of if-checker in config.yaml was edited and stays.` "
+                "No channel gets it.",
+                "| Run `bash ~/.hermes/plugins/issue-flow/install.sh --all` to replace this entry. The other hooks stay. "
+                "Or leave yours |",
+                "| The board of a project was deleted or archived | The update goes on, and this is a point that needs a "
+                "person: `the board <board> of the project <project> is not there` | Remove the project on the Projects "
+                "page when you do not need it. Or leave it |",
+                "| The Python files of a plugin changed: the page or the oversight plugin |",
+                "Another clone does not help for long: after its `./install.sh`, the next look without a running card "
+                "brings the version of the checkout back."],
+            "5. Stop": [
+                "Take the value of `applied` as the commit id.",
+                "To take issue-flow off this machine, run these two lines in this order, while no card runs.",
+                "The end of [the install by hand](#install-by-hand) says what stays"],
+            "6. Go back": [
+                "This works only for a commit that has the file `plugin.yaml` at the top of the repository."],
+            "7. Follow `main` again": ["An install without `--ref` alone keeps the pin."],
+            "8. Who decides what runs here": [
+                "Require a pull request before merging, with one approval.",
+                "Dismiss stale approvals when new commits are pushed, and require approval of the most recent push.",
+                "Block force pushes, and restrict deletions.",
+                "The security scan of Hermes is a filter and not a review."],
+        }.items():
+            with self.subTest(point=title):
+                self.assert_rules(self.point(title), rules)
+
+    def test_the_messages_are_the_ones_of_the_code(self):
+        table = self.point("4. What is never done by itself")
+        for quoted, source, text in [
+            ("the profile <name> is missing; run install.sh --all --create-profiles by hand",
+             "the profile ${names#, } is missing; run install.sh --all --create-profiles by hand", self.installer),
+            ("plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand",
+             "plugins/$name/plugin.yaml declares something new; run install.sh --all by hand", self.installer),
+            ("the SOUL.md of <name> was edited and stays; the new text is in <checkout>/profiles/<name>/SOUL.md",
+             'echo "OPEN: the SOUL.md of $p was edited and stays; the new text is in $REPO/profiles/$p/SOUL.md"',
+             self.installer),
+            ("the guard entry of <name> in config.yaml was edited and stays",
+             'echo "OPEN: the guard entry of $p in config.yaml was edited and stays"', self.installer),
+            ("the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks",
+             'echo "OPEN: the guard of $p is not registered, because its config.yaml has other pre_tool_call hooks"',
+             self.installer),
+            ("the profile <name> belongs to no role any more and stays",
+             'echo "OPEN: the profile $p belongs to no role any more and stays"', self.installer),
+            ("the board <board> of the project <project> is not there",
+             'BOARD_GONE = "the board {} of the project {} is not there"', self.projects),
+        ]:
+            with self.subTest(message=quoted):
+                self.assertIn(f"`{quoted}`", table)
+                self.assertIn(source, text)
+        self.assertIn("`The install is pinned.`", self.point("5. Stop"))
+        self.assertIn('"The install is pinned."', self.projects)
+        restart = "a plugin of issue-flow still runs the old version."
+        self.assertIn(f"`{restart}`", self.point("3. What happens then"))
+        self.assertIn(f'"{restart}")', self.projects)
+
+    def test_each_option_of_install_sh_exists(self):
+        used = set(re.findall(r"install\.sh((?: --[a-z-]+)+)", self.section + self.by_hand))
+        self.assertIn(" --all --create-profiles", used)
+        for option in {option for options in used for option in options.split()}:
+            with self.subTest(option=option):
+                self.assertIn(f"\n    {option}) ", self.installer)
+
+    def test_the_install_by_hand_names_all_and_the_internal_update(self):
+        self.assert_rules(self.by_hand, [
+            "`./install.sh --all` does the run for the profiles and the one of `--dashboard-plugin` in one run.",
+            "`--update` is the internal way of the update: `projects.py update` calls it. Do not run it by hand.",
+        ])
+
+
 class PlannerLayoutTest(TextCase):
     """`project-planner` says which entry a feature file belongs to (12.64)."""
 

@@ -122,7 +122,221 @@ names are behind the model catalog of Hermes, run this command:
 python3 scripts/models_check.py --project <your repository>
 ```
 
-## Install
+## Install and stay current
+
+This way installs issue-flow as a plugin of Hermes. Hermes then keeps it current from the branch
+`main`. It was built and tested with Hermes 1.1.0. The other requirements are the ones of
+[the install by hand](#install-by-hand).
+
+**Read these two points before you install:**
+
+- Everyone who can merge into `main` of this repository changes the code on this machine, within
+  about a day. Point 8 has the rules that the repository should have.
+- A new version waits as long as a card runs at each look. A machine whose cards never stop stays on
+  its version.
+
+Each `hermes` line has `-p default`, because `hermes` without it acts on the active profile. `~/.hermes`
+is the home of the default profile. `install.sh` and `projects.py` follow the variable `HERMES_HOME`, so
+use a shell where it is not set.
+
+### 1. Install
+
+Run it while no card runs. This run does not look for running cards.
+
+```bash
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
+```
+
+It makes:
+
+- the 14 profiles, with their skills and their `SOUL.md`;
+- the guards: the read-only guard, the planning guard and the interview guard;
+- the Projects page, which you switch on;
+- the oversight plugin, which stays off (see [The oversight agent](#the-oversight-agent)).
+
+The run prints the steps that are left to do by hand, for example to set the models and to approve the
+guards. Do them. Then switch on the page and restart the gateway once:
+
+```bash
+hermes -p default plugins enable issue-flow-projects
+hermes -p default gateway restart
+```
+
+[The Projects page](#the-projects-page) has the steps in the app.
+
+### 2. From an install by hand
+
+Use the line of point 1 there too, while no card runs. Then restart the gateway once. These stay:
+
+- your projects and the settings of the page;
+- the planning folders;
+- the profiles, with their models and credentials.
+
+The run replaces the skills, the guards, the scripts and the two plugins as a whole. A change that you
+made in one of them is lost. An entry of a guard that you edited in a `config.yaml` is replaced too.
+
+A `SOUL.md` that differs from the one of the repository stays too. The run prints a line that starts with
+`OPEN: the SOUL.md of` for each one. These lines stand directly before the last line. Two kinds of `SOUL.md`
+do not count as edited:
+
+- One that is empty or has only blanks. Each run replaces it.
+- One with exactly the text that `install.sh` recorded at an earlier run. A run by hand keeps it, and an
+  update to a new version replaces it.
+
+No update replaces any other `SOUL.md` that differs. To get the rules of the repository, run this once:
+
+```bash
+bash ~/.hermes/plugins/issue-flow/install.sh --all --force-soul
+```
+
+It overwrites each `SOUL.md` of the 14 profiles that differs, also one that you edited. It makes no
+copy. After it, the updates keep each `SOUL.md` current that you do not edit.
+
+### 3. What happens then
+
+1. The gateway looks at `main` once a day. When there is a new version, Hermes scans it and moves the
+   checkout `~/.hermes/plugins/issue-flow/` to it. The files in use do not change yet.
+2. About once an hour, the plugin looks whether a new version is in the checkout. Only then it reads the
+   boards of this machine's projects and looks for running cards. When no card runs, it brings the new
+   version into use. When a card runs, or a board cannot be read, the next look is about an hour later. A
+   board that was deleted or archived does not count. When the new version drops a skill, the update removes
+   it from the profile. A skill of your own, with a name that issue-flow does not use, is never touched.
+3. The gateway is never restarted by an update. When the Python files of the Projects page or of the
+   oversight plugin changed, the message says `a plugin of issue-flow still runs the old version.` That
+   is so until you restart the gateway.
+
+You see it at three places:
+
+- The foot of the Projects page says which version is in use, and why a new one waits. A notice says when
+  a restart is needed, when an update stopped or failed, or when a point needs a person.
+- The Discord channel of each project of this machine gets a message from the hourly look, when a restart is
+  needed and when an update stopped or failed. An update that waits for a card gives no message, and a point
+  that needs a person gives none either. `projects.py update` by hand (points 6 and 7) prints its result and
+  posts nothing.
+- This command says which commit is in use, and whether `main` is ahead:
+
+```bash
+python3 ~/.hermes/issue-flow/projects.py version
+```
+
+### 4. What is never done by itself
+
+| Case | What happens | What you do |
+|---|---|---|
+| A new version needs a new profile | The update stops: `the profile <name> is missing; run install.sh --all --create-profiles by hand` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles` |
+| You edited a `SOUL.md` (point 2 says what does not count as edited) | It stays, and this is a point that needs a person: `the SOUL.md of <name> was edited and stays; the new text is in <checkout>/profiles/<name>/SOUL.md` | Compare the two files and take over what you want. Or overwrite it as in point 2 |
+| You edited the entry of a guard in the `config.yaml` of a profile | It stays, and this is a point that needs a person: `the guard entry of <name> in config.yaml was edited and stays` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all` to replace this entry. The other hooks stay. Or leave yours |
+| The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a read-only role, each other hook counts. For `if-pm` and `if-interviewer`, they count only when it is not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere in the file, or with a key that Hermes masks | The profile runs without the guard, and this is a point that needs a person: `the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. It prints the entry and does not add it. Add it to the list by hand, and approve it as in step 1 of [the install by hand](#install-by-hand) |
+| A new version has no role for a profile any more | The profile stays with everything in it, and this is a point that needs a person: `the profile <name> belongs to no role any more and stays` | Delete the profile when you do not need it. Or leave it |
+| The board of a project was deleted or archived | The update goes on, and this is a point that needs a person: `the board <board> of the project <project> is not there` | Remove the project on the Projects page when you do not need it. Or leave it |
+| The page or the oversight plugin declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
+| The Python files of a plugin changed: the page or the oversight plugin | The new version is in use, and the page asks for a restart | Run `hermes -p default gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
+| The plugin itself asks for more rights, or the scan does not give `safe` | Hermes keeps the old version and tells you once | Run `hermes -p default plugins update issue-flow` and read what it says. No option takes a version with the verdict `dangerous` |
+
+The message of `projects.py update` and a notice on the page name each point that needs a person, for
+example `1 point needs a person: the guard entry of if-checker in config.yaml was edited and stays.` No
+channel gets it. A point that you settled can still stand there until the next version comes into use. After
+a run of `install.sh --all` by hand, it goes at the next look.
+
+Run `install.sh` by hand only while no card runs. After an update that stopped, the version before stays in
+use. Use the `install.sh` of the checkout, as above. Another clone does not help for long: after its
+`./install.sh`, the next look without a running card brings the version of the checkout back. For another
+version, use point 6.
+
+### 5. Stop
+
+To stop the updates of issue-flow, pin it to the commit in use. First read that commit:
+
+```bash
+python3 ~/.hermes/issue-flow/projects.py version
+```
+
+Take the value of `applied` as the commit id. When it is `null`, the commit in use is not known, for example
+because the last run did not end well or `./install.sh` ran without `--all`. Then use point 6 with the commit
+that you want.
+
+```bash
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id>
+```
+
+`projects.py version` then says `The install is pinned.` Hermes does not look at `main` for a pinned
+install.
+
+To stop the updates of all plugins of the profile, run this:
+
+```bash
+hermes -p default plugins auto-update off
+```
+
+Hermes still looks at `main` once a day and says when it is ahead, but it updates no plugin by itself. A
+version that is already in the checkout still comes into use. To start the updates again, run this:
+
+```bash
+hermes -p default plugins auto-update on
+```
+
+To take issue-flow off this machine, run these two lines in this order, while no card runs. The first one
+also removes the two plugins. Do the steps that its output names:
+
+```bash
+bash ~/.hermes/plugins/issue-flow/install.sh --all --uninstall
+hermes -p default plugins remove issue-flow
+```
+
+The end of [the install by hand](#install-by-hand) says what stays, and what happens without the second line.
+
+### 6. Go back
+
+This works only for a commit that has the file `plugin.yaml` at the top of the repository.
+
+```bash
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+```
+
+The output says whether the version is in use and whether a restart is needed. When a card runs, the
+version comes into use at a later look. The install is pinned to this commit until point 7. When the
+output has a reason of point 4, do the step there.
+
+For an older commit, first remove the plugin:
+
+```bash
+hermes -p default plugins remove issue-flow
+```
+
+This removes the checkout, and the files in use stay. Then check out the commit in a clone and use
+[the install by hand](#install-by-hand) of that commit.
+
+### 7. Follow `main` again
+
+```bash
+hermes -p default plugins remove issue-flow && hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable
+```
+
+An install without `--ref` alone keeps the pin. That is why the line removes the plugin first. The newest
+version of `main` comes into use at the next look. To bring it into use at once, run this:
+
+```bash
+python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+```
+
+### 8. Who decides what runs here
+
+Everyone who can merge into `main` of the repository that this machine follows decides which code runs
+here. The code runs with the rights of the user of the gateway. The security scan of Hermes is a filter and
+not a review.
+
+The repository should have these rules for `main`, without an exception for anyone:
+
+- Require a pull request before merging, with one approval.
+- Dismiss stale approvals when new commits are pushed, and require approval of the most recent push.
+- Block force pushes, and restrict deletions.
+
+The account of the PM should have no admin role, so that it cannot change these rules. Each account with
+write access should use a second factor. If you do not want to rely on these rules, pin the install (point 5).
+
+## Install by hand
+
+Use this for a machine without the plugin way. Such an install does not follow `main`.
 
 Requirements: Hermes Agent 0.23.5 (the version this was built and tested on), Python 3.11
 or later, `git`, and `gh` (GitHub) or `tea` (Gitea) logged in as the account the agents
@@ -136,8 +350,12 @@ cd issue-flow-hermes
 ISSUE_FLOW_MODEL_STANDARD=<your standard model> ./install.sh --create-profiles
 ```
 
-The installer creates the seven profiles, copies each skill and its `SOUL.md`, registers
-the guard for the four read-only roles, and switches off the toolsets a role must not
+`./install.sh --all` does the run for the profiles and the one of `--dashboard-plugin` in one run. It
+takes `--create-profiles`, `--force-soul`, `--dry-run` and `--uninstall` too. `--update` is the
+internal way of the update: `projects.py update` calls it. Do not run it by hand.
+
+The installer creates the 14 profiles, copies each skill and its `SOUL.md`, registers
+the guard for the ten read-only roles, and switches off the toolsets a role must not
 have (memory is off for every card role). It prints what is left to do by hand:
 
 1. Approve the guard hook for each guarded profile. Hermes skips a hook that has no
@@ -163,8 +381,8 @@ is recorded. To install again, run `install.sh --all` by hand.
 ## The security scan of Hermes
 
 Hermes scans a plugin before each install and each update. It refuses a plugin with the verdict
-`dangerous`, and no option overrides that. This repository had that verdict until 2026-12-26. It
-is not a Hermes plugin as a whole yet, but it is going to be one.
+`dangerous`, and no option overrides that. This repository is such a plugin as a whole (see
+[Install and stay current](#install-and-stay-current)). It had that verdict until 2026-12-26.
 
 These lines gave the verdict:
 
@@ -235,7 +453,7 @@ each one to a Kanban board and, if you want, a Discord channel.
 gateway:
 
 ```bash
-hermes plugins enable issue-flow-projects
+hermes -p default plugins enable issue-flow-projects
 hermes gateway restart
 ```
 
@@ -523,8 +741,8 @@ hermes -p planner config set plugins.entries.issue-flow-oversight.settings.profi
 hermes gateway restart
 ```
 
-The default profile needs no link. Leave out the first two commands and `-p planner`, and give
-`default` as the name.
+The default profile needs no link. Leave out the first two commands, and write `default` in place of
+`planner` in the others.
 
 Every other profile, every agent that `delegate_task` starts and every Kanban worker is refused.
 Each call of the two writing tools, also a refused one, is one line in

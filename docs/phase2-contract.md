@@ -6907,10 +6907,11 @@ The plugin at the top is called `issue-flow`. Its folder `$HERMES_HOME/plugins/i
 the one of the default profile. An update has two steps: Hermes moves the checkout, and an idle task of the plugin brings the files into
 place at a safe moment. The file `$HERMES_HOME/issue-flow/applied.json` holds the commit that is in use.
 
-**1. The commands.** The first install, in a terminal:
+**1. The commands.** Each one has `-p default`, because `hermes` without it acts on the active profile (section 12.70).
+The first install, in a terminal:
 
 ```
-hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
 ```
 
 It is one line with two commands. `~/.hermes` stands for the home of the default profile. The first command tracks
@@ -6921,14 +6922,14 @@ folder `issue-flow` is new there, so nothing is lost, and `adopt` is not needed.
 The pin, which is also the way back to an earlier version:
 
 ```
-hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
 ```
 
 The way back works only to a commit that has the `plugin.yaml` at the top. An older one needs a clone and `install.sh`.
 The end of the pin:
 
 ```
-hermes plugins remove issue-flow && hermes plugins install Sniper7Kills-LLC/issue-flow-hermes --enable
+hermes -p default plugins remove issue-flow && hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable
 ```
 
 **2. Which code writes.** Only `install.sh` of the checkout, with a new option `--update`. The idle task calls
@@ -6975,11 +6976,15 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 | Case | What happens |
 |---|---|
 | A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
-| A `SOUL.md` that the operator edited | It stays, and the message names it. `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
+| A `SOUL.md` that the operator edited | It stays. A line `OPEN: ` of `install.sh` names it (12.71). The message of `projects.py update` and a notice of the page show it, and no channel gets it (12.72). `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced, and one that is empty or has only blanks. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
 | A plugin inside declares a new tool, hook, capability or Python package, or gets a desktop half | Stop. Hermes does not see this change (question 4), so `--update` compares both plugins inside with the installed ones |
-| A restart of the gateway | Never done. When a Python file of the page changed, the page and the channel of each project say it |
+| A restart of the gateway | Never done. When a Python file of the page or of the oversight plugin changed (12.71), the page and the channel of each project say it |
 
-The restart has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
+Section 12.71 adds three cases that do not stop the run. An edited entry of a guard stays, a guard is not registered beside other hooks
+(12.73 says when, for `if-pm` and `if-interviewer`),
+and a profile that is no role any more stays. Each one is a line `OPEN: `, as for `SOUL.md`.
+
+The restart for the page has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
 routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
 files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
 The message with the restart (its first sentence is the one of section 12.67, the second one is the one of 12.72, and the
@@ -7010,7 +7015,7 @@ decides where the two differ).
 **6. What is visible, and how to stop.** `projects.py version` and the page show the commit in `applied.json`, the commit of the
 checkout, and whether `main` is ahead. The last one comes from `plugin-update-checks/results.json`, which the check of
 Hermes writes, so it needs no network. The pin of point 1 stops the updates of issue-flow.
-`hermes plugins auto-update off` stops them for all plugins of the profile.
+`hermes -p default plugins auto-update off` stops them for all plugins of the profile. Section 12.70 says why `-p default` is there.
 
 When the code of the new plugin fails, Hermes says nothing (question 8), and the idle task does not run. Then
 the old files stay in use, and the page shows that the checkout is ahead of `applied.json`.
@@ -7024,7 +7029,7 @@ the old files stay in use, and the page shows that the checkout is ahead of `app
 | 3 | `projects.py update` and `version`: boards, messages, exit codes. Built in section 12.67 | `scripts/projects.py`, `tests/test_update_command.py`, `upstream.lock` | 2 |
 | 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files. Built in section 12.69 | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
 | 5 | The page: version, "main is ahead", the restart. The message in the channels. Built in section 12.68 | `plugins/issue-flow-projects/`, `tests/test_projects_plugin.py`, `scripts/projects.py` | 3 |
-| 6 | README: install, update, pin, way back. The operator steps for the two machines and the ruleset, as a card | `README.md` | 4 and 5 |
+| 6 | README: install, update, pin, way back. The operator steps for the two machines and the ruleset, as a card. The README is built in section 12.70 | `README.md`, `tests/test_skill_texts.py` | 4 and 5 |
 
 Issues 4 and 5 can run together. Each issue adds its own section to this contract.
 
@@ -8054,7 +8059,199 @@ The version of the plugin `issue-flow-projects` does not change.
 
 ### 12.70 README: install by one line, stay current, stop, go back
 
-Reserved for issue #137. Not built yet.
+This section builds issue 6 of the split in 12.63. It changes no code.
+
+**Cause** (issue #137). The README had only the install by hand. It did not say how a machine follows `main`, how an operator
+stops that, or how he goes back. Two more things came up:
+
+1. *The profile.* The lines in point 1 of the design in 12.63 had no `-p`. `hermes` without it acts on the active profile
+   (`~/.hermes/active_profile`, `hermes_cli/main.py:380-401`), also when `HERMES_HOME` names the root. After
+   `hermes profile use X`, the plugin or the pin lands in the home of X. The second half of the line then works on the
+   default home and calls its old version `current`. So each line has `-p default` now, in 12.63 too.
+2. *An edited `SOUL.md`.* 12.63 said that the message names it. That was not so before 12.71 and 12.72: only the middle of the output of
+   `install.sh` named it. Now a line `OPEN: ` does, and the message of `update` and a notice of the page show it. No channel gets it.
+   The README and 12.63 say this.
+3. *The later sections.* 12.71 and 12.72 came after the first text of the README. So it also has the guards, a skill that is dropped, a
+   profile without a role, the restart for the oversight plugin, and the uninstall. 12.73 came later still: a guard can also be missing beside
+   other hooks for `if-pm` and `if-interviewer`.
+
+#### What the README says
+
+The section `## Install and stay current` stands before `## Install by hand`. Two warnings come first: who can change the code on
+the machine, and that a version waits as long as a card runs at each look. One sentence says why `-p default` is there. Then:
+
+| Point | Content |
+|---|---|
+| 1. Install | The one line, what it makes, the page, one restart. This run does not look for running cards |
+| 2. From an install by hand | The same line. What stays, what is replaced, which `SOUL.md` does not count as edited, and `--force-soul` with what it overwrites |
+| 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69) |
+| 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, one of them with the rules of 12.73 and 12.74, a board that is gone (12.72), and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
+| 5. Stop | The pin to the commit in use, `auto-update off` and `on` with the effect, and the uninstall in two lines |
+| 6. Go back | The line, its limit, and what to do for an older commit |
+| 7. Follow `main` again | The line, and why it removes the plugin first |
+| 8. Who decides what runs here | Who can change the code, and the rules of 12.63, point 5 |
+
+`## Install by hand` is the old section `## Install`. It names `--all`, and `--update` as the internal way of the update. Two
+counts there were wrong for this version and are corrected: 14 profiles and ten read-only roles. Its steps are the same.
+`## The security scan of Hermes` said that the repository is not a plugin yet. Now it says that it is one. The section on the
+oversight agent names the profile of that agent, so its lines have `-p planner` in place of `-p default`. For the default profile, it says
+`default` in place of `planner`, so that the lines keep the `-p` there too.
+
+#### Where each command was run
+
+"The probe" is a run with the real Hermes 1.1.0 at commit `aa30533082ab40c52784e7da992c1df9a8bea2ef`. It took each line out of the README of
+that commit. The place was a temporary home as in 12.63: `HOME` was the new folder, `HERMES_HOME` was not set, and there was no
+network. The active profile was `if-qa`, not the default one. In the probe, `file://<probe>/origin` took the place of
+`Sniper7Kills-LLC/issue-flow-hermes`. That was a local clone of this repository, and it was the only change besides the commit id.
+
+| Point | Line | Run by |
+|---|---|---|
+| 1, 2 | `hermes -p default plugins install … --enable && bash …/install.sh --all --create-profiles` | The probe, over an install by hand. The step before a promotion runs both halves in an empty home (12.69), without `-p` and with `file://<spike>/issue-flow` |
+| 1 | `hermes -p default plugins enable issue-flow-projects` | The probe. It has no address |
+| 1 | `hermes -p default gateway restart` | **Not run.** No gateway runs in a temporary home, and no test may restart a live one |
+| 2 | `bash …/install.sh --all --force-soul` | The probe. It has no address. The tests of 12.65 run `--force-soul` too |
+| 3, 5 | `python3 ~/.hermes/issue-flow/projects.py version` | The probe. It has no address |
+| 5 | `hermes -p default plugins install … --force --ref <full commit id>` | The probe. 12.63 ran it with a small plugin at `file://<spike>/small`, without `-p` |
+| 5 | `hermes -p default plugins auto-update off` | The probe. It has no address |
+| 5 | `hermes -p default plugins auto-update on` | The probe. It has no address |
+| 5 | `bash …/install.sh --all --uninstall` | The probe. It has no address. The tests of 12.71 run it too |
+| 5 | `hermes -p default plugins remove issue-flow` | The probe. It has no address |
+| 6 | The line of the pin, with `&& python3 …/scripts/projects.py update` | The probe |
+| 6 | `hermes -p default plugins remove issue-flow` | The probe. It has no address |
+| 7 | `hermes -p default plugins remove issue-flow && hermes -p default plugins install … --enable` | The probe. 12.63 ran both halves with a small plugin at `file://<spike>/small`, without `-p` |
+| 7 | `python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update` | The probe. It has no address |
+
+No run used the address on GitHub. At the commit of the probe, `auto-update on` of point 5 and `plugins remove issue-flow` of point 6 stood
+inside a sentence. The probe had them as lines of its own, with the same words. `hermes -p default plugins update issue-flow`
+of point 4 was not run in this form: 12.63 ran `hermes plugins update` with the small plugin.
+
+The probe also ran two lines of point 4: `install.sh --all` after an edited guard entry, and `./install.sh` of an older clone.
+Not run there: a guard beside other hooks, a skill that is dropped, a profile without a role, and a board that is gone. The tests of 12.71 to
+12.74 run these with a fake `hermes`.
+
+The output of the probe, shortened to the lines that show the result. `…` stands for a part that is left out. Each command ended with exit 0:
+
+```
+$ hermes -p default plugins install file://<probe>/origin --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
+✓ Plugin issue-flow enabled.
+OPEN: the SOUL.md of if-qa was edited and stays; the new text is in <probe>/home/.hermes/plugins/issue-flow/profiles/if-qa/SOUL.md
+issue-flow aa30533 is installed. No restart is needed.
+registry, settings, config.yaml and SOUL.md are the same
+$ hermes plugins list --user --plain
+(no issue-flow)
+$ hermes -p default plugins list --user --plain
+enabled          git      0.1.0    issue-flow
+not enabled      user     0.1.0    issue-flow-oversight
+not enabled      user     0.6.1    issue-flow-projects
+$ hermes -p default plugins enable issue-flow-projects
+✓ Plugin issue-flow-projects enabled.
+$ bash ~/.hermes/plugins/issue-flow/install.sh --all --force-soul
+issue-flow aa30533 is installed. No restart is needed.
+SOUL.md of if-qa is the one of the repository
+
+== a new commit 26d4389, the update check and one poll of the idle tasks: it is in use
+== an edited SOUL.md of if-qa, an edited guard entry of if-checker, a new commit 0c61e90 and the update check
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+"message": "issue-flow 0c61e90 is in use. 2 points need a person: the SOUL.md of if-qa was edited and stays; …; the guard entry of if-checker in config.yaml was edited and stays."
+$ bash ~/.hermes/plugins/issue-flow/install.sh --all
+if-checker: guard entry replaced in config.yaml
+OPEN: the SOUL.md of if-qa was edited and stays; …
+issue-flow 0c61e90 is installed. No restart is needed.
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "current", …, "message": "issue-flow 0c61e90 is in use.", "open": []}
+
+== ./install.sh of a clone at aa30533: the older SKILL.md is in place
+$ python3 ~/.hermes/issue-flow/projects.py version
+{"applied": null, …, "message": "The commit in use is not known. The checkout has 0c61e90, which is not in use yet. …"}
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+"message": "issue-flow 0c61e90 is in use. 1 point needs a person: the SOUL.md of if-qa was edited and stays; …"
+SKILL.md: the newest one
+
+== the pin to 0c61e90, and a newer commit 79f6c7c
+$ hermes -p default plugins install file://<probe>/origin --force --ref 0c61e908d7a1b58ce841ba7369fd3e819855fcdd
+check: issue-flow class=git update=False pinned @ 0c61e908d7a1
+$ python3 ~/.hermes/issue-flow/projects.py version
+"message": "issue-flow 0c61e90 is in use. The install is pinned."
+
+== the way back to aa30533
+$ hermes -p default plugins install file://<probe>/origin --force --ref aa30533082ab40c52784e7da992c1df9a8bea2ef && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "applied", …, "restart": false, "message": "issue-flow aa30533 is in use. 1 point needs a person: …"}
+
+== an install with --force and without --ref: the checkout stays at aa30533
+
+== main again
+$ hermes -p default plugins remove issue-flow && hermes -p default plugins install file://<probe>/origin --enable
+✓ Plugin issue-flow enabled.
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "applied", …, "restart": false, "message": "issue-flow 79f6c7c is in use. 1 point needs a person: …"}
+
+== no updates for all plugins, then a new commit 08e2ef2 and the update check
+$ hermes -p default plugins auto-update off
+Plugin auto-update: off (checked every 24h by the gateway; updates load in new sessions)
+$ python3 ~/.hermes/issue-flow/projects.py version
+"message": "issue-flow 79f6c7c is in use. main is ahead: 08e2ef2."
+$ hermes -p default plugins auto-update on
+Plugin auto-update: on (checked every 24h by the gateway; updates load in new sessions)
+
+$ hermes -p default plugins remove issue-flow
+the checkout is gone
+the files in use stay
+
+== the line of point 1 again, then off this machine
+$ bash ~/.hermes/plugins/issue-flow/install.sh --all --uninstall
+ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p default plugins remove issue-flow
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "off", …, "message": "issue-flow was uninstalled on this machine, and nothing is updated. Remove the plugin: hermes -p default plugins remove issue-flow", "open": []}
+$ hermes -p default plugins remove issue-flow
+gone: plugins/issue-flow
+gone: plugins/issue-flow-projects
+gone: plugins/issue-flow-oversight
+gone: issue-flow/projects.py
+there: issue-flow/projects.json
+gone: profiles/if-worker/skills/issue-flow-worker
+there: profiles/if-worker/SOUL.md
+```
+
+The other commits were only in the temporary folder. The lines without `$`, `✓` or a program name are from the probe itself.
+
+#### The scan
+
+The step before a promotion (12.69) ran at commit `3277e7fc14592597080a26cf453357504a1bdcca`, which has this README, the changes of 12.71 to
+12.74, and this section with an earlier result. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
+
+```
+$ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
+commit 3277e7fc14592597080a26cf453357504a1bdcca, 146 files
+plugin-guard-v17: safe, {"low": 121, "medium": 297}
+```
+
+Its last lines:
+
+```
+new: profiles/if-worker/skills/issue-flow-worker/SKILL.md
+new: profiles/if-checker/hooks/readonly-guard.py
+new: profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+new: issue-flow/projects.py
+new: plugins/issue-flow-projects/dashboard/plugin_api.py
+```
+
+The probe ran at an earlier commit than this scan. The command lines of the README are the same since then. Its sentences changed, two commands
+moved into code blocks, and the changes of 12.73 and 12.74 to `install.sh` came in.
+The commits are on the branch of #137. After a squash, `git fetch origin pull/141/head` gets them.
+
+#### Tests
+
+`tests/test_skill_texts.py`, class `ReadmeInstallTest`:
+
+- the eight headings in their order, before `## Install by hand`;
+- each line of the code blocks of each point, as a whole line and as the whole list, and no command inside a sentence but in the table of point 4;
+- both warnings before the install line, and one or more exact sentences of each point;
+- each `hermes ... plugins` command of the README has a `-p`. It is `planner` in the section on the oversight agent, and `default` everywhere else.
+  In points 1 and 6 of the design in 12.63 it is `default`. The sentence that says why;
+- the quoted messages, with the four lines `OPEN: ` of 12.71 and the board that is gone of 12.72, are in `install.sh` and `scripts/projects.py`, and `install.sh` has each option that the README names for it;
+- `--all` and `--update` in the section on the install by hand.
+
+No plugin version changes.
 
 ### 12.71 install.sh: open points, guard entries, skills that are gone, uninstall
 
