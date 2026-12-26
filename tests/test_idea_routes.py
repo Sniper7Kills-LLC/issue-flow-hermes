@@ -255,6 +255,12 @@ class PlanAndApproveRoutes(Fake):
         self.assertEqual([self.tail(r) for r in self.runs()], [["idea", "approve", "--slug", "inventory"]])
         self.assertEqual(seen, [self.api.IDEA_ADD_TIMEOUT])
 
+    def test_approve_gives_409_and_the_line_of_the_script_for_uncommitted_changes(self):
+        line = "projects.py: the planning folder has uncommitted changes: docs/specs/spec.md"
+        with mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
+            err = self.error(self.api.approve_idea, "inventory")
+        self.assertEqual((err.status, err.detail), (409, line))
+
     def test_continue_is_one_call_and_has_no_body(self):
         seen = self.timeouts()
         self.assertEqual(self.api.continue_idea("inventory"), {"ok": True})
@@ -835,6 +841,11 @@ class HandOffRoute(Fake):
                 ("no repository named x in the layout", 400),
                 ("no idea with slug 'inventory'", 404),
                 ("cannot read the repository acme/x: gh failed: is not valid", 502),
+                ("inventory-web: cannot read the repository acme/x: gh failed: is not valid", 502),
+                ("the plan changed after its approval at 1a2b3c4: features/is not valid.md; approve the change with "
+                 "idea amend, or take it back", 409),
+                ("the approved commit of idea 'inventory' is not in the planning folder; change the plan with idea "
+                 "amend and approve it again", 409),
                 ("no Discord bot token: DISCORD_BOT_TOKEN is not in the environment", 503),
                 (f"inventory-web: clone destination /x already exists; {end}", 500),
                 ("no saved SSH machine 'aibox' on this host", 503),

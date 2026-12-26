@@ -155,7 +155,8 @@ def status_for(message):
         return 500
     if re.match(r"projects\.py: (idea '[^']*' is '[^']*'; approve the plan first$|there is no planning folder at |"
                 r"the spec of idea '|the planning folder has uncommitted changes: |the repository layout has \d+ problem|"
-                r"a hand-off of idea '[^']*' runs already$|the plan changed while it was read; )", message) or re.search(
+                r"a hand-off of idea '[^']*' runs already$|the plan changed while it was read; |"
+                r"the plan changed after its approval at |the approved commit of idea ')", message) or re.search(
                 r": the clients .* name the GitHub owner |exists and has commits; it is not a project of this idea|"
                 r": \S+ is (the repository of the project '|\w+, but the layout says )|"
                 r": the slug '[^']*' belongs to another project|: the path .* belongs to the project '", message):
@@ -164,7 +165,8 @@ def status_for(message):
         return 409
     if re.match(r"projects\.py: no repository named .* in the layout$", message):
         return 400
-    if message.startswith("projects.py: cannot read the repository "):
+    # With the name of an entry in front, a run refused the project of that entry (contract 12.54).
+    if re.match(r"projects\.py: (.+: )?cannot read the repository \S+/\S+: ", message):
         return 502
     if re.match(r"projects\.py: card t_[0-9a-f]+ is (not a parked card|\S+; it waits for no answer)$", message):
         return 409

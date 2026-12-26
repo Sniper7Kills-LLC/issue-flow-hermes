@@ -44,7 +44,7 @@ def layout_entries():
     return [
         {"name": "inventory-api", "repository": "acme/inventory-api", "features": [FEATURES[0], FEATURES[1]],
          "purpose": "Keeps the stock.", "stack": "Python 3.14\n\n- PostgreSQL",
-         "branch_model": "dev-and-live", "visibility": "internal",
+         "branch_model": "dev-and-live", "visibility": "private",
          "needs": [{"from": "inventory-web", "what": "the screens"}]},
         {"name": "inventory-web", "owner": "acme", "features": [FEATURES[0], FEATURES[2]],
          "visibility": "mirrored", "needs": [{"from": "inventory-api", "what": "the stock API"}]},
@@ -66,13 +66,14 @@ def invented_idea(test, status="approved", spec_status="approved"):
     test.git("init", "-q", "-b", "main", str(folder))
     test.git("add", "-A", cwd=folder)
     test.git("commit", "-q", "-m", "plan", cwd=folder)
+    head = test.git("rev-parse", "HEAD", cwd=folder).strip()
     test.registry.parent.mkdir(parents=True, exist_ok=True)
     test.registry.write_text(json.dumps({
         "version": 1, "projects": [],
         "clients": [{"slug": "acme", "name": "Acme", "githubOwner": "acme", "discordCategory": None,
                      "dataDir": None}],
         "ideas": [{"slug": "inventory", "client": "acme", "name": "Inventory", "path": str(folder),
-                   "status": status, "projects": []}]}))
+                   "status": status, "projects": [], "approvedCommit": head}]}))
     (test.registry.parent / "settings.json").write_text(json.dumps({"dataDir": str(test.tmp / "data")}))
     return folder
 
@@ -89,9 +90,13 @@ class HandOffBase(projects_tests.Base):
         (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
         self.commit()
 
-    def commit(self):
+    def commit(self, approve=True):
+        """Commit the planning folder. With `approve` the new commit is the approved one (contract 12.54)."""
         self.git("add", "-A", cwd=self.folder)
         self.git("commit", "-q", "--allow-empty", "-m", "change", cwd=self.folder)
+        if approve:
+            head = self.git("rev-parse", "HEAD", cwd=self.folder).strip()
+            self.edit_registry(lambda data: data["ideas"][0].update(approvedCommit=head))
 
     def edit_registry(self, change):
         data = json.loads(self.registry.read_text())
@@ -131,19 +136,20 @@ class DryRun(HandOffBase):
                         {"slug": "acme-labs", "githubOwner": "acme-labs", "new": True}],
             "repositories": [
                 {"name": "inventory-api", "slug": "inventory-api", "repository": "acme/inventory-api",
-                 "client": "acme", "path": str(data / "acme" / "inventory-api"), "visibility": "internal",
+                 "client": "acme", "path": str(data / "acme" / "inventory-api"), "visibility": "private",
                  "branchModel": "dev-and-live", "features": [FEATURES[0], FEATURES[1]],
                  "sharedFeatures": [FEATURES[0]], "needs": ["inventory-web"],
-                 "neededBy": ["inventory-web", "Stock Scanner"], "state": "create", "reason": None, "sendTo": None},
+                 "neededBy": ["inventory-web", "Stock Scanner"], "state": "create", "reason": None, "copy": True,
+                 "sendTo": None},
                 {"name": "inventory-web", "slug": "inventory-web", "repository": "acme/inventory-web",
                  "client": "acme", "path": str(data / "acme" / "inventory-web"), "visibility": "private",
                  "branchModel": "trunk", "features": [FEATURES[0], FEATURES[2]],
                  "sharedFeatures": [FEATURES[0]], "needs": ["inventory-api"], "neededBy": ["inventory-api"],
-                 "state": "empty", "reason": None, "sendTo": None},
+                 "state": "empty", "reason": None, "copy": True, "sendTo": None},
                 {"name": "Stock Scanner", "slug": "stock-scanner", "repository": "acme-labs/stock-scanner",
                  "client": "acme-labs", "path": str(data / "acme-labs" / "stock-scanner"), "visibility": "private",
                  "branchModel": "trunk", "features": [], "sharedFeatures": [], "needs": ["inventory-api"],
-                 "neededBy": [], "state": "create", "reason": None, "sendTo": None},
+                 "neededBy": [], "state": "create", "reason": None, "copy": True, "sendTo": None},
             ], "warnings": []}
 
     def test_prints_the_object_and_writes_nothing(self):
@@ -382,7 +388,7 @@ class States(HandOffBase):
     def test_the_four_states(self):
         self.edit_registry(lambda data: data["ideas"][0].update(projects=["inventory-web"]))
         mine = self.project("inventory-web", "Acme/inventory-web")
-        self.github(acme__inventory_api={"commits": 5})
+        self.github(acme__inventory_api={"commits": 5}, acme__inventory_web={"commits": 5})
         out = self.ok(*self.ARGS)["repositories"]
         self.assertEqual([(r["state"], r["reason"]) for r in out], [
             ("refused", "acme/inventory-api exists and has commits; it is not a project of this idea"),
@@ -393,6 +399,7 @@ class States(HandOffBase):
 
     def test_a_project_that_names_the_idea_counts(self):
         self.project("api", "acme/inventory-api", idea="inventory")
+        self.github(acme__inventory_api={"commits": 5})
         self.assertEqual(self.states()[0], ("inventory-api", "project", None))
 
     def test_the_slug_and_the_path_of_another_project(self):
@@ -570,10 +577,11 @@ class HandOff(WriteBase):
         sha = self.head()
         self.assertEqual(self.idea(), {
             "slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
-            "status": "handed-off", "projects": SLUGS, "handedOffCommit": sha, "copies": dict.fromkeys(NAMES, sha)})
+            "status": "handed-off", "projects": SLUGS, "approvedCommit": sha, "handedOffCommit": sha,
+            "copies": dict.fromkeys(NAMES, sha)})
         self.assertEqual([c for c in self.gh_calls() if c[:2] == ["repo", "create"]], [
             ["repo", "create", repository, f"--{visibility}", "--add-readme"]
-            for repository, visibility in zip(REPOSITORIES, ("internal", "private", "private"))])
+            for repository, visibility in zip(REPOSITORIES, ("private", "private", "private"))])
 
     def test_the_seed_commit(self):
         self.ok(*self.RUN)
@@ -640,7 +648,7 @@ created: {today}
 approved: null
 html_generated: null
 branch_model: dev-and-live
-visibility: internal
+visibility: private
 parent: {{idea: inventory, commit: {sha}}}
 features:
   - id: foundation
@@ -950,7 +958,7 @@ class Failures(WriteBase):
             f"spec: seed from inventory at {old[:7]}", "Initial commit"])
 
     def test_a_clone_with_work_of_its_own_is_refused_before_the_push(self):
-        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--internal",
+        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--private",
                         "--add-readme"], env=self.env, check=True, capture_output=True)
         clone = self.clone(0)
         self.git("clone", "-q", str(self.bare("acme/inventory-api")), str(clone))
@@ -974,7 +982,7 @@ class Failures(WriteBase):
         config.write_text(text.replace("[user]\n\tname = T\n\temail = t@example.com\n", ""))
         # The fake GitHub needs an identity for its own commit, so the repository is there before the run.
         env = {f"GIT_{who}_{what}": "t@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
-        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--internal",
+        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", "acme/inventory-api", "--private",
                         "--add-readme"], env={**self.env, **env}, check=True, capture_output=True)
         self.fails_after("inventory-api", f"the clone at {self.clone(0)} has no git identity; set user.name and "
                                           "user.email for git", 0, status="approved", projects=[])
@@ -1103,7 +1111,7 @@ class RetiredDryRun(HandOffBase):
         self.assertEqual(out["repositories"][3], {
             "name": "old-tool", "slug": "old-tool", "repository": "gone/old-tool", "client": None, "path": None,
             "visibility": "private", "branchModel": "trunk", "features": [], "sharedFeatures": [], "needs": [],
-            "neededBy": [], "state": "retired", "reason": None, "sendTo": None})
+            "neededBy": [], "state": "retired", "reason": None, "copy": None, "sendTo": None})
         self.assertEqual([c["slug"] for c in out["clients"]], ["acme", "acme-labs"])
         self.assertNotIn("gone/old-tool", [c[2] for c in self.gh_calls()])
 
@@ -1222,7 +1230,8 @@ class OtherMachine(WriteBase):
         sha = self.head()
         self.assertEqual(self.idea(), {
             "slug": "inventory", "client": "acme", "name": "Inventory", "path": str(self.folder),
-            "status": status, "projects": SLUGS[:len(owners)], "copies": dict.fromkeys(NAMES[:len(owners)], sha),
+            "status": status, "projects": SLUGS[:len(owners)], "approvedCommit": sha,
+            "copies": dict.fromkeys(NAMES[:len(owners)], sha),
             **({"handedOffCommit": sha} if status == "handed-off" else {})})
 
     def assert_there(self, count):
@@ -1385,7 +1394,7 @@ class AmendBase(WriteBase):
         """What the lead does with the spec status, in one commit."""
         spec = self.folder / "docs" / "specs" / "spec.md"
         spec.write_text(spec.read_text().replace(f"status: {old}\n", f"status: {new}\n", 1))
-        self.commit()
+        self.commit(approve=False)
 
 
 class SeedOfAnOlderPlan(AmendBase):
@@ -1536,6 +1545,542 @@ class SeedOfAnOlderPlan(AmendBase):
         self.assertEqual(self.messages(self.WEB)[1:], ["work", seed, "Initial commit"])
 
 
+KIT = "features/03-kit.md"
+PLAN_NAME = "Warehouse Nine"
+
+
+def open_layout():
+    """A layout with a private, an internal and two public repositories (contract 12.54)."""
+    return [
+        {"name": "vault-core", "owner": "acme", "visibility": "private", "features": [FEATURES[0], FEATURES[1]],
+         "needs": [{"from": "web-kit", "what": "the buttons"}]},
+        {"name": "staff-desk", "owner": "acme", "visibility": "internal", "features": [FEATURES[2], KIT],
+         "needs": [{"from": "vault-core", "what": "the safe door"}, {"from": "web-kit", "what": "the icons"}]},
+        {"name": "web-kit", "owner": "acme", "visibility": "public", "features": [FEATURES[0], KIT],
+         "purpose": "Draws each control.", "stack": "TypeScript",
+         "needs": [{"from": "vault-core", "what": "the safe API"}, {"from": "docs-site", "what": "the examples"}]},
+        {"name": "docs-site", "owner": "acme", "visibility": "public",
+         "needs": [{"from": "web-kit", "what": "the pictures"}]},
+    ]
+
+
+class PlanReaders(WriteBase):
+    """Contract 12.54: the whole plan goes only to a repository whose readers can all read the plan."""
+
+    ALL = ["vault-core", "staff-desk", "web-kit", "docs-site"]
+    KIT_REPO = "acme/web-kit"
+    STAFF = ("staff-desk: the repository is internal, so it gets no copy of the main plan; everyone who can read the "
+             "repository can read these files of the plan: features/02-screens.md, features/03-kit.md")
+    WEB = ("web-kit: the repository is public, so it gets no copy of the main plan; everyone who can read the "
+           "repository can read these files of the plan: features/00-foundation.md, features/03-kit.md")
+    DOCS = "docs-site: the repository is public, so it gets no copy of the main plan"
+    REMOVED = ("{}: the copy of the main plan was removed, because the repository is {}; its older commits still "
+               "hold it")
+    ON_DEFAULT = "{}: the branch {} still holds the copy of the main plan, and the repository is {}; {}"
+    ALONE = "Finish the spec of this repository. The main plan is not here: ask the operator for what is missing."
+
+    def setUp(self):
+        super().setUp()
+        specs = self.folder / "docs" / "specs"
+        (specs / KIT).write_text("---\nid: kit\n---\n\n## Purpose\n\nThe kit.\n")
+        self.edit_registry(lambda data: data["ideas"][0].update(name=PLAN_NAME))
+        self.write_layout(open_layout())
+
+    def run_all(self, *args, **more):
+        self.assertEqual(self.ok(*self.RUN, *args), self.output(**{"projects": self.ALL, **more}))
+
+    def plan_files(self, repository, ref="HEAD"):
+        return [f for f in self.files(repository, ref) if f.startswith("docs/specs/program/")]
+
+    def with_copy(self):
+        """Which repositories of the layout have the copy."""
+        return [name for name in self.ALL if self.bare(f"acme/{name}").exists() and self.plan_files(f"acme/{name}")]
+
+    def visibility(self, repository, value):
+        self.git("config", "fake.visibility", value, cwd=self.bare(repository))
+
+    def views(self, repository, *answers):
+        """What the next reads of the visibility give. None: `gh` fails."""
+        before = self.gh_calls().count(["repo", "view", repository, "--json", "isEmpty,visibility"])
+        self.env["FAKE_GH_VIEWS"] = json.dumps({repository: ["private"] * before + list(answers)})
+
+    def new_plan(self, text="Another start."):
+        (self.folder / "docs" / "specs" / FEATURES[0]).write_text(f"---\nid: foundation\n---\n\n{text}\n")
+        self.commit()
+        self.edit_registry(lambda data: data["ideas"][0].update(status="approved"))
+
+    def test_only_the_private_repository_gets_the_copy(self):
+        dry = self.ok(*self.ARGS)
+        self.assertEqual([(r["name"], r["state"], r["copy"]) for r in dry["repositories"]],
+                         [(name, "create", name == "vault-core") for name in self.ALL])
+        self.assertEqual(dry["warnings"], [self.STAFF, self.WEB, self.DOCS])
+        self.run_all(done=self.ALL, warnings=[self.STAFF, self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), ["vault-core"])
+        self.assertEqual(self.files(self.KIT_REPO), [
+            "README.md", f"docs/specs/{FEATURES[0]}", f"docs/specs/{KIT}", "docs/specs/planning.json",
+            "docs/specs/spec.md"])
+        self.assertEqual(self.idea()["copies"], dict.fromkeys(self.ALL, self.head()))
+        self.run_all(skipped=self.ALL)
+
+    def test_the_first_commit_of_a_public_repository_names_nothing_private(self):
+        self.run_all(done=self.ALL, warnings=[self.STAFF, self.WEB, self.DOCS])
+        # Each of these texts is in the plan, so the search can find it.
+        whole = "\n".join(self.show("acme/vault-core", f) for f in self.plan_files("acme/vault-core"))
+        secret = ["vault-core", "staff-desk", "the safe door", "the buttons", "The stock.", "The screens.",
+                  "What is on the shelf", "Count the stock", "The whole plan", PLAN_NAME, "Costs"]
+        for text in secret:
+            self.assertIn(text.lower(), whole.lower())
+        for repository in (self.KIT_REPO, "acme/docs-site"):
+            commit = self.git("log", "-1", "--format=%B", cwd=self.bare(repository))
+            for name, text in [("the message", commit), *((f, self.show(repository, f)) for f in self.files(repository))]:
+                for word in secret:
+                    with self.subTest(repository=repository, file=name, word=word):
+                        self.assertNotIn(word.lower(), (name + text).lower())
+
+    def test_the_whole_spec_of_a_public_repository(self):
+        self.ok(*self.RUN)
+        sha, today = self.head(), datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        self.assertEqual(self.show(self.KIT_REPO, "docs/specs/spec.md"), f"""---
+name: web-kit
+slug: web-kit
+repo: acme/web-kit
+status: draft
+spec_version: 2
+created: {today}
+approved: null
+html_generated: null
+branch_model: trunk
+visibility: public
+parent: {{idea: inventory, commit: {sha}}}
+features:
+  - id: foundation
+    file: features/00-foundation.md
+  - id: kit
+    file: features/03-kit.md
+---
+
+# web-kit
+
+## Overview
+
+Draws each control.
+
+This repository is one part of a larger plan. The main plan is not in this repository, because more people can read this repository than the plan.
+
+## Terms
+
+The terms of the main plan are not copied. Add the terms that this repository needs.
+
+## Architecture & stack
+
+TypeScript
+
+## Needs from other repositories
+
+- `docs-site` (acme/docs-site): the examples
+- Others are not named here.
+
+## Needed by other repositories
+
+- `docs-site` (acme/docs-site): the pictures
+- Others are not named here.
+
+## Changelog
+
+- {today}: Seeded from the main plan at commit {sha[:7]}.
+""")
+        self.assertEqual(self.show(self.KIT_REPO, f"docs/specs/{KIT}"),
+                         "---\nid: kit\n---\n\nShared with other repositories of the plan. This repository builds only "
+                         "its own part.\n\n## Purpose\n\nThe kit.\n")
+        # An internal repository names the public one, and a list without a gap has no last line.
+        staff = self.show("acme/staff-desk", "docs/specs/spec.md")
+        self.assertIn("\n## Needs from other repositories\n\n- `web-kit` (acme/web-kit): the icons\n"
+                      "- Others are not named here.\n\n## Needed by other repositories\n\nNone.\n", staff)
+        self.assertIn("\nShared with: web-kit. This repository builds only its own part.\n",
+                      self.show("acme/staff-desk", f"docs/specs/{KIT}"))
+        docs = self.show("acme/docs-site", "docs/specs/spec.md")
+        self.assertIn("\n## Needs from other repositories\n\n- `web-kit` (acme/web-kit): the pictures\n\n", docs)
+
+    def test_a_list_with_only_private_names(self):
+        entries = open_layout()[:3]
+        entries[2]["needs"] = entries[2]["needs"][:1]
+        self.write_layout(entries)
+        self.ok(*self.RUN)
+        self.assertIn("\n## Needs from other repositories\n\n- Others are not named here.\n\n"
+                      "## Needed by other repositories\n\n- Others are not named here.\n\n",
+                      self.show(self.KIT_REPO, "docs/specs/spec.md"))
+
+    def test_the_state_of_the_plan_without_the_copy(self):
+        self.ok(*self.RUN)
+        clone = self.tmp / "data" / "acme" / "web-kit"
+
+        def plan_state(command):
+            r = subprocess.run([sys.executable, "-B", str(PLAN_STATE), command, "--path", str(clone)],
+                               capture_output=True, text=True, env=self.env)
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            return json.loads(r.stdout)
+
+        state = plan_state("show")
+        at = state["updatedAt"]
+        self.assertEqual(state, {
+            "version": 1, "skill": "project-planner", "stage": "survey", "waitingFor": None, "questions": [],
+            "specCommit": None, "updatedAt": at, "next": self.ALONE})
+        self.assertEqual(plan_state("resume"), {"text": (
+            "The plan is at the stage survey. The skill project-planner looks at the repository before it asks "
+            "the operator.\nThe plan waits for nothing.\nOpen questions: 0.\nAnswers so far: 0.\n"
+            f"Next step: {self.ALONE}\nThis state was written at {at}.\n"
+            "The spec changed after this state was written.")})
+
+    def one_visibility(self, value, *retired):
+        self.write_layout([dict(entry, visibility=value) for entry in open_layout()] + list(retired))
+
+    def test_a_plan_with_only_public_repositories(self):
+        self.one_visibility("public")
+        self.assertEqual([r["copy"] for r in self.ok(*self.ARGS)["repositories"]], [False] * 4)
+        self.assertEqual(self.ok(*self.RUN)["done"], self.ALL)
+        self.assertEqual(self.with_copy(), [])
+        self.assertIn("\nShared with: staff-desk. This", self.show(self.KIT_REPO, f"docs/specs/{KIT}"))
+
+    def test_a_plan_with_only_internal_repositories(self):
+        self.one_visibility("internal")
+        self.assertEqual([r["copy"] for r in self.ok(*self.ARGS)["repositories"]], [True] * 4)
+        self.run_all(done=self.ALL)
+        self.assertEqual(self.with_copy(), self.ALL)
+        self.assertIn(f'is one part of the plan "{PLAN_NAME}"', self.show(self.KIT_REPO, "docs/specs/spec.md"))
+
+    def test_a_retired_or_mirrored_entry_counts_as_private(self):
+        for more in ({"retired": True}, {"visibility": "mirrored"}):
+            with self.subTest(more=more):
+                self.one_visibility("internal", {"name": "old-vault", "owner": "acme", **more})
+                self.assertEqual([r["copy"] for r in self.ok(*self.ARGS)["repositories"]],
+                                 [False] * 4 + [None if "retired" in more else True])
+
+    def test_a_project_that_became_public_loses_the_copy(self):
+        self.ok(*self.RUN)
+        old = self.head()
+        for value in ("public", "internal"):
+            with self.subTest(value=value):
+                self.visibility("acme/vault-core", value)
+                self.new_plan(f"A start for {value}.")
+                before = self.files("acme/vault-core")
+                dry = self.ok(*self.ARGS)
+                self.assertEqual([(r["state"], r["copy"]) for r in dry["repositories"]], [("project", False)] * 4)
+                self.assertEqual(dry["warnings"], [])
+                self.run_all(updated=["vault-core"], skipped=self.ALL[1:],
+                             warnings=[self.REMOVED.format("vault-core", value)])
+                self.assertEqual(self.messages("acme/vault-core")[0],
+                                 f"spec: remove the main plan of inventory, this repository is {value} [skip ci]")
+                self.assertEqual(self.files("acme/vault-core"),
+                                 [f for f in before if not f.startswith("docs/specs/program/")])
+                sha = self.head()
+                self.assertNotEqual(sha, old)
+                self.assertEqual((self.idea()["status"], self.idea()["handedOffCommit"], self.idea()["copies"]),
+                                 ("handed-off", sha, dict.fromkeys(self.ALL, sha)))
+                self.run_all(skipped=self.ALL)          # no commit and no warning the second time
+                self.visibility("acme/vault-core", "private")       # a private one gets the copy again
+                self.run_all(updated=["vault-core"], skipped=self.ALL[1:])
+                self.assertEqual(self.with_copy(), ["vault-core"])
+
+    def test_the_copy_is_removed_from_dev(self):
+        self.ok(*self.RUN)
+        self.git("branch", "dev", cwd=self.bare("acme/vault-core"))
+        self.visibility("acme/vault-core", "public")
+        self.new_plan()
+        on_main = self.ON_DEFAULT.format("vault-core", "main", "public", "merge dev into main")
+        self.run_all(updated=["vault-core"], skipped=self.ALL[1:],
+                     warnings=[self.REMOVED.format("vault-core", "public"), on_main])
+        self.assertEqual(self.plan_files("acme/vault-core", "dev"), [])
+        self.assertEqual(len(self.messages("acme/vault-core", "main")), 2)
+        for _ in range(2):              # each run says it while main has the folder
+            self.run_all(skipped=self.ALL, warnings=[on_main])
+        bare = self.bare("acme/vault-core")
+        merge = self.git("commit-tree", "-p", "main", "-p", "dev", "-m", "merge", "dev^{tree}", cwd=bare).strip()
+        self.git("update-ref", "refs/heads/main", merge, cwd=bare)
+        self.run_all(skipped=self.ALL)
+
+    def test_the_copy_is_only_on_the_default_branch(self):
+        self.ok(*self.RUN)
+        bare = self.bare("acme/vault-core")
+        self.git("branch", "-m", "main", "live", cwd=bare)
+        self.git("branch", "dev", "live~1", cwd=bare)
+        self.visibility("acme/vault-core", "internal")
+        before = self.git("for-each-ref", cwd=bare)
+        for _ in range(2):
+            self.run_all(skipped=self.ALL, warnings=[
+                self.ON_DEFAULT.format("vault-core", "live", "internal", "remove docs/specs/program/ there")])
+        self.assertEqual(self.git("for-each-ref", cwd=bare), before)
+
+    def test_a_merge_of_dev_would_not_remove_the_copy(self):
+        """The default branch got the copy in its own commit, as after a squash merge."""
+        self.ok(*self.RUN)
+        bare = self.bare("acme/vault-core")
+        self.git("branch", "dev", cwd=bare)
+        squash = self.git("commit-tree", "-p", "main~1", "-m", "squash", "main^{tree}", cwd=bare).strip()
+        self.git("update-ref", "refs/heads/main", squash, cwd=bare)
+        self.visibility("acme/vault-core", "public")
+        self.run_all(updated=["vault-core"], skipped=self.ALL[1:], warnings=[
+            self.REMOVED.format("vault-core", "public"),
+            self.ON_DEFAULT.format("vault-core", "main", "public", "remove docs/specs/program/ there")])
+
+    def test_a_private_project_with_dev_gives_no_warning_on_the_default_branch(self):
+        self.ok(*self.RUN)
+        self.git("branch", "dev", cwd=self.bare("acme/vault-core"))
+        self.new_plan()
+        self.run_all(updated=["vault-core"], skipped=self.ALL[1:])
+
+    def test_a_project_that_left_the_layout_loses_the_copy_too(self):
+        self.ok(*self.RUN)
+        self.visibility("acme/vault-core", "public")
+        self.write_layout([dict(entry, needs=[]) for entry in open_layout()[1:]])
+        self.edit_registry(lambda data: data["ideas"][0].update(status="approved"))
+        # No entry is private now, so the internal repository gets the copy.
+        self.run_all(updated=["staff-desk", "vault-core"], skipped=self.ALL[2:],
+                     warnings=[self.REMOVED.format("vault-core", "public")])
+        self.assertEqual(self.with_copy(), ["staff-desk"])
+
+    def test_a_project_that_becomes_public_after_the_dry_run(self):
+        self.ok(*self.RUN)
+        self.new_plan()
+        self.views("acme/vault-core", "private", "public")
+        self.run_all(updated=["vault-core"], skipped=self.ALL[1:],
+                     warnings=[self.REMOVED.format("vault-core", "public")])
+        self.assertEqual(self.with_copy(), [])
+
+    def test_a_visibility_of_a_project_that_cannot_be_read(self):
+        self.ok(*self.RUN)
+        self.new_plan()
+        reason = "cannot read the repository acme/vault-core: gh failed: gh: HTTP 502"
+        before = self.messages("acme/vault-core")
+        self.views("acme/vault-core", None)
+        entry = self.ok(*self.ARGS)["repositories"][0]
+        self.assertEqual((entry["state"], entry["reason"], entry["copy"]), ("refused", reason, False))
+        snapshot = self.snapshot()
+        self.assertEqual(self.refused(*self.RUN), f"projects.py: vault-core: {reason}\n")
+        self.assertEqual(self.snapshot(), snapshot)
+        self.views("acme/vault-core", "private", None)          # it fails only at the push
+        self.fails_after("vault-core", reason, 0, total=4, status="approved", projects=self.ALL)
+        self.assertEqual(self.messages("acme/vault-core"), before)
+        self.views("acme/vault-core", "secret")
+        self.assertEqual(self.ok(*self.ARGS)["repositories"][0]["reason"],
+                         "cannot read the repository acme/vault-core: gh gave no known visibility")
+
+    def empty(self, repository, visibility):
+        """The repository is there before the run, with only the README commit of GitHub."""
+        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "create", repository, f"--{visibility}", "--add-readme"],
+                       env=self.env, check=True, capture_output=True)
+
+    def test_a_new_repository_that_changes_before_the_push(self):
+        self.empty("acme/vault-core", "private")
+        self.views("acme/vault-core", "private", "public")
+        self.fails_after("vault-core", "acme/vault-core is public, but the layout says private", 0, total=4,
+                         status="approved", projects=[], warnings=[self.STAFF, self.WEB, self.DOCS])
+        self.assertEqual(self.messages("acme/vault-core"), ["Initial commit"])
+        self.views("acme/vault-core", "private", None)
+        self.fails_after("vault-core", "cannot read the repository acme/vault-core: gh failed: gh: HTTP 502", 0,
+                         total=4, status="approved", projects=[], warnings=[self.STAFF, self.WEB, self.DOCS])
+        self.assertEqual(self.messages("acme/vault-core"), ["Initial commit"])
+
+    def test_a_public_entry_that_is_still_private_on_github(self):
+        self.empty(self.KIT_REPO, "private")
+        only = ("--only", "web-kit")
+        dry = self.ok(*self.ARGS, *only)
+        self.assertEqual((dry["repositories"][0]["copy"], dry["warnings"]), (True, []))
+        self.views(self.KIT_REPO, "private", "public")
+        self.run_all(*only, status="approved", projects=["web-kit"], done=["web-kit"], warnings=[self.WEB])
+        self.assertEqual(self.with_copy(), [])
+
+    def test_a_public_entry_that_is_private_at_the_push(self):
+        self.empty(self.KIT_REPO, "public")
+        self.views(self.KIT_REPO, "public", "private")
+        self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"])
+        self.assertEqual(self.with_copy(), ["web-kit"])
+
+    def stop_with_the_seed(self):
+        """The seed with the copy is pushed, the registration fails, and the repository becomes public."""
+        self.empty(self.KIT_REPO, "private")
+        self.fake_state(fail=["boards create if-web-kit"])
+        self.assertEqual(self.cli(*self.RUN, "--only", "web-kit").returncode, 1)
+        self.fake_state(fail=[])
+        self.assertEqual(self.with_copy(), ["web-kit"])
+        self.visibility(self.KIT_REPO, "public")
+
+    def test_a_seed_with_the_copy_is_replaced_when_the_repository_became_public(self):
+        self.stop_with_the_seed()
+        self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"],
+                     warnings=[self.WEB, self.REMOVED.format("web-kit", "public")])
+        self.assertEqual(self.with_copy(), [])
+        self.assertNotIn("vault-core", self.show(self.KIT_REPO, "docs/specs/spec.md"))
+
+    def test_a_later_failure_does_not_lose_the_warning_on_the_removal(self):
+        self.stop_with_the_seed()
+        self.fake_state(fail=["boards create if-web-kit"])
+        out = json.loads(self.cli(*self.RUN, "--only", "web-kit").stdout)
+        self.assertEqual((out["failed"]["name"], out["warnings"]),
+                         ("web-kit", [self.WEB, self.REMOVED.format("web-kit", "public")]))
+        self.assertEqual(self.with_copy(), [])
+        self.fake_state(fail=[])
+        self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"],
+                     warnings=[self.WEB])
+
+    def test_later_commits_keep_the_files_but_not_the_copy(self):
+        self.stop_with_the_seed()
+        bare = self.bare(self.KIT_REPO)
+        work = self.git("commit-tree", "-p", "main", "-m", "work", "main^{tree}", cwd=bare).strip()
+        self.git("update-ref", "refs/heads/main", work, cwd=bare)
+        spec = self.show(self.KIT_REPO, "docs/specs/spec.md")
+        self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"], warnings=[
+            self.WEB, "web-kit: the repository has commits after its first plan, so docs/specs/spec.md and features/ "
+            "stay as they are; compare them with the main plan", self.REMOVED.format("web-kit", "public")])
+        self.assertEqual(self.with_copy(), [])
+        self.assertEqual(self.show(self.KIT_REPO, "docs/specs/spec.md"), spec)
+
+    def test_a_new_project_with_the_copy_on_the_default_branch_and_on_dev(self):
+        self.stop_with_the_seed()
+        bare = self.bare(self.KIT_REPO)
+        self.git("branch", "dev", cwd=bare)
+        work = self.git("commit-tree", "-p", "main", "-m", "work", "main^{tree}", cwd=bare).strip()
+        self.git("update-ref", "refs/heads/main", work, cwd=bare)
+        self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"], warnings=[
+            self.WEB, "web-kit: the repository has commits after its first plan, so docs/specs/spec.md and features/ "
+            "stay as they are; compare them with the main plan", self.REMOVED.format("web-kit", "public"),
+            self.ON_DEFAULT.format("web-kit", "main", "public", "merge dev into main")])
+
+    def test_a_dev_branch_with_an_old_seed_and_no_copy_gives_the_warning(self):
+        self.fake_state(fail=["boards create if-web-kit"])
+        self.assertEqual(self.cli(*self.RUN, "--only", "web-kit").returncode, 1)
+        self.fake_state(fail=[])
+        self.git("branch", "dev", cwd=self.bare(self.KIT_REPO))
+        self.new_plan()
+        self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"], warnings=[
+            self.WEB, "web-kit: the repository has commits after its first plan, so docs/specs/spec.md and features/ "
+            "stay as they are; compare them with the main plan"])
+
+
+class ApprovedPlan(WriteBase):
+    """Contract 12.54: a hand-off uses only the plan that the operator approved."""
+
+    UNKNOWN = ("projects.py: the approved commit of idea 'inventory' is not in the planning folder; change the plan "
+               "with idea amend and approve it again\n")
+
+    def setUp(self):
+        super().setUp()
+        self.specs = self.folder / "docs" / "specs"
+        self.approved = self.head()
+
+    def changed(self, *files):
+        """Both commands refuse the newest commit, name these files and write nothing."""
+        self.commit(approve=False)
+        before = self.snapshot()
+        for command in (self.ARGS, self.RUN):
+            self.assertEqual(self.refused(*command), (
+                f"projects.py: the plan changed after its approval at {self.approved[:7]}: {', '.join(files)}; "
+                "approve the change with idea amend, or take it back\n"))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.gh_calls(), [])
+        self.git("reset", "-q", "--hard", self.approved, cwd=self.folder)
+
+    def edit(self, name, old, new):
+        text = (self.specs / name).read_text()
+        self.assertIn(old, text)
+        (self.specs / name).write_text(text.replace(old, new, 1))
+
+    def add_a_repository(self):
+        (self.specs / "repositories.json").write_text(json.dumps(
+            {"repositories": layout_entries() + [{"name": "extra", "owner": "acme"}]}))
+
+    def test_each_file_that_a_hand_off_uses(self):
+        for name, change in (
+                ("repositories.json", self.add_a_repository),
+                (FEATURES[1], lambda: self.edit(FEATURES[1], "The stock.", "All stock.")),
+                ("pages/costs.md", lambda: self.edit("pages/costs.md", "Costs", "More costs")),
+                ("pages/new.md", lambda: (self.specs / "pages" / "new.md").write_text("x\n")),
+                ("features/09-new.md", lambda: (self.specs / "features" / "09-new.md").write_text("x\n")),
+                ("pages/costs.md", lambda: (self.specs / "pages" / "costs.md").unlink()),
+                ("spec.md", lambda: self.edit("spec.md", "Count the stock.", "Sell the stock.")),
+                ("spec.md", lambda: self.edit("spec.md", "name: Inventory", "name: Other")),
+                ("spec.md", lambda: self.edit("spec.md", "The whole plan.", "The whole plan.\n\nstatus: open"))):
+            with self.subTest(name=name):
+                change()
+                self.changed(name)
+
+    def test_all_files_are_named(self):
+        self.add_a_repository()
+        self.edit(FEATURES[0], "The start.", "Another start.")
+        self.edit("spec.md", "Count the stock.", "Sell the stock.")
+        self.changed(FEATURES[0], "repositories.json", "spec.md")
+
+    def test_a_feature_file_outside_features(self):
+        (self.specs / "extra.md").write_text("one\n")
+        entries = layout_entries()
+        entries[2]["features"] = ["extra.md"]
+        self.write_layout(entries)
+        self.approved = self.head()
+        (self.specs / "extra.md").write_text("two\n")
+        self.changed("extra.md")
+
+    def layout_with(self, *features):
+        """Write a layout whose last entry has these feature files. It makes no commit."""
+        entries = layout_entries()
+        entries[2]["features"] = list(features)
+        (self.specs / "repositories.json").write_text(json.dumps({"repositories": entries}))
+
+    def test_a_feature_file_that_leaves_the_layout(self):
+        (self.specs / "extra.md").write_text("one\n")
+        self.layout_with("./extra.md")
+        self.commit()
+        self.approved = self.head()
+        for gone in (True, False):
+            with self.subTest(gone=gone):
+                self.layout_with()
+                if gone:
+                    (self.specs / "extra.md").unlink()
+                self.changed("extra.md", "repositories.json")
+
+    def test_a_feature_file_that_is_new_in_the_layout(self):
+        self.layout_with("extra.md")
+        (self.specs / "extra.md").write_text("one\n")
+        self.changed("extra.md", "repositories.json")
+        (self.specs / "extra.md").write_text("one\n")       # the approved commit has the file, but not in its layout
+        self.commit()
+        self.approved = self.head()
+        self.layout_with("extra.md")
+        self.changed("extra.md", "repositories.json")
+
+    def test_a_layout_of_the_approved_commit_that_cannot_be_read(self):
+        (self.specs / "extra.md").write_text("one\n")
+        layout = self.specs / "repositories.json"
+        for text, files in (
+                ("{", ()), ("[" * 100000, ()), ("5", ()), ('{"repositories": 5}', ()), (None, ()),
+                ('[5, {"features": 5}, {"features": [7, "../x", "\\ud800", "extra.md"]}]', ("extra.md",))):
+            with self.subTest(text=text and text[:20]):
+                layout.unlink() if text is None else layout.write_text(text)
+                self.commit()
+                self.approved = self.head()
+                self.layout_with()
+                self.changed(*files, "repositories.json")
+
+    def test_what_changes_at_the_approval_is_accepted(self):
+        self.edit("spec.md", "status: approved\n", "status: approved\napproved: 2026-12-25\nhtml_generated: now\n")
+        (self.specs / "spec.html").write_text("<p>x</p>\n")
+        (self.specs / "html").mkdir()
+        (self.specs / "html" / "feature-stock.html").write_text("<p>x</p>\n")
+        (self.specs / "review-comments.md").write_text("# Review comments\n")
+        (self.folder / "open-questions.md").write_text("x\n")
+        self.commit(approve=False)
+        self.assertEqual(self.ok(*self.ARGS)["commit"], self.head())
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+        self.assertNotEqual(self.head(), self.approved)
+
+    def test_without_a_known_approved_commit(self):
+        for value in (None, "0" * 40, "HEAD", 5):
+            with self.subTest(value=value):
+                self.edit_registry(lambda data: data["ideas"][0].update(approvedCommit=value))
+                self.assertEqual([self.refused(*command) for command in (self.ARGS, self.RUN)], [self.UNKNOWN] * 2)
+        self.edit_registry(lambda data: data["ideas"][0].pop("approvedCommit"))
+        self.assertEqual([self.refused(*command) for command in (self.ARGS, self.RUN)], [self.UNKNOWN] * 2)
+        self.assertEqual(self.gh_calls(), [])
+
+
 class AmendedPlan(AmendBase):
     """Contract 12.33 from end to end: hand off, amend, approve and hand off again."""
 
@@ -1568,6 +2113,21 @@ class AmendedPlan(AmendBase):
                     self.assertEqual(self.show(repository, f"docs/specs/program/{name}"), (specs / name).read_text())
                 self.assertIn(f" at commit {sha}. ", self.show(repository, "docs/specs/program/README.md"))
         self.assertEqual((self.idea()["status"], self.idea()["handedOffCommit"]), ("handed-off", sha))
+
+    def test_an_amendment_repairs_an_idea_without_a_known_approved_commit(self):
+        """Contract 12.54: the refusal names `idea amend`, and that command works then."""
+        for sha in (None, "0" * 40):
+            with self.subTest(sha=sha):
+                self.edit_registry(lambda data: data["ideas"][0].update(
+                    room="room-1", members=["if-pm"], stage="approved", status="approved", approvedCommit=sha))
+                for command in (self.ARGS, self.RUN):
+                    self.assertEqual(self.refused(*command), ApprovedPlan.UNKNOWN)
+                out = self.ok("idea", "amend", "--slug", "inventory", "--text", "Read the plan again.")
+                self.assertEqual(out["commit"], sha)
+                self.set_spec_status("approved", "review")
+                approved = self.ok("idea", "approve", "--slug", "inventory")["commit"]
+                self.set_spec_status("review", "approved")
+                self.assertEqual((self.idea()["approvedCommit"], self.ok(*self.ARGS)["commit"]), (approved, self.head()))
 
     def amended_two_projects(self):
         """A plan of two projects, handed off, amended and approved again. Returns (old commit, new commit)."""

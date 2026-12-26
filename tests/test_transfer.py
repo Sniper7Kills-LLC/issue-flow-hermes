@@ -704,7 +704,7 @@ class Pushes(TransferBase):
 
 
 class SharedBranches(TransferBase):
-    """`main`, `master`, `dev`, `develop` and `development` are never pushed (contract 12.47)."""
+    """The shared branches are never pushed (contract 12.47 and 12.55)."""
 
     NEVER = "; a transfer never pushes a branch that pull requests merge into"
     AHEAD = "branch {0} is ahead of origin/{0} by 1 commit(s)" + NEVER
@@ -782,12 +782,51 @@ class SharedBranches(TransferBase):
             self.assertEqual(self.transfer()["pushed"], ["issue/5-x"])
             self.assertEqual(self.heads(), dict(before, **{"issue/5-x": self.tip("issue/5-x")}))
 
+    def refuses_a_deploy_branch(self, name):
+        """`name` is refused when it is ahead of `origin`, and when `origin` lacks it (12.55)."""
+        for _ in self.both_ways():
+            self.shared(name, 1)
+            self.refuses(self.AHEAD.format(name))
+            self.refuses(self.AHEAD.format(name), "--dry-run")
+            self.git("push", "-q", "origin", "--delete", name, cwd=self.repo)
+            self.refuses(self.ABSENT.format(name))
+            self.refuses(self.ABSENT.format(name), "--dry-run")
+            self.git("branch", "-q", "-D", name, cwd=self.repo)
+
+    def test_production_is_never_pushed(self):
+        self.refuses_a_deploy_branch("production")
+
+    def test_prod_is_never_pushed(self):
+        self.refuses_a_deploy_branch("prod")
+
+    def test_live_is_never_pushed(self):
+        self.refuses_a_deploy_branch("live")
+
+    def test_staging_is_never_pushed(self):
+        self.refuses_a_deploy_branch("staging")
+
+    def test_stable_is_never_pushed(self):
+        self.refuses_a_deploy_branch("stable")
+
+    def test_release_is_never_pushed(self):
+        self.refuses_a_deploy_branch("release")
+
+    def test_a_branch_below_release_is_never_pushed(self):
+        self.refuses_a_deploy_branch("release/1.2")
+
+    def test_a_name_that_only_looks_like_a_release_branch_is_pushed(self):
+        for _ in self.both_ways():
+            names = ["my/release/1", "release-notes", "releases"]
+            for name in names:
+                self.branch(name)
+            self.assertEqual(self.transfer()["pushed"], ["issue/5-x", *names])
+
     def test_the_names_are_compared_exactly(self):
         self.begin("to")
-        names = ["DEV", "dev-2", "release/main"]
+        names = ["DEV", "Release/1", "dev-2"]
         for name in names:
             self.branch(name)
-        self.assertEqual(self.transfer()["pushed"], ["DEV", "dev-2", "issue/5-x", "release/main"])
+        self.assertEqual(self.transfer()["pushed"], ["DEV", "Release/1", "dev-2", "issue/5-x"])
 
     def test_the_step_push_checks_the_shared_branches_again(self):
         self.begin("to")

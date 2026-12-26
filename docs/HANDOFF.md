@@ -186,15 +186,16 @@ commit, and a rework after them. Not seen yet: a design worker.
 
 1MC and lettermill moved to thebeast by hand; the cases a transfer must cover are in issue #7.
 
-On the AI box, which does not run these two projects any more, run `python3 $P set --slug <slug>
---owner <machine>` once for 1MC and once for lettermill. `<machine>` is the id of thebeast. Then run
-`hermes gateway restart`. `P` is `~/.hermes/issue-flow/projects.py`. Without an owner the old entry
-counts as `local`, so both machines are owners. Do this after the install of this version on both
-machines and before the first transfer (README, section "Two machines").
+On the AI box, which does not run these three projects any more, run `python3 $P set --slug <slug>
+--owner <machine>` once for `issue-flow-hermes`, once for 1MC and once for lettermill. The entry of
+`issue-flow-hermes` has no owner there, too, and the project runs on thebeast. `<machine>` is the id
+of thebeast. Then run `hermes gateway restart`. `P` is `~/.hermes/issue-flow/projects.py`. Without
+an owner the old entry counts as `local`, so both machines are owners. Do this after the install of
+this version on both machines and before the first transfer (README, section "Two machines").
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.53 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.56 are built.
 
 | Batch | Contract |
 |---|---|
@@ -205,6 +206,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #4 with #1 the hand-off of a plan, the plan state in a file, the worker limit | 12.31 to 12.35, 12.37, 12.38, 12.46, 12.48 to 12.50 |
 | #86 faults between the parts, found by two code audits of the end state | 12.51, 12.52 |
 | #91 a check card no longer shows the result of an earlier check | 12.53 |
+| #95 who gets the copy of a plan, only the approved plan, more shared branches | 12.54 to 12.56 |
 
 The Projects plugin is version 0.5.0. The oversight plugin is 0.1.0 and is not enabled.
 
@@ -212,7 +214,7 @@ Seen live in this run: two checks on two vendors for each member, rework rounds,
 worker question that the PM answered, fix workers, and the design worker. These cards ran with the
 installed skills of 2517b26, not with the texts of this run.
 
-Not run live: everything that sections 12.20 to 12.53 add.
+Not run live: everything that sections 12.20 to 12.56 add.
 In this run a check that started late could read the counts of an earlier check (12.53). The tests use a fake `ssh`, a fake `gh`
 with bare repositories, and the page with a stand-in for the SDK. `RealHermesConfig` cannot run on
 thebeast.

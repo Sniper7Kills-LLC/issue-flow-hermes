@@ -1237,7 +1237,10 @@ function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
   if (idea.status === 'handed-off') return form
   const rows = plan ? plan.repositories : []
   const refused = rows.filter(r => r.state === 'refused').length
-  const count = rows.filter(r => r.state === 'create' || r.state === 'empty').length
+  const fresh = rows.filter(r => r.state === 'create' || r.state === 'empty')
+  const count = fresh.length
+  // Contract 12.54. A repository that is public in the layout and still private on GitHub gets the copy, so it is not open.
+  const open = fresh.filter(r => r.visibility === 'public' && r.copy === false).map(r => r.name)
   // Contract 12.50. The machines can come after the preview, so the choice is worked out here and not when the preview comes.
   const labelOf = id => (machines.find(m => m.id === id) || { label: id }).label
   const awaited = machines.filter(m => rows.some(r => r.sendTo === m.id))
@@ -1255,9 +1258,17 @@ function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
   const question = !count && sends ? 'Send ' + sends + ' projects to ' + labelOf(machine) + '?'
     : (update ? updateQuestion : 'Create ' + count + ' repositories on GitHub and register ' + count + ' projects?')
       + (count && machine !== 'local' ? ' The new projects go to ' + labelOf(machine) + '.' : '')
+      + (open.length ? ' Everyone can read the part of the plan in: ' + open.join(', ') + '.' : '')
   // A plan with only retired repositories still has an update: the run sets the idea to handed off.
   const runnable = count || rows.some(r => r.state === 'project') || (rows.length > 0 && rows.every(r => r.state === 'retired'))
   const states = { create: 'will be made', empty: 'is there and empty', project: update ? 'gets the new plan' : 'has a project already', retired: 'retired' }
+  // Contract 12.54. A project without the copy gets no new plan, so its row does not say so. An older backend gives no `copy`.
+  const happens = r => {
+    if (r.state === 'refused') return r.reason
+    const alone = r.copy === false
+    const text = r.sendTo ? 'waits for ' + labelOf(r.sendTo) : alone && r.state === 'project' ? 'has a project already' : states[r.state]
+    return text + (alone ? ', without the main plan' : '')
+  }
   const cell = { textAlign: 'left', verticalAlign: 'top', padding: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' }
   return div(S.box,
     div(S.row, sbtn('Show what will be made', () => {
@@ -1275,7 +1286,7 @@ function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
         h('td', { style: cell }, r.repository),
         h('td', { style: cell }, (r.client || '—') + (plan.clients.some(c => c.slug === r.client && c.new) ? ' (new)' : '')),
         h('td', { style: cell }, r.visibility),
-        h('td', { style: cell }, r.state === 'refused' ? r.reason : r.sendTo ? 'waits for ' + labelOf(r.sendTo) : states[r.state]))))) : null,
+        h('td', { style: cell }, happens(r)))))) : null,
     refused ? span(S.problem, 'Change the plan first: ' + refused + ' repositories cannot be made.') : null,
     !refused && runnable ? div(S.group,
       h('label', { style: S.row }, h('input', { id: 'ifp-hand-discord', type: 'checkbox', checked: discordCreate,

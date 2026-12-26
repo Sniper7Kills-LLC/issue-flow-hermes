@@ -1160,7 +1160,7 @@ A discussion that ended at the room's limit (`bounded`) does not change the deri
 | `idea plan --slug S` | Allowed in stage `idea`, `clarifications` or `review` with a valid queue. Each open question becomes `assumed` (`answer.option` = the recommended option, or null) and is committed (`assumptions: plan`); post the PLAN message; set `stage` `plan`. With `blockingOpen` > 0 it needs `--force` and says how many blocking questions it will assume. | `{"slug", "assumed": n, "seq": n}` |
 | `idea approve --slug S` | Allowed when `process.action` is `approve`. Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. | `{"slug", "commit": sha, "seq": n}` |
 
-`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33).
+`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33). `idea approve` refuses a plan with an uncommitted change below `docs/specs/` (12.56).
 
 **Stage messages** (`<pm>` = the lead's handle; exact text, `<...>` filled in; a message
 over 8000 characters is cut in the answer list with a line `(N more: see questions.json)`).
@@ -2504,7 +2504,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
-   `develop` or `development` (section 12.47). It checks the
+   `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
+   12.55. It checks the
    branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
    the next run finds the same list. Without it, a refused branch whose commits are on another
    pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
@@ -2598,8 +2599,9 @@ target: the project is at <path> already; --dest was not used
 
 - A card in `blocked` does not stop a transfer. Hermes frees it only after `unblock`, a new assignee or a
   higher failure limit. Do none of these on the source after the move (section 12.47).
-- `transfer` protects the names of section 12.47 and the default branch. It does not read the branch names
-  of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other branch.
+- `transfer` protects the names of sections 12.47 and 12.55 and the default branch. It does not read the
+  branch names of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other
+  branch.
 - Between step 3 and step 4 both machines hold the channel. A route applies only after a restart of
   the gateway, and `gateway` names both sides. Restart the gateway of the source first.
 - After a failed run, restart the gateway on both machines. The next run names only the routes that
@@ -2630,7 +2632,7 @@ section 12.22 answers `kanban show` and `kanban comment`.
   an unchanged state of both homes, both clones and `origin`.
 - `Pushes`: which branches are pushed, and that the default branch and force are never used. One
   test asserts the exact arguments of `git push`, with `--atomic`.
-- `SharedBranches`: the shared branches of section 12.47.
+- `SharedBranches`: the shared branches of sections 12.47 and 12.55.
 - `Comments`: one comment for each open card, none for `done` and `archived`, also after two runs.
 - `Continues`: a failure forced in each of the steps 2, 3 and 4, then the same command again. The
   end state equals that of a run without a failure. In one test `origin` refuses only the lower of
@@ -3390,6 +3392,8 @@ changes, because no commit holds it. Then come an unknown name of `--only`
 (`no repository named <name> in the layout`) and the clients. `--only` takes the `name` of each
 entry, joined with `,`. The layout is always checked as a whole. When the plan gets a new commit
 during these checks, the text is `the plan changed while it was read; run the same command again`.
+A plan that differs from the approved one is refused after that, before the names of `--only`, the
+clients and the first call of `gh` (12.54).
 
 The planning agent writes the folder. So `git` runs there with `core.fsmonitor=false`. The problem
 message of the layout hides a credential in a URL and replaces each control character with a space.
@@ -3404,11 +3408,14 @@ Output:
  "repositories": [{"name", "slug", "repository", "client", "path", "visibility", "branchModel",
                    "features": [...], "sharedFeatures": [...], "needs": [...], "neededBy": [...],
                    "state": "create"|"empty"|"project"|"retired"|"refused", "reason": null or text,
-                   "sendTo": null or machine id}],
+                   "copy": true, false or null, "sendTo": null or machine id}],
  "warnings": [...]}
 ```
 
-- `warnings` names the open review comments of the plan (12.52).
+- `warnings` names the open review comments of the plan (12.52). It also names each new repository that
+  gets no copy of the main plan (12.54).
+- `copy` says whether the repository gets the copy of the main plan: true or false, or null for a retired
+  entry (12.54).
 - `sendTo` is the machine that the project still has to go to (12.50).
 - `clients` lists each client of the listed entries once, without the retired entries (12.33). `githubOwner` is the stored value, so it
   can be `null` for a client of rule 3.
@@ -3425,7 +3432,7 @@ of the idea.
 
 | `state` | Meaning |
 |---|---|
-| `project` | A project of this idea names the repository. `gh` is not asked. |
+| `project` | A project of this idea names the repository. `gh` is asked only for its visibility (12.54). |
 | `create` | The repository does not exist. |
 | `empty` | It exists and has no commit. Or it has one branch with one commit, `README.md` is its only file, and GitHub made the commit: `committer.login` is `web-flow` and the first line of the message is `Initial commit`. Or one of its newest 100 commits is the seed of this idea (12.32): a hand-off stopped before it made the project. Later commits can be there (12.51). |
 | `retired` | The entry has `"retired": true` (12.33). `gh` is not asked. |
@@ -3437,7 +3444,8 @@ of the idea.
 | Another project has the slug | `the slug '<slug>' belongs to another project` |
 | Another project has the path | `the path <path> belongs to the project '<slug>'` |
 | Another project has the repository | `<owner>/<name> is the repository of the project '<slug>'` |
-| An empty repository that more people can read than the layout says, because the seed holds the whole plan | `<owner>/<name> is <visibility>, but the layout says <visibility>` |
+| An empty repository that more people can read than the layout says, because the seed holds files of the plan | `<owner>/<name> is <visibility>, but the layout says <visibility>` |
+| The visibility of the repository of a project cannot be read (12.54) | `cannot read the repository <owner>/<name>: <why>` |
 
 The command reads GitHub with these calls, all of them reads:
 `gh repo view <owner>/<name> --json isEmpty,visibility`, and for a repository that is not empty
@@ -3447,10 +3455,11 @@ committer and the message, so no further call reads them. A commit without a com
 of GitHub. A README that a person pushed, or made on the GitHub web page, is the state `refused`.
 For an entry that names no owner, when
 neither the client nor the settings give one, it also calls `gh api user` and `gh api user/orgs`.
-The text `Could not resolve to a Repository` of `gh repo view` is the state `create`. Every other
-failure is an error of the command with exit 1:
+The text `Could not resolve to a Repository` of `gh repo view` is the state `create`. For an entry
+without a project, every other failure is an error of the command with exit 1:
 `cannot read the repository <owner>/<name>: <why>`, where `<why>` is `gh failed: <reason>`,
-`gh did not answer within 25 seconds` or `gh gave no JSON`.
+`gh did not answer within 25 seconds`, `gh gave no JSON` or `gh gave no known visibility`. For an entry
+with a project, each failure is the state `refused` (12.54).
 
 #### Code and tests
 
@@ -3496,7 +3505,8 @@ Each step sees by itself that it is done, so each is safe to run again.
    --add-readme`, as `add --create-repo` does. A used clone path is refused before that.
 3. **The clone** at `<data dir of the client>/<client>/<slug>`, as `add --clone` does. A clone of the
    same repository that is there is taken.
-4. **The seed**: one commit `spec: seed from <idea slug> at <sha7>` on the default branch, pushed.
+4. **The seed**: one commit `spec: seed from <idea slug> at <sha7>` on the default branch, pushed. The
+   visibility on GitHub is read directly before it (12.54).
    A repository without a commit gets the branch that its clone names. When the newest commit of
    the default branch is a seed of this idea at this commit of the plan, the step is done. A seed of
    an older plan is replaced, or it stays with a warning (12.51). Then a clone that has the default
@@ -3517,7 +3527,9 @@ identity the reason is `the clone at <path> has no git identity; set user.name a
 
 #### The seed
 
-The content comes from the commit of the plan, not from the files of the planning folder.
+The content comes from the commit of the plan, not from the files of the planning folder. A repository
+that more people can read than the plan gets a smaller seed, without the copy (12.54). The list below is
+the seed of every other repository.
 
 - `docs/specs/features/`: the feature files of the entry, at the same path. A file that the layout
   names outside `features/` goes below `features/`. A file that other entries have too gets this line
@@ -3566,9 +3578,11 @@ other project of the idea the command compares
 branch is `dev` of `origin` when it exists, else the default branch. When the text differs or is
 missing, the command replaces the whole
 folder in one commit `spec: main plan of <idea slug> at <sha7> [skip ci]` and pushes it to that
-branch. A file that is gone from the plan is gone there too. The commit is made in a temporary
+branch. This commit starts no CI (section 12.55). A file that is gone from the plan is gone there
+too. The commit is made in a temporary
 worktree at the head of that branch. So the checkout, the uncommitted files and the branches of the
-clone stay as they are. `docs/specs/spec.md` and `docs/specs/features/` are never changed.
+clone stay as they are. `docs/specs/spec.md` and `docs/specs/features/` are never changed. A project
+that must not have the copy gets no new one, and the run removes the one that is there (12.54).
 
 - Without `--only`, a project whose entry left the layout gets the new copy too. Its key `idea` must
   name the idea: the slug of a removed project can belong to another repository now. Its name is its
@@ -3586,7 +3600,7 @@ clone stay as they are. `docs/specs/spec.md` and `docs/specs/features/` are neve
 ```
 
 `status` and `projects` are those of the idea after the run. `done` are the new projects, and
-`updated` those with a new copy. A warning starts with `<name>: `, but for the one about review comments
+`updated` those with a new copy, or whose copy was removed (12.54). A warning starts with `<name>: `, but for the one about review comments
 (12.52). With `--discord-create` the
 note about the gateway restart is a warning.
 
@@ -3628,7 +3642,7 @@ docs/specs/program/ is a read-only copy of the main plan; change the plan with i
 
 `project-planner`, Phase 0: a spec with `parent` and the status `draft` is seeded, and it is not a
 revision. The PM reads `docs/specs/program/` first, finishes the spec of this repository only, and
-does not ask what the main plan decided.
+does not ask what the main plan decided. 12.54 says what the PM does without `docs/specs/program/`.
 
 Route: `POST /ideas/{slug}/hand-off` with the body `{"dryRun": bool, "only": [names],
 "discordCreate": bool}`, and `"machine"` of 12.35. Each key is optional; a missing flag is `false`. A key that is there must have
@@ -3640,9 +3654,9 @@ has that limit for each entry. Without `only`, the route runs the dry run first 
 |---|---|
 | 400 | a bad slug, an unknown key or a bad value of a key (`null` too), before any process; an unknown name of `only` |
 | 422 | a body that is no JSON object: the answer of the framework, as in every other route of this plugin |
-| 409 | a refusal of the state: each refusal of 12.31, a refused entry, a hand-off that runs already |
+| 409 | a refusal of the state: each refusal of 12.31, a refused entry, a plan that is not the approved one (12.54), a hand-off that runs already |
 | 500 | a failure after the first write; the detail is the line above, and the warnings of the part that is done (12.52) |
-| 502 | `cannot read the repository ...` |
+| 502 | `cannot read the repository ...`, also with the name of an entry in front (12.54) |
 
 The plugin version is `0.5.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change covers
 all of epic #4.
@@ -3675,7 +3689,8 @@ Cause (issue #28): after `idea approve`, the commands `idea answer`, `idea plan`
 refuse. A plan with a mistake could not be changed through the process.
 
 Owner decision (2026-12-25, issue #4): `idea amend` is the only way to change an approved plan,
-before and after the hand-off, from the command line and from the page (12.34).
+before and after the hand-off, from the command line and from the page (12.34). The hand-off refuses a
+plan that changed in another way after its approval (12.54).
 
 #### `projects.py idea amend --slug S (--text T | --text-file F)`
 
@@ -3690,6 +3705,7 @@ one of `--text` and `--text-file`. The command removes the space at both ends. T
    the idea was handed off before, also when a later approval set the status `approved` again.
 
 `projects` and `approvedCommit` stay. Output: `{"slug", "round", "commit": <the approved commit>, "seq"}`.
+For an entry without `approvedCommit`, 12.54 gives the message and the output.
 
 The refusals, in this order. Each one is exit 1, and nothing is posted or stored:
 
@@ -3726,7 +3742,7 @@ The rest is the process of 12.8 and 12.13. The lead revises the plan. The operat
 questions with `idea answer`, and `idea approve` approves the plan. `idea approve` sets `status`
 `approved` and `approvedCommit`, and removes `amending`. When the idea was handed off before, the next
 `idea hand-off` (12.32) makes the new repositories and replaces the copy of the main plan in each
-project whose entry is not retired. `projects` stays through all of it. `idea amend` writes into no project.
+project whose entry is not retired and that can have the copy (12.54). `projects` stays through all of it. `idea amend` writes into no project.
 
 After the approval, `process` gives these values. With the status `approved`: `action` `hand-off` and
 `waitingOn` `you`. With the status `handed-off`: `action` `none`, `waitingOn` `nobody` and `stage`
@@ -3790,6 +3806,8 @@ warnings of the dry run are above it (12.52):
 - `retired`: "retired". The count excludes these rows.
 - `refused`: the reason. Instead of the create control, show "Change the plan first: N repositories cannot be made."
 
+The text of a repository without the main plan ends with `, without the main plan` (12.54).
+
 "Also make a Discord channel for each project" starts off. N counts only `create` and `empty` rows.
 If the idea has `handedOffCommit` or N is zero, the plan is an update.
 A plan whose repositories are all retired is an update too, and its run is offered (12.35).
@@ -3798,6 +3816,7 @@ A first hand-off can fail after it makes one project. That project alone does no
 - "Create the projects (N)" asks "Create N repositories on GitHub and register N projects?"
 - If N is zero, "Update the projects" asks "Update the projects from this plan?" With projects that wait for the chosen machine, it asks the question of 12.50.
 - If N is positive, "Update the projects" asks "Update the projects from this plan, and create N repositories on GitHub?"
+- When public repositories are to be made, the question also names them (12.54).
 
 Before a run, "Cancel" returns to the table.
 "Confirm" sends `{"discordCreate":bool}` to the same route once. The page says "This can take minutes."
@@ -3963,7 +3982,8 @@ the main plan.
 
 **The change is text only.** No script and no plugin changes. The rules hold in a repository
 whose `docs/specs/spec.md` has `parent`, or that has `docs/specs/program/`. A repository
-with neither behaves as before.
+with neither behaves as before. A repository that more people can read than the plan has `parent`
+and no `docs/specs/program/` (12.54). Rules 2 to 4 hold there, too.
 
 **The rules.** The PM skill holds them in the section `A project that is part of a plan`:
 
@@ -5125,7 +5145,8 @@ of a transfer is cut at 20000 characters, not at 2000. So a refusal that names c
 other limit of a remote reason stays.
 
 **Shared branches.** `main`, `master`, `dev`, `develop` and `development` are never pushed, and neither is
-the default branch of `origin`. The names are compared exactly. A shared branch other than the default
+the default branch of `origin`. Section 12.55 adds more names to this list. The names are compared
+exactly. A shared branch other than the default
 branch stops step 1 when it holds a commit that must not be pushed:
 
 - `origin` has the branch, and the local branch has a commit that it lacks. This holds also for a branch
@@ -5149,7 +5170,7 @@ branches again, so a commit that came after step 1 stops it.
 **A project that was moved by hand.** README, section "Two machines", has a point on it: on the machine
 that does not run the project any more, run `python3 $P set --slug <slug> --owner <machine>` for each
 such project, then restart the gateway. It comes after the install on both machines and before the first
-transfer. `docs/HANDOFF.md` says the same for the two projects that it names.
+transfer. `docs/HANDOFF.md` says the same for the three projects that it names (section 12.55).
 
 Not in this section: the branch names of `.issue-flow.json`, integration branches (`epic/`, `batch/`) and
 every other step of `transfer`.
@@ -5458,6 +5479,8 @@ inventory-web: the repository has commits after its first plan, so docs/specs/sp
 - A clone with work of its own is refused before the push, as in 12.32.
 - A `dev` branch gets only the new copy of the main plan. Its other files stay, so the run gives the
   same warning.
+- 12.54 changes two points for a repository without the copy: a seed of the same commit that has the copy
+  counts as older, and the warning ends with other words.
 
 #### A retired repository whose project waits
 
@@ -5531,6 +5554,7 @@ The seed (12.32) has `docs/specs/planning.json`, too. It has the form of 12.37 w
 ```
 
 - "Next step" shows "Go on with the plan" (12.38), and `plan-state.py resume` names the next step.
+- In a repository without the copy of the main plan, `next` has another text (12.54).
 - `specCommit` is null because the seed is the first commit of the spec. So the last line of `resume`
   is `The spec changed after this state was written.`
 - A `planning.json` that is in the repository already stays, as each other file does (12.32). Only a new
@@ -5590,7 +5614,8 @@ The page has two other texts for this restart (12.11.10). In all other cases the
 - The check for uncommitted changes (12.31) leaves out `docs/specs/review-comments.md`: a new, a changed
   and a deleted file. Each other file is refused as before.
 - The hand-off reads the plan from the commit. The copy of the plan and the seed never hold the file.
-- The output of the dry run has the key `warnings`, a list. It is empty when there is nothing to say.
+- The output of the dry run has the key `warnings`, a list. It is empty when there is nothing to say. The
+  warnings about repositories without the copy (12.54) come after the one below.
 - With open comments in the file, the dry run and the run have this warning. In the run it is the
   first one. A comment is open when its status is not `resolved`:
 
@@ -5691,3 +5716,326 @@ independently.
 - `tests/test_cards.py`: the warning together with a failed removal of the scratch directory.
 - `tests/test_skill_texts.py` `CheckerSummaryTest`: the text, the reason and the rule on other results in
   the skill; the text of the skill equals `NEUTRAL_SUMMARY` in `cards.py`.
+
+### 12.54 Who gets the main plan, and only the approved plan
+
+This section extends 12.31, 12.32, 12.33, 12.34, 12.36, 12.51 and 12.52.
+
+**Causes** (issue #95, findings H1 and M1 of the review of #94).
+
+1. The hand-off put `docs/specs/program/`, the whole plan, into every repository. So a plan with one public
+   repository published the specs of its private repositories. An amendment pushed the new plan the same
+   way. Nobody read the visibility on GitHub of a project that was there, and nothing warned. A push to a
+   public repository cannot be taken back. The seed also told the terms of the main plan, and the names and
+   the needs of private repositories.
+2. The hand-off used the newest commit of the planning folder. `approvedCommit` was stored and never
+   compared. So a repository that came into the layout after the approval was made without a word.
+
+#### Who gets the copy
+
+The order of openness is private, internal, public. `mirrored` counts as private (12.31), because
+`repo-mirror` leaves out `docs/specs/`.
+
+| Visibility of the repository | The copy `docs/specs/program/` |
+|---|---|
+| private | yes |
+| internal | only when no entry of the layout is private; a retired entry counts, too |
+| public | never |
+
+- For a repository that is there, the visibility on GitHub counts, and not the one of the layout. For the
+  other entries of the plan, the one of the layout counts.
+- `gh repo view <owner>/<name> --json isEmpty,visibility` reads it. The dry run reads it, and the run reads
+  it again directly before each push of a seed or of a copy. The last answer decides.
+- An answer that is not one of the three values is a failure: `cannot read the repository <owner>/<name>: gh
+  gave no known visibility`.
+- When the visibility of a project cannot be read, its entry has the state `refused`, and the reason is the
+  text of 12.31. So a run stops before any write. For an entry without a project the whole command stops,
+  as before (12.31). When only the second read fails, the entry fails with this reason (12.32). Nothing is
+  pushed to the repository.
+- A new repository that is more open at the push than the layout says is a failure of its entry, with the
+  reason of 12.31: `<owner>/<name> is <visibility>, but the layout says <visibility>`. Nothing is pushed.
+- For a project, the visibility before the push is the one of the repository that `origin` of its clone
+  names. An `origin` that is not on GitHub is a failure: `cannot read the repository <owner>/<name>: it is
+  not on GitHub`.
+
+#### The seed of a repository without the copy
+
+It has these differences from the seed of 12.32:
+
+- There is no file below `docs/specs/program/`.
+- In "Overview", this text is in place of the two sentences on the main plan. It is one line:
+
+```
+This repository is one part of a larger plan. The main plan is not in this repository, because more people can read this repository than the plan.
+```
+
+- In "Terms":
+
+```
+The terms of the main plan are not copied. Add the terms that this repository needs.
+```
+
+- In "Changelog": `- <date>: Seeded from the main plan at commit <sha7>.`
+- The name of the plan is not in the file. The slug of the idea stays in `parent` and in the message of the
+  commit.
+- "Needs from other repositories", "Needed by other repositories" and the line `Shared with:` name only
+  entries that are as open as this repository or more open.
+- A list from which one or more entries are left out ends with `- Others are not named here.` It is the only
+  line when all are left out.
+- When one or more names are left out of the line `Shared with:`, the whole line is:
+
+```
+Shared with other repositories of the plan. This repository builds only its own part.
+```
+
+- `next` of `planning.json` (12.52) is:
+
+```
+Finish the spec of this repository. The main plan is not here: ask the operator for what is missing.
+```
+
+The feature files of the entry, its `purpose`, its `stack` and the text `what` of a named need are copied as
+the plan has them. The script cannot see a private name in them. The warning below names the files.
+
+**The skill.** `project-planner`, Phase 0, says what to do with a seed that has no `docs/specs/program/`. The
+planner works from `spec.md` and `features/`. It asks the operator for what is missing. It writes no name of
+a repository that the spec does not name.
+
+#### An amended plan
+
+A project that must not have the copy gets no commit. When its target branch (12.32) has
+`docs/specs/program/`, the run removes the folder with one commit, and gives a warning:
+
+```
+spec: remove the main plan of <idea slug>, this repository is <visibility> [skip ci]
+```
+
+```
+web-kit: the copy of the main plan was removed, because the repository is public; its older commits still hold it
+```
+
+- In both cases the project counts as up to date: the run writes the commit of the plan into `copies`
+  (12.35), and the idea can become `handed-off`.
+- With the removal the entry is in `updated`, otherwise in `skipped`.
+- Only the target branch changes. When that is `dev`, the default branch loses the folder with the next
+  merge of `dev`. The run pushes to no second branch.
+- While the default branch on `origin` still has the folder, each run gives this warning. `main` is the name
+  of the default branch. The warning comes after the one on the removal, when both are there:
+
+```
+web-kit: the branch main still holds the copy of the main plan, and the repository is public; merge dev into main
+```
+
+- When a merge of `dev` would not remove the folder, the text ends with `remove docs/specs/program/ there` in
+  place of `merge dev into main`. This is so when the merge base of the two branches does not have the folder:
+  `dev` never had it, or the default branch got it in another commit, for example by a squash merge.
+- Without `dev`, the default branch is the target branch, so this warning does not come. The dry run does not
+  read the branches, so it does not give this warning.
+- `docs/specs/spec.md` and `docs/specs/features/` stay as they are (12.32).
+- The rule holds for a project whose entry left the layout, too.
+- A project that is private again gets the copy again with the next run.
+
+**A seed that an earlier run pushed** (12.51), when the repository must not have the copy now:
+
+- A seed that has the copy counts as a seed of an older plan, also when it is of the same commit. While it is
+  the newest commit, a new seed without the copy replaces it. The warning on the removal is there, also when
+  the run fails after the push. The next run finds no copy and does not repeat it.
+- A seed of the same commit without the copy stays as it is.
+- After later commits, only the copy is removed. The run gives both warnings. The one of 12.51 ends with
+  `compare them with the main plan`.
+- A `dev` branch whose newest seed is of an older plan gives the warning of 12.51 with the same end.
+
+#### What the operator sees before a write
+
+Each entry in `repositories` of the dry run has the key `copy`: true or false, or null for a retired entry. A
+refused entry whose visibility is not known has false.
+
+The dry run and the run give this warning for each entry in the state `create` or `empty` that gets no copy.
+The files are the `features` of the entry:
+
+```
+web-kit: the repository is public, so it gets no copy of the main plan; everyone who can read the repository can read these files of the plan: features/a.md, features/b.md
+```
+
+- Without a feature file, the text ends after `main plan`.
+- The warnings come after the one about review comments (12.52), in the order of the layout.
+- When the visibility at the push is another one than in the check, the run gives the warning that is true
+  at the push, or none.
+
+**The page** (12.34):
+
+- In "What happens", the text of an entry with `copy` false ends with `, without the main plan`:
+  `will be made, without the main plan`, `is there and empty, without the main plan`,
+  `has a project already, without the main plan` and `waits for <label>, without the main plan`.
+- A project with `copy` false says `has a project already` in an update, too. It gets no new plan, so
+  `gets the new plan` is not true for it.
+- The row of a refused entry is only the reason.
+- The question of the second step ends with this sentence when public repositories are to be made: entries in
+  the state `create` or `empty`, with the visibility `public` and `copy` false. It comes after
+  `The new projects go to <label>.` The names are joined with `, `:
+
+```
+Everyone can read the part of the plan in: web-kit.
+```
+
+#### The approved plan
+
+The dry run and the run compare two commits of the planning folder: `approvedCommit` and the newest one. They
+compare the files that a hand-off uses, all below `docs/specs/`: `spec.md`, `repositories.json`, the feature
+files of the layout, `features/` and `pages/`. Links do not count (12.32). `idea approve` refuses
+uncommitted changes of the plan, so `approvedCommit` holds the files that were there at the approval (12.56).
+
+- The layout of each commit says which feature files belong to it. So a file that came into the layout, or left
+  it, is named, also when its text is the same in both commits.
+- When the layout of the approved commit cannot be read, the feature files that it still names are compared. It
+  differs from the newest layout, which has no problem (12.31), so the plan is always refused.
+- In the front matter of `spec.md`, the lines of the keys `status`, `approved` and `html_generated` may
+  differ. The lead changes them after the approval.
+- Other files are not compared: the rendered `spec.html` and `html/`, `review-comments.md` and the rest of the
+  folder.
+- Every other difference is refused before any write and before the first call of `gh`: a changed, a new and a
+  removed file. The text names all files in the order of their names, as paths below `docs/specs/`:
+
+```
+the plan changed after its approval at 1a2b3c4: features/a.md, repositories.json; approve the change with idea amend, or take it back
+```
+
+- Without `approvedCommit`, with a value that is no full commit id, or when the folder does not have that
+  commit, the text is:
+
+```
+the approved commit of idea 'x' is not in the planning folder; change the plan with idea amend and approve it again
+```
+
+- `idea amend` works for such an entry, too. Without `approvedCommit`, the first sentence of the AMEND message
+  (12.33) is `The plan was approved.`, and `commit` is null in the output and in `amending`.
+  `idea restart` posts the same message (12.52).
+
+**The route** `POST /ideas/{slug}/hand-off` gives status 409 for both texts. A line
+`<name>: cannot read the repository ...` is status 502, as without the name.
+
+The plugin version stays `0.5.0` (12.32).
+
+#### Tests
+
+- `tests/test_handoff.py` `PlanReaders`, with a private, an internal and two public repositories: `copy` and
+  the whole warnings of both commands; the files of each seed; a search in every file and in the message of
+  the first commit of the public repositories; the whole seeded spec; the real `plan-state.py`; only public
+  and only internal repositories; a retired and a mirrored entry; a project that became public or internal,
+  with the message, the warning, `copies` and the next run; `dev`; the warning on the default branch in each
+  run until the merge, with both ends, and none for a private repository; an entry that left the layout; a
+  visibility that changes, or cannot be read, between the check and the push; the three cases of a seed that
+  an earlier run pushed, and a failure after its replacement.
+- `tests/test_handoff.py` `ApprovedPlan`: each kind of file, changed, new and removed; several files in one
+  text; a feature file that left the layout or is new in it; a layout of the approved commit that cannot be
+  read; what may differ; no known approved commit. `AmendedPlan`: `idea amend`, the approval and the dry run
+  after that refusal.
+- The layout of the other classes has only private repositories, so each of them gets the copy there.
+- `tests/test_ideas.py` `AmendTests`: `idea amend` and `idea restart` without `approvedCommit`, with the whole
+  message, output and entry.
+- `tests/test_idea_routes.py` `HandOffRoute`: the three statuses.
+- `DesktopHalf` with `driver.mjs`: each row with and without the copy, and the question with a machine, in an
+  update, and without a public repository.
+- `tests/test_skill_texts.py` `ReadmeHandOffTest` and `SeedWithoutTheMainPlanTest`: the texts of README and of
+  the skill.
+- The fake `gh` gives a list of answers for the visibility with `FAKE_GH_VIEWS`.
+
+### 12.55 Shared branches of a deploy, and two texts on the copy of a plan and on the owner
+
+This section extends 12.32 and 12.47.
+
+**Causes.** The review of the promotion pull request #94 found three faults:
+
+- The shared branches of 12.47 are `main`, `master`, `dev`, `develop` and `development`. So `transfer`
+  still pushed a local `production` that was ahead. A push to such a branch can start a deploy.
+- A new copy of the main plan is one commit on `dev` with `[skip ci]` in its message (12.32). GitHub skips
+  the workflows of a pull request when its newest commit has that text. So a pull request from `dev` into
+  `main` directly after an update gets no checks, and required checks stay pending. No text said it.
+- `docs/HANDOFF.md` named 1MC and lettermill for the step `set --owner` on the AI box. That registry also
+  holds `issue-flow-hermes` without an owner, and that project runs on thebeast.
+
+**Shared branches.** The shared branches of 12.47 are also:
+
+- `production`, `prod`, `live`, `staging`, `stable` and `release`;
+- each branch whose name starts with `release/`.
+
+The names are compared exactly. So `releases`, `release-notes`, `my/release/1` and `Release/1` are pushed
+as each other branch is. The rules and the two texts of 12.47 stay, for example:
+
+```
+projects.py: branch production is ahead of origin/production by 1 commit(s); a transfer never pushes a branch that pull requests merge into
+projects.py: branch release/1.2 is not on origin and holds 1 commit(s) that origin lacks; a transfer never pushes a branch that pull requests merge into
+```
+
+**The update of a copy starts no CI.** README, section "From an approved plan to its projects", has this
+sentence:
+
+```
+The update of a copy starts no CI, so a pull request from `dev` needs one more commit after it to get its checks.
+```
+
+The PM skill has this sentence in the section `A project that is part of a plan`. The empty commit is the
+one of Stage C2 step 1, without the skip text:
+
+```
+The update of the copy starts no CI: a pull request from `dev` gets checks only after the empty commit of Stage C2 step 1.
+```
+
+The commit message of the copy stays as 12.32 has it.
+
+**The owner.** The step `set --owner` of `docs/HANDOFF.md` names `issue-flow-hermes`, 1MC and lettermill.
+
+Source: GitHub Docs, "Skipping workflow runs",
+https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs (retrieved 2026-12-25).
+
+The plugin version does not change.
+
+#### Tests
+
+- `tests/test_transfer.py` `SharedBranches`: one test for each new name and for `release/1.2`. Each name
+  is refused when it is ahead of `origin`, and when `origin` lacks it and it holds an own commit, in both
+  directions, also with `--dry-run`. A refusal changes nothing on either side.
+- `tests/test_transfer.py` `SharedBranches`: `releases`, `release-notes` and `my/release/1` are pushed. A
+  name that differs only in its case is pushed.
+- `tests/test_skill_texts.py` `PlanProjectPmTest`: the sentence of the skill.
+
+### 12.56 `idea approve` refuses a plan with uncommitted changes
+
+This section extends 12.8, 12.31 and 12.54.
+
+**Cause** (issue #99). `idea approve` stored the newest commit of the planning folder as `approvedCommit`.
+It read the spec status and `repositories.json` from the files, and it did not look for uncommitted changes.
+So the operator could approve an edit that no commit held. The lead then committed the edit together with
+the status `approved`. Each hand-off stopped with `the plan changed after its approval at ...` (12.54),
+although the operator had approved that text. The only way out was an amendment.
+
+**Behaviour.** `idea approve` refuses before it posts or stores anything. It does so after the checks of
+12.8 and in two cases, each with the text of 12.31:
+
+- The planning folder has an uncommitted change or an untracked file below `docs/specs/`.
+  `docs/specs/review-comments.md` does not count (12.52). A change outside `docs/specs/` does not count.
+  A file that git ignores does not count here, so ignored rendered files do not stop the approval.
+- git does not hold `spec.md`, `repositories.json` or a feature file of the layout, because it ignores the
+  file.
+
+```
+projects.py: the planning folder has uncommitted changes: docs/specs/features/a.md
+```
+
+The paths are joined with `, `. After a commit of the change, the same command approves the plan. A file
+that git ignores needs `git add -f`.
+
+The approval does not check the layout for problems and does not call `gh`. The hand-off does (12.31).
+
+**The route** `POST /ideas/{slug}/approve` gives status 409, as the hand-off does. The reason is the line of
+the script.
+
+The plugin version does not change.
+
+#### Tests
+
+- `tests/test_ideas.py` `ApproveTests`: an edited feature file, a new file, an ignored feature file, and an
+  ignored `spec.md` with an ignored `repositories.json`. Each refusal has the whole line, posts nothing and
+  keeps the registry. The approval after the commit. An open and a removed review comment, an ignored
+  rendered file and changes outside `docs/specs/` do not stop the approval.
+- `tests/test_idea_routes.py` `PlanAndApproveRoutes`: the status and the reason of the route.

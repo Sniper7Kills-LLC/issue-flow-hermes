@@ -205,6 +205,8 @@ repositories of the plan.
 1. **`docs/specs/program/` is a read-only copy of the main plan.** No worker and no PM changes
    it. Put this sentence in the `conventions` of each worker brief:
    `docs/specs/program/ is a read-only copy of the main plan. Do not change it.`
+   The update of the copy starts no CI: a pull request from `dev` gets checks only after the
+   empty commit of Stage C2 step 1.
 2. **A change that this project needs in another one is an issue there.** This includes a
    `Depends on <owner>/<name>: <need>` line, when that repository does not have the need yet.
    - Name the other repository in each call (`--repo <owner>/<name>` on `gh` and `tea`).
