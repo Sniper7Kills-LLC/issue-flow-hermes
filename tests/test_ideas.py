@@ -1501,6 +1501,42 @@ class ApproveTests(ProcessBase):
         self.git("commit", "-q", "-m", "c", cwd=self.dir)
         self.approves()
 
+    def hide(self, flag, *names):
+        """Mark files in the index, so that `git status` does not name a change of them."""
+        self.git("update-index", flag, *(f"docs/specs/{name}" for name in names), cwd=self.dir)
+
+    def test_changes_that_git_does_not_list_are_refused(self):
+        """Contract 12.57: the files of the plan are compared with the commit by their content."""
+        specs = self.planned()
+        (specs / "pages").mkdir()
+        (specs / "pages" / "costs.md").write_text("# Costs\n")
+        (specs / "features" / "b.md").write_text("# B\n")
+        self.commit()
+        names = ("spec.md", "repositories.json", "features/b.md", "pages/costs.md")
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag=flag):
+                self.hide(flag, *names)
+                for name in names:
+                    path = specs / name
+                    before = path.read_text()
+                    path.write_text(before + "\n")
+                    self.assertEqual(self.git("status", "--porcelain", cwd=self.dir), "")
+                    self.uncommitted(f"docs/specs/{name}")
+                    path.write_text(before)
+                (specs / "spec.md").write_text("---\nstatus: review\n---\nOther\n")
+                (specs / "repositories.json").write_text('[{"name": "other"}]')
+                self.uncommitted("docs/specs/spec.md", "docs/specs/repositories.json")
+                self.hide(flag.replace("--", "--no-", 1), *names)
+                self.git("checkout", "-q", "--", "docs", cwd=self.dir)
+        self.approves()
+
+    def test_a_listed_and_a_hidden_change_are_in_one_text(self):
+        specs = self.planned()
+        self.hide("--assume-unchanged", "features/a.md")
+        (specs / "features" / "a.md").unlink()
+        (specs / "new.md").write_text("x\n")
+        self.uncommitted("docs/specs/new.md", "docs/specs/features/a.md")
+
     def test_an_ignored_spec_and_layout_are_refused(self):
         self.planned()
         self.ignore("docs/specs/spec.md", "docs/specs/repositories.json")
