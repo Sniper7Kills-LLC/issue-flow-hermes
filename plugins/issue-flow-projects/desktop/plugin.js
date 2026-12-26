@@ -293,7 +293,8 @@ function processSentence(process, room) {
 }
 
 // The sentence with the pause note (contract 12.8).
-const sentenceOf = (process, room) => processSentence(process, room) + (process.paused ? ' The team stopped at its discussion limit.' : '')
+const sentenceOf = (process, room, status) => status === 'handed-off' ? 'The projects are made.'
+  : processSentence(process, room) + (process.paused ? ' The team stopped at its discussion limit.' : '')
 
 // "Review, round 2": the stage now, with the round beside Clarifications and Review (the stepper's rule).
 function stageLabel(process) {
@@ -302,8 +303,8 @@ function stageLabel(process) {
   return (STAGES[now] || String(process.stage)) + (round > 0 && (now === 1 || now === 2) ? ', round ' + round : '')
 }
 
-function Stepper({ process }) {
-  const now = STAGE_INDEX[process.stage]
+function Stepper({ process, status }) {
+  const now = status === 'handed-off' ? STAGE_INDEX.approved + 1 : STAGE_INDEX[process.stage]
   const round = Number(process.round) || 0
   return h(
     'ol',
@@ -527,8 +528,8 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onR
   const specPath = String(idea.path || '').replace(/\/+$/, '') + SPEC_HTML
   return div(
     { display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '860px' },
-    h(Stepper, { process }),
-    span(null, sentenceOf(process, room)),
+    h(Stepper, { process, status: idea.status }),
+    span(null, sentenceOf(process, room, idea.status)),
     process.paused && process.action !== 'restart' && process.action !== 'wake'
       ? div(
           S.row,
@@ -1127,7 +1128,7 @@ function IdeaListRow({ idea, api, active, stamp, onOpen }) {
     { 'data-ifp-idea-row': idea.slug, style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '8px 0', borderBottom: '1px solid var(--ui-stroke-secondary)' } },
     div(S.row, span(S.title, idea.name || idea.slug), span(S.quiet, 'client ' + idea.client), process ? span(S.chip, stageLabel(process)) : null),
     info.state === 'loading' && !process ? span(S.quiet, 'loading…') : null,
-    process ? span(null, sentenceOf(process, room)) : null,
+    process ? span(null, sentenceOf(process, room, (info.data.idea || idea).status)) : null,
     done && !process ? span(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     done && !process && info.warning ? div(S.quiet, info.warning) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
@@ -1200,7 +1201,7 @@ function HandOffPanel({ idea, api, locked, onDone }) {
 }
 
 // One idea in full (contract 12.9): heading, stepper, sentence, the stage's controls, then a quiet block.
-function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) {
+function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, onProject }) {
   const { call } = api
   const [info, load] = useIdeaState(idea, api, active, 0)
   const [mode, setMode] = useState(startMode === 'remove' ? 'remove' : '') // '', 'remove', 'restart'
@@ -1287,7 +1288,7 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
   const interview = info.data && info.data.interview && typeof info.data.interview === 'object' ? info.data.interview : null
   // The stage panel stays while a state read runs or has failed, locked, so a half-filled form is not lost. An older backend
   // gives no `process`: then the present wording stays and no stage control is shown.
-  const panel = locked => h(ProcessPanel, { idea, process, room, interview, api, locked, onDone: text => { setNote(text); load() }, onRestart: () => { setError(''); setMode('restart') } })
+  const panel = locked => h(ProcessPanel, { idea: entry, process, room, interview, api, locked, onDone: text => { setNote(text); load() }, onRestart: () => { setError(''); setMode('restart') } })
   const done = info.state === 'done'
   const interviewing = !!process && process.action === 'interview'
   const entry = info.data && info.data.idea && typeof info.data.idea === 'object' ? info.data.idea : idea // the fresher entry, once read
@@ -1306,6 +1307,8 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
     ),
     loading ? span(S.quiet, 'Team and plan: loading…') : null,
     process ? panel(!done) : null,
+    entry.status === 'handed-off' ? div(S.row, ...(entry.projects || []).map(slug =>
+      h('div', { key: slug }, sbtn('Show project ' + slug, () => onProject(slug), !done)))) : null,
     entry.status === 'approved' ? h(HandOffPanel, { idea: entry, api, locked: !done, onDone: load }) : null,
     done && !process ? div(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
@@ -2324,6 +2327,7 @@ function ProjectsPage({ api }) {
   const [openMode, setOpenMode] = useState('') // 'remove': the idea view opens with the remove box open (the list row's Remove)
   const openIdea = (slug, mode) => { VIEW.idea = slug; setOpenMode(mode || ''); setOpenSlug(slug) }
   const [projects, setProjects] = useState(null)
+  const [selected, setSelected] = useState('')
   const [registryStamp, setRegistryStamp] = useState(0)
   const [clients, setClients] = useState(null)
   const [settings, setSettings] = useState(null)
@@ -2429,6 +2433,7 @@ function ProjectsPage({ api }) {
 
   const groups = {}
   ;(projects || []).forEach(p => {
+    if (selected && p.slug !== selected) return
     (groups[p.client] = groups[p.client] || []).push(p)
   })
   const names = Object.keys(groups).sort()
@@ -2460,6 +2465,7 @@ function ProjectsPage({ api }) {
         ? h(IdeaView, {
             key: openEntry.slug, idea: openEntry, clients: clients || [], api, active: ideasActive, startMode: openMode,
             onBack: () => openIdea(''),
+            onProject: slug => { setSelected(slug); setTab('projects'); load() },
             onChanged: () => { const gone = openEntry.slug; openIdea(''); setIdeas(old => (old ? old.filter(i => i.slug !== gone) : old)); loadIdeas() }
           })
         : openSlug && ideasLoading
@@ -2501,6 +2507,7 @@ function ProjectsPage({ api }) {
         div(
           S.row,
           sbtn(loading ? 'Loading' : 'Refresh', load, loading),
+          selected ? sbtn('Show all projects', () => setSelected('')) : null,
           btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding)),
           span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board and can take up to a minute.')
         ),
@@ -2520,6 +2527,7 @@ function ProjectsPage({ api }) {
         ? h(AddForm, {
             api, clients: clients || [], settings,
             onAdded: (result, fresh) => {
+              setSelected('')
               setAdding(false)
               const gateway = result && result.gateway && result.gateway.command
               setAdded({ slug: result.project.slug, fresh, gateway: gateway || '', warnings: (result && result.warnings) || [] })
@@ -2529,7 +2537,8 @@ function ProjectsPage({ api }) {
           })
         : null,
       projects !== null && !names.length
-        ? span(S.quiet, 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
+        ? span(S.quiet, selected ? (loading ? 'Loading the registry…' : 'Project ' + selected + ' is not in the registry. Select Show all projects.')
+          : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
       ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile,
         active: tab === 'projects', stamp: registryStamp, freshSlug: added && added.fresh ? added.slug : '', onChanged: load }))

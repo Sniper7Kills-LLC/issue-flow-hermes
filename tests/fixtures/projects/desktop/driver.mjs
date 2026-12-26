@@ -1502,6 +1502,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     repository: 'acme/tool-' + i, client: 'acme', visibility: 'private', state, reason: state === 'refused' ? 'Wrong owner.' : null
   })) })
   const hand = out.scenarios.handOff = {}
+  const made = { ...approved, status: 'handed-off', projects: ['widgets', 'gadgets'] }
+  const finished = { ...ready, action: 'none', waitingOn: 'nobody' }
   {
     const h = await viewLoaded(approved, entry(approved, ready))
     const n = h.calls.length
@@ -1529,6 +1531,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Continue')
     await reply(h, path, { projects: ['widgets', 'gadgets'], status: 'handed-off' })
     hand.retry = summary(h, n + 1)
+    await reply(h, '/ideas/stock', entry(made, finished))
+    hand.done = [pageText(), findAll('li')[4].props['aria-current'] || null, flat(findAll('li')[4])]
+  }
+  hand.links = []
+  for (const slug of made.projects) {
+    const h = await viewLoaded(made, entry(made, finished))
+    await click('Show project ' + slug)
+    await reply(h, '/projects?cards=false', { projects: REGISTRY })
+    const panel = flat(byId('ifp-panel-projects'))
+    hand.links.push([byId('ifp-tab-projects').props['aria-selected'], made.projects.filter(p => panel.includes(p))])
+    await click('Show all projects')
+    hand.links.push(made.projects.filter(p => flat(byId('ifp-panel-projects')).includes(p)))
   }
 
   // the list row and the idea view for each case: stage with the round, the sentence, the control; the stepper

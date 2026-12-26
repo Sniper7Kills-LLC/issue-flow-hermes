@@ -2200,6 +2200,10 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(hand["running"][1:], [[write], True])
         self.assertIn("Push failed. 1 of 2 repositories are done; run the same command again to continue", hand["failure"])
         self.assertEqual(hand["retry"], [write, ["GET", "/ideas/stock", None, 130000]])
+        self.assertIn("The projects are made.", hand["done"][0])
+        self.assertEqual(hand["done"][1:], [None, "Projects ✓ (done)"])
+        self.assertEqual(hand["links"], [[True, ["widgets"]], ["widgets", "gadgets"],
+                                         [True, ["gadgets"]], ["widgets", "gadgets"]])
         t = self.sc["ideaProcess"]
         stages = ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"]
         sentences = {"wait": "The team is working.", "answer": "5 questions for you (3 must be answered before a plan).",
