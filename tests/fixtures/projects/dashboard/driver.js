@@ -1,5 +1,6 @@
 // Mounts dashboard/dist/index.js with a small React stand-in and prints what the page shows.
-// Usage: node driver.js <index.js> <JSON list of projects>. No browser and no network.
+// Usage: node driver.js <index.js> <JSON list of projects> [<JSON list of answers of GET /version>]. No browser and no
+// network. Each answer belongs to one load: the page is mounted, then Refresh is used. null is a 404.
 const fs = require('fs')
 
 const states = new Map()
@@ -56,6 +57,9 @@ const findAll = (nodes, type) => nodes.flatMap(n =>
   typeof n === 'string' ? [] : [...(n.type === type ? [n] : []), ...findAll(n.children, type)])
 
 const projects = JSON.parse(process.argv[3])
+const versions = JSON.parse(process.argv[4] || '[null]')
+const asked = []
+let version = null
 const names = ['Card', 'CardHeader', 'CardTitle', 'CardContent', 'Badge', 'Button', 'Input', 'Label']
 let page = null
 global.window = {
@@ -63,22 +67,41 @@ global.window = {
     React: { createElement: element, Fragment: 'fragment' },
     hooks,
     components: Object.fromEntries(names.map(n => [n, n])),
-    fetchJSON: url => Promise.resolve({
-      projects: url.endsWith('cards=true') ? projects : projects.map(({ cards, ...rest }) => rest)
-    })
+    fetchJSON: url => {
+      asked.push(url.replace('/api/plugins/issue-flow-projects', ''))
+      if (url.endsWith('/version')) return version ? Promise.resolve(version) : Promise.reject(new Error('404: {"detail":"Not Found"}'))
+      return Promise.resolve({
+        projects: url.endsWith('cards=true') ? projects : projects.map(({ cards, ...rest }) => rest)
+      })
+    }
   },
   __HERMES_PLUGINS__: { register: (name, component) => { page = component } }
 }
 eval(fs.readFileSync(process.argv[2], 'utf8'))
 
-async function main() {
+async function settle() {
   let tree = []
   for (let round = 0; round < 20; round++) {
     dirty = false
     tree = render(element(page), 'root')
     effects.splice(0).forEach(fn => fn())
     await new Promise(resolve => setImmediate(resolve))
-    if (!dirty) break
+    if (!dirty) return tree
+  }
+  throw new Error('the page does not settle')
+}
+
+const blocks = tree => tree[0].children.map(n => ({ type: n.type, props: n.props, text: textOf(n) }))
+
+async function main() {
+  const loads = []
+  let tree = []
+  for (const answer of versions) {
+    version = answer
+    asked.length = 0
+    if (loads.length) findAll(tree, 'Button').find(n => textOf(n) === 'Refresh').props.onClick()
+    tree = await settle()
+    loads.push({ asked: [...asked], blocks: blocks(tree) })
   }
   const tables = findAll(tree, 'Card').filter(card => findAll([card], 'table').length).map(card => ({
     rows: findAll(findAll([card], 'tbody'), 'tr').map(row => ({
@@ -87,6 +110,6 @@ async function main() {
     })),
     lines: findAll([card], 'p').map(textOf)
   }))
-  console.log(JSON.stringify({ tables, text: textOf({ children: tree }) }))
+  console.log(JSON.stringify({ tables, text: textOf({ children: tree }), loads }))
 }
 main()
