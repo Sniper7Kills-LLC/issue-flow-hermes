@@ -284,7 +284,7 @@ function processSentence(process, room) {
   }
   if (process.action === 'plan') return 'No open question: the plan can be written.'
   if (process.action === 'approve') return 'The plan is ready for your approval.'
-  if (process.action === 'hand-off' || process.stage === 'approved') return 'Approved. Creating the projects is not built yet.'
+  if (process.action === 'hand-off' || process.stage === 'approved') return 'The plan is approved. Create its projects.'
   if (process.action === 'publish' && process.stage === 'plan') return 'The question queue cannot be read, so its questions are not shown. Ask the lead to correct it.'
   if (process.action === 'publish') return 'The lead has not written the question queue yet.'
   if (!room) return 'The room could not be read, so the next step is not known.'
@@ -1136,6 +1136,55 @@ function IdeaListRow({ idea, api, active, stamp, onOpen }) {
 }
 
 // One idea in full (contract 12.9): heading, stepper, sentence, the stage's controls, then a quiet block.
+function HandOffPanel({ idea, api, locked }) {
+  const [plan, setPlan] = useState(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const pending = useRef(false)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+
+  async function run(action, request, success, timeout) {
+    if (locked || pending.current) return
+    pending.current = true
+    setBusy(action)
+    setError('')
+    try {
+      const result = await request()
+      if (alive.current) success(result)
+    } catch (err) {
+      if (alive.current) setError(messageOf(err, timeout))
+    } finally {
+      pending.current = false
+      if (alive.current) setBusy('')
+    }
+  }
+
+  const off = locked || !!busy
+  const rows = plan ? plan.repositories : []
+  const refused = rows.filter(r => r.state === 'refused').length
+  const states = { create: 'will be made', empty: 'is there and empty', project: 'has a project already', retired: 'retired' }
+  const cell = { textAlign: 'left', verticalAlign: 'top', padding: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' }
+  return div(S.box,
+    div(S.row, sbtn('Show what will be made', () => {
+      setPlan(null)
+      run('preview', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { dryRun: true }, SLOW_MS), setPlan, SLOW_MS)
+    }, off)),
+    busy ? span(S.quiet, 'This can take minutes.') : null,
+    h(ErrorBox, { text: error }),
+    plan ? h('table', { style: { width: '100%', tableLayout: 'fixed', overflowWrap: 'anywhere', borderCollapse: 'collapse' } },
+      h('thead', null, h('tr', null, ...['Repository', 'Client', 'Visibility', 'What happens'].map(name => h('th', { key: name, scope: 'col', style: cell }, name)))),
+      h('tbody', null, ...rows.map(r => h('tr', { key: r.repository },
+        h('td', { style: cell }, r.repository),
+        h('td', { style: cell }, (r.client || '—') + (plan.clients.some(c => c.slug === r.client && c.new) ? ' (new)' : '')),
+        h('td', { style: cell }, r.visibility),
+        h('td', { style: cell }, r.reason || states[r.state]))))) : null,
+    refused ? span(S.problem, 'Change the plan first: ' + refused + ' repositories cannot be made.') : null)
+}
+
 function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) {
   const { call } = api
   const [info, load] = useIdeaState(idea, api, active, 0)
@@ -1242,6 +1291,7 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged }) 
     ),
     loading ? span(S.quiet, 'Team and plan: loading…') : null,
     process ? panel(!done) : null,
+    entry.status === 'approved' ? h(HandOffPanel, { idea: entry, api, locked: !done }) : null,
     done && !process ? div(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
     note ? span(S.quiet, note) : null,

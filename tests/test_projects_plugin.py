@@ -1720,6 +1720,7 @@ class DesktopHalf(unittest.TestCase):
                                 ("GET", "/ideas/{}/questions"), ("POST", "/ideas/{}/questions/request"),
                                 ("POST", "/ideas/{}/answers"), ("POST", "/ideas/{}/plan"), ("POST", "/ideas/{}/approve"),
                                 ("POST", "/ideas/{}/continue"), ("POST", "/ideas/{}/start"),
+                                ("POST", "/ideas/{}/hand-off"),
                                 ("POST", "/ideas/{}/restart"), ("POST", "/ideas/{}/wake"), ("POST", "/ideas/{}/members"),
                                 ("GET", "/ideas/{}/spec"), ("GET", "/ideas/{}/spec/page"),
                                 ("POST", "/ideas/{}/spec/comments"), ("DELETE", "/ideas/{}/spec/comments/{}")})
@@ -2185,12 +2186,18 @@ class DesktopHalf(unittest.TestCase):
 
     def check_idea_process(self):
         """Contract 12.8 and 12.9: the six stages, the current one marked, the sentence for each case, the list row, the old backend."""
+        hand = self.sc["handOff"]
+        self.assertEqual(hand["preview"], [["POST", "/ideas/stock/hand-off", {"dryRun": True}, 620000]])
+        self.assertEqual(hand["rows"], [[f"acme/tool-{i}", "acme (new)", "private", text] for i, text in enumerate(
+            ["will be made", "is there and empty", "has a project already", "Wrong owner."])])
+        self.assertIn("Change the plan first: 1 repositories cannot be made.", hand["blocked"])
+        self.assertEqual(hand["create"], [])
         t = self.sc["ideaProcess"]
         stages = ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"]
         sentences = {"wait": "The team is working.", "answer": "5 questions for you (3 must be answered before a plan).",
                      "answerNoBlock": "1 question for you (none must be answered before a plan).",
                      "plan": "No open question: the plan can be written.", "approve": "The plan is ready for your approval.",
-                     "handoff": "Approved. Creating the projects is not built yet.",
+                     "handoff": "The plan is approved. Create its projects.",
                      "publish": "The lead has not written the question queue yet. questions.json is not valid JSON.",
                      "stuck": "The plan is not ready: tell the lead in the room what is missing.",
                      "publishPlan": "The question queue cannot be read, so its questions are not shown. Ask the lead to correct it. "

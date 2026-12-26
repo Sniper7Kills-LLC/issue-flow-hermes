@@ -1494,6 +1494,25 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   ]
   const questionsReply = (slug, questions = Q, extra = {}) => ({ slug, process: proc({ openQuestions: questions.length }), questions, answered: 0, problem: null, ...extra })
 
+  // Contract 12.34: the owner checks the plan before a write.
+  const approved = idea('stock', 'acme', { status: 'approved' })
+  const ready = proc({ stage: 'approved', action: 'hand-off' })
+  const path = '/ideas/stock/hand-off'
+  const preview = states => ({ clients: [{ slug: 'acme', new: true }], repositories: states.map((state, i) => ({
+    repository: 'acme/tool-' + i, client: 'acme', visibility: 'private', state, reason: state === 'refused' ? 'Wrong owner.' : null
+  })) })
+  const hand = out.scenarios.handOff = {}
+  {
+    const h = await viewLoaded(approved, entry(approved, ready))
+    const n = h.calls.length
+    await click('Show what will be made')
+    hand.preview = summary(h, n)
+    await reply(h, path, preview(['create', 'empty', 'project', 'refused']))
+    hand.rows = findAll('tr').map(row => inRow(row, 'td').map(cell => textOf(cell).trim())).filter(row => row.length)
+    hand.blocked = pageText()
+    hand.create = visibleButtons().filter(b => b.startsWith('Create the projects'))
+  }
+
   // the list row and the idea view for each case: stage with the round, the sentence, the control; the stepper
   {
     const t = {}
@@ -1654,7 +1673,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     m = h.calls.length; await click('Yes, approve the plan'); await reply(h, '/ideas/inv/approve', { slug: 'inv', commit: 'abc', seq: 4 })
     t.reload = summary(h, m + 1).map(c => c[1]); t.sent = pageText().includes('Approved.')
     await reply(h, '/ideas/inv', entry(i, proc({ stage: 'approved', openQuestions: 0, blockingOpen: 0, action: 'hand-off' })))
-    t.after = { sentence: pageText().includes('Approved. Creating the projects is not built yet.'), button: hasButton('Approve the plan') }
+    t.after = { sentence: pageText().includes('The plan is approved. Create its projects.'), button: hasButton('Approve the plan') }
     out.scenarios.ideaApprove = t
   }
   // publish
