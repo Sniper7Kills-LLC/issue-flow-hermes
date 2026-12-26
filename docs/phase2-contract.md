@@ -8528,3 +8528,7 @@ if-pm: remove skill <profile>/skills/old-name
   without the tracked plugin. A skill of the operator stays. A record with `../x`, an empty name and other broken names. A profile that is no role.
 
 The plugin version does not change.
+
+### 12.74 The read-only guard and other hooks in each YAML form
+
+Reserved for issue #145. Not built yet.
