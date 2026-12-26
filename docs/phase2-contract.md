@@ -3123,11 +3123,12 @@ Output:
                    "state": "create"|"empty"|"project"|"retired"|"refused", "reason": null or text}]}
 ```
 
-- `clients` lists each client of the listed entries once. `githubOwner` is the stored value, so it
+- `clients` lists each client of the listed entries once, without the retired entries (12.33). `githubOwner` is the stored value, so it
   can be `null` for a client of rule 3.
 - `path` is `<data dir of the client>/<client>/<slug>`. In the state `project` it is the path of
-  that project.
-- `sharedFeatures` are the features that another entry of the layout has too.
+  that project. In the state `retired` it is the path of the project, or null without one (12.33).
+- `sharedFeatures` are the features that another entry of the layout has too. A retired entry does
+  not count, and `neededBy` does not name it.
 - `needs` and `neededBy` are entry names. They name entries that `--only` leaves out, too.
 
 #### The states
@@ -3265,7 +3266,8 @@ When every entry of the layout that is not retired has a project, the status of 
 every entry in `skipped`.
 
 **After a new commit of the plan** (an amendment, 12.33) the status is `approved` again. Entries
-without a project are made as above. For each project of the idea the command compares
+without a project are made as above. A retired entry and its project are left alone (12.33). For each
+other project of the idea the command compares
 `docs/specs/program/README.md` on the target branch with the text for the new commit. The target
 branch is `dev` of `origin` when it exists, else the default branch. When the text differs or is
 missing, the command replaces the whole
@@ -3398,6 +3400,7 @@ The refusals, in this order. Each one is exit 1, and nothing is posted or stored
 | Refusal | Text |
 |---|---|
 | Another status | `idea 'inventory' is 'planning'; an amendment is for an approved plan` |
+| A hand-off of the idea runs (12.32). It is checked first | `a hand-off of idea 'inventory' runs already` |
 | The team works | `the team is still working` |
 | The room cannot be read | the warning of 12.3 |
 | An empty text | `the change is empty` |
@@ -3427,7 +3430,7 @@ The rest is the process of 12.8 and 12.13. The lead revises the plan. The operat
 questions with `idea answer`, and `idea approve` approves the plan. `idea approve` sets `status`
 `approved` and `approvedCommit`, and removes `amending`. When the idea was handed off before, the next
 `idea hand-off` (12.32) makes the new repositories and replaces the copy of the main plan in each
-project. `projects` stays through all of it. `idea amend` writes into no project.
+project whose entry is not retired. `projects` stays through all of it. `idea amend` writes into no project.
 
 After the approval, `process` gives these values. With the status `approved`: `action` `hand-off` and
 `waitingOn` `you`. With the status `handed-off`: `action` `none`, `waitingOn` `nobody` and `stage`
@@ -3441,11 +3444,13 @@ turn can write in its folder again.
 An entry of the layout can have `"retired": true`. 12.31 reads and checks it like every entry. A
 value that is not a boolean is the problem `<entry>: retired is not true or false`.
 
-- The entry gets no repository, no client and no `gh` call.
+- The entry gets no repository, no client and no `gh` call for its repository.
 - Its `state` is `retired`, and its `reason` is null. `client` and `path` are those of its project,
   or null without one. `clients` does not list a client for it.
 - Its project stays as it is. It gets no new copy of the main plan.
 - `idea hand-off` lists it in `skipped`. The idea can be `handed-off` without a project for it.
+- No other entry shares a feature with it or is needed by it: not in `sharedFeatures` and `neededBy`,
+  and not in the seed of a new repository.
 
 #### The route
 
@@ -3454,7 +3459,7 @@ value that is not a boolean is the problem `<entry>: retired is not true or fals
 | Status | When |
 |---|---|
 | 400 | a bad slug, an unknown key or a bad text: not 1 to 4000 characters, or a control character |
-| 409 | another status of the idea, or the team works |
+| 409 | another status of the idea, the team works, or a hand-off runs |
 | 502 | the room cannot be read |
 
 #### Tests

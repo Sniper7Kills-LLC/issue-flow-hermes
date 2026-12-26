@@ -981,6 +981,11 @@ class RetiredDryRun(HandOffBase):
         self.assertEqual([c["slug"] for c in out["clients"]], ["acme", "acme-labs"])
         self.assertNotIn("gone/old-tool", [c[2] for c in self.gh_calls()])
 
+    def test_no_other_entry_shares_with_or_is_needed_by_a_retired_one(self):
+        self.write_layout(retired_web())
+        api = self.ok(*self.ARGS)["repositories"][0]
+        self.assertEqual((api["sharedFeatures"], api["neededBy"]), ([], ["Stock Scanner"]))
+
     def test_a_retired_entry_with_a_project_names_it(self):
         self.project("inventory-web", "acme/inventory-web", idea="inventory")
         self.write_layout(retired_web())
@@ -1001,6 +1006,17 @@ class RetiredHandOff(WriteBase):
                                                          projects=[SLUGS[0], SLUGS[2]]))
         self.assertFalse(self.bare(REPOSITORIES[1]).exists())
         self.assertEqual(self.idea()["status"], "handed-off")
+
+    def test_a_new_seed_does_not_name_a_retired_repository(self):
+        entries = retired_web()
+        del entries[0]["needs"]
+        self.write_layout(entries)
+        self.ok(*self.RUN)
+        self.assertEqual(self.show(REPOSITORIES[0], f"docs/specs/{FEATURES[0]}"),
+                         (self.folder / "docs" / "specs" / FEATURES[0]).read_text())
+        needed = self.show(REPOSITORIES[0], "docs/specs/spec.md").split("## Needed by other repositories\n")[1]
+        self.assertEqual(needed.split("\n## ")[0],
+                         "\n- `Stock Scanner` (acme-labs/stock-scanner): the stock API\n")
 
     def test_the_project_of_a_retired_entry_stays_as_it_is(self):
         self.ok(*self.RUN)

@@ -4988,7 +4988,8 @@ def cmd_idea_approve(home, args):
 def cmd_idea_amend(home, args):
     """Open an approved plan again: post the AMEND message, then go back to the stage `plan` (contract 12.33)."""
     pm = idea_lead(home)
-    with registry_lock(home):
+    # A hand-off that runs would set the status `handed-off` over the amendment.
+    with hand_off_lock(find_idea(load_registry(home), args.slug)), registry_lock(home):
         entry = dict(find_idea(load_registry(home), args.slug))
         status = entry.get("status")
         if status not in ("approved", "handed-off"):
@@ -5348,7 +5349,7 @@ def look_at_plan(home, args):
             if name not in [entry["name"] for entry in layout]:
                 raise ProjectsError(f"no repository named {name} in the layout")
         chosen = [entry for entry in layout if entry["name"] in wanted]
-    used = [feature for entry in layout for feature in entry["features"]]
+    used = [feature for entry in layout if not entry["retired"] for feature in entry["features"]]
     # Every client before the first `gh` call: an unclear client stops the command early. A retired entry needs none.
     found = [(None, False) if entry["retired"] else
              entry_client(data, idea["client"], entry["repository"].split("/")[0], entry["name"]) for entry in chosen]
@@ -5366,7 +5367,8 @@ def look_at_plan(home, args):
             "visibility": entry["visibility"],
             "branchModel": entry["branchModel"], "features": entry["features"],
             "sharedFeatures": [f for f in entry["features"] if used.count(f) > 1], "needs": entry["needs"],
-            "neededBy": [other["name"] for other in layout if entry["name"] in other["needs"]],
+            "neededBy": [other["name"] for other in layout
+                         if not other["retired"] and entry["name"] in other["needs"]],
             "state": state, "reason": reason})
     out = {"slug": idea["slug"], "commit": commit, "dryRun": True,
            "clients": list(clients.values()), "repositories": repositories}
@@ -5476,8 +5478,8 @@ def seed_spec(idea, commit, entry, layout, plan, features):
     plan_name = idea.get("name") or idea["slug"]
     by_name = {other["name"]: other for other in layout}
     needs = [(by_name[item["from"]], item.get("what")) for item in raw.get("needs") or []]
-    needed = [(other, item.get("what")) for other in layout for item in other["raw"].get("needs") or []
-              if item["from"] == entry["name"]]
+    needed = [(other, item.get("what")) for other in layout if not other["retired"]
+              for item in other["raw"].get("needs") or [] if item["from"] == entry["name"]]
     listed = ""
     for path, data in features:
         found = spec_front_matter(data.decode("utf-8", "replace"))[0].get("id")
@@ -5543,7 +5545,8 @@ def seed_files(idea, commit, entry, layout, plan):
         path = feature if feature.startswith("features/") else f"features/{feature}"
         if path in features:
             raise problem(f"two feature files get the path docs/specs/{path}")
-        others = [other["name"] for other in layout if other is not entry and feature in other["features"]]
+        others = [other["name"] for other in layout
+                  if other is not entry and not other["retired"] and feature in other["features"]]
         features[path] = with_shared_line(plan[feature], others) if others else plan[feature]
     out = {f"docs/specs/{path}": data for path, data in features.items()}
     try:

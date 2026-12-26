@@ -7,6 +7,7 @@ the real gateway on port 9121, the network beyond 127.0.0.1, GitHub or Discord.
 """
 
 import datetime
+import fcntl
 import importlib.util
 import json
 import os
@@ -1557,6 +1558,13 @@ class AmendTests(ProcessBase):
         self.refusal("the change must be 1 to 4000 characters", *self.AMEND, "--text", "x" * 4001)
         self.refusal("give --text or --text-file", *self.AMEND)
         self.refusal("give --text or --text-file, not both", *self.AMEND, "--text", "a", "--text-file", "b")
+
+    def test_a_running_hand_off_is_refused(self):
+        self.approve()
+        fd = os.open(self.dir, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.refusal("a hand-off of idea 'inventory' runs already")
 
     def test_a_failed_post_stores_nothing(self):
         self.approve()
