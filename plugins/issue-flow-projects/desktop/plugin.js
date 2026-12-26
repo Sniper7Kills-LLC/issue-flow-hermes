@@ -465,6 +465,11 @@ function QuestionsForm({ idea, api, locked, onSent }) {
   )
 }
 
+// The plan commit that the panel with "Approve the plan" showed first, for each idea (contract 12.58). It is outside the
+// components: it must stay when the operator leaves the view or the page and comes back. `useIdeaState` removes it.
+const shownPlans = new Map()
+const planKey = idea => idea.slug + '\n' + idea.path
+
 // The stepper, the sentence and the controls of the stage (contract 12.8). `locked`: the row's state is being read.
 function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onRestart }) {
   const { call } = api
@@ -526,6 +531,19 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onR
   const planRequest = () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/plan', { force: false }, LOOKUP_MS)
   const errorFor = where => (err.where === where ? h(ErrorBox, { text: err.text }) : null)
   const specPath = String(idea.path || '').replace(/\/+$/, '') + SPEC_HTML
+  // The operator approves the commit that the panel showed first, never a newer one by itself (contract 12.58).
+  const planCommit = idea.planCommit
+  const shownKey = planKey(idea)
+  if (process.action === 'approve' && planCommit && !shownPlans.has(shownKey)) shownPlans.set(shownKey, planCommit)
+  const shownCommit = shownPlans.get(shownKey)
+  const planChanged = !!shownCommit && !!planCommit && planCommit !== shownCommit
+  const canApprove = !!planCommit && !planChanged
+  // The open question was about the commit of before. It must not come back after "I have read it".
+  useEffect(() => {
+    if (planChanged && ask === 'approve') setAsk('')
+  }, [planChanged, ask])
+  // `shownPlans` is no state: the new object of `setErr` renders the panel again.
+  const takePlan = () => { shownPlans.set(shownKey, planCommit); setErr({ where: '', text: '' }) }
   return div(
     { display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '860px' },
     h(Stepper, { process, status: idea.status }),
@@ -607,13 +625,18 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onR
       ? div(
           S.box,
           div(null, span(S.quiet, 'Spec page: '), span(S.mono, specPath)),
-          ask === 'approve'
+          planChanged
+            ? div(S.row, span(S.problem, 'The plan changed since you opened it. Read it again before you approve it.'), sbtn('I have read it', takePlan, off))
+            : null,
+          ask === 'approve' && canApprove
             ? div(
                 { display: 'flex', flexDirection: 'column', gap: '8px' },
                 span(null, 'Approve the plan as it stands now? The lead then marks the spec approved.'),
-                div(S.row, btn('Yes, approve the plan', () => run('approve', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/approve', undefined, LOOKUP_MS), 'Approved. The lead confirms in the room.'), off), sbtn('Cancel', () => { setAsk(''); setErr({ where: '', text: '' }) }, off))
+                div(S.row, btn('Yes, approve the plan', () => run('approve', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/approve', { commit: shownCommit }, LOOKUP_MS), 'Approved. The lead confirms in the room.'), off), sbtn('Cancel', () => { setAsk(''); setErr({ where: '', text: '' }) }, off))
               )
-            : div(S.row, sbtn('Copy the spec path', () => copyText(specPath), copying), btn('Approve the plan', () => { setErr({ where: '', text: '' }); setAsk('approve') }, off)),
+            : div(S.row, sbtn('Copy the spec path', () => copyText(specPath), copying), btn('Approve the plan', () => { setErr({ where: '', text: '' }); setAsk('approve') }, off || !canApprove)),
+          planCommit === undefined ? span(S.quiet, 'This machine runs an older version. Run the installer again.') : null,
+          planCommit === null ? span(S.quiet, 'No commit holds the plan yet. Ask the lead to commit it.') : null,
           acting === 'approve' ? span(S.quiet, 'Approving…') : null,
           copied ? span(S.quiet, copied) : null,
           errorFor('approve')
@@ -1112,7 +1135,10 @@ function useIdeaState(idea, api, active, stamp) {
     setInfo(old => ({ ...old, state: 'loading', error: '' }))
     call('GET', '/ideas/' + encodeURIComponent(idea.slug), undefined, LOOKUP_MS).then(
       data => {
-        if (alive.current && mine === asked.current) setInfo({ state: 'done', data, warning: (data && data.warning) || '', error: '' })
+        if (!alive.current || mine !== asked.current) return
+        // The idea left the stage in which it can be approved: the next plan is shown anew (contract 12.58).
+        if (data && data.idea && data.process && data.process.stage !== 'plan') shownPlans.delete(planKey(data.idea))
+        setInfo({ state: 'done', data, warning: (data && data.warning) || '', error: '' })
       },
       err => {
         if (alive.current && mine === asked.current) setInfo(old => ({ ...old, state: 'failed', error: messageOf(err, LOOKUP_MS) }))
