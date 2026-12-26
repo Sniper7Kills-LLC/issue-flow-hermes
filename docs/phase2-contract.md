@@ -9080,3 +9080,7 @@ The plugin version does not change.
 ### 12.78 install.sh --uninstall deletes a skill of the operator that --update kept
 
 Reserved for issue #155. Not built yet.
+
+### 12.80 A channel gets a fixed text when an update stops, and the reason stays on the page
+
+Reserved for issue #166. Not built yet.
