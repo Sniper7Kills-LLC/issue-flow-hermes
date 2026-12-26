@@ -8216,12 +8216,12 @@ The other commits were only in the temporary folder. The lines without `$`, `✓
 
 #### The scan
 
-The step before a promotion (12.69) ran at commit `09b94201d8c78cc839aa46d9eac4d46b172f2de7`, which has this README, the changes of 12.71 to
-12.73, and this section with an earlier result. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
+The step before a promotion (12.69) ran at commit `3277e7fc14592597080a26cf453357504a1bdcca`, which has this README, the changes of 12.71 to
+12.74, and this section with an earlier result. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
 
 ```
 $ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
-commit 09b94201d8c78cc839aa46d9eac4d46b172f2de7, 146 files
+commit 3277e7fc14592597080a26cf453357504a1bdcca, 146 files
 plugin-guard-v17: safe, {"low": 121, "medium": 297}
 ```
 
@@ -8236,7 +8236,7 @@ new: plugins/issue-flow-projects/dashboard/plugin_api.py
 ```
 
 The probe ran at an earlier commit than this scan. The command lines of the README are the same since then. Its sentences changed, two commands
-moved into code blocks, and the change of 12.73 to `install.sh` came in.
+moved into code blocks, and the changes of 12.73 and 12.74 to `install.sh` came in.
 The commits are on the branch of #137. After a squash, `git fetch origin pull/141/head` gets them.
 
 #### Tests
