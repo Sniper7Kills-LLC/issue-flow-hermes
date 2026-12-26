@@ -6786,3 +6786,7 @@ The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json`.
   the refusals about another repository.
 - `tests/test_projects_plugin.py` `Manifest`: the version in both files.
 - `tests/test_skill_texts.py` `PlannerLayoutTest`: the sentences of the skill.
+
+### 12.76 Spike: what Hermes can do for the Discord channels of a project
+
+Reserved for issue #152. Not built yet.
