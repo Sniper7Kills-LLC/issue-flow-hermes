@@ -1875,6 +1875,13 @@ class DesktopHalf(unittest.TestCase):
              "newChats": 1, "profiles": ["if-pm"], "requests": 0}
             for text in ["I have no comments. The spec is approved.", "I left 1 review comment on the spec. Revise."] * 2
         ])
+        inherit = first.replace("project-planner", "project-inherit")
+        self.assertEqual(c["resume"], [
+            {"count": 1, "messages": [message], "profiles": ["if-pm", "if-pm"], "clip": [],
+             "drafts": [["new", inherit], ["new", inherit + "\nI left 1 review comment on the spec. Revise."]]}
+            for message in ('Planning is at the stage "interview". 2 questions wait for your answer.',
+                            'The spec waits for your approval.')
+        ] + [{"count": 0, "messages": [], "profiles": [], "drafts": [], "clip": []}])
         self.assertEqual(c["fallback"], [
             {"clip": [first + "\nI left 1 review comment on the spec. Revise.", "cd /src/gadgets && hermes -p if-pm"],
              "visible": [1, 1], "drafts": [], "failed": failed} for failed in (False, True)

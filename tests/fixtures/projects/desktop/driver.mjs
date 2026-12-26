@@ -940,6 +940,18 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
       s.fresh.push({ ...snapshot(h), profiles: host().newChats.slice(), requests: h.calls.length - before })
     }
   }
+  s.resume = []
+  for (const waitingFor of ['answers', 'approval', null]) {
+    const planning = { skill: 'project-inherit', stage: waitingFor === 'answers' ? 'interview' : waitingFor ? 'review' : 'approved', waitingFor, openQuestions: 2 }
+    const h = await withPm({}, SPEC, {}, { state: { ...REGISTRY[1].state, configured: true, planning } })
+    const label = 'Go on with the plan'
+    if (waitingFor) {
+      await clickLast(label)
+      await clickLast('Ask for a revision')
+    }
+    s.resume.push({ count: count(label), messages: findAll('span', n => /^(Planning is at|The spec waits)/.test(textOf(n))).map(textOf),
+      profiles: host().newChats, drafts: host().drafts, clip: h.clipboard })
+  }
   s.fallback = []
   for (const missing of [true, false]) {
     const saved = sdk.host.newChat

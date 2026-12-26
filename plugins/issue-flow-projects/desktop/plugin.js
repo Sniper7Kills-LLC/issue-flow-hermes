@@ -176,6 +176,7 @@ function nextStepKind(project) {
   const s = project && project.state
   if (!s) return 'unknown'
   if (!s.exists) return 'missing'
+  if (s.planning && s.planning.stage !== 'approved') return 'resume'
   if (!s.configured && !s.spec) return 'plan'
   if (!s.configured && s.specStatus && s.specStatus !== 'approved') return 'review'
   if (!s.configured) return 'pm'
@@ -734,6 +735,23 @@ function NextStep({ project, pmProfile, channelNames, api, fresh, session }) {
   if (kind === 'unknown') body = span(S.quiet, 'The state of the clone is not available from this backend version.')
   else if (kind === 'missing') body = span(null, 'The folder ' + project.path + ' is not a git repository any more. Clone it again, or remove the project.')
   else if (kind === 'configured') return null // nothing to do: nothing is shown
+  else if (kind === 'resume') {
+    const plan = project.state.planning
+    const text = resumePrompt(project)
+    const fallback = !api.canOpenChat || opened.failed
+    body = div(S.box,
+      span(null, plan.waitingFor === 'approval' ? 'The spec waits for your approval.'
+        : 'Planning is at the stage "' + plan.stage + '". ' + plan.openQuestions + ' questions wait for your answer.'),
+      fallback ? h('div', { style: S.prompt }, text) : null,
+      fallback ? h('div', { style: S.prompt }, command) : null,
+      div(S.row,
+        sbtn('Go on with the plan', () => openPm(text, profile), opened.busy),
+        fallback ? sbtn('Copy the text', () => copy(text), busy) : null,
+        fallback ? sbtn('Copy the command', () => copy(command), busy) : null,
+        session ? sbtn('Open the PM conversation', () => openPm(''), opened.busy) : null),
+      opened.note ? span(S.quiet, opened.note) : null,
+      note ? span(S.quiet, note) : null)
+  }
   else if (kind === 'review') {
     body = div(S.box, span(null, 'The spec is not approved yet (status: ' + project.state.specStatus + '). Read it under Spec, leave your comments there, then give the PM the text that the Spec view shows: to revise, or that the spec is approved.'),
       session ? div(S.row, sbtn('Open the PM conversation', () => openPm(''), opened.busy), opened.note ? span(S.quiet, opened.note) : null) : null)
