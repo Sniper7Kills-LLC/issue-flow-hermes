@@ -9217,4 +9217,156 @@ Reserved for issue #167. Not built yet.
 
 ### 12.82 install.sh keeps a changed skill beside the new one and names it
 
-Reserved for issue #171. Not built yet.
+This section extends 12.65, 12.71, 12.73, 12.75 and 12.78. It holds for each run of `install.sh`.
+
+**Causes** (issue #171, findings T1 and T2 of the review of #158, and issue #163):
+
+1. Agents write what they learn into their installed skill, and the curator of Hermes patches skills too. `applied.json` had a checksum
+   for each `SOUL.md` and each guard entry, and only the name for a skill. So a run with another version replaced the folder and deleted
+   the old one, with no message and no copy.
+2. A script of a skill that ran makes a folder `__pycache__`. The comparison counted it. So a folder that nobody changed was replaced too.
+3. An `--uninstall` deleted each skill of the record, also one that was changed. Without the tracked plugin, a second one deleted a folder
+   that the operator had made in between (#163).
+4. Each update sets the toolsets of a role again. The README did not say so.
+
+#### The rule
+
+`install.sh` never deletes a skill folder whose content it did not write itself. It looks at each folder below `<profile>/skills/` that it
+takes away. A folder that counts as changed goes, by one rename, to:
+
+```
+<profile>/replaced-skills/<skill>-<time>/
+```
+
+- `<time>` is the time in UTC, for example `20261226T221530Z`. When the name is there already, `-2`, `-3` and so on follows.
+- Hermes does not load skills from there. No run of `install.sh` removes or changes anything that is in `replaced-skills/`.
+- The new version comes into use, as before. A folder that is equal to the skill of this version is not moved.
+- This holds for `--update`, `--all`, `./install.sh` and each `--uninstall`. It holds for a skill that this version does not have any more, and
+  for a skill of the operator that `--all` or `./install.sh` replaces.
+- When `replaced-skills/` is on another file system than its profile, an install stops before its first write, with the line of 12.65.
+
+#### The checksum
+
+A folder is changed when its checksum is not a recorded one. The checksum covers the path, the content and the executable bit of each file:
+
+- Each file gives a list of three texts: its path in the folder, its kind, and the SHA-256 of its content.
+- The kind is `file`, or `exec` when its owner can execute it.
+- A link gives its path, `link`, and the SHA-256 of its target as text. No link is followed, also not one at the place of the folder.
+- Folders with the name `__pycache__` and files with the ending `.pyc` do not count.
+- The checksum is the SHA-256 of the sorted list as JSON without spaces, with each character that is not ASCII as `\uXXXX`.
+- A folder with something that cannot be read, or with a pipe or a device, has no checksum. It counts as changed.
+
+The run compares an installed skill with the one of this version by the same checksum. The comparison of the two plugins does not change.
+
+`applied.json` gets the key `skillSums`, and so does `unfinished`:
+
+```
+"skillSums": {"if-pm": {"issue-flow-pm": "<sha256>", ...}, ...}
+```
+
+- It has the checksum of each skill that the run wrote or found equal. A skill that `--update` keeps for the operator is not in it.
+- `./install.sh` adds its checksums to a file that is there, as 12.75 says for the names.
+- `unfinished.skillSums` has the checksum of each skill that the run is going to write. The top-level key has the older ones, and the new one for a
+  folder that is equal already. When the folder in place has a checksum of `unfinished.skillSums`, the next run takes it over.
+- A folder that has a recorded checksum is one of issue-flow, also when `skills` does not name it.
+- The name checks are the ones of 12.71. A checksum that is not 64 hexadecimal digits is left out.
+- Beside the tracked plugin, an uninstall keeps `skillSums` as long as it keeps the names (section 12.78). After it, both are `{}`.
+- A profile that is no role any more keeps its checksums.
+
+#### The lines
+
+`--all` and `--update` print one line for each such folder:
+
+```
+OPEN: the skill <skill> of <profile> was changed; the old folder is in <path>
+```
+
+The older runs and each `--uninstall` print this line directly after the line that names the skill:
+
+```
+<profile>: the skill <skill> was changed; the old folder is in <path>
+```
+
+**No checksum is known.** That is so for a skill that the record names without a checksum, and for each skill when there is no `applied.json` or
+one without the key `skills`. Then nobody can say whether the folder was changed. A folder that differs from the skill of this version is moved.
+One line stands for all of them, in every kind of run:
+
+```
+OPEN: it is not known which skills were changed before this run; the old folders are in <Hermes home>/profiles/*/replaced-skills/
+```
+
+- When the record has the key `skills` and does not name the skill, the folder is one of the operator. When `--all` or `./install.sh` replaces it,
+  it has its own line, also in an `applied.json` without `skillSums`.
+- Among the lines `OPEN: ` of `--all` and `--update`, these two kinds come after the skills that are not from issue-flow. The older runs print the
+  one line after the lines of the roles and before the SUMMARY lines. An uninstall prints it after the SUMMARY lines of the roles.
+- `./install.sh` on a machine that never had `--all` makes no `applied.json`. So each new version there moves the folders that differ, with the one line.
+- A dry run prints the lines with the place that the folder would get, and moves nothing. The lines of the older runs and of an uninstall then have
+  `[dry-run] ` in front, but for the line that starts with `OPEN: `.
+- No line has a word of a changed file.
+- `projects.py update` takes the lines into `open` by itself (12.72). Its code does not change.
+
+#### A run that stops halfway
+
+A folder of a skill goes away in these steps. After each one, the folder of the operator is at exactly one place:
+
+| Step | Where the old folder is | What happens after a kill (SIGKILL) |
+|---|---|---|
+| 1. The unfinished record is written | At its place | The next run starts again |
+| 2. A changed folder is renamed to `replaced-skills/` | In `replaced-skills/` | The next run installs the new one |
+| 2. Any other folder is renamed to `old/<profile>/<skill>` in the build folder | In the build folder | The next run looks at it, below |
+| 3. The new folder is renamed to the place | As after step 2 | The next run finds the new one equal |
+| 4. The run looks again at the folder in the build folder | `trash.*` in the build folder, or `replaced-skills/` when it was changed in between | The next run deletes `trash.*` |
+| 5. The other files, the calls of `hermes`, the finished record | As after step 4 | The next run does them again |
+| 6. The build folder is deleted | It has only `trash.*` and files of this version | The next run deletes the rest |
+
+- Step 4 is there because a session can write into its skill between the checksum and the rename.
+- An uninstall, and a skill that is gone, have the same steps without step 3.
+- A run that is ended by another signal between steps 2 and 3 puts the old folder back, also from `replaced-skills/`.
+- **The cleanup.** Each run that is not a dry run looks at `old/<profile>/<skill>` in the build folders of killed runs. A folder with a recorded
+  checksum, or one that is equal to this version, is deleted. Any other one is moved to `replaced-skills/` with its line.
+- The versions before this section used the names `old.<number>` and `gone.<number>`. The run then finds the skill by the `name:` in its `SKILL.md`, and
+  the profile by the skill. When it finds none, or when the profile is gone, it leaves the build folder as it is.
+- `--update` makes this cleanup after its last stop. So a run that says `nothing was changed` moved no folder.
+- When a run is killed after step 2, no line names the folder that it moved. The folder is in `replaced-skills/`.
+- When `./install.sh` is killed between the new folder and its record, the record has the older checksum. A later run with another version then
+  moves that folder with a line, although nobody changed it.
+
+#### A folder that the operator makes after an uninstall (#163)
+
+This is the case without the tracked plugin. A second `--uninstall` does not delete the folder. It is byte for byte in `replaced-skills/`:
+
+- After `--uninstall`, the record still has the names and the checksums. The run prints `<profile>: the skill <skill> was changed; the old folder is in <path>`.
+- After `--all --uninstall`, there is no record. The run prints the one line for all folders.
+
+Beside the tracked plugin, the folder stays at its place (section 12.78).
+
+#### The toolsets
+
+Each update sets the toolsets of a role again (12.65). What the operator switched on or off for a role is set back. A profile of his own keeps its
+toolsets. This section does not change that. The README says it.
+
+#### README
+
+Point 4 has a row for a changed skill and one for the toolsets. Points 2 and 3, the row on a skill with the same name and the install by hand say
+where a changed skill goes.
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home, the fake `hermes` and a Git checkout of its own. The time is fixed.
+
+- `ChangedSkills`: a new file `references/notes.md` in one skill and a changed `SKILL.md` in another one, while a new version changes both. The runs are
+  `--update`, `--all`, `./install.sh`, `--uninstall` and `--all --uninstall`, each with its dry run. The folder byte for byte, the exact lines,
+  the whole record, and no word of a changed file in the output.
+- The same class: a skill that the new version does not have, a skill of the operator that `--all` and `./install.sh` replace, and one in a record
+  without `skillSums`. An unchanged skill with `__pycache__`. A change that the new version makes too. A changed executable bit and a link. A pipe.
+- A record without `skillSums` and no record, and the version after it. Two changes with the same time. A file of the operator in
+  `replaced-skills/`, after every kind of run. A folder that is changed between the checksum and the rename. #163 with both runs.
+- `KilledWithAChangedSkill`: a kill before and after each command that changes a file, from the first rename of the changed skill to the end of the run, for
+  each of the five runs. Then the same run again. The text of the operator is at one place, and the record is the one of a clean run. A build folder of an
+  older version. A signal between the two renames.
+- The classes from 12.65 on assert the whole new record.
+
+`tests/test_self_update.py`, `WholeWay`: `open` has the line after an update. `tests/test_skill_texts.py`, `ReadmeInstallTest`: the two rows and the
+texts of the code.
+
+The plugin version does not change.

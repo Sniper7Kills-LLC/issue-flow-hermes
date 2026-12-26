@@ -299,6 +299,39 @@ sys.exit(0 if os.path.isdir(a) and os.path.isdir(b) and walk(a) == walk(b) else 
 PY
 }
 
+# The checksum of a skill folder (contract 12.82): the path, the content and the executable bit of each file. A
+# script that ran leaves __pycache__ and *.pyc files, so they do not count. A link counts as a link. No output and
+# exit 1 when something in the folder cannot be read.
+tree_sum() {
+  python3 - "$1" 2>/dev/null <<'PY'
+import hashlib, json, os, stat, sys
+root, rows = sys.argv[1], []
+def fail(error):
+    raise error
+def add(path, rel):
+    mode = os.lstat(path).st_mode
+    if stat.S_ISLNK(mode):
+        kind, data = "link", os.fsencode(os.readlink(path))
+    elif stat.S_ISREG(mode):
+        kind = "exec" if mode & 0o100 else "file"
+        with open(path, "rb") as fh:
+            data = fh.read()
+    else:
+        sys.exit(1)     # a pipe or a device: a read of it can wait for ever
+    rows.append([rel, kind, hashlib.sha256(data).hexdigest()])
+if os.path.islink(root) or not os.path.isdir(root):
+    add(root, "")
+else:
+    for folder, dirs, files in os.walk(root, onerror=fail):
+        for name in files + dirs:
+            path = os.path.join(folder, name)
+            if os.path.islink(path) or name in files and not name.endswith(".pyc"):
+                add(path, os.path.relpath(path, root))
+        dirs[:] = [name for name in dirs if name != "__pycache__"]
+print(hashlib.sha256(json.dumps(sorted(rows), separators=(",", ":")).encode()).hexdigest())
+PY
+}
+
 nonempty_text() { [ -s "$1" ] && grep -q '[^[:space:]]' "$1"; }
 
 # ---- the way into place (contract 12.65) --------------------------------------------------
@@ -309,11 +342,17 @@ BUILD_NAME=.issue-flow-install
 BUILD="" NEAR="" STEP=0 SWAP_OLD="" SWAP_DST="" MADE_STATE_DIR=0 LOCKED=0
 
 cleanup() {
+  local d
   # A run that ends between the two renames of a folder puts the old one back.
   if [ -n "$SWAP_DST" ] && [ ! -e "$SWAP_DST" ] && { [ -e "$SWAP_OLD" ] || [ -L "$SWAP_OLD" ]; }; then
     mv -T "$SWAP_OLD" "$SWAP_DST" || return 0
   fi
-  if [ -n "$BUILD" ]; then rm -rf "$HERMES_ROOT"/profiles/*/"${BUILD##*/}" "$BUILD" || true; fi
+  if [ -n "$BUILD" ]; then
+    for d in "$HERMES_ROOT"/profiles/*/"${BUILD##*/}" "$BUILD"; do
+      [ -d "$d" ] || continue
+      { rescue "$d" && rm -rf "$d"; } || true
+    done
+  fi
   if [ "$LOCKED" = 1 ]; then rmdir "$RUN_LOCK" 2>/dev/null || true; fi
   if [ "$MADE_STATE_DIR" = 1 ]; then rmdir "$STATE_DIR" 2>/dev/null || true; fi
   return 0
@@ -341,15 +380,18 @@ sys.exit(0 if (held.st_dev, held.st_ino) == (there.st_dev, there.st_ino) else 1)
 PY
 }
 
-sweep() { # remove the build folders of runs that stopped halfway
+# Remove the build folders of runs that stopped halfway. It can move a skill to replaced-skills/, so it comes after
+# read_applied and open_build, and after the last stop of --update.
+sweep() {
   local d
+  [ "$DRY" = 0 ] || return 0
   for d in "$HERMES_ROOT/$BUILD_NAME".*; do
     [ -d "$d" ] || continue
-    { lock_folder 7 "$d" && rm -rf "$d"; } 7<"$d" || true   # a run at work holds the lock of its own
+    { lock_folder 7 "$d" && rescue "$d" && rm -rf "$d"; } 7<"$d" || true   # a run at work holds the lock of its own
   done
   for d in "$HERMES_ROOT"/profiles/*/"$BUILD_NAME".*; do
     [ -d "$d" ] || continue
-    [ -e "$HERMES_ROOT/${d##*/}" ] || rm -rf "$d" || true
+    [ -e "$HERMES_ROOT/${d##*/}" ] || { rescue "$d" && rm -rf "$d"; } || true
   done
 }
 
@@ -357,7 +399,6 @@ open_build() {
   local rc
   if [ "$DRY" = 1 ]; then BUILD="$(mktemp -d)"; return; fi
   mkdir -p "$HERMES_ROOT"
-  sweep
   while :; do
     BUILD="$(mktemp -d "$HERMES_ROOT/$BUILD_NAME.XXXXXX")"
     rc=0
@@ -392,6 +433,7 @@ check_role_places() {
     pd="$(profile_dir "$p")"
     one_file_system "$pd/skills" "$pd"
     one_file_system "$pd/hooks" "$pd"
+    one_file_system "$pd/replaced-skills" "$pd"
   done
 }
 
@@ -432,7 +474,10 @@ def part(record, key, kind):
 for key, name, value in zip(rows[::3], rows[1::3], rows[2::3]):
     prefix, _, kind = key.rpartition(".")
     found = part(part(data, prefix, dict) if prefix else data, kind, dict)
-    if kind != "skills":
+    if kind == "skillSums":
+        profile, _, skill = name.partition("/")
+        part(found, profile, dict)[skill] = value
+    elif kind != "skills":
         found[name] = value
     elif value not in part(found, name, list):
         found[name].append(value)
@@ -447,8 +492,126 @@ PY
   FORGET_COMMIT="$forget"
 }
 
+# ---- a skill folder that goes away (contract 12.82) ------------------------------------------
+# No run deletes a skill folder with a content that install.sh did not write. Each folder below skills/ goes away
+# through take_skill and settle_skill, and through nothing else. The names in a build folder:
+#   old/<profile>/<skill>  taken away and not looked at again: rescue decides
+#   trash.*                a content of install.sh, or a plugin: it can be deleted at any time
+declare -A OLD_SUMS UNFINISHED_SUMS           # checksum by <profile>/<skill>, from applied.json
+declare -A NEW_SUMS                           # checksum by skill: what this version writes
+declare -A KEPT                               # lines OPEN by profile, for open_points
+SUMS_UNKNOWN=0                                # 1 when a folder was moved and nobody can say whether it was changed
+KEEP="" STAMP=""
+
+build_once() { # skill -> $BUILD/skill.$1 and its checksum
+  [ -z "${NEW_SUMS[$1]:-}" ] || return 0
+  build_skill "$1"
+  NEW_SUMS[$1]="$(tree_sum "$BUILD/skill.$1")" || die "cannot read $BUILD/skill.$1"
+}
+
+has_skill() { case " $(skills_for "$1") " in *" $2 "*) return 0 ;; esac; return 1; } # profile, skill: in this version?
+named() { case " ${OLD_SKILLS[$1]:-} " in *" $2 "*) return 0 ;; esac; return 1; } # profile, skill: in the record?
+recorded() { # profile, skill, checksum
+  [ -n "$3" ] || return 1
+  [ "$3" = "${OLD_SUMS[$1/$2]:-}" ] || [ "$3" = "${UNFINISHED_SUMS[$1/$2]:-}" ]
+}
+
+# Set KEEP to the place in replaced-skills/ when install.sh did not write what is in the folder, and name it for the
+# operator. Else set it to nothing.
+judge_skill() { # folder, profile, skill
+  local p="$2" skill="$3" sum n=1 base
+  KEEP=""
+  sum="$(tree_sum "$1")" || sum=""
+  if recorded "$p" "$skill" "$sum"; then return 0; fi
+  if has_skill "$p" "$skill"; then
+    build_once "$skill"
+    if [ "$sum" = "${NEW_SUMS[$skill]}" ]; then return 0; fi
+  fi
+  STAMP="${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
+  base="$(profile_dir "$p")/replaced-skills/$skill-$STAMP"
+  KEEP="$base"
+  while [ -e "$KEEP" ] || [ -L "$KEEP" ]; do n=$((n + 1)); KEEP="$base-$n"; done
+  # A record with the names of the skills and not this one says that the folder is the one of the operator.
+  if [ -z "${OLD_SUMS[$p/$skill]:-}" ] && { [ "$HAS_SKILLS" = 0 ] || named "$p" "$skill"; }; then
+    SUMS_UNKNOWN=1
+  elif [ "$ALL" = 1 ] && [ "$UNINSTALL" = 0 ]; then
+    KEPT[$p]="${KEPT[$p]:-}OPEN: the skill $skill of $p was changed; the old folder is in $KEEP"$'\n'
+  else
+    say "$p: the skill $skill was changed; the old folder is in $KEEP"
+  fi
+}
+
+say_unknown() { # one line for all folders that judge_skill could not tell
+  [ "$SUMS_UNKNOWN" = 1 ] || return 0
+  echo "OPEN: it is not known which skills were changed before this run; the old folders are in $HERMES_ROOT/profiles/*/replaced-skills/"
+}
+
+take_skill() { # profile, skill; after near. A dry run only names the folder
+  local target
+  target="$(profile_dir "$1")/skills/$2"
+  judge_skill "$target" "$1" "$2"
+  [ "$DRY" = 0 ] || return 0
+  if [ -n "$KEEP" ]; then
+    mkdir -p "$(dirname "$KEEP")"
+    SWAP_OLD="$KEEP"
+  else
+    mkdir -p "$NEAR/old/$1"
+    SWAP_OLD="$NEAR/old/$1/$2"
+  fi
+  SWAP_DST="$target"
+  mv -T "$target" "$SWAP_OLD"
+}
+
+# A session can have written into the folder between the checksum and the rename. Nobody finds it at its new place, so
+# the second look is the last word.
+settle_skill() { # profile, skill; after take_skill and the new folder, if one comes
+  SWAP_DST=""
+  if [ -e "$NEAR/old/$1/$2" ] || [ -L "$NEAR/old/$1/$2" ]; then clear_away "$NEAR" "$NEAR/old/$1/$2" "$1" "$2"; fi
+}
+
+clear_away() { # build folder, skill folder in it, profile, skill
+  judge_skill "$2" "$3" "$4"
+  if [ -z "$KEEP" ]; then
+    mv -T "$2" "$1/trash.$3.$4"
+  else
+    # A profile that is gone gets no new folder. The build folder stays then.
+    [ -d "$(profile_dir "$3")" ] && mkdir -p "$(dirname "$KEEP")" && mv -T "$2" "$KEEP"
+  fi
+}
+
+rescue() { # build folder: move each skill in it that is not from install.sh; exit 1 when the folder must stay
+  local d p
+  for d in "$1"/old/*/*; do
+    if [ ! -e "$d" ] && [ ! -L "$d" ]; then continue; fi
+    p="${d%/*}"
+    clear_away "$1" "$d" "${p##*/}" "${d##*/}" || return 1
+  done
+  # The versions before 12.82 gave the folder a number and no name.
+  for d in "$1"/old.* "$1"/gone.*; do
+    if [ ! -d "$d" ] || [ -f "$d/plugin.yaml" ]; then continue; fi
+    numbered_skill "$1" "$d" || return 1
+  done
+}
+
+numbered_skill() { # build folder, skill folder in it: find its name and its profile, and clear it away
+  local name p="${1%/*}" r
+  name="$(awk '/^name:/ { print $2; exit }' "$2/SKILL.md" 2>/dev/null)" || return 1
+  [[ "$name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || return 1
+  if [ "$p" != "$HERMES_ROOT" ]; then
+    clear_away "$1" "$2" "${p##*/}" "$name"
+    return
+  fi
+  for r in "${ROLES[@]}"; do
+    if has_skill "$r" "$name" || named "$r" "$name"; then
+      clear_away "$1" "$2" "$r" "$name"
+      return
+    fi
+  done
+  return 1
+}
+
 # Between the two renames the place is empty for a very short moment. The old folder goes at the end of the run.
-place_folder() { # built folder, its place, folder that can hold a build folder
+place_folder() { # built folder, its place, folder that can hold a build folder; for a skill also: profile, skill
   local new="$1" dst="$2"
   before_change
   mkdir -p "$(dirname "$dst")"
@@ -459,12 +622,16 @@ place_folder() { # built folder, its place, folder that can hold a build folder
     cp -R "$1" "$new"
   fi
   if [ -e "$dst" ] || [ -L "$dst" ]; then
-    SWAP_OLD="$NEAR/old.$STEP"
-    SWAP_DST="$dst"
-    mv -T "$dst" "$SWAP_OLD"
+    if [ $# = 5 ]; then take_skill "$4" "$5"
+    else
+      SWAP_OLD="$NEAR/trash.$STEP"
+      SWAP_DST="$dst"
+      mv -T "$dst" "$SWAP_OLD"
+    fi
   fi
   mv -T "$new" "$dst"
   SWAP_DST=""
+  if [ $# = 5 ]; then settle_skill "$4" "$5"; fi
 }
 
 place_file() { # source, its place, mode (755, keep, or exec: keep and executable), folder that can hold a build folder
@@ -494,7 +661,7 @@ build_plugin() { # plugin name -> $BUILD/plugin.$1
 build_all() {
   local p s
   for p in "${ROLES[@]}"; do
-    for s in $(skills_for "$p"); do build_skill "$s"; done
+    for s in $(skills_for "$p"); do build_once "$s"; done
     mkdir -p "$BUILD/source/profiles/$p"
     cp "$REPO/profiles/$p/SOUL.md" "$BUILD/source/profiles/$p/"
   done
@@ -565,21 +732,22 @@ install_skill() { # profile: every skill of the profile, one status word for the
   fi
   for skill in $(skills_for "$p"); do
     target="$pd/skills/$skill"
-    [ -d "$BUILD/skill.$skill" ] || build_skill "$skill"
+    build_once "$skill"
     if [ "$UPDATE" = 1 ] && foreign "$p" "$skill"; then
       say "$p: skill $skill is not from issue-flow and stays"
       word=kept
-    elif same_tree "$BUILD/skill.$skill" "$target"; then
+    elif [ "$(tree_sum "$target")" = "${NEW_SUMS[$skill]}" ]; then
       say "$p: skill $skill unchanged"
       word=unchanged
     else
       word=installed
-      [ -e "$target" ] && word=replaced
+      if [ -e "$target" ] || [ -L "$target" ]; then word=replaced; fi
       say "$p: $word skill $skill -> $target"
       if [ "$DRY" = 0 ]; then
-        place_folder "$BUILD/skill.$skill" "$target" "$pd"
+        place_folder "$BUILD/skill.$skill" "$target" "$pd" "$p" "$skill"
         # write_unfinished left it out. From here on the folder is the one of issue-flow.
         if foreign "$p" "$skill"; then edit_applied unfinished.skills "$p" "$skill"; fi
+      elif [ "$word" = replaced ]; then take_skill "$p" "$skill"
       fi
     fi
     if [ "$word" != kept ]; then names+=("$skill"); fi
@@ -591,16 +759,21 @@ install_skill() { # profile: every skill of the profile, one status word for the
 
 # A folder with the name of a skill of this version that differs from it, and that applied.json does not name.
 # An applied.json without the key skills says nothing about it (contract 12.75).
+# An uninstall also builds here each skill that judge_skill compares later, so a build that fails stops it before its
+# first change.
 find_foreign() { # after read_applied and open_build: sets FOREIGN
-  local p skill target
-  [ "$HAS_SKILLS" = 1 ] || return 0
+  local p skill target sum
+  [ "$HAS_SKILLS$UNINSTALL" != 00 ] || return 0
   for p in "${ROLES[@]}"; do
     for skill in $(skills_for "$p"); do
-      case " ${OLD_SKILLS[$p]:-} " in *" $skill "*) continue ;; esac
+      if [ "$UNINSTALL" = 0 ] && named "$p" "$skill"; then continue; fi
       target="$(profile_dir "$p")/skills/$skill"
       if [ ! -e "$target" ] && [ ! -L "$target" ]; then continue; fi
-      [ -d "$BUILD/skill.$skill" ] || build_skill "$skill"   # an uninstall builds only what it compares
-      if ! same_tree "$BUILD/skill.$skill" "$target"; then FOREIGN[$p]="${FOREIGN[$p]:-} $skill"; fi
+      sum="$(tree_sum "$target")" || sum=""
+      if recorded "$p" "$skill" "$sum"; then continue; fi
+      build_once "$skill"
+      if [ "$HAS_SKILLS" = 0 ] || named "$p" "$skill" || [ "$sum" = "${NEW_SUMS[$skill]}" ]; then continue; fi
+      FOREIGN[$p]="${FOREIGN[$p]:-} $skill"
     done
   done
 }
@@ -613,17 +786,23 @@ known_skills() { # profile -> its skills in this version without the ones of the
 # Only read_applied fills OLD_SKILLS, and it takes nothing but names of one folder below skills/.
 remove_gone_skills() { # profile: the skills that an earlier run installed and that this version does not have
   local p="$1" pd skill target
+  [ "$ALL" = 1 ] || return 0       # an older run removes no skill
   pd="$(profile_dir "$p")"
   for skill in ${OLD_SKILLS[$p]:-}; do
-    case " $(skills_for "$p") " in *" $skill "*) continue ;; esac
+    if has_skill "$p" "$skill"; then continue; fi
     target="$pd/skills/$skill"
     [ -e "$target" ] || [ -L "$target" ] || continue
     say "$p: remove skill $skill"
-    [ "$DRY" = 0 ] || continue
-    near "$pd/skills" "$pd"
-    STEP=$((STEP + 1))
-    mv -T "$target" "$NEAR/gone.$STEP"
+    remove_skill "$p" "$skill"
   done
+}
+
+remove_skill() { # profile, skill whose folder is there
+  local pd
+  pd="$(profile_dir "$1")"
+  if [ "$DRY" = 0 ]; then near "$pd/skills" "$pd"; fi
+  take_skill "$1" "$2"
+  if [ "$DRY" = 0 ]; then settle_skill "$1" "$2"; fi
 }
 
 checksum() { local out; out="$(sha256sum <"$1")" && echo "${out%% *}"; }
@@ -1257,7 +1436,7 @@ uninstall_profile() { # profile
     target="$pd/skills/$skill"
     if [ -e "$target" ] || [ -L "$target" ]; then
       say "$p: remove skill $target"
-      [ "$DRY" = 1 ] || rm -rf "$target"
+      remove_skill "$p" "$skill"
       removed=$((removed+1))
     fi
   done
@@ -1463,6 +1642,7 @@ record_role() { # profile
   add_row souls "$1" "${SOULS[$1]:-}"
   add_row guards "$1" "${GUARDS[$1]:-}"
   add_rows skills "$1" $(skills_for "$1")
+  add_new_sums skillSums "$1" $(skills_for "$1")
   if [ "${#ROWS[@]}" -gt 0 ]; then edit_applied "${ROWS[@]}"; fi
 }
 
@@ -1504,7 +1684,7 @@ take_lock() {
 # read as one with empty ones. A name that is no profile or no skill is left out, because a skill of the
 # record can be removed.
 read_applied() {
-  local kind p value dst cur
+  local kind p value dst cur key
   [ -f "$APPLIED" ] || return 0
   while read -r kind p value; do
     case "$kind" in
@@ -1513,6 +1693,8 @@ read_applied() {
       skills) OLD_SKILLS[$p]="${OLD_SKILLS[$p]:-} $value" ;;
       unfinished.souls) UNFINISHED_SOULS[$p]="$value" ;;
       unfinished.guards) UNFINISHED_GUARDS[$p]="$value" ;;
+      skillSums) OLD_SUMS[$p]="$value" ;;              # here p is <profile>/<skill>
+      unfinished.skillSums) UNFINISHED_SUMS[$p]="$value" ;;
       restart) UNFINISHED_RESTART=1 ;;
       uninstalled) UNINSTALLED=1 ;;
       has-skills) HAS_SKILLS=1 ;;
@@ -1542,6 +1724,10 @@ for prefix, record in (("", data), ("unfinished.", unfinished)):
         for name, value in profiles(record, key):
             if re.fullmatch(r"[0-9a-f]{64}", str(value)):
                 print(prefix + key, name, value)
+    for name, value in profiles(record, "skillSums"):
+        for skill, found in value.items() if isinstance(value, dict) else ():
+            if re.fullmatch(r"[a-z0-9][a-z0-9_-]*", skill) and re.fullmatch(r"[0-9a-f]{64}", str(found)):
+                print(prefix + "skillSums", name + "/" + skill, found)
 skills = {}
 for record in (data, unfinished):
     for name, value in profiles(record, "skills"):
@@ -1559,6 +1745,10 @@ PY
     dst="$(profile_dir "$p")/SOUL.md"
     if [ -f "$dst" ] && [ "$(checksum "$dst")" = "${UNFINISHED_SOULS[$p]}" ]; then OLD_SOULS[$p]="${UNFINISHED_SOULS[$p]}"; fi
   done
+  for key in "${!UNFINISHED_SUMS[@]}"; do   # the same for a skill
+    dst="$(profile_dir "${key%%/*}")/skills/${key#*/}"
+    if [ "$(tree_sum "$dst")" = "${UNFINISHED_SUMS[$key]}" ]; then OLD_SUMS[$key]="${UNFINISHED_SUMS[$key]}"; fi
+  done
   # plan_guard does the same for the guard entry of a role. A profile that is no role any more has no plan.
   for p in "${!UNFINISHED_GUARDS[@]}"; do
     if is_role "$p" || [ ! -d "$(profile_dir "$p")" ]; then continue; fi
@@ -1572,21 +1762,25 @@ PY
 }
 
 # ROWS holds what goes into applied.json, three words for each: the key, the profile, the checksum or the skill.
+# For skillSums the second word is <profile>/<skill>.
 ROWS=()
 add_row() { if [ -n "$3" ]; then ROWS+=("$1" "$2" "$3"); fi; } # key profile value
 add_rows() { local v; for v in "${@:3}"; do add_row "$1" "$2" "$v"; done; } # key profile value...
+add_new_sums() { local s; for s in "${@:3}"; do add_row "$1" "$2/$s" "${NEW_SUMS[$s]:-}"; done; } # key profile skill...
+add_old_sums() { local s; for s in "${@:2}"; do add_row skillSums "$1/$s" "${OLD_SUMS[$1/$s]:-}"; done; } # profile skill...
 rows_of_left() { # the profiles that are no role any more keep what is recorded for them
   local p
   for p in ${LEFT[@]+"${LEFT[@]}"}; do
     add_row souls "$p" "${OLD_SOULS[$p]:-}"
     add_row guards "$p" "${OLD_GUARDS[$p]:-}"
     add_rows skills "$p" ${OLD_SKILLS[$p]:-}
+    add_old_sums "$p" ${OLD_SKILLS[$p]:-}
   done
 }
 
 # Before the first change of the target: from here on the commit in use is not known.
 write_unfinished() { # true or false: does the gateway need a restart?
-  local p old new
+  local p old new s
   ROWS=()
   for p in "${ROLES[@]}"; do
     old="${OLD_SOULS[$p]:-}"
@@ -1607,18 +1801,29 @@ write_unfinished() { # true or false: does the gateway need a restart?
     add_rows skills "$p" ${OLD_SKILLS[$p]:-}
     # A run can end before it places a skill. So a folder of the operator is not in the list.
     add_rows unfinished.skills "$p" ${OLD_SKILLS[$p]:-} $(known_skills "$p")
+    add_old_sums "$p" ${OLD_SKILLS[$p]:-}
+    for s in $(skills_for "$p"); do
+      if [ "$UPDATE" = 1 ] && foreign "$p" "$s"; then continue; fi
+      if [ "$(tree_sum "$(profile_dir "$p")/skills/$s")" = "${NEW_SUMS[$s]}" ]; then
+        add_new_sums skillSums "$p" "$s"   # it takes the place of an older checksum
+      else
+        add_new_sums unfinished.skillSums "$p" "$s"
+      fi
+    done
   done
   rows_of_left
   put_applied "" "$1"
 }
 
 write_applied() { # the record of a run that ended well
-  local p
+  local p names
   ROWS=()
   for p in "${ROLES[@]}"; do
     add_row souls "$p" "${SOULS[$p]}"
     add_row guards "$p" "${GUARDS[$p]:-}"
-    if [ "$UPDATE" = 1 ]; then add_rows skills "$p" $(known_skills "$p"); else add_rows skills "$p" $(skills_for "$p"); fi
+    if [ "$UPDATE" = 1 ]; then names="$(known_skills "$p")"; else names="$(skills_for "$p")"; fi
+    add_rows skills "$p" $names
+    add_new_sums skillSums "$p" $names
   done
   rows_of_left
   put_applied "$COMMIT" ""
@@ -1633,16 +1838,19 @@ data = {"version": 1, "commit": commit or None, "appliedAt": now, "souls": {}}
 if state == "uninstalled":
     # Without the key, the next uninstall removes the skills by their names, as this one does.
     if has_skills == "1":
-        data["skills"] = {}
+        data.update(skills={}, skillSums={})
     data["uninstalled"] = True
 else:
-    data.update(guards={}, skills={})
+    data.update(guards={}, skills={}, skillSums={})
 if state in ("true", "false"):
-    data["unfinished"] = {"restart": state == "true", "souls": {}, "guards": {}, "skills": {}}
+    data["unfinished"] = {"restart": state == "true", "souls": {}, "guards": {}, "skills": {}, "skillSums": {}}
 for key, name, value in zip(rows[::3], rows[1::3], rows[2::3]):
     prefix, _, kind = key.rpartition(".")
     found = (data[prefix] if prefix else data)[kind]
-    if kind != "skills":
+    if kind == "skillSums":
+        profile, _, skill = name.partition("/")
+        found.setdefault(profile, {})[skill] = value
+    elif kind != "skills":
         found[name] = value
     elif value not in found.setdefault(name, []):
         found[name].append(value)
@@ -1738,6 +1946,12 @@ open_points() { # one line for each point that needs a person
     done
   fi
   for p in "${ROLES[@]}"; do
+    printf '%s' "${KEPT[$p]:-}"
+    unset "KEPT[$p]"
+  done
+  for p in "${!KEPT[@]}"; do printf '%s' "${KEPT[$p]}"; done   # from a killed run, for a profile that is no role any more
+  say_unknown
+  for p in "${ROLES[@]}"; do
     case "${GUARD_STATE[$p]:-}" in
       others) echo "OPEN: the guard of $p is not registered, because its config.yaml has other pre_tool_call hooks" ;;
       edited) echo "OPEN: the guard entry of $p in config.yaml was edited and stays" ;;
@@ -1798,6 +2012,7 @@ run_all() {
     needed=true
   fi
 
+  sweep
   if [ "$DRY" = 0 ]; then write_unfinished "$needed"; fi
   # A new profile is finished before the next one is made, as in the older run. A later run cannot tell
   # that this one made it: it would keep the SOUL.md that Hermes puts there, and set no model.
@@ -1838,17 +2053,20 @@ tracked() { [ -e "$TRACKED" ] || [ -L "$TRACKED" ]; }
 
 begin_uninstall() { # after read_applied
   local p
-  if tracked || [ "$HAS_SKILLS" = 1 ]; then open_build
-  elif [ "$DRY" = 0 ]; then sweep
-  fi
+  [ -d "$HERMES_ROOT" ] || return 0   # there is nothing to remove, and open_build would make the folder
+  open_build
   # A build that fails stops the run here, before the first change.
   if [ "$DASHBOARD" = 0 ]; then find_foreign; fi
+  sweep
   tracked || return 0
   if [ "$DRY" = 1 ]; then say "write $APPLIED"; return 0; fi
   # The names stay in the record until the skills are gone. So a run after a stop still knows them (contract 12.78).
   ROWS=()
   if [ "$HAS_SKILLS" = 1 ]; then
-    for p in "${!OLD_SKILLS[@]}"; do add_rows skills "$p" ${OLD_SKILLS[$p]}; done
+    for p in "${!OLD_SKILLS[@]}"; do
+      add_rows skills "$p" ${OLD_SKILLS[$p]}
+      add_old_sums "$p" ${OLD_SKILLS[$p]}
+    done
   fi
   put_applied "" uninstalled
 }
@@ -1876,6 +2094,7 @@ uninstall_all() {
   read_applied      # before begin_uninstall, which can replace the record
   begin_uninstall
   for p in "${ROLES[@]}"; do uninstall_profile "$p"; done
+  say_unknown
   uninstall_dashboard
   if [ -e "$APPLIED" ] && ! tracked; then
     say "remove $APPLIED"
@@ -1924,6 +2143,7 @@ if [ "$DASHBOARD" = 1 ]; then
     take_lock
     read_applied    # before begin_uninstall, which can replace the record
     begin_uninstall
+    say_unknown
     uninstall_dashboard
     end_uninstall
   else
@@ -1932,6 +2152,8 @@ if [ "$DASHBOARD" = 1 ]; then
     read_applied
     check_dashboard_places
     open_build
+    sweep
+    say_unknown
     if [ "$DRY" = 0 ]; then FORGET_COMMIT=1; fi
     build_plugin "$PLUGIN_NAME"
     build_plugin "$OVERSIGHT_NAME"
@@ -1951,6 +2173,7 @@ if [ "$UNINSTALL" = 1 ]; then
   read_applied      # before begin_uninstall, which can replace the record
   begin_uninstall
   for p in "${ROLES[@]}"; do uninstall_profile "$p"; done
+  say_unknown
   end_uninstall
   exit 0
 fi
@@ -1967,9 +2190,9 @@ if [ "$ALL" = 1 ]; then run_all; exit 0; fi
 
 take_lock
 read_applied
-OLD_SKILLS=()       # an older run removes no skill
 check_role_places
 open_build
+sweep
 if [ "$DRY" = 0 ]; then FORGET_COMMIT=1; fi
 for p in "${ROLES[@]}"; do
   start_role "$p"
@@ -1978,6 +2201,7 @@ for p in "${ROLES[@]}"; do
   configure_role "$p"
   record_role "$p"
 done
+say_unknown
 report_roles
 role_notes
 updates_are_off

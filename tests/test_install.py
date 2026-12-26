@@ -2460,6 +2460,12 @@ def entry_sum(entry):
     return hashlib.sha256(json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def skill_sum(files):
+    """The checksum of a skill in applied.json (contract 12.82), from path -> (kind, content)."""
+    rows = sorted([rel, kind, hashlib.sha256(data).hexdigest()] for rel, (kind, data) in files.items())
+    return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+
+
 class OneRunBase(InstallBase):
     """Contract 12.65. The source is a Git checkout, as Hermes and a clone make it."""
 
@@ -2521,11 +2527,34 @@ class OneRunBase(InstallBase):
                 "command": "python3 %s%s" % (self.profile(role) / "hooks" / name, " --interview" if role == INTERVIEWER else ""),
                 "timeout": 10, "fail_closed": True}
 
+    def source_skill(self, name):
+        """What install.sh makes of a skill of the repository: path -> (kind, content)."""
+        folder, files = self.repo / "skills" / name, {}
+        for path in folder.rglob("*"):
+            if path.is_file():
+                files[str(path.relative_to(folder))] = ("exec" if os.access(path, os.X_OK) else "file", path.read_bytes())
+        for shared in SHARED:
+            files["references/" + shared] = ("file", (self.repo / "references" / shared).read_bytes())
+        for rel, (kind, data) in files.items():
+            if rel.endswith(".md") and rel.count("/") == 0:
+                files[rel] = (kind, data.replace(b"../../references/", b"references/"))
+            elif rel.endswith(".md") and Path(rel).parent.name == "references":
+                files[rel] = (kind, data.replace(b"../../../references/", b""))
+        if name == "issue-flow-worker":
+            script = self.repo / "skills" / "issue-flow-pm" / "scripts" / "gitea-ci-watch.sh"
+            files["scripts/gitea-ci-watch.sh"] = ("exec", script.read_bytes())
+        return files
+
+    def source_sums(self, skills=None):
+        """The key skillSums for the skills of the repository, by profile."""
+        return {role: {name: skill_sum(self.source_skill(name)) for name in names}
+                for role, names in (ROLE_SKILLS if skills is None else skills).items()}
+
     def finished(self, commit, **keys):
         """The whole applied.json of a finished run without its time, when nobody edited anything."""
         guards = {role: entry_sum(self.guard_entry(role)) for role in GUARDED + (PM, INTERVIEWER)}
         return dict({"version": 1, "commit": commit, "souls": self.source_souls(), "guards": guards,
-                     "skills": ROLE_SKILLS}, **keys)
+                     "skills": ROLE_SKILLS, "skillSums": self.source_sums(keys.get("skills"))}, **keys)
 
 
 class AllInOneRun(OneRunBase):
@@ -2680,7 +2709,7 @@ class AllInOneRun(OneRunBase):
         got = json.loads(self.applied.read_text())
         self.assertEqual((got["commit"], got["souls"], got["unfinished"]),
                          (None, {}, {"restart": True, "souls": self.source_souls(), "guards": self.finished(None)["guards"],
-                                     "skills": ROLE_SKILLS}))
+                                     "skills": ROLE_SKILLS, "skillSums": self.source_sums()}))
         self.ok("--all", "--create-profiles", env=env)
         for role in ALL_ROLES:
             self.assertEqual(sha256(self.profile(role) / "SOUL.md"), self.source_souls()[role], role)
@@ -2959,13 +2988,14 @@ class Update(OneRunBase):
 
     def halfway(self):
         """The run for a new page, skill and SOUL.md fails. Gives the older commit and its checksums."""
-        old, souls = self.sha, self.source_souls()
+        old, souls, sums = self.sha, self.source_souls(), self.source_sums()
         self.edit("plugins/issue-flow-projects/dashboard/plugin_api.py", "\n# changed\n")
         self.edit("profiles/if-pm/SOUL.md")
         self.new_version()
         self.fail_halfway(restart=True)
-        self.assertEqual(self.record(), dict(self.finished(None, souls=souls), unfinished={
-            "restart": True, "souls": {"if-pm": self.source_souls()["if-pm"]}, "guards": {}, "skills": ROLE_SKILLS}))
+        self.assertEqual(self.record(), dict(self.finished(None, souls=souls, skillSums=sums), unfinished={
+            "restart": True, "souls": {"if-pm": self.source_souls()["if-pm"]}, "guards": {}, "skills": ROLE_SKILLS,
+            "skillSums": self.source_sums({PM: ["issue-flow-pm"]})}))
         self.assertEqual((self.profile(PM) / "SOUL.md").read_bytes(), (self.repo / "profiles/if-pm/SOUL.md").read_bytes())
         return old, souls
 
@@ -2995,7 +3025,7 @@ class Update(OneRunBase):
         written = self.source_souls()["if-pm"]
         self.fail_halfway(restart=True)
         self.assertEqual(self.record(), dict(self.finished(None, souls=dict(souls, **{"if-pm": written})), unfinished={
-            "restart": True, "souls": {}, "guards": {}, "skills": ROLE_SKILLS}))
+            "restart": True, "souls": {}, "guards": {}, "skills": ROLE_SKILLS, "skillSums": {}}))
         self.edit("profiles/if-pm/SOUL.md", "\nthe third text\n")
         self.sha = self.commit()
         self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
@@ -3016,8 +3046,10 @@ class Update(OneRunBase):
         self.applied.unlink()          # as after an install with the two older runs
         self.new_version()
         self.fail_halfway(restart=False)
-        self.assertEqual(self.record(), dict(self.finished(None, skills={}), unfinished={
-            "restart": False, "souls": {}, "guards": {}, "skills": ROLE_SKILLS}))
+        equal = dict(self.source_sums(), **self.source_sums({PM: PM_SKILLS[1:]}))
+        self.assertEqual(self.record(), dict(self.finished(None, skills={}, skillSums=equal), unfinished={
+            "restart": False, "souls": {}, "guards": {}, "skills": ROLE_SKILLS,
+            "skillSums": self.source_sums({PM: ["issue-flow-pm"]})}))
         self.edit("profiles/if-pm/SOUL.md")
         self.sha = self.commit()
         self.ok("--update")
@@ -3167,7 +3199,8 @@ class WholeFolders(OneRunBase):
         self.assertEqual(len(self.remains()), 1)
         got = json.loads((self.home / "issue-flow" / "applied.json").read_text())
         self.assertEqual((got["commit"], got["unfinished"]), (None, {
-            "restart": True, "souls": {}, "guards": {}, "skills": ROLE_SKILLS}))
+            "restart": True, "souls": {}, "guards": {}, "skills": ROLE_SKILLS,
+            "skillSums": self.source_sums({"if-worker": ["issue-flow-worker"]})}))
         self.assertEqual([p.parent for p in self.home.rglob(".issue-flow-install.*")], [self.home])
         self.ok("--update")
         self.assertEqual(self.remains(), [])
@@ -3231,14 +3264,38 @@ class WholeFolders(OneRunBase):
 
 
 class RecordBase(OneRunBase):
-    """Contract 12.71. A home that --all of this version made."""
+    """Contract 12.71. A home that --all of this version made. Each run has the same time, STAMP."""
+
+    STAMP = "20261226T221530Z"
 
     def setUp(self):
         super().setUp()
         self.first = self.sha
+        (self.tmp / "clock").mkdir()
+        self.executable("clock/date", "#!/bin/sh\n[ \"$*\" = '-u +%%Y%%m%%dT%%H%%M%%SZ' ] || exit 9\necho %s\n" % self.STAMP)
+        self.env["PATH"] = "%s:%s" % (self.tmp / "clock", self.env["PATH"])
         self.ok("--all", "--create-profiles")
         self.approve()
         self.log.unlink()
+
+    def replaced(self, role, name):
+        """The place in replaced-skills/. The name has the time, and for a second folder the number."""
+        return self.profile(role) / "replaced-skills" / name
+
+    def open_changed(self, role, skill, end=""):
+        return "OPEN: the skill %s of %s was changed; the old folder is in %s" % (
+            skill, role, self.replaced(role, "%s-%s%s" % (skill, self.STAMP, end)))
+
+    def changed(self, role, skill, end=""):
+        return "%s: the skill %s was changed; the old folder is in %s" % (
+            role, skill, self.replaced(role, "%s-%s%s" % (skill, self.STAMP, end)))
+
+    def not_known(self):
+        return ("OPEN: it is not known which skills were changed before this run; the old folders are in "
+                "%s/profiles/*/replaced-skills/" % self.home)
+
+    def all_replaced(self):
+        return sorted(str(p.relative_to(self.home / "profiles")) for p in self.home.glob("profiles/*/replaced-skills/*"))
 
     def record(self):
         """applied.json without its time."""
@@ -3425,7 +3482,7 @@ class GuardEntries(RecordBase):
         self.new_matcher()
         self.stopped_halfway()
         self.assertEqual(self.record(), dict(self.finished(None, guards=old), unfinished={
-            "restart": False, "souls": {}, "guards": self.sums(), "skills": ROLE_SKILLS}))
+            "restart": False, "souls": {}, "guards": self.sums(), "skills": ROLE_SKILLS, "skillSums": {}}))
         self.stopped_halfway()
         self.assertEqual(self.record()["guards"], self.sums())
         self.git("checkout", "-q", self.first)
@@ -3477,7 +3534,7 @@ class GuardEntries(RecordBase):
 
     def test_a_record_of_12_65_ends_well(self):
         old = json.loads(self.applied.read_text())
-        del old["guards"], old["skills"]
+        del old["guards"], old["skills"], old["skillSums"]
         mine = self.profile(PM) / "skills" / "mine"
         mine.mkdir()
         self.source(("project-review repo-mirror ;;", "project-review ;;"))
@@ -3606,7 +3663,8 @@ class OlderRunsAndTheRecord(RecordBase):
                 self.change_record(commit=self.sha)
                 self.assertEqual(self.lines(args, record=True), self.lines(args, record=False))
                 self.ok(*args)
-                self.assertEqual(json.loads(self.applied.read_text()), dict(before, commit=None))
+                self.assertEqual(json.loads(self.applied.read_text()),
+                                 dict(before, commit=None, skillSums=self.source_sums()))
 
     def test_the_commit_goes_before_the_first_change(self):
         self.edit("skills/issue-flow-worker/SKILL.md")
@@ -3678,7 +3736,9 @@ class UninstallBesideTheTrackedPlugin(RecordBase):
                 self.assertEqual((out[-1], out.count(self.ACTION)), (self.ACTION, 1))
                 self.assertNotIn("remove %s" % self.applied, out)
                 skills = ROLE_SKILLS if "--dashboard-plugin" in args else {}        # contract 12.78
-                self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": {}, "skills": skills, "uninstalled": True})
+                sums = self.source_sums() if skills else {}
+                self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": {}, "skills": skills,
+                                                 "skillSums": sums, "uninstalled": True})
                 self.assertTrue(self.tracked.is_dir())
                 before = content(self.home)
                 r = self.run_install("--update")
@@ -3700,8 +3760,8 @@ class UninstallBesideTheTrackedPlugin(RecordBase):
     def test_the_record_comes_before_the_first_removal(self):
         self.tracked.mkdir()
         (self.tmp / "bin").mkdir()
-        self.executable("bin/rm", "#!/bin/sh\ncase \"$*\" in *skills/*) cp '%s' '%s/seen'; exit 1 ;; esac\nexec %s \"$@\"\n"
-                        % (self.applied, self.tmp, shutil.which("rm")))
+        self.executable("bin/mv", "#!/bin/sh\ncase \"$*\" in *' '*/skills/*' '*) cp '%s' '%s/seen'; exit 1 ;; esac\nexec %s \"$@\"\n"
+                        % (self.applied, self.tmp, shutil.which("mv")))
         r = self.run_install("--uninstall", env={"PATH": "%s:%s" % (self.tmp / "bin", os.environ["PATH"])})
         self.assertEqual(r.returncode, 1)
         self.assertIs(json.loads((self.tmp / "seen").read_text())["uninstalled"], True)
@@ -4065,7 +4125,8 @@ class SkillOfTheOperator(OperatorSkillBase):
         self.assertEqual(snapshot(self.mine), self.before)
         self.use(self.second)
         out = self.ok("--all")
-        self.assertEqual(self.open_lines(out), [])
+        self.assertEqual(self.open_lines(out), [self.open_changed(PM, "new-skill")])        # contract 12.82
+        self.assertEqual(snapshot(self.replaced(PM, "new-skill-" + self.STAMP)), self.before)
         self.assertIn("if-pm: replaced skill new-skill -> %s" % self.mine, out.splitlines())
         self.assertFalse((self.mine / "notes").exists())
         self.assertEqual(self.record(), self.finished(self.sha, skills=self.MORE))
@@ -4110,10 +4171,11 @@ class SkillOfTheOperator(OperatorSkillBase):
 
     def test_a_record_without_the_key_skills_says_nothing_about_it(self):
         old = json.loads(self.applied.read_text())
-        del old["skills"]
+        del old["skills"], old["skillSums"]
         self.applied.write_text(json.dumps(old))
         out = self.ok("--update")
-        self.assertEqual(self.open_lines(out), [])
+        self.assertEqual(self.open_lines(out), [self.not_known()])
+        self.assertEqual(snapshot(self.replaced(PM, "new-skill-" + self.STAMP)), self.before)
         self.assertIn("if-pm: replaced skill new-skill -> %s" % self.mine, out.splitlines())
         self.assertEqual(self.record(), self.finished(self.sha, skills=self.MORE))
 
@@ -4125,7 +4187,7 @@ class SkillOfTheOperator(OperatorSkillBase):
         self.assertEqual(self.record()["skills"], self.MORE)
         (self.mine / "SKILL.md").write_text("edited\n")
         out = self.ok("--update")
-        self.assertEqual(self.open_lines(out), [])
+        self.assertEqual(self.open_lines(out), [self.open_changed(PM, "new-skill")])
         self.assertIn("if-pm: replaced skill new-skill -> %s" % self.mine, out.splitlines())
 
 
@@ -4135,7 +4197,7 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
     STAYS = "if-pm: skill new-skill is not from issue-flow and stays"
     RUNS = ((("--uninstall",), False), (("--all", "--uninstall"), False),       # the arguments, and the tracked plugin
             (("--uninstall",), True), (("--all", "--uninstall"), True))
-    OFF = {"version": 1, "commit": None, "souls": {}, "uninstalled": True}
+    OFF = {"version": 1, "commit": None, "souls": {}, "skillSums": {}, "uninstalled": True}
 
     def track(self):
         (self.home / "plugins" / "issue-flow").mkdir()
@@ -4187,20 +4249,21 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
         self.track()
         for _ in range(2):
             self.ok("--dashboard-plugin", "--uninstall")
-            self.assertEqual(self.record(), dict(self.OFF, skills=ROLE_SKILLS))
+            self.assertEqual(self.record(), dict(self.OFF, skills=ROLE_SKILLS, skillSums=self.source_sums()))
         self.assert_uninstall_keeps_it("--uninstall")
         self.assertEqual(self.record(), dict(self.OFF, skills={}))
 
     def test_an_uninstall_that_stops_halfway_can_be_run_again(self):
         self.ok("--update")
         (self.tmp / "bin").mkdir()
-        self.executable("bin/rm", "#!/bin/sh\n%s \"$@\" || exit $?\ncase \"$*\" in *skills/spec-update) kill -9 $PPID ;; esac\n"
-                        % shutil.which("rm"))
+        self.executable("bin/mv", "#!/bin/sh\n%s \"$@\" || exit $?\ncase \"$*\" in *skills/spec-update' '*) kill -9 $PPID ;; esac\n"
+                        % shutil.which("mv"))
         env = {"PATH": "%s:%s" % (self.tmp / "bin", os.environ["PATH"])}
         for args, tracked in self.RUNS:
             with self.subTest(args=args, tracked=tracked):
                 self.use(self.first)
                 self.ok("--all")
+                sums = self.source_sums()
                 self.use(self.second)
                 if tracked and not (self.home / "plugins" / "issue-flow").exists():
                     self.track()
@@ -4213,10 +4276,13 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
                 self.assertTrue(self.installed(PM, "project-planner").exists())
                 if tracked:
                     self.assertEqual(self.record(), dict(self.OFF, skills=dict(
-                        ROLE_SKILLS, **{PM: PM_SKILLS + ["old-skill", "half-skill"]})))
-                # An edit between the two runs does not make a recorded skill one of the operator.
+                        ROLE_SKILLS, **{PM: PM_SKILLS + ["old-skill", "half-skill"]}), skillSums=sums))
+                # An edit between the two runs does not make a recorded skill one of the operator, and it is not lost.
                 (self.installed(PM, "project-planner") / "SKILL.md").write_text("edited\n")
-                self.assertEqual(self.ok(*args).splitlines().count(self.STAYS), 1)
+                out = self.ok(*args).splitlines()
+                self.assertEqual(out.count(self.STAYS), 1)
+                (kept,) = [l for l in out if l.startswith("if-pm: the skill project-planner was changed; ")]
+                self.assertEqual((Path(kept.split(" is in ")[1]) / "SKILL.md").read_text(), "edited\n")
                 self.assertEqual(self.skills_left(), ["if-pm/skills/new-skill"])
                 self.assertEqual(snapshot(self.mine), self.before)
 
@@ -4274,21 +4340,25 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
 
     def test_without_the_key_skills_each_skill_goes_by_its_name(self):
         old = json.loads(self.applied.read_text())
-        del old["skills"]
+        del old["skills"], old["skillSums"]
         action = UninstallBesideTheTrackedPlugin.ACTION
         for text, tracked in ((json.dumps(old), False), (None, False), (json.dumps(old), True), (None, True)):
             with self.subTest(record=text is not None, tracked=tracked):
                 self.ok("--all")
                 (self.mine / "SKILL.md").write_text("mine\n")
+                moved = len(self.all_replaced())
                 if tracked and not (self.home / "plugins" / "issue-flow").exists():
                     self.track()
                 self.applied.unlink()
                 if text:
                     self.applied.write_text(text)
-                self.assertEqual(self.ok("--uninstall").splitlines(), self.output_by_name() + [action] * tracked)
+                # The folder that differs is kept, and nobody can say who changed it (contract 12.82).
+                self.assertEqual(self.ok("--uninstall").splitlines(),
+                                 self.output_by_name() + [self.not_known()] + [action] * tracked)
                 self.assertEqual(self.skills_left(), [])
+                self.assertEqual(len(self.all_replaced()), moved + 1)
                 if tracked:
-                    self.assertEqual(self.record(), self.OFF)
+                    self.assertEqual(self.record(), {"version": 1, "commit": None, "souls": {}, "uninstalled": True})
                 else:
                     self.assertEqual(self.applied.read_text() if self.applied.exists() else None, text)
 
@@ -4352,7 +4422,7 @@ class InstalledAgainAfterAnUninstall(RecordBase):
 
     def test_the_last_line_names_the_command(self):
         self.ok("--all", "--uninstall")
-        off = {"version": 1, "commit": None, "souls": {}, "skills": {}, "uninstalled": True}
+        off = {"version": 1, "commit": None, "souls": {}, "skills": {}, "skillSums": {}, "uninstalled": True}
         self.assertEqual(self.record(), off)
         for _ in range(2):          # also when the run changes nothing
             out = self.ok("--dashboard-plugin").splitlines()
@@ -4478,6 +4548,7 @@ class OlderRunsRecordWhatTheyWrite(RecordBase):
         self.assertEqual({role: self.hooks(role) for role in other}, {role: [other[role]] for role in other})
         self.assertEqual(self.record(), dict(
             before, commit=None, skills=dict(ROLE_SKILLS, **{PM: PM_SKILLS + ["new-skill"]}),
+            skillSums=self.source_sums(dict(ROLE_SKILLS, **{PM: PM_SKILLS + ["new-skill"]})),
             guards=dict(before["guards"], **{role: entry_sum(entry) for role, entry in other.items()}),
             souls=dict(before["souls"], **{"if-qa": sha256(soul)})))
         self.git("checkout", "-q", self.first)
@@ -4492,7 +4563,7 @@ class OlderRunsRecordWhatTheyWrite(RecordBase):
 
     def test_what_is_equal_is_recorded_and_the_commit_stays(self):
         full = self.record()
-        self.change_record(souls={}, guards={}, skills={"if-pm": ["old-skill"]})
+        self.change_record(souls={}, guards={}, skills={"if-pm": ["old-skill"]}, skillSums={})
         self.ok()
         self.assertEqual(self.record(), dict(full, skills=dict(ROLE_SKILLS, **{PM: ["old-skill"] + PM_SKILLS})))
         self.ok("--dry-run")
