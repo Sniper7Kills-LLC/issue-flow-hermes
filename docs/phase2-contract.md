@@ -7559,10 +7559,11 @@ there is no board to read.
 It brings the commit of the checkout into use at a safe moment, and prints one object. `open` is of 12.72:
 
 ```
-{"state": "...", "applied": "<40 hex>" or null, "checkout": "<40 hex>", "restart": true or false, "message": "...", "open": ["<text>", ...]}
+{"state": "...", "applied": "<40 hex>" or null, "checkout": "<40 hex>" or null, "restart": true or false, "message": "...", "open": ["<text>", ...]}
 ```
 
 `applied` is `commit` of `<home>/issue-flow/applied.json` after the run. It is null when the file does not have one.
+`checkout` is null only for `off` without a checkout (12.72).
 
 | Step | What happens | `state` |
 |---|---|---|
@@ -7572,7 +7573,7 @@ It brings the commit of the checkout into use at a safe moment, and prints one o
 | 3 | `install.sh --update` runs. Directly before its first rename it runs the second look, which finds one of the two | `waiting` |
 | 4 | `install.sh` ended with 0. The third look follows | `applied` |
 | 5 | `install.sh` ended with 3 for another reason, for example the lock of another run. Nothing waits for that lock | `stopped` |
-| 6 | `install.sh` ended in another way, or there is no checkout | exit 1 |
+| 6 | `install.sh` ended in another way, or there is no checkout. On an uninstalled machine, step 0 comes first (12.72) | exit 1 |
 
 Steps 0 to 5 end with exit 0. In step 2, 12.63 had exit 1 for a board that cannot be read. A JSON object needs exit 0.
 
@@ -7854,8 +7855,8 @@ No test posts to the real Discord. A fake server on this machine records each re
 - `tests/test_projects_plugin.py`, class `VersionRoute`: the whole object over HTTP and over the RPC. `restart` is false after a load,
   true after each `.py` file changed and after a new one, and false after the next load. A changed file that is not Python. The two copies with
   different answers. `__init__.py` that changed before the first call. An old `plugin_api.py` without the route.
-- `DashboardOwner` and `DesktopHalf` in the same file mount both halves and load them ten times: no notice, the restart, the restart with
-  `stopped`, `failed`, a 404, `waiting`, and the four loads of 12.72. Each load asserts the texts, their places and that the page asked once.
+- `DashboardOwner` and `DesktopHalf` in the same file mount both halves and load them eleven times: no notice, the restart, the restart with
+  `stopped`, `failed`, a 404, `waiting`, and the five loads of 12.72. Each load asserts the texts, their places and that the page asked once.
 - `Manifest`: the version in both files.
 
 ### 12.69 The repository is the plugin: Hermes updates it, and an idle task brings the files into use
@@ -8105,15 +8106,25 @@ second one is for more:
 | `state` | `open` in the output and in `update.json` | `openBefore` in `update.json` |
 |---|---|---|
 | `applied` | the points of this run | not there |
-| `current` | the points of the last `applied`, and `message` has the same sentence | not there |
-| `waiting`, `stopped`, `failed` | empty | the points of the last `applied`, only when there is one |
+| `current` | the points of the last `applied`, and `message` has the same sentence. After a run by hand: empty, and no sentence | not there |
+| `waiting`, `stopped`, `failed` | empty | the points of the last `applied`, only when there is one and no run by hand followed |
 | `off` | empty | not there |
 
 - `openBefore` keeps the points for the next `current`. This is the case when the checkout goes back to the version in use before the new one
   was applied.
 - `failed` has no output (12.67), so its empty list is only in `update.json`.
-- `current` does not look again. A point that a person settled stays until the next `applied`.
+- `current` does not look again. A point that a person settled stays until the next `applied` or the next run by hand.
 - An `update.json` of 12.68 has no `open`. It counts as an empty list.
+
+**A run by hand.** When `appliedAt` in `applied.json` is later than `at` in `update.json`, somebody ran `install.sh --all` by hand after the
+last result. The points of before are then no longer true, and the operator saw the lines `OPEN: ` of that run in the terminal. So the
+points go away, as the table says.
+
+- The same time is not later. A time that cannot be read changes nothing.
+- An `applied.json` without a commit does not count. A run that did not end well writes `appliedAt` too (12.65).
+- A `waiting`, a `stopped` or a `failed` after such a run has a later `at`. So it drops the points itself, because the next `current` cannot
+  see that run any more.
+- An `update` that is killed after `install.sh` ended and before it wrote `update.json` looks the same. Its open points are then not shown.
 
 #### After an uninstall
 
@@ -8170,7 +8181,8 @@ Both halves show, beside what 12.68 has:
 - For `waiting`: the `message` of `update` in the quiet line at the foot, after the `message` of the answer and a space.
 - For a list `open` that is not empty: a notice with the sentence `1 point needs a person: ...` or `<n> points need a person: ...` in the
   form above. It stands below the other notices.
-- For `off`: nothing more than the `message` of the answer.
+- For `off`: no notice of its own, and nothing more at the foot than the `message` of the answer. The restart notice of 12.68 stays for each
+  state, `off` too, when `restart` is true, because it is true then.
 
 An `update.json` without `open` shows no such notice. The page never shows `openBefore`. The plugin version is `0.6.1` in `plugin.yaml` and
 `dashboard/manifest.json`.
@@ -8183,7 +8195,9 @@ An `update.json` without `open` shows no such notice. The page never shows `open
   The same with a running card on the other board. A list that cannot be read, in seven forms, and one at the third look. A board in the
   list that cannot be read. An archived board. A name in upper case. A board of two projects, after a point of `install.sh`.
 - `OpenPoints`: one and two points, and the next `current`. The order of the sentences. `waiting`, `stopped` and `failed` for another commit in
-  between, each alone and all together, and a new `applied` without a point. A point with a password and a random name.
+  between, each alone and all together, and a new `applied` without a point. A run by hand: a later `appliedAt`, an earlier one, the same time,
+  and times that cannot be read, each with `open` and with `openBefore`. A `waiting` after a run by hand, and a run that did not end well. A
+  point with a password and a random name.
 - `Uninstalled`: the whole object of `update` and of `version`, no call and no other file changed, no checkout, older open points, and a value that is
   not `true`.
 - `UpdateFailures`: two runs with another random name give the same text, in `failed` and in `stopped`. Three names that only look like these stay.
@@ -8191,7 +8205,7 @@ An `update.json` without `open` shows no such notice. The page never shows `open
   them. `off` posts nothing. An open point is not posted. The new restart text.
 - The other classes of 12.67 and 12.68 assert `open` in each whole object, and the new restart text in the output and in `update.json`.
 
-`tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: `waiting`, one open point below the restart, two open points, `off`, and an empty
+`tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: `waiting`, one open point below the restart, two open points, `off` without and with a restart, and an empty
 list. The loads of 12.68 have an `update.json` without `open`. `Manifest` has the version of both files.
 
 `tests/test_self_update.py` runs the real `install.sh` and the real `projects.py` together. Its fake `hermes` now answers the call for the list of

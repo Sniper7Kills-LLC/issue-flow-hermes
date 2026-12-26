@@ -1533,7 +1533,7 @@ def version_answer(message, restart=False, state=None, last="issue-flow 0123456 
             "update": update if state else None, "restart": restart}
 
 
-# The answers of GET /version for ten loads of the page, null for a 404, the notices of each load, and the lines at the
+# The answers of GET /version for eleven loads of the page, null for a 404, the notices of each load, and the lines at the
 # foot that are not only the message of the answer (contract 12.68 and 12.72). An `update` without `open` is of 12.68.
 RESTART_NOTICE = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                   "this page still runs the old version.")
@@ -1555,10 +1555,11 @@ VERSION_ANSWERS = [version_answer("issue-flow 0123456 is in use. main is not ahe
                    version_answer("issue-flow 0123456 is in use.", restart=True, state="applied", open=[OPEN_BOARD]),
                    version_answer("issue-flow 0123456 is in use.", state="current", open=[OPEN_SOUL, OPEN_BOARD]),
                    version_answer(OFF_TEXT, state="off", last="a text of off", open=[]),
+                   version_answer(OFF_TEXT, restart=True, state="off", last="a text of off", open=[]),
                    version_answer("issue-flow 0123456 is in use.", state="applied", open=[])]
 VERSION_NOTICES = [[], [RESTART_NOTICE], [RESTART_NOTICE, STOPPED_NOTICE], [FAILED_NOTICE], [], [],
                    [RESTART_NOTICE, f"1 point needs a person: {OPEN_BOARD}."],
-                   [f"2 points need a person: {OPEN_SOUL}; {OPEN_BOARD}."], [], []]
+                   [f"2 points need a person: {OPEN_SOUL}; {OPEN_BOARD}."], [], [RESTART_NOTICE], []]
 VERSION_FEET = {5: f"issue-flow 0123456 is in use. {WAITING_TEXT}"}
 
 

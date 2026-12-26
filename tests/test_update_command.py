@@ -447,6 +447,48 @@ class OpenPoints(UpdateCommandBase):
         self.updates("applied", f"{self.new} is in use.", applied=second)
         self.updates("current", f"{self.new} is in use.", applied=second)
 
+    AT = "2026-12-10T10:00:00Z"
+    LATER = "2026-12-10T10:00:01Z"
+
+    def record(self, applied_at, key="open", at=AT, **more):
+        """An `update.json` with one point, and an `applied.json` with the commit of the checkout."""
+        self.write("update.json", {"version": 1, "at": at, "state": "applied" if key == "open" else "waiting",
+                                   "checkout": self.commit, "message": "x", "restartSince": None, "open": [],
+                                   key: [GUARD]})
+        self.write("applied.json", dict({"version": 1, "commit": self.commit, "appliedAt": applied_at, "souls": {}},
+                                        **more))
+
+    def test_a_run_by_hand_after_the_last_result_takes_the_points_away(self):
+        for key in ("open", "openBefore"):
+            with self.subTest(key):
+                self.record(self.LATER, key)
+                self.updates("current", f"{self.new} is in use.", applied=self.commit)
+
+    def test_the_points_stay_without_a_later_run_by_hand(self):
+        """An earlier time, the same time, and times that cannot be read."""
+        for applied_at in (EARLIER, self.AT, "tomorrow", "2026-13-10T10:00:00Z", "", None, 5):
+            for key in ("open", "openBefore"):
+                with self.subTest(applied_at=applied_at, key=key):
+                    self.record(applied_at, key)
+                    self.updates("current", f"{self.new} is in use." + self.ONE, applied=self.commit, points=[GUARD])
+        for at in ("yesterday", None):
+            with self.subTest(at=at):
+                self.record(self.LATER, at=at)
+                self.updates("current", f"{self.new} is in use." + self.ONE, applied=self.commit, points=[GUARD])
+
+    def test_a_waiting_after_a_run_by_hand_does_not_keep_the_points(self):
+        """Its own time is later than the run by hand, so the next `current` could not see that run."""
+        self.record(self.LATER, commit=OLD)
+        self.cards(one="t_1")
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_1 on the board if-one is running."
+                     + NEXT, applied=OLD)
+
+    def test_a_run_that_did_not_end_is_no_run_by_hand(self):
+        """install.sh writes the time also before its first rename, but then without a commit (contract 12.65)."""
+        self.record(self.LATER, commit=None, unfinished={"restart": False, "souls": {}})
+        self.update_fails(f"{self.new} is not completely in place: why; run projects.py update again",
+                          before=[GUARD], FAKE_INSTALL_MODE="1 why")
+
     def test_a_point_is_shown_without_a_secret_and_without_a_random_name(self):
         shown = f"cannot read https://***@example.com/x in {self.home}/.issue-flow-install.*/x"
         self.updates("applied", f"{self.new} is in use. 1 point needs a person: {shown}.", applied=self.commit,

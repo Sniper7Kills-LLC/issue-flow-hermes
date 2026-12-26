@@ -6723,10 +6723,27 @@ def checkout_commit(home):
     return full_commit(result.stdout.strip()) if result.returncode == 0 else None
 
 
-def last_open(stored):
-    """The open points of the last `applied` in `update.json`. A result in between has them in `openBefore`."""
+def by_hand_since(home, stored):
+    """Did a run of `install.sh --all` by hand end after the result in `update.json`? No, when a time cannot be read.
+
+    An `appliedAt` without a commit is of a run that did not end well (contract 12.65), so it does not count."""
+    record = read_quiet(home / "issue-flow" / "applied.json")
+    try:
+        ended, at = (datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+                     for value in (record.get("appliedAt"), stored.get("at")))
+    except (TypeError, ValueError):
+        return False
+    return full_commit(record.get("commit")) is not None and ended > at
+
+
+def last_open(home, stored):
+    """The open points of the last `applied` in `update.json`. A result in between has them in `openBefore`.
+
+    After a run by hand there are none: its lines `OPEN: ` were in the terminal of the operator (contract 12.72)."""
     points = stored.get("openBefore") or stored.get("open")
-    return [point for point in points if isinstance(point, str)] if isinstance(points, list) else []
+    if not isinstance(points, list) or by_hand_since(home, stored):
+        return []
+    return [point for point in points if isinstance(point, str)]
 
 
 def with_open(message, points):
@@ -6747,8 +6764,8 @@ def save_update(home, state, commit, message, restart=False, points=()):
     data = {"version": 1, "at": at, "state": state, "checkout": commit, "message": message,
             "restartSince": at if restart else since if isinstance(since, str) else None, "open": list(points)}
     # The version before can come back into use. Its open points are then true again.
-    if state in ("waiting", "stopped", "failed") and last_open(before):
-        data["openBefore"] = last_open(before)
+    if state in ("waiting", "stopped", "failed") and last_open(home, before):
+        data["openBefore"] = last_open(home, before)
     data.update({key: before[key] for key in ("told", "toTell") if key in before})
     write_json_atomic(path, data)
 
@@ -6930,7 +6947,7 @@ def bring_into_use(home):
         raise update_failure(home, None, "there is no tracked install: " + (
             f"the commit of {folder} cannot be read" if folder.exists() else f"{folder} is missing"))
     if applied_commit(home) == commit:
-        points = last_open(read_quiet(home / "issue-flow" / "update.json"))
+        points = last_open(home, read_quiet(home / "issue-flow" / "update.json"))
         return update_result(home, "current", commit, IN_USE.format(commit[:7]), points=points), None
     busy, _ = look_at_boards(home)
     if busy:
