@@ -1139,7 +1139,8 @@ disk (the working file); an invalid file is reported, never repaired.
 - Stored stage `plan`: `docs/specs/spec.md` with front-matter status `review` and a valid
   `docs/specs/repositories.json` → `action` `approve`, `waitingOn` `you`; else `action`
   `none`, `waitingOn` `nobody` (the lead did not finish: the operator writes in the room).
-- Stored stage `approved`: `action` `hand-off`, `waitingOn` `you`.
+- Stored stage `approved`: `action` `hand-off`, `waitingOn` `you`. With the status `handed-off`,
+  `action` `none`, `waitingOn` `nobody` (12.33).
 - The room cannot be read: `process` still gives the stored `stage` and `round`, with
   `action` `none` and the warning of 12.3.
 A discussion that ended at the room's limit (`bounded`) does not change the derived stage or action; it adds `paused` (below).
@@ -1153,7 +1154,9 @@ A discussion that ended at the room's limit (`bounded`) does not change the deri
 | `idea questions --slug S --request` | Post the QUEUE message. | `{"slug", "seq": n}` |
 | `idea answer --slug S --answers-file F` | `F` is JSON `{"answers": [{"id", "option": key or null, "text": string or null}], "note": string or null}`: 1 to 200 answers, each for an open question, each with an option of that question or a text (1 to 2000 characters) or both; `note` at most 4000. Under the registry lock: write each answer into `questions.json` (`status` `answered`, `answer` `{"option", "text", "at"}`), `git add questions.json`, commit `answers: round <n>` (author: the repository's configured identity), post the REVIEW message, set `stage` `review` and `round` + 1. A failure to post leaves the file committed and says so; a second run with the same file posts and does not answer twice. | `{"slug", "round": n, "answered": n, "commit": sha, "seq": n}` |
 | `idea plan --slug S` | Allowed in stage `idea`, `clarifications` or `review` with a valid queue. Each open question becomes `assumed` (`answer.option` = the recommended option, or null) and is committed (`assumptions: plan`); post the PLAN message; set `stage` `plan`. With `blockingOpen` > 0 it needs `--force` and says how many blocking questions it will assume. | `{"slug", "assumed": n, "seq": n}` |
-| `idea approve --slug S` | Allowed when `process.action` is `approve`. Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. | `{"slug", "commit": sha, "seq": n}` |
+| `idea approve --slug S` | Allowed when `process.action` is `approve`. Post the APPROVED message; set `stage` `approved`, `status` `approved`, `approvedCommit` = HEAD of the planning folder. |  `{"slug", "commit": sha, "seq": n}` |
+
+`idea approve` also removes `amending`. `idea amend` opens the approved plan again (12.33).
 
 **Stage messages** (`<pm>` = the lead's handle; exact text, `<...>` filled in; a message
 over 8000 characters is cut in the answer list with a line `(N more: see questions.json)`).
@@ -3067,6 +3070,7 @@ With one problem the message says `has 1 problem`. `<entry>` is the `name` of th
 | An unknown name | `<entry>: needs "<name>", which is no entry` |
 | A bad visibility | `<entry>: visibility "<value>" is not private, internal, public or mirrored` |
 | A bad branch model | `<entry>: branch_model "<value>" is not trunk or dev-and-live` |
+| A bad `retired` (12.33) | `<entry>: retired is not true or false` |
 
 #### The client of an entry
 
@@ -3116,7 +3120,7 @@ Output:
  "clients": [{"slug", "githubOwner", "new": bool}],
  "repositories": [{"name", "slug", "repository", "client", "path", "visibility", "branchModel",
                    "features": [...], "sharedFeatures": [...], "needs": [...], "neededBy": [...],
-                   "state": "create"|"empty"|"project"|"refused", "reason": null or text}]}
+                   "state": "create"|"empty"|"project"|"retired"|"refused", "reason": null or text}]}
 ```
 
 - `clients` lists each client of the listed entries once. `githubOwner` is the stored value, so it
@@ -3136,6 +3140,7 @@ of the idea.
 | `project` | A project of this idea names the repository. `gh` is not asked. |
 | `create` | The repository does not exist. |
 | `empty` | It exists and has no commit. Or it has one branch with one commit, `README.md` is its only file, and GitHub made the commit: `committer.login` is `web-flow` and the first line of the message is `Initial commit`. Or its newest commit is the seed of this idea (12.32): a hand-off stopped before it made the project. |
+| `retired` | The entry has `"retired": true` (12.33). `gh` is not asked. |
 | `refused` | It cannot be used. `reason` says why. |
 
 | Reason | Text |
@@ -3176,7 +3181,7 @@ from the plan. The operator made each of them by hand.
 
 #### `projects.py idea hand-off --slug S [--only NAME,...] [--discord-create]`
 
-The command makes a project of each entry of the layout, in the order of the file. It makes no
+The command makes a project of each entry of the layout that is not retired (12.33), in the order of the file. It makes no
 scaffold and no code. The checks are those of 12.31, for all entries before the first write. These
 refusals come next, each with exit 1 and before any write:
 
@@ -3255,7 +3260,7 @@ link is refused: `<path> is a symbolic link in the repository`.
 
 #### The end, and a second run
 
-When every entry of the layout has a project, the status of the idea is `handed-off` and
+When every entry of the layout that is not retired has a project, the status of the idea is `handed-off` and
 `handedOffCommit` is the commit of the plan. A second run without a change writes nothing and lists
 every entry in `skipped`.
 
@@ -3369,7 +3374,102 @@ No test reads a real idea. GitHub is a folder of bare repositories behind the fa
 
 ### 12.33 Changing an approved plan
 
-Reserved for issue #28. Not built yet.
+Cause (issue #28): after `idea approve`, the commands `idea answer`, `idea plan` and `idea continue`
+refuse. A plan with a mistake could not be changed through the process.
+
+Owner decision (2026-12-25, issue #4): `idea amend` is the only way to change an approved plan,
+before and after the hand-off, from the command line and from the page (12.34).
+
+#### `projects.py idea amend --slug S (--text T | --text-file F)`
+
+It is allowed when the status of the idea is `approved` or `handed-off` and the team is idle. The
+text is the change that the operator wants, 1 to 4000 characters. It follows the rules of `idea say`:
+one of `--text` and `--text-file`, and no space at either end. The command does these steps:
+
+1. It posts the AMEND message to the room of the idea.
+2. It stores `status` `planning`, `stage` `plan`, `round` one higher, and
+   `amending: {"commit": <the last approved commit>, "handedOff": bool}`. `handedOff` is true when
+   the idea was handed off before, also when a later approval set the status `approved` again.
+
+`projects` and `approvedCommit` stay. Output: `{"slug", "round", "commit": <the approved commit>, "seq"}`.
+
+The refusals, in this order. Each one is exit 1, and nothing is posted or stored:
+
+| Refusal | Text |
+|---|---|
+| Another status | `idea 'inventory' is 'planning'; an amendment is for an approved plan` |
+| The team works | `the team is still working` |
+| The room cannot be read | the warning of 12.3 |
+| An empty text | `the change is empty` |
+| A longer text | `the change must be 1 to 4000 characters` |
+| No text option, or both | `give --text or --text-file`, `give --text or --text-file, not both` |
+
+When the message cannot be posted, nothing is stored. The event id comes from the new round and the
+message. So when the store fails after the post, a second run with the same text posts no second
+message.
+
+AMEND (`<N>` is the new `round`, `<sha>` the approved commit, `<pm>` the lead's handle):
+
+```
+[Planning process: stage Plan, amendment <N>]
+The plan was approved at commit <sha>. The operator wants to change it:
+
+<text>
+
+@<pm> do this: 1. Revise the spec package and docs/specs/repositories.json for this change only, and add a line to the Changelog of spec.md. 2. Ask by @mention only the members whose area the change touches, for objections that block it: one reply each. 3. Add to questions.json each new question that the operator must decide, and commit. 4. Keep the name of each repository that is there. A repository that goes away stays in repositories.json with "retired": true. 5. While a question is open, leave the spec status at draft and post every open question in full. When none is open, set the spec status to review, render spec.html and post what changed in at most 200 words. End with: "Approve the plan on the Projects page, or tell me what to change."
+```
+
+With a challenger in the room, the challenge round of 12.14 follows, as in the stage Plan.
+
+#### After the amendment
+
+The rest is the process of 12.8 and 12.13. The lead revises the plan. The operator answers new
+questions with `idea answer`, and `idea approve` approves the plan. `idea approve` sets `status`
+`approved` and `approvedCommit`, and removes `amending`. When the idea was handed off before, the next
+`idea hand-off` (12.32) makes the new repositories and replaces the copy of the main plan in each
+project. `projects` stays through all of it. `idea amend` writes into no project.
+
+`process` of an idea that is not amended: with the status `approved`, `action` `hand-off` and
+`waitingOn` `you`. With the status `handed-off`, `action` `none`, `waitingOn` `nobody` and `stage`
+`approved`.
+
+The planning guard (12.6) needs no new rule. The status of an amended idea is `planning`, so a room
+turn can write in its folder again.
+
+#### A retired repository
+
+An entry of the layout can have `"retired": true`. 12.31 reads and checks it like every entry. A
+value that is not a boolean is the problem `<entry>: retired is not true or false`.
+
+- The entry gets no repository, no client and no `gh` call.
+- Its `state` is `retired`, and its `reason` is null. `client` and `path` are those of its project,
+  or null without one. `clients` does not list a client for it.
+- Its project stays as it is. It gets no new copy of the main plan.
+- `idea hand-off` lists it in `skipped`. The idea can be `handed-off` without a project for it.
+
+#### The route
+
+`POST /ideas/{slug}/amend` with the body `{"text"}`. The text goes to the script in a file.
+
+| Status | When |
+|---|---|
+| 400 | a bad slug, an unknown key or a bad text: not 1 to 4000 characters, or a control character |
+| 409 | another status of the idea, or the team works |
+| 502 | the room cannot be read |
+
+#### Tests
+
+No test reads a real idea or a real room.
+
+- `tests/test_ideas.py` `AmendTests`: the exact message with and without a challenger, the whole
+  entry, a text from a file, each refusal, a failed post, a second run after a failed store,
+  `idea answer` and `idea approve` afterwards, and the whole `process` object of both statuses.
+- `tests/test_handoff.py` `AmendedPlan`: hand-off, amendment, one more repository, approval,
+  hand-off; the dry run names the new commit, and every copy equals the plan. `RetiredDryRun` and
+  `RetiredHandOff`: a retired entry.
+- `tests/test_planning_guard.py` `FileRule`: a room turn writes in the folder of an amended idea, and
+  not in the folder of a handed-off one.
+- `tests/test_idea_routes.py` `AmendRoute`: the arguments, the file, each 400 and each status.
 
 ### 12.34 The page: hand-off and amendment
 
