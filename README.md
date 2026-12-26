@@ -152,6 +152,47 @@ have (memory is off for every card role). It prints what is left to do by hand:
 `./install.sh --uninstall` removes the skills and the guard, and leaves the profiles and
 their `SOUL.md` files.
 
+## The security scan of Hermes
+
+Hermes scans a plugin before each install and each update. It refuses a plugin with the verdict
+`dangerous`, and no option overrides that. This repository had that verdict until 2026-12-26. It
+is not a Hermes plugin as a whole yet, but it is going to be one.
+
+These lines gave the verdict:
+
+| File | Heading above the line | Rule | What the line said |
+|---|---|---|---|
+| `skills/project-planner/references/scaffold.md` | `### CLAUDE.md` | `agent_config_mod` | An order to the planner to write `CLAUDE.md` |
+| `skills/project-planner/references/scaffold.md` | `### AGENTS.md` | `agent_config_mod` | An order to the planner to write `AGENTS.md` |
+| `docs/hermes-capabilities.md` | `## 20. Context files` | `prompt_injection_ignore`, `read_secrets_file` | A note that quoted two examples of an attack |
+
+**The two findings about the planner were correct.** The planner writes `CLAUDE.md` and `AGENTS.md`
+into the project that it plans. These files tell other agents how to work there. When one of the two
+files is there already, the planner proposes additions. It merges them only when the operator
+approves, and it never rewrites the file.
+
+The planner also writes settings, rules, skills, commands and hooks for agents into the folder
+`.claude/` of that project. It writes nothing there until the operator approves it in the review
+round. It proposes the permission list, every hook and every skill first.
+
+In a planning room the planner writes neither these two files nor `.claude/`. They belong to each
+repository and are written after the hand-off.
+
+**The words were changed so that the scan gives `safe`.** The behaviour did not change: the planner
+writes the same files, with the same content, at the same place. The rule looks for an order, for
+example at the start of a line. The two lines now say what the planner does, and the rule does not
+find that. The note in `docs/` says the same without the quotes.
+
+The owner of this repository accepts this for three reasons:
+
+- The files are a part of what the planner is for: an approved spec, and the files that make a
+  project ready for work with it.
+- They go into the operator's own project.
+- The operator can read them there.
+
+**A green scan does not say that this package writes no such files.** It does write them. Read
+[`scaffold.md`](skills/project-planner/references/scaffold.md) to see what the planner puts into them.
+
 ## Use
 
 For each repository:

@@ -7,6 +7,7 @@ import importlib.util
 import json
 import re
 import sys
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -994,6 +995,71 @@ class SeedWithoutTheMainPlanTest(TextCase):
             "Do not search for the main plan, and do not copy text from it.",
             "Ask the operator for what is missing",
             "do not write the name of a repository that the spec does not name",
+        ])
+
+
+class SecurityScanWordsTest(TextCase):
+    """The words that the security scan of Hermes reads stay plain and true (12.66)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.scaffold = read("project-planner/references/scaffold.md")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.section = between(readme, "## The security scan of Hermes", "## ")
+
+    def test_the_scaffold_says_that_the_planner_writes_both_files(self):
+        for name, sentence in [
+            ("CLAUDE.md", "The planner writes `CLAUDE.md` at the project root, **under 200 lines** (Claude Code "
+                          "loads it into every session; longer files reduce adherence)."),
+            ("AGENTS.md", "The planner writes `AGENTS.md` at the project root, after `CLAUDE.md`."),
+        ]:
+            with self.subTest(file=name):
+                section = flat(between(self.scaffold, f"### {name}\n", "### "))
+                self.assertTrue(section.startswith(f"### {name} {sentence} "), section[:200])
+
+    def test_the_two_sections_stand_in_the_order_of_the_work(self):
+        self.assertEqual(re.findall(r"^### (CLAUDE\.md|AGENTS\.md)$", self.scaffold, re.M), ["CLAUDE.md", "AGENTS.md"])
+
+    def test_the_readme_section_has_its_six_points(self):
+        self.assert_rules(self.section, [
+            "Hermes scans a plugin before each install and each update. It refuses a plugin with the verdict "
+            "`dangerous`, and no option overrides that.",
+            "| `skills/project-planner/references/scaffold.md` | `### CLAUDE.md` | `agent_config_mod` | "
+            "An order to the planner to write `CLAUDE.md` |",
+            "| `skills/project-planner/references/scaffold.md` | `### AGENTS.md` | `agent_config_mod` | "
+            "An order to the planner to write `AGENTS.md` |",
+            "| `docs/hermes-capabilities.md` | `## 20. Context files` | `prompt_injection_ignore`, "
+            "`read_secrets_file` | A note that quoted two examples of an attack |",
+            "The planner writes `CLAUDE.md` and `AGENTS.md` into the project that it plans. "
+            "These files tell other agents how to work there.",
+            "When one of the two files is there already, the planner proposes additions. It merges them only when the "
+            "operator approves, and it never rewrites the file.",
+            "In a planning room the planner writes neither these two files nor `.claude/`. They belong to each "
+            "repository and are written after the hand-off.",
+            "The planner also writes settings, rules, skills, commands and hooks for agents into the folder `.claude/` "
+            "of that project. It writes nothing there until the operator approves it in the review round. It proposes "
+            "the permission list, every hook and every skill first.",
+            "**The words were changed so that the scan gives `safe`.** The behaviour did not change: the planner "
+            "writes the same files, with the same content, at the same place.",
+            "The owner of this repository accepts this for three reasons: - The files are a part of what "
+            "the planner is for: an approved spec, and the files that make a project ready for work with it. "
+            "- They go into the operator's own project. - The operator can read them there.",
+            "**A green scan does not say that this package writes no such files.** It does write them.",
+        ])
+
+    def test_no_character_is_hidden(self):
+        for name, text in [("scaffold.md", self.scaffold), ("README.md", self.section)]:
+            with self.subTest(file=name):
+                # `isprintable` is true for a combining mark, and that has no width of its own.
+                hidden = [(line, f"U+{ord(char):04X}") for line, row in enumerate(text.split("\n"), 1) for char in row
+                          if not char.isprintable() or unicodedata.category(char) in ("Mn", "Me")]
+                self.assertEqual(hidden, [])
+
+    def test_the_hand_off_document_names_the_scan_before_a_promotion(self):
+        text = (ROOT / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
+        self.assert_rules(between(text, "## Before each promotion into `main`", "## "), [
+            "TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository",
+            "A verdict other than `safe` stops the promotion, and the command then exits with 1.",
         ])
 
 

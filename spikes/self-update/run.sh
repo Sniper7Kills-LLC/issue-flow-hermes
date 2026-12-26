@@ -3,6 +3,8 @@
 #
 # Usage: TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh [part ...]
 # Parts: small, folder, idle, widen, broken, adopt, repository. Without a part, all of them run.
+# The part `repository` is the step before each promotion into main (contract 12.66). It exits with 1 when the
+# security scan of Hermes does not give `safe` for the commit that is checked out.
 #
 # HERMES_HOME of the calling shell can be a live profile. So the script makes a new folder below TMPDIR,
 # puts HOME and HERMES_HOME into it, and refuses a folder below /home/hermes. Each command runs with an
@@ -231,33 +233,28 @@ part_adopt() {
 }
 
 part_repository() {
-  title "repository: this repository as a plugin, as it is"
+  title "repository: the scan of the commit that is checked out"
   prepare_small
-  local copy="$spike/issue-flow" row where
+  local copy="$spike/issue-flow" verdict
   boxed git clone -q --no-hardlinks "$root" "$copy"
   boxed git -C "$copy" checkout -q -B main
   boxed git -C "$copy" config uploadpack.allowFilter true
   echo "commit $(git -C "$copy" rev-parse HEAD), $(git -C "$copy" ls-files | wc -l) files"
-  show hermes plugins install "file://$copy" --force --no-enable | grep -vE "^ +(MEDIUM|LOW) "
-  show hermes spike-scan "$copy" | tee "$spike/scan.txt"
-  for row in hooks scripts skills/issue-flow-pm/scripts plugins/issue-flow-projects plugins/issue-flow-oversight; do
-    show hermes spike-scan "$copy/$row"
-  done
-  title "repository: only a folder"
-  show hermes plugins install "file://$copy#plugins/issue-flow-projects" --force --no-enable
-  show hermes plugins install "file://$copy#plugins/issue-flow-oversight" --force --no-enable
-  ls -A "$HERMES_HOME/plugins"
-  # Only in the copy: what is left when the lines of the findings are not there, and a plugin.yaml is.
-  title "repository: a plugin.yaml at the top, and without the lines that the scan refuses"
-  grep -oE '^(critical|high) [^ ]+ .*:[0-9]+$' "$spike/scan.txt" | sed -E 's/^[^ ]+ [^ ]+ //' | sort -u -t: -k1,1 -k2,2nr | while read -r where; do
-    echo "without $where"; sed -i "${where##*:}d" "$copy/${where%:*}"
-  done
+  # The repository has no plugin.yaml at the top yet, and Hermes installs nothing without one.
+  # Only these two files are new in the copy. Every line of the repository is in the scan.
   write_plugin "$copy" issue-flow 0.1
   commit "$copy" "a plugin at the top"
-  show hermes spike-scan "$copy"
+  show hermes spike-scan "$copy" | tee "$spike/scan.txt"
+  # No verdict at all, for example after an error of the scan, is not `safe` either.
+  verdict="$(sed -nE 's/^plugin-guard-[^ ]+: ([a-z]+), .*$/\1/p' "$spike/scan.txt")"
+  if [ "$verdict" != safe ]; then
+    echo "run.sh: the verdict of the scan is ${verdict:-missing}, not safe. Do not promote this commit into main." >&2
+    exit 1
+  fi
+  title "repository: the install, and the update to the next version"
   show hermes plugins install "file://$copy" --enable
   show hermes plugins list --user --plain
-  echo "from the top: $(cd "$HERMES_HOME/plugins/issue-flow" && ls -d .git install.sh plugins/issue-flow-projects skills | tr '\n' ' ')"
+  echo "from the top: $(cd "$HERMES_HOME/plugins/issue-flow" 2>/dev/null && ls -d .git install.sh plugins/issue-flow-projects skills | tr '\n' ' ')"
   write_plugin "$copy" issue-flow 0.2; commit "$copy" "the next version"
   tick
   version_of issue-flow
