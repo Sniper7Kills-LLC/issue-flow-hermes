@@ -514,8 +514,8 @@ class WriteBase(HandOffBase):
         self.github_root = self.tmp / "github"
         self.github_root.mkdir()
         git = self.tmp / "git"
-        # `git remote get-url` shows a URL after `insteadOf`, so that call must not have it.
-        git.write_text('#!/bin/sh\ncase " $* " in *" remote get-url "*) exec git "$@";; esac\n'
+        # These two calls show a URL after `insteadOf`, so they must not have it.
+        git.write_text('#!/bin/sh\ncase " $* " in *" remote get-url "*|*" ls-remote --get-url "*) exec git "$@";; esac\n'
                        f'exec git -c "url.{self.github_root}/.insteadOf=https://github.com/" "$@"\n')
         git.chmod(0o755)
         self.env.update(FAKE_GH_ROOT=str(self.github_root), ISSUE_FLOW_GIT_BIN=str(git))
@@ -2459,6 +2459,8 @@ class PushAddress(ReadersBase):
                "https://github.com/acme/other")
         yield (f'[url "{self.github_root}/acme/other"]\n\tpushInsteadOf = https://github.com/acme/vault-core\n',
                f"{self.github_root}/acme/other.git")
+        yield ('[url "https://github.com/acme/other"]\n\tpushInsteadOf = https://github.com/acme/vault-core\n',
+               "https://github.com/acme/other.git")
         # Contract 12.64: a token can stand in the query.
         yield remote + "\tpushurl = https://github.com/acme/other?access_token=secret\n", "https://github.com/acme/other"
         yield remote + '\tpushurl = "https://github.com/acme/other#secret"\n', "https://github.com/acme/other"
@@ -2585,8 +2587,8 @@ class OtherRepository(ReadersBase):
         self.config.write_text(self.plain)
         self.wrapper.write_text(self.git_text)
 
-    def refused_for_each_address(self):
-        before = self.refs()
+    def refused_for_each_address(self, who):
+        """`who` reads the other repository. The dry run has the row, and the hand-off writes nothing."""
         for address, shown in (
                 ("https://github.com/acme/web-kit", "https://github.com/acme/web-kit.git"),
                 ("git@github.com:acme/web-kit", "github.com:acme/web-kit.git"),
@@ -2595,23 +2597,55 @@ class OtherRepository(ReadersBase):
                 ("https://github.com/acme/web-kit#secret", "https://github.com/acme/web-kit")):
             with self.subTest(address=address):
                 self.instead(address, self.OTHER)
+                reason = (f"{who} reads another repository than acme/vault-core: {shown}; look for insteadOf in the git "
+                          "configuration")
+                before, calls = self.snapshot(), len(self.gh_calls())
+                rows = self.ok(*self.ONLY, "--dry-run")["repositories"]
+                self.assertEqual([(row["name"], row["state"], row["reason"]) for row in rows],
+                                 [("vault-core", "refused", reason)])
                 r = self.cli(*self.ONLY)
-                reason = (f"the clone at {self.clone_path} reads another repository than acme/vault-core: {shown}; look "
-                          "for insteadOf in the git configuration")
-                self.assertEqual((r.returncode, r.stderr), (
-                    1, f"projects.py: vault-core: {reason}; 0 of 1 repositories are done; run the same command again "
-                       "to continue\n"))
-                self.assertEqual(json.loads(r.stdout)["failed"], {"name": "vault-core", "reason": reason})
-                self.assertEqual(self.refs(), before)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: vault-core: {reason}\n"))
+                self.assertEqual(self.snapshot(), before)       # the repositories on GitHub are among these files
+                self.assertNotIn("create", [call[1] for call in self.gh_calls()[calls:]])
         self.no_redirect()
 
-    def test_a_new_clone_and_one_that_was_there_before(self):
-        """The first address finds no clone, and each later one finds the clone of the first."""
-        self.empty(self.MINE, "private")
-        self.assertFalse(self.clone_path.exists())
-        self.refused_for_each_address()
+    def test_no_repository_and_no_clone(self):
+        self.refused_for_each_address("git")
+        self.assertFalse(self.bare(self.MINE).exists() or self.clone_path.exists())
         self.assertEqual(self.ok(*self.ONLY)["done"], ["vault-core"])
         self.assertTrue(self.with_copy_of_mine())
+
+    def test_an_empty_repository_without_a_clone(self):
+        self.empty(self.MINE, "private")
+        self.refused_for_each_address("git")
+        self.assertFalse(self.clone_path.exists())
+        self.assertEqual(self.ok(*self.ONLY)["done"], ["vault-core"])
+
+    def test_a_clone_that_was_there_before(self):
+        self.empty(self.MINE, "private")
+        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "clone", "https://github.com/acme/vault-core.git",
+                        str(self.clone_path)], env=self.env, check=True, capture_output=True)
+        self.refused_for_each_address(f"the clone at {self.clone_path}")
+        self.assertEqual(self.ok(*self.ONLY)["done"], ["vault-core"])
+        self.assertTrue(self.with_copy_of_mine())
+
+    def test_a_rule_that_holds_only_in_the_new_clone(self):
+        """The dry run cannot see it, so the check directly after the clone stops the entry."""
+        self.empty(self.MINE, "private")
+        rule = self.tmp / "rule"
+        rule.write_text('[url "https://github.com/acme/web-kit"]\n\tinsteadOf = https://github.com/acme/vault-core\n')
+        self.config.write_text(f'{self.plain}[includeIf "gitdir:{self.clone_path}/"]\n\tpath = {rule}\n')
+        self.assertEqual(self.ok(*self.ONLY, "--dry-run")["repositories"][0]["state"], "empty")
+        before = self.refs()
+        r = self.cli(*self.ONLY)
+        reason = (f"the clone at {self.clone_path} reads another repository than acme/vault-core: "
+                  "https://github.com/acme/web-kit.git; look for insteadOf in the git configuration")
+        self.assertEqual((r.returncode, r.stderr), (
+            1, f"projects.py: vault-core: {reason}; 0 of 1 repositories are done; run the same command again to "
+               "continue\n"))
+        self.assertEqual(json.loads(r.stdout)["failed"], {"name": "vault-core", "reason": reason})
+        self.assertTrue(self.clone_path.exists())
+        self.assertEqual(self.refs(), before)
 
     def with_copy_of_mine(self):
         self.assertEqual(self.plan_files(self.OTHER), [])
@@ -2620,9 +2654,15 @@ class OtherRepository(ReadersBase):
     def test_the_clone_of_a_project(self):
         self.ok(*self.ONLY)
         self.new_plan()
-        self.refused_for_each_address()
+        self.refused_for_each_address(f"the clone at {self.clone_path}")
         self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
         self.assertTrue(self.with_copy_of_mine())
+
+    def test_a_project_without_a_clone_here(self):
+        self.ok(*self.ONLY)
+        self.new_plan()
+        self.clone_path.rename(self.tmp / "away")
+        self.refused_for_each_address("git")
 
     def test_the_clone_of_a_project_of_another_machine(self):
         """Not even a fetch writes into the clone."""
@@ -2630,7 +2670,7 @@ class OtherRepository(ReadersBase):
         self.new_plan()
         self.edit_registry(lambda data: data["projects"][0].update(owner="ssh:box"))
         before = self.git("for-each-ref", cwd=self.clone_path)
-        self.refused_for_each_address()
+        self.refused_for_each_address(f"the clone at {self.clone_path}")
         self.assertEqual(self.git("for-each-ref", cwd=self.clone_path), before)
         self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
 

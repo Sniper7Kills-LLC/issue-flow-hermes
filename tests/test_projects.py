@@ -1974,6 +1974,18 @@ class ScrubbedMessages(RemoteBase):
                          "https://***@host.example/a/b.git, not of https://***@host.example/a/c.git; the clone at "
                          f"{repo} was left in place, run the same command again to continue\n")
 
+    def test_a_secret_in_the_query_or_the_fragment(self):
+        """Contract 12.64."""
+        for number, secret in enumerate(("?access_token=secret", "#secret")):
+            with self.subTest(secret=secret):
+                repo = self.make_repo(f"q{number}", remote=f"https://host.example/a/b{secret}")
+                self.assertEqual(
+                    self.fails("add", "--slug", "r", "--client", "a", "--clone", f"https://host.example/a/c{secret}",
+                               "--dest", str(repo)),
+                    f"projects.py: clone destination {repo} exists and is not empty: it is a clone of "
+                    f"https://host.example/a/b, not of https://host.example/a/c; the clone at {repo} was left in place, "
+                    "run the same command again to continue\n")
+
     def test_a_line_of_another_machine(self):
         self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR=f"fatal: cannot open {self.URL.format('x')} now")
         self.assertEqual(self.status()["error"], "fatal: cannot open https://***@host.example/x now")
@@ -2204,6 +2216,21 @@ class ParsingHelpers(unittest.TestCase):
                             ("a https://u:p" + "@s@s@h/x b://k" + "@h/y@z c@d", "a https://***@h/x b://***@h/y@z c@d"),
                             ("https://host/a@b", "https://host/a@b"), ("git@host:a/b.git", "git@host:a/b.git")):
             self.assertEqual(m.scrub(text), shown)
+
+    def test_scrub_takes_the_query_and_the_fragment_out(self):
+        """Contract 12.64. What closes the URL in the sentence stays."""
+        m = load_module()
+        url = "https://github.com/acme/other"
+        for secret in ("?access_token=abc", "#abc", "?a=b;c,d&e=f#g", "?next=https://h/x?token=abc", "?"):
+            for end in ("; not", ", not", ".", ")", "'", '"', "': not", "", " not"):
+                with self.subTest(secret=secret, end=end):
+                    self.assertEqual(m.scrub(f"see {url}{secret}{end}"), f"see {url}{end}")
+        for text, shown in ((f"{url}?a=b\n{url}#c d", f"{url}\n{url} d"),
+                            ("https://user:p" + "@ss@host/x?token=abc; not", "https://***@host/x; not"),
+                            ("ssh://git@host/a/b?c", "ssh://***@host/a/b"),
+                            ("is it #5? yes", "is it #5? yes"), (f"{url} #5? yes", f"{url} #5? yes")):
+            with self.subTest(text=text):
+                self.assertEqual(m.scrub(text), shown)
 
     def test_the_host_of_a_url_with_an_at_sign_in_the_password(self):
         m = load_module()

@@ -181,11 +181,19 @@ class ProjectsError(Exception):
 
 # ---- process helpers ------------------------------------------------------------------------
 
-def scrub(text):
-    """Hide credentials in a URL (`https://user:token@host`) before the text is printed.
+AFTER_URL = ";:,.)]}>'\"`"       # what can close a URL in a sentence
 
-    The user part ends at the last `@` before the path: a password can hold an `@` that is not escaped."""
-    return re.sub(r"(://)[^/\s]+@", r"\1***@", text)
+
+def scrub(text):
+    """Hide credentials in a URL (`https://user:token@host/x?token=y`) before the text is printed.
+
+    The user part ends at the last `@` before the path: a password can hold an `@` that is not escaped.
+    The query and the fragment are taken out, because a token can stand there (contract 12.64)."""
+    def without_query(match):
+        rest = match.group(2)       # up to the next white space, so it can hold the punctuation of the sentence
+        return match.group(1) + rest[len(rest.rstrip(AFTER_URL)):]
+
+    return re.sub(r"(://[^\s?#]*)[?#](\S*)", without_query, re.sub(r"(://)[^/\s]+@", r"\1***@", text))
 
 
 def hermes_bin():
@@ -3280,15 +3288,35 @@ def shown_address(url):
     return re.sub(r"^(?:([a-z][a-z0-9+.-]*://).*@|[^@/]+@(?=[^:/]+:))", r"\1", head, flags=re.I)
 
 
-def refuse_other_repository(path, repository):
-    """Refuse a clone whose `origin` is not `owner/name` on GitHub (contract 12.64).
+def other_repository(who, reads, repository):
+    """Why `who` must not be used for `owner/name` on GitHub, or None. `reads` is the address after `insteadOf`.
 
-    `insteadOf` in the git configuration can send each read and each push of the clone to another repository.
+    `insteadOf` in the git configuration can send each read and each push to another repository (contract 12.64).
     """
-    reads = origin_url(path) or ""          # as git uses it, so after `insteadOf`
-    if not names_one_repository(reads, clone_url(repository)):
-        raise ProjectsError(f"the clone at {path} reads another repository than {repository}: {shown_address(reads)}; "
-                            "look for insteadOf in the git configuration")
+    if names_one_repository(reads, clone_url(repository)):
+        return None
+    return (f"{who} reads another repository than {repository}: {shown_address(reads)}; "
+            "look for insteadOf in the git configuration")
+
+
+def other_address(path, repository):
+    """Why a hand-off would use another repository than `owner/name`, or None. It writes nothing and opens no connection.
+
+    A clone at `path` decides. Without one, git says which address it would clone.
+    """
+    reads = origin_url(path) if is_git_repo(path) else None
+    if reads:
+        return other_repository(f"the clone at {path}", reads, repository)
+    # In `/`, so that the configuration of no repository counts.
+    reads = run([git_bin(), "ls-remote", "--get-url", clone_url(repository)], cwd="/").stdout.strip()
+    return other_repository("git", reads, repository)
+
+
+def refuse_other_repository(path, repository):
+    """Refuse a clone whose `origin` is not `owner/name` on GitHub (contract 12.64)."""
+    reason = other_repository(f"the clone at {path}", origin_url(path) or "", repository)
+    if reason:
+        raise ProjectsError(reason)
 
 
 def refuse_other_push_address(path):
@@ -5643,14 +5671,17 @@ def entry_state(data, idea, entry, path):
         return "retired", None, project and project.get("path"), None
     if project:
         try:
-            return "project", None, project.get("path"), view_repository(repository)[1]
+            visibility = view_repository(repository)[1]
         except ProjectsError as error:
             return "refused", str(error), project.get("path"), None
+        reason = other_address(Path(project.get("path") or ""), repository)
+        return ("refused" if reason else "project"), reason, project.get("path"), visibility
     state, visibility = repository_state(repository, idea["slug"])
     if state == "commits":
         return "refused", f"{repository} exists and has commits; it is not a project of this idea", path, visibility
     visibility = visibility or entry["visibility"]
-    reason = more_open(entry, visibility) or taken_by_another(data, entry, path)
+    reason = (more_open(entry, visibility) or taken_by_another(data, entry, path)
+              or other_address(Path(path), repository))
     return ("refused" if reason else state), reason, path, visibility
 
 

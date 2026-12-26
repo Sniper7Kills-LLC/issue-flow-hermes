@@ -3454,6 +3454,8 @@ of the idea.
 | Another project has the repository | `<owner>/<name> is the repository of the project '<slug>'` |
 | An empty repository that more people can read than the layout says, because the seed holds files of the plan | `<owner>/<name> is <visibility>, but the layout says <visibility>` |
 | The visibility of the repository of a project cannot be read (12.54) | `cannot read the repository <owner>/<name>: <why>` |
+| The clone that is there reads another repository (12.64) | `the clone at <path> reads another repository than <owner>/<name>: <address>; look for insteadOf in the git configuration` |
+| There is no clone, and git would clone another repository (12.64) | `git reads another repository than <owner>/<name>: <address>; look for insteadOf in the git configuration` |
 
 The command reads GitHub with these calls, all of them reads:
 `gh repo view <owner>/<name> --json isEmpty,visibility`, and for a repository that is not empty
@@ -3512,7 +3514,7 @@ Each step sees by itself that it is done, so each is safe to run again.
 2. **The repository**, when it is not there: `gh repo create <owner>/<name> --<visibility>
    --add-readme`, as `add --create-repo` does. A used clone path is refused before that.
 3. **The clone** at `<data dir of the client>/<client>/<slug>`, as `add --clone` does. A clone of the
-   same repository that is there is taken. A clone that reads another repository is a failure (12.64).
+   same repository that is there is taken. A new clone that reads another repository is a failure (12.64).
 4. **The seed**: one commit `spec: seed from <idea slug> at <sha7>` on the default branch, pushed. The
    visibility on GitHub is read directly before it (12.54). The more open one of it and the layout decides (12.57).
    A repository without a commit gets the branch that its clone names. When the newest commit of
@@ -4972,6 +4974,7 @@ be read`. `slug`, `owner` and `card` in the output of `parked show` are always t
 **A password in a URL.** `scrub()` replaces everything between `://` and the last `@` before the next `/`
 or white space with `***`. `https://user:p@ss@host/x` becomes `https://***@host/x`. The host of a remote URL
 is read in the same way. So `cannot tell the forge for host 'host'` does not hold a part of the password.
+`scrub()` also takes the query and the fragment out of a URL (12.64).
 
 **Texts.** README has the section "Two machines". The header of `install.sh`, the note of `--uninstall`,
 the docstring of `projects.py` and `session-config.md` say what is true now. Sections 10.2, 12.20 to 12.23
@@ -6624,9 +6627,9 @@ refused merge and the deploy of a promotion.
 
 ### 12.64 What the review of #119 found in the hand-off
 
-This section extends 12.31, 12.32, 12.56, 12.57, 12.59 and 12.61.
+This section extends 12.31, 12.32, 12.44, 12.56, 12.57, 12.59 and 12.61.
 
-**Causes** (issue #122, findings S1 to S4 of the review of #119).
+**Causes** (issue #122, findings S1 to S4 of the review of #119, and #121 with the same findings).
 
 1. The lead committed a draft with a private entry and its feature file. Then the entry was deleted before the
    first approval, and the file stayed. The copy of the plan holds each file below `docs/specs/features/`. No
@@ -6675,21 +6678,36 @@ The skill `project-planner` says that each feature file belongs to at least one 
 
 #### The repository of a clone
 
-A hand-off compares the fetch address of `origin` with the repository of the entry. `git remote get-url origin`
-gives that address as git uses it, so after `insteadOf`. The rule is the one of 12.59: the same host, owner and
-name, without case and without `.git`. HTTPS and SSH addresses of one repository are the same. When they differ,
-the entry fails, and nothing is written into the clone or pushed:
+A hand-off compares the address that git reads with the repository of the entry. The rule is the one of 12.59: the
+same host, owner and name, without case and without `.git`. HTTPS and SSH addresses of one repository are the same.
+
+The dry run makes this comparison for each entry that is not retired. It needs no network and writes nothing:
+
+- When a clone is there, `git remote get-url origin` in it gives the address as git uses it, so after `insteadOf`.
+- Without a clone, `git ls-remote --get-url <clone url of the entry>` gives it. The command runs in `/`, so the
+  configuration of no repository counts. This is so for a project that has no clone here, too.
+
+When the address names another repository, the row has the state `refused`. The reason is one of these two, the
+first one with a clone and the second one without:
 
 ```
 the clone at /srv/x/vault-core reads another repository than acme/vault-core: https://github.com/acme/web-kit; look for insteadOf in the git configuration
+git reads another repository than acme/vault-core: https://github.com/acme/web-kit; look for insteadOf in the git configuration
 ```
 
-- For a new project, the check comes directly after the clone. For a clone that was there before, it comes first,
-  so this text replaces the one of `add --clone` on another clone.
-- For an entry with a project, the check comes before the copy is replaced or removed.
-- For a project that left the layout, the repository is the one that the registry has for the project.
+- The other reasons of 12.31 come first.
+- The hand-off then stops before the first write, as for each refused row (12.32). It makes no repository on
+  GitHub, and it pushes nothing.
+- The hand-off compares again directly after a new clone, and in the clone of a project before the copy is
+  replaced or removed. So it finds a rule that comes after the dry run, and a rule that holds only in the clone
+  (`includeIf`). This is a failure of the entry (12.32) with the first text. Nothing is written into the clone or
+  pushed. A new repository can be there already.
+- A project that left the layout has no row. The hand-off compares its clone with the repository that the registry
+  has for it, and the failure is the same.
 - The clone stays. When it has commits of the other repository, the next run can stop with
   `the clone at <path> has work on <branch> that is not on origin; move it away first` (12.32).
+- `pushInsteadOf` does not change the address that git reads. The check of 12.59 refuses such a rule before each
+  push, so neither repository gets a commit.
 
 #### The refs of the approved commits
 
@@ -6710,9 +6728,19 @@ refs/issue-flow/approved/<full commit id>
 
 #### The address in a text
 
-The texts of 12.59 and the one above show an address without its user and password. It ends before the first `?` or
+The texts of 12.59 and the ones above show an address without its user and password. It ends before the first `?` or
 `#`. An `@` after that place can be the end of a password that holds a `?` or a `#`. Then the address is shown only
 when the part before is a host, an owner and a name, and nothing else. Otherwise the text shows `***`.
+
+`scrub()` cleans the other messages that can hold a URL (12.44). It now takes the query and the fragment out, too:
+everything from the first `?` or `#` of a URL up to the next white space. These characters at the end of that part
+stay, because they belong to the sentence: `;` `:` `,` `.` `)` `]` `}` `>` and the quotes. So
+`https://github.com/acme/other?access_token=abc; not` becomes `https://github.com/acme/other; not`. An example is
+the refusal of `add --clone` on a clone of another repository:
+
+```
+projects.py: clone destination /srv/x/b exists and is not empty: it is a clone of https://host.example/a/b, not of https://host.example/a/c; the clone at /srv/x/b was left in place, run the same command again to continue
+```
 
 #### The page
 
@@ -6721,6 +6749,10 @@ when the part before is a host, an owner and a name, and nothing else. Otherwise
 page showed the refusal as a fault of the server (status 500). The routes of the approval, of the dry run and of
 the hand-off pass the whole line on. The rule comes before those that look for words anywhere in the line, because
 the name of a file can hold any words.
+
+Status 409 also goes to a hand-off that stops because a row has one of the two reasons about another repository, as
+for the other reasons of 12.31. A failure after the first write keeps status 500 (12.32). The dry run gives such a
+row with status 200.
 
 The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json`.
 
@@ -6734,17 +6766,22 @@ The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json`.
 - `tests/test_ideas.py` `AddAgainTests`: `.git/info/grafts` hides no commit.
 - `tests/test_handoff.py` `UnnamedFile`: the dry run and the hand-off of an approved plan with such a file, with the
   whole text. No file changes and `gh` is not called.
-- `tests/test_handoff.py` `OtherRepository`: `insteadOf` from a private repository to a public one, for a new clone,
-  for one that was there before, for the clone of a project, also one of another machine, and for a project that
-  left the layout. The whole text,
-  also with a password, with `?access_token=secret` and with `#secret`. No repository gets a commit. An SSH address
-  of the same repository works.
+- `tests/test_handoff.py` `OtherRepository`: `insteadOf` from a private repository to a public one. The cases are no
+  repository on GitHub, an empty one without a clone, a clone that was there before, the clone of a project, also one
+  of another machine, and a project without a clone here. The row and the whole line of the hand-off, also with a
+  password, with `?access_token=secret` and with `#secret`. No file changes, and no repository is made. A rule that
+  holds only in the new clone, and a project that left the layout: the failure of the entry, and no repository gets
+  a commit. An SSH address of the same repository works.
 - `tests/test_handoff.py` `AddedAgain`: an approved private entry after a rewritten history, and behind a graft in a
   folder without the refs. The dry run has `copy` false, and the internal repository has no copy and no text of the
   private entry.
 - `tests/test_handoff.py` and `tests/test_transfer.py` `PushAddress`: the refusals of 12.59 with
-  `?access_token=secret` and `#secret`. What a text shows of an address.
+  `?access_token=secret` and `#secret`. What a text shows of an address. In `test_handoff.py` also `pushInsteadOf`
+  to another repository: neither repository gets a commit.
+- `tests/test_projects.py` `ParsingHelpers`: `scrub()` with a query and a fragment, and what stays after the URL.
+  `ScrubbedMessages`: the whole refusal of `add --clone` on a clone of another repository.
 - `tests/test_idea_routes.py` `PlanAndApproveRoutes` and `HandOffRoute`: status 409 and the whole line for the
-  approval, the dry run and the hand-off, also with file names that hold the words of other rules.
+  approval, the dry run and the hand-off, also with file names that hold the words of other rules. The statuses of
+  the refusals about another repository.
 - `tests/test_projects_plugin.py` `Manifest`: the version in both files.
 - `tests/test_skill_texts.py` `PlannerLayoutTest`: the sentences of the skill.

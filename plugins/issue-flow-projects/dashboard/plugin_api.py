@@ -163,6 +163,7 @@ def status_for(message):
                 r"no repository of the plan has these files: )", message) or re.search(
                 r": the clients .* name the GitHub owner |exists and has commits; it is not a project of this idea|"
                 r": \S+ is (the repository of the project '|\w+, but the layout says )|"
+                r": (git|the clone at .*) reads another repository than \S+: |"
                 r": the slug '[^']*' belongs to another project|: the path .* belongs to the project '", message):
         return 409
     if re.match(r"projects\.py: project '[^']*' on the target is (another project$|owned by )", message):

@@ -875,6 +875,12 @@ class HandOffRoute(Fake):
                 ("the plan changed while it was read; run the same command again", 409),
                 ("inventory-web: acme/inventory-web is public, but the layout says private", 409),
                 ("inventory-web: acme/inventory-web is the repository of the project 'web'", 409),
+                ("inventory-web: git reads another repository than acme/inventory-web: https://github.com/acme/web-kit; "
+                 "look for insteadOf in the git configuration", 409),
+                ("inventory-web: the clone at /x/is not valid reads another repository than acme/inventory-web: "
+                 "https://github.com/acme/web-kit; look for insteadOf in the git configuration", 409),
+                ("inventory-web: the clone at /x reads another repository than acme/inventory-web: "
+                 f"https://github.com/acme/web-kit; look for insteadOf in the git configuration; {end}", 500),
                 ("no repository named x in the layout", 400),
                 ("no idea with slug 'inventory'", 404),
                 ("cannot read the repository acme/x: gh failed: is not valid", 502),
