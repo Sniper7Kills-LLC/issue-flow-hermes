@@ -2127,8 +2127,8 @@ class MoreOpen(ReadersBase):
         self.assertEqual(self.with_copy(), self.ALL[:2])
 
 
-class EarlierPlans(ReadersBase, AmendBase):
-    """Contract 12.59: a private entry of an earlier approved plan counts as private after it is deleted."""
+class EarlierBase(ReadersBase, AmendBase):
+    """The plan of `open_layout`, approved with the commands."""
 
     # What the seed of `staff-desk` must not tell. Its own name and its own feature files are not here.
     PRIVATE = ["vault-core", "the safe door", "the safe API", "the buttons", "The stock.", "What is on the shelf",
@@ -2175,6 +2175,10 @@ class EarlierPlans(ReadersBase, AmendBase):
             with self.subTest(repository=repository, word=word):
                 self.assertIn(word.lower(), plans)          # so the search can find it
                 self.assertNotIn(word.lower(), "\n".join(texts).lower())
+
+
+class EarlierPlans(EarlierBase):
+    """Contract 12.59: a private entry of an earlier approved plan counts as private after it is deleted."""
 
     def test_a_seeded_repository_that_was_never_registered(self):
         self.fails_at_the_registration("vault-core")
@@ -2289,6 +2293,82 @@ class EarlierPlans(ReadersBase, AmendBase):
                     self.assertEqual(script.had_private(json.dumps(layout).encode(), present, lambda: "acme"), private)
         self.assertTrue(script.had_private(None, present, lambda: "acme"))
         self.assertTrue(script.had_private(b'[{"name": "a"}]', present, no_owner))
+
+
+class AddedAgain(EarlierBase):
+    """Contract 12.61: `idea add` takes over a folder, and the earlier layouts still count."""
+
+    def write_entries(self, entries):
+        (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
+        self.commit(approve=False)
+
+    def only_plan(self, entries):
+        """The operator approves these entries, and no ref reaches a layout from before them."""
+        self.git("checkout", "-q", "--orphan", "fresh", cwd=self.folder)
+        self.write_entries(entries)
+        self.git("branch", "-M", "main", cwd=self.folder)
+        return self.amend(entries)
+
+    def add_again(self, entries):
+        """Remove the idea, add it again, and approve these entries. Returns the entry after `idea add`."""
+        for profile in ("if-pm", "if-product"):
+            (self.home / "profiles" / profile).mkdir(parents=True, exist_ok=True)
+        self.ok("idea", "remove", "--slug", "inventory")
+        added = self.ok("idea", "add", "--client", "acme", "--slug", "inventory", "--name", PLAN_NAME,
+                        "--members", "if-pm,if-product")
+        self.assertEqual((added["created"]["folder"], added["idea"]["path"]), (False, str(self.folder)))
+        (self.folder / "questions.json").write_text('{"version": 1, "questions": []}\n')
+        self.set_spec_status("approved", "review")
+        self.ok("idea", "plan", "--slug", "inventory")
+        self.write_entries(entries)
+        self.approve()
+        return added["idea"]
+
+    def test_a_private_entry_that_was_deleted_after_the_idea_was_added_again(self):
+        """The four steps of issue #113. No hand-off ran before, so no project names the private repository."""
+        self.only_plan(open_layout())
+        self.add_again(self.without_the_vault())
+        self.assertTrue((self.folder / "docs" / "specs" / FEATURES[1]).is_file())      # the private feature file
+        self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
+        self.run_all(projects=self.ALL[1:], done=self.ALL[1:], warnings=[self.STAFF, self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), [])
+        self.tells_nothing("acme/staff-desk")
+
+    def test_a_draft_that_nobody_approved_counts(self):
+        self.only_plan(self.without_the_vault())
+        self.write_entries(open_layout())
+        self.add_again(self.without_the_vault())
+        self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
+
+    def test_a_history_without_a_private_entry_keeps_the_copy(self):
+        self.only_plan(self.without_the_vault())
+        entry = self.add_again([dict(e, purpose="Another purpose.") for e in self.without_the_vault()])
+        self.assertEqual(len(entry["earlierLayouts"]), 1)
+        self.assertEqual(self.copies(), {"staff-desk": True, "web-kit": False, "docs-site": False})
+        self.run_all(projects=self.ALL[1:], done=self.ALL[1:], warnings=[self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), ["staff-desk"])
+
+    def test_a_private_entry_that_is_internal_now_keeps_the_copy(self):
+        self.only_plan(open_layout())
+        entries = open_layout()
+        entries[0]["visibility"] = "internal"
+        self.add_again(entries)
+        self.assertEqual(self.copies(), {"vault-core": True, "staff-desk": True, "web-kit": False, "docs-site": False})
+        self.run_all(done=self.ALL, warnings=[self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), self.ALL[:2])
+
+    def test_the_later_commands_do_not_change_the_list(self):
+        first = self.only_plan(open_layout())
+        listed = self.add_again(self.without_the_vault())["earlierLayouts"]
+        self.assertEqual(self.git("show", f"{listed[0]}:docs/specs/repositories.json", cwd=self.folder),
+                         self.git("show", f"{first}:docs/specs/repositories.json", cwd=self.folder))
+        self.assertEqual(self.idea()["earlierLayouts"], listed)         # after `idea approve`
+        self.ok(*self.RUN)
+        self.assertEqual(self.idea()["earlierLayouts"], listed)
+        self.ok("idea", "amend", "--slug", "inventory", "--text", "Change it.")
+        self.assertEqual(self.idea()["earlierLayouts"], listed)
+        self.ok("idea", "restart", "--slug", "inventory")
+        self.assertEqual(self.idea()["earlierLayouts"], listed)
 
 
 class PushAddress(ReadersBase):
