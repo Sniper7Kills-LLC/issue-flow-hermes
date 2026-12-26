@@ -7021,3 +7021,7 @@ The plugin version does not change.
 ### 12.65 install.sh: one run, whole folders, and a run without a person
 
 Reserved for issue #125. Not built yet.
+
+### 12.66 The security scan of Hermes
+
+Reserved for issue #126. Not built yet.
