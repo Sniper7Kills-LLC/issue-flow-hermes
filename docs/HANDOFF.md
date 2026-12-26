@@ -2,6 +2,19 @@
 
 For the next working session. Read `design.md` first.
 
+## Before each promotion into `main`
+
+Check out the commit that goes into `main`, and run this command:
+
+```bash
+TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
+```
+
+It runs the security scan of Hermes over that commit. A verdict other than `safe` stops the
+promotion, and the command then exits with 1. Hermes refuses such a version on each machine.
+With `safe`, look at the last line too: it must say `version: "0.2"`. Contract section 12.66 has an example
+of the output. This step is for this repository only.
+
 ## Done
 
 - Design, decisions and model tiers: `design.md`.
