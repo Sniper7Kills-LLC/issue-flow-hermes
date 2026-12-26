@@ -57,6 +57,8 @@ READY_STATUSES = ("review", "blocked", "done", "archived")
 PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
 # The form of a card id (contracts 12.41 and 12.43).
 CARD_ID = r"t_[a-z0-9]+"
+# Contract 12.53. A checker gives this summary for each result, because Hermes shows it to later cards.
+NEUTRAL_SUMMARY = "Check done. The verdict is in the metadata."
 # One card of the `seen` text of `wait` (contract 12.41). Hermes gives a card no other status.
 CARD_STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
                  "done", "archived")
@@ -544,9 +546,14 @@ def cmd_check_verdict(ctx, args):
     runs = data.get("runs") or []
     last = runs[-1] if runs else {}
     remove_check_tree(ctx, args.issue, second=args.second)
+    summary = last.get("summary") or data.get("latest_summary")
+    scratch = drop_scratch(ctx, data, args.card)
+    warnings = scratch.pop("warnings", [])
+    if summary and summary != NEUTRAL_SUMMARY:
+        warnings.insert(0, f"the summary of check card {args.card} is not the neutral text of "
+                           "12.53; a later check can read it")
     return {"card": args.card, "issue": args.issue, "verdict": last.get("metadata"),
-            "summary": last.get("summary") or data.get("latest_summary"),
-            **drop_scratch(ctx, data, args.card)}
+            "summary": summary, **scratch, **({"warnings": warnings} if warnings else {})}
 
 
 def require_status(data, card, allowed):

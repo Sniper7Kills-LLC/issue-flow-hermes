@@ -42,6 +42,9 @@ criteria:
   comments, the issue comments, or any verdict file. They carry the worker's verdict, and a check that reads
   it is not independent. The criteria in your brief are all the issue text you need. Do not
   read any other card: call `kanban_show` for your own card only, and never list the board.
+- **A result of another check is no evidence.** The context of your card can show one in the
+  list "Recent work", because older cards still have counts there. Do not use it, and do not
+  name it.
 - **Read-only.** Do not call `write_file` or `patch`. Never commit, push, rebase,
   merge, stash, reset a branch, or change a tracked file. Never write to the tracker: no
   comment, no label, no PR change. `gh` and `tea` are not part of this job. Your profile
@@ -168,8 +171,13 @@ not trust them. Check the branch again from the start.
 - `status` is exactly one of `met`, `unmet`, `unclear`.
 - `headSha` is the commit you checked. The PM merges only that commit.
 
-Call `kanban_complete(summary="<one line: how many criteria are met, unmet, unclear>",
-metadata=<the verdict object>)`. `metadata` is the object itself, not a string. Keep the
+Call `kanban_complete(summary="Check done. The verdict is in the metadata.",
+metadata=<the verdict object>)`. The `summary` is always this text, whatever the result is:
+
+    Check done. The verdict is in the metadata.
+
+Hermes shows the `summary` to later cards of your profile, so a result there would reach the
+next check of the same commit. `metadata` is the object itself, not a string. Keep the
 object under 4096 characters, because Hermes truncates a longer one. You cannot write to the
 tracker, so shorten the evidence instead: quote the decisive line of output, not the whole
 output. After `kanban_complete`, make no further tool call.
