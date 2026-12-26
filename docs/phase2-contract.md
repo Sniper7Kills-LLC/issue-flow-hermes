@@ -1631,6 +1631,7 @@ This room replaces an earlier room. The planning folder holds the earlier work (
   room with the same members? The room's messages are lost. The planning folder <path>
   is kept. Afterwards: Start the team.` with `Confirm restart` and `Cancel`. Success: the
   note `A new room is ready. Start the team when you are ready.` and a state reload.
+  During an amendment both texts end in another way (12.52).
 - `Remove idea`: `also disband the room` is checked by default.
 - `process.action` `restart` (the room is gone): the stage panel shows `The planning room
   is gone (disbanded, or deleted in Bots). Restart the room to continue; the planning
@@ -5573,6 +5574,14 @@ no chat opens, and "Open the PM conversation" when there is one.
   `idea restart` finds the new room and posts there. After a failed store it posts no second message.
 - For an entry of `amending` without `text`, and for an idea that is not amended, 12.11.7 is not changed.
 
+The page has two other texts for this restart (12.11.10). In all other cases the texts of 12.11.10 stay.
+
+- The question of "Restart the room" ends with `Afterwards the team gets your change again.` in place of
+  `Afterwards: Start the team.` The page goes by the entry of the idea: `amending` has a `text`. The entry
+  in `idea show` and in `idea list` has `amending`.
+- The note after it is `A new room is ready. The team has your change again.` The page goes by the answer
+  of the restart: its `stage` is `plan`.
+
 #### Review comments of an approved plan
 
 - The check for uncommitted changes (12.31) leaves out `docs/specs/review-comments.md`: a new, a changed
@@ -5630,4 +5639,5 @@ The plugin version stays `0.5.0` (12.32).
   warnings, and for an output that is no such object.
 - `DesktopHalf` with `driver.mjs`: "Approve the spec", the sentence, "Go on with the plan" and its draft for
   each status and each state of the plan, with and without a conversation; the texts to copy; "Reload";
-  the plan of an idea; the warnings of the dry run above the table, and `<b>` as text.
+  the plan of an idea; the warnings of the dry run above the table, and `<b>` as text; the question and the
+  note of a restart with an amendment, with an `amending` without `text`, and without an amendment.

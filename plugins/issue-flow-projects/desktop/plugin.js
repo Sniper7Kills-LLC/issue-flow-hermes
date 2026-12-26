@@ -1334,11 +1334,12 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
     setBusy(true)
     setError('')
     call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/restart', undefined, LIST_MS).then(
-      () => {
+      made => {
         if (!alive.current) return
         setBusy(false)
         setMode('')
-        setNote('A new room is ready. Start the team when you are ready.')
+        // The stage `plan` says that the new room has the text of the amendment (contract 12.52).
+        setNote('A new room is ready. ' + (made && made.stage === 'plan' ? 'The team has your change again.' : 'Start the team when you are ready.'))
         load()
       },
       err => {
@@ -1425,7 +1426,8 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
       mode === 'restart'
         ? div(
             S.box,
-            span(null, 'Disband the room ' + roomNameOf(idea, clients) + ' and create a new room with the same members? The room\'s messages are lost. The planning folder ' + show(idea.path) + ' is kept. Afterwards: Start the team.'),
+            span(null, 'Disband the room ' + roomNameOf(idea, clients) + ' and create a new room with the same members? The room\'s messages are lost. The planning folder ' + show(idea.path) + ' is kept. '
+              + (entry.amending && entry.amending.text ? 'Afterwards the team gets your change again.' : 'Afterwards: Start the team.')),
             div(S.row, dbtn('Confirm restart', restart, busy), sbtn('Cancel', () => { setMode(''); setError('') }, busy)),
             busy ? span(S.quiet, 'Restarting…') : null
           )

@@ -2140,6 +2140,14 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(t["note"], "the note after a success")
         self.assertTrue(t["closed"])
         self.assertEqual(t["reload"], [["GET", "/ideas/inv", None, 130000]], "a state reload")
+        question = ("Disband the room Acme / Inventory planning and create a new room with the same members? "
+                    "The room's messages are lost. The planning folder /data/acme/_planning/inv is kept. ")
+        first = {"question": [question + "Afterwards: Start the team."],
+                 "note": ["A new room is ready. Start the team when you are ready."]}
+        self.assertEqual(t["amending"], {
+            "withText": {"question": [question + "Afterwards the team gets your change again."],
+                         "note": ["A new room is ready. The team has your change again."]},
+            "withoutText": first, "none": first}, "a restart during an amendment (contract 12.52)")
         gone = "The planning room is gone (disbanded, or deleted in Bots). Restart the room to continue; the planning folder is intact."
         self.assertIn(gone, t["gone"]["text"])
         self.assertEqual(t["gone"]["buttons"], ["All ideas", "Restart the room", "Remove idea", "Restart the room", "Add the challenger", "Refresh", "Copy the path"],

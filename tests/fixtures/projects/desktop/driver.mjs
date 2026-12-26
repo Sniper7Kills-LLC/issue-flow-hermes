@@ -1389,6 +1389,22 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       t.note = pageText().includes('A new room is ready. Start the team when you are ready.'); t.closed = !hasButton('Confirm restart')
       t.reload = summary(h, n + 1)
     }
+    // the end of the question goes by `amending` of the entry, the note by the stage of the answer (contract 12.52)
+    t.amending = {}
+    const cases = {
+      withText: [{ commit: 'a'.repeat(40), handedOff: false, text: 'Add a login.' }, 'plan'],
+      withoutText: [{ commit: 'a'.repeat(40), handedOff: false }, 'interview'],
+      none: [undefined, 'interview']
+    }
+    for (const [name, [amending, stage]] of Object.entries(cases)) {
+      const j = idea('inv', 'acme', { roomName: 'Acme / Inventory planning', ...(amending ? { amending } : {}) })
+      const h = await viewLoaded(j, { ...plain, idea: j })
+      await click('Restart the room')
+      const question = findAll('span').map(x => textOf(x).trim()).filter(x => x.startsWith('Disband the room '))
+      await click('Confirm restart')
+      await reply(h, '/ideas/inv/restart', { slug: 'inv', room: 'ifp-idea-acme-inv-r2', stage })
+      t.amending[name] = { question, note: findAll('span').map(x => textOf(x).trim()).filter(x => x.startsWith('A new room is ready.')) }
+    }
     // the room is gone: the stage panel
     {
       const h = await viewLoaded(i, gone)
