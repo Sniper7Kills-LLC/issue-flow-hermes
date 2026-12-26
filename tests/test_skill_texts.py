@@ -730,6 +730,7 @@ class ReadmeHandOffTest(TextCase):
             "A private repository gets the copy.",
             "The more open one of the two values decides.",
             "A repository that was handed off and is gone from the layout counts as private, too.",
+            "So does a private repository of an earlier approved plan that is gone from the layout.",
             "An update also warns while the spec of a repository names another one that fewer people can read.",
             "An internal repository gets the copy only when no repository of the plan is private.",
             "A public repository never gets the copy.",

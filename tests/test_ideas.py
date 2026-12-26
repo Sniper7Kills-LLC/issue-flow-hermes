@@ -1422,6 +1422,31 @@ class ApproveTests(ProcessBase):
         self.assertEqual(self.process()["action"], "hand-off")
         self.fails("idea", "approve", "--slug", "inventory", text="not 'planning'")      # not twice
 
+    def test_approve_keeps_every_approved_commit_in_order(self):
+        """Contract 12.59. The first entry is one of the version before: it has only `approvedCommit`."""
+        self.planned()
+        old = self.ok("idea", "approve", "--slug", "inventory")["commit"]
+        data = self.read_registry()
+        del data["ideas"][0]["approvedCommits"]
+        self.registry.write_text(json.dumps(data))
+        before, commits = self.entry(), [old]
+        for number in (1, 2):
+            self.ok("idea", "amend", "--slug", "inventory", "--text", "Change it.")
+            (self.dir / "docs" / "specs" / "features" / "a.md").write_text(f"# A {number}\n")
+            self.commit()
+            commits.append(self.ok("idea", "approve", "--slug", "inventory")["commit"])
+            self.assertEqual(self.entry(), {**before, "round": number, "approvedCommit": commits[-1],
+                                            "approvedCommits": commits})
+        self.assertEqual(len(set(commits)), 3)
+
+    def test_the_first_approval_starts_the_list_and_the_same_commit_is_there_once(self):
+        self.planned()
+        self.assertNotIn("approvedCommits", self.entry())
+        for _ in range(2):
+            self.approves()
+            self.assertEqual(self.entry()["approvedCommits"], [self.head()])
+            self.ok("idea", "amend", "--slug", "inventory", "--text", "Change nothing.")
+
     def test_not_ready_and_working_are_refused(self):
         self.fails("idea", "approve", "--slug", "inventory", text="not ready for approval")
         self.stage(stage="plan")

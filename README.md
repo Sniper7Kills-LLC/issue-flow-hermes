@@ -299,7 +299,7 @@ copy while it is still private on GitHub.
 - A private repository gets the copy.
 - An internal repository gets the copy only when no repository of the plan is private. A mirrored
   one counts as private. A repository that was handed off and is gone from the layout counts as
-  private, too.
+  private, too. So does a private repository of an earlier approved plan that is gone from the layout.
 - A public repository never gets the copy. The hand-off does not write the names of the private and
   internal repositories into it. Everyone can read its own part of the plan. **Show what will be
   made** names these files before anything is written.

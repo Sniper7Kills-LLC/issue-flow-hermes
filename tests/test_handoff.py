@@ -2127,6 +2127,264 @@ class MoreOpen(ReadersBase):
         self.assertEqual(self.with_copy(), self.ALL[:2])
 
 
+class EarlierPlans(ReadersBase, AmendBase):
+    """Contract 12.59: a private entry of an earlier approved plan counts as private after it is deleted."""
+
+    # What the seed of `staff-desk` must not tell. Its own name and its own feature files are not here.
+    PRIVATE = ["vault-core", "the safe door", "the safe API", "the buttons", "The stock.", "What is on the shelf",
+               "Count the stock", "The whole plan", "Costs"]
+
+    def setUp(self):
+        super().setUp()
+
+        def before_the_approval(data):
+            data["ideas"][0].update(room="room-1", members=["if-pm"], stage="plan", status="planning")
+            del data["ideas"][0]["approvedCommit"]
+
+        self.edit_registry(before_the_approval)
+        self.set_spec_status("approved", "review")
+        self.first = self.approve()
+
+    def approve(self):
+        commit = self.ok("idea", "approve", "--slug", "inventory")["commit"]
+        self.set_spec_status("review", "approved")
+        return commit
+
+    def amend(self, entries):
+        """The operator approves a plan with these entries. Returns its commit."""
+        self.ok("idea", "amend", "--slug", "inventory", "--text", "Change the repositories.")
+        self.set_spec_status("approved", "review")
+        (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
+        self.commit(approve=False)
+        return self.approve()
+
+    def without_the_vault(self):
+        return [dict(entry, needs=[need for need in entry["needs"] if need["from"] != "vault-core"])
+                for entry in open_layout()[1:]]
+
+    def copies(self):
+        """{name: the key `copy`} of the dry run."""
+        return {r["name"]: r["copy"] for r in self.ok(*self.ARGS)["repositories"]}
+
+    def tells_nothing(self, repository):
+        self.assertEqual(self.plan_files(repository), [])
+        plans = self.git("log", "-p", "--format=", cwd=self.folder).lower()
+        texts = [self.git("log", "--format=%B", cwd=self.bare(repository)),
+                 *(name + "\n" + self.show(repository, name) for name in self.files(repository))]
+        for word in self.PRIVATE:
+            with self.subTest(repository=repository, word=word):
+                self.assertIn(word.lower(), plans)          # so the search can find it
+                self.assertNotIn(word.lower(), "\n".join(texts).lower())
+
+    def test_a_seeded_repository_that_was_never_registered(self):
+        self.fails_at_the_registration("vault-core")
+        self.assertEqual(self.with_copy(), ["vault-core"])
+        self.assertEqual((self.idea()["projects"], self.idea().get("copies")), ([], None))
+        self.amend(self.without_the_vault())
+        self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
+        self.run_all(projects=self.ALL[1:], done=self.ALL[1:], warnings=[self.STAFF, self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), ["vault-core"])
+        self.tells_nothing("acme/staff-desk")
+
+    def test_an_entry_that_was_deleted_before_any_hand_off(self):
+        second = self.amend(self.without_the_vault())
+        self.assertEqual(self.idea()["approvedCommits"], [self.first, second])
+        self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
+        self.run_all(projects=self.ALL[1:], done=self.ALL[1:], warnings=[self.STAFF, self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), [])
+        self.tells_nothing("acme/staff-desk")
+
+    def test_a_new_internal_entry_with_the_name_of_a_removed_project(self):
+        self.ok(*self.RUN)
+        self.ok("remove", "--slug", "vault-core")
+        clone = self.tmp / "data" / "acme" / "vault-core"
+        clone.rename(self.tmp / "old-clone")
+        self.amend([{"name": "vault-core", "repository": "acme/open-door", "visibility": "internal"},
+                    *self.without_the_vault()])
+        self.assertEqual(self.copies(), dict.fromkeys(self.ALL, False))
+        self.assertEqual(self.ok(*self.RUN)["done"], ["vault-core"])
+        self.assertEqual(self.plan_files("acme/open-door"), [])
+        self.assertEqual(self.with_copy(), ["vault-core"])      # the old private repository
+        self.tells_nothing("acme/staff-desk")
+
+    def test_a_later_amendment_does_not_forget_the_entry(self):
+        self.amend(self.without_the_vault())
+        self.amend([dict(entry, purpose="Another purpose.") for entry in self.without_the_vault()])
+        self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
+
+    def test_each_place_that_names_a_commit_is_read(self):
+        """An entry of the version before has no list."""
+        second = self.amend(self.without_the_vault())
+        for keys, copy in (({"approvedCommits": [self.first]}, False), ({"handedOffCommit": self.first}, False),
+                           ({"copies": {"web-kit": self.first}}, False), ({"handedOffCommit": second}, True)):
+            def change(data, keys=keys):
+                for key in ("approvedCommits", "handedOffCommit", "copies"):
+                    data["ideas"][0].pop(key, None)
+                data["ideas"][0].update(keys)
+
+            with self.subTest(keys=keys):
+                self.edit_registry(change)
+                self.assertEqual(self.copies()["staff-desk"], copy)
+
+    def test_an_entry_that_the_operator_makes_internal(self):
+        entries = open_layout()
+        entries[0]["visibility"] = "internal"
+        self.amend(entries)
+        self.assertEqual(self.copies(), {"vault-core": True, "staff-desk": True, "web-kit": False, "docs-site": False})
+        self.run_all(done=self.ALL, warnings=[self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), self.ALL[:2])
+
+    def unreadable(self):
+        """Commits whose layout cannot be read: it is not there, or it is not JSON."""
+        layout = self.folder / "docs" / "specs" / "repositories.json"
+        text = layout.read_text()
+        layout.write_text("{")
+        self.commit(approve=False)
+        broken = self.head()
+        layout.write_text(text)
+        self.commit(approve=False)
+        return "0" * 40, broken
+
+    def test_a_commit_that_cannot_be_read_closes_the_copy_for_internal_repositories(self):
+        only_open = self.amend(self.without_the_vault())
+        self.edit_registry(lambda data: data["ideas"][0].update(approvedCommits=[only_open]))
+        self.assertTrue(self.copies()["staff-desk"])
+        for commit in (*self.unreadable(), "main", only_open[:12]):
+            with self.subTest(commit=commit):
+                self.edit_registry(lambda data: data["ideas"][0].update(approvedCommits=[commit, only_open]))
+                self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
+        self.run_all(projects=self.ALL[1:], done=self.ALL[1:], warnings=[self.STAFF, self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), [])
+
+    def test_a_commit_that_cannot_be_read_stops_nothing_else(self):
+        commits = [*self.unreadable(), self.first]
+        self.edit_registry(lambda data: data["ideas"][0].update(approvedCommits=commits))
+        self.assertEqual(self.copies(), {"vault-core": True, "staff-desk": False, "web-kit": False, "docs-site": False})
+        self.run_all(done=self.ALL, warnings=[self.STAFF, self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), ["vault-core"])
+
+    def test_what_counts_in_an_earlier_layout(self):
+        script = load("projects_for_earlier_layouts", projects_tests.SCRIPT)
+        present = [{"name": "a", "repository": "acme/a"}, {"name": "b", "repository": "acme/b"}]
+
+        def no_owner():
+            raise script.RemoteError("gh failed")
+
+        for listed, private in (
+                ([{"name": "a", "owner": "acme", "visibility": "private"}], False),
+                ([{"name": "a", "repository": "Acme/A", "visibility": "mirrored"}], False),
+                ([{"name": "a"}], False),                                       # the owner of a new repository
+                ([{"name": "x", "visibility": "internal"}, {"name": "y", "visibility": "public"}], False),
+                ([{"name": "a", "repository": "acme/b", "visibility": "private"}], True),
+                ([{"name": "x", "repository": "acme/a", "visibility": "private"}], True),
+                ([{"name": "a", "owner": "other"}], True),
+                ([{"name": "x", "visibility": "mirrored"}], True),
+                ([{"name": "x"}], True),
+                ([{"name": "x", "visibility": "secret"}], True),
+                ([{"name": "x", "visibility": "private", "retired": True}], True),
+                ([{"visibility": "private"}], True),
+                (["x"], True), ([], True), ("x", True)):
+            with self.subTest(listed=listed):
+                for layout in (listed, {"repositories": listed}):
+                    self.assertEqual(script.had_private(json.dumps(layout).encode(), present, lambda: "acme"), private)
+        self.assertTrue(script.had_private(None, present, lambda: "acme"))
+        self.assertTrue(script.had_private(b'[{"name": "a"}]', present, no_owner))
+
+
+class PushAddress(ReadersBase):
+    """Contract 12.59: a hand-off pushes only to the repository whose visibility it read."""
+
+    ONLY = ("idea", "hand-off", "--slug", "inventory", "--only", "vault-core")
+    MINE, OTHER = "acme/vault-core", "acme/other"
+
+    def setUp(self):
+        super().setUp()
+        self.clone_path = self.tmp / "data" / "acme" / "vault-core"
+        self.config = self.tmp / "gitconfig"
+        self.plain = self.config.read_text()
+        # These addresses are on the disk, too, so that a push that is not refused opens no connection.
+        git = Path(self.env["ISSUE_FLOW_GIT_BIN"])
+        more = {f"{self.github_root}/": "https://me:pa@ss/word@github.com/",
+                f"{self.bare(self.MINE)}": "git@github.com:Acme/Vault-Core.git"}
+        options = " ".join(f'-c "url.{path}.insteadOf={url}"' for path, url in more.items())
+        git.write_text(git.read_text().replace("exec git -c ", f"exec git {options} -c "))
+        self.env["GIT_SSH_COMMAND"] = "false"
+        self.empty(self.OTHER, "public")
+
+    def refs(self):
+        return [self.git("for-each-ref", cwd=self.bare(name)) for name in (self.MINE, self.OTHER)
+                if self.bare(name).exists()]
+
+    def cases(self):
+        """(lines of the git config, the address in the text)"""
+        remote = '[remote "origin"]\n'
+        yield remote + "\tpushurl = https://github.com/acme/other\n", "https://github.com/acme/other"
+        yield (remote + "\tpushurl = https://me:pa@ss/word@github.com/acme/other.git\n",
+               "https://github.com/acme/other.git")
+        yield (remote + "\tpushurl = https://github.com/acme/vault-core\n\tpushurl = https://github.com/acme/other\n",
+               "https://github.com/acme/other")
+        yield (f'[url "{self.github_root}/acme/other"]\n\tpushInsteadOf = https://github.com/acme/vault-core\n',
+               f"{self.github_root}/acme/other.git")
+
+    def refused_for_each_address(self):
+        before = self.refs()
+        for lines, shown in self.cases():
+            with self.subTest(lines=lines):
+                self.config.write_text(self.plain + lines)
+                r = self.cli(*self.ONLY)
+                reason = (f"the clone at {self.clone_path} pushes origin to another address than it reads: {shown}; "
+                          "remove remote.origin.pushurl first")
+                self.assertEqual((r.returncode, r.stderr), (
+                    1, f"projects.py: vault-core: {reason}; 0 of 1 repositories are done; run the same command again "
+                       "to continue\n"))
+                self.assertEqual(json.loads(r.stdout)["failed"], {"name": "vault-core", "reason": reason})
+                self.assertEqual(self.refs(), before)
+        self.config.write_text(self.plain)
+
+    def test_a_seed(self):
+        self.empty(self.MINE, "private")
+        self.refused_for_each_address()
+        self.assertEqual(self.ok(*self.ONLY)["done"], ["vault-core"])
+
+    def test_a_copy(self):
+        self.ok(*self.ONLY)
+        self.new_plan()
+        self.refused_for_each_address()
+        self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
+
+    def test_the_removal_of_a_copy(self):
+        self.ok(*self.ONLY)
+        self.visibility(self.MINE, "public")
+        self.refused_for_each_address()
+        self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
+        self.assertEqual(self.plan_files(self.MINE), [])
+
+    def test_an_ssh_address_of_the_same_repository_is_accepted(self):
+        self.config.write_text(self.plain + '[remote "origin"]\n\tpushurl = git@github.com:Acme/Vault-Core.git\n')
+        self.assertEqual(self.ok(*self.ONLY)["done"], ["vault-core"])
+        self.new_plan()
+        self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
+        self.assertEqual(self.messages(self.MINE)[0], f"spec: main plan of inventory at {self.head()[:7]} [skip ci]")
+
+    def test_which_addresses_name_one_repository(self):
+        script = load("projects_for_addresses", projects_tests.SCRIPT)
+        for one, other, same in (
+                ("https://github.com/acme/web-kit.git", "ssh://git@github.com:22/Acme/Web-Kit", True),
+                ("https://me:x@Git.Example/acme/web-kit/", "git@git.example:ACME/web-kit.git", True),
+                ("/srv/acme/web-kit.git", "/srv/acme/web-kit.git", True),
+                ("https://github.com/acme/web-kit", "https://git.example/acme/web-kit", False),
+                ("https://github.com/acme/web-kit", "https://github.com/other/web-kit", False),
+                ("https://git.example/a/acme/web-kit", "https://git.example/b/acme/web-kit", False),
+                ("https://git.example/acme/web-kit?a", "https://git.example/acme/web-kit?b", False),
+                ("/srv/acme/web-kit.git", "/srv/acme/web-kit", False),
+                ("/srv/acme/web-kit", "/srv/Acme/web-kit", False),
+                ("file:///srv/acme/web-kit", "/srv/acme/web-kit", False),
+                ("https://github.com/acme/web-kit", "/srv/acme/web-kit", False)):
+            with self.subTest(one=one, other=other):
+                self.assertEqual(script.names_one_repository(one, other), same)
+                self.assertEqual(script.names_one_repository(other, one), same)
+
+
 class SeedThatDiffers(ReadersBase):
     """Contract 12.57: a seed that is the newest commit is replaced when this run would make another one."""
 
