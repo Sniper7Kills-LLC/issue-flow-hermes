@@ -30,15 +30,15 @@ When it is live:
 3. Read the answer from the card, not from the message. The text in the message can be cut off.
 4. Then read the state again: the head of the pull request, the last comments, the open cards.
    Your last look can be out of date.
-5. Before each new card, follow the next section. Before each new issue, search the newest
-   issues in the same way.
+5. Before each new card and before each new issue, follow the next section.
 
 ## Create a card only when none fits
 
 Two sessions can react to the same answer. Two live cards for one step can merge or deploy
 twice.
 
-1. List the open cards before a create, and create only when none fits.
+1. List the open cards and the newest issues before each new card and before each new issue, and
+   create only when none fits. The other session can have made the other kind.
 2. Search by the subject: the number of the pull request, the file, the symptom. Do not search
    by your own title.
 3. Make the create depend on the search, in one command. A list beside an unconditional create
@@ -46,17 +46,20 @@ twice.
    or none.
 
    ```bash
-   if ! cards=$(hermes kanban --board <slug> list); then
-     echo "the list failed, and no card is created"
-   elif hit=$(printf '%s\n' "$cards" | grep -vE '^[^ ]+ t_[0-9a-f]+ +done ' | grep -iE '<subject words>'); then
-     echo "read these cards first: $hit"
+   if ! cards=$(hermes kanban --board <slug> list) || ! issues=$(gh issue list --limit 30); then
+     echo "a list failed, and nothing is created"
+   elif hit=$(printf '%s\n' "$cards" "$issues" | grep -vE '^[^ ]+ t_[0-9a-f]+ +done ' | grep -iE '<subject words>'); then
+     echo "read these first: $hit"
    else
      hermes kanban --board <slug> create "OPS: <step>" --initial-status blocked --body-file <file>
    fi
    ```
 
-4. Read each card that the search finds. When none of them fits, search again with narrower
-   words.
+   For a new issue, only the last command is another one: `forge.issue.create` of
+   [forge.md](../../../references/forge.md). On Gitea, take `forge.issue.list` of that file in
+   place of `gh issue list`.
+4. Read each card and each issue that the search finds. When none of them fits, search again with
+   narrower words.
 5. Put each comment that names the new card behind the same condition.
 6. List again after the create. When there are two cards for one step, keep the older one.
    Withdraw yours at once, before you compare the texts:

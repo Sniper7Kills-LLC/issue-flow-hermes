@@ -267,6 +267,22 @@ replaces.
 2. Accept only the resources that you name on the card. Every other delete is a stop.
 3. Make "these resources exist and are enabled" the first check after the deploy.
 
+### Checks for a backend that CloudFormation deploys
+
+These checks apply before a merge that starts such a deploy. Checks 1 and 2 are for AWS CDK, and for
+Amplify Gen 2, which uses it. Check 3 is for each stack with an AWS AppSync API key.
+
+1. **Compare the templates of the base and of the head,** resource by resource. Synthesize the base
+   twice first. What differs between those two is no change of the head. An example is the expiry of
+   an API key.
+2. **Synthesize with the bundling of the functions on.** The context key `aws:cdk:bundling-stacks`
+   can turn it off. The template then has a hash that does not depend on the code of the function.
+   So a green CI job that skips the bundling says nothing about changed function code.
+3. **Compare the expiry of each AppSync API key with today.** AppSync deletes a key 60 days after
+   its expiry. An update of a stack that still has the key can then fail with `API key not found`.
+   A deleted key is a stop, and its repair is an issue. Without access to the cloud, put this check
+   on the card of the role that has it.
+
 ## The deploy-verifier agent (browser check)
 
 A green build doesn't prove the app runs. After a deployment reports `succeeded` (and

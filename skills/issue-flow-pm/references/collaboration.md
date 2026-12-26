@@ -132,6 +132,9 @@ PM does three things, in this order:
 3. Carry on. Do **not** block waiting for an acknowledgement — the worker folds it into its
    next step and reports at its verdict as usual.
 
+Before the gate, look for the correction in the pushed diff. A comment of the worker is no proof
+of it.
+
 What is worth pushing: an answer to a question the worker parked (its card is `blocked`:
 `cards.py answer` with `--status` set to the label the worker had — SKILL.md C1,
 `needs-feedback`), a scope

@@ -539,11 +539,15 @@ class PmNotesTest(TextCase):
 
     ANSWERS = "issue-flow-pm/references/operator-answers.md"
     DEPLOY = "issue-flow-pm/references/deploy.md"
+    HEADLESS = "issue-flow-pm/references/headless-card.md"
     # The step of SKILL.md (its first line, the line after its end) and the links that it has.
     LINKS = [
         ("## Unattended run", "## ", [
+            "headless-card.md",
             "operator-answers.md#create-a-card-only-when-none-fits",
             "operator-answers.md#hand-work-to-a-role-outside-this-board"]),
+        ("5. **Before each merge into dev, look for a promotion.**", "6. ", [
+            "deploy.md#checks-for-a-backend-that-cloudformation-deploys"]),
         ("10. **Co-operator check.**", "11. ", [
             "operator-answers.md#a-chat-session-beside-an-unattended-run"]),
         ("2. **Apply what humans said.**", "3. ", [
@@ -563,6 +567,10 @@ class PmNotesTest(TextCase):
         cls.answers = read(cls.ANSWERS)
         cls.release = between(read(cls.DEPLOY), "## A release that another role runs", "## ")
 
+    @property
+    def headless(self):
+        return read(self.HEADLESS)
+
     @staticmethod
     def anchors(text):
         """Return the anchor of each heading, as the forge makes it."""
@@ -573,7 +581,8 @@ class PmNotesTest(TextCase):
         name, _, anchor = link.partition("#")
         path = folder / name
         self.assertTrue(path.is_file(), link)
-        self.assertIn(anchor, self.anchors(path.read_text(encoding="utf-8")), link)
+        if anchor:
+            self.assertIn(anchor, self.anchors(path.read_text(encoding="utf-8")), link)
 
     def test_each_step_links_to_its_part_and_the_target_exists(self):
         folder = SKILLS / "issue-flow-pm/references"
@@ -591,8 +600,8 @@ class PmNotesTest(TextCase):
         self.assertEqual([name for name in sections if name not in linked], [])
 
     def test_the_links_of_the_new_parts_have_a_target(self):
-        links = re.findall(r"\]\(([\w-]+\.md#[\w-]+)\)", self.answers + self.release)
-        self.assertGreaterEqual(len(links), 4)
+        links = re.findall(r"\]\(([\w-]+\.md#[\w-]+)\)", self.answers + self.release + self.headless)
+        self.assertGreaterEqual(len(links), 5)
         for link in links:
             with self.subTest(link=link):
                 self.assert_target(SKILLS / "issue-flow-pm/references", link)
@@ -605,7 +614,9 @@ class PmNotesTest(TextCase):
                 "Read the answer from the card, not from the message.",
             ]),
             ("Create a card only when none fits", [
-                "List the open cards before a create, and create only when none fits.",
+                "List the open cards and the newest issues before each new card and before each new "
+                "issue, and create only when none fits.",
+                "The other session can have made the other kind.",
                 "Search by the subject: the number of the pull request, the file, the symptom.",
                 "Make the create depend on the search, in one command.",
                 "When there are two cards for one step, keep the older one.",
@@ -668,8 +679,58 @@ class PmNotesTest(TextCase):
             "Report a deploy that another role ran as \"live, checks open\" until its checks are on a card",
         ])
 
-    def create(self, output, code=0):
-        """Run the command of the skill with a `hermes` that prints `output` for `list`."""
+    def test_the_file_for_a_pm_that_runs_as_a_card_has_its_rules(self):
+        for title, rules in [
+            ("The board refuses the PM loop", [
+                "Hermes lets a card change only itself.",
+                "`hermes kanban list` is refused, too, because it also makes cards ready.",
+                "**Do not run the loop in a card.**",
+                "`cards.py wait` cannot read the board, and `cards.py merge` would merge the pull "
+                "request and then fail to complete its card.",
+                "**Do not reach the same result another way.**",
+                "**Hand the rest over.**",
+            ]),
+            ("A merge that the card asks for", [
+                "Set `status:awaiting-review` on the issue.",
+                "Give the exact merge command to the operator, in a comment on the issue and in the "
+                "summary of the card.",
+                "Do not try the merge again, and do not try it another way.",
+                "Build it only when the merge gives the same tree:",
+            ]),
+            ("The result of the card", [
+                "Name each file in `kanban_complete(artifacts=[...])`, with its absolute path.",
+                "Write a pull request as `#<n>` in each comment, reason and summary of a card.",
+                "Otherwise write \"not confirmed\".",
+            ]),
+            ("Before a ruling or a proposal", [
+                "When a job fails, GitHub skips each job that needs it, and a skipped job counts as "
+                "passed.",
+                "Look for the old file on a distribution mirror, and test it against the pinned "
+                "checksum.",
+            ]),
+        ]:
+            with self.subTest(section=title):
+                self.assert_rules(between(self.headless + "\n## ", f"## {title}\n", "## "), rules)
+
+    def test_the_other_rules_of_the_third_copy_stand_where_they_fit(self):
+        self.assert_rules(between(read(self.DEPLOY),
+                                  "### Checks for a backend that CloudFormation deploys", "## "), [
+            "Synthesize the base twice first.",
+            "**Synthesize with the bundling of the functions on.**",
+            "**Compare the expiry of each AppSync API key with today.** AppSync deletes a key 60 days "
+            "after its expiry.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/criteria.md"), [
+            "Before a criterion names a fixture, check that the tool can read that file.",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/references/collaboration.md"),
+                                  "### Corrections reach work in flight", "## "), [
+            "Before the gate, look for the correction in the pushed diff. A comment of the worker is "
+            "no proof of it.",
+        ])
+
+    def create(self, output, code=0, issues="", issues_code=0):
+        """Run the command of the skill with a `hermes` and a `gh` that print these lists."""
         block, = re.findall(r"^ *```bash\n(.*?)^ *```$", self.answers, re.M | re.S)
         command = block.replace("<slug>", "if-x").replace("<subject words>", "pull request 12|#12")
         command = command.replace("<step>", "merge #12").replace("<file>", "body.md")
@@ -679,26 +740,37 @@ class PmNotesTest(TextCase):
             fake.write_text("#!/bin/sh\necho \"$*\" >> \"$CALLS\"\n"
                             "[ \"$4\" = list ] || exit 0\nprintf '%s\\n' \"$CARDS\"\nexit \"$CODE\"\n")
             fake.chmod(0o755)
+            forge = Path(folder, "gh")
+            forge.write_text("#!/bin/sh\necho \"gh $*\" >> \"$CALLS\"\n"
+                             "printf '%s' \"$ISSUES\"\nexit \"$ISSUES_CODE\"\n")
+            forge.chmod(0o755)
             env = {"PATH": f"{folder}:{os.environ['PATH']}", "CALLS": f"{folder}/calls",
-                   "CARDS": output, "CODE": str(code)}
+                   "CARDS": output, "CODE": str(code),
+                   "ISSUES": issues, "ISSUES_CODE": str(issues_code)}
             run = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True)
             calls = Path(folder, "calls").read_text().splitlines()
         self.assertEqual((run.returncode, run.stderr), (0, ""))
         return run.stdout, calls
 
-    def test_the_command_creates_a_card_only_when_no_open_card_fits(self):
-        listed = "kanban --board if-x list"
+    def test_the_command_creates_a_card_only_when_no_open_card_and_no_issue_fits(self):
+        listed, issues = "kanban --board if-x list", "gh issue list --limit 30"
         created = ("kanban --board if-x create OPS: merge #12 --initial-status blocked "
                    "--body-file body.md")
         other = "⊘ t_0a1b2c3d  blocked   (unassigned)          OPS: rotate the key"
         done = "✓ t_1a1b2c3d  done      (unassigned)          OPS: merge #12"
         fits = "⊘ t_2a1b2c3d  blocked   (unassigned)          OPS: ship pull request 12 when done "
-        self.assertEqual(self.create("(no matching tasks)"), ("", [listed, created]))
-        self.assertEqual(self.create(f"{other}\n{done}"), ("", [listed, created]))
-        self.assertEqual(self.create(f"{other}\n{done}\n{fits}"),
-                         (f"read these cards first: {fits}\n", [listed]))
-        self.assertEqual(self.create("", code=1),
-                         ("the list failed, and no card is created\n", [listed]))
+        issue = "31\tOPEN\tMerge pull request 12 and deploy it\tstatus:blocked\t2026-12-26"
+        other_issue = "30\tOPEN\tRotate the key\tstatus:ready\t2026-12-26"
+        self.assertEqual(self.create("(no matching tasks)"), ("", [listed, issues, created]))
+        self.assertEqual(self.create(f"{other}\n{done}", issues=other_issue),
+                         ("", [listed, issues, created]))
+        self.assertEqual(self.create(f"{other}\n{done}\n{fits}", issues=other_issue),
+                         (f"read these first: {fits}\n", [listed, issues]))
+        self.assertEqual(self.create(other, issues=f"{other_issue}\n{issue}"),
+                         (f"read these first: {issue}\n", [listed, issues]))
+        failed = "a list failed, and nothing is created\n"
+        self.assertEqual(self.create("", code=1), (failed, [listed]))
+        self.assertEqual(self.create(other, issues_code=1), (failed, [listed, issues]))
 
     def test_the_commands_are_the_checked_ones(self):
         text = flat(self.answers + self.release)
@@ -710,8 +782,22 @@ class PmNotesTest(TextCase):
         self.assertEqual(set(re.findall(r"`(forge\.py [^`]+)`", text)),
                          {"forge.py close <n> --reason not-planned --body-file <file>"})
 
+    def test_the_file_for_a_card_shows_no_command_that_hermes_refuses_there(self):
+        self.assertNotIn("```", self.headless)
+        code = set(re.findall(r"`([^`]+)`", flat(self.headless)))
+        self.assertEqual({c for c in code if re.match(r"(hermes|gh|git|cards\.py|kanban_\w+)\b", c)}, {
+            # Named as refused, or as a thing not to do.
+            "hermes kanban", "hermes kanban list", "cards.py", "cards.py wait", "cards.py merge",
+            "cards.py launch", "kanban_create", "gh pr merge", "gh api",
+            # Permitted in a card.
+            "hermes kanban show", "kanban_show", "kanban_comment", "kanban_block",
+            "kanban_complete(artifacts=[...])",
+            "git merge-tree --write-tree <remote>/<dev> <head>", "git rev-parse <head>^{tree}",
+        })
+
     def test_the_new_text_is_true_for_each_project(self):
-        for name, text in [("operator-answers.md", self.answers), ("deploy.md", self.release)]:
+        for name, text in [("operator-answers.md", self.answers), ("deploy.md", self.release),
+                           ("headless-card.md", self.headless)]:
             with self.subTest(file=name):
                 # A card id, an issue number, and the prefixes that are not an example.
                 self.assertEqual(re.findall(r"\bt_[0-9a-f]{4,}|#\d+|\b[A-Z]{3,}:", text.replace("OPS:", "")), [])

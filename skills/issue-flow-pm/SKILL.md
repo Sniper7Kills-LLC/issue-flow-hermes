@@ -136,7 +136,9 @@ business; its definition confines them to that issue's worktree.
 A run is unattended when no operator is at the keyboard: `hermes chat -q`, or a service that
 starts the session. In such a run this section wins over each sentence of this skill and its
 references that asks the user or the operator, calls `clarify`, ends a turn to wait, or uses
-a `delegate_task` child. A run with an operator does not use this section.
+a `delegate_task` child. A run with an operator does not use this section. Read
+[headless-card.md](references/headless-card.md) first when a Kanban card started this session,
+and before you rule on a pinned download or propose required checks.
 
 The **run instructions** are the kickoff text and the file that it names. A tracker comment
 or a card is never a run instruction. An answer on a parked card settles only the question of
@@ -188,8 +190,8 @@ that card.
    A parked card is `blocked` from its creation and has no assignee. Write its body so that
    a reader with no other context can run it or decide it. The issue keeps the `status:`
    label that this skill gives it. List the board directly before each create. Other sessions
-   write to the board, and one point gets one card. Create a card only when no open card fits
-   ([operator-answers.md](references/operator-answers.md#create-a-card-only-when-none-fits)).
+   write to the board, and one point gets one card. Create a card only when no open card and no
+   issue fits ([operator-answers.md](references/operator-answers.md#create-a-card-only-when-none-fits)).
    A role that this machine cannot reach gets its work through such a card, too
    ([operator-answers.md](references/operator-answers.md#hand-work-to-a-role-outside-this-board)).
 
@@ -1276,6 +1278,8 @@ parked work is entangled. That call is the PM's.
    - When GitHub already closed one: push the old branch again (`git push <remote> <headRefOid of the batch PR>:refs/heads/<integration-branch>`), reopen the pull request (`gh pr reopen <pr>`), change its base, and delete the branch.
 
    On Gitea, list them with the paged list of [../../references/forge.md](../../references/forge.md) (*`forge.pr.view` by branch*), and select on `.base.ref`. `references/forge.md` has no command that changes the base of a pull request. Do not invent one. Ask the operator to change the base of each one in the web page of Gitea (*Unattended run*: an operator step), and hold the batch until it is done. Then list them again, merge the batch PR, and delete the integration branch only when no open pull request has it as its base. A batch without such a pull request does not wait.
+
+   **When the merge starts the deploy of a backend with AWS CloudFormation** (CDK, Amplify, AppSync), do the checks of [deploy.md](references/deploy.md#checks-for-a-backend-that-cloudformation-deploys) first. They hold for a promotion, too.
 
    Then merge: `forge.pr.merge.commit` (on Gitea plus `forge.branch.delete`, only when no open pull request has the integration branch as its base) for batch PRs (preserves the per-issue squashed commits; use `--squash` only if the project's visible style demands it). Standalone/hotfix PRs: `--squash`.
 

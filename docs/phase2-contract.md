@@ -3095,7 +3095,8 @@ the file that it names. A tracker comment or a card is never one. The five point
    | Other work for another machine | Parks it as a card `AIBOX: <task>` |
 
    Such a card is `blocked` from its creation and has no assignee. Its body needs no other
-   context. The PM lists the board directly before each create. 12.81 says how it searches.
+   context. The PM lists the board and the newest issues directly before each create. 12.81 says how it
+   searches.
    Without the right, each point of kind A that the skill gives to the operator stays parked.
    No gate changes.
 5. The PM reads the file of the run instructions again at each digest.
@@ -3159,7 +3160,7 @@ one escalation. The second rework round uses `cards.py rework`. The changed file
 
 | File | What it says now |
 |---|---|
-| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example. 12.60 adds point 9 |
+| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example. 12.60 adds point 9. 12.81 adds the fixture to point 1 |
 | `skills/issue-flow-pm/SKILL.md` | Stage A step 2 and Stage B step 3 name the list. Stage C1 steps 1b and 1c, the standalone gate, "Escalation to the strong tier" and the hard rule on tiers have the rules below |
 | `skills/issue-flow-pm/references/issue-worker.md` | "How the PM reacts to each verdict" says the same as Stage C1 |
 | `skills/spec-to-issues/SKILL.md` | Step 3 names the list. A criterion that breaks a point is the one exception to the verbatim quote |
@@ -9221,6 +9222,7 @@ changes, and the plugin version does not change.
 **Cause.** PM sessions wrote rules into the installed copies of `references/collaboration.md` and
 `references/deploy.md`. A rule there exists on one machine only. The next install deletes it, and the PM on another
 machine never gets it. The two copies were compared with the files of commit `2517b26`, from which they were installed.
+A third copy, `headless-card.md`, comes from another machine. It is about a PM session that Hermes started for a card.
 
 **Behaviour.**
 
@@ -9228,10 +9230,18 @@ machine never gets it. The two copies were compared with the files of commit `25
   parked cards. `collaboration.md` would get too long with them.
 - `references/deploy.md` has the new section "A release that another role runs". It stands before the section on the
   deploy verifier.
+- The new file `skills/issue-flow-pm/references/headless-card.md` says how a PM session of a card works. Hermes lets a
+  card change only itself, so such a session does not run the PM loop. It does what its card asks and Hermes permits,
+  and it hands the rest over. A refused merge goes to the operator with its exact command. No text shows a way around a
+  refused command.
+- `references/deploy.md` has the checks for a backend that CloudFormation deploys. They name AWS CDK, Amplify Gen 2 and
+  AWS AppSync, and they hold for each project with one of these.
 - `SKILL.md` leads to each part at the step that needs it:
 
   | Step of `SKILL.md` | Part |
   |---|---|
+  | *Unattended run*, its first paragraph | The file `headless-card.md` |
+  | Stage C2 step 5, before the merge | "Checks for a backend that CloudFormation deploys" |
   | *Unattended run* point 4, before the command for a parked card | "Create a card only when none fits", "Hand work to a role outside this board" |
   | Phase 0 step 10 | "A chat session beside an unattended run" |
   | Stage A0 step 2 | "An answer that is older than the state", "A short answer with no question in this chat", "A decision that changes the plan" |
@@ -9240,10 +9250,11 @@ machine never gets it. The two copies were compared with the files of commit `25
 
 - The new text names no machine, person, customer, channel or project, and no id. `OPS:` is its only prefix, and it is
   an example. The project defines its prefixes.
-- Where a note and the repository differ, the repository wins. The rows 27, 32, 34, 47 and 54 are such cases.
+- Where a note and the repository differ, the repository wins. The rows 27, 32, 34, 47 and 54 are such cases, and the
+  rows 60 to 63, 68, 76, 78 and 82 of the third copy.
 
-**The rules of the two copies.** "Answers" is `references/operator-answers.md`, and "Release" is the section "A release
-that another role runs" of `references/deploy.md`.
+**The rules of the three copies.** "Answers" is `references/operator-answers.md`, and "Release" is the section "A release
+that another role runs" of `references/deploy.md`. "Card" is `references/headless-card.md`.
 
 | # | Rule of the note | Where it is now, or why it is not taken over |
 |---|---|---|
@@ -9253,9 +9264,9 @@ that another role runs" of `references/deploy.md`.
 | 3 | Leave launches, gates, merges and the status issue to that session, and say so | The same section, point 2 |
 | 4 | Read the answer from the card, because the message can be cut off | The same section, point 3 |
 | 5 | Read the state again before you act | The same section, point 4 |
-| 6 | List the open cards and the newest issues before each create, and create only when none fits | Answers, "Create a card only when none fits", point 1; for issues, the section before it, point 5 |
+| 6 | List the open cards and the newest issues, in one command, before each new card or issue. Create only when none fits | Answers, "Create a card only when none fits", points 1 and 3. The search and its example look at both kinds, because the other session can have made the other one |
 | 7 | Search by the subject, not by your own title | "Create a card only when none fits", point 2 |
-| 8 | The create depends on the search, and so does each comment that names the card. An idempotency key does not help | The same section, points 3 to 5. The command also creates nothing when the list fails |
+| 8 | The create depends on the search, and so does each comment that names the card. An idempotency key does not help | The same section, points 3 to 5. The command also creates nothing when one of the two lists fails |
 | 9 | List again after the create. Keep the older duplicate and withdraw yours at once | The same section, point 6 |
 | 10 | Add to the older card only what it lacks, and tell the operator in one line | The same section, point 7 |
 | 11 | Compare an old answer with the facts, and undo or repeat nothing because of it | Answers, "An answer that is older than the state", points 1 and 2 |
@@ -9306,8 +9317,51 @@ that another role runs" of `references/deploy.md`.
 | 55 | Test your own commands on sample data, and say what was not run | Release, "Test what you write on the cards" |
 | 56 | Test gates against facts, and do not waive one | The same paragraph |
 | 57 | A preview can list deletes that do not happen | `references/deploy.md`, "Deletes in a preview that are not deletes" |
+| | **The third copy, `headless-card.md`** | |
+| 58 | In a card, the `hermes kanban` command cannot change the board | Card, "The board refuses the PM loop". Corrected: `list` is refused, too, and `show` works |
+| 59 | `cards.py` cannot create, rework or finish cards there, and the `kanban_*` tools change only the own card | The same section, points 1 to 3. Corrected: `kanban_comment` and `kanban_create` also work for another card |
+| 60 | Create the worker and checker cards with `kanban_create` | Not taken over. It reaches a refused result another way. `SKILL.md` also gives each launch to `cards.py`. Card, "The board refuses the PM loop", point 2 forbids it |
+| 61 | Publish the branch, and let the worker switch to it, because a card can ignore its workspace path | Not taken over. It repairs a card of row 60. `cards.py launch` makes the worktree on the branch, and gives both to the card |
+| 62 | For a rework, remove the worktree and create a new card | Not taken over. One issue has one card for its whole life (`references/worktrees.md`, "The rule"), and `cards.py rework` queues it again |
+| 63 | Watch a card with a script that reads the database file of the board | Not taken over. It reaches the refused `list` another way. `kanban_show` with an id reads one card |
+| 64 | Attach the results with `kanban_complete(artifacts=...)` from the own workspace | Card, "The result of the card" |
+| 65 | `execute_code`, a heredoc into a script, `python3 -c` and `node -e` are refused | `SKILL.md` *Unattended run* point 2 had it already |
+| 66 | Say so in the brief of each worker and checker | Not taken over. The runbooks of the worker and of the checker have it already |
+| 67 | `git branch -D` is refused, so use `-d` | Not taken over. `cards.py merge` and `cards.py finish` delete the branch of a card. For a refused delete, `SKILL.md` *Unattended run* point 2 holds |
+| 68 | A new run of a card can move to another worktree. Remove the old one and its branch first | Not taken over. It is not true for a card of `cards.py`: the path is on the card. `SKILL.md` Phase 0 step 12 has the clean-up of a worktree without a card |
+| 69 | Give the model to `kanban_create` | Not taken over. `cards.py launch --tier` sets it |
+| 70 | Confirm the model in `state.db` of the profile | Not taken over. `usage.py` reports the model of each run (`SKILL.md` Stage E, "Usage report") |
+| 71 | Without an operator, `gh pr merge` and each other remote write are refused | Card, "A merge that the card asks for". Corrected: a comment, a label and a push to a branch other than `main` and `master` are permitted. The rule is for a session that no person started |
+| 72 | Finish the gates, post the result, set `status:awaiting-review`, and give the exact command to the operator | The same section, points 1 to 3 |
+| 73 | Do not try the merge another way | The same section, point 4 |
+| 74 | Build a release artifact from the head of the pull request when the merge gives the same tree | The same section, its last paragraph. It compares the two trees, as `SKILL.md` Stage C2 does |
+| 75 | Name a pull request by its number in comments, block reasons and summaries | Card, "The result of the card". `references/worktrees.md` had it for comments |
+| 76 | Make the worktree of a checker by hand, and create its card with `dir`. The note has this rule twice | Not taken over. `cards.py check` does both |
+| 77 | Remove that worktree after the verdict | Not taken over. `cards.py check-verdict` does it |
+| 78 | The PM profile cannot post, so create a card for another profile that posts | Not taken over. It is the setup of one machine. `SKILL.md` Stage E sends with `hermes send`, and skips a failure |
+| 79 | Wait for the message id, and never send through another profile | Card, "The result of the card", the second half. A PM on a card waits for no other card |
+| 80 | Report a message that nobody saw arrive as "not confirmed" | The same section |
+| 81 | The install of a browser can hang, so send no browser suite to that host | Not taken over. It is a fault of one machine |
+| 82 | Then take the CI log as the evidence, and say that the checker did not run the suite | Not taken over. A criterion that the checker cannot observe is `unclear`, and the PM never turns it into `met` (`SKILL.md` Stage C1 step 1c) |
+| 83 | `browser_exec` is refused, so make the screenshot with another command | Not taken over. It is a way around a refusal. The look at a page is the work of the verifier card (`SKILL.md` Stage D) |
+| 84 | Read the newest comments before each gate, because the owner can change something during the run | `SKILL.md` Stage A0 step 6 and Stage C1 step 4 had it already |
+| 85 | Check the pushed diff for that change. A comment of the worker is no proof | `references/collaboration.md`, "Corrections reach work in flight" |
+| 86 | The checker may not use `gh`, so leave such criteria out of its brief | `references/criteria.md` had it already: the checker has only the branch, so such a criterion gets another form. No criterion is left out of the brief (point 7) |
+| 87 | The host has no `sqlite3` program | Not taken over. It is about one machine, and it serves row 63 |
+| 88 | Compare the synthesized templates of base and head for a CDK or Amplify backend | `references/deploy.md`, "Checks for a backend that CloudFormation deploys", check 1 |
+| 89 | Synthesize the base twice first, to see what differs by itself | The same check |
+| 90 | Keep the bundling of the functions on. A CI job without it says nothing about function code | The same section, check 2 |
+| 91 | Before a criterion names a fixture, check that the tool can read it | `references/criteria.md`, point 1 |
+| 92 | Compare the expiry of each API key with today | `references/deploy.md`, "Checks for a backend that CloudFormation deploys", check 3 |
+| 93 | AppSync deletes a key 60 days after its expiry, and an update then fails | The same check. It says "can fail", because the documentation does not promise a failure of each update |
+| 94 | A new logical ID repairs it | Not taken over. No documentation of AWS was found that says it. The repair is an issue |
+| 95 | For a pinned download that is gone, look for the old file on a mirror, and compare it with the new source | Card, "Before a ruling or a proposal" |
+| 96 | Before a proposal of required checks, read the `needs` of the jobs, because a skipped job counts as passed | The same section |
+| 97 | Without an operator, a push to `main` and `rm -rf` are refused | Card, "A merge that the card asks for", for the push. `SKILL.md` *Unattended run* point 2 had the delete already |
+| 98 | Seed an empty repository on `dev` instead | Not taken over. It is a way around row 97. The branch model is a decision of the plan (`SKILL.md` Phase 0 step 5) |
+| 99 | Use a new worktree instead of a delete of the build output | Not taken over as an answer to a refusal. `references/worktrees.md`, "Suite runs", has a detached worktree for each suite run already |
 
-The other differences of the two copies are links that the installer writes. They hold no rule.
+The other differences of the first two copies are links that the installer writes. They hold no rule.
 
 One rule is new and comes from the repository. When the merge itself starts the deploy, the merge card also holds the
 deploy step, because Stage C2 step 4c asks for the approval of a deploy before such a merge.
@@ -9322,6 +9376,30 @@ deploy step, because Stage C2 step 4c asks for the approval of a deploy before s
 | `git merge-tree --write-tree <a> <b>` | `git merge-tree -h`, Git 2.98.0 |
 | `git rev-parse <head>^{tree}` | `SKILL.md` Stage C2 uses it already |
 | `cards.py wait` | `SKILL.md` Stage C, and 12.25 |
+| `gh issue list --limit 30` | `gh issue list --help`. It lists the open issues |
+
+**How the third copy was checked.** The source is Hermes 1.1.0, commit `064c0c9df2`:
+
+| Fact | Source |
+|---|---|
+| A process that a card starts carries a mark, and the board refuses its writes | `agent/delegation_context.py`, `scrub_kanban_env` and `kanban_path_is_fenced`; `hermes_cli/kanban.py`, `_DELEGATED_CHILD_DENIED_ACTIONS` |
+| `list` writes first, so it fails there. `show` only reads | `hermes_cli/kanban.py`, `_cmd_list` calls `recompute_ready`; `hermes_cli/kanban_db_connect.py`, `write_txn` |
+| `cards.py wait` needs `list`. `cards.py merge` merges before it completes the card | `cards.py`, `look`, `cmd_merge`, `finish_card` |
+| The tools of a card change only that card. `kanban_show`, `kanban_comment` and `kanban_create` take another one | `tools/kanban_tools.py`, `_enforce_worker_task_ownership`, `_handle_show`, `_handle_comment`, `_handle_create` |
+| `kanban_show` without an id gives the own card, or no card in a chat | `tools/kanban_tools.py`, `_handle_show` |
+| `kanban_create` needs an assignee | `tools/kanban_tools.py`, `_handle_create` |
+| Which remote writes are refused, and in which sessions | `approval/detection/remote_vcs.py`; `hermes_cli/config_defaults.py`, `approvals` |
+| Files of a scratch workspace are copied before the clean-up | `hermes_cli/kanban_db.py`, `_persist_scratch_completion_artifacts` |
+
+These facts were read and not run, because a probe in a card would reach the live board. Verified against the
+documentation, retrieved 2026-12-26:
+
+- AppSync keeps an expired key for 60 days: https://docs.aws.amazon.com/appsync/latest/APIReference/API_ApiKey.html.
+- `API key not found`: https://docs.amplify.aws/gen1/react/build-a-backend/troubleshooting/apikey-not-found/.
+- CDK without bundling makes the hash from the name of the construct:
+  https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/core/lib/asset-staging.ts (`stageByBundling`), and
+  `bundlingRequired` in `stack.ts` beside it.
+- A skipped job counts as passed: https://docs.github.com/en/pull-requests/reference/status-checks.
 
 The tool `session_search` is a toolset of Hermes 1.1.0 (`docs/hermes-capabilities.md`). `install.sh` turns it off for
 the other roles and leaves it on for `if-pm`.
@@ -9337,24 +9415,27 @@ file. It has no hidden character.
 | File | What it says now |
 |---|---|
 | `skills/issue-flow-pm/references/operator-answers.md` | New: the six sections of the table above |
-| `skills/issue-flow-pm/references/deploy.md` | "A release that another role runs" |
-| `skills/issue-flow-pm/references/collaboration.md` | A pointer after "Same-login sessions", and the sentence of row 38 once |
+| `skills/issue-flow-pm/references/headless-card.md` | New: a PM session of a card |
+| `skills/issue-flow-pm/references/deploy.md` | "A release that another role runs", with the checks for CloudFormation |
+| `skills/issue-flow-pm/references/criteria.md` | Point 1: a fixture that the tool can read |
+| `skills/issue-flow-pm/references/collaboration.md` | A pointer after "Same-login sessions", the sentence of row 38 once, and row 85 |
 | `skills/issue-flow-pm/SKILL.md` | The links of the first table |
-| `tests/test_skill_texts.py`, `upstream.lock` | The tests, and the entry of the new file |
+| `tests/test_skill_texts.py`, `upstream.lock` | The tests, and the entries of the two new files |
 
 **Tests.** `tests/test_skill_texts.py`, class `PmNotesTest`:
 
-- Each step of the first table has its link, and the target file and heading exist. Each section of the new file has a
-  link from a step. The links inside the new parts have a target.
+- Each step of the first table has its link, and the target file and heading exist. Each section of `operator-answers.md`
+  has a link from a step. The links inside the new parts have a target.
 - Whole sentences of each new part, in the section where the rule stands.
-- The command that creates a card runs with a fake `hermes`: no card, only a `done` card that fits, an open card that
-  fits, and a list that fails. Only the first two cases create a card.
-- The commands in the new text are exactly the checked ones.
+- The command that creates a card runs with a fake `hermes` and a fake `gh`: nothing fits, only a `done` card fits, an open
+  card fits, an issue fits, and one of the two lists fails. Only the first two cases create a card.
+- The commands in the new text are exactly the checked ones. `headless-card.md` has no command block, and each command
+  that it names is on a fixed list: refused, or permitted in a card.
 - The new text has no card id, no issue number, no prefix other than `OPS:` and no hidden character.
 - The sentence of row 38 stands once.
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a PM session with these texts,
-and a release with two cards.
+a PM session of a card, and a release with two cards.
 
 ### 12.82 install.sh keeps a changed skill beside the new one and names it
 
