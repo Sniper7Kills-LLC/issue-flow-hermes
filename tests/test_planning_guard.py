@@ -438,6 +438,15 @@ class FileRule(Base):
         self.assertIsNotNone(self.term("cd H && git add -A && git commit -m x"))
         self.assertIsNotNone(self.term("python3 H/docs/specs/render-spec.py"))
 
+    def test_an_amended_ideas_folder_is_writable_and_a_handed_off_one_is_not(self):
+        # Contract 12.33: `idea amend` sets the status back to `planning`, and the guard needs no rule of its own.
+        write = {"path": str(self.H / "docs/specs/spec.md"), "content": "x"}
+        self.assertIsNotNone(self.ev("write_file", **write))
+        self.write_registry([{"slug": "old", "path": str(self.H), "status": "planning", "stage": "plan",
+                              "amending": {"commit": "a" * 40, "handedOff": True}}])
+        self.assertIsNone(self.ev("write_file", **write))
+        self.assertIsNone(self.term("cd H && git add -A && git commit -m x"))
+
     def test_no_registry_blocks_every_write(self):
         (self.hermes / "issue-flow" / "projects.json").unlink()
         out = self.ev("write_file", path=str(self.F / "idea.md"), content="x")

@@ -54,6 +54,11 @@ FAKE_SCRIPT = textwrap.dedent("""
             path = arg.split("=", 1)[1]
             entry["kickoffPath"] = path
             entry["kickoff"] = open(path, encoding="utf-8").read()
+        if arg.startswith("--text-file="):
+            path = arg.split("=", 1)[1]
+            entry["textPath"] = path
+            entry["text"] = open(path, encoding="utf-8").read()
+            entry["mode"] = os.stat(path).st_mode & 0o777
         if arg.startswith("--answers-file="):
             path = arg.split("=", 1)[1]
             entry["answersPath"] = path
@@ -818,6 +823,44 @@ class HandOffRoute(Fake):
                          (200, {"ok": True, "repositories": [1, 2, 3]}))
         self.assertEqual(self.api.dispatch("POST", "/ideas/inventory/hand-off", {"dryRun": 1}),
                          (400, {"detail": "dryRun is not valid: true or false"}))
+
+
+class AmendRoute(Fake):
+    """Contract 12.33: POST /ideas/{slug}/amend is `idea amend`, with the text in a file."""
+
+    def test_the_text_goes_in_a_file_that_is_removed_afterwards(self):
+        seen = self.timeouts()
+        text = "Add a mobile app.\nKeep the API é."
+        self.assertEqual(self.api.dispatch("POST", "/ideas/inventory/amend", {"text": text}), (200, {"ok": True}))
+        [run] = self.runs()
+        path = run["textPath"]
+        self.assertEqual(self.tail(run), ["idea", "amend", "--slug", "inventory", f"--text-file={path}"])
+        self.assertEqual((run["text"], run["mode"]), (text, 0o600))
+        self.assertFalse(Path(path).exists())
+        self.assertEqual(seen, [self.api.IDEA_ADD_TIMEOUT])
+
+    def test_each_400_before_any_process(self):
+        self.fails_with(400, self.api.amend_idea, "Bad", {"text": "x"})
+        bad = "text is not valid: 1 to 4000 characters, no control characters"
+        for body, detail in (
+                (None, "the request body must be a JSON object"),
+                ({"text": "x", "force": True}, "unknown field 'force'"),
+                *(({"text": text} if text is not None else {}, bad)
+                  for text in (None, 5, "", "  \n", "x" * 4001, "a\x00b", "a\ud800b"))):
+            with self.subTest(body=str(body)[:60]):
+                self.assertEqual(self.fails_with(400, self.api.amend_idea, "inventory", body).detail, detail)
+
+    def test_the_script_lines_and_their_statuses(self):
+        for message, status in (
+                ("idea 'inventory' is 'planning'; an amendment is for an approved plan", 409),
+                ("the team is still working", 409),
+                ("the change is empty", 400),
+                ("the change must be 1 to 4000 characters", 400),
+                ("no idea with slug 'inventory'", 404)):
+            line = "projects.py: " + message
+            with self.subTest(message=message), mock.patch.dict(os.environ, {"FAKE_IDEA_FAIL": line}):
+                err = self.error(self.api.amend_idea, "inventory", {"text": "x"})
+                self.assertEqual((err.status, err.detail), (status, line))
 
 
 class MembersRoute(Fake):

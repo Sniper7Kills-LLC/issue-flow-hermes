@@ -599,6 +599,23 @@ writes the answers (`status` and `answer`). Never edit an answer.
 - Phase 5: the hand-off creates the repositories from `repositories.json`. Do not
   create a repository yourself.
 
+**An amendment — a change to an approved plan**
+
+The message `[Planning process: stage Plan, amendment <N>]` opens an approved plan again,
+before or after the hand-off. It gives the approved commit and the change that the operator
+wants. It is the only way to change an approved plan.
+
+- Revise the spec package and `repositories.json` for this change only. Keep every other
+  decision. Add a line to the Changelog of `spec.md`.
+- Keep the `name` of each repository that is there. The next hand-off makes the new
+  repositories and replaces the copy of the main plan in each project that is not retired.
+- A repository that goes away stays in `repositories.json` with `"retired": true`. The
+  value is `true` or `false`. The hand-off makes no repository for a retired entry and
+  changes nothing in its project. So never delete the entry. A new feature does not go in
+  a retired entry.
+- Follow the numbered steps of the message. While a question is open, the spec status is
+  `draft`. When none is open, it is `review`, and the operator approves the plan again.
+
 ## Output checklist
 
 Before you declare the planner done, verify:

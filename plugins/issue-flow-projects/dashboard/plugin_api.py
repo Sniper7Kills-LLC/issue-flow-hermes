@@ -26,7 +26,8 @@ Four routes (contract 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /
 `projects.py idea list|show|add|remove`. Five more (contract 12.8: GET /ideas/{slug}/questions, POST /ideas/{slug}/questions/request,
 POST /ideas/{slug}/answers, POST /ideas/{slug}/plan, POST /ideas/{slug}/approve, POST /ideas/{slug}/continue) map to
 `idea questions [--request]|answer|plan|approve|continue`. POST /ideas/{slug}/hand-off (contract 12.32) maps to
-`idea hand-off [--only=...] [--dry-run|--discord-create]`.
+`idea hand-off [--only=...] [--dry-run|--discord-create]`. POST /ideas/{slug}/amend (contract 12.33) maps to
+`idea amend --text-file=...`.
 
 The route logic is in plain functions (`list_projects`, `add_project`, ...) that raise
 `PluginError`; the FastAPI `router` at the bottom is a thin layer over them. The handlers are
@@ -181,9 +182,10 @@ def status_for(message):
     if re.search(r"the team is still working|the question queue has a problem|is not ready for approval|"
                  r"blocking question\(s\) are still open|is in stage|is not open:|no question of the answers file|"
                  r"not 'planning'|has not stopped at its discussion limit|has no discussion_event_id|"
-                 r"the team has not started|idea\.md is empty|no member waits to be woken", message):
+                 r"the team has not started|idea\.md is empty|no member waits to be woken|"
+                 r"an amendment is for an approved plan", message):
         return 409
-    if re.search(r"is not valid|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
+    if re.search(r"is not valid|the change is empty|give exactly one|nothing to change|--dest goes with|must not start|unknown setting|"
                  r"each --key|not both|goes with --|has no letter or digit|is not a category|repository (name|owner)|"
                  r"members must|a planning room has|must be 1 to|is not a question of|has no option|needs an option",
                  message):
@@ -825,6 +827,33 @@ def approve_idea(slug):
     return projects_cli(["idea", "approve", "--slug", need_name(slug, "slug")], IDEA_ADD_TIMEOUT)
 
 
+IDEA_AMEND_MAX = 4000
+
+
+def amend_idea(slug, body):
+    """POST /ideas/{slug}/amend (contract 12.33), body {"text"}: `idea amend` with the text in a file."""
+    slug, body = need_name(slug, "slug"), need_body(body)
+    unknown = set(body) - {"text"}
+    if unknown:
+        raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
+    text = body.get("text")
+    # A surrogate (U+D800 to U+DFFF) cannot be written as UTF-8.
+    if not isinstance(text, str) or TEXT_CONTROL.search(text) or not 1 <= len(text.strip()) <= IDEA_AMEND_MAX \
+            or any("\ud800" <= char <= "\udfff" for char in text):
+        raise PluginError(400, f"text is not valid: 1 to {IDEA_AMEND_MAX} characters, no control characters")
+    # The text goes to the script in a file that only this process can read, as the kickoff does.
+    handle, path = tempfile.mkstemp(prefix="ifp-amend-", suffix=".txt")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as out:
+            out.write(text)
+        return projects_cli(["idea", "amend", "--slug", slug, f"--text-file={path}"], IDEA_ADD_TIMEOUT)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 def hand_off_idea(slug, body):
     """POST /ideas/{slug}/hand-off (contract 12.32), body {"dryRun": bool, "only": [names], "discordCreate": bool}.
 
@@ -993,6 +1022,10 @@ else:
     @router.post("/ideas/{slug}/approve")
     def route_idea_approve(slug: str):
         return _call(approve_idea, slug)
+
+    @router.post("/ideas/{slug}/amend")
+    def route_idea_amend(slug: str, body: dict):
+        return _call(amend_idea, slug, body)
 
     @router.post("/ideas/{slug}/hand-off")
     def route_idea_hand_off(slug: str, body: dict):

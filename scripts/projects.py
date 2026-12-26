@@ -36,6 +36,7 @@
                     | questions --slug S [--request] | answer --slug S --answers-file F
                     | hand-off --slug S [--dry-run] [--only NAME,...] [--discord-create]
                     | plan --slug S [--force] | approve --slug S | continue --slug S
+                    | amend --slug S (--text T | --text-file F)
 
 Files under `<hermes home>/issue-flow/` (home: --hermes-home, else $HERMES_HOME, else ~/.hermes):
 `projects.json` (registry and clients) and `settings.json`. Both are local to the machine; writes are
@@ -75,7 +76,8 @@ larger than 8 MiB; it runs no script of the repository and never commits.
 file). `idea remove` never deletes the folder. `idea hand-off --dry-run` (contract 12.31) reads docs/specs/repositories.json
 of that folder and says what a hand-off would make; it reads GitHub with `gh` and writes nothing. Without --dry-run
 (contract 12.32) it makes the repository, the clone, the seed commit and the project of each entry, or replaces the copy
-of the main plan in the projects that are there. A second run goes on after a failure.
+of the main plan in the projects that are there. A second run goes on after a failure. `idea amend` (contract 12.33)
+opens an approved plan again: it posts the change to the room and sets the stage back to `plan`.
 
 `pm-session` (contract 11.8) looks up the project's conversation in `<hermes home>/profiles/<pmProfile>/state.db`,
 opened read-only (`mode=ro`, one SELECT, a busy file is retried for 2 seconds): `{"session": {...} | null}`.
@@ -3776,8 +3778,11 @@ def idea_members(option, pm):
     return names
 
 
-def idea_text(value, path, what, option):
-    """The text of `--<option> TEXT` or `--<option>-file F`: 1 to 8000 characters, or None."""
+def idea_text(value, path, what, option, limit=IDEA_TEXT_MAX, empty=None):
+    """The text of `--<option> TEXT` or `--<option>-file F`: 1 to `limit` characters, or None.
+
+    `empty` replaces the refusal of an empty text.
+    """
     if value is not None and path is not None:
         raise ProjectsError(f"give --{option} or --{option}-file, not both")
     if path is not None:
@@ -3788,8 +3793,10 @@ def idea_text(value, path, what, option):
     if value is None:
         return None
     value = value.strip()
-    if not value or len(value) > IDEA_TEXT_MAX:
-        raise ProjectsError(f"{what} must be 1 to {IDEA_TEXT_MAX} characters")
+    if not value and empty:
+        raise ProjectsError(empty)
+    if not value or len(value) > limit:
+        raise ProjectsError(f"{what} must be 1 to {limit} characters")
     return value
 
 
@@ -4426,6 +4433,18 @@ CHALLENGE = (
     "(with the fact that defeats the challenge), changed (what changed), or a question for the operator in "
     "questions.json. After the report, your closing message has the line \"Argued against:\" and one line for each "
     "challenge with its outcome; these lines are outside the word limit.")
+AMEND_TEXT_MAX = 4000
+STAGE_AMEND_MESSAGE = (
+    "[Planning process: stage Plan, amendment {round}]\n"
+    "The plan was approved at commit {sha}. The operator wants to change it:\n\n"
+    "{text}\n\n"
+    "@{pm} do this: 1. Revise the spec package and docs/specs/repositories.json for this change only, and add a line "
+    "to the Changelog of spec.md. 2. Ask by @mention only the members whose area the change touches, for objections "
+    "that block it: one reply each. 3. Add to questions.json each new question that the operator must decide, and "
+    "commit. 4. Keep the name of each repository that is there. A repository that goes away stays in "
+    "repositories.json with \"retired\": true. 5. While a question is open, leave the spec status at draft and post "
+    "every open question in full. When none is open, set the spec status to review, render spec.html and post what "
+    "changed in at most 200 words. End with: \"Approve the plan on the Projects page, or tell me what to change.\"")
 STAGE_APPROVED_MESSAGE = ("[Planning process: stage Approved]\n"
                           "The operator approved the plan at commit {sha}. @{pm} do this: set the spec status to approved, "
                           "commit, and confirm in one line. No other member replies.")
@@ -4608,7 +4627,7 @@ def idea_process(entry, working, queue=None, paused=False):
             out.update(waitingOn="you", action="answer")
         elif view["specStatus"] == "review" and view["repositories"] is not None:
             out.update(waitingOn="you", action="approve")
-    else:
+    elif entry.get("status") != "handed-off":      # after the hand-off nobody has to act (contract 12.33)
         out.update(waitingOn="you", action="hand-off")
     if paused and working is False:
         out["paused"] = True
@@ -4638,6 +4657,11 @@ def idea_gate(home, entry, stages=None):
     if stages is not None and idea_stage_of(entry) not in stages:
         raise ProjectsError(f"idea {entry.get('slug')!r} is in stage {idea_stage_of(entry)!r}, "
                             f"not {' or '.join(repr(s) for s in stages)}")
+    idea_idle(home, entry)
+
+
+def idea_idle(home, entry):
+    """Refuse while the team works, and when the room cannot be read."""
     working, warning = idea_working(home, entry)
     if working is None:
         raise ProjectsError(warning)
@@ -4688,12 +4712,14 @@ def idea_lead(home):
     return idea_member(load_settings(home)[1]["pmProfile"])["handle"]
 
 
-def idea_store(home, slug, **fields):
-    """Write fields of one idea entry. Call it inside registry_lock only."""
+def idea_store(home, slug, drop=(), **fields):
+    """Write `fields` of one idea entry and remove the keys in `drop`. Call it inside registry_lock only."""
     data = load_registry(home)
     for stored in ideas_of(data):
         if stored.get("slug") == slug:
             stored.update(fields)
+            for key in drop:
+                stored.pop(key, None)
     write_json_atomic(registry_path(home), data)
 
 
@@ -4955,8 +4981,31 @@ def cmd_idea_approve(home, args):
         sha = idea_head(Path(entry["path"]))
         message = STAGE_APPROVED_MESSAGE.format(sha=sha, pm=pm)
         seq = idea_send(home, entry, idea_event_id(entry["room"], "approved", message), message)
-        idea_store(home, entry["slug"], stage="approved", status="approved", approvedCommit=sha)
+        idea_store(home, entry["slug"], drop=("amending",), stage="approved", status="approved", approvedCommit=sha)
     return {"slug": entry["slug"], "commit": sha, "seq": seq}
+
+
+def cmd_idea_amend(home, args):
+    """Open an approved plan again: post the AMEND message, then go back to the stage `plan` (contract 12.33)."""
+    pm = idea_lead(home)
+    # A hand-off that runs would set the status `handed-off` over the amendment.
+    with hand_off_lock(find_idea(load_registry(home), args.slug)), registry_lock(home):
+        entry = dict(find_idea(load_registry(home), args.slug))
+        status = entry.get("status")
+        if status not in ("approved", "handed-off"):
+            raise ProjectsError(f"idea {entry.get('slug')!r} is {status!r}; an amendment is for an approved plan")
+        idea_idle(home, entry)
+        text = idea_text(args.text, args.text_file, "the change", "text", AMEND_TEXT_MAX, "the change is empty")
+        if text is None:
+            raise ProjectsError("give --text or --text-file")
+        number, sha = idea_round_of(entry) + 1, entry["approvedCommit"]
+        message = STAGE_AMEND_MESSAGE.format(round=number, sha=sha, text=text, pm=pm) \
+            + (CHALLENGE if CHALLENGER in (entry.get("members") or []) else "")
+        # The round is stored after the post. So a second run after a failed store gives the same event id.
+        seq = idea_send(home, entry, idea_event_id(entry["room"], "amend", str(number), message), message)
+        idea_store(home, entry["slug"], status="planning", stage="plan", round=number,
+                   amending={"commit": sha, "handedOff": status == "handed-off" or "handedOffCommit" in entry})
+    return {"slug": entry["slug"], "round": number, "commit": sha, "seq": seq}
 
 
 # ---- the layout of a plan and the dry run of its hand-off (contract 12.31) ------------------
@@ -5104,9 +5153,12 @@ def read_layout(folder, default_owner):
                                    "private, internal, public or mirrored", problems)
         branch_model = layout_choice(raw, "branch_model", label, LAYOUT_BRANCH_MODELS, "trunk",
                                      "trunk or dev-and-live", problems)
+        retired = raw.get("retired", False)        # a repository that the plan no longer has (contract 12.33)
+        if not isinstance(retired, bool):
+            problems.append(f"{label}: retired is not true or false")
         entries.append({"name": name, "slug": slug, "repository": repository,
                         "visibility": LAYOUT_VISIBILITIES[visibility], "branchModel": branch_model,
-                        "features": features, "needs": needs, "raw": raw})
+                        "features": features, "needs": needs, "retired": retired is True, "raw": raw})
     return entries, problems
 
 
@@ -5227,6 +5279,8 @@ def entry_state(data, idea, entry, path):
     """Return (state, reason, path) of one layout entry that would get its clone at `path`."""
     repository = entry["repository"]
     project = entry_project(data, idea, entry)
+    if entry["retired"]:                    # no repository for it, and its project stays as it is
+        return "retired", None, project and project.get("path")
     if project:
         return "project", None, project.get("path")
     state, visibility = repository_state(repository, idea["slug"])
@@ -5295,20 +5349,26 @@ def look_at_plan(home, args):
             if name not in [entry["name"] for entry in layout]:
                 raise ProjectsError(f"no repository named {name} in the layout")
         chosen = [entry for entry in layout if entry["name"] in wanted]
-    used = [feature for entry in layout for feature in entry["features"]]
-    # Every client before the first `gh` call: an unclear client stops the command early.
-    found = [entry_client(data, idea["client"], entry["repository"].split("/")[0], entry["name"]) for entry in chosen]
+    used = [feature for entry in layout if not entry["retired"] for feature in entry["features"]]
+    # Every client before the first `gh` call: an unclear client stops the command early. A retired entry needs none.
+    found = [(None, False) if entry["retired"] else
+             entry_client(data, idea["client"], entry["repository"].split("/")[0], entry["name"]) for entry in chosen]
     clients, repositories = {}, []
     for entry, (client, new) in zip(chosen, found):
-        clients.setdefault(client["slug"], {"slug": client["slug"], "githubOwner": client.get("githubOwner"),
-                                            "new": new})
-        state, reason, path = entry_state(data, idea, entry, str(default_dest(client, entry["slug"], settings)))
+        if client:
+            clients.setdefault(client["slug"], {"slug": client["slug"], "githubOwner": client.get("githubOwner"),
+                                                "new": new})
+        state, reason, path = entry_state(data, idea, entry,
+                                          client and str(default_dest(client, entry["slug"], settings)))
+        owned = None if client else entry_project(data, idea, entry)
         repositories.append({
             "name": entry["name"], "slug": entry["slug"], "repository": entry["repository"],
-            "client": client["slug"], "path": path, "visibility": entry["visibility"],
+            "client": client["slug"] if client else owned and owned.get("client"), "path": path,
+            "visibility": entry["visibility"],
             "branchModel": entry["branchModel"], "features": entry["features"],
             "sharedFeatures": [f for f in entry["features"] if used.count(f) > 1], "needs": entry["needs"],
-            "neededBy": [other["name"] for other in layout if entry["name"] in other["needs"]],
+            "neededBy": [other["name"] for other in layout
+                         if not other["retired"] and entry["name"] in other["needs"]],
             "state": state, "reason": reason})
     out = {"slug": idea["slug"], "commit": commit, "dryRun": True,
            "clients": list(clients.values()), "repositories": repositories}
@@ -5418,8 +5478,8 @@ def seed_spec(idea, commit, entry, layout, plan, features):
     plan_name = idea.get("name") or idea["slug"]
     by_name = {other["name"]: other for other in layout}
     needs = [(by_name[item["from"]], item.get("what")) for item in raw.get("needs") or []]
-    needed = [(other, item.get("what")) for other in layout for item in other["raw"].get("needs") or []
-              if item["from"] == entry["name"]]
+    needed = [(other, item.get("what")) for other in layout if not other["retired"]
+              for item in other["raw"].get("needs") or [] if item["from"] == entry["name"]]
     listed = ""
     for path, data in features:
         found = spec_front_matter(data.decode("utf-8", "replace"))[0].get("id")
@@ -5485,7 +5545,8 @@ def seed_files(idea, commit, entry, layout, plan):
         path = feature if feature.startswith("features/") else f"features/{feature}"
         if path in features:
             raise problem(f"two feature files get the path docs/specs/{path}")
-        others = [other["name"] for other in layout if other is not entry and feature in other["features"]]
+        others = [other["name"] for other in layout
+                  if other is not entry and not other["retired"] and feature in other["features"]]
         features[path] = with_shared_line(plan[feature], others) if others else plan[feature]
     out = {f"docs/specs/{path}": data for path, data in features.items()}
     try:
@@ -5656,7 +5717,7 @@ def close_hand_off(home, idea, layout, commit):
         before = json.dumps(stored)
         slugs = stored.get("projects") or []
         stored["projects"] = slugs + [p["slug"] for p in idea_projects(data, stored) if p["slug"] not in slugs]
-        if all(entry_project(data, stored, entry) for entry in layout):
+        if all(entry_project(data, stored, entry) for entry in layout if not entry["retired"]):
             stored.update(status="handed-off", handedOffCommit=commit)
         if json.dumps(stored) != before:
             write_json_atomic(registry_path(home), data)
@@ -5690,12 +5751,14 @@ def hand_off(home, args):
                  for project in idea_projects(data, idea) if project.get("idea") == idea["slug"]
                  and not any(names_repository(project, entry["repository"]) for entry in layout)]
     seeds = {entry["slug"]: seed_files(idea, commit, entry, layout, plan)      # each error before the first write
-             for _, entry, state, _ in work if state != "project"}
+             for _, entry, state, _ in work if state not in ("project", "retired")}
     out = {"slug": idea["slug"], "commit": commit, "status": idea["status"], "done": [], "updated": [], "skipped": [],
            "failed": None, "projects": [], "warnings": []}
     for name, entry, state, project in work:
         try:
-            if state != "project":
+            if state == "retired":
+                out["skipped"].append(name)
+            elif state != "project":
                 warnings = make_project(home, settings, idea, entry, state, seeds[entry["slug"]], copy, commit,
                                         args.discord_create)
                 out["warnings"] += [f"{name}: {text}" for text in warnings]
@@ -5874,6 +5937,10 @@ def build_parser():
     p.add_argument("--force", action="store_true")
     p = command("approve", g)
     p.add_argument("--slug", required=True)
+    p = command("amend", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--text")
+    p.add_argument("--text-file")
     p = command("hand-off", g)
     p.add_argument("--slug", required=True)
     p.add_argument("--dry-run", action="store_true")
@@ -5929,6 +5996,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("idea", "questions"): cmd_idea_questions, ("idea", "answer"): cmd_idea_answer,
             ("idea", "plan"): cmd_idea_plan, ("idea", "approve"): cmd_idea_approve,
             ("idea", "continue"): cmd_idea_continue, ("idea", "hand-off"): cmd_idea_hand_off,
+            ("idea", "amend"): cmd_idea_amend,
             ("idea", "start"): cmd_idea_start, ("idea", "wake"): cmd_idea_wake, ("idea", "restart"): cmd_idea_restart}
 
 

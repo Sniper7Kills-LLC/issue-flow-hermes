@@ -1020,7 +1020,7 @@ class RouterLayer(PluginBase):
                  ("POST", "/ideas/{slug}/answers"), ("POST", "/ideas/{slug}/plan"),
                  ("POST", "/ideas/{slug}/approve"), ("POST", "/ideas/{slug}/continue"),
                  ("POST", "/ideas/{slug}/start"), ("POST", "/ideas/{slug}/restart"), ("POST", "/ideas/{slug}/wake"), ("POST", "/ideas/{slug}/members"),
-                 ("POST", "/ideas/{slug}/hand-off"),
+                 ("POST", "/ideas/{slug}/hand-off"), ("POST", "/ideas/{slug}/amend"),
                  ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
                  ("POST", "/ideas/{slug}/spec/comments"), ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")}
         remote = {("GET", "/projects/{slug}/remote")}        # contract 12.21
