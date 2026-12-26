@@ -3776,8 +3776,11 @@ def idea_members(option, pm):
     return names
 
 
-def idea_text(value, path, what, option):
-    """The text of `--<option> TEXT` or `--<option>-file F`: 1 to 8000 characters, or None."""
+def idea_text(value, path, what, option, limit=IDEA_TEXT_MAX, empty=None):
+    """The text of `--<option> TEXT` or `--<option>-file F`: 1 to `limit` characters, or None.
+
+    `empty` replaces the refusal of an empty text.
+    """
     if value is not None and path is not None:
         raise ProjectsError(f"give --{option} or --{option}-file, not both")
     if path is not None:
@@ -3788,8 +3791,10 @@ def idea_text(value, path, what, option):
     if value is None:
         return None
     value = value.strip()
-    if not value or len(value) > IDEA_TEXT_MAX:
-        raise ProjectsError(f"{what} must be 1 to {IDEA_TEXT_MAX} characters")
+    if not value and empty:
+        raise ProjectsError(empty)
+    if not value or len(value) > limit:
+        raise ProjectsError(f"{what} must be 1 to {limit} characters")
     return value
 
 
@@ -4426,6 +4431,18 @@ CHALLENGE = (
     "(with the fact that defeats the challenge), changed (what changed), or a question for the operator in "
     "questions.json. After the report, your closing message has the line \"Argued against:\" and one line for each "
     "challenge with its outcome; these lines are outside the word limit.")
+AMEND_TEXT_MAX = 4000
+STAGE_AMEND_MESSAGE = (
+    "[Planning process: stage Plan, amendment {round}]\n"
+    "The plan was approved at commit {sha}. The operator wants to change it:\n\n"
+    "{text}\n\n"
+    "@{pm} do this: 1. Revise the spec package and docs/specs/repositories.json for this change only, and add a line "
+    "to the Changelog of spec.md. 2. Ask by @mention only the members whose area the change touches, for objections "
+    "that block it: one reply each. 3. Add to questions.json each new question that the operator must decide, and "
+    "commit. 4. Keep the name of each repository that is there. A repository that goes away stays in "
+    "repositories.json with \"retired\": true. 5. While a question is open, leave the spec status at draft and post "
+    "every open question in full. When none is open, set the spec status to review, render spec.html and post what "
+    "changed in at most 200 words. End with: \"Approve the plan on the Projects page, or tell me what to change.\"")
 STAGE_APPROVED_MESSAGE = ("[Planning process: stage Approved]\n"
                           "The operator approved the plan at commit {sha}. @{pm} do this: set the spec status to approved, "
                           "commit, and confirm in one line. No other member replies.")
@@ -4608,7 +4625,7 @@ def idea_process(entry, working, queue=None, paused=False):
             out.update(waitingOn="you", action="answer")
         elif view["specStatus"] == "review" and view["repositories"] is not None:
             out.update(waitingOn="you", action="approve")
-    else:
+    elif entry.get("status") != "handed-off":      # after the hand-off nobody has to act (contract 12.33)
         out.update(waitingOn="you", action="hand-off")
     if paused and working is False:
         out["paused"] = True
@@ -4638,6 +4655,11 @@ def idea_gate(home, entry, stages=None):
     if stages is not None and idea_stage_of(entry) not in stages:
         raise ProjectsError(f"idea {entry.get('slug')!r} is in stage {idea_stage_of(entry)!r}, "
                             f"not {' or '.join(repr(s) for s in stages)}")
+    idea_idle(home, entry)
+
+
+def idea_idle(home, entry):
+    """Refuse while the team works, and when the room cannot be read."""
     working, warning = idea_working(home, entry)
     if working is None:
         raise ProjectsError(warning)
@@ -4688,12 +4710,14 @@ def idea_lead(home):
     return idea_member(load_settings(home)[1]["pmProfile"])["handle"]
 
 
-def idea_store(home, slug, **fields):
-    """Write fields of one idea entry. Call it inside registry_lock only."""
+def idea_store(home, slug, drop=(), **fields):
+    """Write `fields` of one idea entry and remove the keys in `drop`. Call it inside registry_lock only."""
     data = load_registry(home)
     for stored in ideas_of(data):
         if stored.get("slug") == slug:
             stored.update(fields)
+            for key in drop:
+                stored.pop(key, None)
     write_json_atomic(registry_path(home), data)
 
 
@@ -4955,8 +4979,30 @@ def cmd_idea_approve(home, args):
         sha = idea_head(Path(entry["path"]))
         message = STAGE_APPROVED_MESSAGE.format(sha=sha, pm=pm)
         seq = idea_send(home, entry, idea_event_id(entry["room"], "approved", message), message)
-        idea_store(home, entry["slug"], stage="approved", status="approved", approvedCommit=sha)
+        idea_store(home, entry["slug"], drop=("amending",), stage="approved", status="approved", approvedCommit=sha)
     return {"slug": entry["slug"], "commit": sha, "seq": seq}
+
+
+def cmd_idea_amend(home, args):
+    """Open an approved plan again: post the AMEND message, then go back to the stage `plan` (contract 12.33)."""
+    pm = idea_lead(home)
+    with registry_lock(home):
+        entry = dict(find_idea(load_registry(home), args.slug))
+        status = entry.get("status")
+        if status not in ("approved", "handed-off"):
+            raise ProjectsError(f"idea {entry.get('slug')!r} is {status!r}; an amendment is for an approved plan")
+        idea_idle(home, entry)
+        text = idea_text(args.text, args.text_file, "the change", "text", AMEND_TEXT_MAX, "the change is empty")
+        if text is None:
+            raise ProjectsError("give --text or --text-file")
+        number, sha = idea_round_of(entry) + 1, entry["approvedCommit"]
+        message = STAGE_AMEND_MESSAGE.format(round=number, sha=sha, text=text, pm=pm) \
+            + (CHALLENGE if CHALLENGER in (entry.get("members") or []) else "")
+        # The round is stored after the post. So a second run after a failed store gives the same event id.
+        seq = idea_send(home, entry, idea_event_id(entry["room"], "amend", str(number), message), message)
+        idea_store(home, entry["slug"], status="planning", stage="plan", round=number,
+                   amending={"commit": sha, "handedOff": status == "handed-off" or "handedOffCommit" in entry})
+    return {"slug": entry["slug"], "round": number, "commit": sha, "seq": seq}
 
 
 # ---- the layout of a plan and the dry run of its hand-off (contract 12.31) ------------------
@@ -5874,6 +5920,10 @@ def build_parser():
     p.add_argument("--force", action="store_true")
     p = command("approve", g)
     p.add_argument("--slug", required=True)
+    p = command("amend", g)
+    p.add_argument("--slug", required=True)
+    p.add_argument("--text")
+    p.add_argument("--text-file")
     p = command("hand-off", g)
     p.add_argument("--slug", required=True)
     p.add_argument("--dry-run", action="store_true")
@@ -5929,6 +5979,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("idea", "questions"): cmd_idea_questions, ("idea", "answer"): cmd_idea_answer,
             ("idea", "plan"): cmd_idea_plan, ("idea", "approve"): cmd_idea_approve,
             ("idea", "continue"): cmd_idea_continue, ("idea", "hand-off"): cmd_idea_hand_off,
+            ("idea", "amend"): cmd_idea_amend,
             ("idea", "start"): cmd_idea_start, ("idea", "wake"): cmd_idea_wake, ("idea", "restart"): cmd_idea_restart}
 
 

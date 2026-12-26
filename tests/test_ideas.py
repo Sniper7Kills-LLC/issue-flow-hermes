@@ -1442,6 +1442,146 @@ class ApproveTests(ProcessBase):
         self.ok("idea", "approve", "--slug", "inventory")
 
 
+def amend_text(sha, text, number=1, pm="pm"):
+    """The AMEND message of contract 12.33, written out here and not taken from the script."""
+    return (f"[Planning process: stage Plan, amendment {number}]\n"
+            f"The plan was approved at commit {sha}. The operator wants to change it:\n\n{text}\n\n"
+            f"@{pm} do this: 1. Revise the spec package and docs/specs/repositories.json for this change only, and "
+            "add a line to the Changelog of spec.md. 2. Ask by @mention only the members whose area the change "
+            "touches, for objections that block it: one reply each. 3. Add to questions.json each new question "
+            "that the operator must decide, and commit. 4. Keep the name of each repository that is there. A "
+            "repository that goes away stays in repositories.json with \"retired\": true. 5. While a question is "
+            "open, leave the spec status at draft and post every open question in full. When none is open, set the "
+            "spec status to review, render spec.html and post what changed in at most 200 words. End with: "
+            "\"Approve the plan on the Projects page, or tell me what to change.\"")
+
+
+CHALLENGE_TEXT = (
+    "\nChallenge round: after the other members have answered and before your closing message, post one message "
+    "that mentions the challenger alone (its handle is \"challenger\") and lists each decision you are about to "
+    "record, the operator's answers among them, and each change to the scope or to the repository layout. The "
+    "challenger answers once. Give each challenge an outcome under \"## Challenges\" in open-questions.md: held "
+    "(with the fact that defeats the challenge), changed (what changed), or a question for the operator in "
+    "questions.json. After the report, your closing message has the line \"Argued against:\" and one line for each "
+    "challenge with its outcome; these lines are outside the word limit.")
+
+
+class AmendTests(ProcessBase):
+    AMEND = ("idea", "amend", "--slug", "inventory")
+
+    def approve(self):
+        """Approve a plan; return its commit. The entry gets one project."""
+        self.stage(stage="plan", round=2)
+        self.spec("review")
+        out = self.ok("idea", "approve", "--slug", "inventory")
+        self.stage(projects=["api"])
+        return out["commit"]
+
+    def amended(self, status, members=None):
+        sha = self.approve()
+        if status == "handed-off":
+            self.stage(status="handed-off", handedOffCommit=sha)
+        if members:
+            self.stage(members=members)
+        before = self.entry()
+        out = self.ok(*self.AMEND, "--text", "  Add a mobile app.\nKeep the API.  ")
+        return sha, before, out
+
+    def test_amend_posts_the_text_and_stores_the_four_fields(self):
+        sha, before, out = self.amended("approved")
+        self.assertEqual(out, {"slug": "inventory", "round": 3, "commit": sha, "seq": self.last_message()["seq"]})
+        self.assertEqual(self.last_message()["payload"],
+                         {"thread_id": "main", "text": amend_text(sha, "Add a mobile app.\nKeep the API.", 3)})
+        self.assertEqual(self.entry(), {**before, "status": "planning", "stage": "plan", "round": 3,
+                                        "amending": {"commit": sha, "handedOff": False}})
+        self.assertEqual((self.entry()["projects"], self.entry()["approvedCommit"]), (["api"], sha))
+
+    def test_amend_of_a_handed_off_idea_with_a_challenger(self):
+        sha, before, _ = self.amended("handed-off", ["if-pm", "if-challenger"])
+        self.assertEqual(self.last_message()["payload"]["text"],
+                         amend_text(sha, "Add a mobile app.\nKeep the API.", 3) + CHALLENGE_TEXT)
+        self.assertEqual(self.entry(), {**before, "status": "planning", "stage": "plan", "round": 3,
+                                        "amending": {"commit": sha, "handedOff": True}})
+
+    def test_the_text_can_come_from_a_file_and_hold_4000_characters(self):
+        sha = self.approve()
+        path = self.tmp / "change.txt"
+        path.write_text("x" * 4000 + "\n")
+        self.ok(*self.AMEND, "--text-file", str(path))
+        self.assertEqual(self.last_message()["payload"]["text"], amend_text(sha, "x" * 4000, 3))
+
+    def test_answer_and_approve_work_after_an_amendment(self):
+        self.queue(question("Q1", status="open"))
+        self.stage(stage="plan", round=2)
+        self.spec("review")
+        self.queue()
+        sha = self.ok("idea", "approve", "--slug", "inventory")["commit"]
+        self.ok(*self.AMEND, "--text", "Add a mobile app.")
+        self.queue(question("Q2", status="open"))
+        self.assertEqual(self.process(), {"stage": "plan", "round": 3, "waitingOn": "you", "action": "answer",
+                                          "openQuestions": 1, "blockingOpen": 0, "queueProblem": None})
+        out = self.ok("idea", "answer", "--slug", "inventory", "--answers-file",
+                      self.answers({"id": "Q2", "text": "Yes."}))
+        self.assertEqual((out["round"], self.entry()["stage"]), (4, "plan"))
+        self.spec("draft", repositories=False)          # the lead revises the plan
+        self.spec("review", repositories=False)
+        head = self.git("rev-parse", "HEAD", cwd=self.dir).strip()
+        self.assertNotEqual(head, sha)
+        before = self.entry()
+        self.assertEqual(self.ok("idea", "approve", "--slug", "inventory")["commit"], head)
+        del before["amending"]
+        self.assertEqual(self.entry(), {**before, "stage": "approved", "status": "approved", "approvedCommit": head})
+
+    def test_process_of_an_approved_and_of_a_handed_off_idea(self):
+        self.approve()
+        same = {"stage": "approved", "round": 2, "openQuestions": 0, "blockingOpen": 0,
+                "queueProblem": "there is no questions.json in the planning folder"}
+        self.assertEqual(self.process(), {**same, "waitingOn": "you", "action": "hand-off"})
+        self.stage(status="handed-off")
+        self.assertEqual(self.process(), {**same, "waitingOn": "nobody", "action": "none"})
+
+    def refusal(self, line, *args):
+        """Exit 1 with exactly `line`; the room and the registry stay as they were."""
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails(*(args or (*self.AMEND, "--text", "Add an app."))), f"projects.py: {line}\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+
+    def test_each_refusal(self):
+        self.refusal("idea 'inventory' is 'planning'; an amendment is for an approved plan")
+        self.approve()
+        self.rooms.status["working"] = True
+        self.refusal("the team is still working")
+        self.rooms.status["working"] = False
+        for text in ("", "  \n "):
+            self.refusal("the change is empty", *self.AMEND, "--text", text)
+        self.refusal("the change must be 1 to 4000 characters", *self.AMEND, "--text", "x" * 4001)
+        self.refusal("give --text or --text-file", *self.AMEND)
+        self.refusal("give --text or --text-file, not both", *self.AMEND, "--text", "a", "--text-file", "b")
+
+    def test_a_failed_post_stores_nothing(self):
+        self.approve()
+        before = self.registry.read_bytes()
+        self.rooms.fail["groups.send"] = 1
+        self.fails(*self.AMEND, "--text", "Add an app.", text="groups.send")
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_a_second_run_after_a_failed_store_posts_nothing_again(self):
+        sha = self.approve()
+        before, folder = self.registry.read_bytes(), self.registry.parent
+        # The message arrives, and then the registry folder takes no new file.
+        self.rooms.after["groups.send"] = lambda: folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        self.assertNotEqual(self.cli(*self.AMEND, "--text", "Add an app.").returncode, 0)
+        self.assertEqual(self.registry.read_bytes(), before)
+        del self.rooms.after["groups.send"]
+        folder.chmod(0o700)
+        count = len(self.rooms.rooms[self.room]["events"])
+        self.ok(*self.AMEND, "--text", "Add an app.")
+        self.assertEqual(len(self.rooms.rooms[self.room]["events"]), count)
+        self.assertEqual(self.last_message()["payload"]["text"], amend_text(sha, "Add an app.", 3))
+        self.assertEqual(self.entry()["status"], "planning")
+
+
 class ContinueTests(ProcessBase):
     def test_continue_calls_the_gateway_with_the_discussion_of_the_last_bounded_activity(self):
         self.rooms.member_says(self.room, "if-pm", "One.")
