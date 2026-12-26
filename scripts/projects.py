@@ -36,6 +36,7 @@
                     | questions --slug S [--request] | answer --slug S --answers-file F
                     | hand-off --slug S [--dry-run] [--only NAME,...] [--discord-create]
                     | plan --slug S [--force] | approve --slug S | continue --slug S
+                    | amend --slug S (--text T | --text-file F)
 
 Files under `<hermes home>/issue-flow/` (home: --hermes-home, else $HERMES_HOME, else ~/.hermes):
 `projects.json` (registry and clients) and `settings.json`. Both are local to the machine; writes are
@@ -75,7 +76,8 @@ larger than 8 MiB; it runs no script of the repository and never commits.
 file). `idea remove` never deletes the folder. `idea hand-off --dry-run` (contract 12.31) reads docs/specs/repositories.json
 of that folder and says what a hand-off would make; it reads GitHub with `gh` and writes nothing. Without --dry-run
 (contract 12.32) it makes the repository, the clone, the seed commit and the project of each entry, or replaces the copy
-of the main plan in the projects that are there. A second run goes on after a failure.
+of the main plan in the projects that are there. A second run goes on after a failure. `idea amend` (contract 12.33)
+opens an approved plan again: it posts the change to the room and sets the stage back to `plan`.
 
 `pm-session` (contract 11.8) looks up the project's conversation in `<hermes home>/profiles/<pmProfile>/state.db`,
 opened read-only (`mode=ro`, one SELECT, a busy file is retried for 2 seconds): `{"session": {...} | null}`.
