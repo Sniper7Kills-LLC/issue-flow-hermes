@@ -7898,7 +7898,7 @@ result of the task, so `hermes plugins idle-tasks issue-flow` shows it.
 The task never raises. In the fourth case no process starts. A link at `<home>/plugins/issue-flow` is this case too, because it
 leads to a checkout that Hermes does not own. A `<home>` or a `plugins/` behind a link is the same place and works.
 
-A text that did not reach a channel is not in the log. `update.json` has it in `toTell` (12.68), and the next run posts it.
+A text that did not reach a channel is not in the log. `update.json` has it in `toTell` (12.68), and the next run tries again.
 
 #### The step before a promotion
 
@@ -7928,8 +7928,71 @@ run.sh: a file in the home is not the one of the new commit. Do not promote this
 
 #### The result
 
-RESULT
+The step ran with Hermes 1.1.0 at commit `55fb2fac21fa1c74fc7f9745bd12c1809a4d3b6b`. That commit has the plugin, the task, the step,
+the tests and this section without the output below. The verdict was `safe` and the exit code of the script was 0. The output
+from the scan on, without the frame around "Installed":
 
+```
+commit 55fb2fac21fa1c74fc7f9745bd12c1809a4d3b6b, 146 files
+$ hermes spike-scan <spike>/issue-flow
+plugin-guard-v17: safe, {"low": 121, "medium": 295}
+[exit 0]
+
+== repository: the first install
+$ hermes plugins install file://<spike>/issue-flow --enable
+Warning: custom (unreviewed) source — not from the Hermes catalog.
+Warning: Using insecure/local URL scheme. Consider using https:// or git@ for production installs.
+Cloning file://<spike>/issue-flow...
+Plugin installed: file://<spike>/issue-flow
+Location: <spike>/hermes/plugins/issue-flow
+✓ Plugin issue-flow enabled.
+[exit 0]
+$ bash <spike>/hermes/plugins/issue-flow/install.sh --all --create-profiles
+issue-flow 55fb2fa is installed. Restart the gateway: the Python files of the Projects page changed.
+[exit 0]
+
+== repository: a new commit that changes one line of five files, then the update check
+commit f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8
+$ hermes spike-tick
+plugin updates available: issue-flow — run `hermes plugins check-updates` and `hermes plugins update <name>`
+Updating issue-flow...
+✓ Plugin issue-flow updated.
+Updating 55fb2fa..f06792e
+Fast-forward
+ hooks/readonly-guard.py                             | 2 ++
+ plugins/issue-flow-projects/dashboard/plugin_api.py | 2 ++
+ scripts/projects.py                                 | 2 ++
+ skills/issue-flow-pm/scripts/cards.py               | 2 ++
+ skills/issue-flow-worker/SKILL.md                   | 2 ++
+ 5 files changed, 10 insertions(+)
+check: issue-flow class=git update=True
+check: issue-flow-oversight class=manual update=None no provenance; not auto-updatable
+check: issue-flow-projects class=manual update=None no provenance; not auto-updatable
+check: spike-small class=git update=False
+told: {}
+[exit 0]
+
+== repository: one poll of the idle tasks
+$ hermes spike-idle
+idle tasks that ran: issue-flow:apply
+[exit 0]
+-- log of Hermes
+2026-12-26 12:04:47,748 INFO hermes_plugins.issue_flow: issue-flow f06792e is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
+2026-12-26 12:04:47,753 INFO hermes_cli.plugins: plugin idle task plugin=issue-flow task=apply status=ok
+$ python3 <spike>/hermes/plugins/issue-flow/scripts/projects.py --hermes-home <spike>/hermes version
+{"applied": "f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8", "checkout": "f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8", "pinned": false, "mainAhead": null, "latest": null, "message": "issue-flow f06792e is in use. Hermes has not looked at main for this version yet.", "update": {"version": 1, "at": "2026-12-26T17:04:47Z", "state": "applied", "checkout": "f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8", "message": "issue-flow f06792e is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.", "restartSince": "2026-12-26T17:04:47Z"}}
+[exit 0]
+
+== repository: the five files in the home
+new: profiles/if-worker/skills/issue-flow-worker/SKILL.md
+new: profiles/if-checker/hooks/readonly-guard.py
+new: profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+new: issue-flow/projects.py
+new: plugins/issue-flow-projects/dashboard/plugin_api.py
+```
+
+The first commit is on the branch of #135. After a squash, `git fetch origin pull/136/head` gets it. The second one was only in
+the temporary folder. No gateway ran: `spike-tick` and `spike-idle` call the functions that the gateway calls (12.63).
 #### Tests
 
 No test needs a network. Each one has a temporary home.
