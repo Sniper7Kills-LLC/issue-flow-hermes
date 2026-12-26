@@ -541,6 +541,7 @@ class WriteBase(HandOffBase):
             project.pop("addedAt")
         boards = json.loads(self.state.read_text())
         boards.pop("fail", None)
+
         def tree(repository):
             """The blobs, and the state of the plan without its time."""
             blobs = self.git("ls-tree", "-r", "HEAD", cwd=self.bare(repository)).splitlines()

@@ -677,7 +677,8 @@ it opens that conversation with the answer prepared.
   two seconds, then `null` with a `warning`).
 - The page, in the Spec view's hand-off block and in a row's next step: when a session was
   found, the controls "Approve the spec" (only in the Spec view, only with no open
-  comment, and only when the plan is ready for it: 12.52), "Ask for a revision" (only with an open comment) and "Open the PM conversation".
+  comment, and only when the plan is ready for it: 12.52), "Ask for a revision" (only with an
+  open comment) and "Open the PM conversation".
   Each opens that conversation with `host.openSession(id, {profile})` and, for the first
   two, puts the hand-off text in its message box through the composer draft API of the SDK
   reference, if the reference gives a way to address that session's draft; the operator

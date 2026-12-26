@@ -5892,7 +5892,8 @@ def hand_off(home, args):
         check_receiver(settings, machine,
                        [entry for _, entry, state, _ in work if state not in ("project", "retired")])
     out = {"slug": idea["slug"], "commit": commit, "status": idea["status"], "done": [], "updated": [], "skipped": [],
-           "failed": None, "projects": [], "warnings": look["warnings"], **({"machine": send_to, "moved": []} if machine else {})}
+           "failed": None, "projects": [], "warnings": look["warnings"],
+           **({"machine": send_to, "moved": []} if machine else {})}
 
     def send(name, slug):
         out["warnings"] += [f"{name}: {text}" for text in send_project(home, slug, send_to)]
