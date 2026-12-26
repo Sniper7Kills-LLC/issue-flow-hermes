@@ -6563,11 +6563,13 @@ step 5). Comments on the promotion pull request make the hold visible:
 The newest of these two comments counts. A promotion pull request that is open and has neither comment
 does not hold dev. Batches go into dev, and the pull request grows.
 
-**Before each merge into dev** (Stage C2 step 5, and Phase 4 step 3 of `project-review`). The PM looks
+**Before each merge into dev** (Stage C2 step 5, and Phase 4 step 3 of `project-review`). In Stage C2,
+the look stands at the start of step 5: before the change of the bases of the open pull requests, and
+before each merge of the batch pull request, also the one on Gitea. The PM looks
 for an open pull request from dev to live, and for its hold. The command for GitHub is
 `gh pr list --state open --base <live> --head <dev> --json number --jq '.[].number'`. On Gitea, it is the
 paged list of `references/forge.md`, selected on `.head.ref` and `.base.ref`. While dev is on hold, the
-PM does not merge:
+PM does not merge, and the bases of the open pull requests stay as they are:
 
 - The pull request of the batch stays open. Its title starts with
   `HELD until #<promotion pull request> is merged: `. The digest names it. Other work goes on.

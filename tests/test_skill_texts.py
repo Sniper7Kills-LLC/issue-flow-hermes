@@ -436,6 +436,7 @@ class PromotionHoldTest(TextCase):
         cls.merge_live, _, cls.deploy = section[section.index("\n6. **"):].partition("\n7. **")
         cls.approval = between(gate, "4b. **", "4c. **")
         step5 = between(gate, "5. **", "6. **")
+        cls.step5 = step5
         cls.before_merge = step5[:step5.index("Then merge:")]
         cls.after_merge_command = step5[step5.index("Then merge:"):]
         cls.standalone = between(skill, "  **Standalone/hotfix (`ci: run`)", "  **Anything that")
@@ -471,7 +472,15 @@ class PromotionHoldTest(TextCase):
             "(*Promotion to live* point 5).",
             "A standalone or hotfix pull request into dev follows the same rule. When it cannot "
             "wait, end the hold first.",
+            "While dev is on hold, do not merge into dev. The bases of the open pull requests "
+            "stay as they are.",
         ])
+        # A PM reads the step in order: each merge of the step comes after the look.
+        text = flat(self.step5)
+        look = text.index("**Before each merge into dev, look for a promotion.**")
+        for later in ("**Then change the base of each open pull request",
+                      "merge the batch PR", "forge.pr.merge.commit", "gh pr merge"):
+            self.assertLess(look, text.index(later), later)
 
     def test_the_standalone_gate_points_to_the_hold(self):
         self.assert_rules(self.standalone, [
@@ -615,7 +624,7 @@ class BatchGateTest(TextCase):
 
     def test_the_merge_changes_the_base_of_open_pull_requests_first(self):
         self.assert_rules(self.merge, [
-            "5. **First, change the base of each open pull request on the integration branch.**",
+            "**Then change the base of each open pull request on the integration branch.**",
             "GitHub can close such a pull request without a message when its base branch is "
             "deleted.",
             "`gh pr list --state open --base <integration-branch> --limit 100 --json number "

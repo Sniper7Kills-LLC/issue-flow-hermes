@@ -1252,7 +1252,14 @@ parked work is entangled. That call is the PM's.
    earlier session, or from the age of a `status:awaiting-review` label. This rule applies to
    every PR that the authority gate holds (C1 step 3 and the standalone gate in C1 too).
 4c. **A batch that changes the trigger or the branches of a workflow that deploys.** Read what the merge itself starts, before the merge. A push event reads the workflow file of the pushed commit, so the new trigger already applies to the merge commit. When the merge starts a deploy, it needs the approval that a deploy needs. The operator gives that approval. `prAuthority` covers the merge and not this deploy. Without the approval, do not merge (*Unattended run*: an operator step).
-5. **First, change the base of each open pull request on the integration branch.** A batch that ships without a member leaves such a pull request. GitHub can close such a pull request without a message when its base branch is deleted.
+5. **Before each merge into dev, look for a promotion.** When dev and live are one branch, there is nothing to look for. Look for an open pull request from dev to live: `gh pr list --state open --base <live> --head <dev> --json number --jq '.[].number'`. On Gitea, use the paged list of [../../references/forge.md](../../references/forge.md) (*`forge.pr.view` by branch*), and select on `.head.ref` and `.base.ref`. Then read the hold in its comments (*Promotion to live* point 4). While dev is on hold, do not merge into dev. The bases of the open pull requests stay as they are.
+
+   - The pull request of the batch stays open. Its title starts with `HELD until #<promotion pull request> is merged: `. The digest names it. Go on with other work.
+   - When the hold ends, remove that prefix before the merge.
+   - The one exception is a fix for a finding that must be fixed before the merge (*Promotion to live* point 5).
+   - A standalone or hotfix pull request into dev follows the same rule. When it cannot wait, end the hold first.
+
+   **Then change the base of each open pull request on the integration branch.** A batch that ships without a member leaves such a pull request. GitHub can close such a pull request without a message when its base branch is deleted.
 
    - List them: `gh pr list --state open --base <integration-branch> --limit 100 --json number --jq '.[].number'`.
    - Change each one: `gh pr edit <pr> --base <dev or the next integration branch>`.
@@ -1261,13 +1268,6 @@ parked work is entangled. That call is the PM's.
    - When GitHub already closed one: push the old branch again (`git push <remote> <headRefOid of the batch PR>:refs/heads/<integration-branch>`), reopen the pull request (`gh pr reopen <pr>`), change its base, and delete the branch.
 
    On Gitea, list them with the paged list of [../../references/forge.md](../../references/forge.md) (*`forge.pr.view` by branch*), and select on `.base.ref`. `references/forge.md` has no command that changes the base of a pull request. Do not invent one. Ask the operator to change the base of each one in the web page of Gitea (*Unattended run*: an operator step), and hold the batch until it is done. Then list them again, merge the batch PR, and delete the integration branch only when no open pull request has it as its base. A batch without such a pull request does not wait.
-
-   **Before each merge into dev, look for a promotion.** When dev and live are one branch, there is nothing to look for. Look for an open pull request from dev to live: `gh pr list --state open --base <live> --head <dev> --json number --jq '.[].number'`. On Gitea, use the paged list of [../../references/forge.md](../../references/forge.md) (*`forge.pr.view` by branch*), and select on `.head.ref` and `.base.ref`. Then read the hold in its comments (*Promotion to live* point 4). While dev is on hold, do not merge into dev.
-
-   - The pull request of the batch stays open. Its title starts with `HELD until #<promotion pull request> is merged: `. The digest names it. Go on with other work.
-   - When the hold ends, remove that prefix before the merge.
-   - The one exception is a fix for a finding that must be fixed before the merge (*Promotion to live* point 5).
-   - A standalone or hotfix pull request into dev follows the same rule. When it cannot wait, end the hold first.
 
    Then merge: `forge.pr.merge.commit` (on Gitea plus `forge.branch.delete`, only when no open pull request has the integration branch as its base) for batch PRs (preserves the per-issue squashed commits; use `--squash` only if the project's visible style demands it). Standalone/hotfix PRs: `--squash`.
 
