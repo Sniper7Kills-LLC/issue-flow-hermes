@@ -8128,7 +8128,27 @@ The other commits were only in the temporary folder. The lines without `$`, `✓
 
 #### The scan
 
-The step before a promotion (12.69) runs at a commit with this README. The result follows below.
+The step before a promotion (12.69) ran at commit `879d75823f272fce9060c53c68785b9ec71db2cc`, which has this README and this section without the
+output below. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
+
+```
+$ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
+commit 879d75823f272fce9060c53c68785b9ec71db2cc, 146 files
+plugin-guard-v17: safe, {"low": 121, "medium": 295}
+```
+
+Its last lines:
+
+```
+new: profiles/if-worker/skills/issue-flow-worker/SKILL.md
+new: profiles/if-checker/hooks/readonly-guard.py
+new: profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+new: issue-flow/projects.py
+new: plugins/issue-flow-projects/dashboard/plugin_api.py
+```
+
+After the commit of the probe, three paragraphs of the README got other words. No line of a code block changed. The commits are
+on the branch of #137. After a squash, `git fetch origin pull/141/head` gets them.
 
 #### Tests
 
