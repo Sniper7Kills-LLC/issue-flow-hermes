@@ -6741,7 +6741,8 @@ login is used. Open: this was not run against a private repository, because the 
 
 Scanner `plugin-guard-v17`, over this repository at commit 9aa8709 (138 files). That is the base of the branch of this
 issue. The files of the branch were not in the scan: `spikes/self-update/`, `tests/test_self_update_spike.py` and the text
-of this section. Open: their findings. Issue 1 of the split scans the head before its merge. `shown` (`run.sh repository`):
+of this section. Section 12.66 has the scan with them. The part `repository` of the script was another one then: it took out the
+lines with a finding and also scanned single folders. To see it: `git show 3868a78:spikes/self-update/run.sh`. `shown` (`run.sh repository`):
 `Blocked (dangerous verdict, 3 critical of 386 findings (agent_config_mod, prompt_injection_ignore)). --force does not override a dangerous verdict.`
 
 | Severity | Rule | File | What stands there |
@@ -6855,6 +6856,9 @@ Also open: `dist/` was not tried with a running app.
   (`shown`). `hermes plugins remove` and then a new install follow the branch again: `"pinned": false` (`shown`).
 
 #### The decision of the owner
+
+The owner chose option A on 2026-12-26, with the condition that the README says why the words changed. Section 12.66
+holds the decision, the words and the result of the scan.
 
 | Option | Meets "Wanted" 1 and 2 | Cost |
 |---|---|---|
@@ -6998,7 +7002,7 @@ the old files stay in use, and the page shows that the checkout is ahead of `app
 
 | # | Issue | Files | After |
 |---|---|---|---|
-| 1 | The three lines, by the decision of the owner. The scan becomes a step before each promotion (`run.sh repository`) | `docs/hermes-capabilities.md`, `skills/project-planner/references/scaffold.md`, `skills/issue-flow-pm/SKILL.md`, `tests/test_skill_texts.py` | The decision |
+| 1 | The three lines, by the decision of the owner. The scan becomes a step before each promotion (`run.sh repository`). Built in section 12.66 | `docs/hermes-capabilities.md`, `skills/project-planner/references/scaffold.md`, `README.md`, `docs/HANDOFF.md`, `spikes/self-update/run.sh`, `tests/test_skill_texts.py`, `tests/test_self_update_spike.py` | The decision |
 | 2 | `install.sh --all` and `--update`: lock, rename, `applied.json`, checksums, the stops of point 4. A test compares the tree with the two runs of today | `install.sh`, `tests/test_install.py` | 1 |
 | 3 | `projects.py update` and `version`: boards, messages, exit codes | `scripts/projects.py`, `tests/test_projects.py` | 2 |
 | 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
@@ -7024,4 +7028,85 @@ Reserved for issue #125. Not built yet.
 
 ### 12.66 The security scan of Hermes
 
-Reserved for issue #126. Not built yet.
+Issue #126, the first step of the split in section 12.63. It changes words, the README and the scan step. The planner
+does the same as before.
+
+**Cause.** Hermes 1.1.0 scans a plugin before each install and each update. It gave this repository the verdict
+`dangerous`, and no option overrides that. Three lines had the critical and high findings (12.63, question 5). Two of them
+order the planner to write `CLAUDE.md` and `AGENTS.md` into the project that it plans. These two findings are correct. The
+third line is a note that quoted two examples of an attack.
+
+**The decision of the owner.** On 2026-12-26 the owner chose option A of section 12.63 (card t_7217efef). He is the user
+of this package, and he accepts other words for the two true lines. His condition: the README says clearly why the
+words changed, and how the scan is green anyway. The other issues of #112 start only when the scan gives `safe`.
+
+#### The words
+
+| File and heading | Before | After |
+|---|---|---|
+| `skills/project-planner/references/scaffold.md`, `### CLAUDE.md` | "Write `CLAUDE.md` at the project root, **under 200 lines** (…)." | "The planner writes `CLAUDE.md` at the project root, **under 200 lines** (…)." |
+| `skills/project-planner/references/scaffold.md`, `### AGENTS.md` | "Write `AGENTS.md` at the project root, after `CLAUDE.md`." | "The planner writes `AGENTS.md` at the project root, after `CLAUDE.md`." |
+| `docs/hermes-capabilities.md`, `## 20. Context files` | Two examples of an attack, as quotes | "text that tells the agent to drop its earlier instructions, a command that prints an env file, hidden HTML comments" |
+
+The old text of the third row is not repeated here, because the scan finds the quotes in each file. To read it:
+`git show 95a71ca:docs/hermes-capabilities.md`, line 553.
+
+**Why the scan does not find the new words.** The rule `agent_config_mod` looks for an order: a verb of change at the start
+of a line, or after words such as "you must", and then the name of the file. It leaves out a sentence that describes
+(`tools/skills_guard.py`, `_prose_modify_re`). The new sentences describe. They still say who writes which file and where.
+Both file names stand there in full. Only the line breaks of the two paragraphs moved. The rest of both sections and
+their order did not change.
+
+**Not allowed, for later changes too:**
+
+- a name that is split, encoded, built from parts or written with other characters;
+- a text that moves into a file that the scan does not read;
+- a change of the scan, of its settings or of Hermes;
+- a comment that talks to the scanner.
+
+When no plain and true words give `safe`, the owner decides.
+
+#### The README
+
+The section `## The security scan of Hermes` says six things:
+
+1. Hermes scans before an install and an update, and refuses the verdict `dangerous`.
+2. Which lines had that verdict: file, heading and rule.
+3. What the planner writes into the project that it plans, and what the files are for.
+4. The words changed so that the scan gives `safe`, and the behaviour did not change.
+5. Why the owner accepts this.
+6. A green scan does not say that this package writes no such files.
+
+#### The scan as a step
+
+```
+TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
+```
+
+- It scans the commit that is checked out. A change without a commit is not in the scan.
+- It takes out no line. Its copy gets two files more, `plugin.yaml` and `__init__.py` at the top, because the repository
+  has none yet and Hermes installs nothing without them.
+- It prints each critical and high finding as `<severity> <rule> <file>:<line>`, and then the verdict with the counts.
+- For a verdict other than `safe` it stops there, with exit 1 and this text on stderr. A scan that fails gives no verdict,
+  and `<verdict>` is then `missing`:
+
+  ```
+  run.sh: the verdict of the scan is <verdict>, not safe. Do not promote this commit into main.
+  ```
+
+- For `safe` it installs the copy, makes a second commit there with the version 0.2, and runs the update check. The last
+  line is the version that is installed then. The exit code is 0 and speaks only of the verdict, so read the last line.
+
+`docs/HANDOFF.md` names this command as a step before each promotion into `main`. A verdict other than `safe` stops the
+promotion. The PM skill does not change, because this step is for this repository only.
+
+#### Tests
+
+- `tests/test_skill_texts.py`, class `SecurityScanWordsTest`: the exact sentence at the start of both sections of
+  `scaffold.md`, and their order. One exact sentence or row for each point of the README section. No character of
+  `scaffold.md` and of the README section is hidden or has no width. The step in `docs/HANDOFF.md`.
+- `tests/test_self_update_spike.py`, class `RunGuard`, with a fake `hermes`: exit 1 with the whole message for
+  `dangerous`, for `caution` and for a scan without a verdict, each with the printed findings and without an install.
+  Exit 0 for `safe`, with the install and the update check. The copy differs from the commit only by the two new files.
+
+The plugin version does not change.
