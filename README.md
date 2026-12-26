@@ -154,8 +154,8 @@ It makes:
 - the Projects page, which you switch on;
 - the oversight plugin, which stays off (see [The oversight agent](#the-oversight-agent)).
 
-The run prints the steps that are left to do by hand, for example the approval of the guards and the
-models. Do them. Then switch on the page and restart the gateway once:
+The run prints the steps that are left to do by hand, for example to set the models and to approve the
+guards. Do them. Then switch on the page and restart the gateway once:
 
 ```bash
 hermes -p default plugins enable issue-flow-projects
@@ -245,8 +245,8 @@ hermes -p default plugins auto-update off
 ```
 
 Hermes still looks at `main` once a day and says when it is ahead, but it updates no plugin by itself. A
-version that is already in the checkout still comes into use. `hermes -p default plugins auto-update on` starts the
-updates again.
+version that is already in the checkout still comes into use. To start the updates again, run
+`hermes -p default plugins auto-update on`.
 
 ### 6. Go back
 
@@ -260,9 +260,9 @@ The output says whether the version is in use and whether a restart is needed. W
 version comes into use at a later look. The install is pinned to this commit until point 7. When the
 output has a reason of point 4, do the step there.
 
-For an older commit, run `hermes -p default plugins remove issue-flow` first. It removes the checkout, and the files
-in use stay. Then check out the commit in a clone and use [the install by hand](#install-by-hand) of that
-commit.
+For an older commit, run `hermes -p default plugins remove issue-flow` first. It removes the checkout, and
+the files in use stay. Then check out the commit in a clone and use [the install by hand](#install-by-hand)
+of that commit.
 
 ### 7. Follow `main` again
 
