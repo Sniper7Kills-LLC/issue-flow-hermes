@@ -5982,10 +5982,11 @@ def end_wait(home, slug):
     return machine
 
 
-def make_project(home, settings, idea, entry, state, layout, plan, commit, discord, send_to=None):
+def make_project(home, settings, idea, entry, state, layout, plan, commit, discord, send_to, warn):
     """Make the client, the repository, the clone, the seed and the project of one entry.
 
     `send_to` is the machine that the project goes to next. The entry holds it until the transfer is complete.
+    `warn(text)` keeps a warning that a later failure must not lose.
     Returns (warnings, visibility of the repository at the push of the seed).
     """
     client = hand_off_client(home, idea, entry)
@@ -6002,7 +6003,8 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, disco
         raise ProjectsError(reason)
     files = seed_files(idea, commit, entry, layout, plan, visibility)
     seeded_before, stays, seed_removed = seed_repository(path, idea["slug"], commit, files)
-    gone = [visibility] if seed_removed else []
+    if seed_removed:        # the next run finds no copy, so it cannot say this any more
+        warn(COPY_REMOVED.format(visibility=visibility))
     with registry_lock(home):
         data = load_registry(home)
         reason = taken_by_another(data, entry, str(path))
@@ -6015,16 +6017,14 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, disco
                          f"{settings['boardPrefix']}{slug}", None, None, {}, slug if discord else None,
                          {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})})
     # A new copy after an earlier seed means that the branch, which can be `dev`, still has the files of the older plan.
+    removed = None
     if seeded_before:
         changed, removed = update_copy(out["project"], idea["slug"], commit, plan_copy(idea, commit, plan), layout)
-        if removed:
-            gone = [removed]
-        elif changed:
-            stays = True
+        stays = stays or changed and not removed
     where = f"{COPY_FOLDER}/" if gets_copy(visibility, layout) else "the main plan"
     return (out.get("warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else [])
             + ([OLD_FILES_STAY.format(where=where)] if stays else [])
-            + [COPY_REMOVED.format(visibility=value) for value in gone]), visibility
+            + ([COPY_REMOVED.format(visibility=removed)] if removed and not seed_removed else [])), visibility
 
 
 def close_hand_off(home, idea, layout, commit):
@@ -6101,8 +6101,9 @@ def hand_off(home, args):
                     out["warnings"].append(f"{name}: {RETIRED_STAYS.format(slug=project['slug'], machine=waited)}")
                 out["skipped"].append(name)
             elif state != "project":
-                warnings, visibility = make_project(home, settings, idea, entry, state, layout, plan, commit,
-                                                    args.discord_create, send_to)
+                warnings, visibility = make_project(
+                    home, settings, idea, entry, state, layout, plan, commit, args.discord_create, send_to,
+                    lambda text, name=name: out["warnings"].append(f"{name}: {text}"))
                 if visibility != seen[name]:        # the text of the dry run is not true any more
                     old = copy_warnings(entry, seen[name], layout)
                     out["warnings"] = [text for text in out["warnings"] if text not in old]

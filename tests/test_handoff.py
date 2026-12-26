@@ -1873,6 +1873,17 @@ TypeScript
         self.assertEqual(self.with_copy(), [])
         self.assertNotIn("vault-core", self.show(self.KIT_REPO, "docs/specs/spec.md"))
 
+    def test_a_later_failure_does_not_lose_the_warning_on_the_removal(self):
+        self.stop_with_the_seed()
+        self.fake_state(fail=["boards create if-web-kit"])
+        out = json.loads(self.cli(*self.RUN, "--only", "web-kit").stdout)
+        self.assertEqual((out["failed"]["name"], out["warnings"]),
+                         ("web-kit", [self.WEB, self.REMOVED.format("web-kit", "public")]))
+        self.assertEqual(self.with_copy(), [])
+        self.fake_state(fail=[])
+        self.run_all("--only", "web-kit", status="approved", projects=["web-kit"], done=["web-kit"],
+                     warnings=[self.WEB])
+
     def test_later_commits_keep_the_files_but_not_the_copy(self):
         self.stop_with_the_seed()
         bare = self.bare(self.KIT_REPO)

@@ -5826,7 +5826,9 @@ web-kit: the copy of the main plan was removed, because the repository is public
 **A seed that an earlier run pushed** (12.51), when the repository must not have the copy now:
 
 - A seed that has the copy counts as a seed of an older plan, also when it is of the same commit. While it is
-  the newest commit, a new seed without the copy replaces it. The warning on the removal is there.
+  the newest commit, a new seed without the copy replaces it. The warning on the removal is there, also when
+  the run fails after the push. The next run finds no copy and does not repeat it.
+- A seed of the same commit without the copy stays as it is.
 - After later commits, only the copy is removed. The run gives both warnings. The one of 12.51 ends with
   `compare them with the main plan`.
 - A `dev` branch whose newest seed is of an older plan gives the warning of 12.51 with the same end.
@@ -5905,7 +5907,7 @@ The plugin version stays `0.5.0` (12.32).
   and only internal repositories; a retired and a mirrored entry; a project that became public or internal,
   with the message, the warning, `copies` and the next run; `dev`; an entry that left the layout; a
   visibility that changes, or cannot be read, between the check and the push; the three cases of a seed that
-  an earlier run pushed.
+  an earlier run pushed, and a failure after its replacement.
 - `tests/test_handoff.py` `ApprovedPlan`: each kind of file, changed, new and removed; several files in one
   text; what may differ; no known approved commit. `AmendedPlan`: `idea amend`, the approval and the dry run
   after that refusal.
