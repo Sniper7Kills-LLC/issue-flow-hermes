@@ -1,0 +1,3 @@
+name: spike-channels
+version: "1.0"
+description: "Spike of issue 152: a mention makes a thread, and a new chat is filed under a project."
