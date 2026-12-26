@@ -67,8 +67,8 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
 | `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
-| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26) |
-| `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26; a run without an operator, section 12.28) |
+| `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim (now patched; the label `from:<slug>`, section 12.36) |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
 | `U/agents/issue-worker.md` | `skills/issue-flow-worker/SKILL.md` | deferred |
@@ -1387,7 +1387,7 @@ a second architect on another model family for an independent view.
 | Profile | Handle, display name | Model on creation | Tools | Guard |
 |---|---|---|---|---|
 | `if-interviewer` | (not a room member) | `ISSUE_FLOW_MODEL_STANDARD`, as the card roles | The row of `if-product`, except that `clarify` stays on | The planning guard in interview mode (below) |
-| `if-architect-2` | `architect-2`, "Architect 2" | provider `ISSUE_FLOW_ARCHITECT_2_PROVIDER` (default `openai-codex`), model `ISSUE_FLOW_ARCHITECT_2_MODEL` (default `gpt-6.2-sol`) | The row of `if-architect` | The read-only guard, as `if-architect` |
+| `if-architect-2` | `architect-2`, "Architect 2" | provider `ISSUE_FLOW_ARCHITECT_2_PROVIDER` (default: the provider of key `architect2` of `models.json`), model `ISSUE_FLOW_ARCHITECT_2_MODEL` (default: the model of that key, 12.39) | The row of `if-architect` | The read-only guard, as `if-architect` |
 
 Both: `SOUL.md` from `profiles/<name>/`, no skill, a description line in `install.sh`, and
 every list of roles in `install.sh` and its help text. A model is set only on a profile that
@@ -1729,7 +1729,7 @@ reported, not invented.
 
 | Profile | Handle, display name | Model on creation | Tools | Guard |
 |---|---|---|---|---|
-| `if-challenger` | `challenger`, "Challenger" | provider `ISSUE_FLOW_CHALLENGER_PROVIDER` (default `openai-codex`), model `ISSUE_FLOW_CHALLENGER_MODEL` (default `gpt-6.2-astra`) | The row of `if-architect-2` | The read-only guard, as `if-architect-2` |
+| `if-challenger` | `challenger`, "Challenger" | provider `ISSUE_FLOW_CHALLENGER_PROVIDER` (default: the provider of key `challenger` of `models.json`), model `ISSUE_FLOW_CHALLENGER_MODEL` (default: the model of that key, 12.39) | The row of `if-architect-2` | The read-only guard, as `if-architect-2` |
 
 `install.sh`: everything 12.10 says for `if-architect-2` holds for `if-challenger` with its
 own two environment variables: `SOUL.md` from `profiles/if-challenger/`, no skill, a
@@ -2048,8 +2048,9 @@ cards.py: design: give --design without --tier and --model
 
 PM rule (skill `issue-flow-pm`, Stage C1 step 1c). With `secondCheck` set, each member gets
 both checks of the same commit. A criterion is met only when both verdicts say `met`. A
-criterion that either verdict marks `unmet` or `unclear` goes back in the one rework round
-with both findings. A second check without a verdict is run once more and is never dropped.
+criterion that either verdict marks `unmet` or `unclear` goes back in the rework round
+with both findings. A second rework round is allowed once, for one small named gap (12.29).
+A second check without a verdict is run once more and is never dropped.
 
 Tests: `tests/test_cards.py`, the `second` cases of `CheckTest` and `DesignLaunchTest`.
 Not run live at the time of writing: a full member with two checks.
@@ -2453,8 +2454,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
 - The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
   there. `~/` at its start is the home directory there (section 12.44). Without a saved path the step takes
   the `hermes` of section 12.21.
-- A call ends after 900 seconds. The line of a failed command is cut at 2000 characters, because a
-  refusal can name many cards.
+- A call ends after 900 seconds. The line of a failed command is cut at 20000 characters, because a
+  refusal can name many cards. So the text names all ids for up to 1000 cards (section 12.47).
 - An `http` or `https` URL loses its user part before it goes to the other machine.
 
 **Steps**, in this order. Each one is safe to run again.
@@ -2467,13 +2468,16 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
    - A card of the source board is in `running`, `ready`, `scheduled` or `triage`.
    - A card of the source board is in `review`, and `kanban.review_dispatch` of the source is not `false`
      (section 12.44).
+   - A card of the source board is in `todo` (section 12.47).
    - The local default branch has commits that the default branch of `origin` lacks.
+   - Another shared branch holds a commit that must not be pushed (section 12.47).
    - A branch and its counterpart on `origin` both have commits that the other one lacks.
    - The target has the slug with another repository or another board.
    - The source gave the project away already, and the target gave it to a third machine. A second
      run of an old transfer must not make a second owner.
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
-   has, to the same name. It never uses force. It never pushes the default branch. It checks the
+   has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
+   `develop` or `development` (section 12.47). It checks the
    branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
    the next run finds the same list. Without it, a refused branch whose commits are on another
    pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
@@ -2526,7 +2530,10 @@ With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun
 projects.py: project 'widgets' is not owned by the source machine; its owner there is 'x'
 projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
 projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
 projects.py: branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch
+projects.py: branch dev is ahead of origin/dev by 1 commit(s); a transfer never pushes a branch that pull requests merge into
+projects.py: branch dev is not on origin and holds 1 commit(s) that origin lacks; a transfer never pushes a branch that pull requests merge into
 projects.py: branch issue/5-x and origin/issue/5-x have diverged; settle that first
 projects.py: project 'widgets' on the target is another project
 projects.py: project 'widgets' on the target is owned by 'x'; the source gave it away before
@@ -2562,6 +2569,10 @@ target: the project is at <path> already; --dest was not used
 
 **Limits:**
 
+- A card in `blocked` does not stop a transfer. Hermes frees it only after `unblock`, a new assignee or a
+  higher failure limit. Do none of these on the source after the move (section 12.47).
+- `transfer` protects the names of section 12.47 and the default branch. It does not read the branch names
+  of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other branch.
 - Between step 3 and step 4 both machines hold the channel. A route applies only after a restart of
   the gateway, and `gateway` names both sides. Restart the gateway of the source first.
 - After a failed run, restart the gateway on both machines. The next run names only the routes that
@@ -2592,6 +2603,7 @@ section 12.22 answers `kanban show` and `kanban comment`.
   an unchanged state of both homes, both clones and `origin`.
 - `Pushes`: which branches are pushed, and that the default branch and force are never used. One
   test asserts the exact arguments of `git push`, with `--atomic`.
+- `SharedBranches`: the shared branches of section 12.47.
 - `Comments`: one comment for each open card, none for `done` and `archived`, also after two runs.
 - `Continues`: a failure forced in each of the steps 2, 3 and 4, then the same command again. The
   end state equals that of a run without a failure. In one test `origin` refuses only the lower of
@@ -2987,15 +2999,267 @@ guard to them.
 
 ### 12.28 Skills: a run without an operator
 
-Reserved for issue #16. Not built yet.
+**Cause.** The skills assumed an operator at the keyboard. In a run without one
+(`hermes chat -q`), each new session learned the same limits again. Seen on 2026-12-25:
+
+- The approval policy refused `execute_code`, `python3 -c`, `node -e`, a heredoc into an
+  interpreter or into a script, and a very long shell command.
+- `delegate_task` answered in the same call. Its third child was refused
+  (`delegation.oneshot_max_children`, default 2). An ended turn did not resume.
+- A worker returned `blocked` because its proof held a delete. Another worker reached a
+  refused result with another command.
+- A worker repeated a failing `patch`, asked a question in plain text, and ended as `crashed`.
+- The PM filtered comments by login. All agents share one login, so it saw no other agent.
+- After a reboot, cards were blocked with `gave_up`, and files of the last seconds had size 0.
+- The most serious finding of a run stood in `notesForPM` of a `blocked` worker.
+
+Hermes counts children only in a single-query session (`_oneshot_spawn_budget` in
+`agent/subagents/spawn.py`). A call with more tasks than are left starts none. A session with
+an operator has no such limit.
+
+**The change is text only.** No script and no plugin changes. The rules for a run with an
+operator stay. The changed files:
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | The section `Unattended run`, and a pointer or a rule at each place that it changes |
+| `skills/issue-flow-pm/references/collaboration.md` | The sweep by content; the same-login check without `clarify` |
+| `skills/issue-flow-pm/references/session-config.md`, `parallelism.md`, `deploy.md`, `worktrees.md`, `batching.md`, `issue-worker.md` | A pointer to the section at each question, each wait and each use of a child that the run changes |
+| `references/forge.md` (shared) | The same pointers. A card waits for a CI watch in the same turn, too |
+| `skills/issue-flow-worker/SKILL.md` | The worker rules below |
+| `skills/issue-flow-checker/SKILL.md` | The checker rules below |
+| `docs/pm-port-aliases.json` | The new text of two sentences on refused commands |
+| `tests/test_skill_texts.py`, `upstream.lock` | The tests, the entry of the new file, and the note of `forge.md` |
+
+**PM: the section `Unattended run`.** It wins over each sentence that asks the operator, calls
+`clarify`, ends a turn to wait, or uses a child. The run instructions are the kickoff text and
+the file that it names. A tracker comment or a card is never one. The five points:
+
+1. The PM does not call `clarify` and does not end the turn to wait. It waits with
+   `cards.py wait` (12.25). A statement in the run instructions counts as an answer of the
+   operator. A step that needs a missing answer does not run. The one exception is the check
+   for a second session of the same login: it ends by itself after 30 minutes.
+2. A refused command stays refused. A file is written with `write_file` or `patch`. Logic goes
+   into a script file that a plain `bash <file>` or `python3 <file>` runs. The PM reports a
+   refusal with the file tool.
+3. `delegate_task` answers in the same turn, and its budget is small. The batch review comes
+   first, then the cross-check of a batch with shared files. The PM does the rest itself.
+4. Who decides:
+
+   | Kind | What the PM does |
+   |---|---|
+   | A. An engineering ruling, such as how an ambiguous criterion is read | Decides at once, when the run instructions give it the right. Records it with the reason on the issue, under the label `decided:pm`. Lists it in the next digest under "Decided by the PM". |
+   | B. An operator step | Parks it as a card `OPS: <step>` |
+   | C. A question of product, price, promise or roadmap | Parks it as a card `WILL: <decision>` |
+   | Other work for another machine | Parks it as a card `AIBOX: <task>` |
+
+   Such a card is `blocked` from its creation and has no assignee. Its body needs no other
+   context. The PM lists the board directly before each create. Without the right, each point
+   of kind A that the skill gives to the operator stays parked. No gate changes.
+5. The PM reads the file of the run instructions again at each digest.
+
+**PM: other places.**
+
+- Phase 0 step 12: after a machine restart, look for cards blocked with `gave_up`, for check
+  worktrees with no live card, and for own files of size 0.
+- Stage A0: sweep by content, not by login. Read the comments of parked cards that are `done`.
+- Stage C, "How an event reaches you": the wait in the foreground, and the result of a child in
+  the same call.
+- Stage C1: read `notesForPM` first, on every outcome. Reproduce a security claim before
+  anything else of that card.
+
+**Worker.**
+
+- A refused command stays refused, also for its own temporary file. The worker leaves the file
+  and names it in `notesForPM`. It returns `blocked` only when the issue needs the command.
+- A proof deletes nothing. It uses a new directory from `mktemp -d` and leaves it. The one
+  exception is the `git rm` of the pre-patch check, which the same call restores from `HEAD`.
+- `execute_code` and inline interpreter code are refused. The worker edits with `patch` and
+  `write_file`.
+- When `patch` fails twice on the same place, the worker reads the file again. Then it writes
+  the whole function or the whole file.
+- A run never ends with a question in plain text. It returns `checkpoint`, `needs-feedback` or
+  `blocked`.
+- A card comment names a pull request as `#34`, never as a full URL (12.27). This holds for the
+  `reason` of `kanban_block`, too, because Hermes adds it as a comment.
+
+**Checker.** A test that fails with a time limit is run again alone, and the evidence reports
+both runs. A test that passes alone does not contradict the criterion. The rules on refused
+commands and on proofs hold here, too. The checker writes a probe input with a plain `printf`.
+
+**Tests**, in `tests/test_skill_texts.py`: `PmUnattendedTest`, `ReferenceUnattendedTest`,
+`WorkerUnattendedTest` and `CheckerUnattendedTest`. They assert the sentences of the rules. One
+test reads each rule of the PM skill that names `clarify`, and fails when it has no pointer to the
+section. One test reads each file in `skills/issue-flow-pm/references/` and in `references/`. It
+fails when a paragraph has no pointer and asks the operator, ends a turn to wait, or reacts to
+the exit of a background command. Not run live at the time of writing: a PM session with these
+texts.
 
 ### 12.29 Skills: criteria, and what a failed check leads to
 
-Reserved for issue #17. Not built yet.
+**Cause.** The two checks work: in about 30 double checks, each vendor found real faults that
+the other one passed. But many rounds were lost on how a criterion was written, not on the
+code. Seen in the live PM runs on 2026-12-25:
+
+- The checker may not read the pull request, the comments or the rest of the issue. A criterion
+  that asks for text in the pull request can only be `unclear`. The same holds for a criterion
+  on the conduct of the worker, one that points at other text, and one that says "the
+  maintainer rules ...".
+- A ruling stood only on the pull request. It was missing in the next brief, and the second
+  round failed on the same point.
+- The PM added a criterion in a rework. That parked a nearly finished issue.
+- A criterion about the lockfile was met, and the deployed image still had the old version.
+- A card that started on `strong` got one rework round and then nothing.
+- Two members that need each other were split. Neither could pass alone.
+
+**The change is text only.** No script and no plugin changes. `cards.py escalate` still counts
+one escalation. The second rework round uses `cards.py rework`. The changed files:
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example |
+| `skills/issue-flow-pm/SKILL.md` | Stage A step 2 and Stage B step 3 name the list. Stage C1 steps 1b and 1c, the standalone gate, "Escalation to the strong tier" and the hard rule on tiers have the rules below |
+| `skills/issue-flow-pm/references/issue-worker.md` | "How the PM reacts to each verdict" says the same as Stage C1 |
+| `skills/spec-to-issues/SKILL.md` | Step 3 names the list. A criterion that breaks a point is the one exception to the verbatim quote |
+| `skills/issue-flow-worker/SKILL.md`, `README.md` | They no longer say that there is only one rework round |
+| `docs/pm-port-aliases.json`, `upstream.lock` | The new text of the hard rule, and the entry of the new file |
+| `tests/test_skill_texts.py`, `tests/test_install.py` | The tests |
+
+**How to write criteria.** `criteria.md` has these points:
+
+1. Each criterion can be judged from the branch alone. What must be stated or measured has a
+   place in the repository: a document, a comment, a test name.
+2. It stands alone. It repeats the text or the number that it needs. It does not say "above",
+   "below" or "as listed".
+3. It names a behavior, not a technique. A ruling is written into it as a fact.
+4. It says nothing about the conduct of the worker. That goes into the limits of the brief.
+5. A limit has a number. A guard says what is permitted, not a list of what is forbidden.
+6. For a dependency or a security fix, one criterion names the built or deployed artifact.
+7. One acceptance section for each issue. The number of criteria in the brief equals the number
+   in the issue.
+8. Two issues that cannot pass without each other are one member.
+
+The PM reads each criterion of a member against this list before the first launch. When a
+criterion breaks a point, the PM rewrites it in the issue body and posts a decision comment. The
+form changes, and the demand stays. Another demand is a product question.
+
+**What a failed check leads to** (Stage C1 step 1c):
+
+1. A ruling or a changed criterion goes into the issue body and into the next check brief. A
+   decision is never a verdict. After a change of a criterion, the check that did not say `met`
+   runs again, also on the same commit. The PM archives its card first, because `cards.py check`
+   returns the old card of the same commit until then. When the new text demands more than the
+   old one, both checks run again.
+2. A criterion is made narrower after a verdict only when it cannot be built as written, or when
+   it would break something. The reason stands on the issue and in the digest. A criterion that
+   states a behavior that the code just does not have is never narrowed.
+3. A rework round holds the criteria that failed, and nothing else. A side note of a checker
+   becomes its own issue when it passes the filing gate, or a pending repair.
+4. A second rework round is allowed, once for each issue, when one small named gap is left and
+   the repair is clear. It is also allowed when only one checker names the gap. It comes before
+   the escalation. Both checks must be green on the new head. A card that started on `strong`
+   gets it, too, and has no escalation. An issue that was escalated gets none. The forge comment
+   says that it is the second round.
+5. When a rework finds another path of the same rule, the next findings ask for one place that
+   covers all paths.
+6. A red base: the fix of the base merges first. Then the members merge the new base before their
+   checks.
+7. A check brief carries these questions when they fit, as an indented line under the criterion
+   that they concern:
+   - A decision rests on a read directly before a write: is the read consistent, and is there a
+     condition in the write?
+   - The change adds a storage prefix or a resource: does the role of the function have the right
+     for it?
+
+So a failed check leads to these steps, in this order:
+
+| State | Next step |
+|---|---|
+| First failed check | The first rework round |
+| Failed re-check, one small named gap, the second round is not used | The second rework round |
+| Any other failed re-check, card on `light` | `cards.py step-up` |
+| Any other failed re-check, card on `standard` | `cards.py escalate` |
+| Any other failed re-check, card that started on `strong` | `status:blocked` |
+| Failed check after the escalation | `status:blocked` |
+
+Who may decide does not change: Stage C1 step 1b, and 12.28 for a run without an operator.
+
+**Tests.** In `tests/test_skill_texts.py`: `CriteriaListTest` and `FailedCheckTest`. They assert
+the eight points, the places that name the list, the seven rules, and the same steps in each
+text. One test fails when a text again allows only one rework round. In `tests/test_install.py`,
+the test of the installed files compares `criteria.md` with the repository. Not run live at the
+time of writing: a second rework round.
 
 ### 12.30 Skills: batches with open members, stacked batches, deploy triggers
 
-Reserved for issue #18. Not built yet.
+**Cause.** Seen in the live PM runs on 2026-12-25:
+
+- The merge of a batch deletes its integration branch. GitHub then closed each open pull request
+  that had this branch as its base, without a message. The pull request of a parked member stayed
+  closed for 35 minutes.
+- Six finished batches waited behind a freeze. Each merge made the CI result of the next one old,
+  at 14 minutes for each.
+- The merge of a change to the trigger of a deploy workflow started a deploy. A push event reads
+  the workflow file of the pushed commit.
+- `sst deploy` was broken for weeks with every check green, because CI ran another build command
+  than the deploy.
+- The project review had no rule for a sandbox that cannot sign in.
+
+**The change is text only.** No script and no plugin changes.
+
+**Rules of Stage C2.**
+
+1. Before the merge of a batch pull request, the PM lists the open pull requests that have the
+   integration branch as their base. It changes the base of each one to dev or to the next
+   integration branch (`gh pr edit <pr> --base <branch>`). The branch is deleted only when no open
+   pull request has it as its base. A member that moves to another batch has the same order. When a
+   pull request is already closed: push the old branch again, reopen the pull request, change its
+   base, delete the branch.
+2. Gitea: `references/forge.md` lists open pull requests, but it has no command that changes the
+   base. The skill says so and invents none. Before the merge, the PM asks the operator to change
+   the base of each such pull request in the web page of Gitea, and holds the batch until it is
+   done. Then it lists them again, merges, and deletes the branch only when no open pull request
+   has it as its base. A batch without such a pull request does not wait.
+3. More than one finished batch waits: the PM stacks them before CI starts and before it asks for
+   an approval. It merges one branch into another only through a pull request from a copy of the
+   source branch (`stack/<tracking issue>`), with a merge commit and the body `[skip ci]`. So no new
+   direct push to an integration branch exists. When the lowest branch is behind dev, dev is merged
+   into it first. Then each integration branch is merged into the next one. The suite runs once, on
+   the top branch. Then CI starts for all batches. The batches merge from the lowest up, and a held
+   batch holds each batch above it. A batch merges only when
+   `git merge-tree --write-tree <remote>/<dev> <sha>` prints the tree of `<sha>`, the head that was
+   tested. Otherwise dev or the changed lower branch is merged upward, and the new heads are tested.
+4. A batch changes the trigger or the branches of a workflow that deploys: the PM reads what the
+   merge itself starts, before the merge. A deploy that it starts needs the approval of the
+   operator. `prAuthority` covers the merge only.
+
+**Phase 0 step 6** asks whether the build command of the deploy runs somewhere without
+credentials, in CI or locally. When it does not, the PM files an issue: a guard that guards
+nothing.
+
+**`project-review`.** When the walk needs a sign-in that this machine cannot do, only the auditor
+half runs: no explorer, no scribe, no Phase 1 and no Phase 4. The summary issue and the digest
+start with these two lines:
+
+```
+Not a full review: this machine cannot do the sign-in. Only the code audit ran.
+Flows that nobody walked: <flow>, <flow>.
+```
+
+The run does not count as a full review: Phase 0 step 4 of the next run skips it.
+
+**Changed files.**
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | Phase 0 step 6. Stage C2: the stack before step 1, step 4c (deploy trigger), steps 5 and 7 (base of open pull requests) |
+| `skills/issue-flow-pm/references/batching.md` | The batch gate checklist and the teardown say the same |
+| `skills/project-review/SKILL.md` | Phase 0 steps 3 and 4, Phase 2 and Phase 5 have the rule on the sign-in |
+| `tests/test_skill_texts.py` | The tests |
+
+**Tests.** In `tests/test_skill_texts.py`: `BatchGateTest`, `BatchingReferenceTest`,
+`DeployBuildTest` and `ReviewWithoutSignInTest`. `tests/test_upstream_sync.py` passes. Not run
+live at the time of writing: a stack of batches, and a review without a sign-in.
 
 ### 12.31 The layout of a plan, and a hand-off that only looks
 
@@ -3019,7 +3283,72 @@ Reserved for issue #30. Not built yet.
 
 ### 12.36 Skills: projects of one plan
 
-Reserved for issue #31. Not built yet.
+**Cause.** After a hand-off (12.32), one plan lives in several projects. The skills did not say
+how a project asks another one for a change. They did not say what a PM does with its copy of
+the main plan.
+
+**The change is text only.** No script and no plugin changes. The rules hold in a repository
+whose `docs/specs/spec.md` has `parent`, or that has `docs/specs/program/`. A repository
+with neither behaves as before.
+
+**The rules.** The PM skill holds them in the section `A project that is part of a plan`:
+
+1. `docs/specs/program/` is a read-only copy of the main plan. No worker and no PM changes it.
+2. A change that a project needs in another one is an issue on the repository of the other
+   one. The PM searches the open issues there first. When one asks for the change, the PM uses
+   it. Otherwise the PM creates one issue with the label `from:<slug>` and no `status:` label.
+   `<slug>` is the slug of the asking project in `projects.py list`. The PM creates the label
+   when it is missing. The text says what is needed, why, and which issue waits. The waiting
+   issue gets `status:blocked` with a link. The PM never writes to the board, a branch or a
+   spec of the other project.
+3. An issue with a `from:` label is triaged like an issue of a person. When it changes a
+   contract of the spec, it is a question of the plan: it gets `status:needs-feedback`, and
+   rule 4 applies. When it is done, the PM comments on it that the change is done.
+4. A change of the main plan goes to the owner of the idea. Such a change is a contract
+   between repositories, or one repository more or less. The PM parks it as a card, with an
+   operator too. The PM never sends it into a planning room. The plan is changed only with
+   `idea amend` (12.33).
+
+**Texts.**
+
+The sentence in the `conventions` of each worker brief:
+
+    docs/specs/program/ is a read-only copy of the main plan. Do not change it.
+
+The title of the parked card, where `<idea>` is `parent.idea` of the spec:
+
+    WILL: amend the plan <idea>: <change>
+
+The line in an issue that needs a change of another repository:
+
+    Depends on <owner>/<name>: <need>
+
+**Other places.**
+
+- Stage A, dependencies: the line above is a need of another repository (rule 2).
+- Stage A step 3 (`Unblock`): a blocker can be an issue of another repository. The PM reads it
+  there. It is resolved when the issue is closed, or a comment there says that the change is
+  done.
+- `references/labels.md`: the label `from:<slug>`, color `C5DEF5`.
+- `spec-to-issues`: it makes no issue from `docs/specs/program/`. A need of another repository
+  is the line above in the sub-issue. It creates no issue for it.
+- `spec-update`: it refuses each edit in `docs/specs/program/`, and names `idea amend`.
+
+**The changed files.**
+
+| File | What changed |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | The new section, Stage A dependencies and Stage A step 3 |
+| `skills/issue-flow-pm/references/labels.md` | The label `from:<slug>` |
+| `skills/spec-to-issues/SKILL.md` | No issue from the copy; the line for a need of another repository |
+| `skills/spec-update/SKILL.md` | The refusal |
+| `tests/test_skill_texts.py` | The tests |
+| `upstream.lock` | `labels.md` is `patched` |
+
+**Tests**, in `tests/test_skill_texts.py`: `PlanProjectPmTest` and `PlanProjectReferenceTest`.
+They assert the sentences of the rules. One test reads each Markdown file of the skills. It
+fails when a file names `upstream-requests` or a card on another project's board. Not run live
+at the time of writing: a request between two projects.
 
 ### 12.37 The state of a plan in a file
 
@@ -3031,7 +3360,130 @@ Reserved for issue #33. Not built yet.
 
 ### 12.39 Model names in one file, and a check
 
-Reserved for issue #23. Not built yet.
+#### 12.39.1 Cause
+
+The repository held three different sets of model names. The defaults of `install.sh` were older than the models in the settings of this project. The tier table of `docs/design.md` was older again. A new install got older models than the project used. Nothing said when a model name was behind.
+
+#### 12.39.2 `models.json`
+
+`models.json` is at the root of the repository. It is the only place that holds a default model name.
+
+```
+{"version": 1, "checkedAt": "<date>", "source": "<how the offered models were read>",
+ "defaults": {"<key>": {"model": "<model>", "provider": "<provider>"}, ...}}
+```
+
+The seven keys are `modelLight`, `modelStandard`, `modelStrong`, `secondCheck`, `designWorker`, `architect2` and `challenger`.
+
+Each name is the newest offered model of the family that the key uses. A family is the name without its version number, for example `claude-opus` or `gpt-astra`.
+
+The files that were read on 2026-12-25, all read only:
+
+| File | Holds |
+|---|---|
+| `<Hermes root>/cache/model_catalog.json` (`updated_at` 2026-12-21T20:05:50Z) | Models of the providers `openrouter` and `nous`, in the form `anthropic/claude-opus-5.6` |
+| `hermes_cli/codex_models.py` | The offline table of the provider `openai-codex` |
+| `hermes_cli/models_catalog_static.py` | The offline tables of the providers, `anthropic` and `openai-api` among them |
+
+Where the catalog and the source do not agree:
+
+- The catalog has no provider `anthropic` and no provider `openai-codex`. The check therefore compares names across all providers of the catalog.
+- The catalog writes `claude-opus-5.6`. The table of the provider `anthropic` writes `claude-opus-5-6`.
+- `DEFAULT_CODEX_MODELS` of `codex_models.py` holds `gpt-6-sol` and `gpt-6-luna` as its newest models. It holds no `astra` model.
+- The table of `openai-api` stops at `gpt-6.2-astra`. The catalog also offers `gpt-6.3-astra`.
+
+#### 12.39.3 `install.sh`
+
+The default provider and model of `if-architect-2` are those of the key `architect2`. Those of `if-challenger` are those of the key `challenger`. The four variables `ISSUE_FLOW_ARCHITECT_2_PROVIDER`, `ISSUE_FLOW_ARCHITECT_2_MODEL`, `ISSUE_FLOW_CHALLENGER_PROVIDER` and `ISSUE_FLOW_CHALLENGER_MODEL` still win. An empty variable means the default.
+
+An install reads `models.json` before its first write. A dry run does the same. The install needs the file also when all four variables are set. `--uninstall`, `--dashboard-plugin` and `--help` do not read it.
+
+The messages go to stderr with exit code 1:
+
+```
+install.sh: missing <repository>/models.json
+install.sh: cannot read the default models from <repository>/models.json: <reason>
+```
+
+`<reason>` is the error of the read or of the JSON parser, or `no model and provider for <key>`. A provider and a model are strings without white space.
+
+`--help` names the defaults as `default: the model of key <key> of models.json` and `default: the provider of key <key> of models.json`.
+
+#### 12.39.4 `scripts/models_check.py`
+
+```
+python3 scripts/models_check.py [--project DIR] [--catalog FILE] [--json]
+```
+
+The script writes nothing and asks no network. It compares each default of `models.json` with the catalog, in the order of the seven keys. With `--project` it then compares `modelLight`, `modelStandard`, `modelStrong`, `secondCheck` and `designWorker` of `DIR/.issue-flow.hermes.json`. A key that the project does not set gives no line.
+
+The default catalog is `<Hermes root>/cache/model_catalog.json`. The Hermes root is `HERMES_HOME`, else `~/.hermes`. When `HERMES_HOME` is a profile directory, the root is the directory above `profiles`.
+
+One line for each name. `<owner>` is `defaults` or the name of the project directory:
+
+```
+<owner> <key> <model>: current
+<owner> <key> <model>: behind, <newer model> is offered
+<owner> <key> <model>: not in the catalog
+```
+
+For example:
+
+```
+defaults modelStrong claude-opus-5-6: current
+widgets modelStandard claude-sonnet-5-5: behind, claude-sonnet-5-6 is offered
+defaults architect2 my-model: not in the catalog
+```
+
+The rules for names:
+
+- The vendor prefix (`anthropic/`) is not part of a name.
+- The version number is the first run of parts that are numbers of at most three digits. A dot and a dash are the same: `claude-opus-5.6` and `claude-opus-5-6` are the same model.
+- A version is compared number by number: 5.10 is newer than 5.6.
+- A part of four or more digits is a date. It stays in the family name.
+- A name without a version number is a family of its own.
+- `-pro`, `-mini` and other endings make families of their own: `gpt-6.2-astra-pro` is not newer than `gpt-6.2-astra`.
+- A name is `behind` when the catalog offers a higher version of its family, also when the catalog does not offer the name itself.
+- The newer name takes the form of the setting: its vendor prefix, and its dashes or dots. A `claude` name with one version number gets dashes.
+
+Exit 0 when no name is behind. Exit 1 when one is. `not in the catalog` does not change the exit code. Exit 2 when a file cannot be read, with one of these lines on stderr and nothing on stdout:
+
+```
+models_check.py: cannot read the model catalog <path>: <reason>
+models_check.py: cannot read the project settings <path>: <reason>
+models_check.py: cannot read <repository>/models.json: <reason>
+```
+
+A catalog that holds no model gives the reason `no list of models`.
+
+`--json` prints one object with the same facts. The exit codes and the messages do not change. `offered` is `null` unless the state is `behind`:
+
+```
+{"models": [{"owner": "widgets", "key": "modelStandard", "model": "claude-sonnet-5-5",
+             "state": "behind", "offered": "claude-sonnet-5-6"}]}
+```
+
+#### 12.39.5 The places that were changed
+
+| Place | Change |
+|---|---|
+| `models.json` | New: the seven defaults |
+| `scripts/models_check.py` | New: the check |
+| `install.sh`, the four default values | Read from `models.json` |
+| `install.sh`, the header comment that `--help` prints | Names the key and the file |
+| `tests/test_install.py` | Takes the two default models and providers from `models.json` |
+| `docs/design.md`, section 12 | The tier table and the last rule name the keys and the file |
+| This file, the rows of `if-architect-2` (12.10) and `if-challenger` (12.14) | Name the key and the file |
+| `README.md`, "Model tiers" | Names the file and the check |
+
+These files keep their model names: `.issue-flow.hermes.json` (the settings of this project), the dated documents (`docs/spike-*.md`, `docs/exit-test-*.md`, `docs/HANDOFF.md`), `spikes/001-planning-room/README.md` (the record of a run on 2026-12-05) and test data.
+
+A change of a model on an installed machine is not part of this section.
+
+#### 12.39.6 Tests
+
+- `tests/test_models_check.py`: the whole output for a current, a behind and an unknown model, with an invented catalog. The order of the keys. The exit codes 0, 1 and 2. The messages. The object of `--json`. The rules for names: dot and dash, 5.10 and 5.6, `-pro`, a date. The default catalog from a profile home. The script writes nothing. `models.json` holds the seven keys.
+- `tests/test_install.py`, class `DefaultModels`: the defaults come from the file. The variables win. A missing or incomplete file stops the install before any write. `--uninstall` and `--dashboard-plugin` do not need the file.
 
 ### 12.40 Checks in `install.sh` that hold under load
 
@@ -3563,10 +4015,12 @@ order:
 2. A card in `review`, unless `kanban.review_dispatch` of the source is `false`. The value is the one of
    the Hermes home that holds the registry, which is the default profile. It is read with `hermes config
    get --json kanban.review_dispatch`, and only when a card is in `review`. A missing value is not `false`.
+3. A card in `todo` (section 12.47).
 
 ```
 projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
 projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
 ```
 
 A refusal writes nothing. In step 4 the message also names the step and the side, as section 12.23 says.
@@ -3673,3 +4127,77 @@ Tests:
   and on this machine.
 - `tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run`: the sentences of the Spec view
   for another owner, and none for a local project.
+
+### 12.47 A transfer leaves no work that can start, and pushes no shared branch
+
+Cause. The review of the promotion pull request #64 found three gaps of `transfer` (sections 12.23 and
+12.44):
+
+- `transfer` accepted cards in `todo`. Hermes moves such a card to `ready` as soon as all of its parents
+  are `done` or `archived` (`recompute_ready` in `hermes_cli/kanban_db.py`). So when somebody archived the
+  old cards after a move, a child card started on the old machine. The owner rule of `cards.py` does not
+  stop the dispatcher of Hermes.
+- `transfer` protected only the default branch of `origin`. A local `dev` that was ahead went straight to
+  `origin`, around the pull request. With `dev` as the default branch, the same happened to a local
+  `main`. A push can start a deploy.
+- No text said what to do with a project that was moved by hand before section 12.23. The old machine has
+  it in the registry without an owner, and that counts as `local`. So both machines are owners.
+
+**Cards in `todo`.** Step 1 and step 4 refuse them, in both directions, after the two refusals of cards of
+section 12.44. The text names all of these cards:
+
+```
+projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
+```
+
+The text says `archive`, because `hermes kanban block` changes only a card in `running` or `ready`. A
+refusal in step 1 changes nothing on either side. A refusal in step 4 writes nothing itself. A card in
+`blocked` does not stop a transfer: Hermes frees it only after `unblock`, a new assignee or a higher
+failure limit.
+
+**The whole text arrives.** With `--from`, a refusal of the source comes through `ssh`. A line from a step
+of a transfer is cut at 20000 characters, not at 2000. So a refusal that names cards has all ids for up to
+1000 cards, and the instruction after them. This holds for each of the three refusals of cards. Every
+other limit of a remote reason stays.
+
+**Shared branches.** `main`, `master`, `dev`, `develop` and `development` are never pushed, and neither is
+the default branch of `origin`. The names are compared exactly. A shared branch other than the default
+branch stops step 1 when it holds a commit that must not be pushed:
+
+- `origin` has the branch, and the local branch has a commit that it lacks. This holds also for a branch
+  that has diverged, and for a commit that is on another branch of `origin`.
+
+  ```
+  projects.py: branch dev is ahead of origin/dev by 1 commit(s); a transfer never pushes a branch that pull requests merge into
+  ```
+
+- `origin` does not have the branch, and it holds a commit that no branch of `origin` has.
+
+  ```
+  projects.py: branch dev is not on origin and holds 1 commit(s) that origin lacks; a transfer never pushes a branch that pull requests merge into
+  ```
+
+A shared branch that is behind or equal does not stop the transfer and is not in `pushed`. The same holds
+for one that `origin` lacks and that holds no own commit. The default branch keeps its text of section
+12.23. It is checked first, then the other shared branches, then the diverged branches. Step 2 checks the
+branches again, so a commit that came after step 1 stops it.
+
+**A project that was moved by hand.** README, section "Two machines", has a point on it: on the machine
+that does not run the project any more, run `python3 $P set --slug <slug> --owner <machine>` for each
+such project, then restart the gateway. It comes after the install on both machines and before the first
+transfer. `docs/HANDOFF.md` says the same for the two projects that it names.
+
+Not in this section: the branch names of `.issue-flow.json`, integration branches (`epic/`, `batch/`) and
+every other step of `transfer`.
+
+The plugin version does not change (rule of this batch).
+
+Tests:
+
+- `tests/test_transfer.py` `StartableCards`: `todo` in step 1 and in step 4, in both directions; the order
+  of the card refusals; a project with only `blocked` cards is transferred; with `--from`, a refusal that
+  names 1000 cards arrives whole, for cards in `todo` and for cards that can start.
+- `tests/test_transfer.py` `SharedBranches`: each of the five names ahead of `origin`, with `main` and with
+  `dev` as the default branch; a diverged branch; a branch that `origin` lacks, with and without an own
+  commit; a branch that is behind or equal; names that only look like a shared one; the check of step 2.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the point on a project that was moved by hand.

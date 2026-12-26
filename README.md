@@ -69,7 +69,7 @@ sequenceDiagram
     alt all criteria met
         PM->>F: cards.py merge (squash into the batch branch, status:batched)
     else a criterion is unmet
-        PM->>W: cards.py rework (one round)
+        PM->>W: cards.py rework (one round, a second for one small gap)
         W-->>PM: new verdict
         PM->>C: check again
         Note over PM,C: still unmet: cards.py escalate (strong tier, once)
@@ -112,6 +112,15 @@ The PM chooses a tier for each issue when it plans it, and says why in the plan 
 A `light` worker that fails moves to `standard` first (`cards.py step-up`). That step is
 not the escalation. The models behind the tiers are set for each repository in
 `.issue-flow.hermes.json`.
+
+The default model names are in `models.json`, under the keys `modelLight`, `modelStandard`,
+`modelStrong`, `secondCheck`, `designWorker`, `architect2` and `challenger`. `install.sh`
+takes the models of `if-architect-2` and `if-challenger` from the last two. To see which
+names are behind the model catalog of Hermes, run this command:
+
+```bash
+python3 scripts/models_check.py --project <your repository>
+```
 
 ## Install
 
@@ -315,7 +324,21 @@ Before the first transfer, do these steps in this order.
    of another owner. With an old `cards.py`, two PMs can work on one project. With an old
    `projects.py` on the other machine, `transfer` stops.
 
-2. **Prepare the machine that calls.**
+2. **A project that was moved by hand.** Do this after step 1 and before the first transfer. On
+   the machine that does not run the project any more, run these commands. Run `set` once for each
+   such project. `<machine>` is the id of the machine that runs the project now:
+
+   ```bash
+   P=~/.hermes/issue-flow/projects.py
+   python3 $P set --slug <slug> --owner <machine>
+   hermes gateway restart
+   ```
+
+   A move before `transfer` existed left the old entry without an owner. No owner counts as
+   `local`. So both machines are owners: two PMs can work on the project, and both can answer in
+   its channel.
+
+3. **Prepare the machine that calls.**
    - Save the other machine as an SSH connection in the Hermes desktop app. The app writes
      `~/.hermes/gateway-connections.json`, which `projects.py` reads.
    - Run `ssh will@10.0.0.2` once as the user that runs Hermes, and check the host key. `projects.py`
@@ -326,7 +349,7 @@ Before the first transfer, do these steps in this order.
    ssh -o BatchMode=yes will@10.0.0.2 true
    ```
 
-3. **Prepare the target**, the machine that gets the project.
+4. **Prepare the target**, the machine that gets the project.
    - It has the profile `if-pm`. Step 1 makes it.
    - Its forge credentials work without a terminal. For GitHub, `gh auth status` shows a login.
      `gh auth setup-git` gives that login to `git`.
@@ -345,7 +368,7 @@ Before the first transfer, do these steps in this order.
    python3 $P settings set --key discord.guildId --value <server id>
    ```
 
-4. **Look first, then transfer.** Run these commands on the machine that calls:
+5. **Look first, then transfer.** Run these commands on the machine that calls:
 
    ```bash
    P=~/.hermes/issue-flow/projects.py
@@ -360,14 +383,14 @@ Before the first transfer, do these steps in this order.
    failure, run the same `transfer` command again. The output lists under `left` what stays behind:
    files without a commit and open cards.
 
-5. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
+6. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
    Until then, both machines can answer in the Discord channel:
 
    ```bash
    hermes gateway restart
    ```
 
-6. **To go back**, transfer in the other direction from the same machine. Then restart both
+7. **To go back**, transfer in the other direction from the same machine. Then restart both
    gateways again, the source first. The source is now `thebeast`:
 
    ```bash

@@ -65,6 +65,14 @@ criteria:
   the dependency directory of the project in place of `node_modules`, and leave the command
   out when the project has none. Never change a file below the link, because it is the
   directory of your worktree.
+- **A refused command stays refused.** Never reach the same result another way. Name the
+  command in `notes`. A criterion that you then cannot observe is `unclear`. Inline
+  interpreter code is always refused (`execute_code`, `python3 -c`, `node -e`, a heredoc into
+  an interpreter or into a script): do not try it. Write a probe input with a plain
+  `printf '<text>' > <scratch file>`.
+- **A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch
+  directory, and leave it there. The policy refuses a delete, and then nothing of that command
+  runs.
 - **Do not fix anything, and do not guess.** If you cannot observe a criterion, its
   status is `unclear`, with the reason. If a criterion is ambiguous, its status is
   `unclear`, and the evidence quotes the two readings.
@@ -96,6 +104,9 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
    Read the changed files where the diff does not show enough context.
 2. **Run the tests.** Run `testCommand` once, in the worktree, and keep the summary line
    for `testsRun`. A test that fails is evidence. Read which criterion it concerns.
+   **When a test fails with a time limit, run that test again alone.** The load of the
+   machine alone can cause such a failure. The evidence reports both runs. A test that passes
+   alone does not contradict the criterion. A test that fails again does.
 3. **Check each criterion by itself.** For each one:
    - Find the code that delivers it, as `file:line`.
    - Find a test that asserts it. Read the test. A test that passes is evidence only for

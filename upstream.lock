@@ -97,7 +97,7 @@ upstream_path = "issue-flow/references/finding-policy.md"
 path = "references/forge.md"
 mode = "patched"
 upstream_sha256 = "9eb251d90ce79eb5edf9fcb457b264fa9c250a303997def9311129eae9211e7c"
-notes = "A batch member merges only through cards.py merge (contract 12.26). A worker resolves a conflict, not the PM."
+notes = "A batch member merges only through cards.py merge (contract 12.26). A worker resolves a conflict, not the PM. A run without an operator waits in the same turn (contract 12.28)."
 upstream_path = "issue-flow/references/forge.md"
 
 [[file]]
@@ -193,9 +193,9 @@ upstream_path = "issue-flow/skills/issue-flow/references/issue-worker.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/labels.md"
-mode = "verbatim"
+mode = "patched"
 upstream_sha256 = "7597881cb704d29625787325f6c88e3729a9470379f7a417c309c5ae2dcb9750"
-notes = ""
+notes = "The label `from:<slug>` for a change that another project of the plan wants (contract 12.36)."
 upstream_path = "issue-flow/skills/issue-flow/references/labels.md"
 
 [[file]]
@@ -834,6 +834,36 @@ upstream_sha256 = ""
 notes = "Port-only file."
 
 [[file]]
+path = "tests/test_skill_texts.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "skills/issue-flow-pm/references/criteria.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "models.json"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "scripts/models_check.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_models_check.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
 path = "tests/fixtures/projects/ssh"
 mode = "new"
 upstream_sha256 = ""
@@ -859,6 +889,12 @@ notes = "Port-only file."
 
 [[file]]
 path = "tests/test_transfer.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/projects/dashboard/driver.js"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

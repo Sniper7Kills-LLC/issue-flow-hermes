@@ -3,7 +3,8 @@
 A merge to the deploy branch usually triggers a build/deploy outside CI. The PM treats
 **deploy success as part of "done"**: after each merge to the deploy branch it launches
 **one background shell watch**, anchored to the merged head SHA, and reacts when the
-shell exits — so the PM never blocks. A failed deploy is never ignored.
+shell exits — so the PM never blocks. A failed deploy is never ignored. In an unattended run
+that exit starts no turn: wait for the shell as SKILL.md, *Unattended run* point 1, says.
 
 ## The platform is a project choice, not a plugin feature
 
@@ -41,7 +42,8 @@ In order — the first hit wins:
 
 Also capture the **deployed URL** (and the PR-preview URL pattern when the platform
 builds previews) — Stage D cannot browser-verify without it. Ambiguity is a
-`clarify` question, never a guess. Record everything in the run configuration's `deploy`
+`clarify` question, never a guess. In an unattended run, park the question (SKILL.md,
+*Unattended run* point 4). Record everything in the run configuration's `deploy`
 block ([session-config.md](session-config.md)).
 
 ## The status command contract (`mode: command`)
@@ -68,8 +70,9 @@ a background shell with nobody to answer a prompt.
 Launched by the PM at Stage D, after each merge to the deploy branch, with
 `terminal(background=true, notify=true)` — one turn to launch, one to read the verdict, however long
 the deploy takes (the same ceiling reasoning as the CI watch in
-[../../../references/forge.md](../../../references/forge.md)). Anchor it to **the head
-SHA of the deploy branch after the merge** — normally the merge commit, or the recovery
+[../../../references/forge.md](../../../references/forge.md)). In an unattended run, launch it
+the same way and wait for it in the same turn (SKILL.md, *Unattended run* point 1). Anchor it
+to **the head SHA of the deploy branch after the merge** — normally the merge commit, or the recovery
 commit whenever one was pushed on top (SKILL.md Stage C2 step 5). The deployment carries
 the SHA it built; correlating against a superseded commit finds nothing and reads as a
 missing deploy.
@@ -148,7 +151,8 @@ removes it when the fix deploys and verifies.
 | `watch-error` | The status command itself failed — usually a permission refusal or an auth problem. Fix the cause (allow-list the exact command, re-authenticate) and relaunch the watch. Never a pass. |
 
 **Classify the cause before routing a failure.** Delegate the log read to one short-lived
-`delegate_task` child; take back the failing step, a short excerpt, and one of:
+`delegate_task` child. In an unattended run with no child left, read the log yourself
+(SKILL.md, *Unattended run* point 3). Take back the failing step, a short excerpt, and one of:
 
 - `code-regression` — build/test/runtime error traceable to the change.
 - `config` — bad build settings, env/branch config, redirects.
@@ -232,7 +236,8 @@ the archive the same command makes a new card.
 `ready` or `running` on any board of this machine: `hermes kanban boards list` names the
 boards, and `hermes kanban --board <board> list --json --assignee if-verifier` lists the
 verify cards of one board. One in flight → launch nothing now, and check again at your next
-turn.
+turn. In an unattended run, check again after the next exit of `cards.py wait` (SKILL.md,
+*Unattended run* point 1).
 
 The PM names the card in `cards.py wait`, which ends when the card is `done` (SKILL.md Stage C,
 *Reading a worker notification*). Then `cards.py verify-verdict --card <id>` prints
