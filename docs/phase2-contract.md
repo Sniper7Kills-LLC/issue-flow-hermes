@@ -8223,7 +8223,7 @@ new: issue-flow/projects.py
 new: plugins/issue-flow-projects/dashboard/plugin_api.py
 ```
 
-The probe ran at the commit before this one. Its command lines are the same, and only two sentences of the README differ.
+The probe ran at the commit before this one. Its command lines are the same, and only sentences in points 2 and 5 of the README differ.
 The commits are on the branch of #137. After a squash, `git fetch origin pull/141/head` gets them.
 
 #### Tests
