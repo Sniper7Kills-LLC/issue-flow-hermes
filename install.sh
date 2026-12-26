@@ -1745,9 +1745,15 @@ PY
     dst="$(profile_dir "$p")/SOUL.md"
     if [ -f "$dst" ] && [ "$(checksum "$dst")" = "${UNFINISHED_SOULS[$p]}" ]; then OLD_SOULS[$p]="${UNFINISHED_SOULS[$p]}"; fi
   done
-  for key in "${!UNFINISHED_SUMS[@]}"; do   # the same for a skill
+  # The same for a skill. The older checksum changes places with it, because the folder from before can still be in the
+  # build folder of that run, and sweep must know it.
+  for key in "${!UNFINISHED_SUMS[@]}"; do
     dst="$(profile_dir "${key%%/*}")/skills/${key#*/}"
-    if [ "$(tree_sum "$dst")" = "${UNFINISHED_SUMS[$key]}" ]; then OLD_SUMS[$key]="${UNFINISHED_SUMS[$key]}"; fi
+    value="${UNFINISHED_SUMS[$key]}"
+    if [ "$(tree_sum "$dst")" = "$value" ]; then
+      UNFINISHED_SUMS[$key]="${OLD_SUMS[$key]:-}"
+      OLD_SUMS[$key]="$value"
+    fi
   done
   # plan_guard does the same for the guard entry of a role. A profile that is no role any more has no plan.
   for p in "${!UNFINISHED_GUARDS[@]}"; do

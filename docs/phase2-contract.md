@@ -9267,7 +9267,8 @@ The run compares an installed skill with the one of this version by the same che
 - It has the checksum of each skill that the run wrote or found equal. A skill that `--update` keeps for the operator is not in it.
 - `./install.sh` adds its checksums to a file that is there, as 12.75 says for the names.
 - `unfinished.skillSums` has the checksum of each skill that the run is going to write. The top-level key has the older ones, and the new one for a
-  folder that is equal already. When the folder in place has a checksum of `unfinished.skillSums`, the next run takes it over.
+  folder that is equal already. When the folder in place has a checksum of `unfinished.skillSums`, the next run takes it over. For its cleanup, that
+  run still knows the older one, because the older folder can be in the build folder of the killed run.
 - A folder that has a recorded checksum is one of issue-flow, also when `skills` does not name it.
 - The name checks are the ones of 12.71. A checksum that is not 64 hexadecimal digits is left out.
 - Beside the tracked plugin, an uninstall keeps `skillSums` as long as it keeps the names (section 12.78). After it, both are `{}`.
