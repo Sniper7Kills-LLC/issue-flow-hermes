@@ -9084,3 +9084,7 @@ Reserved for issue #155. Not built yet.
 ### 12.80 A channel gets a fixed text when an update stops, and the reason stays on the page
 
 Reserved for issue #166. Not built yet.
+
+### 12.81 The notes that PM sessions wrote into their installed skill go into the repository
+
+Reserved for issue #167. Not built yet.
