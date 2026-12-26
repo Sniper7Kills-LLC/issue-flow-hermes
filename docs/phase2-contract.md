@@ -3329,7 +3329,7 @@ The line in an issue that needs a change of another repository:
 - Stage A step 3 (`Unblock`): a blocker can be an issue of another repository. The PM reads it
   there. It is resolved when the issue is closed, or a comment there says that the change is
   done.
-- `references/labels.md`: the label `from:<slug>`, color `BFDADC`.
+- `references/labels.md`: the label `from:<slug>`, color `C5DEF5`.
 - `spec-to-issues`: it makes no issue from `docs/specs/program/`. A need of another repository
   is the line above in the sub-issue. It creates no issue for it.
 - `spec-update`: it refuses each edit in `docs/specs/program/`, and names `idea amend`.

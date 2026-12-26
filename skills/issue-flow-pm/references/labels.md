@@ -36,7 +36,7 @@ Status labels form the state machine. An issue carries **at most one** `status:`
 
 | Label | Color | Meaning |
 |---|---|---|
-| `from:<slug>` | `BFDADC` | The project `<slug>` of the same plan asks for this change. Its PM creates the label and the issue on this repository. Triage it like an issue of a person ([../SKILL.md](../SKILL.md), *A project that is part of a plan*). |
+| `from:<slug>` | `C5DEF5` | The project `<slug>` of the same plan asks for this change. Its PM creates the label and the issue on this repository. Triage it like an issue of a person ([../SKILL.md](../SKILL.md), *A project that is part of a plan*). `from:oversight` comes from `projects.py request`, and that sender is no project. |
 
 ## Priority (optional, used for pick order)
 

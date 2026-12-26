@@ -548,7 +548,8 @@ class PlanProjectReferenceTest(TextCase):
     def test_labels_md_has_the_source_label(self):
         text = read("issue-flow-pm/references/labels.md")
         self.assert_rules(between(text, "## Source", "## "), [
-            "| `from:<slug>` | `BFDADC` |",
+            "| `from:<slug>` | `C5DEF5` |",
+            "`from:oversight` comes from `projects.py request`, and that sender is no project.",
             "Triage it like an issue of a person",
             "*A project that is part of a plan*",
         ])
