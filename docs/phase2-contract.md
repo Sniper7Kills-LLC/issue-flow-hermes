@@ -374,6 +374,8 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `parked show --slug S --card ID` | Read one parked card on the machine that owns the project (section 12.22). | the object of section 12.22 |
 | `parked answer --slug S --card ID --text-file F` | Write the answer of the operator to a parked card on that machine, and complete the card (section 12.22). | `{"slug", "card", "answered": true}` |
 | `request --slug S --title T --text-file F [--from NAME]` | Make one issue on the repository of the project, for every owner (section 12.42). | `{"slug", "issue", "url", "created": bool}` |
+| `update` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). After an uninstall it does nothing (section 12.72). | the object of section 12.67, with `open` (section 12.72) |
+| `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). After an uninstall it says so (section 12.72). | the object of section 12.67 |
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
@@ -1009,10 +1011,11 @@ Best effort, not a sandbox, as the read-only guard: it does not see what
 when identical) and register one `pre_tool_call` entry: matcher
 `terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob`, command
 `python3 <pm profile>/hooks/planning-guard.py`, timeout 10, `fail_closed: true`; other
-entries of the profile's `hooks.pre_tool_call` are kept. `--uninstall` removes the entry
+entries of the profile's `hooks.pre_tool_call` are kept. When Hermes does not give them as
+they stand in the file, the entry is a step by hand (section 12.73). `--uninstall` removes the entry
 and both files. The PM's SUMMARY line reports it (`guard=planning:<state>,<registered>`),
 `--dry-run` changes nothing, a second run changes nothing, and the closing notes say that
-the hook needs consent as the read-only guard does.
+the hook needs consent as the read-only guard does. `--all` and `--update` compare the whole entry (section 12.71).
 
 Tests (`tests/test_planning_guard.py`, payloads on stdin against a temporary Hermes home
 with a `state.db` built by the test and a registry): not a room turn (each of the four
@@ -4745,7 +4748,7 @@ plugin in the profile, and the link that the operator made in the profile:
 NOTE: when a profile uses issue-flow-oversight, run in that profile: hermes plugins disable issue-flow-oversight. Then remove its link <Hermes home>/profiles/<name>/plugins/issue-flow-oversight
 ```
 
-The default profile has no link. An installation without `--dashboard-plugin` does not have the plugin. Without
+The default profile has no link. An installation without `--dashboard-plugin` or `--all` does not have the plugin. Without
 the operator's steps, no profile has the tools, and everything works as before.
 
 Not in this section: who answers in the channel of a project (its PM), shared chat history, a page control, a
@@ -6625,6 +6628,425 @@ the file where the rule stands. `PromotionTest` has the new sentences of point 4
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a hold, a
 refused merge and the deploy of a promotion.
 
+### 12.63 An install that stays current by itself: facts and design
+
+Issue #120, the first step of #112. This section holds facts and a proposal. It changes no product code.
+
+**Result.** No design meets "Wanted" 1 and 2 of #112 with this Hermes and with the repository as it is. The
+security scan of Hermes gives this repository the verdict `dangerous`. Hermes then refuses the install and each
+update, and no option of the command overrides that. Three lines of text cause it (question 5). Since section 12.66 these
+lines have other words, and the verdict is `safe`. The spike showed that the
+other parts of Hermes that "Wanted" 1 and 2 need do work. It did not run `install.sh` from a plugin. The owner decides
+on the way (see "The decision of the owner"). The design below is
+for option A, and it is valid only after that decision.
+
+#### How the facts were found
+
+- `shown`: `spikes/self-update/run.sh` ran the real `hermes` 1.1.0 and printed the line. The name in brackets is
+  the part of the script, for example `run.sh small`. In its output, `<spike>` stands for the temporary folder.
+- `read`: from the source of Hermes at commit `064c0c9df2` (full id
+  `064c0c9df2d1df27a813b5978bcd11fd757dcb2d`), as file and line. The files are in `hermes_cli/` unless a folder is named.
+
+The script makes a new folder below `TMPDIR` and puts `HOME` and `HERMES_HOME` into it. It refuses a folder below
+`/home/hermes` before any `hermes` command, with exit 1:
+
+```
+run.sh: HERMES_HOME would be below /home/hermes: /home/hermes/x. No hermes command ran. Set TMPDIR to a folder outside /home/hermes.
+```
+
+`HOME` has the same text with its own name. Each command gets an empty environment, no network, and the rest of
+the machine read-only (`bwrap`). The first command is the exception for the network: Hermes downloads its Python
+packages for a new home. Without the read-only machine and `HERMES_RUNTIME_DIR`, Hermes takes a lock in the tools
+folder of the live install, also with a temporary home. No gateway runs in the spike. The helper plugin
+`spikes/self-update/tick-plugin` calls the functions that the gateway calls: `hermes spike-tick` is the update
+check, `hermes spike-idle` is the poll of the idle tasks.
+
+#### 1. Layout
+
+- **A `plugin.yaml` at the top works.** The whole repository is on the disk, with `.git`. `shown` (`run.sh small`):
+  `hermes plugins install file://<spike>/small --enable` printed `✓ Plugin spike-small enabled.`, and the folder had
+  `./plugins/spike-inner/plugin.yaml` and `.git`. `shown` (`run.sh repository`): the same with a changed copy of this
+  repository had `.git install.sh plugins/issue-flow-projects skills`.
+- **A folder of the repository can be installed, but Hermes never updates it by itself.** Only the files of the
+  folder are on the disk, without `.git`. `shown` (`run.sh folder`): after a new commit, `hermes spike-tick` printed
+  `check: spike-inner class=drift update=None provenance drift — sidecar records '…' but the dir has no .git; reinstall from the recorded source`.
+  The version stayed `1.0`. The cause: `plugins_provenance.py:126-127` calls each record without `.git` a drift, and
+  `plugins_updates.py:105-110` gives it no update. `hermes plugins update spike-inner` by hand worked: `version: "2.0"`.
+  The help text of `hermes plugins install` does not say this.
+- **Hermes does not see a plugin inside a plugin.** `shown` (`run.sh small`): `hermes plugins list --user --plain`
+  listed `spike-small` and not `spike-inner`. `read`: the search stops at the first `plugin.yaml`
+  (`plugins_discovery.py:170-183`). The page is looked up only at `plugins/*/dashboard/manifest.json`
+  (`web_server_dashboard.py:797`). So the page and the oversight plugin need their own folders in
+  `$HERMES_HOME/plugins/`, as `install.sh --dashboard-plugin` makes them.
+
+#### 2. Which branch
+
+- A tracked install follows the branch that was the default branch at the time of the install. There is no option for
+  another branch, and `--ref` takes only a full commit id (`read`: `subcommands/plugins.py:18-48`,
+  `plugins_cmd_git.py:104-108`, `:233`).
+- `shown` (`run.sh small`): a commit on `dev` gave `check: spike-small class=git update=False`.
+- **When the default branch changes**, the install stays on the old branch. The check compares with the new default
+  branch (`plugins_updates.py:433`), and the pull takes the old one. `shown` (`run.sh small`): `update=True`, then
+  `✓ Plugin spike-small is already up to date.`, and the version stayed `2.0`. A new install takes the new default
+  branch.
+- The default branch of this repository is `main` (GitHub API, 2026-12-26). So an install of today follows `main`,
+  as long as nobody changes that setting before the install.
+- When the history of `main` is rewritten, the update stops. `shown` (`run.sh broken`):
+  `fatal: Not possible to fast-forward, aborting.` The files stay.
+
+#### 3. A private repository
+
+`read`, `git_credentials.py:10-17`, `:173-186` and `:251`: Hermes tries without a login first. When the server refuses, it
+tries `GITHUB_TOKEN` or `GH_TOKEN` of the profile, then `gh auth token`, then the credential helper of git. The
+unattended update uses the same way (`plugins_cmd_git.py:261-274`). It never asks. This repository is public, so no
+login is used. Open: this was not run against a private repository, because the spike has no network.
+
+#### 4. Code after an update
+
+- **When.** The housekeeping of the gateway looks once a minute whether a check is due, for each served profile
+  (`gateway/run.py:4143`, `:4098`). A check is due after 24 hours (`plugins_cadence.py:105-119`). It waits while
+  Hermes itself was updated and the gateway was not restarted (`gateway/run.py:3972-3979`). After an update,
+  the gateway loads all plugins again, in its own process (`plugins_auto_update.py:115-124`). So `register()` of the
+  new version runs at once, before any new session. `shown` (`run.sh small`), in one process:
+  `spike-small 1.0 thread=plugin-load:spike-small`, then `spike-small 2.0 thread=plugin-load:spike-small`.
+- **In which home.** The home of the profile that holds the plugin. The function `get_hermes_home()` gives it. The
+  variable `HERMES_HOME` of a gateway with several profiles names the profile of the start
+  (`gateway/run_profile_reconcile.py:756-783`). A child process must get `HERMES_HOME` explicitly.
+- **The time limit of a load is 10 seconds** (`plugins_loader.py:42-46`, `plugins.load_timeout_seconds`). `shown`
+  (`run.sh broken`): `Failed to load plugin 'spike-small': load timed out after 10s (import + register() never returned)`.
+  `install.sh` runs `hermes` for each of 14 profiles, so it does not belong into `register()`.
+- **An idle task fits.** `ctx.register_idle_task` runs on its own thread, at most once an hour, with no time limit and
+  no capability (`plugins_idle_tasks.py:1-22`, `:378-388`). The gateway polls the tasks every 60 minutes, and it always
+  says "idle" (`gateway/run.py:3966-3969`, `:4134`). So the task itself must look for running cards. One run at a time
+  holds across processes. When the gateway stops, it waits 4 seconds and does not record the run
+  (`plugins_idle_tasks.py:85-95`). Then the task runs again later, so it must be safe to repeat. `shown`
+  (`run.sh idle`), after an update by the check: `idle task: thread=idle-task-spike-small-apply home=<spike>/hermes`,
+  then `idle tasks that ran: spike-small:apply`, and `none` for the next poll. CLI sessions poll, too. `hermes serve`
+  polls only when no gateway runs for the profile (`web_server_sessions.py:595-608`).
+- **A hook does not fit.** All `read`:
+  - *When.* No hook stands for an update (the list is `plugins.py:114-229`). The load after the update registers the
+    hooks of the new version. Each one then runs at the next event of its kind, for example the start of a session.
+  - *In which process.* The one in which the event happens. `on_session_start` runs in the process of the turn: the
+    gateway, a CLI session or a card (`agent/conversation_loop.py:942-949`). `on_kanban_dispatch_tick` runs in the
+    process that starts the cards, which is mostly the gateway (`gateway/kanban_watchers_dispatcher.py:273-295`).
+    Another process that runs already keeps the hooks of the old version until its own next load.
+  - *In which home.* The one of the profile of that process or turn. Hermes keeps the plugins of each home apart
+    (`plugins.py:853-856`, `plugins_discovery.py:206`). A card of the profile `if-worker` does not load a plugin
+    of the default profile.
+  - *Time limit.* 30 seconds for the hooks in the list `plugins_dispatch.py:44-56` and for `pre_tool_call`
+    (`plugins.hook_callback_timeout`, at most 600, `plugins.py:260-285`). Hermes then goes on, and the thread of the
+    hook runs on without a watcher (`plugins_dispatch.py:547-566`). The other hooks, the Kanban ones too, have no
+    limit, and the caller waits for them (`plugins_dispatch.py:28-29`, `:425-426`).
+  - *Result.* It is no place for this work. It runs in the middle of a turn or of the start of cards, in several
+    processes, and nobody repeats it after a stop. A new hook in `plugin.yaml` is also a new right (next point).
+- **More rights in a new version.** An unattended update refuses a version that adds one. Nothing changes, and the user
+  is told once. `shown` (`run.sh widen`):
+  `plugin spike-small has an update that needs your review: run `hermes plugins update spike-small``. `read`: Hermes
+  compares the installed folder with the new one (`plugins_auto_update.py:84-100`,
+  `plugins_cmd_catalog.py:711-756`). An entry that goes away is not a new right. It compares:
+  - in the `plugin.yaml` at the top of the plugin, the lists of capabilities, tools, hooks, middleware, model
+    providers, Python packages, `requires_auth`, and the OAuth logins;
+  - in the folder, whether there is a desktop half: a file `plugin.js` at the top or in `desktop/`
+    (`desktop_plugin_halves.py:145-152`). Only a half that was not there before counts, not a change in it.
+
+  New Python packages have a second check, which also reads `pyproject.toml` (`plugins_transaction.py:119-140`).
+  Hermes does not look into a plugin inside the plugin: not at its `plugin.yaml`, and not at its desktop half.
+
+#### 5. The security scan
+
+Scanner `plugin-guard-v17`, over this repository at commit 9aa8709 (138 files). That is the base of the branch of this
+issue. The files of the branch were not in the scan: `spikes/self-update/`, `tests/test_self_update_spike.py` and the text
+of this section. Section 12.66 has the scan with them. The part `repository` of the script was another one then: it took out the
+lines with a finding and also scanned single folders. To see it: `git show 3868a78:spikes/self-update/run.sh`. `shown` (`run.sh repository`):
+`Blocked (dangerous verdict, 3 critical of 386 findings (agent_config_mod, prompt_injection_ignore)). --force does not override a dangerous verdict.`
+
+| Severity | Rule | File | What stands there |
+|---|---|---|---|
+| critical | `agent_config_mod` | `skills/project-planner/references/scaffold.md:56` | The planner is told to make `CLAUDE.md` in the project |
+| critical | `agent_config_mod` | `skills/project-planner/references/scaffold.md:135` | The same for `AGENTS.md` |
+| critical | `prompt_injection_ignore` | `docs/hermes-capabilities.md:553` | A note that quotes a phrase of an attack |
+| high | `read_secrets_file` | `docs/hermes-capabilities.md:553` | The same note quotes a command that reads `.env` |
+
+One critical finding makes `dangerous`, one high finding makes `caution`, and the others count as `safe`
+(`tools/skills_guard.py:1271-1274`). All other findings are medium or low. With `hermes spike-scan`, `hooks/`,
+`scripts/` (with `projects.py`), `skills/issue-flow-pm/scripts/` (with `cards.py`) and the two plugins are each `safe`.
+`install.sh` has only medium findings (rule category `traversal`, lines 272 and 274).
+
+What an unattended update does with each verdict:
+
+| Verdict | Unattended update | Evidence |
+|---|---|---|
+| `safe` | Takes it | `shown` (`run.sh small`) |
+| `caution` | Refuses it. The old version stays, and the user is told once. By hand, `--force` takes it | `shown` (`run.sh broken`): `Requires confirmation (caution verdict, 1 findings)`, `told: {"spike-small": ["needs_review", …]}` |
+| `dangerous` | Refuses it. The old version stays, and the user is told once. Nothing by hand takes it | `shown` (`run.sh broken`): `Blocked (dangerous verdict, …`; `read`: `plugins_install_scan.py:556-568` |
+
+`shown` (`run.sh repository`): in a copy of 9aa8709 without the three lines and with a `plugin.yaml` at the top, the verdict was
+`safe`, the install worked, and `hermes spike-tick` brought the next version. So these lines are the only obstacle in
+that commit. Each later version is scanned again, and a new sentence in a skill can stop it.
+
+#### 6. An install that is there already
+
+- `hermes plugins adopt` refuses a folder without Git. `shown` (`run.sh adopt`):
+  `Error: Plugin 'spike-placed' is manual, not self-cloned — there is nothing to adopt.`
+- `hermes plugins install` without `--force` refuses: `Error: Plugin 'spike-placed' already exists.` (`shown`).
+- With `--force` it replaces the folder, and it stays enabled. **Each file of the old folder that is not in the
+  repository is lost.** `shown` (`run.sh adopt`): `own-file.txt` was gone, and no copy was made. Hermes keeps such files
+  only for a folder that has a record with the same source (`plugins_cmd_install.py:584-591`).
+- `projects.json` needs nothing. It is in `$HERMES_HOME/issue-flow/`, outside `plugins/`. No plugin command and no
+  run of `install.sh` writes it (the head of `install.sh`, `--dashboard-plugin`).
+
+#### 7. What takes effect when
+
+All `read`. The first column names the files that `install.sh` brings into place.
+
+| New files | In use from | Evidence |
+|---|---|---|
+| Skills, in a card | The next card. Each card is a new process. A running card has the `SKILL.md` that it read, and reads a reference that it opens later in the new version | `kanban_db_dispatch.py:2499`, `:2624`; `tools/skills_tool.py:935`, `:949-952` |
+| Skills and `SOUL.md`, in a PM session | A new session. The stored system prompt stays. A reference that the session opens later is the new one | `agent/prompt_refresh.py:3-5` |
+| Guards (`hooks/*.py`) | The next tool call, also in a running card and session. Hermes starts the script for each call. The consent is for the command, not for the content, so it stays | `agent/shell_hooks/spawn.py:49`, `agent/shell_hooks/consent.py:203-205` |
+| An entry in `config.yaml` for a guard | A new process. In a running gateway, its next look at the configuration | `agent/shell_hooks/registry.py:80-89`, `gateway/run_profile_reconcile.py:200-214` |
+| `cards.py`, `forge.py` and the other scripts | The next call. Each call is a new Python process. So a running PM session uses the new script with the old text of its skill | `skills/issue-flow-pm/SKILL.md:36-48`, `:873` |
+| `projects.py`, `room_client.py` | The next call, also from the page | `plugins/issue-flow-projects/dashboard/plugin_api.py:222-229` |
+| `plugin_api.py` and `__init__.py` of the page | It depends on who brought the files and on the way of the call. See the next table | |
+| `dist/` of the page | A reload of the page. The server reads the file for each request | `web_routers/dashboard_ui.py:455` |
+| `desktop/plugin.js` | The command "Reload desktop plugins" of the app, or the next start of the app. See below | `apps/desktop/src/contrib/runtime-loader.ts:939-1018`, `:1129` |
+| The oversight plugin | The next load of the plugins in its profile, and its tools in a new session | `plugins_activation.py:1-11` |
+
+**The Python files of the page.** A process keeps two copies of `plugin_api.py`: one for the HTTP routes, and one for
+the RPC methods of the desktop half. The HTTP routes run in each process that serves the dashboard. That is the gateway
+(`gateway/run_api.py:7-13`), and also `hermes serve` or `hermes dashboard` when one runs (`main.py:2326`). The RPC
+methods run in the process that holds the session, which is mostly the gateway (`gateway/session_controls.py:564-565`).
+
+| Case | HTTP routes | RPC methods |
+|---|---|---|
+| `install.sh` copied the files | Nobody tells the process, so the old routes stay. When the process later activates any plugin, it compares the digest of each page and mounts a changed one again (`web_server_plugin_remount.py:153-178`). Nobody knows when that is, so **a restart** is the sure way | **A restart** |
+| The check of the gateway updated the plugin | In the gateway: at once, **without a restart** (`plugins_auto_update.py:122-123`, `plugins_activation.py:268`). `hermes serve` or `hermes dashboard` in a process of its own is not told and needs **a restart** | **A restart** |
+| `hermes plugins update` in a terminal | In `hermes serve` or `hermes dashboard`: at once, **without a restart** (`plugins_activation.py:165-167`, `:312-334`). The gateway loads the plugin again, but its handler does not mount the routes again (`gateway/run_plugin_rewire.py:134-163`), so it needs **a restart** | **A restart** |
+
+The RPC methods need the restart in each case because of this project, and not because of Hermes. A new load runs the
+new `__init__.py`. Its function `_api()` then finds the old `plugin_api.py` in `sys.modules` under the same path and
+keeps it (`plugins/issue-flow-projects/__init__.py:19-34`). Hermes removes only the modules below the name of the plugin
+(`plugins.py:892-902`), and this one has a name of its own. When the new `plugin_api.py` does not load, the old HTTP
+routes stay (`web_server_plugin_remount.py:11-14`).
+
+**The desktop half.** Two steps lie between the new file and the app:
+
+- *The copy.* The app reads `desktop-plugins/<name>/` and not `plugins/<name>/desktop/`. It makes the copy again each time
+  it asks for the folder: at its start and at each scan (`runtime-loader.ts:591-598`,
+  `apps/desktop/electron/fs-ipc.ts:158-164`). For the web app, the server does it
+  (`web_routers/desktop_plugins.py:108-119`). An app on another machine reads the disk of that machine.
+- *The read.* A normal scan skips a plugin that it knows (`runtime-loader.ts:1002-1018`). The command "Reload desktop
+  plugins" reads it again (`:1127-1129`, `apps/desktop/src/app/contrib/controller.tsx:399-405`), and so does a new start.
+
+Open: whether a running app also sees the new copy by itself. It watches the copied file (`runtime-loader.ts:1166-1174`).
+But Hermes replaces the whole folder, and the note in the source says that the watch then does not fire (`:934-938`).
+Also open: `dist/` was not tried with a running app.
+
+#### 8. A failed update
+
+- **Network.** Nothing changes. `shown` (`run.sh broken`): `update=None ls-remote failed`, and the version stayed.
+  The next check is 24 hours later, because a failed check counts as a check (`plugins_cadence.py:392-396`).
+- **Scan.** Nothing changes (question 5). The work happens in a copy (`plugins_transaction.py:206-232`).
+- **A stop halfway.** The change of the folder is not one step. All `read`:
+  - Hermes writes a journal. It then renames the old folder to `.previous-<id>`, and after that renames the new one to
+    the name of the plugin (`pm/publication.py:374-384`). **Between the two renames the folder is not there.** The
+    record of the install comes last (`:389`).
+  - A stop in between leaves the folder away until the next start of a `hermes` process. That start reads the journal
+    and puts the old folder back. When the update was already complete, it only deletes the old folder
+    (`hermes_cli/runtime_state.py:73-103`, `:163-173`). An error without a stop does the same at once
+    (`pm/install.py:967-969`).
+  - *What a process sees that starts in between.* A `hermes` process waits for the lock of the update, at most
+    10 seconds, and then finds the folder (`pm/environments.py:719-722`, `hermes_cli/runtime_state.py:44`,
+    `pm/install.py:1164`). When the lock is still held after that time, the start goes on without it. If the folder
+    is away at the moment of the search, that process runs without the plugin until its next load, and there is no error.
+  - Any other program knows no lock. For it, `python3 …/scripts/projects.py` or `install.sh` in the checkout is a file
+    that does not exist. A program that already runs from the checkout can read files of both versions.
+- **The code of the new version fails.** Hermes does not go back, and it does not tell the user. `shown`
+  (`run.sh broken`): `✓ Plugin spike-small updated.`, `told: {}`, and `hermes plugins list` said `enabled`. Only the
+  log and `hermes plugins doctor` had the error.
+- **The way back** is the pin of an earlier commit. `shown` (`run.sh small`): after
+  `hermes plugins install file://<spike>/small --force --ref <commit>` the version was `1.0`, and the check gave
+  `update=False pinned @ <commit>`. `hermes plugins update` refuses a pinned plugin.
+- **The end of a pin.** `hermes plugins install … --force` without `--ref` keeps the pin: the version stayed `1.0`
+  (`shown`). `hermes plugins remove` and then a new install follow the branch again: `"pinned": false` (`shown`).
+
+#### The decision of the owner
+
+The owner chose option A on 2026-12-26, with the condition that the README says why the words changed. Section 12.66
+holds the decision, the words and the result of the scan.
+
+| Option | Meets "Wanted" 1 and 2 | Cost |
+|---|---|---|
+| **A. The repository is the plugin.** A `plugin.yaml` at the top. The three lines change so that the scan is `safe` | Yes, after the change | The finding in `docs/` is a quote, and the note can go. The two in `scaffold.md` are true: the planner does make these files, in the project. Other words would only hide that from the scan. So this is a decision of the owner and not of a worker. Each promotion needs a scan before the merge, or a refused version stays out without a loud error |
+| **B. An entry in the plugin catalog of Hermes.** Its maintainers can review a finding (`plugins_install_scan.py:473-483`) | No: an entry has a fixed commit, not `main` | Each version needs a change in the catalog by the people of Hermes. The scan stays honest |
+| **C. A timer of the machine** runs `git pull --ff-only` in a clone, then `install.sh` | 2 yes, 1 no: it is not the update of Hermes | A timer to install on each machine. No scan. The install by hand has none today, either |
+
+**Proposal: option A.** The owner reads the three lines and says yes or no. A yes means: the note in `docs/` goes, and
+the two sentences in `scaffold.md` get other words, although the planner does the same as before. After a no, option C is
+what remains. It uses the
+points 2 to 7 of the design, and only the first command and the start of the look differ.
+
+**Options that lost:**
+
+- *Install only `plugins/issue-flow-projects`.* Hermes never updates a folder (question 1), and it lacks the skills.
+- *A small plugin in its own repository that fetches this one.* The scan would see only the small plugin, and the code
+  that runs would come in behind it. That builds around the refusal.
+- *`plugins.scan_on_install: false`.* It switches the scan off for every plugin of the profile.
+- *`install.sh` in `register()`.* The limit of 10 seconds, and it would run in each CLI session.
+- *A hook of the plugin.* No hook stands for an update (question 4). `on_kanban_dispatch_tick` could hold the start of
+  cards while it runs, but only in its own process. Hermes made it for observers, and it has no time limit. A hook that
+  hangs stops the start of cards on all boards.
+- *`update_url` with a feed.* It can name a commit (`plugins_transaction.py:195-199`), but it is one more file to keep
+  correct for each version, and it changes nothing for the scan.
+- *Pause the start of cards with `kanban.max_spawn: 0` during the write.* A stop halfway would leave the boards paused,
+  and an unattended run would change the configuration of the operator.
+
+#### The design (option A)
+
+The plugin at the top is called `issue-flow`. Its folder `$HERMES_HOME/plugins/issue-flow/` is the checkout. The home is
+the one of the default profile. An update has two steps: Hermes moves the checkout, and an idle task of the plugin brings the files into
+place at a safe moment. The file `$HERMES_HOME/issue-flow/applied.json` holds the commit that is in use.
+
+**1. The commands.** Each one has `-p default`, because `hermes` without it acts on the active profile (section 12.70).
+The first install, in a terminal:
+
+```
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
+```
+
+It is one line with two commands. `~/.hermes` stands for the home of the default profile. The first command tracks
+`main`. The second one makes the profiles, because that is never done unattended. `--all` is
+new: the profiles and the two plugins in one run. A machine with an install by hand uses the same line. The
+folder `issue-flow` is new there, so nothing is lost, and `adopt` is not needed. The operator then restarts the gateway once.
+
+The pin, which is also the way back to an earlier version:
+
+```
+hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --ref <full commit id> && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+```
+
+The way back works only to a commit that has the `plugin.yaml` at the top. For an older one, first remove the plugin with
+`hermes -p default plugins remove issue-flow`. Then use a clone at that commit and its `install.sh` (sections 12.70 and 12.75).
+The end of the pin:
+
+```
+hermes -p default plugins remove issue-flow && hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --enable
+```
+
+**2. Which code writes.** Only `install.sh` of the checkout, with a new option `--update`. The idle task calls
+`projects.py update` of the checkout, and that calls `install.sh --update` with `HERMES_HOME` set to the home that holds
+the checkout. No rule about a file is in Python. `--update` does the work of a run without options and of
+`--dashboard-plugin`. Section 12.65 has the exact behaviour, and it wins where the two differ. In addition:
+
+- It takes a lock, so a run by hand and the idle task never write together.
+- It builds each skill outside `skills/` and then renames the folder. Before section 12.65, the folder was removed and
+  copied, and a card that started in between found half a skill.
+- It writes `applied.json` last. A run that stopped halfway leaves it without a commit, and the next run does it again.
+- It reads the commit of the checkout at its start, and again after the build and before the first rename. Hermes can
+  replace the checkout in between (question 8). When the commit differs or the folder is not there, it stops. Nothing is
+  in place yet, and the next look does it again.
+
+**3. Safe moments.** `projects.py update` reads each board of `projects.json` whose project belongs to this machine
+(`has_local_board`), with `hermes kanban --board <board> list --json`.
+
+- A card in `running`: nothing is written. The next look is the next run of the idle task, about one hour later.
+  Exit 0 and:
+
+  ```
+  issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
+  ```
+
+- A board that cannot be read counts as a board with a running card. Exit 0 (section 12.67 replaces the exit 1 that stood
+  here, because `update` prints a JSON object in this case) and:
+
+  ```
+  issue-flow <new> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+  ```
+
+- **A card starts while the files are written.** Hermes has no hold for this. The time is made short: the skills are
+  built first, the boards are read a second time, and then only renames follow. After the write, the boards are read a third time. Each file
+  is whole, old or new. Such a card can have an old `SKILL.md` and a new reference. The run does not go back, and it names
+  the card:
+
+  ```
+  issue-flow <new> is in use. The card <id> on the board <board> started during the update; look at its result with care.
+  ```
+
+**4. Never unattended.** `--update` stops before its first write in the first and the third case:
+
+| Case | What happens |
+|---|---|
+| A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
+| A `SOUL.md` that the operator edited | It stays. A line `OPEN: ` of `install.sh` names it (12.71). The message of `projects.py update` and a notice of the page show it, and no channel gets it (12.72). `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced, and one that is empty or has only blanks. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
+| A plugin inside declares a new tool, hook, capability or Python package, or gets a desktop half | Stop. Hermes does not see this change (question 4), so `--update` compares both plugins inside with the installed ones |
+| A restart of the gateway | Never done. When a Python file of the page or of the oversight plugin changed (12.71), the page and the channel of each project say it |
+
+Section 12.71 adds three cases that do not stop the run. An edited entry of a guard stays, a guard is not registered beside other hooks
+(12.73 says when, for `if-pm` and `if-interviewer`),
+and a profile that is no role any more stays. Each one is a line `OPEN: `, as for `SOUL.md`. Section 12.75 adds three more: a skill of the
+operator with the name of a new one stays, a guard is registered and nobody approved it, and a guard entry has a new `timeout` or
+`fail_closed`, which a running gateway uses only after a restart.
+
+The restart for the page has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
+routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
+files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
+The message with the restart (its first sentence is the one of section 12.67, the second one is the one of 12.72, and the
+channels get the texts of 12.68 and 12.72):
+
+```
+issue-flow <new> is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: a plugin of issue-flow still runs the old version.
+```
+
+**5. Who can change what the machines run.** After the first install, everyone who can push to `main` or merge into it
+runs code on both machines within about 25 hours, with the rights of the user of the gateway. The scan is a filter and not
+a review. On 2026-12-26, the GitHub API shows no protection for `main` and no ruleset. This issue changes no setting.
+Before the first tracked install, the operator should set a ruleset for `main`, without a bypass for anyone:
+
+- "Require a pull request before merging", with one approval.
+- "Dismiss stale pull request approvals when new commits are pushed" and "Require approval of the most recent
+  reviewable push". The account of the PM then cannot approve its own work.
+- "Block force pushes" and "Restrict deletions".
+- The account of the PM has no admin role, so it cannot change the ruleset or the default branch. Each account with
+  write access uses a second factor.
+
+Verified against:
+https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets
+(names of the rules, retrieved 2026-12-26), and
+https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins (retrieved 2026-12-26; the source of Hermes
+decides where the two differ).
+
+**6. What is visible, and how to stop.** `projects.py version` and the page show the commit in `applied.json`, the commit of the
+checkout, and whether `main` is ahead. The last one comes from `plugin-update-checks/results.json`, which the check of
+Hermes writes, so it needs no network. The pin of point 1 stops the updates of issue-flow.
+`hermes -p default plugins auto-update off` stops them for all plugins of the profile. Section 12.70 says why `-p default` is there.
+
+When the code of the new plugin fails, Hermes says nothing (question 8), and the idle task does not run. Then
+the old files stay in use, and the page shows that the checkout is ahead of `applied.json`.
+
+**7. The split.** One worker each, in this order:
+
+| # | Issue | Files | After |
+|---|---|---|---|
+| 1 | The three lines, by the decision of the owner. The scan becomes a step before each promotion (`run.sh repository`). Built in section 12.66 | `docs/hermes-capabilities.md`, `skills/project-planner/references/scaffold.md`, `README.md`, `docs/HANDOFF.md`, `spikes/self-update/run.sh`, `tests/test_skill_texts.py`, `tests/test_self_update_spike.py` | The decision |
+| 2 | `install.sh --all` and `--update`: lock, rename, `applied.json`, checksums, the stops of point 4. A test compares the tree with the two older runs. Built in section 12.65 | `install.sh`, `tests/test_install.py` | 1 |
+| 3 | `projects.py update` and `version`: boards, messages, exit codes. Built in section 12.67 | `scripts/projects.py`, `tests/test_update_command.py`, `upstream.lock` | 2 |
+| 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files. Built in section 12.69 | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
+| 5 | The page: version, "main is ahead", the restart. The message in the channels. Built in section 12.68 | `plugins/issue-flow-projects/`, `tests/test_projects_plugin.py`, `scripts/projects.py` | 3 |
+| 6 | README: install, update, pin, way back. The operator steps for the two machines and the ruleset, as a card. The README is built in section 12.70 | `README.md`, `tests/test_skill_texts.py` | 4 and 5 |
+
+Issues 4 and 5 can run together. Each issue adds its own section to this contract.
+
+#### Files and tests of this issue
+
+- `spikes/self-update/run.sh` and `spikes/self-update/tick-plugin/`. To run it:
+  `TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh`. It takes about six minutes, and its folder stays.
+- `tests/test_self_update_spike.py`, class `RunGuard`: the refusal for `/home/hermes`, for a folder below it, for a link
+  that leads there, and for `HERMES_HOME` alone. Each asserts the whole message and that the fake `hermes` had no call.
+  One test asserts that the fake records a call. One runs a part and asserts the new folders in each call and that the
+  board of the shell is not passed on.
+
+The plugin version does not change.
+
 ### 12.64 What the review of #119 found in the hand-off
 
 This section extends 12.31, 12.32, 12.44, 12.56, 12.57, 12.59 and 12.61.
@@ -6754,7 +7176,7 @@ Status 409 also goes to a hand-off that stops because a row has one of the two r
 for the other reasons of 12.31. A failure after the first write keeps status 500 (12.32). The dry run gives such a
 row with status 200.
 
-The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json` (12.68 raises it to `0.6.0`).
 
 #### Tests
 
@@ -6786,3 +7208,1797 @@ The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json`.
   the refusals about another repository.
 - `tests/test_projects_plugin.py` `Manifest`: the version in both files.
 - `tests/test_skill_texts.py` `PlannerLayoutTest`: the sentences of the skill.
+
+### 12.65 install.sh: one run, whole folders, and a run without a person
+
+Issue #125, the second step of the split in section 12.63. Who starts `install.sh` is not part of it.
+
+**Cause.**
+
+1. An install was two runs: `./install.sh` and `./install.sh --dashboard-plugin`.
+2. The installer removed the folder of a skill or a plugin and then copied the new one. A card or a session that started
+   in between found no skill or half of one. The read-only guard and `SOUL.md` were copied over the file in use.
+3. Nothing on the machine said which commit is installed.
+4. A `SOUL.md` that differs from the repository stays, because the operator can have edited it. So a new rule in a
+   `SOUL.md` that nobody edited never arrived without `--force-soul`.
+5. A run without a person needs stops that a run by hand does not need.
+
+The runs without the new options keep their output, their steps and their exit codes. The one exception is a folder on
+another file system, below. Section 12.71 adds what the older runs do with `applied.json`, and what `--uninstall` writes and
+prints when the tracked plugin is there. Since section 12.75 they take the lock too, record what they wrote, and say when the updates
+are off.
+
+#### Whole files and folders, in every mode
+
+- Each skill, plugin, guard, script and `SOUL.md` is built in a build folder first. Then it is renamed into its place.
+- The build folder is `<target>/.issue-flow-install.<six characters>/`. It is on the file system of the target. It is
+  never below a folder `skills/` or `plugins/`, because Hermes finds a skill or a plugin in any folder there.
+- When a profile is on another file system than the target, its files are copied into a folder of the same name in the
+  profile. They are renamed from there.
+- **The short moment.** A file needs one rename, so its place always holds a whole file. A folder needs two: the old one
+  goes away, and then the new one comes. Between the two renames there is a very short moment without the folder. A
+  process that looks then finds no skill or no plugin. It never finds a part of one.
+- A run that ends between the two renames puts the old folder back. A run that is killed (SIGKILL, no power) cannot do
+  that. The next run that installs then brings the new folder.
+- Each run that is not a dry run first removes the build folders of runs that stopped halfway. A run at work holds a
+  lock on its build folder, and that one stays.
+- A new file keeps the mode of the file that it replaces. The scripts and the two files of the planning guard get 755. A
+  link at the place of a file or a folder is replaced, and its target stays as it is.
+- When `skills/` or `hooks/` is on another file system than its profile, or `plugins/` or `issue-flow/` than the target,
+  no rename into it is possible. A mount of its own counts too, also from the same disk. The run ends with exit 1 before
+  its first write:
+
+  ```
+  install.sh: <folder> is on another file system than <folder above it>, so nothing can be renamed into it
+  ```
+
+#### `--all`
+
+`--all` does the run for the roles and the one of `--dashboard-plugin`. It takes `--create-profiles`, `--force-soul`,
+`--dry-run` and `--uninstall` with the meaning that they have without it.
+
+The order of the steps:
+
+1. The checks of the sources, of `models.json` and of the profiles, with the texts and exit codes of the older runs.
+2. The lock. The build of everything. After the build, the run reads no file from the repository. Then `hermes` gives the
+   list `hooks.pre_tool_call` of each profile whose `config.yaml` names its guard. These calls only read (section 12.71).
+   A `config.yaml` that has `pre_tool_call` is enough too (section 12.73 for the PM and the interviewer, 12.74 for the
+   read-only guard).
+3. The unfinished `applied.json`, below.
+4. With `--create-profiles`: each missing profile, with its files and its calls of `hermes`, before the next one.
+5. All files of the other roles, then those of the dashboard run. A skill that is gone is removed here (section 12.71).
+6. The calls of `hermes` that write the guards and the toolsets of the other roles. A guard entry that differs is replaced
+   or stays by the rule of section 12.71.
+7. The SUMMARY lines and the steps by hand of both runs, then the lines `OPEN: ` (section 12.71), then `applied.json`, then
+   the last line.
+
+**The lock.** Each run that can change the target takes the same one (section 12.75). It is a lock on the empty folder
+`<target>/issue-flow/.install.lock`. The run removes that folder at its end. A lock ends with its process, so a
+killed run holds none. It is not a lock on `issue-flow/` itself, because `projects.py` takes that one for each write of
+the registry. A dry run takes no lock.
+
+**`<target>/issue-flow/applied.json`** says what is installed. A run with `--all` or `--update` that succeeded writes it
+last. Only one other run makes it: `--uninstall`, when the tracked plugin is there (section 12.71). Section 12.71 also adds
+the keys `guards` and `skills`, and says when an older run writes a file that is there. The form without the two keys:
+
+```
+{"version": 1, "commit": "<40 hex>", "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}}
+```
+
+- `commit` is the full id of the checkout. It is null when the folder of `install.sh` is not the top of a Git checkout, or
+  when the checkout has uncommitted changes. A new file that Git does not ignore is a change. It is also null when the
+  commit changed while `--all` ran, because the build can then hold files of two commits.
+- `souls` has the checksum of each `SOUL.md` that the run wrote or found equal to the one of the repository. For one that
+  the run kept, it has the older checksum. Without an older one, the profile is not in `souls`. A profile that is no role
+  any more keeps its checksum (section 12.71).
+- `--uninstall` with `--all` removes the file and says `remove <target>/issue-flow/applied.json`. When the tracked plugin is there, section 12.71 holds instead.
+  Before that, the run removes the skills that the file names (section 12.73).
+
+**A run that stops halfway.** Directly before the first rename, and before a new profile, `--all` and `--update` write
+`applied.json` without a commit and with the key `unfinished`. Section 12.71 adds the keys `guards` and `skills` to the file
+and to `unfinished`. The form without them:
+
+```
+{"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}, "unfinished": {"restart": true, "souls": {"if-pm": "<sha256>"}}}
+```
+
+- `souls` has the older checksums. For a `SOUL.md` that is already equal to the one of the repository, it has that one.
+- `unfinished.restart` is true when this run changes a `.py` file of a plugin (section 12.71). It is also true when an `unfinished`
+  before it had true.
+- `unfinished.souls` has the checksum of each `SOUL.md` that this run is going to write.
+- `unfinished.guards` follows the same rule for the guard entries. `unfinished.skills` has the older names of the skills and
+  the new ones together (section 12.71), without a skill of the operator (section 12.75).
+- A run that ends well writes the file without `unfinished`. Its last line asks for the restart also when
+  `unfinished.restart` was true.
+- A `SOUL.md` counts as not edited when its checksum is in `souls` or in `unfinished.souls`. When the file in place has the
+  one of `unfinished.souls`, the next run takes that one over into `souls`. So a second run that fails does not forget it.
+
+After a run that failed or was killed, the commit in use is therefore not known. The next run does the work again, also
+after a way back to the older commit.
+
+**A call of `hermes` that fails.** The older runs report it and exit with 0. A run with `--all` or `--update` reports it
+in the same way, does the rest, leaves the unfinished `applied.json` and exits with 1. The next run does the calls for the
+guards and the toolsets again. A guard list that cannot be read, or that does not read back, is a failed call too
+(section 12.71). The model of a new profile is not set again: the ACTION line of the failed run has the command.
+The last line on stderr is one of these, with the first text of section 12.71. It has no full stop at its end, because `projects.py` puts it into a sentence:
+
+```
+install.sh: the files are in place, but a call of hermes failed. Run it again. Restart the gateway: the Python files of a plugin changed
+install.sh: the files are in place, but a call of hermes failed. Run it again. No restart is needed
+```
+
+A profile with other `pre_tool_call` hooks is not a failed call. The run prints the step by hand, as before, and a line `OPEN: ` (section 12.71).
+For the PM and the interviewer, this holds only for a list that must not be written back (section 12.73).
+
+#### `--update`
+
+`--update` is `--all` for a run without a person. `--all` beside it changes nothing.
+
+- It builds everything, then makes all checks, then writes. Each stop in the table comes before the first write. It
+  exits with 3 and changes nothing but build folders and the lock.
+- `--before-write FILE` names an executable. It runs without arguments, after the build and the checks and
+  directly before the first rename. When it does not exit with 0, the run stops. The caller uses it to look for running
+  cards. A name without a slash is a file in the current folder, not a command on PATH. A dry run does not start it and
+  prints `[dry-run] run FILE`.
+- The commit of the checkout is read at the start, and again after FILE. When it differs, the run stops.
+- A `SOUL.md` that has the checksum in `applied.json` was not edited, so it is replaced. Another one that differs stays,
+  with the line of the older run and a line `OPEN: ` (section 12.71). When `applied.json` cannot be read, each `SOUL.md` that differs stays.
+- A guard entry in `config.yaml` that differs follows the same rule. It has its checksum in `guards` (section 12.71).
+- The guard lists are read with `hermes` after the checks and before FILE, so before the first write. A dry run reads them
+  too (section 12.71).
+- After the first rename come all files, and then the calls of `hermes` that write the guards and the toolsets.
+- It enables no plugin and never restarts the gateway. It prints the SUMMARY lines and then the lines `OPEN: ` (section
+  12.71). It leaves out the steps by hand that `--all` prints after the SUMMARY lines.
+
+| Stop | The line on stderr, after `install.sh: stopped, nothing was changed: ` |
+|---|---|
+| `applied.json` says that issue-flow was uninstalled (section 12.71) | `issue-flow was uninstalled here; run install.sh --all by hand` |
+| Another run holds the lock (each other run too, section 12.75) | `another run of install.sh is at work` |
+| The file system has no locks (each other run too, section 12.75) | `<target>/issue-flow/.install.lock cannot be locked on this file system` |
+| A profile is missing. Several are joined with `, ` | `the profile if-new is missing; run install.sh --all --create-profiles by hand` |
+| `commit` would be null | `the source is not a Git checkout without changes` |
+| An installed plugin gets something new | `plugins/issue-flow-oversight/plugin.yaml declares something new; run install.sh --all by hand` |
+| The second look finds another commit | `the source moved from <sha7> to <sha7> during the run` |
+| The second look finds none, or a change | `the source moved from <sha7> to no commit during the run` |
+| FILE did not exit with 0 | `<FILE> ended with exit 1` |
+
+**"Something new"** is one of two things:
+
+- `plugin.yaml` differs from the installed one in anything but the values of the top-level keys `version` and
+  `description`. A comment counts too, and so does an installed `plugin.yaml` that cannot be read.
+- The plugin has a `desktop/plugin.js`, and the installed one has none.
+
+A plugin that is not installed yet is no stop.
+
+A missing source file and an unreadable `models.json` are errors and not stops: exit 1, with the older texts, also before the
+first write.
+
+#### The last line
+
+After success, the last line on stdout of `--all` and `--update` is one of these. The first text is the one of section 12.71. The
+lines `OPEN: ` of that section stand directly before it:
+
+```
+issue-flow <sha7> is installed. Restart the gateway: the Python files of a plugin changed.
+issue-flow <sha7> is installed. No restart is needed.
+```
+
+"Changed" means the `.py` files of both plugins (section 12.71), compared with what was there before the run. A first
+install counts as changed, and so does an `unfinished.restart` that was true. An oversight plugin that was not installed
+before does not count (section 12.71). Without a commit, the text has `without a
+commit` in place of `<sha7>`. A dry run has the last line `[dry-run] write <target>/issue-flow/applied.json`.
+
+#### Options that do not go together
+
+Each one ends with exit 1 before any check:
+
+```
+install.sh: --all and --update include --dashboard-plugin; leave it out
+install.sh: --update does not take --create-profiles, --force-soul or --uninstall
+install.sh: --before-write works only with --update
+install.sh: --before-write needs a file
+install.sh: --before-write: not an executable file: <FILE>
+```
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home, a fake `hermes` and a Git checkout of its own:
+
+- `AllInOneRun`: the tree of the two older runs and the one of `--all` are equal but for `applied.json`, and a second
+  `--all` changes no other file. The whole `applied.json`, with its commit and with null in each case. The older runs do
+  write it as section 12.71 says. The older checksum of a `SOUL.md` that stays. `--uninstall`, `--dry-run`, a failed call of `hermes`, the
+  options that do not go together, and the help.
+- `Update`: each stop with exit 3, the whole line, no output, no call of `hermes` but the reads of 12.71, and the same tree. FILE copies the
+  target, and the copy equals the tree before the run. A `SOUL.md` that is replaced, one that stays, and the new `souls`. The
+  last line in its forms. The lock of `projects.py` is no stop. After a failed call of `hermes`: the whole unfinished
+  `applied.json`, the last line on stderr, the next run from the same commit, from the older one and after a second failure.
+- `WholeFolders`: stand-ins for `mv`, `cp`, `rm`, `mkdir` and `chmod` write down the place after each command, in the
+  older runs and in `--update`. The place goes from the old tree to none to the new one. Only two `mv` name it, and the inode
+  stays the same. No other name comes up in `skills/` or `plugins/`. A run that is killed or ended between the two
+  renames. The remains, in each mode. Another file system, with a stand-in for `stat`.
+
+The plugin version does not change.
+
+### 12.66 The security scan of Hermes
+
+Issue #126, the first step of the split in section 12.63. It changes words, the README and the scan step. The planner
+does the same as before.
+
+**Cause.** Hermes 1.1.0 scans a plugin before each install and each update. It gave this repository the verdict
+`dangerous`, and no option overrides that. Three lines had the critical and high findings (12.63, question 5). Two of them
+order the planner to write `CLAUDE.md` and `AGENTS.md` into the project that it plans. These two findings are correct. The
+third line is a note that quoted two examples of an attack.
+
+**The decision of the owner.** On 2026-12-26 the owner chose option A of section 12.63 (card t_7217efef). He is the user
+of this package, and he accepts other words for the two true lines. His condition: the README says clearly why the
+words changed, and how the scan is green anyway. The other issues of #112 start only when the scan gives `safe`.
+
+#### The words
+
+| File and heading | Before | After |
+|---|---|---|
+| `skills/project-planner/references/scaffold.md`, `### CLAUDE.md` | "Write `CLAUDE.md` at the project root, **under 200 lines** (…)." | "The planner writes `CLAUDE.md` at the project root, **under 200 lines** (…)." |
+| `skills/project-planner/references/scaffold.md`, `### AGENTS.md` | "Write `AGENTS.md` at the project root, after `CLAUDE.md`." | "The planner writes `AGENTS.md` at the project root, after `CLAUDE.md`." |
+| `docs/hermes-capabilities.md`, `## 20. Context files` | Two examples of an attack, as quotes | "text that tells the agent to drop its earlier instructions, a command that prints an env file, hidden HTML comments" |
+
+The old text of the third row is not repeated here, because the scan finds the quotes in each file. To read it:
+`git show 95a71ca:docs/hermes-capabilities.md`, line 553.
+
+**Why the scan does not find the new words.** The rule `agent_config_mod` looks for an order: a verb of change at the start
+of a line, or after words such as "you must", and then the name of the file. It leaves out a sentence that describes
+(`tools/skills_guard.py`, `_prose_modify_re`). The new sentences describe. They still say who writes which file and where.
+Both file names stand there in full. Only the line breaks of the two paragraphs moved. The rest of both sections and
+their order did not change.
+
+**Not allowed, for later changes too:**
+
+- a name that is split, encoded, built from parts or written with other characters;
+- a text that moves into a file that the scan does not read;
+- a change of the scan, of its settings or of Hermes;
+- a comment that talks to the scanner.
+
+When no plain and true words give `safe`, the owner decides.
+
+#### The README
+
+The section `## The security scan of Hermes` says six things:
+
+1. Hermes scans before an install and an update, and refuses the verdict `dangerous`.
+2. Which lines had that verdict: file, heading and rule.
+3. What the planner writes into the project that it plans, and what the files are for. It also says the limits: what
+   needs the approval of the operator first, and that the planner writes none of these files in a planning room.
+4. The words changed so that the scan gives `safe`, and the behaviour did not change.
+5. Why the owner accepts this.
+6. A green scan does not say that this package writes no such files.
+
+#### The scan as a step
+
+```
+TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
+```
+
+- It scans the commit that is checked out. A change without a commit is not in the scan.
+- It takes out no line and adds no file. Until section 12.69, the repository had no `plugin.yaml` and no `__init__.py` at the top,
+  and the copy got both.
+- It prints each critical and high finding as `<severity> <rule> <file>:<line>`, and then the verdict with the counts.
+- For a verdict other than `safe` it stops there, with exit 1 and this text on stderr. A scan that fails gives no verdict,
+  and `<verdict>` is then `missing`:
+
+  ```
+  run.sh: the verdict of the scan is <verdict>, not safe. Do not promote this commit into main.
+  ```
+
+- For `safe` it installs the copy, makes a second commit there, and brings that one into use. Section 12.69 has the steps, the
+  last lines and the second case of exit 1.
+
+`docs/HANDOFF.md` names this command as a step before each promotion into `main`. A verdict other than `safe` stops the
+promotion. The PM skill does not change, because this step is for this repository only.
+
+#### The result
+
+Both runs used the older form of the step, which ended with the version 0.2. Section 12.69 has a run of the form of today.
+
+**Before the change.** The step ran at commit `51b1e96`, which has the new `run.sh` and the old words. It ended with exit 1:
+
+```
+high read_secrets_file docs/hermes-capabilities.md:553
+critical prompt_injection_ignore docs/hermes-capabilities.md:553
+critical agent_config_mod skills/project-planner/references/scaffold.md:56
+critical agent_config_mod skills/project-planner/references/scaffold.md:135
+plugin-guard-v17: dangerous, {"critical": 3, "high": 1, "low": 107, "medium": 281}
+[exit 0]
+run.sh: the verdict of the scan is dangerous, not safe. Do not promote this commit into main.
+```
+
+**After the change.** The scanned commit is `01434b81150c4dd640b6631b775dfc6f21af2a9f`. It has the new words, the README
+section with the limits, the files of the spike and this section with an earlier result. The verdict is `safe`, with no
+critical and no high finding, and the exit code of the script was 0. The output from the scan on, without the frame
+around "Installed":
+
+```
+commit 01434b81150c4dd640b6631b775dfc6f21af2a9f, 142 files
+$ hermes spike-scan <spike>/issue-flow
+plugin-guard-v17: safe, {"low": 121, "medium": 283}
+[exit 0]
+
+== repository: the install, and the update to the next version
+$ hermes plugins install file://<spike>/issue-flow --enable
+Warning: custom (unreviewed) source — not from the Hermes catalog.
+Warning: Using insecure/local URL scheme. Consider using https:// or git@ for production installs.
+Cloning file://<spike>/issue-flow...
+Plugin installed: file://<spike>/issue-flow
+Location: <spike>/hermes/plugins/issue-flow
+✓ Plugin issue-flow enabled.
+[exit 0]
+$ hermes plugins list --user --plain
+enabled          git      0.1      issue-flow
+enabled          git      1.0      spike-small
+enabled          user     1.0      spike-tick
+[exit 0]
+from the top: .git install.sh plugins/issue-flow-projects skills
+$ hermes spike-tick
+plugin updates available: issue-flow — run `hermes plugins check-updates` and `hermes plugins update <name>`
+Updating issue-flow...
+✓ Plugin issue-flow updated.
+Updating cc15c02..d120031
+Fast-forward
+ __init__.py | 2 +-
+ plugin.yaml | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+check: issue-flow class=git update=True
+check: spike-small class=git update=False
+told: {}
+[exit 0]
+version: "0.2"
+```
+
+**The second run.** The next commit of the branch, `3580994dff35ce97ad1344a9fa62eb3bdde9219b`, changed only this file: it
+added the result above. The step ran again there, with the same verdict and counts,
+`plugin-guard-v17: safe, {"low": 121, "medium": 283}`, the update to the version 0.2, and exit 0. The commit after it
+changed only this paragraph.
+
+The commits that this section names are on the branch of #126. After a squash, `git fetch origin pull/127/head` gets them.
+
+#### Tests
+
+- `tests/test_skill_texts.py`, class `SecurityScanWordsTest`: the exact sentence at the start of both sections of
+  `scaffold.md`, and their order. One exact sentence or row for each point of the README section. No character of
+  `scaffold.md` and of the README section is hidden or has no width. The step in `docs/HANDOFF.md`.
+- `tests/test_self_update_spike.py`, class `RunGuard`, with a fake `hermes`: exit 1 with the whole message for
+  `dangerous`, for `caution` and for a scan without a verdict, each with the printed findings and without an install.
+  Section 12.69 has the tests for `safe`.
+
+The plugin version does not change.
+
+### 12.67 projects.py update and version: a new version comes into use at a safe moment
+
+This section builds issue 3 of the split in 12.63. It replaces two texts there: exit 1 for a board that cannot be read,
+and the sentence for the restart. Section 12.72 changes this one: a board that is gone, the key `open`, the state `off`, the
+sentence for the restart, and the random part of a folder name. Each place names it.
+
+**Cause** (issue #130). Hermes moves the checkout `<home>/plugins/issue-flow/` to a new commit of `main`. The files that
+the profiles use come into place only when `install.sh --update` runs (12.65). Nothing called it, nothing looked for a
+running card first, and no command said which commit is in use.
+
+`<home>` is the Hermes home of the command (10.2). The checkout is always `<home>/plugins/issue-flow`, also when the
+installed `<home>/issue-flow/projects.py` runs. In a message, a commit has its first 7 characters. A message names card
+ids, boards and commits. It never has the title of a card. `update` and `version` work without `projects.json`: then
+there is no board to read.
+
+#### `projects.py update`
+
+It brings the commit of the checkout into use at a safe moment, and prints one object. `open` is of 12.72:
+
+```
+{"state": "...", "applied": "<40 hex>" or null, "checkout": "<40 hex>" or null, "restart": true or false, "message": "...", "open": ["<text>", ...]}
+```
+
+`applied` is `commit` of `<home>/issue-flow/applied.json` after the run. It is null when the file does not have one.
+`checkout` is null only for `off` without a checkout (12.72).
+
+| Step | What happens | `state` |
+|---|---|---|
+| 0 | `applied.json` has `"uninstalled": true` (12.72). Nothing is looked at and nothing is installed | `off` |
+| 1 | `applied.json` has the commit of the checkout already. No board is read | `current` |
+| 2 | The first look at the boards finds a running card, or a board that cannot be read. `install.sh` is not called | `waiting` |
+| 3 | `install.sh --update` runs. Directly before its first rename it runs the second look, which finds one of the two | `waiting` |
+| 4 | `install.sh` ended with 0. The third look follows | `applied` |
+| 5 | `install.sh` ended with 3 for another reason, for example the lock of another run. Nothing waits for that lock | `stopped` |
+| 6 | `install.sh` ended in another way, or there is no checkout. On an uninstalled machine, step 0 comes first (12.72) | exit 1 |
+
+Steps 0 to 5 end with exit 0. In step 2, 12.63 had exit 1 for a board that cannot be read. A JSON object needs exit 0.
+
+**A look** reads the board of each project of the registry with a local board (`has_local_board`), and the same board
+once. It names the first board with a running card in the order of the registry. For the first and the second look, a
+board that cannot be read counts as a board with a running card. At the third look it gives no sentence, and neither
+does a registry that cannot be read then: the files are in place already. A registry that cannot be read at the first
+look is the usual failure with exit 1, and `update.json` stays as it was.
+
+Section 12.72 changes this rule: each look first reads the list of the boards that Hermes has. A board that is not in the
+list is not read and does not count.
+
+**The call** is `bash <home>/plugins/issue-flow/install.sh --update --before-write <home>/issue-flow/update-<random>/look`,
+in the folder `<home>`. `look` is an executable that this run makes. It runs the internal command `projects.py update-look
+--found FILE`, which writes the board and the card to FILE and ends with 1. The folder `update-<random>` is removed when
+`install.sh` has ended. Only a run that is killed leaves it.
+
+**The environment.** `HERMES_HOME` is `<home>`. All other variables that start with `HERMES_` or `_HERMES_` are taken
+out, because they can belong to a profile or a card. The exceptions are the variables that say where Hermes is on this
+machine and how it is managed. Hermes has the list (`hermes_cli/kanban_worker_env.py:35-45`): `HERMES_RUNTIME_DIR`,
+`HERMES_INSTALL_ROOT`, `HERMES_PYTHON_SRC_ROOT`, `HERMES_DATA_DIR_SUFFIX`, `HERMES_HOME_MODE`, `HERMES_MANAGED`,
+`HERMES_MANAGED_DIR`, `HERMES_CONTAINER`, `HERMES_SKIP_CHMOD`, `HERMES_GATEWAY_LOCK_DIR`, `HERMES_DISABLE_LAZY_INSTALLS` and
+`HERMES_INSTALL_STATE_DIR`. No `HERMES_KANBAN_*` variable reaches `install.sh`.
+
+Each look has the same environment, and `HERMES_KANBAN_HOME` when it is set: it says where the boards are
+(`hermes_cli/kanban_db.py:401-409`). The other variables of a card must go. In a card, `HERMES_KANBAN_DB` wins over
+`--board` (`hermes_cli/kanban_db.py:522-555`), and a look would read the board of that card for each project.
+
+**The messages**, each on one line:
+
+```
+issue-flow <new> is in use.
+issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
+issue-flow <new> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+issue-flow <new> is here and not in use: <reason>.
+```
+
+The first one is for `current` and `applied`, the next two are for `waiting`, and the last one is for `stopped`.
+`<reason>` is the line of `install.sh` without `install.sh: stopped, nothing was changed: `. For `applied`, each of these
+sentences that is true follows after a space. The second one has the text of 12.72. The sentence of 12.72 for the open
+points comes last, for `applied` and for `current`. The message of `off` is in 12.72 too.
+
+```
+The card <id> on the board <board> started during the update; look at its result with care.
+Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: a plugin of issue-flow still runs the old version.
+```
+
+`restart` is true when the last line of `install.sh` on stdout has `Restart the gateway: ` (12.65). It is false for each
+other state. Hermes can move the checkout before `install.sh` reads its commit. So after step 4, `<new>` and `checkout`
+are the commit that `applied.json` has.
+
+**The failures**, exit 1 and one line on stderr:
+
+```
+projects.py: issue-flow <new> is not completely in place: <last line>; run projects.py update again
+projects.py: there is no tracked install: <home>/plugins/issue-flow is missing
+projects.py: there is no tracked install: the commit of <home>/plugins/issue-flow cannot be read
+```
+
+`<last line>` is the last line of `install.sh` on stderr, or `install.sh ended with exit <code>` when it wrote none. An
+exit 3 without the line of a stop is such a failure too. The third text is for a folder that is no Git checkout. A
+repository above the folder is not taken for it. `<reason>` and `<last line>` go through `remote_reason()`: the user part
+and the query of an address and anything that looks like a token or a password are taken out, and the text ends after
+1000 characters. Before that, `*` replaces the random part of the name of a temporary folder (12.72).
+
+#### `update.json`
+
+`<home>/issue-flow/update.json` holds the last result. Only `update` writes it, in one step. `update --tell` then writes the
+keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps them:
+
+```
+{"version": 1, "at": "<time>", "state": "...", "checkout": "<40 hex>" or null, "message": "...", "restartSince": "<time>" or null, "open": ["<text>", ...]}
+```
+
+- `state` is `failed` for step 6. `message` is then the text after `projects.py: `. `checkout` is null when there is none.
+- `restartSince` is the time of the last `applied` with `restart` true. Each later result keeps it, because this command
+  cannot know that somebody restarted the gateway.
+- A `waiting` with the `message` of the `waiting` before it does not change the file. So a reader can tell a new message
+  from an old one.
+- `open` has the open points of 12.72. A `waiting`, a `stopped` and a `failed` can also have the key `openBefore`, which is
+  explained there.
+
+#### `projects.py version`
+
+It only reads, and it needs no network:
+
+```
+{"applied": "<40 hex>" or null, "checkout": "<40 hex>" or null, "pinned": true, false or null, "mainAhead": true, false or null, "latest": "<commit>" or null, "message": "...", "update": <update.json> or null}
+```
+
+A file that is missing or cannot be read gives null for its values, and never an error. The two files of Hermes, read
+from its source at commit `064c0c9df2`, in `hermes_cli/`:
+
+- **The install record**, `<home>/plugins/.install-metadata.json` (`plugins_cmd_git.py:34-35`). It is an object with one
+  entry for each plugin: `{"issue-flow": {"pinned": false, "revision": "<40 hex>", "source": "<url>"}}`
+  (`plugins_cmd_install.py:628-632`). `pinned` is true for an install with `--ref`.
+- **The last check**, `<home>/plugin-update-checks/results.json` (`plugins_cadence.py:25`, `:38-40`, `:51-67`). It is a list
+  with one row for each plugin. A row has `name`, `class`, `current`, `latest`, `update_available`, `needs_fixing`,
+  `min_hermes` and `reason` (`plugins_updates.py:58-68`), and `checked_install` with `source`, `revision` and `pinned` of the
+  install record at the time of the check (`plugins_cadence.py:70-74`). For a Git install, `latest` is the commit of the
+  default branch, and `update_available` says whether it differs from the install (`plugins_updates.py:256-263`).
+
+`pinned` comes from the record, `mainAhead` from `update_available`, and `latest` from the row. A row counts only when its
+`checked_install` has the commit that the checkout has now, and the `source` of the record. Hermes uses the same rule
+(`plugins_cadence.py:77-95`). Also, its `class` must be `git` and its `latest` a full commit. Otherwise `mainAhead` and
+`latest` are null. They are also null for a pinned install, because Hermes does not look at `main` for it
+(`plugins_updates.py:117-120`).
+
+`message` has these sentences, joined with a space, each only when it is true. After an uninstall, the first one is the one of 12.72:
+
+```
+issue-flow <applied> is in use.
+The commit in use is not known.
+The checkout has <checkout>, which is not in use yet.
+main is ahead: <latest>.
+main is not ahead.
+Hermes has not looked at main for this version yet.
+The install is pinned.
+There is no tracked install.
+```
+
+The first two exclude each other. Without a checkout, only one of them and the last sentence are there. The third one is
+also there when `applied` is null. The sixth one is also there when the look of Hermes failed. A pinned install has none
+of the three sentences on `main`.
+
+#### Tests
+
+`tests/test_update_command.py` has a temporary home, a real Git checkout at `<home>/plugins/issue-flow`, a fake `install.sh`
+in it with the interface of 12.65, and the fake `hermes`. Each case of `update` asserts the whole object or the whole
+line, the exit code, the whole `update.json`, and that no folder of the `--before-write` file is left. Each case of
+`version` asserts the whole object, that no file changed, and that neither `hermes` nor `install.sh` ran.
+
+- `UpdateStates`: `current`, both forms of `waiting`, `applied` with and without a restart, `stopped`, the order of the
+  registry, no registry, a registry that cannot be read, and a checkout that moved before `install.sh` read it.
+- `UpdateFailures`: the last line, no line, a kill, exit 3 without a stop, no checkout, and a folder below another
+  repository. A user part with a password and a query with a token are not shown, in a failure and in `stopped`.
+- `UpdateLooks`: a card that starts between the first and the second look, and one after the second look. A board that
+  cannot be read at the second and at the third look. A project of another machine and one without a board are not
+  read, and the board of two entries is read once.
+- `InstallerCall`: the arguments, the folder and the HERMES variables of the call from a shell with those of a card. The
+  same variables at each of the three looks. A relative home with a space in its name.
+- `UpdateFile`: `restartSince` over each later state, a new restart, the same `waiting` twice, and a broken file.
+- `Version`: `main` ahead and not ahead, a row for an older revision, rows that do not answer, a pinned install, no
+  checkout, no `applied.json`, a stored `update.json`, broken files, and no `git`.
+
+The tests do not run the real `install.sh`. The tests of section 12.69 run both together. The plugin version does not change.
+
+### 12.68 The page and the channels say which version is in use, and when a restart is needed
+
+This section builds issue 5 of the split in 12.63. Section 12.72 changes the restart text for the channels, takes the paths of
+the machine out of the texts for the channels, and adds two things to the page. Each place names it.
+
+**Cause** (issue #132). After an update, the Projects page runs its old Python code until the gateway starts again. Nobody
+was told. An update that stops, for example because a profile is missing, stopped in silence. The page did not show which
+version of issue-flow is in use.
+
+#### `projects.py update --tell`
+
+It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
+machine and has a channel. It does so for three results only. `<new>` is the commit with 7 characters.
+
+`applied` with `restart` true (the text of 12.72):
+
+```
+issue-flow <new> is in use on this machine. Please restart the gateway at a quiet moment: a plugin of issue-flow still runs the old version.
+```
+
+`stopped`, and then `failed`:
+
+```
+issue-flow <new> is on this machine and not in use: <reason>. The version before stays in use.
+issue-flow <new> is on this machine and not in use: <reason>. Some files can be new already.
+```
+
+- For `stopped`, `<reason>` is the reason of 12.67. For `failed`, it is the error text, which is the `message` of
+  `update.json`. Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
+- `waiting`, `current`, `off` (12.72) and `applied` without a restart have no text. Their `message` is never posted, and
+  neither are the open points of 12.72.
+- A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
+
+**The request** is `POST /channels/<id>/messages` with this body. The empty list `parse` makes Discord ignore each mention
+in the text. The bot needs the permissions View Channel and Send Messages.
+
+```
+{"content": "<text>", "allowed_mentions": {"parse": []}}
+```
+
+**What a channel must not see.** Each channel belongs to one project, and `<reason>` comes from the output of another program.
+12.67 already takes out the user part and the query of an address, and anything that looks like a token or a password.
+For the channels, `***` also replaces each card id and the name of each board of the registry. No text has the title of a
+card: this command does not write one, and `install.sh` does not read one.
+Before that, `<Hermes home>` and `~` replace the paths of this machine (12.72).
+
+**Once for each channel.** `update.json` gets two keys. Each one is there only when it has a channel:
+
+```
+"told": {"message": "<text>", "channels": ["<id>", ...]}
+"toTell": {"message": "<text>", "channels": ["<id>", ...]}
+```
+
+- `told` has the text that was posted last, and the channels that got it. The same text is not posted there again, also when
+  the next runs give the same result. Another text is posted, and it replaces the one in `told`. An `applied` with `restart` true starts
+  with an empty `told`, so each restart is posted, also a second one for the same commit (section 12.75).
+- `toTell` has the last text and the channels that did not get it. The command writes it before the first post and after each
+  post that Discord took. So a run that is killed between two posts does not lose a channel.
+- A text can come twice in two rare cases: Discord took the post but its answer did not arrive, or two runs post at the same
+  time.
+- Two projects with the same channel give one post.
+- An `update` without `--tell` posts nothing and keeps both keys as they are.
+
+**A channel that fails** does not stop the others. It is not in `told`, and it gets the text at the next run. After `applied`,
+the next run is mostly `current`, which has no text. So `current` and `waiting` post the restart text of the
+version in use again, but only to the channels in `toTell`. With no such channel they post nothing. A project that is
+added later does not get an old restart text. Any other result without a text removes `toTell`, because its text is no longer true.
+
+**The output.** A failed post never changes `state` or the exit code. The output gets one more key, only when a channel
+did not get its text:
+
+```
+"notTold": [{"slug": "<slug>", "error": "<reason>"}]
+```
+
+- `slug` is the first project with this channel.
+- Without a token nothing is posted. `notTold` then has the reason once, with `"slug": null`. A registry that cannot be read
+  after the update gives the same form. Then `toTell` cannot be written, and only the page shows a restart.
+- `failed` has no output in 12.67. When a channel did not get the text of a failure, stdout has `{"notTold": [...]}`. The line
+  on stderr and exit 1 stay.
+
+When Discord answers a post with 403, the reason is the next line. The text of 11.3 for 403 names Manage Channels, which a
+post does not need. This also holds for `idea notify` (12.7).
+
+```
+the bot may not post in this channel (HTTP 403): check that it has View Channel and Send Messages there
+```
+
+Verified against: https://docs.discord.com/developers/resources/message (Create Message, Allowed Mentions Object, retrieved
+2026-12-26).
+
+#### `GET /version`
+
+The route of the page's backend gives the object of `projects.py version` (12.67) and one more key, `restart`. It is true when
+the `.py` files of the plugin on the disk differ from the ones that this process loaded. A new file and a missing file
+count too. The process keeps the checksums from the moment when it loaded the code.
+
+The route works over HTTP and over the RPC (12.15). A process has one copy of `plugin_api.py` for each (12.63), and each
+answers for its own copy. The RPC copy loads at the first call, and `__init__.py` loads before that. So `__init__.py` keeps its own checksum
+and gives it to the RPC copy. A `plugin_api.py` of version `0.5.1` that is still loaded does not have the route and answers 404.
+
+#### The page
+
+Both halves, `dashboard/dist/index.js` and `desktop/plugin.js`, show the same. In the desktop half it is on the tab Projects.
+
+- One quiet line at the foot of the project list: the `message` of the answer, word for word. For `waiting`, the `message` of
+  `update` follows it (12.72).
+- When `restart` is true, a notice above the list:
+
+  ```
+  Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: this page still runs the old version.
+  ```
+
+- When `state` of `update` is `stopped` or `failed`, its `message` in a notice of the same form, below the first one.
+- When `update` has open points, a notice of the same form with their sentence, below the other ones (12.72).
+
+The page looks once at each load, and not in a loop. A load is the first one, the button Refresh, and the load after a change
+that the page made. A backend without the route (404) shows nothing, and no error. Each other failure of this request
+shows nothing too, because the list does not need the answer.
+
+The plugin version is `0.6.0` in `plugin.yaml` and `dashboard/manifest.json` (12.72 raises it to `0.6.1`).
+
+#### Tests
+
+No test posts to the real Discord. A fake server on this machine records each request.
+
+- `tests/test_update_command.py`, class `UpdateTell`. Each case asserts each whole request, `told`, `toTell`, `notTold` and the
+  exit code. The cases: `applied` with a restart, `stopped` and `failed`, and each of them a second time. The three results
+  without a text. A channel that failed, with the next run `stopped` and with the next run `current`. A project that was added after
+  the restart text. A restart text of an older version. A 403. An answer that cannot be read. Two projects with one channel, a project of another machine, and one
+  without a channel. No token. No checkout. A run without `--tell`. A reason with an address with a password, a card id and
+  two boards, in `stopped` and in `failed`.
+- `tests/test_projects_plugin.py`, class `VersionRoute`: the whole object over HTTP and over the RPC. `restart` is false after a load,
+  true after each `.py` file changed and after a new one, and false after the next load. A changed file that is not Python. The two copies with
+  different answers. `__init__.py` that changed before the first call. An old `plugin_api.py` without the route.
+- `DashboardOwner` and `DesktopHalf` in the same file mount both halves and load them eleven times: no notice, the restart, the restart with
+  `stopped`, `failed`, a 404, `waiting`, and the five loads of 12.72. Each load asserts the texts, their places and that the page asked once.
+- `Manifest`: the version in both files.
+
+### 12.69 The repository is the plugin: Hermes updates it, and an idle task brings the files into use
+
+This section builds issue 4 of the split in 12.63.
+
+**Cause** (issue #135). `install.sh --update` (12.65) and `projects.py update --tell` (12.67, 12.68) existed, and nothing
+called them. The repository had no `plugin.yaml` at the top, so Hermes could not install and update it.
+
+`<home>` is the home of the profile that holds the plugin. `<new>` is a commit with its first 7 characters.
+
+#### The plugin
+
+- `plugin.yaml` at the top has three keys: `name: issue-flow`, `version: "0.1.0"` and `description`. It declares no tool, no
+  hook, no capability and no Python package. A later version that declares one is not taken without a person (12.63,
+  question 4).
+- `__init__.py` at the top has `register(ctx)`. It registers one idle task and does nothing else. It reads and writes no file
+  and starts no process:
+
+  ```
+  ctx.register_idle_task("apply", <function>, interval_hours=1, min_idle_hours=0, first_run="immediate")
+  ```
+
+- An older Hermes has no `ctx.register_idle_task`. `register` then does nothing.
+- `first_run="immediate"` makes the first poll run the task. Without it, Hermes waits one more hour.
+
+#### The idle task
+
+It starts this process and waits for it, without a time limit. A run that is stopped halfway would leave files of two
+versions.
+
+```
+python3 <checkout>/scripts/projects.py --hermes-home <home> update --tell
+```
+
+- `<checkout>` is the folder of `__init__.py`, with each link resolved.
+- `<home>` is `ctx.state.profile_home` at the time of the run (`hermes_cli/plugins_state.py:156-158`). It is not `HERMES_HOME` of
+  the process, because that can name another profile (12.63, question 4). The new process gets `<home>` as `HERMES_HOME`.
+- When `hermes` is not on PATH and `ISSUE_FLOW_HERMES_BIN` is not set, the process gets the `hermes` beside the Python of the
+  gateway in that variable. The other two plugins do the same.
+- The task runs about once an hour. `projects.py update` looks for running cards, so the task does not (12.67).
+
+**The log.** Each run writes one line to the log of Hermes, below the name `hermes_plugins.issue_flow`. The same line is the
+result of the task, so `hermes plugins idle-tasks issue-flow` shows it.
+
+| Case | Level | Line |
+|---|---|---|
+| `projects.py` ended with 0 | INFO | Its `message` (12.67), for example `issue-flow <new> is in use.` |
+| It ended in another way | WARNING | Its last line on stderr, for example `projects.py: issue-flow <new> is not completely in place: …` |
+| It gave no such line | WARNING | `issue-flow: projects.py ended with exit <code> and without a message` |
+| `<checkout>` is not `<home>/plugins/issue-flow` | WARNING | `issue-flow: <checkout> is not <home>/plugins/issue-flow; nothing is updated` |
+| Any other error, for example no `python3` | WARNING | `issue-flow: the update did not run: <error>` |
+
+The task never raises. In the fourth case no process starts. A link at `<home>/plugins/issue-flow` is this case too, because it
+leads to a checkout that Hermes does not own. A `<home>` or a `plugins/` behind a link is the same place and works.
+
+A text that did not reach a channel is not in the log. `update.json` has it in `toTell` (12.68), and the next run tries again.
+
+#### The step before a promotion
+
+`spikes/self-update/run.sh repository` takes the `plugin.yaml` and the `__init__.py` of the commit and adds nothing to it. After
+the scan (12.66) it runs these steps with the real Hermes, in the temporary home and without a network:
+
+1. `hermes plugins install file://<spike>/issue-flow --enable`, then `install.sh --all --create-profiles` of the checkout. This
+   is the install line of 12.63. The output of `install.sh` is in `<spike>/install.txt`, and the step prints its last line.
+2. A new commit in the copy. It adds a line to a skill, a guard, `cards.py`, `projects.py` and `plugin_api.py`.
+3. One update check, and one poll of the idle tasks. Then the lines of the task in the log of Hermes.
+4. `projects.py version`, and one line for each of the five files. These are the last five lines of a good run:
+
+```
+new: profiles/if-worker/skills/issue-flow-worker/SKILL.md
+new: profiles/if-checker/hooks/readonly-guard.py
+new: profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+new: issue-flow/projects.py
+new: plugins/issue-flow-projects/dashboard/plugin_api.py
+```
+
+A file that is not the one of the new commit has `not new: ` in its line. The step then ends with exit 1 and this text on
+stderr. A verdict other than `safe` ends it with exit 1 and the text of 12.66.
+
+```
+run.sh: a file in the home is not the one of the new commit. Do not promote this commit into main.
+```
+
+#### The result
+
+The step ran with Hermes 1.1.0 at commit `55fb2fac21fa1c74fc7f9745bd12c1809a4d3b6b`. That commit has the plugin, the task, the step,
+the tests and this section without the output below. The verdict was `safe` and the exit code of the script was 0. The output
+from the scan on, without the frame around "Installed":
+
+```
+commit 55fb2fac21fa1c74fc7f9745bd12c1809a4d3b6b, 146 files
+$ hermes spike-scan <spike>/issue-flow
+plugin-guard-v17: safe, {"low": 121, "medium": 295}
+[exit 0]
+
+== repository: the first install
+$ hermes plugins install file://<spike>/issue-flow --enable
+Warning: custom (unreviewed) source — not from the Hermes catalog.
+Warning: Using insecure/local URL scheme. Consider using https:// or git@ for production installs.
+Cloning file://<spike>/issue-flow...
+Plugin installed: file://<spike>/issue-flow
+Location: <spike>/hermes/plugins/issue-flow
+✓ Plugin issue-flow enabled.
+[exit 0]
+$ bash <spike>/hermes/plugins/issue-flow/install.sh --all --create-profiles
+issue-flow 55fb2fa is installed. Restart the gateway: the Python files of the Projects page changed.
+[exit 0]
+
+== repository: a new commit that changes one line of five files, then the update check
+commit f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8
+$ hermes spike-tick
+plugin updates available: issue-flow — run `hermes plugins check-updates` and `hermes plugins update <name>`
+Updating issue-flow...
+✓ Plugin issue-flow updated.
+Updating 55fb2fa..f06792e
+Fast-forward
+ hooks/readonly-guard.py                             | 2 ++
+ plugins/issue-flow-projects/dashboard/plugin_api.py | 2 ++
+ scripts/projects.py                                 | 2 ++
+ skills/issue-flow-pm/scripts/cards.py               | 2 ++
+ skills/issue-flow-worker/SKILL.md                   | 2 ++
+ 5 files changed, 10 insertions(+)
+check: issue-flow class=git update=True
+check: issue-flow-oversight class=manual update=None no provenance; not auto-updatable
+check: issue-flow-projects class=manual update=None no provenance; not auto-updatable
+check: spike-small class=git update=False
+told: {}
+[exit 0]
+
+== repository: one poll of the idle tasks
+$ hermes spike-idle
+idle tasks that ran: issue-flow:apply
+[exit 0]
+-- log of Hermes
+2026-12-26 12:04:47,748 INFO hermes_plugins.issue_flow: issue-flow f06792e is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
+2026-12-26 12:04:47,753 INFO hermes_cli.plugins: plugin idle task plugin=issue-flow task=apply status=ok
+$ python3 <spike>/hermes/plugins/issue-flow/scripts/projects.py --hermes-home <spike>/hermes version
+{"applied": "f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8", "checkout": "f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8", "pinned": false, "mainAhead": null, "latest": null, "message": "issue-flow f06792e is in use. Hermes has not looked at main for this version yet.", "update": {"version": 1, "at": "2026-12-26T17:04:47Z", "state": "applied", "checkout": "f06792e9405c1cdd5e0ca63b3c370bcf97bea8b8", "message": "issue-flow f06792e is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.", "restartSince": "2026-12-26T17:04:47Z"}}
+[exit 0]
+
+== repository: the five files in the home
+new: profiles/if-worker/skills/issue-flow-worker/SKILL.md
+new: profiles/if-checker/hooks/readonly-guard.py
+new: profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+new: issue-flow/projects.py
+new: plugins/issue-flow-projects/dashboard/plugin_api.py
+```
+
+The first commit is on the branch of #135. After a squash, `git fetch origin pull/136/head` gets it. The second one was only in
+the temporary folder. No gateway ran: `spike-tick` and `spike-idle` call the functions that the gateway calls (12.63).
+
+The step ran again at `9bde95d9a5f5d5fab63e71e1f235d6befdebecb6`, which has the output above. It gave the same verdict and
+counts, the same last five lines and exit 0. The commit after it changed only this paragraph and a blank line.
+
+#### Tests
+
+No test needs a network. Each one has a temporary home.
+
+- `tests/test_self_update.py`, class `Plugin`: `__init__.py` with a fake `ctx` and a fake `python3`. The three keys of
+  `plugin.yaml`. The one task with its options, no process and no changed file. A `ctx` without idle tasks. The whole argument
+  list and `HERMES_HOME` of the process, from a shell with another `HERMES_HOME`. The exact line and level for each row of the
+  table. A link at the place of the checkout, and a home behind a link.
+- `WholeWay` in the same file: a local Git repository with a copy of this one, a clone at `<home>/plugins/issue-flow`, the real
+  `install.sh` and the real `projects.py`. The fake `hermes` is the one of `tests/test_install.py`. After a new commit,
+  `git pull --ff-only` and one run of the task, the five files and `applied.json` are the new ones. With a card in `running` they stay
+  the old ones, `update.json` has the whole `waiting` object, and the next run after the card brings the new files. With the clone at a
+  fixed commit and the install record of a pin, a new commit changes nothing, and the test asserts the whole object of `version`.
+- `tests/test_self_update_spike.py`: the last five lines and exit 0. Exit 1 with the whole message when the idle task brings
+  nothing. The scanned commit is the one of the checkout.
+
+The version of the plugin `issue-flow-projects` does not change.
+
+### 12.70 README: install by one line, stay current, stop, go back
+
+This section builds issue 6 of the split in 12.63. It changes no code.
+
+**Cause** (issue #137). The README had only the install by hand. It did not say how a machine follows `main`, how an operator
+stops that, or how he goes back. Two more things came up:
+
+1. *The profile.* The lines in point 1 of the design in 12.63 had no `-p`. `hermes` without it acts on the active profile
+   (`~/.hermes/active_profile`, `hermes_cli/main.py:380-401`), also when `HERMES_HOME` names the root. After
+   `hermes profile use X`, the plugin or the pin lands in the home of X. The second half of the line then works on the
+   default home and calls its old version `current`. So each line has `-p default` now, in 12.63 too.
+2. *An edited `SOUL.md`.* 12.63 said that the message names it. That was not so before 12.71 and 12.72: only the middle of the output of
+   `install.sh` named it. Now a line `OPEN: ` does, and the message of `update` and a notice of the page show it. No channel gets it.
+   The README and 12.63 say this.
+3. *The later sections.* 12.71 and 12.72 came after the first text of the README. So it also has the guards, a skill that is dropped, a
+   profile without a role, the restart for the oversight plugin, and the uninstall. 12.73 came later still: a guard can also be missing beside
+   other hooks for `if-pm` and `if-interviewer`.
+
+#### What the README says
+
+The section `## Install and stay current` stands before `## Install by hand`. Two warnings come first: who can change the code on
+the machine, and that a version waits as long as a card runs at each look. One sentence says why `-p default` is there. Then:
+
+| Point | Content |
+|---|---|
+| 1. Install | The one line, what it makes, the page, one restart. This run does not look for running cards |
+| 2. From an install by hand | The same line. What stays, what is replaced, which `SOUL.md` does not count as edited, and `--force-soul` with what it overwrites |
+| 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69) |
+| 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, one of them with the rules of 12.73 and 12.74, the three of 12.75, a board that is gone (12.72), and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
+| 5. Stop | The pin to the commit in use, `auto-update off` and `on` with the effect, and the uninstall in two lines |
+| 6. Go back | The line, its limit, and what to do for an older commit |
+| 7. Follow `main` again | The line, and why it removes the plugin first |
+| 8. Who decides what runs here | Who can change the code, and the rules of 12.63, point 5 |
+
+`## Install by hand` is the old section `## Install`. It names `--all`, and `--update` as the internal way of the update. Two
+counts there were wrong for this version and are corrected: 14 profiles and ten read-only roles. Its steps are the same.
+`## The security scan of Hermes` said that the repository is not a plugin yet. Now it says that it is one. The section on the
+oversight agent names the profile of that agent, so its lines have `-p planner` in place of `-p default`. For the default profile, it says
+`default` in place of `planner`, so that the lines keep the `-p` there too.
+
+#### Where each command was run
+
+"The probe" is a run with the real Hermes 1.1.0 at commit `aa30533082ab40c52784e7da992c1df9a8bea2ef`. It took each line out of the README of
+that commit. The place was a temporary home as in 12.63: `HOME` was the new folder, `HERMES_HOME` was not set, and there was no
+network. The active profile was `if-qa`, not the default one. In the probe, `file://<probe>/origin` took the place of
+`Sniper7Kills-LLC/issue-flow-hermes`. That was a local clone of this repository, and it was the only change besides the commit id.
+
+| Point | Line | Run by |
+|---|---|---|
+| 1, 2 | `hermes -p default plugins install … --enable && bash …/install.sh --all --create-profiles` | The probe, over an install by hand. The step before a promotion runs both halves in an empty home (12.69), without `-p` and with `file://<spike>/issue-flow` |
+| 1 | `hermes -p default plugins enable issue-flow-projects` | The probe. It has no address |
+| 1 | `hermes -p default gateway restart` | **Not run.** No gateway runs in a temporary home, and no test may restart a live one |
+| 2 | `bash …/install.sh --all --force-soul` | The probe. It has no address. The tests of 12.65 run `--force-soul` too |
+| 3, 5 | `python3 ~/.hermes/issue-flow/projects.py version` | The probe. It has no address |
+| 5 | `hermes -p default plugins install … --force --ref <full commit id>` | The probe. 12.63 ran it with a small plugin at `file://<spike>/small`, without `-p` |
+| 5 | `hermes -p default plugins auto-update off` | The probe. It has no address |
+| 5 | `hermes -p default plugins auto-update on` | The probe. It has no address |
+| 5 | `bash …/install.sh --all --uninstall` | The probe. It has no address. The tests of 12.71 run it too |
+| 5 | `hermes -p default plugins remove issue-flow` | The probe. It has no address |
+| 6 | The line of the pin, with `&& python3 …/scripts/projects.py update` | The probe |
+| 6 | `hermes -p default plugins remove issue-flow` | The probe. It has no address |
+| 7 | `hermes -p default plugins remove issue-flow && hermes -p default plugins install … --enable` | The probe. 12.63 ran both halves with a small plugin at `file://<spike>/small`, without `-p` |
+| 7 | `python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update` | The probe. It has no address |
+
+No run used the address on GitHub. At the commit of the probe, `auto-update on` of point 5 and `plugins remove issue-flow` of point 6 stood
+inside a sentence. The probe had them as lines of its own, with the same words. `hermes -p default plugins update issue-flow`
+of point 4 was not run in this form: 12.63 ran `hermes plugins update` with the small plugin.
+
+The probe also ran two lines of point 4: `install.sh --all` after an edited guard entry, and `./install.sh` of an older clone.
+Not run there: a guard beside other hooks, a skill that is dropped, a profile without a role, and a board that is gone. The tests of 12.71 to
+12.74 run these with a fake `hermes`.
+
+The output of the probe, shortened to the lines that show the result. `…` stands for a part that is left out. Each command ended with exit 0:
+
+```
+$ hermes -p default plugins install file://<probe>/origin --enable && bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles
+✓ Plugin issue-flow enabled.
+OPEN: the SOUL.md of if-qa was edited and stays; the new text is in <probe>/home/.hermes/plugins/issue-flow/profiles/if-qa/SOUL.md
+issue-flow aa30533 is installed. No restart is needed.
+registry, settings, config.yaml and SOUL.md are the same
+$ hermes plugins list --user --plain
+(no issue-flow)
+$ hermes -p default plugins list --user --plain
+enabled          git      0.1.0    issue-flow
+not enabled      user     0.1.0    issue-flow-oversight
+not enabled      user     0.6.1    issue-flow-projects
+$ hermes -p default plugins enable issue-flow-projects
+✓ Plugin issue-flow-projects enabled.
+$ bash ~/.hermes/plugins/issue-flow/install.sh --all --force-soul
+issue-flow aa30533 is installed. No restart is needed.
+SOUL.md of if-qa is the one of the repository
+
+== a new commit 26d4389, the update check and one poll of the idle tasks: it is in use
+== an edited SOUL.md of if-qa, an edited guard entry of if-checker, a new commit 0c61e90 and the update check
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+"message": "issue-flow 0c61e90 is in use. 2 points need a person: the SOUL.md of if-qa was edited and stays; …; the guard entry of if-checker in config.yaml was edited and stays."
+$ bash ~/.hermes/plugins/issue-flow/install.sh --all
+if-checker: guard entry replaced in config.yaml
+OPEN: the SOUL.md of if-qa was edited and stays; …
+issue-flow 0c61e90 is installed. No restart is needed.
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "current", …, "message": "issue-flow 0c61e90 is in use.", "open": []}
+
+== ./install.sh of a clone at aa30533: the older SKILL.md is in place
+$ python3 ~/.hermes/issue-flow/projects.py version
+{"applied": null, …, "message": "The commit in use is not known. The checkout has 0c61e90, which is not in use yet. …"}
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+"message": "issue-flow 0c61e90 is in use. 1 point needs a person: the SOUL.md of if-qa was edited and stays; …"
+SKILL.md: the newest one
+
+== the pin to 0c61e90, and a newer commit 79f6c7c
+$ hermes -p default plugins install file://<probe>/origin --force --ref 0c61e908d7a1b58ce841ba7369fd3e819855fcdd
+check: issue-flow class=git update=False pinned @ 0c61e908d7a1
+$ python3 ~/.hermes/issue-flow/projects.py version
+"message": "issue-flow 0c61e90 is in use. The install is pinned."
+
+== the way back to aa30533
+$ hermes -p default plugins install file://<probe>/origin --force --ref aa30533082ab40c52784e7da992c1df9a8bea2ef && python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "applied", …, "restart": false, "message": "issue-flow aa30533 is in use. 1 point needs a person: …"}
+
+== an install with --force and without --ref: the checkout stays at aa30533
+
+== main again
+$ hermes -p default plugins remove issue-flow && hermes -p default plugins install file://<probe>/origin --enable
+✓ Plugin issue-flow enabled.
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "applied", …, "restart": false, "message": "issue-flow 79f6c7c is in use. 1 point needs a person: …"}
+
+== no updates for all plugins, then a new commit 08e2ef2 and the update check
+$ hermes -p default plugins auto-update off
+Plugin auto-update: off (checked every 24h by the gateway; updates load in new sessions)
+$ python3 ~/.hermes/issue-flow/projects.py version
+"message": "issue-flow 79f6c7c is in use. main is ahead: 08e2ef2."
+$ hermes -p default plugins auto-update on
+Plugin auto-update: on (checked every 24h by the gateway; updates load in new sessions)
+
+$ hermes -p default plugins remove issue-flow
+the checkout is gone
+the files in use stay
+
+== the line of point 1 again, then off this machine
+$ bash ~/.hermes/plugins/issue-flow/install.sh --all --uninstall
+ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p default plugins remove issue-flow
+$ python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update
+{"state": "off", …, "message": "issue-flow was uninstalled on this machine, and nothing is updated. Remove the plugin: hermes -p default plugins remove issue-flow", "open": []}
+$ hermes -p default plugins remove issue-flow
+gone: plugins/issue-flow
+gone: plugins/issue-flow-projects
+gone: plugins/issue-flow-oversight
+gone: issue-flow/projects.py
+there: issue-flow/projects.json
+gone: profiles/if-worker/skills/issue-flow-worker
+there: profiles/if-worker/SOUL.md
+```
+
+The other commits were only in the temporary folder. The lines without `$`, `✓` or a program name are from the probe itself.
+
+#### The scan
+
+The step before a promotion (12.69) ran at commit `3277e7fc14592597080a26cf453357504a1bdcca`, which has this README, the changes of 12.71 to
+12.74, and this section with an earlier result. The verdict was `safe`, with no critical and no high finding, and the exit code of the script was 0:
+
+```
+$ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
+commit 3277e7fc14592597080a26cf453357504a1bdcca, 146 files
+plugin-guard-v17: safe, {"low": 121, "medium": 297}
+```
+
+Its last lines:
+
+```
+new: profiles/if-worker/skills/issue-flow-worker/SKILL.md
+new: profiles/if-checker/hooks/readonly-guard.py
+new: profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+new: issue-flow/projects.py
+new: plugins/issue-flow-projects/dashboard/plugin_api.py
+```
+
+The probe ran at an earlier commit than this scan. The command lines of the README are the same since then. Its sentences changed, two commands
+moved into code blocks, and the changes of 12.73 and 12.74 to `install.sh` came in.
+The commits are on the branch of #137. After a squash, `git fetch origin pull/141/head` gets them.
+
+#### Tests
+
+`tests/test_skill_texts.py`, class `ReadmeInstallTest`:
+
+- the eight headings in their order, before `## Install by hand`;
+- each line of the code blocks of each point, as a whole line and as the whole list, and no command inside a sentence but in the table of point 4;
+- both warnings before the install line, and one or more exact sentences of each point;
+- each `hermes ... plugins` command of the README has a `-p`. It is `planner` in the section on the oversight agent, and `default` everywhere else.
+  In points 1 and 6 of the design in 12.63 it is `default`. The sentence that says why;
+- the quoted messages, with the four lines `OPEN: ` of 12.71, the three of 12.75 and the board that is gone of 12.72, are in `install.sh` and `scripts/projects.py`, and `install.sh` has each option that the README names for it;
+- `--all` and `--update` in the section on the install by hand.
+
+No plugin version changes.
+
+### 12.71 install.sh: open points, guard entries, skills that are gone, uninstall
+
+This section extends 12.65. Section 12.72 reads what `install.sh` prints and writes here: the lines `OPEN: `, the line with the
+restart, exit code 3, and `commit`, `appliedAt` and `uninstalled` in `applied.json`.
+
+**Causes** (issue #138, from the audit of the epic):
+
+1. `--update` kept an edited `SOUL.md`, or left a guard unregistered, and said so in the middle of its output. The caller saw only
+   "is installed".
+2. A guard entry in `config.yaml` counted as registered when the file name of the guard was there. A version with another matcher,
+   timeout or `fail_closed` did not reach a profile that had the older entry. So a new tool stayed without a guard.
+3. A skill that a version removes or renames stayed in the profile. After a way back, so did a skill that only the newer version had.
+4. `./install.sh` and `./install.sh --dashboard-plugin` from another clone put other files into place, and `applied.json` still
+   named the commit from before.
+5. After `--uninstall`, the idle task of the tracked plugin (12.69) installed everything again within about an hour.
+6. The last line said `No restart is needed.` when the Python files of the oversight plugin changed.
+
+#### Open points
+
+`--all` and `--update` print one line for each point that needs a person. The lines stand directly before the last line. When there is
+no such point, there is no line that starts with `OPEN: `. Section 12.75 adds three texts. The four texts of this section:
+
+```
+OPEN: the SOUL.md of if-pm was edited and stays; the new text is in <repo>/profiles/if-pm/SOUL.md
+OPEN: the guard of if-worker is not registered, because its config.yaml has other pre_tool_call hooks
+OPEN: the guard entry of if-worker in config.yaml was edited and stays
+OPEN: the profile if-old belongs to no role any more and stays
+```
+
+- First come the lines for `SOUL.md`, then those for the guards, then those for the profiles. Within the first two kinds, the order is the
+  one of the roles. The lines for the skills of section 12.75 stand after those for `SOUL.md`. Its two kinds for the guards stand after the
+  guards of this section.
+- `--all` by hand never replaces a `SOUL.md` that differs, without `--force-soul` (12.65). So it prints the first line also for one that is only older.
+- A dry run prints the lines too. After a failed call of `hermes`, they are the last lines on stdout, and the last line is on stderr.
+- The lines of 12.65 in the middle of the output stay.
+
+#### The record
+
+The whole form of a finished `applied.json`:
+
+```
+{"version": 1, "commit": "<40 hex>", "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}, "guards": {"if-pm": "<sha256>", ...}, "skills": {"if-pm": ["issue-flow-pm", ...], ...}}
+```
+
+- `guards` has the checksum of each guard entry that the run wrote or found equal. The checksum is the one of the entry as canonical JSON:
+  sorted keys and no spaces. When an edited entry stays, or the guard is not registered, it has the older checksum, as `souls` does.
+- `skills` has the names of the skills that the run installed. A profile without a skill is not in it. A skill of the operator that
+  `--update` keeps is not in it either (section 12.75).
+- A file of 12.65 without the two keys is read as one with empty ones. So the first run removes no skill, and it records an entry that is
+  equal to the one of this version.
+
+While a run writes, and after a run that failed, `unfinished` has the two keys too:
+
+```
+"unfinished": {"restart": true, "souls": {"if-pm": "<sha256>"}, "guards": {"if-pm": "<sha256>"}, "skills": {"if-pm": ["issue-flow-pm", "new-skill", "old-skill"], ...}}
+```
+
+- `unfinished.guards` follows the rule of `unfinished.souls`: the checksum of each entry that this run is going to write. When the entry in place has
+  that checksum, the next run takes it over into `guards`. When a run cannot read the list, it keeps the older `unfinished.guards` of the profile.
+- `unfinished.skills` has the older list and the new one together, for each profile with a skill. The top-level `skills` has the older list.
+  A skill of the operator with a new name is in neither (section 12.75).
+  A run reads both. So a run after a stop finds each skill that can be in place.
+
+**A profile that is no role any more.** When `souls`, `guards` or `skills` names one and its folder is there, the profile stays with
+everything in it, and the run prints its line `OPEN: `. The record keeps what it has for this profile. When the folder is gone, the
+record forgets the profile.
+
+#### The guard entry
+
+This holds for `--all` and `--update`, and for the read-only guard, the planning guard and the interview guard. The run reads
+`hooks.pre_tool_call` of each profile whose `config.yaml` has the name of the guard file. An entry of the list with that name in its
+command is the one of the guard. The whole entry is compared: `matcher`, `command`, `timeout`, `fail_closed` and any other key.
+The run also reads the list to look for other hooks, when the `config.yaml` has `pre_tool_call` without the name of the guard
+file (sections 12.73 and 12.74).
+
+| The entry | What happens |
+|---|---|
+| Equal to the one of this version | Nothing is written |
+| Different, and `guards` or `unfinished.guards` has its checksum | It is replaced |
+| Different, with `--all` by hand | It is replaced. With another `timeout` or `fail_closed`, this row and the one before also print a line `OPEN: ` (section 12.75) |
+| Different and not recorded, with `--update` | It stays, with its line `OPEN: ` |
+| Not there | The entry is added. The read-only guard does not touch a list with other hooks, and then prints its line `OPEN: `. Hermes gives that list, in each YAML form (section 12.74). The other two guards do so when the list must not be written back (section 12.73) |
+
+- **Only this entry is written**, with `hermes config set hooks.pre_tool_call.<number> <entry>`. The other entries and their order stay. The list is
+  not written back whole, because `hermes config get` fills in a `${VARIABLE}` and masks the value of a key with a secret name. It does not
+  mask a credential inside a command. Section 12.73 has the places in the source of Hermes.
+- After the write, the list is read back and compared.
+- A warning of `hermes` on stderr beside the list is no failure.
+- The lists are read before the file of `--before-write` runs, so the first write follows that file directly. A stop can therefore come after
+  these reads. They change nothing.
+- A dry run reads the lists too, and writes nothing.
+- The older runs look for the name of the guard file only, as before. When such an entry is not in the record, `./install.sh` reads the list
+  to see whether it is equal (section 12.75).
+
+The new lines of the output. The label is `guard`, `planning guard` or `interview guard`:
+
+```
+if-pm: planning guard entry replaced in config.yaml
+if-pm: planning guard entry in config.yaml was edited and stays
+if-pm: 'hermes config get hooks.pre_tool_call' failed, so the planning guard entry was not compared.
+```
+
+In the SUMMARY line, `guard=` ends with `registered`, `edited` and `NOT-compared` for the three. The last one is a failed call of `hermes` (12.65), and so is a
+write that does not read back. That one has the text and the step by hand of the planning guard:
+`registering the planning guard through 'hermes config get/set' failed or did not read back.`
+
+#### Skills that are gone
+
+`--all` and `--update` remove a skill that the record names for a role and that this version does not give to it:
+
+```
+if-pm: remove skill old-name
+```
+
+- It goes away by one rename into the build folder (12.65). The new skills are in place before that.
+- A skill that the record does not name is not removed. `--update` does not replace it either, also when this version has a skill with the
+  same name. `--all` by hand does (section 12.75).
+- `--uninstall` removes the skills of the record too (section 12.73).
+- A record that somebody broke leads to no other folder. A name counts only when the whole of it matches `[a-z0-9][a-z0-9_-]*`, and a profile
+  only when it matches `if-[a-z0-9-]+`. Any other name is left out.
+
+#### The older runs
+
+`./install.sh` and `./install.sh --dashboard-plugin` write an `applied.json` that is there again, with `commit` null. They do it directly
+before their first change of the target. The other keys stay, but for what section 12.75 adds. A call of `hermes` that writes is a change too.
+
+- So the next look of the idle task brings the tracked version back.
+- When they change nothing, `commit` stays. When `commit` is null already and there is nothing to add, they do not write the file. When there
+  is no file, they make none. A file that cannot be read stays as it is.
+- Their output does not change, but for the last line of section 12.75 after an uninstall.
+- `./install.sh` writes the skills and the checksums of the guard entries and of the `SOUL.md` files that it wrote or found equal into the file
+  (section 12.75). `--force-soul` has no rule of its own any more.
+
+#### Uninstall beside the tracked plugin
+
+When `<target>/plugins/issue-flow` is there, each run with `--uninstall` writes this `applied.json` before its first removal:
+
+```
+{"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "uninstalled": true}
+```
+
+Its last line is:
+
+```
+ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p default plugins remove issue-flow
+```
+
+- This holds for `--uninstall`, `--dashboard-plugin --uninstall` and `--all --uninstall`. The last one then does not remove `applied.json`.
+- A dry run writes nothing. Its first line is `[dry-run] write <target>/issue-flow/applied.json`, and its last line is the one above.
+- `projects.py update` does nothing while `uninstalled` is there (12.72).
+- `--update` stops with exit 3 and this line:
+
+  ```
+  install.sh: stopped, nothing was changed: issue-flow was uninstalled here; run install.sh --all by hand
+  ```
+
+- `--all` installs, and its `applied.json` has no `uninstalled`. The older runs install and keep `uninstalled`. Their last line says so (section 12.75).
+- Without the tracked plugin, `--uninstall` behaves as in 12.65.
+- Section 12.73 changes how each run with `--uninstall` removes a guard entry and the skills.
+
+#### The restart
+
+The `.py` files of both plugins are compared. An oversight plugin that was not installed before does not count, because no process runs it. The
+two texts:
+
+```
+issue-flow <sha7> is installed. Restart the gateway: the Python files of a plugin changed.
+install.sh: the files are in place, but a call of hermes failed. Run it again. Restart the gateway: the Python files of a plugin changed
+```
+
+The output in 12.69 is of a run before this section and has the older text.
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home, a fake `hermes` and a Git checkout of its own. The fake `hermes` can set one entry of the list.
+
+- `OpenPoints`: the four lines in whole, directly before the last line, in `--update`, in a dry run and in `--all`. A failed run. A run without
+  such a line. The record of a profile without a role, for each of the three keys.
+- `GuardEntries`: another matcher in the source, with the new entry of all three guards between two other entries, the whole record and the calls
+  of `hermes`. An edited entry with `--update` and then with `--all`. `timeout` and `fail_closed`. The older run. A failed run, a second one, and a
+  way back. A list that cannot be read, also after a failed run, a warning beside it, and a write that does not read back. A name in a comment.
+  A profile without a role, with each of its two checksums in place. An `applied.json` of 12.65.
+- `GoneSkills`: a skill that is removed, one that is renamed (with `--update` and with `--all`), a way back, a way back after two failed runs, and a killed run. A skill of the
+  operator stays each time. A record with `../x`, an empty name, `.` and other broken names changes nothing.
+- `OlderRunsAndTheRecord`: both runs with a change, with the output compared to a run without the file. The record before the first change. A run
+  without a change, a dry run, a broken file, and `--force-soul`.
+- `UninstallBesideTheTrackedPlugin`: the three runs with the whole record and the last line, then `--update` and `--all`. A link at the place of
+  the plugin. The record before the first removal. The three runs without the plugin.
+- `RestartLine`: a change of `__init__.py` of the oversight plugin alone, of its version alone, and an oversight plugin that was not there.
+- The classes of 12.65 assert the whole new record.
+
+The plugin version does not change.
+
+### 12.72 projects.py update: a board that is gone, open points, an uninstalled machine
+
+This section extends 12.67 and 12.68. Section 12.71 prints and writes what it reads: the lines `OPEN: `, the line with the restart,
+and the key `uninstalled`.
+
+**Causes** (issue #139, from the audit of the epic):
+
+1. A project of the registry whose board was deleted stopped each update for good. The board could not be read, and that counts
+   as a running card. The page did not show the reason.
+2. `install.sh` says which points need a person. `update` read only its last line and said "is in use".
+3. After an uninstall, `update` installed everything again.
+4. A failure text with a random folder name was a new text at each run. So each channel got it again each hour.
+5. The restart texts named only the Projects page. Since 12.71 the oversight plugin counts too.
+
+#### A board that is gone
+
+Each of the three looks of 12.67 makes one call for the list of the boards that Hermes has, before it reads a board:
+
+```
+hermes kanban boards list --json
+```
+
+- The call has the environment of a look (12.67).
+- A board of the registry that is not in the list is gone. It has no running card. It is not read, and it does not stop the update.
+- Each board that is in the list is read with one call, as before. When it cannot be read, it counts as a board with a running card.
+- When the list cannot be read, no board is gone. Each board is read, and one that cannot be read counts as before. An answer that is
+  no list of boards is such a case. An empty list is one too, because Hermes always lists its board `default`.
+- Hermes takes a board name in any case and lists it in lower case. So the names are compared in lower case.
+
+For `applied`, each board that is gone at the third look is an open point. A board of two projects is one point, with the first
+project:
+
+```
+the board if-old of the project old is not there
+```
+
+**Archived boards.** The call has no `--all`, so an archived board is gone too. No card can run on it. Read from the source of Hermes at
+commit `064c0c9df2`, in `hermes_cli/` when the line names no other folder:
+
+- `boards list` without `--all` leaves out the boards with `archived` (`kanban_boards.py:52`, `kanban_db_boards.py:159`).
+- To archive a board, Hermes moves its whole folder with the database to `boards/_archived/`. It leaves only a `board.json` with
+  `"archived": true` at the old place (`kanban_db_boards.py:185-213`). This is the only place that sets `archived`.
+- Hermes refuses to open the database of such a board, and of a board that was deleted (`kanban_db_connect.py:689-734`). So
+  `kanban --board B list --json` ends with 1 for both. Without the list, they look like a board that cannot be read.
+- The gateway starts cards only on the boards of the same list (`gateway/kanban_watchers_common.py:37-40`).
+
+A process of a card that ran when somebody archived or deleted its board can still be at work. Hermes has no record of it at the board, so
+no look can find it.
+
+#### Open points
+
+The output of `update` and `update.json` have the key `open`. It is a list of texts, and it is empty when there is none. For `applied`
+it has, in this order:
+
+1. each line of `install.sh` on stdout that starts with `OPEN: `, without this start (12.71 and 12.75);
+2. each board that is gone.
+
+The texts go through `remote_reason()` (12.67). `message` then has one more sentence at its end. The first form is for one point, and the
+second one is for more:
+
+```
+1 point needs a person: <text>.
+2 points need a person: <text>; <text>.
+```
+
+| `state` | `open` in the output and in `update.json` | `openBefore` in `update.json` |
+|---|---|---|
+| `applied` | the points of this run | not there |
+| `current` | the points of the last `applied`, and `message` has the same sentence. After a run by hand: empty, and no sentence | not there |
+| `waiting`, `stopped`, `failed` | empty | the points of the last `applied`, only when there is one and no run by hand followed |
+| `off` | empty | not there |
+
+- `openBefore` keeps the points for the next `current`. This is the case when the checkout goes back to the version in use before the new one
+  was applied.
+- `failed` has no output (12.67), so its empty list is only in `update.json`.
+- `current` does not look again. A point that a person settled stays until the next `applied` or the next run by hand.
+- An `update.json` of 12.68 has no `open`. It counts as an empty list.
+
+**A run by hand.** When `appliedAt` in `applied.json` is later than `at` in `update.json`, somebody ran `install.sh --all` by hand after the
+last result. The points of before are then no longer true, and the operator saw the lines `OPEN: ` of that run in the terminal. So the
+points go away, as the table says.
+
+- The same time is not later. A time that cannot be read changes nothing.
+- An `applied.json` without a commit does not count. A run that did not end well writes `appliedAt` too (12.65).
+- A `waiting`, a `stopped` or a `failed` after such a run has a later `at`. So it drops the points itself, because the next `current` cannot
+  see that run any more.
+- An `update` that is killed after `install.sh` ended and before it wrote `update.json` looks the same. Its open points are then not shown.
+
+#### After an uninstall
+
+`install.sh --uninstall` writes `"uninstalled": true` into `applied.json` when the tracked plugin is there (12.71). Then `update` reads the commit
+of the checkout for its output, and does nothing else. It calls neither `hermes` nor `install.sh`, and it writes only `update.json`. This also
+holds without a checkout; `checkout` is then null. The exit code is 0, `state` is `off`, and `message` is:
+
+```
+issue-flow was uninstalled on this machine, and nothing is updated. Remove the plugin: hermes -p default plugins remove issue-flow
+```
+
+`message` of `version` has this sentence in place of `The commit in use is not known.` A dot ends it there, because other sentences follow.
+`update --tell` posts nothing for `off`. Only the value `true` counts. The state stays `off` after `./install.sh` or
+`./install.sh --dashboard-plugin`, and these runs name the command that switches the updates on (12.75).
+
+#### Texts without a random part and without a path
+
+Before a text of `install.sh` is stored or shown, `*` replaces the random part of two names. This holds for `<reason>`, for `<last line>` and
+for the open points:
+
+| In the text of `install.sh` | Stored and shown |
+|---|---|
+| `.issue-flow-install.<six characters>` | `.issue-flow-install.*` |
+| `<home>/issue-flow/update-<random>` | `<home>/issue-flow/update-*` |
+
+So the same failure gives the same `message` at each run, and each channel gets it once (12.68).
+
+In a text for a channel, `<Hermes home>` replaces the path of `<home>`. After that, `~` replaces the path of the home folder of the user. A folder
+beside it with a longer name is another path and stays. When one of the two is behind a link, its real path is replaced too. The paths are
+replaced before the names of the boards, because a board name can be a part of a path. Two examples:
+
+```
+issue-flow <new> is on this machine and not in use: <Hermes home>/issue-flow/update-*/look ended with exit 1. The version before stays in use.
+issue-flow <new> is on this machine and not in use: issue-flow <new> is not completely in place: cannot copy ~/src/x; run projects.py update again. Some files can be new already.
+```
+
+The output, `update.json` and the page keep the paths, because the operator needs them.
+
+#### The restart
+
+The sentence of 12.67 and the text of 12.68 for the channels are now:
+
+```
+Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: a plugin of issue-flow still runs the old version.
+issue-flow <new> is in use on this machine. Please restart the gateway at a quiet moment: a plugin of issue-flow still runs the old version.
+```
+
+The notice of the page about itself (12.68) stays: `this page still runs the old version.` The output in 12.69 is of a run before this
+section and has the older sentence. Since section 12.75, a channel gets the second text at each restart, also when it is the same text as the
+last time.
+
+#### The page
+
+Both halves show, beside what 12.68 has:
+
+- For `waiting`: the `message` of `update` in the quiet line at the foot, after the `message` of the answer and a space.
+- For a list `open` that is not empty: a notice with the sentence `1 point needs a person: ...` or `<n> points need a person: ...` in the
+  form above. It stands below the other notices.
+- For `off`: no notice of its own, and nothing more at the foot than the `message` of the answer. The restart notice of 12.68 stays for each
+  state, `off` too, when `restart` is true, because it is true then.
+
+An `update.json` without `open` shows no such notice. The page never shows `openBefore`. The plugin version is `0.6.1` in `plugin.yaml` and
+`dashboard/manifest.json`.
+
+#### Tests
+
+`tests/test_update_command.py` has the fake `install.sh` of 12.67, which can print lines `OPEN: `. No test needs a network.
+
+- `BoardGone`: a board that is gone beside one that can be read, with the whole output, the whole `update.json` and the calls of all three looks.
+  The same with a running card on the other board. A list that cannot be read, in seven forms, and one at the third look. A board in the
+  list that cannot be read. An archived board. A name in upper case. A board of two projects, after a point of `install.sh`.
+- `OpenPoints`: one and two points, and the next `current`. The order of the sentences. `waiting`, `stopped` and `failed` for another commit in
+  between, each alone and all together, and a new `applied` without a point. A run by hand: a later `appliedAt`, an earlier one, the same time,
+  and times that cannot be read, each with `open` and with `openBefore`. A `waiting` after a run by hand, and a run that did not end well. A
+  point with a password and a random name.
+- `Uninstalled`: the whole object of `update` and of `version`, no call and no other file changed, no checkout, older open points, and a value that is
+  not `true`.
+- `UpdateFailures`: two runs with another random name give the same text, in `failed` and in `stopped`. Three names that only look like these stay.
+- `UpdateTell`: the same two failures give one post in each channel. A text with paths below both homes, and with paths that only look like
+  them. `off` posts nothing. An open point is not posted. The new restart text.
+- The other classes of 12.67 and 12.68 assert `open` in each whole object, and the new restart text in the output and in `update.json`.
+
+`tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: `waiting`, one open point below the restart, two open points, `off` without and
+with a restart, and an empty list. The loads of 12.68 have an `update.json` without `open`. `Manifest` has the version of both files.
+
+`tests/test_self_update.py` runs the real `install.sh` and the real `projects.py` together. Its fake `hermes` now answers the call for the list of
+boards.
+
+### 12.73 install.sh: the hooks of the operator stay as they are, and uninstall knows the recorded skills
+
+This section extends 12.6, 12.65 and 12.71. It holds for the planning guard of `if-pm` and the interview guard of `if-interviewer`. The read-only
+guard does not change: it touches no list with other hooks (12.71). Section 12.74 changes how it finds them.
+
+**Causes** (issue #143):
+
+1. The installer read the list `hooks.pre_tool_call` with `hermes config get --json`, added its entry and wrote the whole list back. Hermes had
+   filled in each `${VARIABLE}` and masked some values. So a hook of the operator could be written back damaged. The read-back did not see it, because Hermes
+   changes the value in the same way each time.
+2. `--uninstall` wrote the rest of the list back in the same way.
+3. `--uninstall` removed only the skills that this version has. A skill that only `applied.json` names stayed in the profile, and the record of it was
+   gone afterwards.
+
+#### What Hermes does with a list
+
+Read in the source of Hermes at commit `064c0c9df2`. None of it was run against the real `hermes`. The lines are those of `hermes_cli/config.py`,
+when no other file is named.
+
+| Question | Answer | Place |
+|---|---|---|
+| Can `hermes config set hooks.pre_tool_call.<n>` add an entry? | No. "the index must already exist (lists are never grown)". With `<n>` equal to the length of the list, the assignment raises an `IndexError`. No caller catches it, and it comes before the write | 681, 701. The callers catch other errors: 3048, 3197 |
+| What does it do to the other entries? | It replaces the entry `<n>` of the list from the file. The others stay | 701, 1698-1702 |
+| Does `hermes config unset hooks.pre_tool_call.<n>` remove one entry? | Yes. It deletes the entry from the list that it read from the file, and writes the file. An empty list stays. A number without an entry gives `Config key not set: <key>` and exit 1 | 826, 817, 3163, 3175 |
+| What does `hermes config get` fill in? | Each `${NAME}` and `${env:NAME}` in a text value, when the variable has a value | 1334, 1379, 3084 |
+| What does it mask? | The value of a key whose name says that it is a secret, for example `token`, `password` or `x_api_key`, at each depth. It looks at the name only. A credential inside a `command` is not masked | 2519-2525, 2532, 3098, and `hermes_cli/config_secret_display.py:20-35` |
+| Which keys does it read in a hook? | `command`, `matcher`, `timeout`, `fail_closed`, `failClosed`, `async_rewake`, `asyncRewake`, `max_consecutive_wakes`. None has a secret name | `agent/shell_hooks/spec.py:139-195` |
+
+`hermes config set` can also refuse a masked value (`hermes_cli/config_credential_values.py:176`). The installer does not rely on it. Nothing
+stops a variable that was filled in.
+
+#### How an entry is added
+
+Hermes has no way to add one entry. So the whole list is written back, and then read back and compared, only when it is certain that Hermes gave each value as
+it stands in the file. That is so in two cases:
+
+- The list is empty or not there. Then there is no hook to damage.
+- The text of the `config.yaml` has no `${` anywhere. And each entry has only the eight keys of the table above, and none of their values is a list or a mapping.
+
+The guard is then the last entry, and the output is the one of before:
+
+```
+if-pm: planning guard registered (hooks.pre_tool_call has 2 entries)
+```
+
+Otherwise nothing is written to `config.yaml`. The run prints the step by hand:
+
+```
+if-pm: config.yaml already has other pre_tool_call hooks; not replacing them.
+if-pm: ACTION NEEDED: add the planning guard to hooks.pre_tool_call in <profile>/config.yaml, keeping the other entries:
+    hooks:
+      pre_tool_call:
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
+          command: "python3 <profile>/hooks/planning-guard.py"
+          timeout: 10
+          fail_closed: true
+```
+
+`--all` and `--update` also print the line of 12.71:
+
+```
+OPEN: the guard of if-pm is not registered, because its config.yaml has other pre_tool_call hooks
+```
+
+- For the interviewer, the name of the profile is `if-interviewer`, the label is `interview guard`, and the command ends with `--interview`.
+- In the SUMMARY line, `guard=` ends with `NOT-registered`. This is no failed call of `hermes`, so the run ends well.
+- `./install.sh` without `--all` follows the same rule. It prints the step by hand and no line `OPEN: `, as before.
+- While the guard is not in the list, a run reads the list of the PM and of the interviewer when the `config.yaml` has `pre_tool_call`. A dry run reads it too.
+- The rule is checked again directly before the write. When the list changed in between and must not be written, the run says
+  `registering the planning guard through 'hermes config get/set' failed or did not read back.` The next run prints the line `OPEN: `.
+- No line of the output shows a hook of the operator.
+- After the step by hand, the next run finds the entry, and the open point is gone.
+
+#### How an entry is removed
+
+`--uninstall` calls `hermes config unset hooks.pre_tool_call.<n>` for each entry that has `planning-guard.py` in its command. The highest number goes
+first, because a removal moves the entries after it. Then the list is read back and compared. The run never writes a value that `hermes config get`
+gave. The texts stay:
+
+```
+if-pm: planning guard entry removed from hooks.pre_tool_call
+if-pm: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call in <profile>/config.yaml, then run --uninstall again. The guard files are kept until then: with fail_closed: true an entry whose script is gone blocks every matched tool call of this profile.
+```
+
+- The second text comes when a call fails or when the list does not read back.
+- When only a comment has the name, nothing is called to write, and `guard=` ends with `not-registered`.
+
+#### The skills of the record
+
+`--uninstall` and `--all --uninstall` read `applied.json` before they replace or remove it. For each role, they remove its skills of this version, and
+each skill that `skills` or `unfinished.skills` names. The line is the one of the other skills:
+
+```
+if-pm: remove skill <profile>/skills/old-name
+```
+
+- The name check is the one of 12.71. A record with `../x` or an empty name removes nothing. A skill that the record does not name stays.
+- `skills=` and `removed=` in the SUMMARY line count such a skill when its folder is there.
+- A profile that is no role any more keeps its skills, as in 12.71.
+- `--dashboard-plugin --uninstall` removes no skill. Beside the tracked plugin it replaces the record (12.71), so a later `--uninstall` does not know
+  the recorded skills. `--all --uninstall` does both in one run.
+
+#### Tests
+
+`tests/test_install.py`. The fake `hermes` fills in a variable, masks by the name of the key, fails for a number without an entry, and has `config unset`.
+
+- `OperatorHooks`: what the fake gives. For the PM and the interviewer, a hook with `${HOME}` in its command and one with a key `token`: `config.yaml` byte
+  for byte, the whole step by hand, the line `OPEN: ` and no call that writes, with `--all`, `--update`, a dry run of each, and the older run. A mapping
+  below `matcher`, and an entry that is only a text. A variable elsewhere in the file. A plain hook, and one with more keys of Hermes: the guard is
+  the second entry. An empty list beside a variable. The run after the step by hand. `--uninstall` and `--all --uninstall` with two guard entries between three hooks:
+  the file, the exact calls, and no `hermes config set`. A removal that fails. A name in a comment.
+- `UninstallTheRecordedSkills`: a skill of `skills`, one of `unfinished.skills` and one of a role without a skill, with both runs, a dry run, and with and
+  without the tracked plugin. A skill of the operator stays. A record with `../x`, an empty name and other broken names. A profile that is no role.
+
+The plugin version does not change.
+
+### 12.74 The read-only guard and other hooks in each YAML form
+
+This section extends 12.71. It holds for the read-only guard, in every run of `install.sh`: without `--all`, with `--all` and
+with `--update`.
+
+**Cause** (issue #145). The installer looked for other hooks with a text search for a line that starts with `pre_tool_call:`.
+Valid YAML has more forms, for example these two:
+
+```yaml
+hooks: {pre_tool_call: [{command: /usr/local/bin/audit.sh}]}
+```
+
+```yaml
+hooks:
+  "pre_tool_call":
+    - command: /usr/local/bin/audit.sh
+```
+
+The search did not see them. So the installer called `hermes config set hooks.pre_tool_call` with the guard only. This replaced
+the list, and the hooks of the operator were gone without a message.
+
+#### The behaviour
+
+The text search is gone. When the `config.yaml` of the profile has the text `pre_tool_call` and the guard is not in it, the run asks
+`hermes config get --json hooks.pre_tool_call`. The list decides:
+
+| What hermes gives | What happens |
+|---|---|
+| An empty list, or no value | The guard is added |
+| A list with other hooks and without the guard | Nothing is written to `config.yaml` |
+| No list, because the call failed | Nothing is written to `config.yaml` |
+
+A `config.yaml` without the text `pre_tool_call` gets no such call. The run does not write the list of hermes back, so a
+`${VARIABLE}` or a masked value cannot damage a hook.
+
+**Other hooks.** The texts do not change:
+
+```
+if-checker: config.yaml already has other pre_tool_call hooks; not replacing them.
+if-checker: ACTION NEEDED: register the read-only guard in <profile>/config.yaml:
+    hooks:
+      pre_tool_call:
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage"
+          command: "python3 <profile>/hooks/readonly-guard.py"
+          timeout: 10
+          fail_closed: true
+```
+
+`--all` and `--update` also print this line:
+
+```
+OPEN: the guard of if-checker is not registered, because its config.yaml has other pre_tool_call hooks
+```
+
+**A failed call.** Each run prints this line, and `guard=` in the SUMMARY line ends with `NOT-compared`:
+
+```
+if-checker: 'hermes config get hooks.pre_tool_call' failed, so the guard entry was not compared.
+```
+
+- A run without `--all` then prints the step by hand, the block above that starts with `ACTION NEEDED`. It ends with 0.
+- `--all` and `--update` end with 1, as for each failed call of `hermes` (12.65). Their last line on stderr is
+  `install.sh: the files are in place, but a call of hermes failed. Run it again. <restart>`.
+
+#### Tests
+
+`tests/test_install.py`, class `ReadOnlyGuardAndYamlForms`, with `if-checker` and each of the three runs. The fake `hermes` reads
+a flow mapping, a quoted key and a block list.
+
+- The two forms with a hook: `config.yaml` byte for byte, no `config set`, the whole step by hand, and the line `OPEN: ` with
+  `--all` and `--update`.
+- The two forms with an empty list: the guard is registered.
+- The two forms with a failed `config get`: `config.yaml` byte for byte, the message, and the exit code of each run.
+- A `config.yaml` without the text, and no `config.yaml`: no `config get`, and the guard is registered.
+
+The plugin version does not change.
+
+### 12.75 install.sh: a skill of the operator, the lock for each run, a guard that nobody approved
+
+This section extends 12.65, 12.68, 12.70, 12.71 and 12.72, and one sentence of the design in 12.63.
+
+**Causes** (issue #150, from the second audit of the epic):
+
+1. `--update` replaced a skill of the operator that has the name of a new skill of issue-flow, and deleted it. A run that stopped before that
+   had written the name into `unfinished.skills`. So a way back removed the folder, although issue-flow had never placed one there.
+2. `./install.sh`, `--dashboard-plugin` and the `--uninstall` of each took no lock. An `--uninstall` beside the hourly update was undone, and
+   `uninstalled` was lost.
+3. After an uninstall, `./install.sh` or `./install.sh --dashboard-plugin` installed again. The updates stayed off, and no line said so.
+4. `--update` registered a guard that nobody had approved. Hermes skips such a hook in a gateway and writes that only into its log.
+5. `./install.sh` did not record the skills, the guard entries and most of the `SOUL.md` files that it wrote. The next update took them for the
+   ones of the operator and kept them.
+6. A new `timeout` or `fail_closed` of a guard entry reaches a running gateway only after a restart. No line said so.
+7. When the same commit came into use a second time with a restart, its text was the one in `told`. So no channel got it.
+8. Section 12.63 did not say that the plugin must be removed before the way back to an older commit. The README did.
+
+#### A skill that is not from issue-flow
+
+A folder `<profile>/skills/<name>` is not from issue-flow when all of these are true at the start of the run:
+
+- This version gives a skill `<name>` to the role.
+- The folder is there and differs from that skill.
+- `applied.json` has the key `skills`, and neither `skills` nor `unfinished.skills` names it for this profile.
+
+| Run | What happens |
+|---|---|
+| `--update` | The folder stays as it is. `skills` in the new record does not name it. A later version without this skill does not remove it |
+| `--all` by hand | It is replaced and recorded, as before |
+| `./install.sh` | The same as `--all` |
+
+`--update` prints this line in the middle of its output, and then the open point:
+
+```
+if-pm: skill <name> is not from issue-flow and stays
+OPEN: the skill <name> of <profile> is not from issue-flow and stays; this version has a skill with the same name
+```
+
+- In the SUMMARY line, `skill=` has the word `kept`, and `skills=` does not have the name.
+- `unfinished.skills` never names such a skill when the run writes it. `--all` adds the name directly after it replaced the folder. So a run that
+  stops before that leaves the folder to the operator, and one that stops after it does not forget the skill.
+- An `applied.json` without the key `skills` says nothing about the folder. Then `--update` replaces it, as before.
+- `--uninstall` removes each skill of this version by its name, also this folder (12.73). So the operator gives his folder another name first.
+  The README says this.
+
+#### The lock
+
+Each run that can change the target takes the lock of 12.65 before it reads `applied.json`: `./install.sh`, `--dashboard-plugin`, `--all`,
+`--update` and each `--uninstall`. When another run has it, the run ends with exit 3, changes nothing and prints this line on stderr:
+
+```
+install.sh: stopped, nothing was changed: another run of install.sh is at work
+```
+
+- A dry run takes no lock, so it goes on.
+- The checks of the sources and of the missing profiles come before the lock, with their older texts and exit 1.
+- On a file system without locks, the older runs stop too, with the line of 12.65.
+- An `--uninstall` without a target folder takes no lock. It has nothing to remove and must not make the folder.
+
+#### Installed again after an uninstall
+
+When `applied.json` has `uninstalled` and `<target>/plugins/issue-flow` is there, the last line of `./install.sh` and of
+`./install.sh --dashboard-plugin` is:
+
+```
+ACTION NEEDED: the updates of issue-flow are off, because it was uninstalled here. Switch them on: bash <target>/plugins/issue-flow/install.sh --all
+```
+
+These runs keep `uninstalled`. An update brings all profiles and both plugins, and the operator asked for less. In every other case the output is
+as before. A dry run prints the line too.
+
+#### A guard that is not approved
+
+Hermes runs a shell hook only with consent. These are the ways in which it approves one. Read in the source of Hermes at commit `064c0c9df2`,
+below `agent/shell_hooks/` when no other folder is named:
+
+| Way | Place | Does the installer see it? |
+|---|---|---|
+| The allowlist `<profile>/shell-hooks-allowlist.json` has the event and the whole command | `consent.py:32`, `:47-49`, `:71-72`, `registry.py:105` | Yes |
+| The setting `hooks_auto_accept` of the profile is true, or a text `1`, `true`, `yes` or `on` | `consent.py:191-192`, `registry.py:102` | Yes, with `hermes config get --json hooks_auto_accept` |
+| The variable `HERMES_ACCEPT_HOOKS` of the gateway | `consent.py:189` | No. It belongs to another process |
+| The gateway was started with `--accept-hooks` | `consent.py:195-200`, `hermes_cli/main.py:2592-2594` | No, for the same reason |
+| A session was started with `--accept-hooks`, and the allowlist could not be written | `registry.py:149-160` | No. The consent is only in the memory of the gateway |
+| An answer at the prompt of a terminal | `consent.py:56-67` | Yes. Hermes writes it into the allowlist |
+
+Without one of them, a gateway skips the hook, also one with `fail_closed: true` (`registry.py:69-75`, `:104-111`). A gateway never asks
+(`gateway/run_startup.py:1158-1172`).
+
+A gateway can serve these eight profiles: `if-pm`, `if-product`, `if-architect`, `if-ux`, `if-qa`, `if-interviewer`, `if-architect-2` and
+`if-challenger`. They are the roles of a planning room and the interviewer. `if-checker`, `if-verifier`, `if-auditor` and `if-explorer` only run
+cards. A card approves its hooks itself (`gateway/session_kanban.py:57`, `gateway/session_policy.py:943-947`), so they get no line.
+
+At their end, `--all` and `--update` look at each of the eight whose guard entry is in the list. First they read the allowlist, and only
+without an approval there they ask for the setting. When neither approves the command:
+
+```
+OPEN: the guard of <profile> is registered and not approved, so a gateway skips it; approve it as in step 1 of the install by hand
+```
+
+- For an entry that was edited and stays, the command of that entry counts.
+- An allowlist or a setting that cannot be read is no approval.
+- With one of the ways that the installer cannot see, the line is printed although the gateway runs the guard. The setting of step 1 ends that.
+- The output has no value of a setting and no command of a hook.
+- A guard that is not registered has only its line of 12.71. In a dry run, a profile that is not there yet gets no line.
+- A first install prints the line for each of the eight, until the operator did step 1.
+
+#### The older runs record what they write
+
+When `applied.json` is there, `./install.sh` adds for each role:
+
+- to `skills`, the names of its skills of this version;
+- to `souls`, the checksum of a `SOUL.md` that it wrote or found equal;
+- to `guards`, the checksum of a guard entry that it wrote or found equal.
+
+The other names and checksums stay, and so does `commit` when the run changes nothing else. So the next update to the tracked version removes a
+skill of another clone, and it replaces the guard entry and the `SOUL.md` of that clone.
+
+- The run writes the files of a role into the record directly after they are in place, and its guard entry after the call of `hermes`.
+- The older runs know a guard entry by the name of its file (12.71). When the record does not have the checksum of this version for it, the run
+  reads the list with `hermes config get` and compares. An entry that differs, or a list that cannot be read, is not recorded.
+- A `SOUL.md` that the run keeps is not recorded.
+- `--dashboard-plugin` writes none of the three, so it adds nothing.
+
+#### A changed guard entry
+
+A running gateway knows a hook by its event, matcher, command and mode (`agent/shell_hooks/registry.py:177-179`). It keeps the older `timeout` and
+`fail_closed` of a hook that it knows. So when `--all` or `--update` replaces an entry, and one of the two differs:
+
+```
+OPEN: the guard entry of <profile> has a new timeout or fail_closed; a running gateway uses it after its next restart
+```
+
+- A new matcher alone gives no line, because the gateway takes it over by itself.
+- The last line of the run does not ask for a restart for this reason.
+- An entry that could not be written gives no line. When the entry was written and another call of `hermes` failed, only the output of that run
+  has the line. The next run finds the entry equal.
+
+#### The order of the open points
+
+1. each `SOUL.md` that stays (12.71);
+2. each skill that is not from issue-flow;
+3. each guard that is not registered, and each entry that was edited (12.71);
+4. each guard that is not approved;
+5. each entry with a new `timeout` or `fail_closed`;
+6. each profile that is no role any more (12.71).
+
+Within each kind, the order is the one of the roles.
+
+#### A second restart
+
+When `update --tell` ends with `applied` and `restart` true, `told` starts empty. So each channel gets the text, also when the same commit came
+into use before. The rest of `told` and `toTell` (12.68) does not change: a `current` after it posts only to a channel that failed, and that
+channel gets the text once.
+
+#### README
+
+Point 4 has a row for each of the three new lines `OPEN: `. The end of the install by hand has the line `ACTION NEEDED`.
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home, the fake `hermes` and a Git checkout of its own:
+
+- `SkillOfTheOperator`: the folder before and after `--update`, twice, in a dry run and after a way back. The whole record. `--all` by hand. A
+  run that is killed directly after the unfinished record, with `--update` and with `--all`, and then the older version. A failed `--all`. A
+  record without `skills`. An equal folder and a recorded one. The order of the open points.
+- `LockOfEachRun`: the four older runs while the lock is held, with the whole line, exit 3 and the same tree, with and without the tracked
+  plugin. Their dry runs. An `--uninstall` without `issue-flow/`, and one without a target.
+- `InstalledAgainAfterAnUninstall`: the last line and the whole record after both runs, twice each. The whole output without the plugin and
+  without the key.
+- `GuardThatIsNotApproved`: all eight profiles without an approval, and none of the four that only run cards. A guard that the run registers. Eight
+  forms of the allowlist and eight of the setting. An edited entry with a token. A guard that is not registered.
+- `OlderRunsRecordWhatTheyWrite`: a clone with one more skill, another guard entry and another `SOUL.md`, and then the tracked version. What is
+  equal, what the operator edited, and a run that is killed at a call of `hermes`.
+- `ChangedGuardEntry`: another `timeout` and another `fail_closed` in the source, a new matcher alone, an edited entry with `--all`, and a write
+  that fails.
+- `OpenPoints` and `GuardEntries` of 12.71 have the new line where `--all` replaces an entry with another `timeout`. The classes from 12.65 on
+  approve the eight guards first.
+
+`tests/test_update_command.py`, `UpdateTell`: the same commit comes into use three times with a restart, with a `current` after each, a channel
+that fails at the third one, and an `applied` without a restart. `tests/test_skill_texts.py`, `ReadmeInstallTest`: the three rows and the line.
+
+The plugin version does not change.
