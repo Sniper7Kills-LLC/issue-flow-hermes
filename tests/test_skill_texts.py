@@ -367,8 +367,8 @@ class PromotionTest(TextCase):
 
     def test_the_hard_rule_on_direct_pushes_keeps_the_reviewed_head(self):
         self.assert_rules(self.skill, [
-            "Nothing else. While a promotion is reviewed or waits for its approval, none of them "
-            "goes to dev (*Promotion to live* point 4).",
+            "Nothing else. While dev is on hold, none of them goes to dev (*Promotion to live* "
+            "point 4).",
         ])
 
     def test_the_section_has_its_rules(self):
@@ -386,9 +386,9 @@ class PromotionTest(TextCase):
             "reproduce each finding;",
             "run the reproductions of an earlier review again at the new head;",
             "say for each finding: \"fix before the merge\" or \"can wait\".",
-            "4. **The reviewed head does not move.** While a review runs, or while the merge waits "
-            "for its approval, merge nothing into dev and push nothing to it. New work stays on "
-            "its integration branch.",
+            "4. **The reviewed head does not move.** The hold on dev starts with the request for "
+            "the review and ends when the promotion is merged. While dev is on hold, merge "
+            "nothing into dev and push nothing to it. New work stays on its integration branch.",
             "A finding that must be fixed before the merge goes into dev through the usual gates, "
             "and the new head gets a new review.",
             "A finding that can wait becomes an issue, when it passes the filing gate. It goes on "
@@ -420,6 +420,104 @@ class PromotionTest(TextCase):
         args = cards.build_parser().parse_args(words)
         self.assertEqual((args.command, args.role, args.tier), ("review-card", "auditor", "standard"))
         self.assertTrue(cards.RUN_ID_RE.fullmatch(args.run))
+
+
+class PromotionHoldTest(TextCase):
+    """The hold on dev, the findings of the auditor, a new approval and the deploy (12.62)."""
+
+    @classmethod
+    def setUpClass(cls):
+        skill = read("issue-flow-pm/SKILL.md")
+        section = between(skill, "### Promotion to live", "## Stage D")
+        gate = between(skill, "### C2", "### Promotion to live")
+        cls.findings = between(section, "2. **", "3. **")
+        cls.hold = between(section, "4. **", "5. **")
+        cls.merge_live = between(section, "6. **", "7. **")
+        cls.deploy = section[section.index("\n7. **"):]
+        cls.approval = between(gate, "4b. **", "4c. **")
+        step5 = between(gate, "5. **", "6. **")
+        cls.before_merge = step5[:step5.index("Then merge:")]
+        cls.after_merge_command = step5[step5.index("Then merge:"):]
+        cls.standalone = between(skill, "  **Standalone/hotfix (`ci: run`)", "  **Anything that")
+        cls.review_gate = between(read("project-review/SKILL.md"), "3. Gate it like", "# Phase 5")
+
+    def test_the_hold_has_a_start_an_end_and_two_comments(self):
+        self.assert_rules(self.hold, [
+            "The hold on dev starts with the request for the review and ends when the promotion "
+            "is merged.",
+            "While dev is on hold, merge nothing into dev and push nothing to it.",
+            "The one exception is a fix that the review asks for (point 5).",
+            "With the request for the review, the first line is `dev is on hold at <sha>: the "
+            "review of this pull request runs.`",
+            "When you end the hold before the merge, the first line is `dev is not on hold: "
+            "<reason>.` The review of the old head does not count any more, and the next head "
+            "gets a new review.",
+            "The newest of these two comments counts.",
+            "A promotion pull request that is open and has neither comment does not hold dev.",
+        ])
+
+    def test_stage_c2_looks_for_the_hold_before_the_merge(self):
+        self.assert_rules(self.before_merge, [
+            "**Before each merge into dev, look for a promotion.** When dev and live are one "
+            "branch, there is nothing to look for.",
+            "Look for an open pull request from dev to live: `gh pr list --state open --base "
+            "<live> --head <dev> --json number --jq '.[].number'`.",
+            "Then read the hold in its comments (*Promotion to live* point 4). While dev is on "
+            "hold, do not merge into dev.",
+            "Its title starts with `HELD until #<promotion pull request> is merged: `.",
+            "The digest names it.",
+            "The one exception is a fix for a finding that must be fixed before the merge "
+            "(*Promotion to live* point 5).",
+            "A standalone or hotfix pull request into dev follows the same rule. When it cannot "
+            "wait, end the hold first.",
+        ])
+
+    def test_the_standalone_gate_points_to_the_hold(self):
+        self.assert_rules(self.standalone, [
+            "Before the merge, look for the hold on dev (C2 step 5).",
+        ])
+
+    def test_project_review_looks_for_the_hold_before_the_merge(self):
+        rule = ("Before the merge, look for an open pull request from dev to live and its hold. "
+                "While dev is on hold, do not merge into dev "
+                "(`../issue-flow-pm/SKILL.md`, Stage C2 step 5).")
+        self.assert_rules(self.review_gate, [rule])
+        text = flat(self.review_gate)
+        self.assertLess(text.index(rule), text.index("threads resolved → merge."))
+
+    def test_the_findings_of_the_auditor_are_sorted_before_the_request(self):
+        self.assert_rules(self.findings, [
+            "Before you ask for the review, sort each finding of the auditor into \"fix before "
+            "the merge\" or \"can wait\", by the rule of point 5.",
+            "A finding of the first kind goes into dev before the request for the review. It "
+            "needs no second auditor card.",
+            "The text of the promotion pull request lists each finding of the auditor and what "
+            "became of it.",
+        ])
+
+    def test_a_refused_merge_needs_a_new_approval(self):
+        self.assert_rules(self.after_merge_command, [
+            "After a refused merge, a pull request that the authority gate (step 4b) held needs "
+            "a new approval for the new head.",
+        ])
+        self.assert_rules(self.approval, [
+            "**A push to the pull request after an approval voids it.** This holds for each kind "
+            "of approval, also for an approving review on the forge.",
+        ])
+
+    def test_a_merge_that_starts_a_deploy_has_a_tracking_issue(self):
+        self.assert_rules(self.merge_live, ["When the merge starts a deploy, do point 7 first."])
+        self.assert_rules(self.deploy, [
+            "When a merge into live starts a deploy that Phase 0 found, open one tracking issue "
+            "before the merge.",
+            "Its title is `Promotion: <short text>`, its label is `type:batch`, and it links the "
+            "pull request.",
+            "It is the tracking issue of Stage D for the head of live after the merge. Close it "
+            "when the deploy is verified.",
+            "In an unattended run, the card of the operator step names this issue, and Stage D "
+            "starts when the card reports the merge.",
+            "Without a deploy of live, there is no such issue.",
+        ])
 
 
 class FailedCheckTest(TextCase):

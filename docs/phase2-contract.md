@@ -6424,6 +6424,7 @@ merge gets `--match-head-commit <sha>`. GitHub refuses it when the head is anoth
 runs steps 1 and 3 again on the new head. `references/forge.md` has no such option for Gitea. There the
 PM reads the head directly before the merge with `tea api /repos/{owner}/{repo}/pulls/<pr> | jq -r
 .head.sha`, and stops when it differs. The rule of step 3 for a `dev` that moved does not change.
+12.62 extends this: a held pull request needs a new approval for the new head.
 
 Verified against: https://cli.github.com/manual/gh_pr_merge (`--match-head-commit <SHA>`) and
 https://github.com/go-gitea/gitea/blob/main/modules/structs/pull.go (`head.sha`), retrieved
@@ -6437,18 +6438,19 @@ is never automatic, and its pull request goes through the same gates.
    Its brief names the issues that closed since the last promotion, asks only for faults between two
    parts, and names what an earlier auditor read. The command is `cards.py review-card --role auditor
    --run <YYYY-MM-DD>-<slug> --brief-file <file> --tier standard`. A project without an app needs this
-   card, too.
+   card, too. 12.62 adds what the PM does with each finding before the request.
 3. The request for the review names the exact head. It asks the reviewer to reproduce each finding, to
    run the reproductions of an earlier review again, and to say for each finding "fix before the merge"
    or "can wait".
-4. While a review runs, or while the merge waits for its approval, nothing is merged into dev or pushed
-   to it. The hard rule on direct pushes says the same.
+4. From the request for the review until the promotion is merged, nothing is merged into dev or pushed
+   to it. The hard rule on direct pushes says the same. 12.62 has the comments that show the hold, the
+   one exception, and the look for the hold before each merge into dev.
 5. A finding that must be fixed goes into dev through the usual gates, and the new head gets a new
    review. A finding that can wait becomes an issue, when it passes the filing gate, on an integration
    branch that stays out of dev until the promotion is merged.
 6. The merge is a merge commit that names the reviewed head. Dev is not deleted. The head of live is
    checked for the skip token. The operator allows the merge. In an unattended run it is an operator
-   step.
+   step. 12.62 adds the tracking issue of a merge that starts a deploy.
 
 **Changed files.**
 
@@ -6470,4 +6472,78 @@ Reserved for issue #113. Not built yet.
 
 ### 12.62 The hold on dev during a promotion
 
-Reserved for issue #114. Not built yet.
+This section extends 12.60. It is text of skills only. No script and no plugin changes, and the plugin
+version does not change.
+
+**Causes** (issue #114, findings 2 to 5 of the audit of `dev` at a93c1cd):
+
+- "Promotion to live" said that the reviewed head does not move. The two places that merge into dev did
+  not look for a running promotion. A later session could merge its batch, and the review was lost.
+- The PM read the verdict of the auditor, and no rule said what to do with its findings. The PM could
+  ask for the review and leave a serious finding unnamed.
+- After a refused merge, the PM tested the new head again. A human approval for the old head was not
+  named there. The rule that a push voids an approval stood only with the approval in the PM session.
+- The merge into live can start a deploy. Stage D and `cards.py verify` need a tracking issue, and a
+  promotion had none.
+
+**The hold on dev** (`### Promotion to live`, point 4). The hold starts with the request for the review
+and ends when the promotion is merged. While dev is on hold, nothing is merged into dev or pushed to it.
+The one exception is a fix that the review asks for. Comments on the promotion pull request make the
+hold visible:
+
+- With the request for the review, the first line is
+  `dev is on hold at <sha>: the review of this pull request runs.`
+- When the PM ends the hold before the merge, the first line is `dev is not on hold: <reason>.` The
+  review of the old head does not count any more, and the next head gets a new review.
+
+The newest of these two comments counts. A promotion pull request that is open and has neither comment
+does not hold dev. Batches go into dev, and the pull request grows.
+
+**Before each merge into dev** (Stage C2 step 5, and Phase 4 step 3 of `project-review`). The PM looks
+for an open pull request from dev to live, and for its hold. The command for GitHub is
+`gh pr list --state open --base <live> --head <dev> --json number --jq '.[].number'`. On Gitea, it is the
+paged list of `references/forge.md`, selected on `.head.ref` and `.base.ref`. While dev is on hold, the
+PM does not merge:
+
+- The pull request of the batch stays open. Its title starts with
+  `HELD until #<promotion pull request> is merged: `. The digest names it. Other work goes on.
+- When the hold ends, the PM removes that prefix before the merge.
+- A fix for a finding that must be fixed before the merge is the one exception.
+- A standalone or hotfix pull request into dev follows the same rule. When it cannot wait, the PM ends
+  the hold first.
+
+When dev and live are one branch, there is nothing to look for. The standalone gate of Stage C1 and the
+hard rule on direct pushes point to these rules.
+
+Verified against: https://cli.github.com/manual/gh_pr_list (`--base`, `--head`, `--state`, `--json`,
+`--jq`), and `gh pr list --help` on the build machine, retrieved 2026-12-26.
+
+**The findings of the auditor** (`### Promotion to live`, point 2). Before the PM asks for the review,
+it sorts each finding into "fix before the merge" or "can wait", by the rule of point 5. A finding of
+the first kind goes into dev before the request for the review, and it needs no second auditor card. The
+text of the promotion pull request lists each finding of the auditor and what became of it.
+
+**A new head needs a new approval.** After a refused merge, a pull request that the authority gate (Stage
+C2 step 4b) held needs a new approval for the new head. The PM asks for it after steps 1 and 3. In step
+4b, a push after an approval voids each kind of approval, also an approving review on the forge.
+
+**The deploy of a promotion** (`### Promotion to live`, point 7). When a merge into live starts a deploy
+that Phase 0 found, the PM opens one tracking issue before the merge. Its title is
+`Promotion: <short text>`, its label is `type:batch`, and it links the pull request. It is the tracking
+issue of Stage D for the head of live after the merge. The PM closes it when the deploy is verified. In
+an unattended run, the card of the operator step names this issue, and Stage D starts when the card
+reports the merge. Without a deploy of live, there is no such issue. Point 6 points to point 7.
+
+**Changed files.**
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/SKILL.md` | "Promotion to live" points 2, 4, 6 and 7, Stage C2 steps 4b and 5, the standalone gate, the hard rule on direct pushes |
+| `skills/project-review/SKILL.md` | Phase 4 step 3 looks for the hold before the merge |
+| `tests/test_skill_texts.py` | The tests |
+| `docs/phase2-contract.md` | This section, and the sentences of 12.60 that it extends |
+
+**Tests.** In `tests/test_skill_texts.py`: `PromotionHoldTest` asserts the sentences, each in the part of
+the file where the rule stands. `PromotionTest` has the new sentences of point 4 and of the hard rule.
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a hold, a
+refused merge and the deploy of a promotion.

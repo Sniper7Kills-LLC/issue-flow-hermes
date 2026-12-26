@@ -281,7 +281,9 @@ Sub-agents **report**; only the PM files. On all verdicts collected:
    `prAuthority` from `.issue-flow.json` when it exists: a PR into dev takes the
    batch-PR column (`../issue-flow-pm/references/session-config.md`), so under the default
    `batch-review` and stricter, request a **human approving review** and do not merge
-   without it. Then: CI green, threads resolved → merge. CI failure caused by the new
+   without it. Before the merge, look for an open pull request from dev to live and its hold.
+   While dev is on hold, do not merge into dev (`../issue-flow-pm/SKILL.md`, Stage C2 step 5).
+   Then: CI green, threads resolved → merge. CI failure caused by the new
    tests → send it back to a scribe re-run, then **push again** and wait for CI on the new
    head. A scribe card ends `done` and takes no message, so a re-run is a new scribe card
    (`--round <k+1>`) with `base: <remote>/review/<RUN_ID>`, launched once the branch is
