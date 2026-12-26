@@ -1032,10 +1032,18 @@ class SecurityScanWordsTest(TextCase):
             "`read_secrets_file` | A note that quoted two examples of an attack |",
             "The planner writes `CLAUDE.md` and `AGENTS.md` into the project that it plans. "
             "These files tell other agents how to work there.",
+            "When one of the two files is there already, the planner proposes additions. It merges them only when the "
+            "operator approves, and it never rewrites the file.",
+            "In a planning room the planner writes neither these two files nor `.claude/`. They belong to each "
+            "repository and are written after the hand-off.",
+            "The planner also writes settings, rules, skills, commands and hooks for agents into the folder `.claude/` "
+            "of that project. It writes nothing there until the operator approves it in the review round. It proposes "
+            "the permission list, every hook and every skill first.",
             "**The words were changed so that the scan gives `safe`.** The behaviour did not change: the planner "
             "writes the same files, with the same content, at the same place.",
-            "The owner of this repository accepts this for three reasons: - The files are the purpose of the "
-            "planner. - They go into the operator's own project. - The operator can read them there.",
+            "The owner of this repository accepts this for three reasons: - The files are a part of what "
+            "the planner is for: an approved spec, and the files that make a project ready for work with it. "
+            "- They go into the operator's own project. - The operator can read them there.",
             "**A green scan does not say that this package writes no such files.** It does write them.",
         ])
 

@@ -7073,7 +7073,8 @@ The section `## The security scan of Hermes` says six things:
 
 1. Hermes scans before an install and an update, and refuses the verdict `dangerous`.
 2. Which lines had that verdict: file, heading and rule.
-3. What the planner writes into the project that it plans, and what the files are for.
+3. What the planner writes into the project that it plans, and what the files are for. It also says the limits: what
+   needs the approval of the operator first, and that the planner writes none of these files in a planning room.
 4. The words changed so that the scan gives `safe`, and the behaviour did not change.
 5. Why the owner accepts this.
 6. A green scan does not say that this package writes no such files.
