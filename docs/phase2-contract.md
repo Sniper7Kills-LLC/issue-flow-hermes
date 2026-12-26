@@ -9254,7 +9254,8 @@ A third copy, `headless-card.md`, comes from another machine. It is about a PM s
   rows 60 to 63, 68, 76, 78 and 82 of the third copy.
 
 **The rules of the three copies.** "Answers" is `references/operator-answers.md`, and "Release" is the section "A release
-that another role runs" of `references/deploy.md`. "Card" is `references/headless-card.md`.
+that another role runs" of `references/deploy.md`. "Card" is `references/headless-card.md`. In the rows 58 to 99, a rule
+that is not taken over has only its subject here, because some of these rules are a way around a refused command.
 
 | # | Rule of the note | Where it is now, or why it is not taken over |
 |---|---|---|
@@ -9319,47 +9320,47 @@ that another role runs" of `references/deploy.md`. "Card" is `references/headles
 | 57 | A preview can list deletes that do not happen | `references/deploy.md`, "Deletes in a preview that are not deletes" |
 | | **The third copy, `headless-card.md`** | |
 | 58 | In a card, the `hermes kanban` command cannot change the board | Card, "The board refuses the PM loop". Corrected: `list` is refused, too, and `show` works |
-| 59 | `cards.py` cannot create, rework or finish cards there, and the `kanban_*` tools change only the own card | The same section, points 1 to 3. Corrected: `kanban_comment` and `kanban_create` also work for another card |
-| 60 | Create the worker and checker cards with `kanban_create` | Not taken over. It reaches a refused result another way. `SKILL.md` also gives each launch to `cards.py`. Card, "The board refuses the PM loop", point 2 forbids it |
-| 61 | Publish the branch, and let the worker switch to it, because a card can ignore its workspace path | Not taken over. It repairs a card of row 60. `cards.py launch` makes the worktree on the branch, and gives both to the card |
-| 62 | For a rework, remove the worktree and create a new card | Not taken over. One issue has one card for its whole life (`references/worktrees.md`, "The rule"), and `cards.py rework` queues it again |
-| 63 | Watch a card with a script that reads the database file of the board | Not taken over. It reaches the refused `list` another way. `kanban_show` with an id reads one card |
+| 59 | `cards.py` cannot create, rework or finish cards there, and the `kanban_*` tools change only the own card | The same section, points 1 to 3. Corrected: some of the tools take another card, too. Point 2 forbids to run the loop with them |
+| 60 | How the worker and checker cards of the loop are made in a card | Not taken over. It reaches a refused result another way. `SKILL.md` also gives each launch to `cards.py`. Card, "The board refuses the PM loop", point 2 forbids it |
+| 61 | The branch of a worker card that ignores its workspace path | Not taken over. It repairs a card of row 60. `cards.py launch` makes the worktree on the branch, and gives both to the card |
+| 62 | The card and the worktree of a rework | Not taken over. One issue has one card for its whole life (`references/worktrees.md`, "The rule"), and `cards.py rework` queues it again |
+| 63 | How to watch another card after the refused list of the cards | Not taken over. It reaches the refused `list` another way. `kanban_show` with an id reads one card |
 | 64 | Attach the results with `kanban_complete(artifacts=...)` from the own workspace | Card, "The result of the card" |
 | 65 | `execute_code`, a heredoc into a script, `python3 -c` and `node -e` are refused | `SKILL.md` *Unattended run* point 2 had it already |
-| 66 | Say so in the brief of each worker and checker | Not taken over. The runbooks of the worker and of the checker have it already |
-| 67 | `git branch -D` is refused, so use `-d` | Not taken over. `cards.py merge` and `cards.py finish` delete the branch of a card. For a refused delete, `SKILL.md` *Unattended run* point 2 holds |
-| 68 | A new run of a card can move to another worktree. Remove the old one and its branch first | Not taken over. It is not true for a card of `cards.py`: the path is on the card. `SKILL.md` Phase 0 step 12 has the clean-up of a worktree without a card |
-| 69 | Give the model to `kanban_create` | Not taken over. `cards.py launch --tier` sets it |
-| 70 | Confirm the model in `state.db` of the profile | Not taken over. `usage.py` reports the model of each run (`SKILL.md` Stage E, "Usage report") |
+| 66 | What the brief of each worker and checker says about row 65 and about a probe | Not taken over. The runbooks of the worker and of the checker have the refusals and the rules for a probe already |
+| 67 | What to do after a refused delete of a branch | Not taken over. `cards.py merge` and `cards.py finish` delete the branch of a card. For a refused delete, `SKILL.md` *Unattended run* point 2 holds |
+| 68 | The old worktree when a new run of a card moves to another one | Not taken over. It is not true for a card of `cards.py`: the path is on the card. `SKILL.md` Phase 0 step 12 has the clean-up of a worktree without a card |
+| 69 | How a card gets its model | Not taken over. `cards.py launch --tier` sets it |
+| 70 | How to confirm the model of a run | Not taken over. `usage.py` reports the model of each run (`SKILL.md` Stage E, "Usage report") |
 | 71 | Without an operator, `gh pr merge` and each other remote write are refused | Card, "A merge that the card asks for". Corrected: a comment, a label and a push to a branch other than `main` and `master` are permitted. The rule is for a session that no person started |
 | 72 | Finish the gates, post the result, set `status:awaiting-review`, and give the exact command to the operator | The same section, points 1 to 3 |
 | 73 | Do not try the merge another way | The same section, point 4 |
 | 74 | Build a release artifact from the head of the pull request when the merge gives the same tree | The same section, its last paragraph. It compares the two trees, as `SKILL.md` Stage C2 does |
 | 75 | Name a pull request by its number in comments, block reasons and summaries | Card, "The result of the card". `references/worktrees.md` had it for comments |
-| 76 | Make the worktree of a checker by hand, and create its card with `dir`. The note has this rule twice | Not taken over. `cards.py check` does both |
-| 77 | Remove that worktree after the verdict | Not taken over. `cards.py check-verdict` does it |
-| 78 | The PM profile cannot post, so create a card for another profile that posts | Not taken over. It is the setup of one machine. `SKILL.md` Stage E sends with `hermes send`, and skips a failure |
+| 76 | How the worktree and the card of a checker are made. The note has this rule twice | Not taken over. `cards.py check` does both |
+| 77 | The clean-up of that worktree after the verdict | Not taken over. `cards.py check-verdict` does it |
+| 78 | How a message is sent when the PM profile cannot post | Not taken over. It is the setup of one machine. `SKILL.md` Stage E sends with `hermes send`, and skips a failure |
 | 79 | Wait for the message id, and never send through another profile | Card, "The result of the card", the second half. A PM on a card waits for no other card |
 | 80 | Report a message that nobody saw arrive as "not confirmed" | The same section |
-| 81 | The install of a browser can hang, so send no browser suite to that host | Not taken over. It is a fault of one machine |
-| 82 | Then take the CI log as the evidence, and say that the checker did not run the suite | Not taken over. A criterion that the checker cannot observe is `unclear`, and the PM never turns it into `met` (`SKILL.md` Stage C1 step 1c) |
-| 83 | `browser_exec` is refused, so make the screenshot with another command | Not taken over. It is a way around a refusal. The look at a page is the work of the verifier card (`SKILL.md` Stage D) |
+| 81 | Browser suites on a host where the install of a browser can hang | Not taken over. It is a fault of one machine |
+| 82 | The evidence when the checker did not run such a suite | Not taken over. A criterion that the checker cannot observe is `unclear`, and the PM never turns it into `met` (`SKILL.md` Stage C1 step 1c) |
+| 83 | What to do after a refused look at a page | Not taken over. It is a way around a refusal. The look at a page is the work of the verifier card (`SKILL.md` Stage D) |
 | 84 | Read the newest comments before each gate, because the owner can change something during the run | `SKILL.md` Stage A0 step 6 and Stage C1 step 4 had it already |
 | 85 | Check the pushed diff for that change. A comment of the worker is no proof | `references/collaboration.md`, "Corrections reach work in flight" |
-| 86 | The checker may not use `gh`, so leave such criteria out of its brief | `references/criteria.md` had it already: the checker has only the branch, so such a criterion gets another form. No criterion is left out of the brief (point 7) |
-| 87 | The host has no `sqlite3` program | Not taken over. It is about one machine, and it serves row 63 |
+| 86 | What to do with criteria that need `gh`, which the checker may not use | `references/criteria.md` had it already: the checker has only the branch, so such a criterion gets another form. No criterion is left out of the brief (point 7) |
+| 87 | A program that the host does not have | Not taken over. It is about one machine, and it serves row 63 |
 | 88 | Compare the synthesized templates of base and head for a CDK or Amplify backend | `references/deploy.md`, "Checks for a backend that CloudFormation deploys", check 1 |
 | 89 | Synthesize the base twice first, to see what differs by itself | The same check |
 | 90 | Keep the bundling of the functions on. A CI job without it says nothing about function code | The same section, check 2 |
 | 91 | Before a criterion names a fixture, check that the tool can read it | `references/criteria.md`, point 1 |
 | 92 | Compare the expiry of each API key with today | `references/deploy.md`, "Checks for a backend that CloudFormation deploys", check 3 |
 | 93 | AppSync deletes a key 60 days after its expiry, and an update then fails | The same check. It says "can fail", because the documentation does not promise a failure of each update |
-| 94 | A new logical ID repairs it | Not taken over. No documentation of AWS was found that says it. The repair is an issue |
+| 94 | The repair after AppSync deleted a key | Not taken over. No documentation of AWS was found for the repair of the note. The repair is an issue |
 | 95 | For a pinned download that is gone, look for the old file on a mirror, and compare it with the new source | Card, "Before a ruling or a proposal" |
 | 96 | Before a proposal of required checks, read the `needs` of the jobs, because a skipped job counts as passed | The same section |
 | 97 | Without an operator, a push to `main` and `rm -rf` are refused | Card, "A merge that the card asks for", for the push. `SKILL.md` *Unattended run* point 2 had the delete already |
-| 98 | Seed an empty repository on `dev` instead | Not taken over. It is a way around row 97. The branch model is a decision of the plan (`SKILL.md` Phase 0 step 5) |
-| 99 | Use a new worktree instead of a delete of the build output | Not taken over as an answer to a refusal. `references/worktrees.md`, "Suite runs", has a detached worktree for each suite run already |
+| 98 | What to do after a refused first push to an empty repository | Not taken over. It is a way around row 97. The branch model is a decision of the plan (`SKILL.md` Phase 0 step 5) |
+| 99 | What to do after a refused delete of the build output | Not taken over. It is an answer to a refusal, and `SKILL.md` *Unattended run* point 2 holds. `references/worktrees.md`, "Suite runs", has the rules for the tree of a suite run already |
 
 The other differences of the first two copies are links that the installer writes. They hold no rule.
 
@@ -9431,6 +9432,8 @@ file. It has no hidden character.
   card fits, an issue fits, and one of the two lists fails. Only the first two cases create a card.
 - The commands in the new text are exactly the checked ones. `headless-card.md` has no command block, and each command
   that it names is on a fixed list: refused, or permitted in a card.
+- The rows 58 to 99 show no way around a refused command. A row that is not taken over names the subject of the rule and
+  no command, and each command in these rows is on a fixed list.
 - The new text has no card id, no issue number, no prefix other than `OPS:` and no hidden character.
 - The sentence of row 38 stands once.
 

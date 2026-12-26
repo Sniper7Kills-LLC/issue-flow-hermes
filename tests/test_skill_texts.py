@@ -795,6 +795,32 @@ class PmNotesTest(TextCase):
             "git merge-tree --write-tree <remote>/<dev> <head>", "git rev-parse <head>^{tree}",
         })
 
+    def test_the_table_shows_no_way_around_a_refused_command(self):
+        contract = (ROOT / "docs/phase2-contract.md").read_text(encoding="utf-8")
+        section = between(contract, "### 12.81 ", "### ")
+        rows = [(int(number), rule, place) for number, rule, place in
+                re.findall(r"^\| (\d+) \| (.+?) \| (.+) \|$", section, re.M) if int(number) >= 58]
+        self.assertEqual([number for number, _, _ in rows], list(range(58, 100)))
+        for number, rule, place in rows:
+            if place.startswith("Not taken over"):
+                with self.subTest(row=number):
+                    # The row names the subject. A command or an "instead" would show the way of the note.
+                    self.assertNotRegex(rule, r"`|\b(so|instead|script|another command|by hand)\b")
+        code = {c for _, rule, place in rows for c in re.findall(r"`([^`]+)`", f"{rule} {place}")}
+        tools = (r"(hermes|gh|git|npx|node|python3|rm|sqlite3|execute_code|browser_exec|cards\.py)\b"
+                 r"|kanban_")
+        self.assertEqual({c for c in code if re.match(tools, c)}, {
+            # Named as refused in a card.
+            "hermes kanban", "cards.py", "gh pr merge", "rm -rf", "execute_code", "python3 -c", "node -e",
+            # Refused to the checker.
+            "gh",
+            # What the PM loop runs outside a card.
+            "cards.py launch", "cards.py launch --tier", "cards.py rework", "cards.py check",
+            "cards.py check-verdict", "cards.py merge", "cards.py finish", "hermes send",
+            # Permitted in a card.
+            "kanban_*", "kanban_show", "kanban_complete(artifacts=...)",
+        })
+
     def test_the_new_text_is_true_for_each_project(self):
         for name, text in [("operator-answers.md", self.answers), ("deploy.md", self.release),
                            ("headless-card.md", self.headless)]:
