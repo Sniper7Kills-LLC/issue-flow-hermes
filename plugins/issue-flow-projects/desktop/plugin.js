@@ -1409,7 +1409,7 @@ function usePmOpen(api, session) {
     const request = newProfile ? api.openChat(text, newProfile) : api.openPm(session, text)
     request.then(result => {
       asking.current = false
-      if (alive.current) setState({ busy: false, note: result.message })
+      if (alive.current) setState({ busy: false, note: result.message, failed: !result.ok })
     })
   }
   return [state, run]
@@ -1601,13 +1601,16 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
   const newChat = !idea && !session && data && data.status !== 'approved'
   const profile = pmProfile || 'if-pm'
   const draft = newChat ? resumePrompt(project) + '\n' + handOff(data.open) : ''
+  const fallback = newChat && (!api.canOpenChat || opened.failed)
+  const command = 'cd ' + project.path + ' && hermes -p ' + profile
+  const text = fallback ? draft : data && handOff(data.open)
   const loadingShow = show.state === 'loading'
   const working = busy !== ''
   const where = idea
     ? 'Give it to the lead in the planning room: Bots > ' + (project.roomName || project.room || slug) + '.'
     : project.discordChannel
     ? 'Give it to the PM in the Discord channel of this project.'
-    : 'Give it to the PM in a chat: cd ' + project.path + ' && hermes -p ' + (pmProfile || 'if-pm')
+    : 'Give it to the PM in a chat: ' + command
   const kinds = ['index', 'feature', 'page', 'mockup'].filter(k => pages.some(p => p.kind === k))
   const sectionOptions = [{ value: '', label: 'The whole page' }, ...sections.map(s => ({ value: s.id, label: s.title }))]
   const titleOf = c => (c.section ? (sections.find(s => s.id === c.section) || {}).title || c.section : 'The whole page')
@@ -1699,10 +1702,11 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
             ? h(ErrorBox, { text: data.commentsError })
             : div(
                 null,
-                h('div', { style: S.prompt }, handOff(data.open)),
-                span(S.quiet, where),
+                h('div', { style: S.prompt }, text),
+                fallback ? h('div', { style: S.prompt }, command) : span(S.quiet, where),
                 div(S.row,
-                  sbtn('Copy the text', () => copy(handOff(data.open)), copying),
+                  sbtn('Copy the text', () => copy(text), copying),
+                  fallback ? sbtn('Copy the command', () => copy(command), copying) : null,
                   session || newChat ? sbtn(data.open > 0 ? 'Ask for a revision' : 'Approve the spec',
                     () => newChat ? openPm(draft, profile) : openPm(handOff(data.open)), opened.busy) : null,
                   session ? sbtn('Open the PM conversation', () => openPm(''), opened.busy) : null,

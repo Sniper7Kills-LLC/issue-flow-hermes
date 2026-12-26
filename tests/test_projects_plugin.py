@@ -1875,6 +1875,10 @@ class DesktopHalf(unittest.TestCase):
              "newChats": 1, "profiles": ["if-pm"], "requests": 0}
             for text in ["I have no comments. The spec is approved.", "I left 1 review comment on the spec. Revise."] * 2
         ])
+        self.assertEqual(c["fallback"], [
+            {"clip": [first + "\nI left 1 review comment on the spec. Revise.", "cd /src/gadgets && hermes -p if-pm"],
+             "visible": [1, 1], "drafts": [], "failed": failed} for failed in (False, True)
+        ])
         for counts in (c["noSession"]["counts"], c["failedLookup"]["counts"]):
             self.assertTrue(only(counts, **{"Ask for a revision": 1}), counts)
             self.assertEqual((counts["Copy the text"], counts["Open a new chat with this text"]), (3, 2))

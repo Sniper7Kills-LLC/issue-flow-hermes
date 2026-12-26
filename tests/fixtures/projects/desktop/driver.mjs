@@ -940,6 +940,19 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
       s.fresh.push({ ...snapshot(h), profiles: host().newChats.slice(), requests: h.calls.length - before })
     }
   }
+  s.fallback = []
+  for (const missing of [true, false]) {
+    const saved = sdk.host.newChat
+    if (missing) sdk.host.newChat = undefined
+    const h = await withPm({}, SPEC, {}, { discordChannel: '123456789012345678' })
+    sdk.host.newChat = saved
+    host().newChatFails = true
+    await clickLast('Ask for a revision')
+    await clickLast('Copy the text')
+    await clickLast('Copy the command')
+    s.fallback.push({ clip: h.clipboard, visible: h.clipboard.map(value => findAll('div', n => textOf(n) === value).length),
+      drafts: host().drafts, failed: pageText().includes('Could not open a chat: no chat') })
+  }
   // A failed lookup also counts as no session.
   {
     const h = await withPm({ gadgets: null, widgets: null })
