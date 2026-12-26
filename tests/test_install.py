@@ -3510,11 +3510,17 @@ class GoneSkills(RecordBase):
         self.assert_skills(PM_SKILLS[:-1])
         self.assertNotIn("remove skill", self.ok("--update"))
 
-    def test_a_skill_that_a_version_renames(self):
+    def assert_rename(self, option):
         (self.repo / "skills" / "repo-mirror").rename(self.repo / "skills" / "mirror-two")
         self.source((self.LAST, "project-review mirror-two ;;"))
-        self.assertIn("if-pm: remove skill repo-mirror", self.ok("--all").splitlines())
+        self.assertIn("if-pm: remove skill repo-mirror", self.ok(option).splitlines())
         self.assert_skills(PM_SKILLS[:-1] + ["mirror-two"])
+
+    def test_update_removes_the_old_folder_of_a_skill_that_a_version_renames(self):
+        self.assert_rename("--update")
+
+    def test_all_removes_the_old_folder_of_a_skill_that_a_version_renames(self):
+        self.assert_rename("--all")
 
     def test_a_way_back_removes_the_skill_of_the_newer_version(self):
         self.add_skill()

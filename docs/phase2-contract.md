@@ -7215,7 +7215,8 @@ Issue #125, the second step of the split in section 12.63. Who starts `install.s
 5. A run without a person needs stops that a run by hand does not need.
 
 The runs without the new options keep their output, their steps and their exit codes. The one exception is a folder on
-another file system, below. Section 12.71 adds what the older runs do with `applied.json`.
+another file system, below. Section 12.71 adds what the older runs do with `applied.json`, and what `--uninstall` writes and
+prints when the tracked plugin is there.
 
 #### Whole files and folders, in every mode
 
@@ -7249,12 +7250,15 @@ another file system, below. Section 12.71 adds what the older runs do with `appl
 The order of the steps:
 
 1. The checks of the sources, of `models.json` and of the profiles, with the texts and exit codes of the older runs.
-2. The lock. The build of everything. After the build, the run reads no file from the repository.
+2. The lock. The build of everything. After the build, the run reads no file from the repository. Then `hermes` gives the
+   list `hooks.pre_tool_call` of each profile whose `config.yaml` names its guard. These calls only read (section 12.71).
 3. The unfinished `applied.json`, below.
 4. With `--create-profiles`: each missing profile, with its files and its calls of `hermes`, before the next one.
 5. All files of the other roles, then those of the dashboard run. A skill that is gone is removed here (section 12.71).
-6. The calls of `hermes` for the guards and the toolsets of the other roles.
-7. The SUMMARY lines and the steps by hand of both runs, then `applied.json`, then the last line.
+6. The calls of `hermes` that write the guards and the toolsets of the other roles. A guard entry that differs is replaced
+   or stays by the rule of section 12.71.
+7. The SUMMARY lines and the steps by hand of both runs, then the lines `OPEN: ` (section 12.71), then `applied.json`, then
+   the last line.
 
 **The lock.** `--all` and `--update` take the same one. It is a lock on the empty folder
 `<target>/issue-flow/.install.lock`. The run removes that folder at its end. A lock ends with its process, so a
@@ -7262,8 +7266,8 @@ killed run holds none. It is not a lock on `issue-flow/` itself, because `projec
 the registry. A dry run takes no lock. The older runs take none either, so do not start one by hand during an update.
 
 **`<target>/issue-flow/applied.json`** says what is installed. A run with `--all` or `--update` that succeeded writes it
-last, and no other run makes it. Section 12.71 adds the keys `guards` and `skills`, and says
-when an older run or `--uninstall` writes a file that is there or marks an uninstall:
+last. Only one other run makes it: `--uninstall`, when the tracked plugin is there (section 12.71). Section 12.71 also adds
+the keys `guards` and `skills`, and says when an older run writes a file that is there. The form without the two keys:
 
 ```
 {"version": 1, "commit": "<40 hex>", "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}}
@@ -7273,11 +7277,13 @@ when an older run or `--uninstall` writes a file that is there or marks an unins
   when the checkout has uncommitted changes. A new file that Git does not ignore is a change. It is also null when the
   commit changed while `--all` ran, because the build can then hold files of two commits.
 - `souls` has the checksum of each `SOUL.md` that the run wrote or found equal to the one of the repository. For one that
-  the run kept, it has the older checksum. Without an older one, the profile is not in `souls`.
+  the run kept, it has the older checksum. Without an older one, the profile is not in `souls`. A profile that is no role
+  any more keeps its checksum (section 12.71).
 - `--uninstall` with `--all` removes the file and says `remove <target>/issue-flow/applied.json`. When the tracked plugin is there, section 12.71 holds instead.
 
 **A run that stops halfway.** Directly before the first rename, and before a new profile, `--all` and `--update` write
-`applied.json` without a commit and with the key `unfinished`:
+`applied.json` without a commit and with the key `unfinished`. Section 12.71 adds the keys `guards` and `skills` to the file
+and to `unfinished`. The form without them:
 
 ```
 {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}, "unfinished": {"restart": true, "souls": {"if-pm": "<sha256>"}}}
@@ -7287,6 +7293,8 @@ when an older run or `--uninstall` writes a file that is there or marks an unins
 - `unfinished.restart` is true when this run changes a `.py` file of a plugin (section 12.71). It is also true when an `unfinished`
   before it had true.
 - `unfinished.souls` has the checksum of each `SOUL.md` that this run is going to write.
+- `unfinished.guards` follows the same rule for the guard entries. `unfinished.skills` has the older names of the skills and
+  the new ones together (section 12.71).
 - A run that ends well writes the file without `unfinished`. Its last line asks for the restart also when
   `unfinished.restart` was true.
 - A `SOUL.md` counts as not edited when its checksum is in `souls` or in `unfinished.souls`. When the file in place has the
@@ -7297,7 +7305,8 @@ after a way back to the older commit.
 
 **A call of `hermes` that fails.** The older runs report it and exit with 0. A run with `--all` or `--update` reports it
 in the same way, does the rest, leaves the unfinished `applied.json` and exits with 1. The next run does the calls for the
-guards and the toolsets again. The model of a new profile is not set again: the ACTION line of the failed run has the command.
+guards and the toolsets again. A guard list that cannot be read, or that does not read back, is a failed call too
+(section 12.71). The model of a new profile is not set again: the ACTION line of the failed run has the command.
 The last line on stderr is one of these, with the first text of section 12.71. It has no full stop at its end, because `projects.py` puts it into a sentence:
 
 ```
@@ -7321,8 +7330,11 @@ A profile with other `pre_tool_call` hooks is not a failed call. The run prints 
 - A `SOUL.md` that has the checksum in `applied.json` was not edited, so it is replaced. Another one that differs stays,
   with the line of the older run and a line `OPEN: ` (section 12.71). When `applied.json` cannot be read, each `SOUL.md` that differs stays.
 - A guard entry in `config.yaml` that differs follows the same rule. It has its checksum in `guards` (section 12.71).
-- After the first rename come all files, and then the calls of `hermes` for the guards and the toolsets.
-- It enables no plugin and never restarts the gateway. It prints the SUMMARY lines and no steps by hand.
+- The guard lists are read with `hermes` after the checks and before FILE, so before the first write. A dry run reads them
+  too (section 12.71).
+- After the first rename come all files, and then the calls of `hermes` that write the guards and the toolsets.
+- It enables no plugin and never restarts the gateway. It prints the SUMMARY lines and then the lines `OPEN: ` (section
+  12.71). It leaves out the steps by hand that `--all` prints after the SUMMARY lines.
 
 | Stop | The line on stderr, after `install.sh: stopped, nothing was changed: ` |
 |---|---|
@@ -7358,7 +7370,8 @@ issue-flow <sha7> is installed. No restart is needed.
 ```
 
 "Changed" means the `.py` files of both plugins (section 12.71), compared with what was there before the run. A first
-install counts as changed, and so does an `unfinished.restart` that was true. Without a commit, the text has `without a
+install counts as changed, and so does an `unfinished.restart` that was true. An oversight plugin that was not installed
+before does not count (section 12.71). Without a commit, the text has `without a
 commit` in place of `<sha7>`. A dry run has the last line `[dry-run] write <target>/issue-flow/applied.json`.
 
 #### Options that do not go together
@@ -8210,7 +8223,7 @@ The output in 12.69 is of a run before this section and has the older text.
   of `hermes`. An edited entry with `--update` and then with `--all`. `timeout` and `fail_closed`. The older run. A failed run, a second one, and a
   way back. A list that cannot be read, also after a failed run, a warning beside it, and a write that does not read back. A name in a comment.
   A profile without a role, with each of its two checksums in place. An `applied.json` of 12.65.
-- `GoneSkills`: a skill that is removed, one that is renamed, a way back, a way back after two failed runs, and a killed run. A skill of the
+- `GoneSkills`: a skill that is removed, one that is renamed (with `--update` and with `--all`), a way back, a way back after two failed runs, and a killed run. A skill of the
   operator stays each time. A record with `../x`, an empty name, `.` and other broken names changes nothing.
 - `OlderRunsAndTheRecord`: both runs with a change, with the output compared to a run without the file. The record before the first change. A run
   without a change, a dry run, a broken file, and `--force-soul`.
