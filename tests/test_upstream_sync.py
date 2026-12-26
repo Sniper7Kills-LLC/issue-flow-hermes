@@ -343,6 +343,34 @@ class SerializeTest(unittest.TestCase):
                          ("https://example.invalid/r", "v1", "abc"))
 
 
+def is_top_of_git_worktree(path):
+    result = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+                            capture_output=True, text=True)
+    return result.returncode == 0 and Path(result.stdout.strip()).resolve() == path.resolve()
+
+
+@unittest.skipUnless(is_top_of_git_worktree(ROOT),
+                     "the tests do not run in a git worktree, so there are no tracked files")
+class RealTreeTest(unittest.TestCase):
+    """Run `--check` on the repository of the tests (contract 12.49)."""
+
+    def test_the_repository_passes_the_check(self):
+        self.assertEqual(run_main(["--check", "--root", str(ROOT)]), (0, ""))
+
+    def test_the_check_fails_on_a_tracked_test_file_with_no_lock_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "tree"
+            for path in upstream_sync.tracked_files(ROOT):
+                target = tree / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / path, target)
+            (tree / "tests" / "test_without_entry.py").write_text("# no lock entry\n")
+            init_repo(tree)
+            self.assertEqual(run_main(["--check", "--root", str(tree)]),
+                             (1, "upstream_sync: tracked file has no lock entry: "
+                                 "tests/test_without_entry.py\n"))
+
+
 class RealLockTest(unittest.TestCase):
     """Read the repository's own `upstream.lock`. Offline; needs no upstream clone."""
 

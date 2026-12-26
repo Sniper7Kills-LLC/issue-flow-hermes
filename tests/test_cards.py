@@ -2491,6 +2491,24 @@ class CheckBriefTest(GuardCase):
         self.assertEqual(second["warnings"], warnings)
         self.assertEqual(len(self.hermes()["cards"]), 2)
 
+    def test_warns_about_a_numbered_item_point_or_step_and_the_finding(self):
+        self.write_check_brief(criteria=(
+            "  1. The texts of item 4 are there.\n"
+            "  2. Point 2 holds.\n"
+            "  3. It does step 3.\n"
+            "  4. It fixes the finding.\n"
+            "  5. A line item, two points and the steps and the findings stay.\n"
+            "  6. `item 4` and `the finding` are words in code marks.\n"
+            "  7. The subitem 4 and the checkpoint 2 pass.\n"))
+        warnings = [f"criterion {n} points at text that the checker does not have: \"{word}\""
+                    for n, word in ((1, "item 4"), (2, "Point 2"), (3, "step 3"),
+                                    (4, "the finding"))]
+        out = self.ok("check", "--issue", "19", "--head-sha", self.sha,
+                      "--brief-file", str(self.brief))
+        self.assertEqual(out["warnings"], warnings)
+        self.assertEqual(out["card"], "t_00000001")
+        self.assertEqual(len(self.hermes()["cards"]), 1)
+
     def test_has_no_warnings_key_without_a_warning(self):
         self.write_check_brief()
         for extra in ((), ("--second",)):
@@ -3319,6 +3337,198 @@ class FollowUpTextTest(unittest.TestCase):
         text = self.text("references", "worktrees.md")
         self.assert_in(text, "`cards.py requeue --card <card>`")
         self.assertLess(text.index("reclaim <card>"), text.index("cards.py requeue"))
+
+    def test_stage_b_names_the_refusal_of_the_worker_limit(self):
+        self.assert_in(
+            self.text("SKILL.md"),
+            "`cards.py` refuses a command that queues a worker with exit code 4 when "
+            "`concurrency` other `if-worker` cards are `ready` or `running`: `limit: <count> "
+            "worker cards are ready or running, and concurrency is <n>; wait for one of them "
+            "and run the same command again`.",
+            "It does not count the cards in `review`, so you still count those yourself.")
+
+
+class WorkerLimitCase(GuardCase):
+    """Contract 12.49. `concurrency` of the project against the `if-worker` cards of the board."""
+
+    COMMANDS = ("launch", "launch --fix", "rework", "answer", "checkpoint", "escalate",
+                "step-up", "requeue")
+
+    def limit(self, committed=None, local=None):
+        base = {"forge": {"type": "github"}}
+        if committed is not None:
+            base["concurrency"] = committed
+        (self.project / ".issue-flow.json").write_text(json.dumps(base))
+        path = self.project / ".issue-flow.local.json"
+        if local is not None:
+            path.write_text(json.dumps({"concurrency": local}))
+        elif path.exists():
+            path.unlink()
+
+    def reset(self):
+        """Forget the board, the forge and the logs of an earlier subtest."""
+        self.set_hermes(cards={}, keys={})
+        self.set_gh(labels=["status:ready"], comments=[])
+        for path in (self.hermes_log, self.gh_log):
+            if path.exists():
+                path.unlink()
+        shutil.rmtree(self.project / ".worktrees", ignore_errors=True)
+        git(self.project, "worktree", "prune")
+
+    def others(self, count, status="running", assignee="if-worker"):
+        have = len(self.hermes()["cards"])
+        for i in range(have, have + count):
+            self.add_card(f"t_other{i:02d}", status=status, assignee=assignee,
+                          branch_name=f"issue/{100 + i}-x")
+
+    def command(self, name):
+        """Put the card of the command on the board and return the arguments."""
+        if name.startswith("launch"):
+            return [*name.split(), "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                    "--brief-file", str(self.brief)]
+        status = {"answer": "blocked", "requeue": "ready"}.get(name, "review")
+        model = "m-light" if name == "step-up" else None
+        card = self.add_card(status=status, assignee="if-worker", model_override=model)
+        if name == "requeue":
+            # Without a recent pull request URL `requeue` has nothing to write.
+            self.patch_card(card, comments=[{"author": "w", "body": f"opened {PR_URL}",
+                                             "created_at": int(time.time()) - 5}])
+            return ["requeue", "--card", card]
+        note = self.work / "note.md"
+        note.write_text("use option B\n")
+        extra = {"rework": ["--findings-file", str(note)],
+                 "answer": ["--text-file", str(note), "--status", "status:in-progress"],
+                 "checkpoint": ["--remaining", "the tests"],
+                 "escalate": ["--reason", "too hard"],
+                 "step-up": ["--reason", "too weak"]}[name]
+        return [name, "--issue", "19", "--card", card, *extra]
+
+    def message(self, count, limit):
+        return (f"limit: {count} worker cards are ready or running, and concurrency is {limit}; "
+                "wait for one of them and run the same command again")
+
+
+class WorkerLimitTest(WorkerLimitCase):
+    def setUp(self):
+        super().setUp()
+        self.write_settings(modelLight="m-light", modelStandard="m-std", modelStrong="m-strong")
+
+    def test_each_command_is_refused_at_the_limit_and_writes_nothing(self):
+        for name in self.COMMANDS:
+            with self.subTest(command=name):
+                self.reset()
+                self.limit(committed=3)
+                argv = self.command(name)
+                self.others(2, status="running")
+                self.others(1, status="ready")
+                self.assert_fails(self.cli(*argv), self.message(3, 3), code=4)
+                self.assertEqual(self.hermes_writes(), [])
+                self.assertEqual(self.gh_writes(), [])
+                self.assertFalse((self.project / ".worktrees").exists())
+
+    def test_each_command_runs_with_one_card_less(self):
+        for name in self.COMMANDS:
+            with self.subTest(command=name):
+                self.reset()
+                self.limit(committed=3)
+                argv = self.command(name)
+                self.others(2)
+                self.ok(*argv)
+                self.assertTrue(self.hermes_writes())
+
+    def test_a_count_above_the_limit_is_refused(self):
+        self.limit(committed=1)
+        argv = self.command("rework")
+        self.others(2)
+        self.assert_fails(self.cli(*argv), self.message(2, 1), code=4)
+
+    def test_the_card_of_the_command_does_not_count(self):
+        for name in ("rework", "answer", "checkpoint", "escalate", "step-up", "requeue"):
+            with self.subTest(command=name):
+                self.reset()
+                self.limit(committed=1)
+                self.ok(*self.command(name))
+
+    def test_checker_verifier_and_waiting_or_finished_cards_do_not_count(self):
+        self.limit(committed=1)
+        argv = self.command("rework")
+        self.others(1, status="running", assignee="if-checker")
+        self.others(1, status="ready", assignee="if-verifier")
+        for status in ("review", "blocked", "done", "todo"):
+            self.others(1, status=status)
+        self.ok(*argv)
+
+    def test_a_second_launch_of_an_open_card_answers_as_before_at_the_limit(self):
+        for name in ("launch", "launch --fix"):
+            with self.subTest(command=name):
+                self.reset()
+                self.limit(committed=2)
+                argv = self.command(name)
+                first = self.ok(*argv)
+                self.others(2)
+                self.assertEqual(self.ok(*argv), first)
+
+    def test_a_second_launch_of_a_done_card_keeps_its_message_at_the_limit(self):
+        self.limit(committed=1)
+        argv = self.command("launch")
+        card = self.ok(*argv)["card"]
+        state = self.hermes()
+        state["cards"][card]["task"]["status"] = "done"
+        self.set_hermes(**state)
+        self.others(1)
+        self.assert_fails(self.cli(*argv),
+                          f"create card: card {card} of issue 19 is done; archive it "
+                          "(`hermes kanban archive`) before a new launch")
+
+    def test_the_local_file_wins(self):
+        argv = self.command("rework")
+        self.others(1)
+        self.limit(committed=3, local=1)
+        self.assert_fails(self.cli(*argv), self.message(1, 1), code=4)
+        self.limit(committed=1, local=2)
+        self.ok(*argv)
+
+    def test_a_local_file_without_the_key_leaves_the_committed_value(self):
+        argv = self.command("rework")
+        self.others(1)
+        self.limit(committed=1)
+        (self.project / ".issue-flow.local.json").write_text('{"batchSize": 2}')
+        self.assert_fails(self.cli(*argv), self.message(1, 1), code=4)
+
+    def test_without_the_key_or_both_files_there_is_no_limit(self):
+        for files in ("no key", "no files"):
+            with self.subTest(files=files):
+                self.reset()
+                self.limit()
+                if files == "no files":
+                    (self.project / ".issue-flow.json").unlink()
+                argv = self.command("requeue")
+                self.others(9)
+                self.ok(*argv)
+                self.assertNotIn("list", [c[0] for c in self.hermes_calls()])
+
+    def test_a_bad_value_names_the_file_and_writes_nothing(self):
+        argv = self.command("rework")
+        for value in (0, "3", True, 2.5):
+            for name, keys in ((".issue-flow.json", {"committed": value}),
+                               (".issue-flow.local.json", {"committed": 3, "local": value})):
+                with self.subTest(value=value, file=name):
+                    self.limit(**keys)
+                    self.assert_fails(
+                        self.cli(*argv),
+                        f"limit: concurrency in {name} is not a whole number of 1 or more")
+                    self.assertEqual(self.hermes_writes(), [])
+
+    def test_answer_that_only_sets_the_label_is_not_refused(self):
+        self.limit(committed=1)
+        note = self.work / "note.md"
+        note.write_text("use option B\n")
+        card = self.add_card(status="running", assignee="if-worker")
+        self.patch_card(card, comments=[{"author": "pm", "body": "use option B"}])
+        self.others(1)
+        self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(note),
+                "--status", "status:in-review")
+        self.assertEqual(self.hermes_writes(), [])
 
 
 if __name__ == "__main__":
