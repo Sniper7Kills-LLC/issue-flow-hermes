@@ -5,9 +5,11 @@ the real discord.py. The fake Discord, the fake model and the class that starts 
 Hermes (`tests/fakes`, `tests/e2e/core/platforms`). All of them listen on 127.0.0.1. All ids and texts are made up.
 """
 
-import asyncio
+import contextlib
+import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -35,20 +37,32 @@ USER = "200000000000000111"
 PROJECT, FREE, NORMAL = "1300000000000000010", "1300000000000000020", "1300000000000000030"
 NAMES = {PROJECT: "#project", FREE: "#free", NORMAL: "#normal"}
 PROMPT = "PROMPT OF THE PROJECT CHANNEL"
+ROUTES = [{"name": "project", "platform": "discord", "guild_id": GUILD, "chat_id": PROJECT, "profile": "if-pm"}]
+STRANGER = "200000000000000222"
 
 
 def title(text):
     print(f"\n== {text}", flush=True)
 
 
+class Discord(discord_standin.DiscordStandin):
+    """The fake Discord. After a new connection it names the open threads, as the real one does (GUILD_CREATE)."""
+
+    def _guild_payload(self):
+        payload = super()._guild_payload()
+        channels = payload["channels"]
+        return {**payload, "channels": [c for c in channels if "thread_metadata" not in c],
+                "threads": [c for c in channels if "thread_metadata" in c]}
+
+
 class Rig:
     """One gateway with one configuration, in a home of its own."""
 
-    def __init__(self, name, discord=None, plugin=None, route=True, batch="0"):
+    def __init__(self, name, discord=None, plugin=None, route=True, batch="0", pm=None):
         self.root = SPIKE / name
         self.home = self.root / "home" / ".hermes"
         self.pm = self.home / "profiles" / "if-pm"
-        self.discord = discord_standin.DiscordStandin()
+        self.discord = Discord()
         for channel, label in NAMES.items():
             self.discord.add_text_channel(channel, label[1:])
         self.discord.user(USER)["_in_guild"] = True
@@ -60,9 +74,7 @@ class Rig:
         extra = {"require_mention": True, "free_response_channels": [PROJECT, FREE],
                  "channel_prompts": {PROJECT: PROMPT}, **(discord or {})}
         config = {"discord": extra, "platforms": {"discord": {"enabled": True}},
-                  "gateway": {"multiplex_profiles": True, "profile_routes": [
-                      {"name": "project", "platform": "discord", "guild_id": GUILD, "chat_id": PROJECT,
-                       "profile": "if-pm"}] if route else []}}
+                  "gateway": {"multiplex_profiles": True, "profile_routes": ROUTES if route else []}}
         env = {"DISCORD_BOT_TOKEN": self.discord.token, "DISCORD_ALLOWED_USERS": USER,
                "DISCORD_COMMAND_SYNC_POLICY": "bulk", "DISCORD_TEXT_BATCH_DELAY_SECONDS": batch,
                "DISCORD_TEXT_BATCH_SPLIT_DELAY_SECONDS": batch,
@@ -72,18 +84,42 @@ class Rig:
                                         ready=lambda: bool(self.discord.sessions()
                                                            and self.discord.calls_of("bulk_commands")))
         write_hermes_home(self.pm, self.model.base_url)
+        # /new asks before it runs, and nobody clicks here.
+        self.configure(self.pm, approvals={"destructive_slash_confirm": False}, **(pm or {}))
         (self.home / "SOUL.md").write_text("SOUL OF default\n", encoding="utf-8")
         (self.pm / "SOUL.md").write_text("SOUL OF if-pm\n", encoding="utf-8")
         for home in plugin or ():
             self.add_plugin(self.home if home == "default" else self.pm)
 
-    def add_plugin(self, home):
-        folder = home / "plugins" / "spike-channels"
-        shutil.copytree(HERE / "channels-plugin", folder)
-        (folder / "bound.json").write_text(json.dumps({PROJECT: None}), encoding="utf-8")
+    @staticmethod
+    def configure(home, **blocks):
         config = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
-        config["plugins"] = {"enabled": ["spike-channels"]}
+        for key, block in blocks.items():
+            config[key] = {**(config.get(key) or {}), **block}
         (home / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    def add_plugin(self, home):
+        shutil.copytree(HERE / "channels-plugin", home / "plugins" / "spike-channels")
+        self.bind(home, None)
+        self.configure(home, plugins={"enabled": ["spike-channels"]})
+
+    @staticmethod
+    def bind(home, project):
+        (home / "plugins/spike-channels/bound.json").write_text(json.dumps({PROJECT: project}), encoding="utf-8")
+
+    def command(self, channel, text, seconds=5):
+        """A slash command as text. Hermes answers it without the model."""
+        before = {m["id"] for m in self.discord.messages.values()}
+        self.post(channel, text)
+        time.sleep(seconds)
+        for message in list(self.discord.messages.values()):
+            if message["id"] not in before and message["author"]["id"] == BOT:
+                print(f"{text}: " + " / ".join(message["content"].split("\n"))[:200])
+
+    def restart(self):
+        self.gateway.stop()
+        self.discord.calls.clear()
+        self.gateway.start()
 
     def __enter__(self):
         self.gateway.start()
@@ -100,9 +136,9 @@ class Rig:
             return NAMES[channel]
         return "thread of " + NAMES[self.discord.channels[channel]["parent_id"]]
 
-    def post(self, channel, text, mention=False, reply_to=None, ping=False):
+    def post(self, channel, text, mention=False, reply_to=None, ping=False, user=USER):
         """One message of a person. `ping`: a reply that notifies the bot, without its name in the text."""
-        body = self.discord.inbound_message(channel, USER, (f"<@{BOT}> " if mention else "") + text,
+        body = self.discord.inbound_message(channel, user, (f"<@{BOT}> " if mention else "") + text,
                                             mentions=[BOT] if mention or ping else [], dispatch=False)
         if reply_to:
             body.update(type=19, message_reference={"message_id": reply_to["id"], "channel_id": channel,
@@ -142,7 +178,7 @@ class Rig:
         everything = json.dumps(body["messages"])
         users = [Director._text(m) for m in body["messages"] if m["role"] == "user"]
         soul = "if-pm" if "SOUL OF if-pm" in system else "default" if "SOUL OF default" in system else "?"
-        tokens = [t for u in users for t in __import__("re").findall(r"\[in:(m\d+)\]", u)]
+        tokens = [t for u in users for t in re.findall(r"\[in:(m\d+)\]", u)]
         return f"profile {soul}; channel prompt {'yes' if PROMPT in everything else 'no'}; messages of the person {tokens}"
 
     # ---- what is stored --------------------------------------------------------------------------
@@ -215,6 +251,8 @@ def part_plugin():
         rig.send("a reply to the bot, with its name", PROJECT, reply_to=first, mention=True)
         rig.send("a mention in a free channel without a project", FREE, mention=True)
         rig.send("a mention in a normal channel", NORMAL, mention=True)
+        rig.discord.user(STRANGER)["_in_guild"] = True
+        rig.send("a mention of a person who is not allowed", PROJECT, seconds=5, mention=True, user=STRANGER)
         rig.sessions()
 
         title("plugin 3: a mention while the channel answers another message")
@@ -249,11 +287,7 @@ def part_plugin():
 # ---- question 5 to 9: the project -------------------------------------------------------------------
 def file_chat(rig, home, session_id, project):
     """File a chat from a process outside the gateway: the gateway method `session.mutate`."""
-    code = ("import asyncio,json,sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);"
-            "import importlib.util as u;s=u.spec_from_file_location('p',sys.argv[1]+'/channels-plugin/__init__.py');"
-            "m=u.module_from_spec(s);s.loader.exec_module(m);"
-            "print(json.dumps(asyncio.run(m.file_session(Path(sys.argv[2]),sys.argv[3],sys.argv[4]))))")
-    done = subprocess.run([sys.executable, "-c", code, str(HERE), str(home), session_id, project], text=True,
+    done = subprocess.run([sys.executable, str(HERE / "gateway_call.py"), "file", session_id, project], text=True,
                           capture_output=True, timeout=60, env=dict(os.environ, HERMES_HOME=str(home)))
     print(f"session.mutate sidebar project_membership {project}: "
           + (done.stdout.strip() or (done.stderr.strip().splitlines() or ["?"])[-1]).replace(session_id, "<chat>"))
@@ -261,16 +295,8 @@ def file_chat(rig, home, session_id, project):
 
 def tree(rig):
     """What the project list of the app gets: the gateway method `projects.tree`."""
-    code = ("import asyncio,json,os;from pathlib import Path\n"
-            "from hermes_cli.gateway_client import connect_gateway\n"
-            "from hermes_cli.gateway_runtime import discover_gateway_endpoint\n"
-            "async def main():\n"
-            "    end=discover_gateway_endpoint(Path(os.environ['HERMES_HOME'])).endpoint\n"
-            "    async with connect_gateway(endpoint=end) as c:\n"
-            "        print(json.dumps(await c.rpc('projects.tree', preview_limit=10)))\n"
-            "asyncio.run(main())\n")
-    done = subprocess.run([sys.executable, "-c", code], text=True, capture_output=True, timeout=60,
-                          env=dict(os.environ, HERMES_HOME=str(rig.pm)))
+    done = subprocess.run([sys.executable, str(HERE / "gateway_call.py"), "tree"], text=True, capture_output=True,
+                          timeout=60, env=dict(os.environ, HERMES_HOME=str(rig.pm)))
     if done.returncode:
         print("projects.tree: " + done.stderr.strip().splitlines()[-1])
         return
@@ -278,6 +304,15 @@ def tree(rig):
         count = node.get("sessionCount", node.get("session_count"))
         print(f"projects.tree: {node.get('label') or node.get('name')}: {count} chats, "
               f"sources {[s.get('source') for s in node.get('previewSessions') or node.get('preview_sessions') or []]}")
+
+
+def compress(rig):
+    print("twelve long messages")
+    with contextlib.redirect_stdout(io.StringIO()):
+        for _ in range(12):
+            rig.send("no mention", PROJECT, "word " * 350)
+    rig.command(PROJECT, "/compress", seconds=8)
+    rig.send("after /compress", PROJECT)
 
 
 def part_project():
@@ -308,39 +343,42 @@ def part_project():
         folder_of_turn()
         print("   the system prompt is the same: %s" % (rig.director.requests[f"m{rig.count}"][0]["messages"][0] == before))
 
-        title("project 2: a compression, /new, and a thread")
-        for _ in range(4):
-            rig.send("no mention", PROJECT, "word " * 200)
-        rig.post(PROJECT, "/compress")
-        time.sleep(6)
-        rig.send("after /compress", PROJECT)
+        title("project 2: a compression in the same chat (the default), /new, and a thread")
+        compress(rig)
         rig.sessions()
-        rig.post(PROJECT, "/new")
-        time.sleep(3)
+        rig.command(PROJECT, "/new")
         rig.send("after /new", PROJECT)
         rig.send("a mention", PROJECT, mention=True)
         rig.sessions()
 
         title("project 3: the hook on_session_start files each new chat")
-        (rig.pm / "plugins/spike-channels/bound.json").write_text(json.dumps({PROJECT: project}), encoding="utf-8")
-        rig.post(PROJECT, "/new")
-        time.sleep(3)
+        rig.bind(rig.pm, project)
+        rig.command(PROJECT, "/new")
         rig.send("after /new", PROJECT)
-        rig.send("a mention", PROJECT, mention=True)
-        time.sleep(2)
+        thread = rig.send("a mention", PROJECT, mention=True)["channel_id"]
+        time.sleep(3)
         rig.sessions()
         for line in rig.calls(rig.pm)[-6:]:
             print("   " + line)
         tree(rig)
 
         title("project 4: a restart of the gateway")
-        rig.gateway.stop()
-        rig.discord.calls.clear()
-        rig.gateway.start()
+        rig.restart()
         rig.send("no mention, after the restart", PROJECT)
+        rig.send("no mention, in the thread, after the restart", thread)
         rig.sessions()
 
-    title("project 5: the gateway has not loaded the route")
+    title("project 5: a compression that makes a new chat (compression.in_place off)")
+    with Rig("project-rotate", plugin=["if-pm"], pm={"compression": {"in_place": False}}) as rig:
+        rig.hermes("project", "create", "Demo", str(folder), "--slug", "demo", profile="if-pm")
+        project = next(w[1:-1] for w in rig.hermes("project", "show", "demo", profile="if-pm").stdout.split()
+                       if w.startswith("["))
+        rig.bind(rig.pm, project)
+        compress(rig)
+        time.sleep(2)
+        rig.sessions()
+
+    title("project 6: the gateway has not loaded the route")
     with Rig("no-route", route=False) as rig:
         rig.hermes("project", "create", "Demo", str(folder), "--slug", "demo", profile="if-pm")
         project = next(w[1:-1] for w in rig.hermes("project", "show", "demo", profile="if-pm").stdout.split()
@@ -348,6 +386,11 @@ def part_project():
         rig.send("no mention", PROJECT)
         rig.sessions()
         file_chat(rig, rig.home, rig.rows(rig.home)[-1]["id"], project)
+        print("the route is written, and the gateway starts again")
+        rig.configure(rig.home, gateway={"profile_routes": ROUTES})
+        rig.restart()
+        rig.send("no mention, after the restart", PROJECT)
+        rig.sessions()
 
 
 print("Hermes: " + json.loads((Path(sys.modules["hermes_yaml"].__file__).parent / "install-stamp.json")

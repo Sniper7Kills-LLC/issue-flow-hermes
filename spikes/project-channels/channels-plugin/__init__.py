@@ -72,11 +72,12 @@ async def file_session(home, session_id, project):
 
 def register(ctx):
     def new_session(session_id, platform="", **_):
-        row = ctx.sessions.get(session_id) or {}
-        note("on_session_start platform=%s chat_id=%s thread_id=%s" % (platform, row.get("chat_id"), row.get("thread_id")))
-        origin = json.loads(row.get("origin_json") or "{}")
+        # The hook gets no channel, and `ctx.sessions.get` does not give one. The context of the turn has it.
+        from gateway.session_context import get_session_env
+        chat, parent = get_session_env("HERMES_SESSION_CHAT_ID"), get_session_env("HERMES_SESSION_PARENT_CHAT_ID")
+        note("on_session_start platform=%s chat=%s parent=%s" % (platform, chat or None, parent or None))
         projects = bound()
-        project = projects.get(row.get("chat_id")) or projects.get(origin.get("parent_chat_id"))
+        project = projects.get(chat) or projects.get(parent)
         if platform != "discord" or not project:
             return
         from hermes_constants import get_hermes_home
