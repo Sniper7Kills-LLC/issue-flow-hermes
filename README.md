@@ -266,12 +266,38 @@ that has a specification gets a **Spec** control on its row.
   Comments are written to `docs/specs/review-comments.md` in the project, which is the file
   the planner reads on its next round. You can remove a comment of yours while it is open.
 - The view ends with the text to give the PM: that you left comments and it should revise,
-  or that the specification is approved.
+  or that the specification is approved. The state of the plan is in
+  `docs/specs/planning.json`, so a new PM chat can go on when the old one is gone.
 
 ![The comment panel and the text for the PM](docs/images/projects-spec-comments.png)
 
 The view never renders, commits or pushes anything. When the rendered pages are older than
 the markdown it says so; the PM renders again on its next round.
+
+#### From an approved plan to its projects
+
+An idea is planned by a team in a room, on the **Ideas** tab. When you approve its plan, the
+page makes the projects:
+
+1. **Show what will be made** lists each repository of the plan: its client, its visibility and
+   what happens to it. Nothing is written yet.
+2. **Make the projects on** chooses the machine. It is there when this host has a saved SSH
+   machine ([Two machines](#two-machines)).
+3. **Create the projects (N)** asks once more. Then it creates the repositories on GitHub, puts
+   the plan into the first commit of each one, and registers the projects. When a run stops
+   halfway, **Continue** makes what is left.
+
+Each repository gets its own part of the plan under `docs/specs/`, and a read-only copy of the
+whole plan under `docs/specs/program/`.
+
+**Change the spec** is the way to change an approved plan. The team revises it, you approve it
+again, and **Update the projects** replaces the copies. The same from the command line:
+
+```bash
+python3 $P idea hand-off --slug <idea> --dry-run
+python3 $P idea hand-off --slug <idea>
+python3 $P idea amend --slug <idea> --text "<the change>"
+```
 
 #### Settings
 
@@ -475,9 +501,8 @@ $0.03. The PM session is not in these numbers and costs more than its cards.
 
 ## Limits
 
-- **Not shown in a live run yet:** a rework round after a failed independent check; a
-  worker question answered by the operator; the light-to-standard step; a fix worker; the
-  project review with its three roles; the planning skills.
+- **Not shown in a live run yet:** the light-to-standard step; the project review with its
+  three roles; the hand-off of a plan; a transfer between two machines; the oversight agent.
 - **Gitea:** the command forms come from the upstream reference only. Nothing ran against
   a Gitea server.
 - **Events:** a card created through the CLI does not wake the PM session. The PM waits
