@@ -1167,8 +1167,8 @@ class ReadmeInstallTest(TextCase):
                 "| You edited a `SOUL.md` (point 2 says what does not count as edited) |",
                 "| You have a skill of your own in a profile, and a new version has a skill with the same name |",
                 "| Give your folder another name, below `~/.hermes/profiles/<name>/skills/`. Then run "
-                "`bash ~/.hermes/plugins/issue-flow/install.sh --all`. Without the new name, this run and an uninstall "
-                "delete your folder |",
+                "`bash ~/.hermes/plugins/issue-flow/install.sh --all`. Without the new name, this run deletes your "
+                "folder. An uninstall keeps it |",
                 "| Nobody approved the guard of a profile that a gateway serves: `if-pm`, `if-interviewer` and the six "
                 "roles of a planning room |",
                 "| A new version has another `timeout` or `fail_closed` for a guard |",

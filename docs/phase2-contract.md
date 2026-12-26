@@ -8375,7 +8375,8 @@ if-pm: remove skill old-name
 - It goes away by one rename into the build folder (12.65). The new skills are in place before that.
 - A skill that the record does not name is not removed. `--update` does not replace it either, also when this version has a skill with the
   same name. `--all` by hand does (section 12.75).
-- `--uninstall` removes the skills of the record too (section 12.73).
+- `--uninstall` removes the skills of the record too (section 12.73). It keeps a skill of the operator that has the name of one of this version
+  (section 12.78).
 - A record that somebody broke leads to no other folder. A name counts only when the whole of it matches `[a-z0-9][a-z0-9_-]*`, and a profile
   only when it matches `if-[a-z0-9-]+`. Any other name is left out.
 
@@ -8393,7 +8394,8 @@ before their first change of the target. The other keys stay, but for what secti
 
 #### Uninstall beside the tracked plugin
 
-When `<target>/plugins/issue-flow` is there, each run with `--uninstall` writes this `applied.json` before its first removal:
+When `<target>/plugins/issue-flow` is there, each run with `--uninstall` writes this `applied.json` before its first removal. When the older record
+has the key `skills`, the new one has it too: first with the names of the skills, and with `{}` after the skills are gone (section 12.78).
 
 ```
 {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "uninstalled": true}
@@ -8416,7 +8418,7 @@ ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p 
 
 - `--all` installs, and its `applied.json` has no `uninstalled`. The older runs install and keep `uninstalled`. Their last line says so (section 12.75).
 - Without the tracked plugin, `--uninstall` behaves as in 12.65.
-- Section 12.73 changes how each run with `--uninstall` removes a guard entry and the skills.
+- Section 12.73 changes how each run with `--uninstall` removes a guard entry and the skills. Section 12.78 says which skills stay.
 
 #### The restart
 
@@ -8716,7 +8718,8 @@ if-pm: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call i
 #### The skills of the record
 
 `--uninstall` and `--all --uninstall` read `applied.json` before they replace or remove it. For each role, they remove its skills of this version, and
-each skill that `skills` or `unfinished.skills` names. The line is the one of the other skills:
+each skill that `skills` or `unfinished.skills` names. A folder with the name of a skill of this version that issue-flow did not place stays
+(section 12.78). The line is the one of the other skills:
 
 ```
 if-pm: remove skill <profile>/skills/old-name
@@ -8725,8 +8728,8 @@ if-pm: remove skill <profile>/skills/old-name
 - The name check is the one of 12.71. A record with `../x` or an empty name removes nothing. A skill that the record does not name stays.
 - `skills=` and `removed=` in the SUMMARY line count such a skill when its folder is there.
 - A profile that is no role any more keeps its skills, as in 12.71.
-- `--dashboard-plugin --uninstall` removes no skill. Beside the tracked plugin it replaces the record (12.71), so a later `--uninstall` does not know
-  the recorded skills. `--all --uninstall` does both in one run.
+- `--dashboard-plugin --uninstall` removes no skill. Beside the tracked plugin it replaces the record (12.71) and keeps the names of the skills
+  (section 12.78). So a later `--uninstall` still knows them.
 
 #### Tests
 
@@ -8862,8 +8865,8 @@ OPEN: the skill <name> of <profile> is not from issue-flow and stays; this versi
 - `unfinished.skills` never names such a skill when the run writes it. `--all` adds the name directly after it replaced the folder. So a run that
   stops before that leaves the folder to the operator, and one that stops after it does not forget the skill.
 - An `applied.json` without the key `skills` says nothing about the folder. Then `--update` replaces it, as before.
-- `--uninstall` removes each skill of this version by its name, also this folder (12.73). So the operator gives his folder another name first.
-  The README says this.
+- `--uninstall` leaves this folder too, and removes only the skills that issue-flow placed (section 12.78). The operator gives his folder another
+  name only before `--all` by hand. The README says this.
 
 #### The lock
 
@@ -9009,4 +9012,85 @@ Reserved for issue #154. Not built yet.
 
 ### 12.78 install.sh --uninstall deletes a skill of the operator that --update kept
 
-Reserved for issue #155. Not built yet.
+This section extends 12.71, 12.73 and 12.75. It holds for `--uninstall` and `--all --uninstall`, and for the record that
+`--dashboard-plugin --uninstall` writes.
+
+**Causes** (issue #155):
+
+1. `--uninstall` removed each skill of this version by its name. It did not look whether issue-flow had placed the folder. So it deleted a
+   skill of the operator that `--update` had kept (12.75), without a word.
+2. Beside the tracked plugin, each `--uninstall` replaced the record at its start and dropped `skills`. So a run after a stop, or after
+   `--dashboard-plugin --uninstall`, did not know which skills are from issue-flow.
+
+#### Which skills an uninstall removes
+
+When `applied.json` has the key `skills`, the run looks at each folder `<profile>/skills/<name>` at its start:
+
+| The folder | What happens |
+|---|---|
+| `skills` or `unfinished.skills` names it for this profile | It is removed, also when somebody edited it |
+| Not named, and equal to the skill of this version | It is removed |
+| Not named, and different from the skill of this version with that name | It stays, with the line below |
+| Not named, and this version has no skill with that name | It stays, without a line, as before |
+
+```
+if-pm: skill <name> is not from issue-flow and stays
+```
+
+- The line stands before the lines of the skills that are removed. A dry run prints it with `[dry-run] ` in front.
+- In the SUMMARY line, `skill=` has the word `kept`: `removed+kept`, or `kept` alone when the run removed no skill of this profile. `skills=`
+  and `removed=` do not count the folder. Both rules are the ones of `--update` (12.75).
+- The run builds a skill of this version only when it must compare it. It does so before its first change. A build that fails stops the run there.
+- Without `applied.json`, or without the key `skills`, nothing says who placed a folder. Then the run removes each skill of this version by its
+  name, with the output and the record of before.
+- The name check of 12.71 stays.
+
+#### The record beside the tracked plugin
+
+This holds when `<target>/plugins/issue-flow` is there and `applied.json` has the key `skills`.
+
+1. Before the first removal, the run writes `uninstalled` and `commit` null. `skills` has the names of the older `skills` and
+   `unfinished.skills` as one list for each profile. `unfinished` is gone:
+
+   ```
+   {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "skills": {"if-pm": ["issue-flow-pm", ...], ...}, "uninstalled": true}
+   ```
+
+2. At the end of `--uninstall` and of `--all --uninstall`, directly before the last line, `skills` is empty:
+
+   ```
+   {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "skills": {}, "uninstalled": true}
+   ```
+
+- So a run that stopped halfway can be run again. It still knows its skills.
+- A folder that the operator makes after the uninstall is in no list. A later `--uninstall` leaves it.
+- `--dashboard-plugin --uninstall` removes no skill, so it writes only the first record. `skills` stays as it was.
+- `souls` is empty and `guards` is left out, as before.
+- `--all` by hand installs everything again and records it. It replaces a folder of the operator with the name of one of its skills (12.75).
+- `./install.sh` and `./install.sh --dashboard-plugin` keep `uninstalled`, and their last line is the one of 12.75.
+
+Without the tracked plugin, the record does not change with this section. `--uninstall` leaves `applied.json` as it is, and
+`--all --uninstall` removes it (12.65). So after `--uninstall`, that record still names the skills. A second `--uninstall` then
+removes a folder that the operator made in between with one of these names.
+
+#### README
+
+The row of point 4 on a skill with the same name ends with: `Without the new name, this run deletes your folder. An uninstall keeps it`.
+
+#### Tests
+
+`tests/test_install.py`, class `UninstallAndASkillOfTheOperator`, each with a temporary home, the fake `hermes` and a Git checkout of its own:
+
+- A skill that `--update` kept, then `--uninstall`, and in another home `--all --uninstall`. The folder is byte for byte as before, the line
+  is there once, the SUMMARY line is asserted in whole, and no other skill is left. The dry run of each changes nothing.
+- The same beside the tracked plugin, with the whole record, and after `--dashboard-plugin --uninstall`, twice.
+- Both runs are killed after the third removal and run again, with and without the tracked plugin. The record in between has the names of
+  `skills` and of `unfinished.skills`. A recorded skill that was edited after the stop goes too.
+- A folder that the operator makes after a whole uninstall stays with both runs. Then `--all` installs and records everything.
+- A folder that is not named and is equal to the one of this version goes.
+- Without the key `skills` and without the file: the whole output and the whole record, with and without the tracked plugin.
+
+`UninstallBesideTheTrackedPlugin` and `InstalledAgainAfterAnUninstall` assert the new record. `tests/test_skill_texts.py`, `ReadmeInstallTest`,
+asserts the row of the README.
+
+The plugin version does not change.

@@ -32,8 +32,9 @@
 #   --force-soul       overwrite a non-empty SOUL.md that differs from the repository's
 #   --dry-run          print every action, change nothing
 #   --uninstall        remove every installed skill, also one that only applied.json names, and the guards;
-#                      keep SOUL.md and the profiles
-#                      (toolsets and models are not touched). With --dashboard-plugin it removes what
+#                      keep SOUL.md and the profiles (toolsets and models are not touched). A skill of
+#                      yours that has the name of one of issue-flow stays when applied.json has the
+#                      names of the skills and not this one. With --dashboard-plugin it removes what
 #                      that option installs, plugins/issue-flow-oversight/ too, and nothing else.
 #                      When <target>/plugins/issue-flow is there, Hermes updates it and would install all
 #                      of this again. Then applied.json says "uninstalled", and the last line names the
@@ -590,7 +591,7 @@ install_skill() { # profile: every skill of the profile, one status word for the
 
 # A folder with the name of a skill of this version that differs from it, and that applied.json does not name.
 # An applied.json without the key skills says nothing about it (contract 12.75).
-find_foreign() { # after read_applied and build_all: sets FOREIGN
+find_foreign() { # after read_applied and open_build: sets FOREIGN
   local p skill target
   [ "$HAS_SKILLS" = 1 ] || return 0
   for p in "${ROLES[@]}"; do
@@ -598,6 +599,7 @@ find_foreign() { # after read_applied and build_all: sets FOREIGN
       case " ${OLD_SKILLS[$p]:-} " in *" $skill "*) continue ;; esac
       target="$(profile_dir "$p")/skills/$skill"
       if [ ! -e "$target" ] && [ ! -L "$target" ]; then continue; fi
+      [ -d "$BUILD/skill.$skill" ] || build_skill "$skill"   # an uninstall builds only what it compares
       if ! same_tree "$BUILD/skill.$skill" "$target"; then FOREIGN[$p]="${FOREIGN[$p]:-} $skill"; fi
     done
   done
@@ -1236,9 +1238,10 @@ ensure_profile() { # profile
 }
 
 uninstall_profile() { # profile
-  local p="$1" pd skill target names=() removed=0 present=0
+  local p="$1" pd skill target names=() kept=() removed=0 present=0
   pd="$(profile_dir "$p")"
-  names=($(skills_for "$p"))
+  names=($(known_skills "$p"))
+  kept=(${FOREIGN[$p]:-})
   if [ ! -d "$pd" ]; then
     say "$p: profile not present, nothing to remove"
     echo "SUMMARY $p: profile=absent skill=- guard=- tools=left-alone"
@@ -1249,6 +1252,7 @@ uninstall_profile() { # profile
     case " ${names[*]:-} " in *" $skill "*) continue ;; esac
     if [ -e "$pd/skills/$skill" ] || [ -L "$pd/skills/$skill" ]; then names+=("$skill"); fi
   done
+  for skill in ${kept[@]+"${kept[@]}"}; do say "$p: skill $skill is not from issue-flow and stays"; done
   for skill in ${names[@]+"${names[@]}"}; do
     target="$pd/skills/$skill"
     if [ -e "$target" ] || [ -L "$target" ]; then
@@ -1261,6 +1265,9 @@ uninstall_profile() { # profile
   [ "$removed" -gt 0 ] && sk=removed
   skl="$(IFS=,; echo "${names[*]:-}")"
   if [ "${#names[@]}" = 0 ]; then sk=-; skl=-; fi
+  if [ "${#kept[@]}" -gt 0 ]; then
+    case "$sk" in removed) sk=removed+kept ;; *) sk=kept ;; esac
+  fi
   if [ "$p" = "$PM_ROLE" ]; then
     uninstall_planning_guard "$p"
     gd="$PLAN_GD"
@@ -1618,12 +1625,15 @@ write_applied() { # the record of a run that ended well
 }
 
 put_applied() { # commit or nothing; true or false for a run at work, uninstalled, or nothing for a finished run
-  python3 - "$1" "$2" ${ROWS[@]+"${ROWS[@]}"} >"$BUILD/applied.json" <<'PY'
+  python3 - "$1" "$2" "$HAS_SKILLS" ${ROWS[@]+"${ROWS[@]}"} >"$BUILD/applied.json" <<'PY'
 import datetime, json, sys
-commit, state, rows = sys.argv[1], sys.argv[2], sys.argv[3:]
+commit, state, has_skills, rows = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 data = {"version": 1, "commit": commit or None, "appliedAt": now, "souls": {}}
 if state == "uninstalled":
+    # Without the key, the next uninstall removes the skills by their names, as this one does.
+    if has_skills == "1":
+        data["skills"] = {}
     data["uninstalled"] = True
 else:
     data.update(guards={}, skills={})
@@ -1826,22 +1836,31 @@ run_all() {
 TRACKED="$HERMES_ROOT/plugins/issue-flow"
 tracked() { [ -e "$TRACKED" ] || [ -L "$TRACKED" ]; }
 
-begin_uninstall() {
-  if ! tracked; then
-    if [ "$DRY" = 0 ]; then sweep; fi
-  elif [ "$DRY" = 1 ]; then
-    say "write $APPLIED"
-  else
-    open_build
-    ROWS=()
-    put_applied "" uninstalled
+begin_uninstall() { # after read_applied
+  local p
+  if tracked || [ "$HAS_SKILLS" = 1 ]; then open_build
+  elif [ "$DRY" = 0 ]; then sweep
   fi
+  # A build that fails stops the run here, before the first change.
+  if [ "$DASHBOARD" = 0 ]; then find_foreign; fi
+  tracked || return 0
+  if [ "$DRY" = 1 ]; then say "write $APPLIED"; return 0; fi
+  # The names stay in the record until the skills are gone. So a run after a stop still knows them (contract 12.78).
+  ROWS=()
+  if [ "$HAS_SKILLS" = 1 ]; then
+    for p in "${!OLD_SKILLS[@]}"; do add_rows skills "$p" ${OLD_SKILLS[$p]}; done
+  fi
+  put_applied "" uninstalled
 }
 
 end_uninstall() {
-  if tracked; then
-    echo "ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p default plugins remove issue-flow"
+  tracked || return 0
+  # From here on, a folder with the name of a skill is one of the operator. --dashboard-plugin removed no skill.
+  if [ "$DRY" = 0 ] && [ "$DASHBOARD" = 0 ] && [ "$HAS_SKILLS" = 1 ]; then
+    ROWS=()
+    put_applied "" uninstalled
   fi
+  echo "ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p default plugins remove issue-flow"
 }
 
 # ./install.sh and --dashboard-plugin install less than an update does, so they do not switch the updates on.
@@ -1903,6 +1922,7 @@ EOF
 if [ "$DASHBOARD" = 1 ]; then
   if [ "$UNINSTALL" = 1 ]; then
     take_lock
+    read_applied    # before begin_uninstall, which can replace the record
     begin_uninstall
     uninstall_dashboard
     end_uninstall
