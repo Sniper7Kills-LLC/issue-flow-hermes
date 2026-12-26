@@ -374,6 +374,8 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `parked show --slug S --card ID` | Read one parked card on the machine that owns the project (section 12.22). | the object of section 12.22 |
 | `parked answer --slug S --card ID --text-file F` | Write the answer of the operator to a parked card on that machine, and complete the card (section 12.22). | `{"slug", "card", "answered": true}` |
 | `request --slug S --title T --text-file F [--from NAME]` | Make one issue on the repository of the project, for every owner (section 12.42). | `{"slug", "issue", "url", "created": bool}` |
+| `update` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). | the object of section 12.67 |
+| `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). | the object of section 12.67 |
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
@@ -6951,7 +6953,8 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
   issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
   ```
 
-- A board that cannot be read counts as a board with a running card. Exit 1 and:
+- A board that cannot be read counts as a board with a running card. Exit 0 (section 12.67 replaces the exit 1 that stood
+  here, because `update` prints a JSON object in this case) and:
 
   ```
   issue-flow <new> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
@@ -6978,10 +6981,10 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 The restart has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
 routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
 files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
-The sentence for the restart:
+The message with the restart (its first sentence is the one of section 12.67):
 
 ```
-issue-flow <new> is in place. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
+issue-flow <new> is in use. Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
 ```
 
 **5. Who can change what the machines run.** After the first install, everyone who can push to `main` or merge into it
@@ -7016,7 +7019,7 @@ the old files stay in use, and the page shows that the checkout is ahead of `app
 |---|---|---|---|
 | 1 | The three lines, by the decision of the owner. The scan becomes a step before each promotion (`run.sh repository`). Built in section 12.66 | `docs/hermes-capabilities.md`, `skills/project-planner/references/scaffold.md`, `README.md`, `docs/HANDOFF.md`, `spikes/self-update/run.sh`, `tests/test_skill_texts.py`, `tests/test_self_update_spike.py` | The decision |
 | 2 | `install.sh --all` and `--update`: lock, rename, `applied.json`, checksums, the stops of point 4. A test compares the tree with the two older runs. Built in section 12.65 | `install.sh`, `tests/test_install.py` | 1 |
-| 3 | `projects.py update` and `version`: boards, messages, exit codes | `scripts/projects.py`, `tests/test_projects.py` | 2 |
+| 3 | `projects.py update` and `version`: boards, messages, exit codes. Built in section 12.67 | `scripts/projects.py`, `tests/test_update_command.py`, `upstream.lock` | 2 |
 | 4 | The plugin at the top with its idle task. A test with a local repository: a new commit gives new files | `plugin.yaml`, `__init__.py`, a new test module, `upstream.lock` | 3 |
 | 5 | The page: version, "main is ahead", the restart. The message in the channels | `plugins/issue-flow-projects/`, `tests/test_projects_plugin.py`, `scripts/projects.py` | 3 |
 | 6 | README: install, update, pin, way back. The operator steps for the two machines and the ruleset, as a card | `README.md` | 4 and 5 |
@@ -7533,4 +7536,176 @@ The plugin version does not change.
 
 ### 12.67 projects.py update and version: a new version comes into use at a safe moment
 
-Reserved for issue #130. Not built yet.
+This section builds issue 3 of the split in 12.63. It replaces two texts there: exit 1 for a board that cannot be read,
+and the sentence for the restart.
+
+**Cause** (issue #130). Hermes moves the checkout `<home>/plugins/issue-flow/` to a new commit of `main`. The files that
+the profiles use come into place only when `install.sh --update` runs (12.65). Nothing called it, nothing looked for a
+running card first, and no command said which commit is in use.
+
+`<home>` is the Hermes home of the command (10.2). The checkout is always `<home>/plugins/issue-flow`, also when the
+installed `<home>/issue-flow/projects.py` runs. In a message, a commit has its first 7 characters. A message names card
+ids, boards and commits. It never has the title of a card. `update` and `version` work without `projects.json`: then
+there is no board to read.
+
+#### `projects.py update`
+
+It brings the commit of the checkout into use at a safe moment, and prints one object:
+
+```
+{"state": "...", "applied": "<40 hex>" or null, "checkout": "<40 hex>", "restart": true or false, "message": "..."}
+```
+
+`applied` is `commit` of `<home>/issue-flow/applied.json` after the run. It is null when the file does not have one.
+
+| Step | What happens | `state` |
+|---|---|---|
+| 1 | `applied.json` has the commit of the checkout already. No board is read | `current` |
+| 2 | The first look at the boards finds a running card, or a board that cannot be read. `install.sh` is not called | `waiting` |
+| 3 | `install.sh --update` runs. Directly before its first rename it runs the second look, which finds one of the two | `waiting` |
+| 4 | `install.sh` ended with 0. The third look follows | `applied` |
+| 5 | `install.sh` ended with 3 for another reason, for example the lock of another run. Nothing waits for that lock | `stopped` |
+| 6 | `install.sh` ended in another way, or there is no checkout | exit 1 |
+
+Steps 1 to 5 end with exit 0. In step 2, 12.63 had exit 1 for a board that cannot be read. A JSON object needs exit 0.
+
+**A look** reads the board of each project of the registry with a local board (`has_local_board`), and the same board
+once. It names the first board with a running card in the order of the registry. For the first and the second look, a
+board that cannot be read counts as a board with a running card. At the third look it gives no sentence, and neither
+does a registry that cannot be read then: the files are in place already. A registry that cannot be read at the first
+look is the usual failure with exit 1, and `update.json` stays as it was.
+
+**The call** is `bash <home>/plugins/issue-flow/install.sh --update --before-write <home>/issue-flow/update-<random>/look`,
+in the folder `<home>`. `look` is an executable that this run makes. It runs the internal command `projects.py update-look
+--found FILE`, which writes the board and the card to FILE and ends with 1. The folder `update-<random>` is removed when
+`install.sh` has ended. Only a run that is killed leaves it.
+
+**The environment.** `HERMES_HOME` is `<home>`. All other variables that start with `HERMES_` or `_HERMES_` are taken
+out, because they can belong to a profile or a card. The exceptions are the variables that say where Hermes is on this
+machine and how it is managed. Hermes has the list (`hermes_cli/kanban_worker_env.py:35-45`): `HERMES_RUNTIME_DIR`,
+`HERMES_INSTALL_ROOT`, `HERMES_PYTHON_SRC_ROOT`, `HERMES_DATA_DIR_SUFFIX`, `HERMES_HOME_MODE`, `HERMES_MANAGED`,
+`HERMES_MANAGED_DIR`, `HERMES_CONTAINER`, `HERMES_SKIP_CHMOD`, `HERMES_GATEWAY_LOCK_DIR`, `HERMES_DISABLE_LAZY_INSTALLS` and
+`HERMES_INSTALL_STATE_DIR`. No `HERMES_KANBAN_*` variable reaches `install.sh`.
+
+Each look has the same environment, and `HERMES_KANBAN_HOME` when it is set: it says where the boards are
+(`hermes_cli/kanban_db.py:401-409`). The other variables of a card must go. In a card, `HERMES_KANBAN_DB` wins over
+`--board` (`hermes_cli/kanban_db.py:522-555`), and a look would read the board of that card for each project.
+
+**The messages**, each on one line:
+
+```
+issue-flow <new> is in use.
+issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
+issue-flow <new> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+issue-flow <new> is here and not in use: <reason>.
+```
+
+The first one is for `current` and `applied`, the next two are for `waiting`, and the last one is for `stopped`.
+`<reason>` is the line of `install.sh` without `install.sh: stopped, nothing was changed: `. For `applied`, each of these
+sentences that is true follows after a space:
+
+```
+The card <id> on the board <board> started during the update; look at its result with care.
+Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: the Projects page still runs the old version.
+```
+
+`restart` is true when the last line of `install.sh` on stdout has `Restart the gateway: ` (12.65). It is false for each
+other state. Hermes can move the checkout before `install.sh` reads its commit. So after step 4, `<new>` and `checkout`
+are the commit that `applied.json` has.
+
+**The failures**, exit 1 and one line on stderr:
+
+```
+projects.py: issue-flow <new> is not completely in place: <last line>; run projects.py update again
+projects.py: there is no tracked install: <home>/plugins/issue-flow is missing
+projects.py: there is no tracked install: the commit of <home>/plugins/issue-flow cannot be read
+```
+
+`<last line>` is the last line of `install.sh` on stderr, or `install.sh ended with exit <code>` when it wrote none. An
+exit 3 without the line of a stop is such a failure too. The third text is for a folder that is no Git checkout. A
+repository above the folder is not taken for it. `<reason>` and `<last line>` go through `remote_reason()`: the user part
+and the query of an address and anything that looks like a token or a password are taken out, and the text ends after
+1000 characters.
+
+#### `update.json`
+
+`<home>/issue-flow/update.json` holds the last result. Only `update` writes it, in one step:
+
+```
+{"version": 1, "at": "<time>", "state": "...", "checkout": "<40 hex>" or null, "message": "...", "restartSince": "<time>" or null}
+```
+
+- `state` is `failed` for step 6. `message` is then the text after `projects.py: `. `checkout` is null when there is none.
+- `restartSince` is the time of the last `applied` with `restart` true. Each later result keeps it, because this command
+  cannot know that somebody restarted the gateway.
+- A `waiting` with the `message` of the `waiting` before it does not change the file. So a reader can tell a new message
+  from an old one.
+
+#### `projects.py version`
+
+It only reads, and it needs no network:
+
+```
+{"applied": "<40 hex>" or null, "checkout": "<40 hex>" or null, "pinned": true, false or null, "mainAhead": true, false or null, "latest": "<commit>" or null, "message": "...", "update": <update.json> or null}
+```
+
+A file that is missing or cannot be read gives null for its values, and never an error. The two files of Hermes, read
+from its source at commit `064c0c9df2`, in `hermes_cli/`:
+
+- **The install record**, `<home>/plugins/.install-metadata.json` (`plugins_cmd_git.py:34-35`). It is an object with one
+  entry for each plugin: `{"issue-flow": {"pinned": false, "revision": "<40 hex>", "source": "<url>"}}`
+  (`plugins_cmd_install.py:628-632`). `pinned` is true for an install with `--ref`.
+- **The last check**, `<home>/plugin-update-checks/results.json` (`plugins_cadence.py:25`, `:38-40`, `:51-67`). It is a list
+  with one row for each plugin. A row has `name`, `class`, `current`, `latest`, `update_available`, `needs_fixing`,
+  `min_hermes` and `reason` (`plugins_updates.py:58-68`), and `checked_install` with `source`, `revision` and `pinned` of the
+  install record at the time of the check (`plugins_cadence.py:70-74`). For a Git install, `latest` is the commit of the
+  default branch, and `update_available` says whether it differs from the install (`plugins_updates.py:256-263`).
+
+`pinned` comes from the record, `mainAhead` from `update_available`, and `latest` from the row. A row counts only when its
+`checked_install` has the commit that the checkout has now, and the `source` of the record. Hermes uses the same rule
+(`plugins_cadence.py:77-95`). Also, its `class` must be `git` and its `latest` a full commit. Otherwise `mainAhead` and
+`latest` are null. They are also null for a pinned install, because Hermes does not look at `main` for it
+(`plugins_updates.py:117-120`).
+
+`message` has these sentences, joined with a space, each only when it is true:
+
+```
+issue-flow <applied> is in use.
+The commit in use is not known.
+The checkout has <checkout>, which is not in use yet.
+main is ahead: <latest>.
+main is not ahead.
+Hermes has not looked at main for this version yet.
+The install is pinned.
+There is no tracked install.
+```
+
+The first two exclude each other. Without a checkout, only one of them and the last sentence are there. The third one is
+also there when `applied` is null. The sixth one is also there when the look of Hermes failed. A pinned install has none
+of the three sentences on `main`.
+
+#### Tests
+
+`tests/test_update_command.py` has a temporary home, a real Git checkout at `<home>/plugins/issue-flow`, a fake `install.sh`
+in it with the interface of 12.65, and the fake `hermes`. Each case of `update` asserts the whole object or the whole
+line, the exit code, the whole `update.json`, and that no folder of the `--before-write` file is left. Each case of
+`version` asserts the whole object, that no file changed, and that neither `hermes` nor `install.sh` ran.
+
+- `UpdateStates`: `current`, both forms of `waiting`, `applied` with and without a restart, `stopped`, the order of the
+  registry, no registry, a registry that cannot be read, and a checkout that moved before `install.sh` read it.
+- `UpdateFailures`: the last line, no line, a kill, exit 3 without a stop, no checkout, and a folder below another
+  repository. A user part with a password and a query with a token are not shown, in a failure and in `stopped`.
+- `UpdateLooks`: a card that starts between the first and the second look, and one after the second look. A board that
+  cannot be read at the second and at the third look. A project of another machine and one without a board are not
+  read, and the board of two entries is read once.
+- `InstallerCall`: the arguments, the folder and the HERMES variables of the call from a shell with those of a card. The
+  same variables at each of the three looks. A relative home with a space in its name.
+- `UpdateFile`: `restartSince` over each later state, a new restart, the same `waiting` twice, and a broken file.
+- `Version`: `main` ahead and not ahead, a row for an older revision, rows that do not answer, a pinned install, no
+  checkout, no `applied.json`, a stored `update.json`, broken files, and no `git`.
+
+The tests do not run the real `install.sh`. A later issue tests both together. The plugin version does not change.
+
+### 12.68 The page and the channels say which version is in use, and when a restart is needed
+
+Reserved for issue #132. Not built yet.

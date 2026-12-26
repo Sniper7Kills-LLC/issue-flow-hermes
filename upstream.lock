@@ -940,3 +940,9 @@ path = "tests/test_self_update_spike.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "tests/test_update_command.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
