@@ -8480,7 +8480,7 @@ OPEN: the guard of if-pm is not registered, because its config.yaml has other pr
 - For the interviewer, the name of the profile is `if-interviewer`, the label is `interview guard`, and the command ends with `--interview`.
 - In the SUMMARY line, `guard=` ends with `NOT-registered`. This is no failed call of `hermes`, so the run ends well.
 - `./install.sh` without `--all` follows the same rule. It prints the step by hand and no line `OPEN: `, as before.
-- A run reads the list of the PM and of the interviewer when the `config.yaml` has `pre_tool_call`. A dry run reads it too.
+- While the guard is not in the list, a run reads the list of the PM and of the interviewer when the `config.yaml` has `pre_tool_call`. A dry run reads it too.
 - The rule is checked again directly before the write. When the list changed in between and must not be written, the run says
   `registering the planning guard through 'hermes config get/set' failed or did not read back.` The next run prints the line `OPEN: `.
 - No line of the output shows a hook of the operator.
