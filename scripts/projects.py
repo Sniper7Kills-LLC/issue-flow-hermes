@@ -4123,13 +4123,15 @@ def idea_plan_commit(folder, head="HEAD"):
     """
     if not is_git_repo(folder):
         return None
-    logged = run([git_bin(), "-C", str(folder), "log", "-1", "--format=%H", head, "--", "docs/specs"], check=False)
+    logged = run([git_bin(), "-C", str(folder), "rev-list", "-1", head, "--", "docs/specs"], check=False)
     return logged.stdout.strip() or None if logged.returncode == 0 else None
 
 
 def with_plan_commit(entry):
     """`entry` with `planCommit`. The registry does not store it."""
-    return {**entry, "planCommit": idea_plan_commit(Path(entry.get("path") or ""))}
+    # An entry without a path must not read the repository of the current directory.
+    path = entry.get("path")
+    return {**entry, "planCommit": idea_plan_commit(Path(path)) if path else None}
 
 
 def cmd_idea_list(home, args):
