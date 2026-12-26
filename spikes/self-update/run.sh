@@ -3,6 +3,8 @@
 #
 # Usage: TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh [part ...]
 # Parts: small, folder, idle, widen, broken, adopt, repository. Without a part, all of them run.
+# The part `repository` is the step before each promotion into main (contract 12.66). It exits with 1 when the
+# security scan of Hermes does not give `safe` for the commit that is checked out.
 #
 # HERMES_HOME of the calling shell can be a live profile. So the script makes a new folder below TMPDIR,
 # puts HOME and HERMES_HOME into it, and refuses a folder below /home/hermes. Each command runs with an

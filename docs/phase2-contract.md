@@ -6620,7 +6620,8 @@ Issue #120, the first step of #112. This section holds facts and a proposal. It 
 
 **Result.** No design meets "Wanted" 1 and 2 of #112 with this Hermes and with the repository as it is. The
 security scan of Hermes gives this repository the verdict `dangerous`. Hermes then refuses the install and each
-update, and no option of the command overrides that. Three lines of text cause it (question 5). The spike showed that the
+update, and no option of the command overrides that. Three lines of text cause it (question 5). Since section 12.66 these
+lines have other words, and the verdict is `safe`. The spike showed that the
 other parts of Hermes that "Wanted" 1 and 2 need do work. It did not run `install.sh` from a plugin. The owner decides
 on the way (see "The decision of the owner"). The design below is
 for option A, and it is valid only after that decision.

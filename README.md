@@ -171,9 +171,9 @@ into the project that it plans. These files tell other agents how to work there.
 writes rules, skills and settings for agents into the folder `.claude/` of that project.
 
 **The words were changed so that the scan gives `safe`.** The behaviour did not change: the planner
-writes the same files, with the same content, at the same place. The rule looks for an order at the
-start of a line. The two lines now say what the planner does, and the rule does not find that. The
-note in `docs/` says the same without the quotes.
+writes the same files, with the same content, at the same place. The rule looks for an order, for
+example at the start of a line. The two lines now say what the planner does, and the rule does not
+find that. The note in `docs/` says the same without the quotes.
 
 The owner of this repository accepts this for three reasons:
 
