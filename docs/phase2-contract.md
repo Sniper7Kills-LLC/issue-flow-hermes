@@ -181,7 +181,7 @@ missing steps. On failure the stderr line names the step that failed.
 |---|---|---|
 | `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
 | `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). Then refuse a card of this commit that has another brief (12.41). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
-| `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
+| `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
 | `rework --issue N --card ID --findings-file F` | 1. Card status must be `review`, else exit 2. 2. Refuse findings over 2048 characters. 3. Card comment: the findings. 4. `reopen-review ID --reason "rework round"`, one second later when a comment holds a PR URL (12.27). No label change, no issue comment (the PM has already posted the findings on the forge). | `{"card", "issue", "requeued": true}` |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `, or this call's card comment as the newest one (12.27); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
@@ -211,7 +211,8 @@ Copied from the Codex port (`scripts/worktree.py`), unchanged. Task names are
   `kanban_block(kind="needs_input", reason=<verdict JSON as a string>)`.
 - Worker, `blocked`: `kanban_comment` with the detail, then
   `kanban_block(kind="capability", reason=<verdict JSON as a string>)`.
-- Checker: `kanban_complete(summary, metadata=<checker verdict JSON>)`.
+- Checker: `kanban_complete(summary, metadata=<checker verdict JSON>)`. The `summary` is the neutral
+  text of 12.53.
 - A worker never calls `kanban_complete`. A checker never calls `kanban_request_review`.
 - A verdict JSON over 4096 characters is truncated by Hermes. The runbooks tell the agent
   to keep it under that and to put long evidence in the PR or an issue comment.
@@ -2069,6 +2070,8 @@ both checks of the same commit. A criterion is met only when both verdicts say `
 criterion that either verdict marks `unmet` or `unclear` goes back in the rework round
 with both findings. A second rework round is allowed once, for one small named gap (12.29).
 A second check without a verdict is run once more and is never dropped.
+
+The two checks must not see each other. So each checker gives the same neutral `summary` (12.53).
 
 Tests: `tests/test_cards.py`, the `second` cases of `CheckTest` and `DesignLaunchTest`.
 Not run live at the time of writing: a full member with two checks.
@@ -5641,3 +5644,50 @@ The plugin version stays `0.5.0` (12.32).
   each status and each state of the plan, with and without a conversation; the texts to copy; "Reload";
   the plan of an idea; the warnings of the dry run above the table, and `<b>` as text; the question and the
   note of a restart with an amendment, with an `amending` without `text`, and without an amendment.
+
+### 12.53 A check card shows the result of an earlier check: a neutral summary
+
+This section extends 12.19 and section 7.
+
+**Cause.** A criteria check must be independent (12.19): two vendors judge the same commit. But Hermes
+puts the list "Recent work by @if-checker" into the context of each card. The list holds the title and the
+first line of the `summary` of the last five completed cards of the same profile (`_ctx_role_history` in
+`hermes_cli/kanban_db_context.py`). The runbook of the checker asked for the counts in that `summary`. So a
+check that started after another one ended read the result of the other vendor for the same commit. After
+a rework it read the result of the earlier check.
+
+**The summary of a check card** (skill `issue-flow-checker`). The `summary` of `kanban_complete` is always
+this text, whatever the result is:
+
+```
+Check done. The verdict is in the metadata.
+```
+
+The verdict stays in `metadata`. Nothing that reads the verdict changes.
+
+**Results of other checks** (skill `issue-flow-checker`, "Hard limits"). A result of another check in the
+context of the card is no evidence. Older cards still have counts in the list "Recent work". The checker
+does not use such a result and does not name it.
+
+**The warning of `check-verdict`**, with and without `--second`. When the `summary` of the card is another
+text, the output has the key `warnings` with this text, so the PM sees that a later check can read it:
+
+```
+the summary of check card t_x is not the neutral text of 12.53; a later check can read it
+```
+
+`t_x` is the card id. A card without a `summary` gives no warning. The neutral `summary` gives no warning.
+A failure to remove the scratch directory (12.43) adds its warning after this one. Without a warning the
+output has no key `warnings`.
+
+The verifier, the auditor and the worker keep their summaries: no second card judges the same thing
+independently.
+
+#### Tests
+
+- `tests/test_cards.py` `CheckSummaryTest`: another summary, with the whole object; the neutral summary,
+  no summary and an empty summary.
+- `tests/test_cards.py` `CheckTest`: the warning with `--second`.
+- `tests/test_cards.py`: the warning together with a failed removal of the scratch directory.
+- `tests/test_skill_texts.py` `CheckerSummaryTest`: the text, the reason and the rule on other results in
+  the skill; the text of the skill equals `NEUTRAL_SUMMARY` in `cards.py`.
