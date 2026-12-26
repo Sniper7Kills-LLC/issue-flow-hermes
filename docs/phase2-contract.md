@@ -8022,3 +8022,7 @@ Reserved for issue #137. Not built yet.
 ### 12.71 install.sh: open points, guard entries, skills that are gone, uninstall
 
 Reserved for issue #138. Not built yet.
+
+### 12.72 projects.py update: a board that is gone, open points, an uninstalled machine
+
+Reserved for issue #139. Not built yet.
