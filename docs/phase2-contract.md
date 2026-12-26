@@ -8085,7 +8085,7 @@ the machine, and that a version waits as long as a card runs at each look. One s
 | 1. Install | The one line, what it makes, the page, one restart. This run does not look for running cards |
 | 2. From an install by hand | The same line. What stays, what is replaced, which `SOUL.md` does not count as edited, and `--force-soul` with what it overwrites |
 | 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69) |
-| 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, one of them with the rule of 12.73, and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
+| 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, one of them with the rules of 12.73 and 12.74, a board that is gone (12.72), and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
 | 5. Stop | The pin to the commit in use, `auto-update off` and `on` with the effect, and the uninstall in two lines |
 | 6. Go back | The line, its limit, and what to do for an older commit |
 | 7. Follow `main` again | The line, and why it removes the plugin first |
@@ -8126,8 +8126,8 @@ inside a sentence. The probe had them as lines of its own, with the same words. 
 of point 4 was not run in this form: 12.63 ran `hermes plugins update` with the small plugin.
 
 The probe also ran two lines of point 4: `install.sh --all` after an edited guard entry, and `./install.sh` of an older clone.
-Not run there: a guard beside other hooks, a skill that is dropped, and a profile without a role. The tests of 12.71 and 12.73 run these with a fake
-`hermes`.
+Not run there: a guard beside other hooks, a skill that is dropped, a profile without a role, and a board that is gone. The tests of 12.71 to
+12.74 run these with a fake `hermes`.
 
 The output of the probe, shortened to the lines that show the result. `…` stands for a part that is left out. Each command ended with exit 0:
 
@@ -8190,6 +8190,8 @@ $ hermes -p default plugins auto-update off
 Plugin auto-update: off (checked every 24h by the gateway; updates load in new sessions)
 $ python3 ~/.hermes/issue-flow/projects.py version
 "message": "issue-flow 79f6c7c is in use. main is ahead: 08e2ef2."
+$ hermes -p default plugins auto-update on
+Plugin auto-update: on (checked every 24h by the gateway; updates load in new sessions)
 
 $ hermes -p default plugins remove issue-flow
 the checkout is gone
@@ -8246,7 +8248,7 @@ The commits are on the branch of #137. After a squash, `git fetch origin pull/14
 - both warnings before the install line, and one or more exact sentences of each point;
 - each `hermes ... plugins` command of the README has a `-p`. It is `planner` in the section on the oversight agent, and `default` everywhere else.
   In points 1 and 6 of the design in 12.63 it is `default`. The sentence that says why;
-- the quoted messages, with the four lines `OPEN: ` of 12.71, are in `install.sh` and `scripts/projects.py`, and `install.sh` has each option that the README names for it;
+- the quoted messages, with the four lines `OPEN: ` of 12.71 and the board that is gone of 12.72, are in `install.sh` and `scripts/projects.py`, and `install.sh` has each option that the README names for it;
 - `--all` and `--update` in the section on the install by hand.
 
 No plugin version changes.

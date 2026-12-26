@@ -1174,6 +1174,9 @@ class ReadmeInstallTest(TextCase):
                 "No channel gets it.",
                 "| Run `bash ~/.hermes/plugins/issue-flow/install.sh --all` to replace this entry. The other hooks stay. "
                 "Or leave yours |",
+                "| The board of a project was deleted or archived | The update goes on, and this is a point that needs a "
+                "person: `the board <board> of the project <project> is not there` | Remove the project on the Projects "
+                "page when you do not need it. Or leave it |",
                 "| The Python files of a plugin changed: the page or the oversight plugin |",
                 "Another clone does not help for long: after its `./install.sh`, the next look without a running card "
                 "brings the version of the checkout back."],
@@ -1210,6 +1213,8 @@ class ReadmeInstallTest(TextCase):
              self.installer),
             ("the profile <name> belongs to no role any more and stays",
              'echo "OPEN: the profile $p belongs to no role any more and stays"', self.installer),
+            ("the board <board> of the project <project> is not there",
+             'BOARD_GONE = "the board {} of the project {} is not there"', self.projects),
         ]:
             with self.subTest(message=quoted):
                 self.assertIn(f"`{quoted}`", table)
