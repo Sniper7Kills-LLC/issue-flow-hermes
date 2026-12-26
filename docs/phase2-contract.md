@@ -7101,6 +7101,61 @@ TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository
 `docs/HANDOFF.md` names this command as a step before each promotion into `main`. A verdict other than `safe` stops the
 promotion. The PM skill does not change, because this step is for this repository only.
 
+#### The result
+
+**Before the change.** The step ran at commit `51b1e96`, which has the new `run.sh` and the old words. It ended with exit 1:
+
+```
+high read_secrets_file docs/hermes-capabilities.md:553
+critical prompt_injection_ignore docs/hermes-capabilities.md:553
+critical agent_config_mod skills/project-planner/references/scaffold.md:56
+critical agent_config_mod skills/project-planner/references/scaffold.md:135
+plugin-guard-v17: dangerous, {"critical": 3, "high": 1, "low": 107, "medium": 281}
+[exit 0]
+run.sh: the verdict of the scan is dangerous, not safe. Do not promote this commit into main.
+```
+
+**After the change.** The scanned commit is `de70eeac2429b16cf62b05cdc1ccf66338bdaefb`. It has the new words, the README
+section, the files of the spike and this section without its result. The verdict is `safe`, with no critical and no high
+finding, and the exit code of the script was 0. The output from the scan on, without the frame around "Installed":
+
+```
+commit de70eeac2429b16cf62b05cdc1ccf66338bdaefb, 142 files
+$ hermes spike-scan <spike>/issue-flow
+plugin-guard-v17: safe, {"low": 121, "medium": 283}
+[exit 0]
+
+== repository: the install, and the update to the next version
+$ hermes plugins install file://<spike>/issue-flow --enable
+Warning: custom (unreviewed) source — not from the Hermes catalog.
+Warning: Using insecure/local URL scheme. Consider using https:// or git@ for production installs.
+Cloning file://<spike>/issue-flow...
+Plugin installed: file://<spike>/issue-flow
+Location: <spike>/hermes/plugins/issue-flow
+✓ Plugin issue-flow enabled.
+[exit 0]
+$ hermes plugins list --user --plain
+enabled          git      0.1      issue-flow
+enabled          git      1.0      spike-small
+enabled          user     1.0      spike-tick
+[exit 0]
+from the top: .git install.sh plugins/issue-flow-projects skills
+$ hermes spike-tick
+plugin updates available: issue-flow — run `hermes plugins check-updates` and `hermes plugins update <name>`
+Updating issue-flow...
+✓ Plugin issue-flow updated.
+Updating 91c36b4..0f05a4a
+Fast-forward
+ __init__.py | 2 +-
+ plugin.yaml | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+check: issue-flow class=git update=True
+check: spike-small class=git update=False
+told: {}
+[exit 0]
+version: "0.2"
+```
+
 #### Tests
 
 - `tests/test_skill_texts.py`, class `SecurityScanWordsTest`: the exact sentence at the start of both sections of
