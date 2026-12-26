@@ -6975,11 +6975,14 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 | Case | What happens |
 |---|---|
 | A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
-| A `SOUL.md` that the operator edited | It stays. The output of `install.sh` names it, and the message of `projects.py update` does not (12.70). `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
+| A `SOUL.md` that the operator edited | It stays. A line `OPEN: ` of `install.sh` names it (12.71). The message of `projects.py update` and a notice of the page show it, and no channel gets it (12.72). `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
 | A plugin inside declares a new tool, hook, capability or Python package, or gets a desktop half | Stop. Hermes does not see this change (question 4), so `--update` compares both plugins inside with the installed ones |
-| A restart of the gateway | Never done. When a Python file of the page changed, the page and the channel of each project say it |
+| A restart of the gateway | Never done. When a Python file of the page or of the oversight plugin changed (12.71), the page and the channel of each project say it |
 
-The restart has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
+Section 12.71 adds three cases that do not stop the run. An edited entry of a guard stays, a guard is not registered beside other hooks,
+and a profile that is no role any more stays. Each one is a line `OPEN: `, as for `SOUL.md`.
+
+The restart for the page has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
 routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
 files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
 The message with the restart (its first sentence is the one of section 12.67, the second one is the one of 12.72, and the
@@ -8059,8 +8062,11 @@ stops that, or how he goes back. Two more things came up:
    (`~/.hermes/active_profile`, `hermes_cli/main.py:380-401`), also when `HERMES_HOME` names the root. After
    `hermes profile use X`, the plugin or the pin lands in the home of X. The second half of the line then works on the
    default home and calls its old version `current`. So each line has `-p default` now, in 12.63 too.
-2. *An edited `SOUL.md`.* 12.63 said that the message names it. Only the output of `install.sh` does. `projects.py update`
-   passes on only the lines `OPEN: ` (12.72), and this is not one. The README says that no message comes, and 12.63 is corrected.
+2. *An edited `SOUL.md`.* 12.63 said that the message names it. That was not so before 12.71 and 12.72: only the middle of the output of
+   `install.sh` named it. Now a line `OPEN: ` does, and the message of `update` and a notice of the page show it. No channel gets it.
+   The README and 12.63 say this.
+3. *The later sections.* 12.71 and 12.72 came after the first text of the README. So it also has the guards, a skill that is dropped, a
+   profile without a role, the restart for the oversight plugin, and the uninstall.
 
 #### What the README says
 
@@ -8071,9 +8077,9 @@ the machine, and that a version waits as long as a card runs at each look. One s
 |---|---|
 | 1. Install | The one line, what it makes, the page, one restart. This run does not look for running cards |
 | 2. From an install by hand | The same line. What stays, what is replaced, and `--force-soul` with what it overwrites |
-| 3. What happens then | The daily look at `main`, the hourly look for cards, no restart, and the three places where it is visible, with 12.72 |
-| 4. What is never done by itself | The cases of 12.63, point 4, and the refusal by Hermes itself, each with the step of the operator |
-| 5. Stop | The pin to the commit in use, and `auto-update off` with its effect |
+| 3. What happens then | The daily look at `main`, the hourly look for cards, a skill that is dropped, no restart, and the three places where it is visible, with 12.72 |
+| 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
+| 5. Stop | The pin to the commit in use, `auto-update off` with its effect, and the uninstall in two lines |
 | 6. Go back | The line, its limit, and what to do for an older commit |
 | 7. Follow `main` again | The line, and why it removes the plugin first |
 | 8. Who decides what runs here | Who can change the code, and the rules of 12.63, point 5 |
@@ -8099,6 +8105,8 @@ network. The active profile was `if-qa`, not the default one. In the probe, `fil
 | 3, 5 | `python3 ~/.hermes/issue-flow/projects.py version` | The probe. It has no address |
 | 5 | `hermes -p default plugins install … --force --ref <full commit id>` | The probe. 12.63 ran it with a small plugin at `file://<spike>/small`, without `-p` |
 | 5 | `hermes -p default plugins auto-update off` | The probe. It has no address |
+| 5 | `bash …/install.sh --all --uninstall` | The probe. It has no address. The tests of 12.71 run it too |
+| 5 | `hermes -p default plugins remove issue-flow` | The probe. It has no address |
 | 6 | The line of the pin, with `&& python3 …/scripts/projects.py update` | The probe |
 | 7 | `hermes -p default plugins remove issue-flow && hermes -p default plugins install … --enable` | The probe. 12.63 ran both halves with a small plugin at `file://<spike>/small`, without `-p` |
 | 7 | `python3 ~/.hermes/plugins/issue-flow/scripts/projects.py update` | The probe. It has no address |
@@ -8188,9 +8196,9 @@ The probe ran again at this commit, with the same lines and the same results. On
 
 - the eight headings in their order, before `## Install by hand`;
 - each line of the code blocks of each point, as a whole line and as the whole list;
-- both warnings before the install line, and one or more exact sentences of the points 1, 2, 3, 5, 6, 7 and 8;
+- both warnings before the install line, and one or more exact sentences of each point;
 - no `hermes plugins` without `-p default` in the README and in points 1 and 6 of the design in 12.63, and the sentence that says why;
-- the quoted messages are in `install.sh` and `scripts/projects.py`, and `install.sh` has each option that the README names for it;
+- the quoted messages, with the four lines `OPEN: ` of 12.71, are in `install.sh` and `scripts/projects.py`, and `install.sh` has each option that the README names for it;
 - `--all` and `--update` in the section on the install by hand.
 
 No plugin version changes.
