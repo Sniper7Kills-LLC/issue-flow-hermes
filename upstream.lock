@@ -946,3 +946,21 @@ path = "tests/test_update_command.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "__init__.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "plugin.yaml"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_self_update.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

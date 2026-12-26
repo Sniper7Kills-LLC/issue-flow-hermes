@@ -3,8 +3,9 @@
 #
 # Usage: TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh [part ...]
 # Parts: small, folder, idle, widen, broken, adopt, repository. Without a part, all of them run.
-# The part `repository` is the step before each promotion into main (contract 12.66). It exits with 1 when the
-# security scan of Hermes does not give `safe` for the commit that is checked out.
+# The part `repository` is the step before each promotion into main (contract 12.69). It exits with 1 when the
+# security scan of Hermes does not give `safe` for the commit that is checked out, and when a new commit does not
+# come into use in the temporary home.
 #
 # HERMES_HOME of the calling shell can be a live profile. So the script makes a new folder below TMPDIR,
 # puts HOME and HERMES_HOME into it, and refuses a folder below /home/hermes. Each command runs with an
@@ -235,15 +236,11 @@ part_adopt() {
 part_repository() {
   title "repository: the scan of the commit that is checked out"
   prepare_small
-  local copy="$spike/issue-flow" verdict
+  local copy="$spike/issue-flow" checkout="$HERMES_HOME/plugins/issue-flow" verdict rel place old=0
   boxed git clone -q --no-hardlinks "$root" "$copy"
   boxed git -C "$copy" checkout -q -B main
   boxed git -C "$copy" config uploadpack.allowFilter true
   echo "commit $(git -C "$copy" rev-parse HEAD), $(git -C "$copy" ls-files | wc -l) files"
-  # The repository has no plugin.yaml at the top yet, and Hermes installs nothing without one.
-  # Only these two files are new in the copy. Every line of the repository is in the scan.
-  write_plugin "$copy" issue-flow 0.1
-  commit "$copy" "a plugin at the top"
   show hermes spike-scan "$copy" | tee "$spike/scan.txt"
   # No verdict at all, for example after an error of the scan, is not `safe` either.
   verdict="$(sed -nE 's/^plugin-guard-[^ ]+: ([a-z]+), .*$/\1/p' "$spike/scan.txt")"
@@ -251,13 +248,38 @@ part_repository() {
     echo "run.sh: the verdict of the scan is ${verdict:-missing}, not safe. Do not promote this commit into main." >&2
     exit 1
   fi
-  title "repository: the install, and the update to the next version"
+  title "repository: the first install"
   show hermes plugins install "file://$copy" --enable
-  show hermes plugins list --user --plain
-  echo "from the top: $(cd "$HERMES_HOME/plugins/issue-flow" 2>/dev/null && ls -d .git install.sh plugins/issue-flow-projects skills | tr '\n' ' ')"
-  write_plugin "$copy" issue-flow 0.2; commit "$copy" "the next version"
+  show bash "$checkout/install.sh" --all --create-profiles | grep -vE '^(SUMMARY|  )'
+  title "repository: a new commit that changes one line of five files, then the update check"
+  # Each row: the file of the repository, and its place in the home.
+  local files=(
+    skills/issue-flow-worker/SKILL.md profiles/if-worker/skills/issue-flow-worker/SKILL.md
+    hooks/readonly-guard.py profiles/if-checker/hooks/readonly-guard.py
+    skills/issue-flow-pm/scripts/cards.py profiles/if-pm/skills/issue-flow-pm/scripts/cards.py
+    scripts/projects.py issue-flow/projects.py
+    plugins/issue-flow-projects/dashboard/plugin_api.py plugins/issue-flow-projects/dashboard/plugin_api.py
+  )
+  set -- "${files[@]}"
+  while [ $# -gt 0 ]; do printf '\n# The next version.\n' >> "$copy/$1"; shift 2; done
+  commit "$copy" "the next version"
+  echo "commit $(git -C "$copy" rev-parse HEAD)"
   tick
-  version_of issue-flow
+  title "repository: one poll of the idle tasks"
+  show hermes spike-idle
+  echo "-- log of Hermes"
+  { grep -hE "hermes_plugins\.issue_flow|plugin=issue-flow " "$HERMES_HOME"/logs/agent.log 2>/dev/null || echo "(none)"; } | sed "s|$spike|<spike>|g"
+  show python3 "$checkout/scripts/projects.py" --hermes-home "$HERMES_HOME" version
+  title "repository: the five files in the home"
+  set -- "${files[@]}"
+  while [ $# -gt 0 ]; do
+    rel="$1" place="$2"; shift 2
+    if cmp -s "$copy/$rel" "$HERMES_HOME/$place"; then echo "new: $place"; else echo "not new: $place"; old=1; fi
+  done
+  if [ "$old" = 1 ]; then
+    echo "run.sh: a file in the home is not the one of the new commit. Do not promote this commit into main." >&2
+    exit 1
+  fi
 }
 
 echo "folder: $spike"
