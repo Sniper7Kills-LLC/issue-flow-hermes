@@ -116,7 +116,8 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
    ```bash
    d=$(mktemp -d) && git archive <base> | tar -x -C "$d" && ln -s "$PWD/node_modules" "$d/node_modules" && echo "$d"
    ```
-   Write the dependency directory as for the first copy. The base has the failure when its
+   Write the dependency directory as for the first copy, and run `buildCommand` in that
+   directory (the `workdir` of one call). The base has the failure when its
    build fails with the same error. Then the failure changes no status, and `notes` names it.
    A failed build that the base does not have makes `unmet` each criterion that the failing
    change belongs to. When you cannot tell which one that is, it is each criterion that the

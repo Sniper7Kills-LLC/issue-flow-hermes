@@ -603,7 +603,7 @@ class RunRulesTest(TextCase):
     def test_the_checker_runs_the_build(self):
         skill = read("issue-flow-checker/SKILL.md")
         self.assert_rules(between(skill, "## Inputs", "## "), [
-            "buildCommand: <the project's build command>   optional",
+            "buildCommand: <the project's build command> optional",
         ])
         self.assert_rules(between(skill, "## Procedure", "## "), [
             "When the brief has `buildCommand`, run it once after the tests, in the worktree.",
