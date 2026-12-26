@@ -994,3 +994,18 @@ path = "tests/test_project_channels_spike.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+[[file]]
+path = "plugins/issue-flow-channels/__init__.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+[[file]]
+path = "plugins/issue-flow-channels/plugin.yaml"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+[[file]]
+path = "tests/test_channels_plugin.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

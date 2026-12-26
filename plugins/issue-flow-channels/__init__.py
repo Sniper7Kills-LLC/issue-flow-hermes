@@ -1,0 +1,176 @@
+"""issue-flow-channels: in the Discord channel of a project, a mention of the bot starts a thread (contract 12.79).
+
+The hook `pre_gateway_dispatch` sees each message before Hermes checks who may use the bot. So the hook asks that check
+itself before it makes a thread. In each other case it returns nothing, and Hermes answers as it does without the plugin.
+
+The plugin belongs in the home of the PM profile. The hooks of another home do not see these messages (contract 12.76).
+"""
+
+import asyncio
+import dataclasses
+import json
+import logging
+import re
+from pathlib import Path
+
+NAME = "issue-flow-channels"
+LENGTH = 80             # characters of a thread name; Discord takes at most 100
+ARCHIVE = 1440          # minutes without a message, as Hermes sets it for its own threads
+SECONDS = 30            # Hermes sets no limit for this hook, and discord.py waits as long as a rate limit lasts
+SKIP = {"action": "skip", "reason": "issue-flow: a thread was made for the mention"}
+MARKUP = re.compile(r"<(@[!&]?|#)(\d+)>|<a?(:\w+:)\d+>|<(/[^:<>]+):\d+>")
+
+log = logging.getLogger(__name__)       # Hermes loads a plugin below `hermes_plugins`, which gateway.log takes
+
+
+# ---- the projects ----------------------------------------------------------------------------
+
+def default_home():
+    """The Hermes home that has the profiles. The plugin is in `<home>/plugins/` or in `<home>/profiles/<name>/plugins/`."""
+    home = Path(__file__).absolute().parents[2]
+    return home.parent.parent if home.parent.name == "profiles" else home
+
+
+def project_of(channel):
+    """The entry of the project that this machine owns and that has the channel, or None.
+
+    It reads projects.json for each call, so a new binding needs no restart. A file that cannot be read gives one line
+    in the log.
+    """
+    try:
+        data = json.loads((default_home() / "issue-flow" / "projects.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except json.JSONDecodeError as error:
+        return unreadable(f"it is not JSON (line {error.lineno})")
+    except UnicodeDecodeError:
+        return unreadable("it is not UTF-8")
+    except Exception as error:
+        return unreadable(getattr(error, "strerror", None) or type(error).__name__)
+    projects = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(projects, list) or not all(isinstance(entry, dict) for entry in projects):
+        return unreadable("it has no list of projects")
+    for entry in projects:
+        if entry.get("discordChannel") == channel and (entry.get("owner") or "local") == "local":
+            return entry
+    return None
+
+
+def unreadable(reason):
+    log.warning("%s: projects.json cannot be read: %s", NAME, reason)
+
+
+# ---- the message -----------------------------------------------------------------------------
+
+def names_the_bot(event):
+    """True for a message of a person in a channel of a Discord server that names the bot and is no reply or command."""
+    source, message = event.source, event.raw_message
+    if source.platform.value != "discord" or source.chat_type != "group" or source.thread_id or not message.guild:
+        return False
+    if source.is_bot or message.author.bot or message.webhook_id is not None:
+        return False
+    if message.type.name == "reply" or event.get_command():
+        return False
+    # `mentions` has only persons and bots. A mention of a role or of everyone is not in it.
+    return message.guild.me.id in [named.id for named in message.mentions]
+
+
+def thread_name(message):
+    """The text of the message without the mention of the bot, on one line, as Discord shows it."""
+    bot = message.guild.me.id
+
+    def shown(match):
+        kind, number, emoji, command = match.groups()
+        if emoji or command:
+            return emoji or command
+        if kind == "#":
+            return "#channel"           # not each reader may see that channel, and its name can be another project
+        if kind == "@&":
+            return "@" + next((role.name for role in message.role_mentions if role.id == int(number)), "unknown-role")
+        if int(number) == bot:
+            return " "
+        return "@" + next((user.display_name for user in message.mentions if user.id == int(number)), "unknown-user")
+
+    # Discord removes a space at the end. Hermes gives the thread its title only while the name is the one it knows.
+    return " ".join(MARKUP.sub(shown, message.content or "").split())[:LENGTH].rstrip() or "Conversation"
+
+
+# ---- the thread ------------------------------------------------------------------------------
+
+def reason_of(error):
+    """What the log says about an error. The text of an error can hold a token or an address, so it is left out."""
+    status, code = getattr(error, "status", None), getattr(error, "code", None)
+    if isinstance(status, int) and isinstance(code, int):
+        return f"Discord answered with status {status} and code {code}"
+    return type(error).__name__
+
+
+def missing_part(gateway, adapter):
+    """The name of a part of Hermes that the hook needs and that is not there, or None."""
+    for name, owner in (("gateway._authorize_source_prepared", gateway), ("adapter.build_source", adapter),
+                        ("adapter.handle_message", adapter)):
+        if not callable(getattr(owner, name.split(".")[1], None)):
+            return name
+    return None
+
+
+async def mention_starts_a_thread(event=None, gateway=None, **_):
+    """The hook `pre_gateway_dispatch`. It returns SKIP only when the adapter took the message for the thread."""
+    try:
+        if not names_the_bot(event):
+            return None
+        source, message, name = event.source, event.raw_message, thread_name(event.raw_message)
+    except Exception:           # an event of another form is not a message of a person in a channel
+        return None
+    entry = project_of(source.chat_id)
+    if entry is None:
+        return None
+
+    def no_thread(reason):
+        log.warning("%s: no thread in the channel of %s: %s", NAME, entry.get("slug"), reason)
+
+    adapters = getattr(gateway, "adapters", None)
+    if not isinstance(adapters, dict):
+        log.warning("%s: this Hermes has no %s; no thread is made", NAME, "gateway.adapters")
+        return None
+    adapter = adapters.get(source.platform)
+    if adapter is None:
+        return no_thread("the gateway has no adapter for Discord")
+    missing = missing_part(gateway, adapter)
+    if missing:
+        log.warning("%s: this Hermes has no %s; no thread is made", NAME, missing)
+        return None
+
+    try:
+        allowed = await gateway._authorize_source_prepared(source)
+    except Exception as error:
+        return no_thread(f"the check of the person failed ({reason_of(error)})")
+    if allowed is not True:
+        return None             # Hermes refuses the person itself, and its log says so
+
+    try:
+        thread = await asyncio.wait_for(message.create_thread(name=name, auto_archive_duration=ARCHIVE), SECONDS)
+    except asyncio.TimeoutError:
+        return no_thread(f"Discord did not answer in {SECONDS} seconds")
+    except Exception as error:
+        return no_thread(reason_of(error))
+
+    moved = None
+    try:
+        moved = dataclasses.replace(event, source=adapter.build_source(
+            chat_id=str(thread.id), chat_name=f"{source.chat_name} / {name}", chat_type="thread",
+            user_id=source.user_id, user_name=source.user_name, thread_id=str(thread.id), chat_topic=source.chat_topic,
+            is_bot=source.is_bot, guild_id=source.guild_id, parent_chat_id=source.chat_id, message_id=source.message_id,
+            role_authorized=source.role_authorized, auto_thread_created=True, auto_thread_initial_name=name))
+        await adapter.handle_message(moved)
+    except Exception as error:
+        # The adapter marks an event that it took. After that mark the channel must not answer too.
+        if getattr(moved, "_gateway_accepted", False) is not True:
+            return no_thread(f"the thread was made, but Hermes did not take the message ({reason_of(error)})")
+    return dict(SKIP)
+
+
+def register(ctx):
+    add = getattr(ctx, "register_hook", None)
+    if callable(add):
+        add("pre_gateway_dispatch", mention_starts_a_thread)

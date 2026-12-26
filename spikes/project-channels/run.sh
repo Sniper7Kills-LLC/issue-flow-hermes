@@ -15,6 +15,7 @@ set -euo pipefail
 
 live=/home/hermes
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+plugin="$(cd "$here/../../plugins/issue-flow-channels" && pwd)"     # the plugin of the product makes the threads (12.79)
 
 # The real path counts: a link can lead into the live folder.
 refuse_live() { # name path
@@ -55,7 +56,8 @@ done
 echo "folder: $spike"
 [ $# -gt 0 ] || set -- settings plugin project
 # The gateway puts its control socket into /tmp, so the run has a /tmp of its own.
-bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$here" "$here" "${hide[@]}" --bind "$spike" "$spike" --chdir "$spike" \
+bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$here" "$here" --ro-bind "$plugin" "$plugin" \
+  "${hide[@]}" --bind "$spike" "$spike" --chdir "$spike" \
   --unshare-net --unshare-pid --die-with-parent \
   env -i PATH="$(dirname "$python"):/usr/bin:/bin" HOME="$spike/home" HERMES_HOME="$spike/home/.hermes" \
   HERMES_RUNTIME_DIR="$spike/tools" TMPDIR="$spike/tmp" LANG=C.UTF-8 TERM=dumb PYTHONPATH="$source" \

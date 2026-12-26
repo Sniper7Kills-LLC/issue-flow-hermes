@@ -31,6 +31,7 @@ from tests.fakes.fake_llm_provider import FakeLLMServer, Text, ToolCall, write_h
 from tests.fakes.platforms import discord_standin                                # noqa: E402
 
 HERE = Path(__file__).resolve().parent
+PRODUCT = HERE.parent.parent / "plugins" / "issue-flow-channels"
 SHIM = Path(discord_standin.__file__).resolve().parent / "discord_shim"
 BOT, GUILD = discord_standin.BOT_ID, discord_standin.GUILD_ID
 USER = "200000000000000111"
@@ -58,7 +59,7 @@ class Discord(discord_standin.DiscordStandin):
 class Rig:
     """One gateway with one configuration, in a home of its own."""
 
-    def __init__(self, name, discord=None, plugin=None, route=True, pm=None):
+    def __init__(self, name, discord=None, plugin=None, route=True, pm=None, people=None):
         self.root = SPIKE / name
         self.home = self.root / "home" / ".hermes"
         self.pm = self.home / "profiles" / "if-pm"
@@ -75,7 +76,7 @@ class Rig:
                  "channel_prompts": {PROJECT: PROMPT}, **(discord or {})}
         config = {"discord": extra, "platforms": {"discord": {"enabled": True}},
                   "gateway": {"multiplex_profiles": True, "profile_routes": ROUTES if route else []}}
-        env = {"DISCORD_BOT_TOKEN": self.discord.token, "DISCORD_ALLOWED_USERS": USER,
+        env = {"DISCORD_BOT_TOKEN": self.discord.token, **(people or {"DISCORD_ALLOWED_USERS": USER}),
                "DISCORD_COMMAND_SYNC_POLICY": "bulk",
                "HERMES_STANDIN_DISCORD_API": self.discord.api_base,
                "HERMES_STANDIN_DISCORD_GATEWAY": self.discord.gateway_url, "PYTHONPATH_PREPEND": str(SHIM)}
@@ -98,9 +99,18 @@ class Rig:
         (home / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
 
     def add_plugin(self, home):
+        """The plugin of the product makes the threads (12.79). The one of the spike files the chats."""
+        shutil.copytree(PRODUCT, home / "plugins" / "issue-flow-channels", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(HERE / "channels-plugin", home / "plugins" / "spike-channels")
         self.bind(home, None)
-        self.configure(home, plugins={"enabled": ["spike-channels"]})
+        self.configure(home, plugins={"enabled": ["issue-flow-channels", "spike-channels"]})
+        self.register([{"slug": "demo", "discordChannel": PROJECT, "owner": "local"}])
+
+    def register(self, projects):
+        """The registry of `projects.py`, in the default home."""
+        path = self.home / "issue-flow" / "projects.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"version": 1, "projects": projects}), encoding="utf-8")
 
     @staticmethod
     def bind(home, project):
@@ -201,6 +211,14 @@ class Rig:
         log = home / "plugins" / "spike-channels" / "calls.log"
         return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
+    def lines(self, *texts):
+        """Print the lines of gateway.log of both homes that have one of the texts, without the time."""
+        for home in (self.home, self.pm):
+            log = home / "logs" / "gateway.log"
+            for line in log.read_text(encoding="utf-8").splitlines() if log.exists() else []:
+                if any(text in line for text in texts):
+                    print(f"   gateway.log of {home.name}: " + re.sub(r"^[-\d]+ [:,.\d]+ ", "", line))
+
     def project(self):
         """Make a Hermes project in the PM profile, as `projects.py add` does. Return its id."""
         folder = self.root / "repository"
@@ -236,7 +254,6 @@ def part_plugin():
     with Rig("plugin-default", plugin=["default"]) as rig:
         rig.send("a mention", PROJECT, mention=True)
         rig.send("no mention, a channel without a route", FREE)
-        print("   calls in the default home: %s" % rig.calls(rig.home))
 
     title("plugin 2: the plugin in the home of if-pm")
     with Rig("plugin-pm", plugin=["if-pm"]) as rig:
@@ -268,7 +285,9 @@ def part_plugin():
         title("plugin 4: Discord refuses the thread")
         rig.discord.fail("start_thread_from_message", {"message": "Missing Permissions", "code": 50013}, status=403)
         rig.send("a mention", PROJECT, mention=True)
-        print("   " + rig.calls(rig.pm)[-1])
+        (rig.home / "issue-flow" / "projects.json").write_text("{", encoding="utf-8")
+        rig.send("a mention, and projects.json is broken", PROJECT, mention=True)
+        rig.lines("issue-flow-channels:")
 
     title("plugin 5: two messages of one person, one directly after the other, and with two seconds between them")
     with Rig("plugin-batch", plugin=["if-pm"]) as rig:
@@ -284,6 +303,11 @@ def part_plugin():
             time.sleep(2)
             print(f"{label}: new threads: {len(set(rig.discord.channels) - before)}")
             print("   the model got: " + rig.seen(rig.director.requests[two][-1]))
+
+    title("plugin 6: only DISCORD_ALLOWED_CHANNELS is set: the adapter lets the person in, and the check of Hermes says no")
+    with Rig("plugin-check", plugin=["if-pm"], people={"DISCORD_ALLOWED_CHANNELS": PROJECT}) as rig:
+        rig.send("a mention", PROJECT, seconds=5, mention=True)
+        rig.lines("Unauthorized user", "issue-flow-channels:")
 
 
 # ---- question 5 to 9: the project -------------------------------------------------------------------
