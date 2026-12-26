@@ -677,7 +677,7 @@ it opens that conversation with the answer prepared.
   two seconds, then `null` with a `warning`).
 - The page, in the Spec view's hand-off block and in a row's next step: when a session was
   found, the controls "Approve the spec" (only in the Spec view, only with no open
-  comment), "Ask for a revision" (only with an open comment) and "Open the PM conversation".
+  comment, and only when the plan is ready for it: 12.52), "Ask for a revision" (only with an open comment) and "Open the PM conversation".
   Each opens that conversation with `host.openSession(id, {profile})` and, for the first
   two, puts the hand-off text in its message box through the composer draft API of the SDK
   reference, if the reference gives a way to address that session's draft; the operator
@@ -1570,7 +1570,8 @@ Replaces the room and keeps the idea. Allowed in every stage and while the team 
 4. Set the context (`idea_context` with the stored name, client and path, the present
    notes text).
 5. Registry, under the lock: `room`, `roomSeq`, `stage: "interview"`, `round: 0`, and the
-   marker that `idea notify` stores is removed. No message is sent.
+   marker that `idea notify` stores is removed. No message is sent. During an amendment this step
+   posts the AMEND message and stores the stage `plan` (12.52).
 6. Stdout: `{"slug": S, "room": "<new id>", "roomName": ..., "roomSeq": N, "disbanded":
    true|false, "created": true|false, "stage": "interview", "interview": {...}}`
    (`interview` as in `idea show`).
@@ -3374,6 +3375,9 @@ The checks, in this order, each with exit 1:
 | The spec status in `docs/specs/spec.md` is not `approved` (`none` when there is none) | `the spec of idea '<slug>' has the status '<status>'; the lead has not confirmed the approval yet` |
 | The planning folder has an uncommitted change, or an untracked file | `the planning folder has uncommitted changes: <paths, joined with ", ">` |
 
+The comments of 12.12 in `docs/specs/review-comments.md` are left out of the check for uncommitted changes
+(12.52).
+
 Then come the problems of the layout. A file of the plan that git ignores (`spec.md`,
 `repositories.json` or a feature file of the layout) is refused with the same text of uncommitted
 changes, because no commit holds it. Then come an unknown name of `--only`
@@ -3394,9 +3398,11 @@ Output:
  "repositories": [{"name", "slug", "repository", "client", "path", "visibility", "branchModel",
                    "features": [...], "sharedFeatures": [...], "needs": [...], "neededBy": [...],
                    "state": "create"|"empty"|"project"|"retired"|"refused", "reason": null or text,
-                   "sendTo": null or machine id}]}
+                   "sendTo": null or machine id}],
+ "warnings": [...]}
 ```
 
+- `warnings` names the open review comments of the plan (12.52).
 - `sendTo` is the machine that the project still has to go to (12.50).
 - `clients` lists each client of the listed entries once, without the retired entries (12.33). `githubOwner` is the stored value, so it
   can be `null` for a client of rule 3.
@@ -3526,6 +3532,7 @@ The content comes from the commit of the plan, not from the files of the plannin
   Texts for a missing value: `The main plan names no purpose for this repository.`, `The main plan
   has no terms.`, `The main plan names no stack for this repository.`, `None.` and, for `what`,
   `the plan does not say what.`
+- `docs/specs/planning.json`: the state of the plan at the stage `survey` (12.52).
 - `docs/specs/program/`: the copy of the main plan. It holds `spec.md`, `repositories.json`,
   `features/` and `pages/` of the planning folder, without links, and `README.md` with this text:
 
@@ -3571,7 +3578,8 @@ clone stay as they are. `docs/specs/spec.md` and `docs/specs/features/` are neve
 ```
 
 `status` and `projects` are those of the idea after the run. `done` are the new projects, and
-`updated` those with a new copy. A warning starts with `<name>: `. With `--discord-create` the
+`updated` those with a new copy. A warning starts with `<name>: `, but for the one about review comments
+(12.52). With `--discord-create` the
 note about the gateway restart is a warning.
 
 A failure stops the run at that entry and keeps what is done. The command prints the output on stdout and
@@ -3625,7 +3633,7 @@ has that limit for each entry. Without `only`, the route runs the dry run first 
 | 400 | a bad slug, an unknown key or a bad value of a key (`null` too), before any process; an unknown name of `only` |
 | 422 | a body that is no JSON object: the answer of the framework, as in every other route of this plugin |
 | 409 | a refusal of the state: each refusal of 12.31, a refused entry, a hand-off that runs already |
-| 500 | a failure after the first write; the detail is the line above |
+| 500 | a failure after the first write; the detail is the line above, and the warnings of the part that is done (12.52) |
 | 502 | `cannot read the repository ...` |
 
 The plugin version is `0.5.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change covers
@@ -3669,7 +3677,8 @@ one of `--text` and `--text-file`. The command removes the space at both ends. T
 
 1. It posts the AMEND message to the room of the idea.
 2. It stores `status` `planning`, `stage` `plan`, `round` one higher, and
-   `amending: {"commit": <the last approved commit>, "handedOff": bool}`. `handedOff` is true when
+   `amending: {"commit": <the last approved commit>, "handedOff": bool, "text": <the text>}`. `idea restart`
+   posts the `text` into a new room (12.52). `handedOff` is true when
    the idea was handed off before, also when a later approval set the status `approved` again.
 
 `projects` and `approvedCommit` stay. Output: `{"slug", "round", "commit": <the approved commit>, "seq"}`.
@@ -3763,7 +3772,8 @@ The project filter says `Loading the registry…` while it reads the registry.
 For `approved`, the page says "The plan is approved. Create its projects." The current stage is Projects.
 While the team works, the page keeps "The team is working."
 "Show what will be made" sends `POST /ideas/{slug}/hand-off` with `{"dryRun":true}` (12.32).
-The table shows Repository, Client (with "(new)" for a new client), Visibility and What happens:
+The table shows Repository, Client (with "(new)" for a new client), Visibility and What happens. The
+warnings of the dry run are above it (12.52):
 
 - `create`: "will be made".
 - `empty`: "is there and empty".
@@ -4036,7 +4046,8 @@ its place.
 - `updatedAt` has the form `YYYY-MM-DDTHH:MM:SSZ` and is a time that exists. `2026-13-40T25:61:00Z` is
   not valid.
 
-**The script** `skills/project-planner/scripts/plan-state.py` is the only writer. Each command takes
+**The script** `skills/project-planner/scripts/plan-state.py` is the only writer in a clone. A hand-off
+writes the first `planning.json` of a new repository, in the seed (12.52). Each command takes
 `--path DIR`, the root of the clone. The default is the current directory. Each command prints one
 JSON line:
 
@@ -4192,7 +4203,8 @@ continue the plan from the file in 12.37. The host cannot open a chat in a folde
 the text names the folder.
 
 For a local project, the Spec view offers one action for a spec that still needs approval.
-With no open comments, it shows "Approve the spec". With open comments, it shows
+With no open comments, it shows "Approve the spec" when the plan is ready for it, and otherwise "Go on with
+the plan" (12.52). With open comments, it shows
 "Ask for a revision". A Discord channel is optional. If the page cannot read the comments,
 it shows the error instead. With a PM conversation, 11.8 still applies.
 
@@ -5339,6 +5351,8 @@ The run is done. Read this:
   of the idea and the change of the status to `handed-off`.
 - The warnings of a later run are added below them. A line that is there already is not repeated.
 - A run without warnings adds nothing, so it shows no title.
+- After a run that stops, the reason has the warnings of the part that is done (12.52). The warnings of the
+  dry run are above the table (12.52).
 
 Every rule of 11.6 "Cleanup" holds. The plugin version stays `0.5.0` (12.32).
 
@@ -5357,3 +5371,132 @@ Every rule of 11.6 "Cleanup" holds. The plugin version stays `0.5.0` (12.32).
   that is not saved; two machines; a list of machines that comes after the preview, and one that
   comes after the question. The warnings: none, after a run, after a second run that sets
   `handed-off`, after "Refresh", after "Close" and after "All ideas"; a warning with `<b>` is text.
+
+### 12.52 Faults between the parts: the seed, the restart, the review comments, a run that stops
+
+This section extends 12.31, 12.32, 12.33, 12.34, 12.37, 12.38 and 12.50, and 12.11.7.
+
+**Causes** (issue #87). Each fault is between two parts that were built apart.
+
+1. The seed of a repository had a `spec.md` with the status `draft` and no `planning.json`. So the page
+   offered "Approve the spec" for a plan that nobody finished.
+2. The text of an amendment was only in the room. "Restart the room" made a new room and went back to
+   the interview, so the change was lost.
+3. The page writes `docs/specs/review-comments.md` into the planning folder. The hand-off counted the file
+   as an uncommitted change, also after the comment was removed.
+4. The route gave only the line of stderr of a failed run. The warnings of the repositories that were
+   done were lost.
+
+#### The state of the plan in the seed
+
+The seed (12.32) has `docs/specs/planning.json`, too. It has the form of 12.37 with these values:
+
+```
+{"version": 1, "skill": "project-planner", "stage": "survey", "waitingFor": null, "questions": [],
+ "specCommit": null, "next": "Read docs/specs/program/, then finish the spec of this repository.",
+ "updatedAt": "<the time of the run>"}
+```
+
+- "Next step" shows "Go on with the plan" (12.38), and `plan-state.py resume` names the next step.
+- `specCommit` is null because the seed is the first commit of the spec. So the last line of `resume`
+  is `The spec changed after this state was written.`
+- A `planning.json` that is in the repository already stays, as each other file does (12.32).
+
+#### "Approve the spec" in the Spec view
+
+The plan of a project is ready for the approval in these two cases:
+
+- `state.planning` is null, and the status of the spec is `review`.
+- `state.planning.waitingFor` is `approval`.
+
+The Spec view offers "Approve the spec" only then, with and without a PM conversation. For another spec
+that is not `approved` and has no open comment, the view shows this sentence in place of the text for
+the PM:
+
+```
+The plan is not ready for your approval yet.
+```
+
+Below it is "Go on with the plan" with the rules of "Next step" (12.38): the draft, the texts to copy when
+no chat opens, and "Open the PM conversation" when there is one.
+
+- With an open comment, the view offers "Ask for a revision" as before.
+- For a spec with the status `approved`, the view has the text for the PM as before, and no
+  "Approve the spec" without `waitingFor` `approval`.
+- "Reload" also reads the list of the projects again when the project has a `state.planning`. So a plan that
+  got ready in the meantime can be approved.
+- The plan of an idea is not changed. It has its own rule (12.8).
+
+#### A restart during an amendment
+
+- `idea amend` stores the text in the entry, too: `amending: {"commit", "handedOff", "text"}`. The text has
+  no space at its ends, as in the message.
+- For an entry whose `amending` has a `text`, step 5 of 12.11.7 is different. `idea restart` first posts the
+  AMEND message of 12.33 into the new room, with the stored commit and text. The number in it is the
+  present `round`. Then it stores `room`, `roomSeq` and `stage` `plan`. `round` and `amending` stay.
+- `round` is the number of the first message until `idea answer` raises it. The answers are in
+  `questions.json`, so the new room does not lose them.
+- With a challenger in the room, the challenge round follows, as in 12.33.
+- The output has `"stage": "plan"` and `"interview": null`. The other keys are those of 12.11.7.
+- When the post fails, the command fails with the reason, and the entry stays as it was. A second
+  `idea restart` finds the new room and posts there. After a failed store it posts no second message.
+- For an entry of `amending` without `text`, and for an idea that is not amended, 12.11.7 is not changed.
+
+#### Review comments of an approved plan
+
+- The check for uncommitted changes (12.31) leaves out `docs/specs/review-comments.md`: a new, a changed
+  and a deleted file. Each other file is refused as before.
+- The hand-off reads the plan from the commit. The copy of the plan and the seed never hold the file.
+- The output of the dry run has the key `warnings`, a list. It is empty when there is nothing to say.
+- With open comments in the file, the dry run and the run have this warning. In the run it is the
+  first one. A comment is open when its status is not `resolved`:
+
+```
+the plan has 2 open review comments; a hand-off does not use them; send them to the team with "Change the spec"
+```
+
+- With one comment, the text is:
+
+```
+the plan has 1 open review comment; a hand-off does not use it; send it to the team with "Change the spec"
+```
+
+- A file that cannot be read does not stop the hand-off. The warning is then, with the reason of 11.7:
+
+```
+the open review comments of the plan cannot be counted: review-comments.md is not UTF-8 text; it is not rewritten
+```
+
+- The page shows the warnings of the dry run above the table, one line each, as text.
+
+#### The warnings of a run that stops
+
+When a script fails and its output is an object whose `warnings` is a list with entries, the route adds them
+to the detail:
+
+```
+<line> Warnings of the part that is done: <warning>; <warning>
+```
+
+The status code comes from the line alone, because a warning can hold any words. Without warnings the
+detail is the line.
+
+The plugin version stays `0.5.0` (12.32).
+
+#### Tests
+
+- `tests/test_handoff.py` `HandOff`: the files of the seed; the real `plan-state.py` on each seed, with the
+  whole object of `show` and the whole text of `resume`; `state.planning` of `projects.py show`.
+- `tests/test_handoff.py` `ReviewComments`: one and two open comments, a comment that was removed, a
+  committed file that is changed or deleted, and a file that cannot be read, each with the whole object;
+  another uncommitted file; no such file in a repository.
+- `tests/test_handoff.py` `RouteOfAStoppedRun`: the route with the real script, two repositories, a warning
+  of the first and a failure of the second, with the whole detail and the status.
+- `tests/test_ideas.py` `AmendTests`: the entry with the text; a restart with the whole output, entry and
+  message; a restart after an answer with a challenger; a failed post and a failed store, each with a
+  second restart; an entry without `text`. `RestartTests` has the restart of an idea that is not amended.
+- `tests/test_idea_routes.py` `HandOffRoute`: the detail and the status for an output with and without
+  warnings, and for an output that is no such object.
+- `DesktopHalf` with `driver.mjs`: "Approve the spec", the sentence, "Go on with the plan" and its draft for
+  each status and each state of the plan, with and without a conversation; the texts to copy; "Reload";
+  the plan of an idea; the warnings of the dry run above the table, and `<b>` as text.
