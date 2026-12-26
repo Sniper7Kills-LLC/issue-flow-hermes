@@ -26,6 +26,19 @@ recentWork:    <optional: list of recently closed issues/PRs with their acceptan
 conventions:   <optional: language/framework notes, test dir, generated dirs to skip>
 ```
 
+## Scratch directory
+
+Make the scratch directory of your card before the sweep, in a `terminal` call of its own.
+This is the one `terminal` command that writes. Type your card id in place of `<card id>`;
+no shell variable holds it:
+
+```bash
+export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
+```
+
+The command prints the directory. Put every scratch file there, also the verdict file. Do not
+delete the directory: the PM's `cards.py` removes it.
+
 ## What to hunt
 
 Skip vendored/generated/lock content (`node_modules`, `dist`, `build`, `.next`,
@@ -94,8 +107,8 @@ Use `search_files` for the sweeps and `read_file` to confirm context before repo
 }
 ```
 
-Report every finding. Write the full object first to `verdict.json` in a scratch
-directory of your own (make it with `mktemp -d` in a `terminal` call of its own). Then
+Report every finding. Write the full object first to `verdict.json` in the scratch
+directory of your card (see *Scratch directory*). Then
 keep the `kanban_complete` object under 4096 characters, because Hermes truncates a longer
 one. When the full object is shorter, send it whole, with `verdictFile` null. When it is
 longer, shorten in this order: the `explanation` and `excerpt` of each finding, then drop

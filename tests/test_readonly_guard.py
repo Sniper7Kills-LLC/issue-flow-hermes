@@ -765,11 +765,20 @@ class ScratchCommands(GuardCase):
                 if line.strip().startswith(starts)]
 
     def test_allows_the_startup_command_of_each_skill(self):
-        for skill in ("issue-flow-worker", "issue-flow-checker", "issue-flow-verifier"):
+        for skill in ("issue-flow-worker", "issue-flow-checker", "issue-flow-verifier",
+                      "issue-flow-auditor"):
             with self.subTest(skill):
                 lines = self.lines(skill, "export TMPDIR=")
                 self.assertEqual(len(lines), 1)
                 self.assertIsNone(self.reason(lines[0]))
+
+    def test_allows_the_auditor_to_write_its_verdict_file_there(self):
+        home = self.base / "root" / "profiles" / "if-auditor"
+        card = home / "cache" / "scratch" / "card-if-demo-t_0a1b2c3d"
+        card.mkdir(parents=True)
+        self.env.update(TMPDIR=str(card.parent), HERMES_HOME=str(home))
+        payload = self.payload("write_file", path=str(card / "verdict.json"), content="{}")
+        self.assertIsNone(guard.evaluate(payload, environ=self.env))
 
     def test_allows_the_copy_of_the_repository_that_the_checker_makes(self):
         lines = self.lines("issue-flow-checker", 'mkdir -p "$TMPDIR/copy"', "ln -s ")

@@ -59,8 +59,9 @@ CARD_ID = r"t_[a-z0-9]+"
 CARD_STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
                  "done", "archived")
 SEEN_RE = re.compile(rf"({CARD_ID}):({'|'.join(CARD_STATUSES)}):(0|[1-9][0-9]*)")
-# Scratch directories (contract 12.43). A card id has no hyphen, so a name has one reading.
-SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier")
+# Scratch directories (contract 12.43 and 12.46). A card id has no hyphen, so a name has one
+# reading.
+SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier", "if-auditor")
 SCRATCH_NAME_RE = re.compile(rf"card-([a-z0-9][a-z0-9_-]*)-({CARD_ID})")
 PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 # A test replaces both, so that no test sleeps.
@@ -681,9 +682,21 @@ def cmd_verify_verdict(ctx, args):
         raise CardsError(f"show: card {args.card} is {status}, not done", 2)
     runs = data.get("runs") or []
     last = runs[-1] if runs else {}
-    return {"card": args.card, "verdict": last.get("metadata"),
-            "summary": last.get("summary") or data.get("latest_summary"),
-            **drop_scratch(ctx, data, args.card)}
+    verdict = last.get("metadata")
+    # The PM reads a `verdictFile` after this command. `sweep` removes that directory later.
+    path = scratch_dir(ctx, card_profile(data), args.card)
+    scratch = ({"scratchRemoved": False} if holds_verdict_file(path, verdict)
+               else drop_scratch(ctx, data, args.card))
+    return {"card": args.card, "verdict": verdict,
+            "summary": last.get("summary") or data.get("latest_summary"), **scratch}
+
+
+def holds_verdict_file(path, verdict):
+    """Return True when the `verdictFile` of the verdict is below the scratch directory `path`."""
+    name = verdict.get("verdictFile") if isinstance(verdict, dict) else None
+    if not path or not isinstance(name, str):
+        return False
+    return Path(os.path.realpath(path)) in Path(os.path.realpath(name)).parents
 
 
 def cmd_review_card(ctx, args):
