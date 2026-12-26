@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "forge": {
+    "type": "github",
+    "host": "github.com",
+    "owner": "Sniper7Kills-LLC",
+    "repo": "issue-flow-hermes",
+    "interface": "cli"
+  },
+  "branchModel": "dev-and-live",
+  "concurrency": 6,
+  "batchSize": 4,
+  "runLength": {
+    "mode": "open"
+  },
+  "prGranularity": "batch",
+  "prAuthority": "autonomous",
+  "planReview": false,
+  "reviewWipLimit": 2,
+  "review": {
+    "when": "every-3-batches"
+  },
+  "deploy": {
+    "mode": "none",
+    "statusCmd": null,
+    "startCmd": null,
+    "workflow": null,
+    "url": null,
+    "previewUrlPattern": null,
+    "pollSeconds": 30,
+    "maxMinutes": 30
+  },
+  "practices": {
+    "tdd": true,
+    "ddd": false,
+    "e2e": "none",
+    "coverage": null,
+    "commitStyle": "subject names the contract section or the area, then what changed (see git log)",
+    "docs": "docs/phase2-contract.md first; docs/HANDOFF.md holds the state"
+  },
+  "notes": "Owner decision of 2026-12-25: integration branches fork from `dev` and batch pull requests go into `dev`. The PM merges a worker PR once both criteria checks (the standard check and the second check on another vendor) pass on the same commit, with no review by the owner. Nothing is merged or pushed to `main`; a promotion of `dev` into `main` is a pull request that waits for the owner's side. There is no CI: gate on the local tests. There is no docs/specs/: the specification is docs/phase2-contract.md and the project counts as planned (no project-planner, no project-inherit). Rules of this repository. (1) Contract first: every behaviour change is a new section `### 12.N` (next free number, assigned by the PM, never the same number for two workers) in docs/phase2-contract.md with the cause, the exact new behaviour, the exact message texts and the tests; amend the older sentence it overrides; the section is part of the acceptance criteria. (2) Code and tests change together; tests assert whole message texts and exact objects; text is plain short sentences (references/ste.md). (3) A plugin behaviour change bumps the version in plugin.yaml and dashboard/manifest.json together. (4) Tests: 16 modules in parallel, one log each; test_install takes about six minutes and test_projects about ten; the class tests.test_projects.RealHermesConfig cannot pass on thebeast (the runtime download fails), so it is skipped there, said in the pull request and named in the AIBOX review card. (5) Never run ./install.sh with any flag against a live Hermes home (it targets $HERMES_HOME, which a card's shell sets to a live profile), and never edit the installed skills, hooks, plugins or projects.py; tests use temporary homes; installing a new version on a machine is the owner's decision (a WILL card). (6) Never send anything into a planning room and never write the registry of the live install from a worker card."
+}

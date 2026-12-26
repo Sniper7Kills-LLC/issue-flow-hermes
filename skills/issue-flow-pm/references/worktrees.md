@@ -16,7 +16,7 @@ below prevent.
   the PM and the scripts — not a worker, not a worker's child. Plain `git worktree add` for
   the PM's own integration-branch work stays fine.
 - A worker's children are `delegate_task` children; they run in the worker's worktree.
-- The PM completes the card after the sub-merge (`cards.py finish`); Hermes then removes
+- The PM completes the card with the sub-merge (`cards.py merge`); Hermes then removes
   the worktree when it is clean and fully pushed — see
   [Teardown](#teardown-is-still-the-pms-job).
 
@@ -83,8 +83,11 @@ Verified against Hermes v0.23.5 and the port's spike:
 - `hermes kanban set-model` on a card that already ran applies to its next run (measured).
   `cards.py escalate` and `cards.py step-up` use this; they are the only commands that
   change a card's model.
-- **The scratch directory is not isolated.** Workers share the machine's temporary root,
-  so the worker makes its own directory under it (the worker runbook, Worktree boundary).
+- **The scratch directory is not isolated.** Workers share the temporary root of their
+  profile, so each card makes its own directory under it, `card-<board>-<card id>` (the worker
+  runbook, Worktree boundary). `cards.py check-verdict`, `verify-verdict`, `finish` and `merge`
+  remove the directory of their card, and `cards.py sweep` removes the ones that are left. A
+  `warnings` text in their output names a directory that stayed. The agent deletes nothing.
 - **Nothing guards a shell command.** A worker's `terminal` call can write anywhere the OS
   user can write, and so can its children. The worker's runbook keeps it in its tree by
   rule, with relative paths and a `cd <own root> || exit 1` before any command that
@@ -108,10 +111,20 @@ again before it opens its PR and before Verify. So:
 3. **Stop a run only when waiting is worse.** `hermes kanban --board <slug> reclaim <card>`
    ends the running worker and puts the card back in `ready`; the next run starts from the
    pushed branch and reads the comment. Work that the stopped run had not committed stays in
-   the tree; work that it had not pushed is not on the PR yet.
+   the tree; work that it had not pushed is not on the PR yet. A card with a full PR URL in a
+   comment can then stay in `ready`. `cards.py wait` ends with `held` for it. Run
+   `cards.py requeue --card <card>` to free it.
 
-A card comment that holds a PR URL does not stop the card from running again (measured in
-the spike).
+**A card comment with a full PR URL can stop the card.** Hermes does not start a `ready`
+card that has `https://github.com/<owner>/<repo>/pull/<n>` in a comment of the last 24 hours
+(the guard `active_pr`). Only a later handoff lifts it: `reopen-review`, or an assignment to
+another profile. `unblock` does not. Write a PR as `#<n>` in every card comment.
+
+These commands are safe: `cards.py rework`, `checkpoint`, `escalate`, `step-up`, `answer` and
+`requeue`. Each one hands the card over when it must. `cards.py answer` refuses a text with a
+full PR URL. After a plain `hermes kanban comment` with such a URL, do not use a plain
+`unblock`: the card stays in `ready`. `cards.py requeue` frees such a card. See
+docs/phase2-contract.md sections 12.27 and 12.41.
 
 Use this for the mid-flight push in [collaboration.md](collaboration.md) and the batch
 findings log in [batching.md](batching.md).
@@ -162,15 +175,16 @@ is clean **and** every commit in it is on a remote-tracking ref. A dirty or unpu
 kept. Hermes keeps the branch: it deletes only the default `wt/<card id>` branches it names
 itself, and `cards.py launch` always names the branch.
 
-So, after a verified sub-merge:
+So one command merges a member and tears it down:
 
 ```bash
-python3 ${HERMES_SKILL_DIR}/scripts/cards.py finish --issue <n> --card <id> --status status:batched
+python3 ${HERMES_SKILL_DIR}/scripts/cards.py merge --issue <n> --card <id> --pr <pr> --check <card> --check2 <card> --title "<title>"
 ```
 
-`finish` completes the card. When the tree is then gone, it deletes the local
-`issue/<n>-<slug>` branch and the remote one (`--keep-remote-branch` keeps the remote).
-When Hermes kept the tree, `finish` deletes nothing and reports
+After the merge, `merge` does the steps of `finish`: it completes the card. When the tree is
+then gone, it deletes the local `issue/<n>-<slug>` branch and the remote one. A standalone
+issue uses `cards.py finish` after its own merge (`--keep-remote-branch` keeps the remote).
+When Hermes kept the tree, both commands delete no branch and report
 `"worktreeRemoved": false`. Then look at the tree, and after the merge holds its work:
 
 ```bash
@@ -217,8 +231,8 @@ clean and fully pushed, and `worktree.py remove` handles a tree that it kept.
 ## What the PM may still do itself
 
 The PM's own checkout never moves, and `git -C <path>` from the PM works on any tree. So for
-its own sequential integration-branch work (local sub-merges, the empty commit that
-re-triggers CI) the PM may `git worktree add .worktrees/<integration-branch>
+its own sequential integration-branch work (the empty commit that re-triggers CI) the PM
+may `git worktree add .worktrees/<integration-branch>
 <remote>/<integration-branch>` and drive it with `git -C`. Never give such a tree to a
 card. A fix worker on the integration branch is a card of its own, made by
 `cards.py launch --fix` in its own worktree on `fix/<tracking issue>-<slug>` (SKILL.md

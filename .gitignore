@@ -1,2 +1,4 @@
 .worktrees/
 __pycache__/
+.issue-flow.local.json
+.issue-flow.hermes.local.json

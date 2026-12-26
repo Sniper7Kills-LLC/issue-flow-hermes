@@ -1,0 +1,7 @@
+{
+  "pluginVersion": "0.1.0",
+  "modelStandard": "claude-sonnet-5-6",
+  "modelStrong": "claude-opus-5-6",
+  "secondCheck": {"model": "gpt-6.3-astra", "provider": "openai-codex"},
+  "designWorker": {"model": "gpt-6.3-astra", "provider": "openai-codex"}
+}

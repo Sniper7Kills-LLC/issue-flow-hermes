@@ -234,9 +234,9 @@ boards, and `hermes kanban --board <board> list --json --assignee if-verifier` l
 verify cards of one board. One in flight → launch nothing now, and check again at your next
 turn.
 
-The card reaching `done` reaches the PM through the board watch (SKILL.md Stage C,
+The PM names the card in `cards.py wait`, which ends when the card is `done` (SKILL.md Stage C,
 *Reading a worker notification*). Then `cards.py verify-verdict --card <id>` prints
-`{"card", "verdict", "summary"}`, where `verdict` is the verifier's JSON (exit 2 while the
+`{"card", "verdict", "summary", "scratchRemoved"}`, where `verdict` is the verifier's JSON (exit 2 while the
 card is not `done`). Its `screenshot` field is a path on this machine.
 
 When the browser does not start, the verifier itself falls back to an HTTP/content check

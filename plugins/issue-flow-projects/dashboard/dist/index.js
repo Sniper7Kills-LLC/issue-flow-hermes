@@ -117,8 +117,15 @@
             h(C.Button, { type: "button", disabled: busy, onClick: props.onCancel }, "Cancel")))));
   }
 
+  // The id of the machine that owns the project, or null when this machine does.
+  function otherOwner(project) {
+    return project.owner && project.owner !== "local" ? project.owner : null;
+  }
+
   function CardCounts(props) {
     var cards = props.cards;
+    // The board of a project on another machine is not read here.
+    if (props.owner) return h("span", { className: "text-muted-foreground" }, "on " + props.owner);
     if (cards === null || cards === undefined) {
       return h("span", { className: "text-muted-foreground" }, "unavailable");
     }
@@ -164,6 +171,7 @@
     var er = useState(""), error = er[0], setError = er[1];
     var u = useState(null), usage = u[0], setUsage = u[1];
     var forge = p.forge || {};
+    var owner = otherOwner(p);
 
     function done() { setBusy(false); setMode(""); setError(""); props.onChanged(); }
     function failed(err) { setBusy(false); setError(messageOf(err)); }
@@ -193,7 +201,9 @@
     }
 
     var actions;
-    if (mode === "channel") {
+    if (owner) {
+      actions = null;           // The owner check refuses each write, and the usage here is of the old board.
+    } else if (mode === "channel") {
       actions = h("div", { className: "ifp-row" },
         h(C.Input, { value: channel, placeholder: "channel id, empty to unbind",
                      onChange: function (event) { setChannel(event.target.value); } }),
@@ -218,16 +228,17 @@
 
     return h(React.Fragment, null,
       h("tr", null,
-        h("td", null, h("strong", null, p.slug)),
+        h("td", null, h("div", { className: "ifp-row" }, h("strong", null, p.slug),
+          owner ? h(C.Badge, null, "Runs on " + owner) : null)),
         h("td", null,
           h("div", null, forge.owner ? forge.type + " " + forge.owner + "/" + forge.repo : "-"),
           h("div", { className: "ifp-mono text-muted-foreground" }, p.path)),
         h("td", { className: "ifp-mono" }, text(p.board)),
-        h("td", null, h(CardCounts, { cards: p.cards })),
+        h("td", null, h(CardCounts, { cards: p.cards, owner: owner })),
         h("td", { className: "ifp-mono" }, text(p.discordChannel)),
         h("td", null, actions,
           error ? h("div", { className: "ifp-error", role: "alert" }, error) : null)),
-      usage ? h("tr", null, h("td", { colSpan: 6 },
+      usage && !owner ? h("tr", null, h("td", { colSpan: 6 },
         h(UsagePanel, { slug: p.slug, report: usage, onClose: function () { setUsage(null); } }))) : null);
   }
 
@@ -242,7 +253,12 @@
             }))),
           h("tbody", null, props.projects.map(function (p) {
             return h(ProjectRow, { key: p.slug, project: p, onChanged: props.onChanged });
-          })))));
+          }))),
+        props.projects.some(otherOwner)
+          ? h("p", { className: "text-sm text-muted-foreground" },
+              "A project that runs on another machine is shown here only by name. Open the Projects page of the " +
+              "desktop app or the Webapp for its status.")
+          : null));
   }
 
   function ProjectsPage() {

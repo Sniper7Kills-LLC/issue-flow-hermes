@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Fake `hermes kanban`. State: JSON file $FAKE_HERMES_STATE: {"cards": {id: card}, "keys": {}}.
-A card is {"task": {...}, "comments": [{"body"}], "runs": [...]}. Every call is logged to
-$FAKE_HERMES_LOG as {"argv": [...]}.
+A card is {"task": {...}, "comments": [{"body", "created_at"}], "runs": [...]}. `assign` and
+`reopen-review` add an event, as the real CLI does. `"failOn": "<command and args>"` in the
+state makes that one call fail once. Every call is logged to $FAKE_HERMES_LOG as
+{"argv": [...]}.
 """
-import json, os, sys
+import json, os, sys, time
 
 argv = sys.argv[1:]
 with open(os.environ["FAKE_HERMES_LOG"], "a") as handle:
@@ -24,6 +26,22 @@ def opt(name):
     return rest[rest.index(name) + 1] if name in rest else None
 
 
+def comment(card, body):
+    card["comments"].append({"author": "pm", "body": body, "created_at": int(time.time())})
+
+
+def event(card, kind, payload=None):
+    card.setdefault("events", []).append(
+        {"kind": kind, "payload": payload, "created_at": int(time.time())})
+
+
+if state.get("failOn") == " ".join([cmd, *rest]):
+    del state["failOn"]
+    save()
+    print("fake hermes: the board is locked", file=sys.stderr)
+    sys.exit(1)
+
+
 if cmd == "create":
     key = opt("--idempotency-key")
     if key in state["keys"]:
@@ -35,29 +53,50 @@ if cmd == "create":
                                     "title": rest[0],
                                     "branch_name": opt("--branch"),
                                     "workspace_path": ws.split(":", 1)[1] if ws else None,
-                                    "model_override": opt("--model")},
+                                    "model_override": opt("--model"),
+                                    # As the real CLI, which drops a byte order mark.
+                                    "body": open(opt("--body-file"),
+                                                 encoding="utf-8-sig").read()},
                            "comments": [], "runs": []}
     state["keys"][key] = cid
     save()
     print(json.dumps({"id": cid}))
     sys.exit(0)
 if cmd == "list":  # a JSON list of the task dicts, optionally one status
+    if state.get("failList"):  # the next N looks fail
+        state["failList"] -= 1
+        save()
+        print("fake hermes: the board is locked", file=sys.stderr)
+        sys.exit(1)
     want = opt("--status")
+    archived = "--archived" in rest  # as the real CLI, leave archived cards out without it
     print(json.dumps([c["task"] for c in state["cards"].values()
-                      if want is None or c["task"]["status"] == want]))
+                      if (want is None or c["task"]["status"] == want)
+                      and (archived or c["task"]["status"] != "archived")]))
     sys.exit(0)
 card = state["cards"][rest[0]]
 if cmd == "show":
     print(json.dumps({"task": card["task"], "latest_summary": None, "comments": card["comments"],
                       "events": card.get("events", []), "runs": card["runs"]}))
 elif cmd == "comment":
-    card["comments"].append({"author": "pm", "body": " ".join(t for t in rest[1:] if t != "--")})
-elif cmd in ("reopen-review", "unblock"):
-    card["comments"].append({"author": "pm", "body": opt("--reason")})
+    comment(card, " ".join(t for t in rest[1:] if t != "--"))
+elif cmd == "reopen-review":
+    event(card, "review_reopened")
+    comment(card, opt("--reason"))
     card["task"]["status"] = "ready"
+elif cmd == "unblock":
+    comment(card, opt("--reason"))
+    card["task"]["status"] = "ready"
+elif cmd == "assign":
+    profile = None if rest[1] == "none" else rest[1]
+    event(card, "assigned", {"assignee": profile, "from": card["task"].get("assignee")})
+    card["task"]["assignee"] = profile
 elif cmd == "set-model":
     card["task"]["model_override"] = rest[1]
 elif cmd == "complete":
+    if state.get("failComplete"):
+        print("fake hermes: the board is locked", file=sys.stderr)
+        sys.exit(1)
     card["task"]["status"] = "done"
 else:
     print("fake hermes: unsupported " + cmd, file=sys.stderr)

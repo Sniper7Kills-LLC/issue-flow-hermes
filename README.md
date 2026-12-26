@@ -67,7 +67,7 @@ sequenceDiagram
     PM->>C: cards.py check (detached worktree at the PR head)
     C-->>PM: each criterion met, unmet or unclear
     alt all criteria met
-        PM->>F: squash-merge into the batch branch, status:batched
+        PM->>F: cards.py merge (squash into the batch branch, status:batched)
     else a criterion is unmet
         PM->>W: cards.py rework (one round)
         W-->>PM: new verdict
@@ -295,6 +295,125 @@ python3 $P settings get
 python3 $P discord channels
 ```
 
+### Two machines
+
+A project has one owner: the machine whose PM and board work on it. `projects.py transfer` moves
+a project to another machine. One machine runs the whole transfer and reaches the other one over
+SSH. The other machine needs no key. The names below are examples: `thebeast` is the other
+machine, `widgets` is the project.
+
+Before the first transfer, do these steps in this order.
+
+1. **Install this version on both machines.** Run both commands on each machine:
+
+   ```bash
+   ./install.sh --create-profiles     # the profiles, with the owner rule in cards.py
+   ./install.sh --dashboard-plugin    # projects.py and the Projects page
+   ```
+
+   Both are necessary. `projects.py` stores the owner, and `cards.py` refuses to work for a project
+   of another owner. With an old `cards.py`, two PMs can work on one project. With an old
+   `projects.py` on the other machine, `transfer` stops.
+
+2. **Prepare the machine that calls.**
+   - Save the other machine as an SSH connection in the Hermes desktop app. The app writes
+     `~/.hermes/gateway-connections.json`, which `projects.py` reads.
+   - Run `ssh will@10.0.0.2` once as the user that runs Hermes, and check the host key. `projects.py`
+     never accepts a new host key.
+   - Use a key that works without a prompt. This command must print nothing and ask nothing:
+
+   ```bash
+   ssh -o BatchMode=yes will@10.0.0.2 true
+   ```
+
+3. **Prepare the target**, the machine that gets the project.
+   - It has the profile `if-pm`. Step 1 makes it.
+   - Its forge credentials work without a terminal. For GitHub, `gh auth status` shows a login.
+     `gh auth setup-git` gives that login to `git`.
+   - Its default profile does not start reviewers. The source needs this setting too. Without it,
+     `transfer` refuses a project with a card in `review`:
+
+   ```bash
+   hermes -p default config set kanban.review_dispatch false
+   ```
+
+   - For a project with a Discord channel, it has the bot token and `gateway.multiplex_profiles: true`
+     (see [Discord channels](#discord-channels)). When the bot is in several servers, it has the server id:
+
+   ```bash
+   P=~/.hermes/issue-flow/projects.py
+   python3 $P settings set --key discord.guildId --value <server id>
+   ```
+
+4. **Look first, then transfer.** Run these commands on the machine that calls:
+
+   ```bash
+   P=~/.hermes/issue-flow/projects.py
+   python3 $P machines                                             # the saved machines and their ids
+   python3 $P remote-status --slug gadgets                         # a project that the other machine owns
+   python3 $P transfer --slug widgets --to thebeast --dry-run      # checks both sides, changes nothing
+   python3 $P transfer --slug widgets --to thebeast
+   ```
+
+   `remote-status` refuses a project of this machine. When the other machine owns no project yet, leave
+   it out: the `--dry-run` tests the connection too. After the transfer it shows `widgets`. After a
+   failure, run the same `transfer` command again. The output lists under `left` what stays behind:
+   files without a commit and open cards.
+
+5. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
+   Until then, both machines can answer in the Discord channel:
+
+   ```bash
+   hermes gateway restart
+   ```
+
+6. **To go back**, transfer in the other direction from the same machine. Then restart both
+   gateways again, the source first. The source is now `thebeast`:
+
+   ```bash
+   P=~/.hermes/issue-flow/projects.py
+   python3 $P transfer --slug widgets --from thebeast --dry-run
+   python3 $P transfer --slug widgets --from thebeast
+   ```
+
+The limits of a transfer are in section 12.23 of [the contract](docs/phase2-contract.md).
+
+### The oversight agent
+
+One agent can plan across all your projects, next to the PM of each project. The plugin
+`issue-flow-oversight` gives one Hermes profile four tools for that. They work for every
+project, on whichever machine owns it:
+
+| Tool | Does |
+|---|---|
+| `issue_flow_overview` | Lists all projects with owner, card counts and parked cards |
+| `issue_flow_parked_show` | Reads one parked card |
+| `issue_flow_request` | Hands a planning result to the PM of a project, as an issue with the label `from:oversight` |
+| `issue_flow_parked_answer` | Writes your answer to a parked card |
+
+`./install.sh --dashboard-plugin` copies the plugin to `~/.hermes/plugins/` and does not enable
+it. Enable it for one profile, here `planner`:
+
+```bash
+mkdir -p ~/.hermes/profiles/planner/plugins
+ln -s ~/.hermes/plugins/issue-flow-oversight ~/.hermes/profiles/planner/plugins/issue-flow-oversight
+hermes -p planner plugins enable issue-flow-oversight
+hermes -p planner config set plugins.entries.issue-flow-oversight.settings.profile planner
+hermes gateway restart
+```
+
+The default profile needs no link. Leave out the first two commands and `-p planner`, and give
+`default` as the name.
+
+Every other profile, every agent that `delegate_task` starts and every Kanban worker is refused.
+Each call of the two writing tools, also a refused one, is one line in
+`logs/issue-flow-oversight.jsonl` of the profile that called, here
+`~/.hermes/profiles/planner/logs/`. The agent must pass your own words to a parked card. A tool
+cannot check that, so look at the log and the card.
+
+To stop it, run `hermes -p planner plugins disable issue-flow-oversight`, remove the link and restart the
+gateway.
+
 ### The scripts
 
 The PM does not compose `gh` or `hermes kanban` calls by hand for anything these cover.
@@ -302,7 +421,7 @@ Each command checks what already exists and is safe to run again after a failure
 
 | Script | Purpose |
 |---|---|
-| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `finish` |
+| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `wait` blocks until a named card or a parked card needs the PM. `sweep` removes the scratch directories of finished cards |
 | `forge.py` | Status label swaps that leave exactly one `status:` label, comments, sub-issue links |
 | `worktree.py` | Create and remove the worktree of a card |
 | `preflight.py` | A digest of the repository and tracker state for the start of a session |
@@ -338,9 +457,10 @@ $0.03. The PM session is not in these numbers and costs more than its cards.
   project review with its three roles; the planning skills.
 - **Gitea:** the command forms come from the upstream reference only. Nothing ran against
   a Gitea server.
-- **Events:** a card created through the CLI does not wake the PM session. The PM keeps a
-  background watch on the board.
-- **One machine:** the board, the worktrees and the profiles are local. Two operators
+- **Events:** a card created through the CLI does not wake the PM session. The PM waits
+  for its cards with `cards.py wait`.
+- **One machine for each project:** the board, the worktrees and the profiles are local. A
+  [transfer](#two-machines) moves a project to another machine, without its cards. Two operators
   coordinate through the forge, as with the other harnesses.
 - **Browser:** one browser-driving card at a time (verifier or explorer).
 - **Projects page:** run for real once each: a new GitHub repository, a new Discord channel

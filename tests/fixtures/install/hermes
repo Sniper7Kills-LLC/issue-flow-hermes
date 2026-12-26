@@ -15,6 +15,7 @@
 #   tools list [--platform P]       prints the toolset state in the real `hermes tools list` format,
 #                                   read from $HERMES_HOME/fake-tools (lines "name enabled|disabled");
 #                                   a fresh profile has the defaults below (not written by `list`)
+#                                   FAKE_TOOLS_PAD=N: N more enabled toolsets after them
 #   tools disable|enable [--platform P] NAME...   updates that file; unknown names print an error
 #                                   and still exit 0, like the real CLI
 # FAKE_TOOLS_FAIL set: `tools disable|enable` exits 1 without changing anything.
@@ -105,6 +106,8 @@ if action == "list":
     for n in NAMES:
         mark = "✓ enabled " if state[n] == "enabled" else "✗ disabled"
         print(f"  {mark}  {n}  (fake)")
+    for i in range(int(os.environ.get("FAKE_TOOLS_PAD") or 0)):   # a list longer than a pipe buffer
+        print(f"  ✓ enabled   pad{i}  (fake)")
 else:
     for n in names:
         if n not in state:

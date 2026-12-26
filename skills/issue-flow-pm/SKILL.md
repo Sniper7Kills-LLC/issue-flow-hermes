@@ -35,8 +35,8 @@ wrong by hand. Run them as `python3 ${HERMES_SKILL_DIR}/scripts/<name>`:
   with `forge.py sublink <epic> <child>` (GitHub only).
 - `cards.py`: `launch` (and `launch --fix`), `check`, `check-verdict`, `rework`,
   `checkpoint`, `escalate`, `step-up`, `answer`, `block-reason`, `verify`,
-  `verify-verdict`, `finish`. Each command makes the Kanban change and its forge trace (label and comment)
-  together. It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
+  `verify-verdict`, `merge`, `finish`, `sweep`, `requeue`. Each command makes the Kanban change and its forge trace (label and comment)
+  together (`requeue` has no forge trace). It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
   `board` in `.issue-flow.hermes.local.json`.
 - `preflight.py`, `worktree.py`, `state_cas.py`, `verify_claim.py`, `verify_ci_ran.py`
   and `gitea-ci-watch.sh`, named where they are used.
@@ -82,8 +82,8 @@ session, or let the user invoke it.
 
 - **PM (the main thread).** An orchestrator and gatekeeper — it never writes feature
   code inline. It grooms the backlog, forms batches, schedules work, owns every
-  **decision** and every **gate** (claim, sub-merge, batch merge, conflict resolution,
-  deploy outcome, epic scope), and stays responsive to the user at all times.
+  **decision** and every **gate** (claim, sub-merge, batch merge, where a
+  conflict goes, deploy outcome, epic scope), and stays responsive to the user at all times.
 - **Worker (a Kanban card).** One per issue. Implements in an isolated git
   worktree, opens a **draft, CI-skipped PR into the batch's integration branch**,
   self-reviews, addresses comments, verifies with the **local** test suite — then
@@ -111,6 +111,12 @@ what the issue needs:
 - `light`: a mechanical issue with no logic change (a rename, a config bump, a text edit).
 - `standard`: every other issue. This is the default.
 - `strong`: an issue that you judge hard at plan time.
+
+**Design work goes to the design model.** When `.issue-flow.hermes.json` has `designWorker`
+(a model and a provider), an issue whose main work is how a screen looks (layout, styling,
+components, a new page, visual polish) is launched with `cards.py launch --design` in place
+of `--tier`. State "design worker" and the reason in the plan comment. An issue that only
+touches logic behind a screen is not design work. The two checks still apply.
 
 State the tier and a one-line reason in the plan comment, and pass the same tier to
 `cards.py launch --tier`. The criteria checker never runs below `standard`, whatever the
@@ -144,9 +150,9 @@ dev ◄────────────────────────�
 - **Workers** branch off the integration branch and open **draft PRs targeting it**, with
   `[skip ci]` in every head commit — so provider CI never runs on sub-issue pushes.
   Verification per sub-issue = full local test/lint run + specialist self-review.
-- The PM **sub-merges** each finished member into the integration branch (conflicts
-  resolved once, locally, against the integration branch — not N times against a moving
-  dev).
+- The PM **sub-merges** each finished member into the integration branch with
+  `cards.py merge` (Stage C1). The worker of the member resolves a mechanical conflict once,
+  against the integration branch — not N times against a moving dev.
 - When the batch is complete, **one** integration→dev PR runs **full CI once**; the PM
   merges through the normal gate. Member issues close then.
 - **Dependent / chained issues go in the same batch, run sequentially** — issue B starts
@@ -165,8 +171,8 @@ dev ◄────────────────────────�
    and stays available. It never busy-waits — and it never stops the loop just to ask a
    question that can be parked (see the feedback policy in Stage A).
 3. **One worktree per issue; never two writers in one worktree.** Two *different* issues
-   touching the *same files* is fine — they live in **separate** worktrees and any
-   conflict is resolved by the PM at sub-merge time. Only *within a single
+   touching the *same files* is fine — they live in **separate** worktrees, and a
+   conflict goes back to the worker of the later member (Stage C1 step 2). Only *within a single
    issue* must parallel writers stay on disjoint paths.
 4. **CI runs once per batch.** Sub-issue PRs are drafts with `[skip ci]`; only the
    integration→dev batch PR (and urgent standalone PRs) may trigger provider CI. Never
@@ -372,7 +378,8 @@ is an accelerator, never a dependency.
    `.issue-flow.json`, and never read or write `.issue-flow.codex.json`. The tier map is
    not a startup question: state it in the first digest, and say so when `modelStrong` is
    missing, because `cards.py escalate` then fails. Say so too when `modelLight` or
-   `modelStandard` is missing, because `cards.py step-up` then fails. Full option
+   `modelStandard` is missing, because `cards.py step-up` then fails. A launch or a check
+   with `--tier` also fails without the model of that tier. Full option
    tables, the authority matrix and how practices are enforced:
    [references/session-config.md](references/session-config.md).
    **Worker worktrees are created by `cards.py launch`, not by you and not by the worker.**
@@ -384,10 +391,10 @@ is an accelerator, never a dependency.
    escalation are new runs of the same card in the same tree. The path is
    `workspace_path` in `hermes kanban --board <slug> show <card> --json`, and the worker
    also reports its `pwd` as `worktree` in its verdict. Hermes removes the tree when the
-   card completes (`cards.py finish`) and the tree is clean and fully pushed. You pass no
+   card completes (`cards.py merge` for a member, `cards.py finish` for the others) and the tree is clean and fully pushed. You pass no
    path in. See [references/worktrees.md](references/worktrees.md).
    Plain `git worktree add` stays available to you for integration-branch work
-   (sub-merges, suite runs) — drive it with `git -C <path>`, and put the tree under
+   (CI trigger commits, suite runs) — drive it with `git -C <path>`, and put the tree under
    `.worktrees/` too. Never give a card a worktree that you made for your own work.
    **Env files:** worktrees are fresh checkouts of *tracked* files, so gitignored `.env`s
    are missing and env-dependent suites fail as `blocked`. `worktree.py` copies the
@@ -413,7 +420,12 @@ is an accelerator, never a dependency.
      never landed. Check for the hotfix issue: open and unworked → schedule it; never
      opened → open it now; merged and deployed green → clear the label and comment.
    - Issues `status:in-progress` with no open card, no worktree and no PR → resume or reset to `status:ready`.
-   - Then start the board watch (Stage C, *Reading a worker notification*) before you launch any card.
+   - If a card is open, start `cards.py wait` for it (Stage C, *Reading a worker
+     notification*) before you launch any card.
+13. **Remove old scratch directories.** After the state recovery, run
+    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py sweep` once. It removes the scratch
+    directories of the cards of this board that are `done` or `archived`. It keeps the ones of
+    live cards. Put a text under `warnings` in the digest.
 
 ---
 
@@ -603,7 +615,7 @@ back in `notesForPM`.
    - Remaining loose `status:ready` issues → group into batches of ≤ `batchSize`, clustering by area/shared files/dependency chains (a dependency chain always lands in one batch, sequenced). Create a **tracking issue** per loose batch (`type:batch`, body = member checklist) and the integration branch `batch/<n>-<slug>`. A singleton batch is fine when nothing clusters.
    - `type:hotfix` / urgent `priority:high` singletons bypass batching → standalone worker, PR straight to dev with CI (`ci: run`). Batching is what they skip, not the merge gate: a standalone PR into dev takes the **batch-PR column** of `prAuthority` ([session-config.md](references/session-config.md)) — under the default `batch-review` it still needs a human approving review.
    - Branch creation and naming details: [references/batching.md](references/batching.md).
-2. **Fill the pipeline up to `concurrency` workers** (across all live batches). Count the slots from the board, not from memory: this repository's worker cards (assignee `if-worker`) in `running` or `ready`, plus those in `review` whose issue is not parked (`status:needs-feedback`, `status:blocked`, `status:awaiting-review`). Read them with `hermes kanban --board <slug> list --json`. You enforce `concurrency` yourself: `kanban.max_in_progress` is host-wide, across every repository, and is only a backstop. Prefer finishing an in-flight batch over opening a new one — fewer live integration branches means fewer batch-level conflicts. **Overlapping file sets are fine** — isolation comes from per-issue worktrees and PM conflict resolution at sub-merge.
+2. **Fill the pipeline up to `concurrency` workers** (across all live batches). Count the slots from the board, not from memory: this repository's worker cards (assignee `if-worker`) in `running` or `ready`, plus those in `review` whose issue is not parked (`status:needs-feedback`, `status:blocked`, `status:awaiting-review`). Read them with `hermes kanban --board <slug> list --json`. You enforce `concurrency` yourself: `kanban.max_in_progress` is host-wide, across every repository, and is only a backstop. Prefer finishing an in-flight batch over opening a new one — fewer live integration branches means fewer batch-level conflicts. **Overlapping file sets are fine** — isolation comes from per-issue worktrees, and the worker of the later member resolves a conflict (Stage C1 step 2).
 3. **Plan + claim, per issue (PM):**
    - **Locate (read-only, parallel):** fan out `delegate_task` children (one call, one task per area; [parallelism.md](references/parallelism.md)) to map the files/call-sites the issue touches; take back a short summary. **Tell every locate agent the batch's base branch and require it to read that ref**, not the default branch: for an epic batch, earlier members are already sub-merged into the integration branch and exist *nowhere else*. An agent that greps `main` will truthfully report a helper "does not exist anywhere" when a sibling built it an hour ago, and the worker then rebuilds it. **`git fetch` before you locate**, and have the agents read the fetched remote ref rather than whatever the working tree happens to be on — naming the right branch is not enough if the checkout behind it is stale. Both failures were measured in live runs: one locate pass read `origin/main` and missed a UUIDv5 helper a merged sibling had added, which would have produced a second id scheme against a unique column; a later one read a working tree that was a single merge behind `origin/main` and reported its issue's whole premise as fiction. The symptom is identical either way — a truthful "this does not exist anywhere" about code that does — so treat any such report from a locate pass as suspect until the ref it read is confirmed current. Verify it rather than accept it: `python3 "${HERMES_SKILL_DIR}/scripts/verify_claim.py" --repo . --remote <remote> --ref <the exact ref the agent was told to read> --pattern <symbol> --json` — `--remote` fetches before resolving `--ref`, closing the same stale-checkout gap this check exists to catch, and the resolved SHA it grepped is reported back as `resolved_sha`. Don't also pass `--expect-sha` resolved by your own shell (e.g. `$(git rev-parse <remote>/<branch>)`): that command substitution runs before the script's fetch, so it captures the *pre-fetch* tracking ref — in the exact stale-checkout case this check exists for, the script then reports `stale: true` against its own fresh fetch and the grep never runs at all. `--remote` alone already pins the check to a SHA it resolved itself. A nonzero exit (bad ref, `stale: true`, or a fetch failure) means the claim's input was wrong — investigate before believing the "does not exist." The primary fix is **the fetch itself, done before the locate pass reads anything** — `verify_claim.py` is the mechanized backstop for when that discipline is skipped or forgotten under a `git fetch` you believed you already ran, not a replacement for it. The same exposure exists one layer later, where a worker's worktree is created. In this port it is closed mechanically: `worktree.py create`, which `cards.py launch` and `cards.py check` run, fetches `<remote>` before it resolves the base, so a worker's branch starts from the fetched ref.
    - **If the issue calls an external service, confirm the interface before you plan it.** Delegate a read of the vendor's current documentation (or the CLI's own `help`) and put the doc URL + pinned version in the plan. Never plan against a remembered API shape — see [references/external-apis.md](../../references/external-apis.md). Cannot confirm it → `status:needs-feedback`, not a guess.
@@ -659,8 +671,9 @@ back in `notesForPM`.
    proposes an owner; it decides nothing.
 
    Then act on each pair, on the main thread:
-   - **Same file, disjoint intent** → leave it. Worktrees isolate the edits and the PM
-     resolves the conflict once at sub-merge; this is the design, not a problem.
+   - **Same file, disjoint intent** → leave it. Worktrees isolate the edits, and the
+     worker of the later member resolves the conflict once (Stage C1 step 2); this is the
+     design, not a problem.
    - **One plan changes what another consumes** → sequence them in this batch (the
      consumer forks the updated integration branch after the producer sub-merges), or
      narrow the consumer's plan to the current shape and file the follow-up.
@@ -731,46 +744,61 @@ A worker's result reaches you as an event on its card. The events that matter ar
 `review_requested` (the worker called `kanban_request_review` with the verdict
 `ready-to-merge` or `checkpoint`), `blocked` (the verdict `needs-feedback` or `blocked`, or
 Hermes blocked the card after repeated failed runs) and `completed` (a checker card; a
-worker card completes only through `cards.py finish`). `gave_up`, `crashed` and
+worker card completes only through `cards.py merge` or `cards.py finish`). `gave_up`, `crashed` and
 `timed_out` also end a run.
 
 **How an event reaches you.** No message wakes this chat session for a card that
 `cards.py` creates: a card made through the `hermes kanban create` CLI does not subscribe
-the session (verified in the exit test of 2026-12-01). The board watch is the only channel.
+the session (verified in the exit test of 2026-12-01). `cards.py wait` is the only channel.
 
 - If a message about a card of this board does arrive, act on it as below.
-- From Phase 0 on, keep one board watch running: a background shell,
-  `terminal(background=true, notify=true)`, that exits when the board's `review`,
-  `blocked` or `done` cards change. Its exit notice gives you a turn. Without the watch
-  you learn of no verdict.
+- While a card is open, wait for it with `cards.py wait` (contract 12.25). Without the
+  wait you learn of no verdict.
 
   ```bash
-  B=<board slug>; s() { for st in review blocked done; do hermes kanban --board "$B" list --json --status "$st"; done; }
-  base=$(s); while sleep 60; do now=$(s) || continue; [ "$now" != "$base" ] && { echo board-changed; exit 0; }; done
+  python3 ${HERMES_SKILL_DIR}/scripts/cards.py wait --card <id> [--card <id> ...]
   ```
 
-  `list --json` prints a JSON list. Each element has `id`, `title`, `assignee`, `status`,
-  `model_override`, `branch_name` and `workspace_path`, among other fields. The watch
-  compares the bytes of the output: two calls with no change between them print the same
-  bytes.
+  It only reads the board. It prints one JSON line and exits 0 when one of these is true:
+  - `reason` `card`: a named card is in `review`, `blocked`, `done` or `archived`;
+  - `reason` `held`: a named card is in `ready`, and Hermes does not start it. A comment
+    with a full PR URL holds it (the guard `active_pr`);
+  - `reason` `parked`: a parked card is new, gone, in another status, or has a new comment.
+    A parked card has no assignee, and its title starts with `WILL:`, `OPS:` or `AIBOX:`;
+  - `reason` `timeout`: 520 seconds are over (`--timeout`).
 
-  When it exits, read the board once (`hermes kanban --board <slug> list --json`), act on
-  each card whose state you have not handled yet, and launch the watch again. Your own
-  `cards.py` commands also change the board, so an exit can bring nothing new. Never poll
-  the board a turn at a time. To wait, end your turn: the watch's exit notice starts your
-  next one. In a run with no operator at the keyboard, where an ended turn may not
-  resume, block on the watch process instead (a `process_manage` wait, repeated until it
-  exits). Hermes clamps each `process_manage` wait to 180 seconds, so repeat the wait. A
-  `delegate_task` child is different: its result arrives when your turn ends, and it does
+  `cards` holds each named card with its `status`. Its `ready` is true when that status is
+  `review`, `blocked`, `done` or `archived`. A held card has `held`. `parked` holds the
+  changed parked cards with `from` and `to`.
+- Give the `seen` text of the last wait to the next one with `--seen`. A change between the
+  two waits then ends the next wait at once. Without it, that change is lost. The first wait
+  of a session has no `--seen`.
+- After `held` as the `reason`, run `cards.py requeue --card <id>` for each card with
+  `held`. Then wait again.
+- With an operator at the keyboard: run it in the background,
+  `terminal(background=true, notify=true)`, and end your turn. Its exit notice starts your
+  next turn. Start it again after each exit while cards are open.
+- In a run with no operator, where an ended turn may not resume: run it in the foreground,
+  again and again. Give the `terminal` call a timeout of 600 seconds. `timeout` as the
+  `reason` is not an event.
+- Name only cards whose result is not handled yet. Your own board commands on other cards
+  do not end it. A parked card that you create or change does end it.
+- After you launch or requeue a card while a wait runs, stop that wait. Start it again with
+  the card in the list.
+- After `parked` as the `reason`, read the last comment of that card
+  (`hermes kanban --board <slug> show <card> --json`).
+- For each card whose `ready` is true, read its verdict as below. Never poll the board a
+  turn at a time.
+- A `delegate_task` child is different: its result arrives when your turn ends, and it does
   resume a session with no operator at the keyboard (observed on 2026-12-02). So after you
-  dispatch a child, end your turn. Do not block on the watch at the same time. When no card
-  is open and none will be launched, stop the watch.
+  dispatch a child, end your turn. Do not run a foreground wait at the same time.
+- When no card is open and none will be launched, stop the wait.
 
 Read each event in this order:
 
 1. **For an issue you have already gated or freed** → ignore it, whatever it carries. The
-   same result can reach you twice (two exits of the board watch, or a message and the watch). A second
-   report is not new work.
+   same result can reach you twice (two exits of `cards.py wait`, or a message and the
+   wait). A second report is not new work.
 2. **A card that is `running` or `ready`** → not an outcome, whatever the message says.
    Take no action and keep the slot; the verdict follows. (A worker waits for its own CI
    watch inside its run.)
@@ -820,16 +848,31 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
 - **`ready-to-merge`** → sub-merge below (never on the worker's word alone):
   1. Verify: all PR threads resolved, PR targets the **integration branch**, worker reported the **local checks green** (`localChecks` in its verdict), and the session's `practices` were met (tests-first evidence, E2E where required, coverage threshold, commit style, docs — see [session-config.md](references/session-config.md)). When the PR adds or changes tests, `localChecks` must also carry the **pre-patch check** — the new tests were run against the pre-patch code and failed (the `issue-flow-worker` runbook, Verify): a test that already passed before the change is evidence of nothing, and its green is permanent. Missing or unstated goes back to the worker like any other unevidenced practice. A practice missed without a stated reason goes back to the worker; it is not waived at the gate. No provider CI to wait for.
   1b. **Acceptance criteria gate.** The worker returns `criteria: [{text, met, evidence}]` — one entry per acceptance criterion in the issue body. Check the list is **complete** (every criterion in the issue appears) and that each `met: true` carries real evidence (a test name, a command output, a file:line). Any criterion `met: false`, missing, or evidenced only by "implemented" goes **back to the worker** with the specific criterion quoted; a criterion the worker argues is wrong or unbuildable is a product question → `forge.issue.status.set <n> status:needs-feedback` (removes `status:in-review`), not a waiver. Acceptance criteria are the definition of done that `spec-to-issues` wrote down — this is where they are enforced, not months later in `project-review`. **Send a member back from this step once.** That send-back is the member's one rework round. When the next verdict arrives, run the independent check of step 1c on its head whatever the verdict claims, and act on the check's result: a criterion still `unmet` or `unclear` is the re-check failure of *Escalation* below, not a second send-back.
-  1c. **Independent criteria check.** The worker's `criteria` list is its own claim, and step 1b checks only that each claim has evidence. In the batch #115 eval, a standard-tier worker on `worker-hard-error-lines` changed 2 of the 3 files its fix needed, and 3 of 4 hidden tests failed. Its verdict still said "4 criteria met", and step 1b passed it. So when steps 1 and 1b pass, run the criteria checker before any merge: write its brief to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py check --issue <n> --head-sha <PR head SHA> --brief-file <file> --tier standard` (or `--tier strong`; never lower). It makes a worktree detached at that SHA (`.worktrees/check_<n>`) and a card for the `if-checker` profile in it. Its runbook is the `issue-flow-checker` skill (installed in the `if-checker` profile). The brief holds `issue`, `head` (`<remote>/issue/<n>-<slug>`), `headSha` (the PR head SHA), `base` (the integration branch), `remote`, `testCommand`, and `criteria`: the acceptance criteria quoted from the issue body, numbered. **Never put the worker's verdict, its `criteria` or its `localChecks` in the brief.** The check is independent only while the checker cannot read the worker's claims. Do not wait in a turn for it: the checker card's `completed` event is your next turn (*Reading a worker notification*). Then run `cards.py check-verdict --issue <n> --card <checker card>` (exit 2: the card is not `done` yet), which prints the verdict and removes the check worktree, and act on its `criteria`:
+  1c. **Independent criteria check.** The worker's `criteria` list is its own claim, and step 1b checks only that each claim has evidence. In the batch #115 eval, a standard-tier worker on `worker-hard-error-lines` changed 2 of the 3 files its fix needed, and 3 of 4 hidden tests failed. Its verdict still said "4 criteria met", and step 1b passed it. So when steps 1 and 1b pass, run the criteria checker before any merge. **First look for a conflict with the integration branch**: `git fetch <remote>`, then `git merge-tree --write-tree <remote>/<integration-branch> <PR head SHA>`. Exit 1 is a conflict: do step 2 now, because a check of this head is lost. **Check two members that change the same file one after the other**: start the checks of the second one after the first one is merged and the second one has no conflict. Two such members checked at the same time can conflict after the checks, and that costs both checks again. Then write the checker's brief to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py check --issue <n> --head-sha <PR head SHA> --brief-file <file> --tier standard` (or `--tier strong`; never lower). It makes a worktree detached at that SHA (`.worktrees/check_<n>`) and a card for the `if-checker` profile in it. Its runbook is the `issue-flow-checker` skill (installed in the `if-checker` profile). The brief holds `issue`, `head` (`<remote>/issue/<n>-<slug>`), `headSha` (the PR head SHA), `base` (the integration branch), `remote`, `testCommand`, and `criteria`: the acceptance criteria quoted from the issue body, numbered. **Never put the worker's verdict, its `criteria` or its `localChecks` in the brief.** The check is independent only while the checker cannot read the worker's claims. Wait for it with `cards.py wait --card <checker card>` (*Reading a worker notification*). Then run `cards.py check-verdict --issue <n> --card <checker card>` (exit 2: the card is not `done` yet), which prints the verdict and removes the check worktree, and act on its `criteria`:
      - **Every criterion `met`** → go on to step 2. Merge only the commit the checker checked: if the PR head is no longer its `headSha`, run the check again.
      - **Any criterion `unmet` or `unclear`** → send the member back to the worker for **one rework round** (see "Anything that goes back to the worker" below). Quote each such criterion with the checker's `status` and `evidence`. Do not change the label. When the worker returns `ready-to-merge` again, run the whole gate again, with a new check on the new head.
      - **The re-check after that rework round still has a criterion `unmet` or `unclear`** → do not send it back a second time. Escalate the issue to the strong tier (see "Escalation to the strong tier" below), with the re-check's findings.
      - **No verdict JSON** → archive the checker card (`hermes kanban --board <slug> archive <card>`) and run `cards.py check` once more. The archive is required: at the same SHA, `cards.py check` returns the old card until it is archived, and after the archive the same command makes a new card. If the second check also returns no verdict, do not merge. Keep the member `status:in-review` and name it in the next digest.
 
+     **Second check on another vendor.** When `.issue-flow.hermes.json` has `secondCheck` (a model and a provider of another vendor), every member gets two checks of the same commit, and one model's blind spot does not decide a merge. Right after `cards.py check`, run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py check --second --issue <n> --head-sha <the same SHA> --brief-file <the same file>` (no `--tier`, no `--model`). It makes a second worktree (`.worktrees/check2_<n>`) and a second `if-checker` card, on the `secondCheck` model. Both cards run at the same time. Name both in `cards.py wait`. The wait ends at the first card, so wait once more for the second card. Then read each: `cards.py check-verdict --issue <n> --card <first card>` and `cards.py check-verdict --second --issue <n> --card <second card>`. Apply the rules above to the two verdicts together:
+     - A criterion is `met` only when **both** verdicts say `met`. Go on to step 2 only when every criterion is `met` in both.
+     - A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the one rework round. Quote it with the `status` and `evidence` of each checker, and name the model of each.
+     - When the two verdicts disagree on a criterion, do not pick one. The rework note states both, and the worker answers the stricter one with evidence.
+     - No verdict JSON from one of the two: archive that card and run that check once more. If it fails again, do not merge on one verdict. Keep the member `status:in-review` and name it in the next digest.
+     - When the provider of the second check cannot run (rate limit, login), the card ends without a verdict: the same rule applies. Never drop the second check to keep the batch moving.
+     The re-check after a rework round is again both checks, on the new head.
+
      `cards.py check-verdict` removes the check worktree (`.worktrees/check_<n>`); Kanban does not, because the checker card's workspace is a `dir:`. In the upstream checker eval, a check cost $0.03 on the standard tier and took 20 to 30 seconds (`evals/candidates/119-criteria-check/`).
-  2. **Conflict vs the integration branch** (a sibling just sub-merged): mechanical → resolve directly or via a short-lived worker; **semantic** (two intents on the same logic) → `forge.issue.status.set <n> status:needs-feedback` on both issues (each removes whichever single `status:` label it carries), park, do not guess.
-  3. **Authority gate.** If `prAuthority` is `review-all` or `propose-only`, do **not** merge: ready the PR, request review, `forge.issue.status.set <member> status:awaiting-review` (removes `status:in-review` — a bare label add here leaves the same split status step 5 exists to prevent), notify once, and go schedule other work. Merge only after a human approving review lands (a reaction or a vague "looks good" is not one). Under `autonomous`/`batch-review`, sub-merges are yours.
-  4. Sweep for new comments on the PR (Stage A0) — a "hold this" posted a minute ago outranks your gate — then merge the sub-PR: `forge.pr.ready` then `forge.pr.merge.squash`, **without deleting the member branch** (no `--delete-branch` on `gh`, no `forge.branch.delete` on Gitea): the card's worktree still has the branch checked out, and `cards.py finish` deletes it in step 5. **Write the squash message yourself, ending in `[skip ci]`** — `--subject "<title> (#<pr>)" --body "[skip ci]"` on `gh`, `--title`/`--message` on `tea`, `title`/`message` on the MCP. Do not let the merge compose it: the default message is a *different thing on each forge*, and both defaults are wrong here. GitHub folds the member's commits into the body, so the token arrives by luck — luck a repository setting can withdraw. Gitea (measured, 1.25.3) folds nothing: its default is the title and `(#n)` alone, no token survives, and **the sub-merge starts a full CI run** — one per member, which is the entire cost the batch model exists to avoid, and it shows up only as runs nobody explains.
+  2. **Conflict vs the integration branch** (a sibling just sub-merged; `cards.py merge` refuses it, too): mechanical → send it back to the worker on the same card (`cards.py rework`), and run the checks again on the new head; **semantic** (two intents on the same logic) → `forge.issue.status.set <n> status:needs-feedback` on both issues (each removes whichever single `status:` label it carries), park, do not guess.
+  3. **Authority gate.** If `prAuthority` is `review-all` or `propose-only`, do **not** merge: ready the PR, request review, `forge.issue.status.set <member> status:awaiting-review` (removes `status:in-review` — a bare label add here leaves two `status:` labels), notify once, and go schedule other work. Merge only after a human approving review lands (a reaction or a vague "looks good" is not one). Under `autonomous`/`batch-review`, sub-merges are yours.
+  4. Sweep for new comments on the PR (Stage A0) — a "hold this" posted a minute ago outranks your gate — then merge the member with one command:
+
+     ```bash
+     python3 ${HERMES_SKILL_DIR}/scripts/cards.py merge --issue <member> --card <id> --pr <pr> \
+       --check <first check card> --check2 <second check card> --title "<title>"
+     ```
+
+     Leave out `--check2` only when `.issue-flow.hermes.json` has no `secondCheck`. The command reads the check cards itself. It refuses unless every criterion is `met` on the head commit of the PR, and unless the PR goes into an integration branch without a conflict. Then it marks the PR ready, squash-merges it as `<title> (#<pr>)`, and reads the PR again. Only when the PR is merged, it removes the check worktrees, completes the card, deletes the member branch once Hermes has removed the card's worktree, and sets `status:batched` in place of the one `status:` label that the issue has. **Never merge a member another way**, and never put the command behind a pipe: a pipe hides its exit code. The body of the squash commit is `[skip ci]`. A default message is wrong on both forges: GitHub folds the member's commits into the body, so the token is there only by luck. Gitea (measured, 1.25.3) folds nothing, so **the sub-merge would start a full CI run** for each member, and the batch model exists to avoid that cost.
 
   4b. **Check what actually landed, and re-trigger if the batch PR is already open.** The merged-into branch is the only place that shows the real message, so read it there:
 
@@ -847,28 +890,31 @@ Triggered by a worker's verdict on its card — read it as above. Act on its `ou
      - **This was the last member**: push a fresh trigger commit now — subject only, no body, verified with the pre-push check in C2 step 1 — and re-anchor the CI watch to the new head SHA.
 
      Either way C2 step 1 is the backstop: it re-triggers on whatever is head at gate time and anchors the watch there, so the batch can never merge on a run for a superseded commit. This step exists because the suppression happens *here*, in C1, while the rule about re-triggering lives in C2 step 1, and worker completions arrive asynchronously long after C2 step 1 was "done".
-  5. **One command, and nothing else in this step:**
-     `cards.py finish --issue <member> --card <id> --status status:batched`. It completes the
-     card, so Hermes removes the card's worktree when the tree is clean and fully pushed;
-     then it deletes the member branch, local and remote, once that tree is gone; last, it
-     runs `forge.issue.status.set <member> status:batched` — adds `status:batched` and removes
-     **whichever single `status:` label the issue is actually carrying**: `status:in-review`
-     normally, `status:awaiting-review` when it came through the authority gate at step 3 —
-     and exits 1 unless exactly one `status:` label remains. Do
-     this **before** the bookkeeping in step 6, not folded into it.
+  5. **Act on the exit code of `cards.py merge` before anything else.** Exit 0: the member is
+     merged, its card is `done`, and its issue carries `status:batched` and no other
+     `status:` label ([labels.md](references/labels.md)). Any other exit: read the line on
+     stderr, repair the cause, and run the same command again. It does only the missing
+     steps. A refusal changes nothing. `is not merged after the merge call` means that the
+     forge refused the merge: read the PR to find out why. Never finish such a member with
+     `cards.py finish` or a label by hand: that would delete the branch of an open PR.
+     `cards.py finish --status status:batched` refuses a member whose PR is not merged.
 
-     This step is deliberately alone because folding it in is measured to fail. Across three
-     live runs, **every** `→ status:batched` transition added without removing, while the
-     `ready → in-progress` and `in-progress → in-review` swaps on the very same issues were
-     correct every time. The difference is not the vocabulary — it is that those two are
-     standalone instructions and this one used to be a clause inside a step that also merges,
-     ticks, reaps a worktree and launches a successor. An issue carries **at most one**
-     `status:` label ([labels.md](references/labels.md)); two at once poisons every later
-     query that selects by status, and Stage A triage reads exactly those queries.
+     `pull request #<pr> was merged at <sha>, not at the checked commit <sha>` means that
+     a commit that no check saw is on the integration branch. Start both checks on the
+     merged commit (step 1c, with the first `<sha>` as `--head-sha` and as `headSha`).
+     Without `secondCheck` there is one check. When every criterion is `met`, run
+     `cards.py merge` again with the new check cards. It does the clean-up. When a check has
+     a finding, do not send the member back: its PR is closed. Launch a fix worker (C2 step
+     3) with `--slug check-<member>`, so that the finding becomes a fix pull request on the
+     integration branch. Its brief lists each such criterion with the `evidence` of the
+     checker under `plan:`. Before you merge that PR, run the suite on its head
+     ([worktrees.md](references/worktrees.md#suite-runs)). Do not re-trigger CI: the batch
+     is not complete. After that PR is merged, run `cards.py finish --issue <member> --card
+     <id> --status status:batched`.
   6. **Then the bookkeeping.** Tick its checkbox
-     on the epic/batch tracking issue (edit only your own marker block — see [collaboration.md](references/collaboration.md)). Then read what `cards.py finish` printed. `"worktreeRemoved": false` means Hermes kept the tree because it holds uncommitted or unpushed work, and nothing was deleted: look at it (`git -C <worktree> status --short`). Once you know the merged PR holds the work, remove it with `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n> --merged` (it still refuses uncommitted changes: list those in the digest and ask the user) and run `cards.py finish` again to delete the branches ([worktrees.md](references/worktrees.md#teardown-is-still-the-pms-job)). Launch any member that was sequenced behind it. Free the slot → Stage A/B.
+     on the epic/batch tracking issue (edit only your own marker block — see [collaboration.md](references/collaboration.md)). Then read what `cards.py merge` printed. `"worktreeRemoved": false` means Hermes kept the tree because it holds uncommitted or unpushed work, and nothing was deleted: look at it (`git -C <worktree> status --short`). Once you know the merged PR holds the work, remove it with `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n> --merged` (it still refuses uncommitted changes: list those in the digest and ask the user) and run `cards.py finish` again to delete the branches ([worktrees.md](references/worktrees.md#teardown-is-still-the-pms-job)). Launch any member that was sequenced behind it. Free the slot → Stage A/B.
 
-  **Standalone/hotfix (`ci: run`) has no sub-merge** — its PR targets dev and runs provider CI. Gate it like a batch PR into dev: the batch-PR column of `prAuthority` (under the default `batch-review`, a human approving review), CI green for the head SHA, threads resolved, criteria evidenced. Merge with `--squash`, without `--delete-branch` (step 4) (C2 step 5's message-and-check rules apply). Then **close the issue**: `Closes #` auto-closes only when dev is the default branch — otherwise close it manually with a comment linking the PR — and clear its lingering status label either way. Clear it with `forge.py status-clear <n>`. Run `cards.py finish --issue <n> --card <id>` to complete the card; it deletes the branch once Hermes has removed the worktree. Then hand off to Stage D. Before the `--squash` merge, run the criteria check of step 1c on the PR head, with `base` set to dev. An `unmet` or `unclear` criterion goes back to the worker for one rework round, and a failed re-check escalates the issue to the strong tier, as in step 1c.
+  **Standalone/hotfix (`ci: run`) has no sub-merge** — its PR targets dev and runs provider CI. Gate it like a batch PR into dev: the batch-PR column of `prAuthority` (under the default `batch-review`, a human approving review), CI green for the head SHA, threads resolved, criteria evidenced. `cards.py merge` refuses such a PR: it merges only into an `epic/` or `batch/` branch. Merge with `--squash`, without `--delete-branch`, because the card's worktree still has the branch checked out (C2 step 5's message-and-check rules apply). Then **close the issue**: `Closes #` auto-closes only when dev is the default branch — otherwise close it manually with a comment linking the PR — and clear its lingering status label either way. Clear it with `forge.py status-clear <n>`. Run `cards.py finish --issue <n> --card <id>` to complete the card; it deletes the branch once Hermes has removed the worktree. Then hand off to Stage D. Before the `--squash` merge, run the criteria check of step 1c on the PR head, with `base` set to dev. An `unmet` or `unclear` criterion goes back to the worker for one rework round, and a failed re-check escalates the issue to the strong tier, as in step 1c.
 
   **Anything that goes back to the worker** (an unevidenced criterion, a missed practice, a review comment, a mechanical conflict) goes back to **the same card**. First post it on the forge (an issue comment, or a PR comment for review feedback): the tracker stays the source of truth. Then write the same findings (at most 2048 characters) to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py rework --issue <n> --card <id> --findings-file <file>`. It adds the findings as a card comment and queues the card again; a fresh run starts in the same worktree, on the same branch, with the same PR, and reads them. The card must be in `review` (exit 2 otherwise). Nothing is re-pointed. Launch a new card only when the issue has no open card (Phase 0 step 12), and then pass `--base <remote>/issue/<n>-<slug>`, never the integration branch: pointing a new branch at the integration branch would drop the PR's commits. The card keeps its worktree until the issue is `status:batched` or terminally parked, `checkpoint` included. See [references/issue-worker.md](references/issue-worker.md).
 
@@ -923,7 +969,7 @@ parked work is entangled. That call is the PM's.
 
    **The review reports every class it was asked to cover, including the ones that came back clean** — name what you compared and state the negative, exactly as the Stage B cross-plan check does. A review that only mentions what it found cannot be told apart from one that never looked for it, and the classes that are usually clean are the ones that quietly stop being checked. This applies to the diff itself too: if a file appears in the PR's file list with a size change but no visible content — git treats it as binary, or it exceeds the host's diff cap — then it was **not reviewed**, whatever the lenses reported. Read both versions directly and say in the review that you did (see [parallelism.md](references/parallelism.md)).
 
-   Include a **cross-batch check** when another integration branch is live: compare this batch's schema/migration files, seed data and shared config against the other live branches' — two batches each adding a migration are individually valid and collide on merge. A collision found here is resolved now (renumber/rebase the migration); a semantic one parks both.
+   Include a **cross-batch check** when another integration branch is live: compare this batch's schema/migration files, seed data and shared config against the other live branches' — two batches each adding a migration are individually valid and collide on merge. A mechanical collision found here goes to a fix worker now (renumber the migration); a semantic one parks both.
 3. **CI runs once** — or, when Phase 0 found **no CI in the repo**, a `delegate_task` child runs the project's full suite in a detached worktree of the integration branch ([worktrees.md](references/worktrees.md#suite-runs)) and returns a short pass/fail summary, and that is the gate. Say in the digest which of the two happened.
 
    Two cases sit between those, and both were measured in a live run:
@@ -935,7 +981,7 @@ parked work is entangled. That call is the PM's.
      Exit 0 only when retrievable log bytes exist for that SHA — a status with zero log bytes is treated the same as no run at all, regardless of what the status field says. Exit 2 means either the run is still in progress (logs aren't retrievable yet — that is not evidence it didn't run; re-check shortly) or the fetch itself hit an infra error (auth, rate limit, `tea`/`gh` unusable in that checkout) — also retry. Exit 5 means the invocation itself is malformed (`--forge github` without `--repo`, or neither `--forge` nor `--fixture` given) — fix the command, don't re-poll it. Only exit 1 means CI genuinely never executed.
    - **CI ran green but did not exercise the code** — a suite whose integration tests self-skip when their service is unreachable exits 0 and reports green (see the false-green trap in the `issue-flow-worker` runbook (installed in the `if-worker` profile)). Some projects point CI at an unreachable database deliberately. Where that is true, a green CI run is **weaker** than a local run against a live service, and the local gate is the real one. Confirm the tests that matter **executed** rather than skipped, wherever the gate ran, and state the counts.
 
-   On failure either way: launch a fix worker on the tracking issue — `python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --fix --issue <tracking issue> --slug ci-fix --base <remote>/<integration-branch> --brief-file <file>` (with `--tier` as for any worker), with a brief whose plan names the failing checks — and read its events per *Reading a worker notification* above. Its brief also names `branch: fix/<tracking issue>-ci-fix`, the integration branch as `base`, `ci: skip`, `members: 1` and `crossCheck: n/a`. The command creates the branch `fix/<tracking issue>-ci-fix` off the **integration branch** in its own worktree, makes no status change, and posts `fix worker launched: <card id>` on the tracking issue. The fix worker opens a draft PR from that branch into the integration branch, fixes, and pushes (fix commits may `[skip ci]` until ready to re-run). This differs from upstream, where the fix worker commits on the integration branch itself: here the fix lands through a PR that you gate and merge. Gate it at C1 steps 1, 2 and 4: its plan's checks are its criteria, and the CI re-run is its independent check. When the repository has no CI, the independent check is the suite run of this step: a read-only `delegate_task` child runs the suite in a detached worktree at the fix PR's head SHA ([worktrees.md](references/worktrees.md#suite-runs)). Do not launch a checker card (`cards.py check`) for a fix PR. Squash-merge a fix for a CI failure into the integration branch as in C1 step 4. A fix PR that resolves a conflict with dev is merged with a merge commit instead (step 4). After the merge, when the repository has no CI, check that `git rev-parse <remote>/<integration-branch>^{tree}` prints the same tree as `git rev-parse <fix head SHA>^{tree}`. Then the suite result carries over to the new integration head. A different tree needs a new suite run on the integration head. Then run `cards.py finish --issue <tracking issue> --card <id>` with no `--status`; it deletes the `fix/` branch once Hermes has removed the worktree. A fix worker changes no label: the worker runbook skips its label step when the branch starts with `fix/`. A second fix with the same slug needs the first fix card archived first (`hermes kanban --board <slug> archive <card>`); after the archive the same command makes a new card. Then re-trigger — the re-trigger commit gets the same subject-only message and the same one-line check as step 1.
+   On failure either way: launch a fix worker on the tracking issue — `python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --fix --issue <tracking issue> --slug ci-fix --base <remote>/<integration-branch> --brief-file <file>` (with `--tier` as for any worker), with a brief whose plan names the failing checks — and read its events per *Reading a worker notification* above. Its brief also names `branch: fix/<tracking issue>-ci-fix`, the integration branch as `base`, `ci: skip`, `members: 1` and `crossCheck: n/a`. The command creates the branch `fix/<tracking issue>-ci-fix` off the **integration branch** in its own worktree, makes no status change, and posts `fix worker launched: <card id>` on the tracking issue. The fix worker opens a draft PR from that branch into the integration branch, fixes, and pushes (fix commits may `[skip ci]` until ready to re-run). This differs from upstream, where the fix worker commits on the integration branch itself: here the fix lands through a PR that you gate and merge. Gate it at C1 steps 1 and 2, and sweep its PR for new comments: its plan's checks are its criteria, and the CI re-run is its independent check. When the repository has no CI, the independent check is the suite run of this step: a read-only `delegate_task` child runs the suite in a detached worktree at the fix PR's head SHA ([worktrees.md](references/worktrees.md#suite-runs)). Do not launch a checker card (`cards.py check`) for a fix PR. A fix PR has no check cards, so `cards.py merge` refuses it. Squash-merge a fix for a CI failure into the integration branch with `forge.pr.ready`, then `forge.pr.merge.squash` without deleting the branch, with the message `--subject "<title> (#<pr>)" --body "[skip ci]"` on `gh` (`--title`/`--message` on `tea`). Read the PR again, and go on only when it is merged. A fix PR that resolves a conflict with dev is merged with a merge commit instead (step 4). After the merge, when the repository has no CI, check that `git rev-parse <remote>/<integration-branch>^{tree}` prints the same tree as `git rev-parse <fix head SHA>^{tree}`. Then the suite result carries over to the new integration head. A different tree needs a new suite run on the integration head. Then run `cards.py finish --issue <tracking issue> --card <id>` with no `--status`; it deletes the `fix/` branch once Hermes has removed the worktree. A fix worker changes no label: the worker runbook skips its label step when the branch starts with `fix/`. A second fix with the same slug needs the first fix card archived first (`hermes kanban --board <slug> archive <card>`); after the archive the same command makes a new card. Then re-trigger — the re-trigger commit gets the same subject-only message and the same one-line check as step 1.
 
    **No CI, and dev moved.** This rule is for a repository with no CI only. With CI, the batch
    PR's run tests the merge result, and nothing here changes. Before the merge (step 5), fetch
@@ -950,7 +996,7 @@ parked work is entangled. That call is the PM's.
 4. **Conflict vs dev** (another batch landed first): resolve once, at this level — mechanical through a fix worker, semantic → park per policy.
 
    In this port you do not resolve a conflict by hand. You write no product code, and none of
-   the three direct pushes that the Hard rules allow is a conflict resolution. Find the conflict with
+   the two direct pushes that the Hard rules allow is a conflict resolution. Find the conflict with
    `git merge-tree --write-tree <remote>/<dev> <remote>/<integration-branch>` (exit 1 and a
    `CONFLICT` line mean a conflict). `<dev>` is the name of the dev branch (`main` on trunk).
    A conflict is mechanical when both sides add or change different things in the same
@@ -1046,7 +1092,7 @@ parked work is entangled. That call is the PM's.
    `status:` label and closes the issue. An issue that is already closed is not an error.
    A member that `Closes #` closed keeps its `status:batched` label: clear it with
    `python3 ${HERMES_SKILL_DIR}/scripts/forge.py status-clear <m>`.
-7. Tear down: sweep for leftovers with `git worktree list --porcelain`. For each tree under `.worktrees/` on this batch's `issue/*` branches, find its card. A card that is still open owns its tree: run `cards.py finish` on it when its issue is `status:batched`, and leave it when its issue is parked (list it in the digest). A tree whose card is `done` or `archived` is one Hermes kept because it held uncommitted or unpushed work: inspect it, then remove it with `worktree.py remove --task worker_<n> --merged` once its work is merged. Remove a leftover `.worktrees/check_<n>` with `git worktree remove -f -f` (`-f -f`: a killed run leaves a lock). Then `git worktree prune`, delete any member branch `cards.py finish` reported as kept, and delete the integration branch (the merge did if `--delete-branch`). This is `forge.branch.delete`: on GitHub, when the merge did not delete it, run `git push <remote> --delete <integration-branch>`; on Gitea, `tea pr clean <pr>` or the same `git push`.
+7. Tear down: sweep for leftovers with `git worktree list --porcelain`. For each tree under `.worktrees/` on this batch's `issue/*` branches, find its card. A card that is still open owns its tree: run `cards.py finish` on it when its issue is `status:batched`, and leave it when its issue is parked (list it in the digest). A tree whose card is `done` or `archived` is one Hermes kept because it held uncommitted or unpushed work: inspect it, then remove it with `worktree.py remove --task worker_<n> --merged` once its work is merged. Remove a leftover `.worktrees/check_<n>` with `git worktree remove -f -f` (`-f -f`: a killed run leaves a lock). Then `git worktree prune`, delete any member branch that `cards.py merge` or `cards.py finish` reported as kept, and delete the integration branch (the merge did if `--delete-branch`). This is `forge.branch.delete`: on GitHub, when the merge did not delete it, run `git push <remote> --delete <integration-branch>`; on Gitea, `tea pr clean <pr>` or the same `git push`.
 8. **Keep the spec honest** (when the project has one — see [spec-maintenance.md](references/spec-maintenance.md)): append a dated line to `docs/specs/spec.md` § Changelog for every scope decision this batch involved (ship-partial, an answered product question, a hotfix that changed behaviour), advance any fully-closed feature to `status: built`, and file a `type:spec-update` issue when the **documented behaviour** anywhere under `docs/specs/` actually diverged from what shipped — a `features/*.md`, or `spec.md`'s Terms, data model or cross-cutting concerns, which every worker and `spec-to-issues` read the same way. **Record any decision with lasting technical rationale as an ADR** in `docs/adr/` — a gate dispute resolved one way over another, an approach chosen against a considered alternative, a worker finding flagged `adr-worthy` — per [spec-maintenance.md](references/spec-maintenance.md); a `Carried forward` comment dies with the batch, an ADR does not, and ADRs apply even on a project with no spec. What does **not** earn one: a routine implementation choice, a decision already in the spec, anything with no alternative that was seriously considered — an ADR per batch is the churn signal, not the goal. Commit it all with the batch.
 9. Post a **status digest** (Stage E reporting). Hand off to **Stage D** if a deploy target exists.
 
@@ -1078,8 +1124,8 @@ On the watch's verdict:
   `expect`, `issue/pr`), with the URL in it. Then run
   `python3 ${HERMES_SKILL_DIR}/scripts/cards.py verify --issue <tracking issue> --sha <deployed sha> --url <url> --brief-file <file>`
   (`--tier standard` or `--tier strong`; it refuses `light`). Do not wait in a turn for it:
-  the card reaching `done` reaches you through the board watch (Stage C, *Reading a worker
-  notification*). Then run `cards.py verify-verdict --card <id>` (exit 2: the card is not
+  name the card in `cards.py wait`, which ends when the card is `done` (Stage C, *Reading a
+  worker notification*). Then run `cards.py verify-verdict --card <id>` (exit 2: the card is not
   `done` yet) and act on the `outcome` of its `verdict`. When the browser does not start,
   the verifier itself falls back to an HTTP and content check and says so in `detail`.
   The `screenshot` in the verdict is a path on this machine. A verify card that ends with
@@ -1189,7 +1235,7 @@ If the session's `review.when` trigger fires (after each batch, after every N ba
 end of session), offer to run `project-review` — it is a long, browser-driving pass, so
 ask (`clarify`) before launching unless the user already chose it for this session.
 To launch it, load the `project-review` skill with `skill_view` and follow it in this session.
-Keep the board watch running while it runs. Issues it files
+Wait for its cards with `cards.py wait` (Stage C). Issues it files
 land back in Stage A triage.
 After `project-review` ends, go back to Stage A0 of this skill in the same session; do not
 load `issue-flow-pm` a second time.
@@ -1262,7 +1308,7 @@ empty, or the user says stop), the convergence check trips, no workable issues r
 workers finish and gate their results, then stop. An instruction to stop when the batch PR
 is open means: stop after Stage C2 has finished its steps for that PR (the batch review,
 the CI run or the suite, and the `status:awaiting-review` hold label), unless the operator
-says "stop immediately". On stop: stop the board watch (Stage C), then `git worktree list --porcelain`
+says "stop immediately". On stop: stop `cards.py wait` (Stage C), then `git worktree list --porcelain`
 → a tree under `.worktrees/` whose card is still open belongs to that card: leave it; a
 tree whose card is `done` or `archived`, on a merged or abandoned `issue/*` branch →
 remove it (`worktree.py remove`, with `--merged` when its PR merged) → `git worktree
@@ -1306,11 +1352,11 @@ business.
 
 # Hard rules
 
-- **The PM never implements inline.** Every issue is built by a background worker; the PM only grooms, batches, schedules, gates, resolves conflicts, monitors deploys, and reports.
+- **The PM never implements inline.** Every issue is built by a background worker; the PM only grooms, batches, schedules, gates, monitors deploys, and reports. It never resolves a merge conflict by hand: a mechanical one goes to a worker, a semantic one is parked.
 - **The PM never blocks** waiting on a worker, a deploy, or an answer — questions are parked and notified by default; interactive asks only when starving, when the user is present, or when an answer gates a built batch.
 - **CI runs once per batch.** Sub-issue PRs are drafts with `[skip ci]` into the integration branch; only batch PRs and urgent standalone PRs trigger provider CI. Never open a CI-running PR per sub-issue.
 - **Dependency chains share a batch.** Sequenced members of one integration branch — never a chain of stacked PRs into dev.
-- **One worktree per issue.** Different issues may touch the same files (separate worktrees, PM resolves conflicts at sub-merge); never two writers in one worktree on overlapping paths.
+- **One worktree per issue.** Different issues may touch the same files (separate worktrees; the worker of the later member resolves a conflict, Stage C1 step 2); never two writers in one worktree on overlapping paths.
 - **Decisions and gates are the PM's.** Workers/Workflows are decision-free; one hitting a judgment call returns `needs-feedback`. Sub-merge, batch merge, ship-partial, conflict semantics, deploy-failure cause, and epic scope are PM decisions.
 - **Anything needing human input is labeled `status:needs-feedback`** with a comment stating exactly what's needed — carried in every digest, never left to sit silently.
 - **Everything you author on the tracker is STE** (`references/ste.md`), written from the spec's `## Terms` vocabulary when the project has one. Evidence and other people's words are quoted verbatim, never reworded.
@@ -1329,7 +1375,7 @@ business.
 - **Tiers are named, not models.** This file names `light`, `standard` and `strong`; `.issue-flow.hermes.json` maps them to models. Choose each worker's tier at plan time and state it with a one-line reason in the plan comment. The criteria checker never runs below `standard`. A failed `light` worker goes to `standard` first, and that is not the escalation. The single escalation is the move to `strong` through `cards.py escalate`: one escalation per issue, counted from `escalated:` and `escalated to Opus:` comments, with the findings in an `escalation:` card comment. A `checkpoint` of that run keeps its model. `needs-feedback` is never escalated. A worker and its whole child subtree are confined to that issue's worktree (reads may go wider for research; writes never leave the worktree).
 - **A deploy is done only when browser-verified** (or parked for the user) — a green build alone never counts as deployed.
 - **One browser-driving agent at a time.** The browser MCP (Playwright / Chrome DevTools) is a single shared session across all subagents — concurrent drivers stomp each other's tabs. Never have two browser users in flight at once (deploy-verifier, a worker's PR-preview check, a project-review ux-explorer); serialize them.
-- Never force-push shared branches; **feature work** never lands by direct push to live/dev or to an integration branch — everything lands via PR (sub-PRs into the integration branch, one batch PR into dev). Three narrow direct pushes are part of this loop and stay allowed: the empty subject-only CI trigger/recovery commits (C1 4b, C2 steps 1 and 5), the committed run-configuration/spec-bookkeeping writes (Phase 0 step 11, C2 step 8), and the no-sub-PR fallback's local sub-merges ([batching.md](references/batching.md)). Nothing else. Never merge with red checks or unresolved threads.
+- Never force-push shared branches; **feature work** never lands by direct push to live/dev or to an integration branch — everything lands via PR (sub-PRs into the integration branch, one batch PR into dev). Two narrow direct pushes are part of this loop and stay allowed: the empty subject-only CI trigger/recovery commits (C1 4b, C2 steps 1 and 5), and the committed run-configuration/spec-bookkeeping writes (Phase 0 step 11, C2 step 8). Nothing else. A member merges only through `cards.py merge`. Never merge with red checks or unresolved threads.
 - **Epics with no sub-issues are decomposed, not implemented.** Generate the sub-issues first; park anything ambiguous as `status:needs-feedback`.
 - **A merge isn't done until the deploy is confirmed** when a deploy target exists. A failed deploy spins up a hotfix issue (standalone, CI on) or a `needs-feedback`/`blocked` label — it is never ignored.
 - Every state change leaves a tracker trace (label + comment), and every milestone leaves a digest (terminal + status issue + push notification).

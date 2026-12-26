@@ -3,7 +3,7 @@
   "label": "Projects",
   "description": "issue-flow projects: repositories, Kanban boards and Discord channels, with usage.",
   "icon": "Package",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "tab": {
     "path": "/issue-flow-projects",
     "position": "end"

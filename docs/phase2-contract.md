@@ -66,7 +66,8 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 | Upstream path | Path here | Mode |
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
-| `U/references/finding-policy.md`, `forge.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
+| `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26) |
 | `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
@@ -87,16 +88,20 @@ same commit. Every file under `U/` at the locked commit has exactly one entry.
 ## 3. Settings files read by the scripts
 
 - `.issue-flow.hermes.json` (committed, flat keys): `pluginVersion`, `modelLight`,
-  `modelStandard`, `modelStrong`. A missing file or key means "no model override" for
-  `light` and `standard`, and an error for `strong`.
-- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug; and
+  `modelStandard`, `modelStrong`. A missing file or key means an error for `strong`. For
+  `light` and `standard` it means "no model override" in `verify` and `review-card`, and an
+  error in `launch --tier` and `check --tier` (12.27). Two optional keys hold an object
+  `{"model", "provider"}` each: `secondCheck` and `designWorker` (section 12.19).
+- `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug;
   `notifyTarget`, optional, the `hermes send --to` target for milestone notices (read by
-  the PM, not by a script).
+  the PM, not by a script); and `owner`, optional, the machine that owns the project
+  (section 12.20).
 - Board resolution in `cards.py`: `--board`, then the environment variable
   `ISSUE_FLOW_BOARD`, then the local file. None of them: exit 1.
 - `.issue-flow.json` `forge.type` (`github` or `gitea`) is read by `forge.py` (section 4).
 
-No script writes any of these files.
+`projects.py` writes the local file (sections 10.2 and 12.20). No script writes the other two
+files.
 
 ## 4. `skills/issue-flow-pm/scripts/forge.py`
 
@@ -122,7 +127,9 @@ Commands for both forges, per `references/forge.md`:
 
 Module functions with the same names in snake case (`status_set(project, n, label)`,
 `comment(project, n, body, once=False)`, `comments(project, n, prefixes=())`,
-`labels(project, n)`), which raise `ForgeError`. `cards.py` imports them.
+`labels(project, n)`), which raise `ForgeError`. `cards.py` imports them. The functions for
+pull requests have no command: `pr_view`, `pr_of_branch`, `pr_ready`, `pr_merge_squash`
+(12.26).
 
 Reading on GitHub: `gh issue view <n> --json labels,comments`. Reading on Gitea:
 `tea api /repos/{owner}/{repo}/issues/<n>` and
@@ -133,6 +140,10 @@ Reading on GitHub: `gh issue view <n> --json labels,comments`. Reading on Gitea:
 CLI only. It imports `forge` and calls `worktree.py` (same directory) and
 `hermes kanban --board <slug> ...`. Global options: `--project <dir>` (default `.`),
 `--board <slug>`.
+
+Owner (section 12.20): when `.issue-flow.hermes.local.json` of `--project` has an `owner` other
+than `local`, only `block-reason`, `check-verdict`, `verify-verdict`, `wait` and `sweep` run. Every
+other command writes nothing and exits 1.
 
 The executable names come from the environment when set: `ISSUE_FLOW_HERMES_BIN` (default
 `hermes`). `forge.py` does the same with `ISSUE_FLOW_GH_BIN` and `ISSUE_FLOW_TEA_BIN`.
@@ -152,8 +163,9 @@ hermes kanban --board B comment <id> <text>
 hermes kanban --board B reopen-review <id> --reason <text>      # review -> ready
 hermes kanban --board B unblock <id> --reason <text>            # blocked -> ready
 hermes kanban --board B set-model <id> <model>
+hermes kanban --board B assign <id> <profile>|none      # 12.27
 hermes kanban --board B complete <id> --summary <text>
-hermes kanban --board B list --json [--status S]
+hermes kanban --board B list --json [--status S] [--archived]
 ```
 
 Card statuses: `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`,
@@ -167,13 +179,16 @@ missing steps. On failure the stderr line names the step that failed.
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters. 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <S>`, model from the tier (section 3) or `--model`. 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
-| `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`. 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}` |
-| `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. | `{"card", "issue", "verdict": <metadata>, "summary"}` |
-| `rework --issue N --card ID --findings-file F` | 1. Card status must be `review`, else exit 2. 2. Refuse findings over 2048 characters. 3. Card comment: the findings. 4. `reopen-review ID --reason "rework round"`. No label change, no issue comment (the PM has already posted the findings on the forge). | `{"card", "issue", "requeued": true}` |
-| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"`. No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
-| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `; then continue. 2. Card status must be `review` or `blocked`, else exit 2. 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
-| `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after the PM has verified the sub-merge. 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status"}` |
+| `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
+| `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). Then refuse a card of this commit that has another brief (12.41). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
+| `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
+| `rework --issue N --card ID --findings-file F` | 1. Card status must be `review`, else exit 2. 2. Refuse findings over 2048 characters. 3. Card comment: the findings. 4. `reopen-review ID --reason "rework round"`, one second later when a comment holds a PR URL (12.27). No label change, no issue comment (the PM has already posted the findings on the forge). | `{"card", "issue", "requeued": true}` |
+| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
+| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `, or this call's card comment as the newest one (12.27); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
+| `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
+| `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
+| `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
+| `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 
 Exit codes of `cards.py`: 0 done, 1 error, 2 the card is not in a state the command
 accepts, 3 the issue was already escalated.
@@ -213,18 +228,20 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
   card comment `BLOCKED: <reason>`.
 - After `hermes kanban --board B archive <id>`, `create` with the same
   `--idempotency-key` makes a new card. So "archive, then launch or check again" works.
-- A card made through the CLI does not wake the PM chat session.
+- A card made through the CLI does not wake the PM chat session. The PM waits for its cards
+  with `cards.py wait` (12.25).
 
 ### 8.1 New `cards.py` commands
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that failed. 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. 3. The card's `model_override` must equal `modelLight`, else exit 2. 4. Issue comment `worker moved to the standard tier: <TEXT>`, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit). 7. `reopen-review` or `unblock`, reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
-| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Card status must be `blocked`, else exit 2. 2. Refuse text over 2048 characters. 3. Card comment: the text. 4. `unblock ID --reason answered`. 5. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
+| `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that failed. 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. The card's `model_override` must equal `modelLight`, else exit 2. 4. Issue comment `worker moved to the standard tier: <TEXT>`, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit; the message names the room for the file, 12.27). 7. `reopen-review` or `unblock` (with a PR URL in a comment, `assign` first, 12.27), reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
+| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked`, else exit 2. Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. 4. Card comment: the text. 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
 | `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
-| `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
-| `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. | `{"card", "verdict", "summary"}` |
+| `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
+| `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
+| `sweep [--dry-run]` | Remove the scratch directories of cards of this board that are `done` or `archived`. See 12.43. | `{"removed", "kept", "unknown", "freedBytes", "dryRun"}`, and `warnings` when a removal fails |
 
 `finish` deletes a branch that starts with `issue/` or `fix/`.
 
@@ -279,7 +296,8 @@ Steps, in order. Each is safe to run again after a failure part-way.
 
 1. Validate. `RUN_ID` matches `YYYY-MM-DD-<slug>` with slug `[a-z0-9-]+`; `SLUG` matches
    `[a-z0-9-]+`. `--flow` is required for an explorer, `--base` for a scribe. `--round`
-   defaults to 1. Refuse a brief over 8192 characters and tier `light` (exit 1).
+   defaults to 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier
+   `light` (exit 1).
 2. Explorer only: exit 4 when a card assigned to `if-explorer` or `if-verifier` is `ready`
    or `running` on this board (`list --json`). Exit code 4 means "another browser card is
    in flight". Other boards are the PM's check, not the script's. The `verify` command
@@ -330,30 +348,38 @@ machine and is never committed.
  "projects": [{"slug": "widgets", "client": "acme", "path": "/abs/path/to/clone",
                "board": "if-widgets", "forge": {"type": "github", "owner": "acme", "repo": "widgets"},
                "discordChannel": "123456789012345678", "notifyTarget": "discord:123456789012345678",
-               "addedAt": "2026-12-02T05:00:00Z"}]}
+               "addedAt": "2026-12-02T05:00:00Z", "owner": "local"}]}
 ```
 
 `slug` matches `[a-z0-9][a-z0-9-]{0,40}` and is unique. `client` matches the same pattern.
-`discordChannel` and `notifyTarget` may be `null`. Writes are atomic (temporary file in the
+`discordChannel` and `notifyTarget` may be `null`. `owner` is `local` or the id of another
+machine; an entry without it is owned by `local` (section 12.20). Writes are atomic (temporary file in the
 same directory, then rename) and keep unknown keys.
 
 ### 10.2 `scripts/projects.py` (repository tool, installed to `$HERMES_HOME/issue-flow/projects.py`)
 
 Rules of section 1 apply (one JSON line on stdout, one line on stderr on failure, argument
 lists, no shell). Options for every command: `--hermes-home DIR`. Executables from
-`ISSUE_FLOW_HERMES_BIN`, `ISSUE_FLOW_GH_BIN`, `ISSUE_FLOW_GIT_BIN`.
+`ISSUE_FLOW_HERMES_BIN`, `ISSUE_FLOW_GH_BIN`, `ISSUE_FLOW_GIT_BIN`, `ISSUE_FLOW_SSH_BIN` (section 12.21).
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `list [--client C] [--cards]` | Read the registry. With `--cards`, add for each project the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). | `{"projects": [...]}` |
-| `show --slug S` | One entry, with `cards` as above, and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
-| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists. 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry. A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
-| `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
-| `remove --slug S [--archive-board]` | Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
+| `list [--client C] [--cards] [--parked]` | Read the registry. Print `owner` for each project (section 12.20). With `--cards`, add for each project that this machine owns the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). A project owned elsewhere has `cards` null, with no `hermes` call for its board (section 12.21). `--parked` does the same and adds `parkedCards` (section 12.42). | `{"projects": [...]}` |
+| `show --slug S` | One entry, with `owner` (section 12.20), `cards` as above (null for a project owned elsewhere, section 12.21), and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
+| `machines` | Print the saved SSH machines (section 12.21). | `{"machines": [...]}` |
+| `remote-status --slug S` | Read the board of a project that another machine owns, over SSH, and the PM digest (section 12.21). | the object of section 12.21 |
+| `parked show --slug S --card ID` | Read one parked card on the machine that owns the project (section 12.22). | the object of section 12.22 |
+| `parked answer --slug S --card ID --text-file F` | Write the answer of the operator to a parked card on that machine, and complete the card (section 12.22). | `{"slug", "card", "answered": true}` |
+| `request --slug S --title T --text-file F [--from NAME]` | Make one issue on the repository of the project, for every owner (section 12.42). | `{"slug", "issue", "url", "created": bool}` |
+| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
+| `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
+| `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
+| `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). | the object of section 12.23 |
+| `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
 
-It never creates labels, never writes `.issue-flow.json` and never starts a PM: the PM's
-Phase 0 does those.
+Only `request` creates a label (section 12.42). `projects.py` never writes `.issue-flow.json` and never
+starts a PM: the PM's Phase 0 creates the other labels and writes that file.
 
 ### 10.3 Discord channel binding
 
@@ -388,7 +414,8 @@ Source in this repository under `plugins/issue-flow-projects/dashboard/`: `manif
 dependency), optional `dist/style.css`, and `plugin_api.py` (a FastAPI `router`, mounted by
 Hermes under `/api/plugins/issue-flow-projects/`). Installed by
 `install.sh --dashboard-plugin` to `$HERMES_HOME/plugins/issue-flow-projects/`, together
-with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`.
+with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`. The same option copies the plugin
+`issue-flow-oversight` and does not enable it (section 12.42).
 
 - Backend routes call `projects.py` as a subprocess and return its JSON: `GET /projects`
   (`list --cards`), `GET /projects/{slug}`, `POST /projects` (add), `PATCH /projects/{slug}`
@@ -400,6 +427,7 @@ with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`.
 - UI: one tab "Projects". A table grouped by client: project, repository, board, cards by
   status, Discord channel. An "Add project" form (client, slug, existing path or clone URL,
   Discord channel id). Per project: edit channel, remove (with a confirm), show usage.
+  A project of another owner has none of these, and its usage route answers 409 (section 12.45).
   It uses the SDK's components and theme variables, and no external network resource.
 - The plugin shows registry and board state. It does not start, stop or talk to a PM.
 
@@ -540,7 +568,9 @@ whose status is not `approved` makes the row's next step "review the spec", not 
 and `GET /clients/full`, `POST /clients`, `PATCH /clients/{slug}`, `DELETE /clients/{slug}`,
 `GET /discord/channels`, `POST /discord/channels`, `GET /github/owners`, and `POST /projects`
 accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreate`,
-`discordName`). Each maps to one `projects.py` call.
+`discordName`). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
+`remote-status` (section 12.21). `GET /projects/{slug}/parked/{card}` maps to `parked show` and
+`POST /projects/{slug}/parked/{card}/answer` to `parked answer` (section 12.22).
 
 ### 11.6 The page (desktop half)
 
@@ -557,7 +587,8 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   channels bound to another project shown as taken), "new channel" (name default = slug,
   under the client's category). A failing Discord or GitHub lookup shows its error beside
   that part and leaves the rest of the form usable.
-- **After a project is added**, and on each project row: a "Next step" text that depends on
+- For a project on another machine, see section 12.24.
+- **After a project is added**, and on each local project row: a "Next step" text that depends on
   `state`: no `.issue-flow.json` and no spec: planning. It shows the prompt to give the PM
   ("Load the skill project-planner and plan this project. Repository: <path>. Board:
   <board>." for an empty repository, "project-inherit" wording for one with code) with a
@@ -579,7 +610,8 @@ Webapp has no way to open those files, and the comment layer keeps its state in
 `localStorage`, which a sandboxed frame does not have.
 
 Design: the page shows the rendered spec read-only in the SDK's `SandboxedFrame`, and has
-its own comment panel that writes `docs/specs/review-comments.md` in the format the
+its own comment panel. For a project on another machine the panel only shows comments (12.24).
+For a local project it writes `docs/specs/review-comments.md` in the format the
 planner already reads (`skills/project-planner/references/spec-format.md`, section Review
 comments, and the parser in `scripts/render-spec.py`: the file written here must
 round-trip through that parser; a test proves it with the real parser). Nothing here runs
@@ -591,8 +623,8 @@ a script of the repository, commits, or pushes.
 |---|---|---|
 | `spec show --slug S` | `GET /projects/{slug}/spec` | `{"exists": bool, "status": front-matter status or null, "title", "rendered": bool (spec.html is there), "stale": bool (a markdown file is newer than spec.html), "pages": [{"path", "title", "kind": "index"\|"feature"\|"page"\|"mockup", "sections": [{"id", "title"}]}], "comments": [{...as parsed..., "status": "open"\|"resolved"}], "open": n}` |
 | `spec page --slug S --path P` | `GET /projects/{slug}/spec/page?path=P` | `{"path", "html"}`: that file of the rendered site as one self-contained document |
-| `spec comment --slug S --page P [--section ID] --text T [--author A]` | `POST /projects/{slug}/spec/comments` | adds one comment with `status: open`; prints the new comment and `open` |
-| `spec comment-remove --slug S --id ID` | `DELETE /projects/{slug}/spec/comments/{id}` | removes a comment that is still `open` and was added through this tool |
+| `spec comment --slug S --page P [--section ID] --text T [--author A]` | `POST /projects/{slug}/spec/comments` | adds one comment with `status: open`; prints the new comment and `open`; refused for a project of another owner (section 12.20) |
+| `spec comment-remove --slug S --id ID` | `DELETE /projects/{slug}/spec/comments/{id}` | removes a comment that is still `open` and was added through this tool; refused for a project of another owner (section 12.20) |
 
 Rules:
 
@@ -1982,3 +2014,1662 @@ different and refused the folder.
 Tests: `tests/test_projects.py` `RerunAfterFailure` (an ssh origin with the https URL and
 the reverse, `ssh://`, other case on github.com, a user part; another repository, another
 host, a longer path, other case on another host).
+
+### 12.19 A second check on another vendor, and a design worker
+
+Cause. One model checked every member and built every screen. A fault that the model family
+does not see passed the check. The operator asked for two reviewers on two vendors, and for
+visual design work on the model that does it better. A card of another vendor needs
+`--provider`: a card with only `--model gpt-...` goes to the provider of the profile and
+fails with HTTP 404 (seen live on 2026-12-25).
+
+Settings. `.issue-flow.hermes.json` takes two optional keys. Each is an object with two
+non-empty strings, `model` and `provider`:
+
+- `secondCheck`: the model of the second criteria check.
+- `designWorker`: the model of a worker for visual design work.
+
+`create_card` passes `--provider <provider>` after `--model` when a provider is given.
+
+| Command | Steps | Output |
+|---|---|---|
+| `check --second --issue N --head-sha SHA --brief-file F` | 1. Refuse a brief over 8192 characters, and the briefs that `check` refuses (12.27). 2. Refuse `--tier` and `--model`. 3. Read `secondCheck`. Refuse a card of this commit that has another brief (12.41). 4. When `.worktrees/check2_<N>` exists, remove it. 5. `worktree.py create --task check2_<N> --detach SHA`. 6. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check2:<N>:<SHA>`, `--model`, `--provider`, title `check2 #<N> @<first 7 of SHA>`. No forge write. The first check's worktree and card are not touched. | `{"card", "issue", "worktree", "headSha", "model", "provider", "second": true}`, and `warnings` when there is one (12.27) |
+| `check-verdict --second --issue N --card ID` | As `check-verdict`, but it removes `.worktrees/check2_<N>` and leaves `.worktrees/check_<N>`. | as `check-verdict` |
+| `launch --design ...` | As `launch`, but the model and the provider come from `designWorker`. Refuse `--tier` and `--model`. | as `launch`, plus `"provider"` |
+
+Messages (exit 1, nothing written):
+
+```
+cards.py: --second: --second needs secondCheck with model and provider in .issue-flow.hermes.json
+cards.py: second: give --second without --tier and --model
+cards.py: --design: --design needs designWorker with model and provider in .issue-flow.hermes.json
+cards.py: design: give --design without --tier and --model
+```
+
+PM rule (skill `issue-flow-pm`, Stage C1 step 1c). With `secondCheck` set, each member gets
+both checks of the same commit. A criterion is met only when both verdicts say `met`. A
+criterion that either verdict marks `unmet` or `unclear` goes back in the one rework round
+with both findings. A second check without a verdict is run once more and is never dropped.
+
+Tests: `tests/test_cards.py`, the `second` cases of `CheckTest` and `DesignLaunchTest`.
+Not run live at the time of writing: a full member with two checks.
+
+### 12.20 An owner for each project
+
+Cause. Nothing recorded which machine owns a project. Two registries could list one project
+and two bots could hold its channel prompt. A change on the wrong machine was accepted
+without a message.
+
+**Registry.** Each entry of `projects` has `owner`: `local`, or the id of another machine as
+this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
+
+- An entry without the key is owned by `local`.
+- `add` writes `"owner": "local"`. It removes an `owner` key that the local file of the clone
+  still has. `set` of a project that `local` owns does the same.
+- `list` and `show` always print `owner`, also for an entry without the key.
+- A read command never writes the registry.
+
+**Refusal.** For a project whose owner is not `local`, these commands write nothing and exit 1:
+
+- `set` with `--client`, `--discord-channel` or `--notify-target`
+- `remove`, with and without `--archive-board`
+- `spec comment` and `spec comment-remove` with a project slug
+
+An idea has no owner, so `spec ... --idea` is not refused. Read commands work as before. These
+commands write for a project of another owner, and are not refused:
+
+- `set --owner`, as this section says below.
+- `request`: it makes an issue on the forge, which is the same for every owner (section 12.42).
+- `parked answer`: it writes on the board of the owner (section 12.22).
+- `transfer`, and the internal command `transfer-step`: they move the project (section 12.23).
+
+The message of a refusal is:
+
+```
+projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine
+```
+
+`add` of a slug that is there and owned elsewhere exits 1:
+
+```
+projects.py: project 'widgets' already exists and is owned by machine 'thebeast'
+```
+
+**`set --slug S --owner M`.** This command is the only way to change the owner by hand. `transfer`
+(section 12.23) uses the same steps on both machines. `set --owner` is
+allowed for every owner. It stands alone. With `--client`, `--discord-channel` or
+`--notify-target` it exits 1:
+
+```
+projects.py: give --owner without other options
+```
+
+An id that breaks the pattern exits 1:
+
+```
+projects.py: machine id 'a b' is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{0,63}
+```
+
+The function `change_owner` first reads the local file of the clone. A file that is not a JSON
+object stops the command before any write. Then the function does these steps in this order:
+
+1. The channel. When `M` is another machine, it removes the route, the channel prompt and the
+   free response entry of the project's channel. When `M` is `local` and the entry has a
+   channel, it makes the three writes of section 11.3.
+2. The local file. When the clone is there, it writes `"owner": "M"` to
+   `.issue-flow.hermes.local.json`, or removes `owner` for `local`. It also writes `board` and
+   `notifyTarget` of the entry, as `set` does.
+3. The registry. It stores `owner`. `discordChannel` and `notifyTarget` stay in the entry.
+
+The function writes the registry last. After a failure the old owner stays, and the same command
+completes the change. The same owner again gives the same end state and exit 0.
+
+The output is that of `set`. `gateway` is there when the route changed, also when the command
+removed it. For another machine without a saved SSH machine of that id, `warnings` has this
+text, and the owner is stored all the same:
+
+```
+no saved SSH machine 'aibox' on this host; its status cannot be read here
+```
+
+**Saved SSH machines.** `load_machines(home)` reads the `connections` list of
+`<hermes home>/gateway-connections.json`, the file of the Hermes desktop app. It gives
+`{id, label, host, user, port, key, hermes}` for each `kind: ssh` entry. It leaves out an entry
+whose `host` or `user` is not a plain name of letters, digits, `.`, `_` and `-`. So no value
+can reach `ssh` as an option. A missing or unreadable file gives no machines.
+
+**`cards.py`.** `.issue-flow.hermes.local.json` of `--project` can have an `owner` other than
+`local`. Then every command except `block-reason`, `check-verdict`, `verify-verdict`, `wait` and
+`sweep` writes nothing and exits 1. The check comes before any Kanban, git or forge call:
+
+```
+cards.py: owner: this project is owned by machine 'thebeast'; run its cards there
+```
+
+The allowed commands are the constant `OWNER_FREE_COMMANDS`. `sweep` is one of them because it only
+removes scratch directories of finished cards on this machine. After a transfer they are still here.
+`requeue` is refused, because it can start work on this machine.
+
+**Plugin.** `status_for` gives 409 for the two texts with `is owned by machine`. The plugin
+version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the
+version covers all of epic #7. The page does not change.
+
+Tests:
+
+- `tests/test_projects.py` `Owner`: the exact entry of `add`; `list` and `show` with and without
+  the key, and the registry bytes; each refused command of `set` and `remove`; the text of
+  `add`; `set --owner` there and back, run twice; `--owner` with another option; the id
+  pattern; the warning; `load_machines`.
+- `tests/test_projects.py` `OwnerSpec`: `spec comment` and `spec comment-remove` are refused,
+  and the spec can still be read.
+- `tests/test_cards.py` `OwnerTest`: each writing command is refused with no call; the five
+  other commands work.
+- `tests/test_projects_plugin.py`: `Errors` (409) and `Manifest` (`0.4.0`).
+
+### 12.21 The status of a project on another machine
+
+Cause. The Projects page reads only the local board. The operator cannot see a project that
+another machine owns. The board of the same name on this machine is the old one.
+
+**`machines`.** It prints `{"machines": [{"id", "label", "host"}]}`: one object for each entry of
+`load_machines` (section 12.20). It never prints the user, the port, the key path or the path of
+`hermes`. An entry with a host or a user that starts with `-` or holds a space is left out. With no
+file, or a file that cannot be read, the list is empty.
+
+**SSH.** One function, `remote_json(machine, script, request, timeout=None)`, runs a Python script on
+a saved machine and returns its JSON answer. The argument list is, in this order:
+
+1. `ssh`, or `ISSUE_FLOW_SSH_BIN`.
+2. `-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=10`.
+3. With a saved key: `-i <key> -o IdentitiesOnly=yes`. A leading `~` of the key path is expanded.
+4. With a saved port: `-p <port>`.
+5. `user@host`, or `host` without a saved user.
+6. One argument: `python3 - <request>`. The request is one JSON object, quoted for the shell.
+
+- The script goes in through stdin.
+- The function adds `hermes` to the request: the saved `remoteHermesPath`, or `""`.
+- The script takes that `hermes`, else the one on `PATH`, else `~/.local/bin/hermes`. `~/` at the start of
+  the path means the home directory on the other machine. Every other path is used as it is (section
+  12.44).
+- The answer is the last line of stdout that starts with `{`.
+- A call ends after 25 seconds, or after `timeout` seconds when the caller gives it.
+- A failure raises `RemoteError` with one line: no `ssh`, a nonzero exit, no answer in time, or no
+  JSON object.
+
+The script of this section runs `hermes kanban --board B list --json` and nothing else. It installs
+and writes nothing on the other machine. `parked show` and `parked answer` (section 12.22) use the
+same function. The script of `parked answer` writes on the board there. `transfer` (section 12.23)
+uses its inner function `ssh_json(machine, command, script="", timeout=None, limit=300)`, which takes
+any last argument and does write there.
+
+**`remote-status --slug S`** reads and writes nothing on this machine. It prints:
+
+```
+{"slug", "owner", "ok": bool, "error": null or text, "fetchedAt": "<UTC time>",
+ "counts": {"<status>": n} or null,
+ "cards": [{"id", "title", "assignee", "status", "createdAt", "startedAt", "parked"}],
+ "digest": {"text", "url", "updatedAt"} or null, "digestError": null or text}
+```
+
+- The board is the `board` of the registry entry.
+- `counts` holds every status except `archived`, as `list --cards` counts a local board.
+  `list --json` without `--archived` leaves archived cards out.
+- `cards` holds the cards in `running`, `review` and `blocked`, in this order of status. In each
+  status the oldest card is first.
+- `createdAt` and `startedAt` are the `created_at` and `started_at` of `hermes`: seconds since 1970,
+  or null.
+- `parked` is `WILL`, `AIBOX` or `OPS` for a blocked card whose title starts with `WILL:`, `AIBOX:`
+  or `OPS:`. It is null for every other card.
+
+**The digest** comes from the forge, not over SSH. It is read also when the machine does not answer.
+
+- The command is `gh issue list --repo <owner>/<repo> --state open --label flow:status
+  --search sort:updated-desc --limit 100 --json body,updatedAt,url`. It ends after 25 seconds.
+- `gh` sorts by creation without the search. The limit could then drop the issue that was updated
+  last.
+- The issue is the one with the latest `updatedAt`.
+- `text` is the text between the first `<!-- issue-flow:begin ... -->` and the next
+  `<!-- issue-flow:end ... -->` of its body, without the outer white space, at most 6000 characters.
+- With no such issue, `digest` and `digestError` are null.
+- With no marked text in that issue, `digest` and `digestError` are null. An older issue is not read.
+
+`digestError` is one of these texts, and `digest` is then null:
+
+```
+no digest: the forge is gitea
+no digest: the forge is not known
+no digest: gh failed: <reason>
+no digest: gh did not answer within 25 seconds
+no digest: gh printed no list of issues
+```
+
+**A machine that cannot be read** is not a failure of the command. The exit is 0, `ok` is false,
+`counts` is null and `cards` is empty. `error` is one line:
+
+| Case | `error` |
+|---|---|
+| no answer in time | `no answer within 25 seconds` |
+| `ssh` cannot start | `ssh could not start: <reason of the system>` |
+| `ssh` does not know the host key, or the host refuses the key | the text of section 12.44, which says what to do |
+| `ssh` ends with another error, for example a refused connection | its last line, or `ssh exit <n>` |
+| no JSON object, or an object of another shape | `the machine gave no answer that can be read` |
+| `hermes` fails there, for example an unknown board | the last line of `hermes` |
+| the entry has no board | `the project has no board` |
+
+No key path and no credential is in `error` or `digestError`:
+
+- A line of `ssh` that starts with `Load key `, `Warning: Identity file ` or `no such identity` is
+  dropped.
+- The saved key path, as written and expanded, becomes `<key>`.
+- The user part of a URL, also with an `@` in the password (section 12.44), a GitHub or `sk-` token, the
+  word after `Bearer`, and the value after `token=`, `password=`, `secret=` or `api_key=` become `***`.
+- Control characters become spaces. The line is cut at 300 characters. A caller of `ssh_json` can
+  give another `limit` for the output of a failed command.
+
+**Errors, exit 1:**
+
+```
+projects.py: project 'widgets' is owned by this machine; use show
+projects.py: no saved SSH machine 'thebeast' on this host
+```
+
+**`list --cards` and `show`.** A project that another machine owns has `cards` null and
+`state.openCards` null. No `hermes` call is made for its board. The other projects do not change.
+
+**Route.** `GET /projects/{slug}/remote` maps to `remote-status`. It answers 200 with the object. It
+answers 409 for `is owned by this machine` and 503 for `no saved SSH machine`.
+
+Tests:
+
+- `tests/fixtures/projects/ssh` is a fake `ssh`. It logs its arguments and runs the command on this
+  machine with the Hermes state of another machine. No test opens a connection.
+- `tests/fixtures/projects/gh` answers `issue list`, with the order and the limit of the real `gh`.
+- `tests/fixtures/projects/hermes` leaves archived cards out of `list --json`, as the real one does.
+- `tests/test_projects.py` `Machines`: the three keys, the entries that are left out, no file.
+- `tests/test_projects.py` `RemoteSsh`: the whole argument list with and without key, port and user;
+  a request with quotes and spaces; the three places of `hermes`; the one remote call.
+- `tests/test_projects.py` `RemoteStatus`: the exact object for cards in every status; the board of
+  the entry; no write; the two errors.
+- `tests/test_projects.py` `RemoteDigest`: two issues, more issues than the limit, none, a body
+  without markers, a long text, a failing and a missing `gh`, output that is no list, a Gitea
+  project.
+- `tests/test_projects.py` `RemoteFailures`: each row of the table, and the removal of key paths and
+  credentials.
+- `tests/test_projects.py` `OwnedElsewhereCards`: `list --cards` and `show`.
+- `tests/test_projects_plugin.py` `Errors`: 409, 503, 404, 400, and 200 with the object.
+
+### 12.22 Parked cards of another machine
+
+Cause. A PM without an operator parks a decision as a blocked card. The title of that card starts
+with `WILL:`, `AIBOX:` or `OPS:`. An operator on another machine could not read or answer it.
+`remote-status` (section 12.21) only lists such a card.
+
+Both commands work for every owner. For a project that another machine owns, each command makes one
+SSH call with `remote_json` (section 12.21). The script of that call resolves `hermes` as section
+12.21 says. It does all checks and writes in that one call. Nothing is installed there.
+
+For a project that this machine owns, the same script runs here, without SSH (section 12.42). It runs
+with `python3 -I`, so a file in the current directory cannot replace a module. It takes `hermes` from
+`ISSUE_FLOW_HERMES_BIN`, else as section 12.21 says. The steps, the objects and the texts are the
+same. "The owner's machine" below is this machine then. Its id is `local`, also in the text `machine
+'local' did not answer`.
+
+The card id matches `t_[0-9a-f]{4,32}`.
+
+**`parked show --slug S --card ID`** writes nothing. It runs `hermes kanban --board B show ID
+--json` on the owner's machine and prints:
+
+```
+{"slug", "owner", "card", "kind": "WILL"|"AIBOX"|"OPS", "title", "status", "body",
+ "comments": [{"author", "body", "createdAt"}]}
+```
+
+- `slug`, `owner` and `card` are the values of the calling machine. The other machine cannot replace them
+  (section 12.44).
+- The card is a parked card when its title starts with one of the three prefixes. The status can
+  be any status.
+- `title` is the title without the prefix and without the outer white space.
+- `body` is the body of the card, or `""` for a card without one.
+- `comments` are in the order of `hermes`, which is oldest first. `createdAt` is the `created_at` of
+  `hermes`: seconds since 1970.
+
+**`parked answer --slug S --card ID --text-file F`** answers the card.
+
+The text is the content of `F`, read as UTF-8, with these rules:
+
+- A byte order mark is dropped. A CRLF line end becomes a newline.
+- White space at the end is dropped first, because Hermes drops it from a comment. The checks
+  below then run on the text that stays, in this order.
+- It is not empty.
+- The only control characters it can hold are newline and tab. A lone CR, which is not part of a
+  CRLF line end, is refused. U+2028, U+2029 and U+FEFF are refused too.
+- It has at most 2000 characters. Hermes truncates a comment over 2048 characters.
+
+The comment is `Answer from the operator:`, an empty line, and the text. On the owner's machine the
+script does these steps in this order:
+
+1. It reads the card with `show ID --json`. A card without one of the prefixes is refused.
+2. A `done` card that holds exactly this comment is answered. The script writes nothing.
+3. A card that is not `blocked` is refused.
+4. When the card does not hold exactly this comment, the script runs `hermes kanban --board B comment
+   ID <comment>`.
+5. It runs `hermes kanban --board B complete ID --result "answered by the operator; see the last
+   comment"`.
+
+The output is `{"slug", "card", "answered": true}`. After a failure part-way the same command
+completes the answer, and the card gets no second comment.
+
+**Errors, exit 1.** Each one writes nothing. The one exception is a `did not answer` for a call that
+had started on the owner's machine. The same command then completes the answer.
+
+```
+projects.py: card id 'x' is not valid
+projects.py: cannot read the answer file: <reason>
+projects.py: the answer has a control character; only newline and tab are allowed
+projects.py: the answer is empty
+projects.py: the answer has 2001 characters; the limit is 2000
+projects.py: no saved SSH machine 'thebeast' on this host
+projects.py: the project has no board
+projects.py: card t_ab12 is not a parked card
+projects.py: card t_ab12 is done; it waits for no answer
+projects.py: machine 'thebeast' did not answer: <reason>
+```
+
+- The reason of `cannot read the answer file` is the reason of the system, or `it is not UTF-8
+  text`.
+- The reason of `did not answer` is a line of the table of section 12.21. A script there that cannot
+  run `hermes`, or cannot read its output, gives the same message with its own reason.
+- When `hermes` there ends with an error, the message is `projects.py: ` and the last line of
+  `hermes`. An unknown card gives `projects.py: no such task: t_ab12`. A failed `complete` is such
+  an error, and the comment then stays on the card.
+- A line from the other machine is cleaned as section 12.21 says. So is the status in `card t_ab12 is
+  done` (section 12.44).
+
+**Routes.** `GET /projects/{slug}/parked/{card}` maps to `parked show`. `POST
+/projects/{slug}/parked/{card}/answer` with the body `{"text": "..."}` maps to `parked answer`. The
+backend passes the text to the script in a file and removes the file after the call. Both routes
+answer 200 with the object of the command.
+
+| Status | Case |
+|---|---|
+| 400 | a bad slug, card id or text; an unknown field |
+| 404 | an unknown project; `no such task` |
+| 409 | `is not a parked card`; `waits for no answer`; `the project has no board` |
+| 502 | `did not answer`; a failed `hermes` on the other machine (section 12.45) |
+| 503 | `no saved SSH machine` |
+
+Not in this section: the page (section 12.24).
+
+Tests:
+
+- `tests/fixtures/projects/hermes` answers `show --json`, `comment` and `complete` on a board, with
+  the messages of the real CLI. `comment` stores the text without the outer white space.
+- `tests/test_projects.py` `ParkedShow`: the exact object for each of the three kinds, the order of
+  the comments, one SSH call, no write, an empty body, a card without a prefix, an unknown card.
+- `tests/test_projects.py` `ParkedAnswer`: the calls to `ssh` and `hermes`, the exact comment and
+  result; a text with quotes, `$(...)`, a backquote, a newline and a leading dash; 2000 characters;
+  CRLF; a second run after a failed `complete`; a `done` card with the same and with another answer;
+  each status that is not `blocked`.
+- `tests/test_projects.py` `ParkedRefusals`: each error text, with no write; a lone CR.
+- `tests/test_projects.py` `ParkedHere`: a project of this machine (section 12.42).
+- `tests/test_projects_plugin.py` `ParkedRoutes`: the objects of both routes and each status; a lone
+  CR and a CRLF in the body.
+
+### 12.23 Moving a project between two machines
+
+Cause. The operator moved a project by hand: clone, board, registry entry, channel prompt and
+free response entry on the new machine, then the removal on the old one. A forgotten step gives
+two PMs, or two answers to one message.
+
+Decisions (architect and PM, 2026-12-25):
+
+- The machine that holds the SSH entry of the other one runs both halves. The other machine needs
+  no key.
+- The board is not copied. The target gets a new board with the same slug. The work continues from
+  the forge.
+- Uncommitted files are listed and never copied.
+- The project moves in both directions from the calling machine. A second run after a failure must
+  still know the other side, so there is no `--to local`.
+
+```
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--dry-run]
+```
+
+- `--to M` sends a project that is here. `--from M` fetches one that is there. With `--from` the
+  registry entry may be missing here. `M` is the id of a saved SSH machine (section 12.20).
+- `--dest` is the clone folder on the target. The default is the rule of `add` on that machine. A
+  target that has an entry keeps its folder, and `warnings` says so.
+- `--as` is the name that the source stores for this machine. It goes with `--from` only. The
+  default is the short host name in lower case.
+
+**The other half.** The local half and the other half are the same functions. The other half runs
+over SSH, with the argument list of section 12.21 and this last argument:
+
+```
+python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STEP --request JSON
+```
+
+- `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `take` or `release`.
+- The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
+  there. `~/` at its start is the home directory there (section 12.44). Without a saved path the step takes
+  the `hermes` of section 12.21.
+- A call ends after 900 seconds. The line of a failed command is cut at 2000 characters, because a
+  refusal can name many cards.
+- An `http` or `https` URL loses its user part before it goes to the other machine.
+
+**Steps**, in this order. Each one is safe to run again.
+
+1. **`inspect`**, on the source and then on the target. It writes nothing. It asks `origin` for its
+   branches, and it downloads their commits into the object store of the clone. No ref and no file
+   changes. It refuses in these cases, checked in this order:
+   - The source does not own the project. A project that the source gave to this target already is
+     allowed, and the steps that are left are done.
+   - A card of the source board is in `running`, `ready`, `scheduled` or `triage`.
+   - A card of the source board is in `review`, and `kanban.review_dispatch` of the source is not `false`
+     (section 12.44).
+   - The local default branch has commits that the default branch of `origin` lacks.
+   - A branch and its counterpart on `origin` both have commits that the other one lacks.
+   - The target has the slug with another repository or another board.
+   - The source gave the project away already, and the target gave it to a third machine. A second
+     run of an old transfer must not make a second owner.
+2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
+   has, to the same name. It never uses force. It never pushes the default branch. It checks the
+   branches again first. It pushes with `--atomic`: `origin` takes all of the branches or none, so
+   the next run finds the same list. Without it, a refused branch whose commits are on another
+   pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
+3. **`take`**, on the target. It first refuses a board that is archived or that belongs to another folder,
+   and then changes nothing (section 12.44).
+   - Without an entry it does the steps of `add --clone`, with the `origin` URL, the client, the
+     board, the channel and the notify target of the source.
+   - With an entry it makes the clone and the board again when they are missing. It runs `git fetch
+     origin` in the clone. It takes the client, the channel and the notify target of the source,
+     because an old entry can name an old channel. Then it does the steps of `set --owner local`.
+     When an earlier transfer was complete, the target keeps its own three values.
+   - A clone that is there already gets `git fetch origin` in both cases.
+4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
+   card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
+   card that is not `done` or `archived`. A card
+   that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
+   the owner last, so the owner marks the end of the transfer. The comment is:
+
+```
+Moved: this project now runs on machine 'thebeast'. This card stays here as a record; do not run it.
+```
+
+**Output:**
+
+```
+{"slug", "from", "to", "pushed": ["issue/5-x"],
+ "target": {"path", "board", "created": {...}}, "commented": ["t_a"],
+ "left": {"dirty": [{"worktree", "files": ["..."]}], "detached": [{"worktree", "commit"}],
+          "cards": ["t_a"]},
+ "gateway": {"source": {...} or null, "target": {...} or null}, "warnings": [...]}
+```
+
+- `from` and `to` are the machine id, and `local` for the calling machine.
+- `created` is that of `add`. For a target with an entry it is `{"clone": bool, "board": bool}`.
+- `commented` holds the cards that got the comment in this run. `left.cards` holds every card of
+  the source board that is not `done` or `archived`.
+- `dirty` holds the modified and untracked files that no ignore rule covers, for the main checkout
+  and each worktree. It holds at most 50 files for each one.
+- `detached` holds each worktree with a detached `HEAD` whose commit is on no branch of `origin`
+  and on no branch that this command pushes.
+- `gateway` holds the `gateway` object of `set` for each side, or null when no route changed.
+- Each text of `warnings` starts with `source: ` or `target: `.
+
+With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun": true, "pushed",
+"left", "warnings"}`. `pushed` holds the branches that a run would push.
+
+**Messages.** Each one is an error with exit 1. The refusals of step 1:
+
+```
+projects.py: project 'widgets' is not owned by the source machine; its owner there is 'x'
+projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
+projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+projects.py: branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch
+projects.py: branch issue/5-x and origin/issue/5-x have diverged; settle that first
+projects.py: project 'widgets' on the target is another project
+projects.py: project 'widgets' on the target is owned by 'x'; the source gave it away before
+projects.py: the projects.py on machine 'M' is too old for a transfer; install this version there first
+```
+
+Other errors before step 2:
+
+```
+projects.py: give exactly one of --to and --from
+projects.py: --as goes with --from
+projects.py: no saved SSH machine 'x' on this host
+projects.py: the name 'local' means the machine itself; give another name with --as
+projects.py: no project with slug 'widgets' on the source machine
+projects.py: origin of <path> names no default branch
+projects.py: machine 'M' gave no answer: <reason of section 12.21>
+```
+
+A failure in step 2, 3 or 4 names the step and the side:
+
+```
+projects.py: step push failed on the source machine: <reason>; run the same command again to continue
+projects.py: step take failed on the target machine: <reason>; run the same command again to continue
+projects.py: step release failed on the source machine: <reason>; run the same command again to continue
+```
+
+The warnings of this section, next to those of `add` and `set`:
+
+```
+source: <worktree> has 51 changed files; the list holds the first 50
+target: the project is at <path> already; --dest was not used
+```
+
+**Limits:**
+
+- Between step 3 and step 4 both machines hold the channel. A route applies only after a restart of
+  the gateway, and `gateway` names both sides. Restart the gateway of the source first.
+- After a failed run, restart the gateway on both machines. The next run names only the routes that
+  it changes itself.
+- An ignored file such as `.env` is neither copied nor listed. Copy it by hand.
+- A stash and a tag are neither pushed nor listed.
+- A target that had the project before keeps its old board and the old cards on it. Look at them
+  before the PM starts there.
+- `--dry-run` does not try the steps of `add` on the target. An archived board, a board of another folder
+  or a folder that is not empty stops the step `take`. Section 12.44 has the texts for the board.
+- A target that has a clone gets `git fetch` only. Its checkout can be old until somebody pulls.
+- For a target with an entry and without its clone, "another project" is judged by the owner and the name
+  of the repository. The registry holds no host (ruling in #11).
+- A `pre-push` hook of the repository runs in the step `push`. A hook that fails stops the step.
+- An idea and its planning room do not move.
+- The settings of the client (name, GitHub owner, Discord category, data folder) do not move.
+- The Projects page has no control for a transfer.
+
+Tests, in `tests/test_transfer.py`. The fake `ssh` of section 12.21 runs the command here with a
+second Hermes home. The repositories are real, with a local bare `origin`. The fake `hermes` of
+section 12.22 answers `kanban show` and `kanban comment`.
+
+- `TransferTo`: the exact output, and the state of both homes; a second run, also after a change of
+  the channel on the target; the notify target `none`; a target that had the project before;
+  `--dest`; the SSH argument list.
+- `TransferFrom`: the same without and with an entry here; the `--as` name and the default name.
+- `Refusals`: each refusal of step 1 in both directions where it applies, with its exact text and
+  an unchanged state of both homes, both clones and `origin`.
+- `Pushes`: which branches are pushed, and that the default branch and force are never used. One
+  test asserts the exact arguments of `git push`, with `--atomic`.
+- `Comments`: one comment for each open card, none for `done` and `archived`, also after two runs.
+- `Continues`: a failure forced in each of the steps 2, 3 and 4, then the same command again. The
+  end state equals that of a run without a failure. In one test `origin` refuses only the lower of
+  two stacked branches: the first run leaves neither on `origin`, and the second pushes both.
+- `LeftBehind`: modified and untracked files, ignored files, the limit of 50, a detached commit.
+- `DryRun`: the exact output and no write on either side.
+- `Usage`: each error of the options.
+
+### 12.24 The page: a project on another machine
+
+Cause. The page showed local counts for a project that another machine owns. It offered
+actions that the owner check refuses.
+
+This section describes the desktop half (section 10.5), which the Webapp shows too. Section 12.45
+describes the web dashboard.
+
+If `owner` is absent or `local`, the row stays as before. Otherwise it shows
+`Runs on <owner>` beside the name. It omits `Edit channel`, `Remove`, `Usage` and
+`Next step`. `Spec` shows the pages and comments without the comment form or remove
+controls. It says `This project runs on <owner>. Add comments there.` Section 12.45 adds
+two sentences after these.
+
+When the Projects tab appears and on `Refresh`, the page shows the registry first.
+Each row with another owner asks `GET /projects/{slug}/remote` (12.21) independently.
+It shows `loading` until the reply. Then it shows:
+
+- Parked cards first, under `Waiting for you`, with the kind and title.
+- Counts by status. Each running, review or blocked card shows its title, status and age.
+  Age starts at `startedAt`, else `createdAt`. Without either time it says `age unknown`.
+- `Read at <fetchedAt>` and the newest `PM digest` if present. The digest starts closed.
+  It opens in place with its text, `updatedAt` and a link with the label `Open issue`. If the
+  digest cannot be read, the row says `PM digest: <reason>`.
+
+If `ok` is false, the row says `<owner> did not answer: <error>`. `Try again` repeats
+the request for that row. The row still shows the digest if present.
+
+Open a parked card to ask `GET /projects/{slug}/parked/{card}` (12.22). The page shows
+the body and comments as plain text. Every kind has an answer box with the label `Your answer`
+and a character count.
+`Send answer` posts `{"text": "<exact input>"}` to `/projects/{slug}/parked/{card}/answer`.
+The control stays disabled for blank text, above 2000 characters and during the request.
+On success the row drops the card and says `Answer sent to <owner>.` On failure the box
+keeps the text and shows the error beside it. A refresh keeps an unsent answer.
+
+The cleanup rules of 11.6 apply. Each control has a label. The page uses the theme
+variables and wraps text at 400 pixels and at full width. It never treats remote text as HTML.
+
+Tests. `DesktopHalf.test_stub_sdk_run` runs the page with the fake SDK in Node. It compares
+local and remote controls. It checks the request order, counts, ages, digest, retry and spec.
+It opens parked cards and checks the input limits, double click, exact post, error, refresh
+and success. It checks HTML as text in a title, body, comment and digest.
+
+### 12.25 `cards.py wait`
+
+Cause. No message wakes the PM for a card that `cards.py` creates (section 8). The PM skill
+had a shell loop that compared the whole board. It ended on each `finish`, `answer` or
+`create` of the PM itself, and it printed only `board-changed`. Each such exit cost a turn
+that brought nothing. An answer to a parked card must still reach the PM. Two live PM
+sessions each wrote their own script for this.
+
+    cards.py wait --card ID [--card ID ...] [--timeout SECONDS] [--interval SECONDS] [--seen TEXT]
+
+The command only reads. It blocks until one of these is true, then prints one JSON line and
+exits 0:
+
+- A named card is in `review`, `blocked`, `done` or `archived`. This also ends it when the
+  card is so at the start.
+- A named card is in `ready`, and the guard `active_pr` holds it (12.41).
+- A parked card changed. A parked card has no assignee, and its title starts with `WILL:`,
+  `OPS:` or `AIBOX:`. It changed when it has another status or another number of comments
+  than in the baseline, is new, or is gone. The baseline is `--seen`, else the first look
+  (12.41).
+- `--timeout` is over. The default is 520 seconds, so that the command fits in one
+  foreground `terminal` call of 600 seconds.
+
+A change of another card does not end the command.
+
+Output:
+
+```
+{"reason": "card"|"held"|"parked"|"timeout",
+ "cards": [{"id", "status", "title", "ready": bool}],
+ "parked": [{"id", "title", "from": status or null, "to": status or null}],
+ "seen": text,
+ "waited": seconds}
+```
+
+- `cards` holds each named card, in the order given. `ready` says whether the card has one
+  of the four statuses. A held card also has `"held": true` (12.41).
+- `parked` holds only the changed parked cards. `from` is null for a new card. `to` is null
+  for a card that is gone. A card that gets an assignee is no longer a parked card, so it
+  counts as gone.
+- `seen` holds the parked cards of the last good look (12.41).
+- When a named card and a parked card change in the same look, `reason` is `card` or `held`
+  and `parked` is filled.
+- `waited` is a whole number of seconds.
+
+A look is one `hermes kanban --board B list --json --archived`, and one `show <id> --json` for
+each parked card and each named card in `ready` (12.41). The real CLI has the flag
+`--archived` (checked with `hermes kanban list --help` on 2026-12-25). The command sends no
+write. The real `list` itself moves a card whose dependencies are clear to `ready`
+(`recompute_ready` in Hermes).
+
+`--interval` is the pause between two looks. The default is 20 seconds, the minimum is 1.
+The last pause is shorter when the timeout is nearer.
+
+A failed look is one where `list` or `show` fails, or prints no JSON of the expected form. The
+command tries again after the interval. Three failed looks in a row are an error. A look that
+succeeds resets the count. A timeout needs one good look: until then the command tries again.
+After the timeout it prints the cards of the last good look.
+
+Messages (exit 1, nothing on stdout):
+
+```
+cards.py: wait: the board could not be read three times: <reason>
+cards.py: wait: no card <id> on board <board>
+cards.py: wait: --interval must be 1 or more
+cards.py: wait: --timeout must be 0 or more
+cards.py: wait: --seen is not a value that wait printed
+```
+
+`<reason>` is the last line that the failed `list` or `show` printed. For output of `list`
+that is no JSON list, it is this text:
+
+```
+`list --json` printed no JSON list
+```
+
+PM rules (skill `issue-flow-pm`, Stage C). With an operator, the PM runs the command in the
+background with a notification, and starts it again after each exit while cards are open. In
+a run with no operator, it runs the command in the foreground again and again, and `timeout`
+is not an event. It names only cards whose result it has not handled. It passes `seen` to the
+next wait with `--seen`. After `parked` it reads the last comment of that card. After `held`
+it runs `cards.py requeue` (12.41).
+
+Tests: `WaitTest`, `WaitSeenTest` and `WaitHeldTest` in `tests/test_cards.py`, with the fake
+`hermes` and a replaced clock and pause, so that no test sleeps. The fake `list` leaves
+archived cards out without `--archived`, as the real CLI does. Not run live at the time of
+writing: a PM session that waits with this command.
+
+### 12.26 `cards.py merge`
+
+Cause. A member merges only when its checks are green on the same commit. This rule was a
+text for the PM, and the PM ran it with shell lines. Seen live on 2026-12-25:
+
+- A pipe hid the exit code of the script that read the verdicts. A member merged with one
+  criterion that was not met.
+- A merge failed on a conflict, and `cards.py finish` ran after it. It set `status:batched`
+  and deleted the remote branch. That closed the pull request.
+- Two members were checked at the same time and then conflicted. That cost two more checks.
+
+Two PMs each wrote their own script with the same refusals.
+
+    cards.py merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]
+
+The command merges one member of a batch into its integration branch. It does not merge a
+batch pull request, a standalone pull request or the pull request of a fix worker. Steps, in
+order. A refusal in steps 1 to 4 makes no forge write, no board write and no branch change.
+Step 4 updates only the tracking branch of the base.
+
+1. The worker card is in `review`. Its branch starts with `issue/<N>-`.
+2. Read the pull request. It is open, its head branch is the branch of the card, and its base
+   starts with `epic/` or `batch/`. Its head SHA is the checked commit.
+3. Read the check cards. `--check2` is required when `.issue-flow.hermes.json` has
+   `secondCheck`. Without `secondCheck` one check is enough, but a `--check2` that is given
+   is read, too. For each check card:
+   - It is `done` and belongs to `if-checker`.
+   - Its title is `check #<N> @<first 7 of the head SHA>`. The title of the second one starts
+     with `check2`.
+   - The verdict is the `metadata` of its last run. `headSha` is the full head SHA.
+   - `criteria` has at least one entry, and the `status` of each entry is `met`.
+
+   Both verdicts have the same number of criteria.
+4. Fetch the base and the head branch. `git merge-tree --write-tree` finds no conflict.
+5. Mark the pull request ready when it is a draft. Squash-merge it with the subject
+   `T (#P)` and the body `[skip ci]`. This call never deletes the branch: the worktree of the
+   card can still hold it.
+6. Read the pull request again. This read decides, not the exit code of the merge call. When
+   the pull request is not merged at the checked commit, the command stops with exit 1.
+7. Remove `.worktrees/check_<N>` and `.worktrees/check2_<N>` when they are there.
+8. Do the steps of `finish --status status:batched`.
+
+Output: the keys of `finish`, and these:
+
+```
+{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria": number of criteria}
+```
+
+A second run. After a failure in steps 6 to 8 the pull request can be merged already. Then
+the same command does steps 1 to 3 again, skips steps 4 to 6, and does steps 7 and 8. For a
+merged pull request the worker card can also be `done`. So the merge call is made once.
+
+Calls (`forge.py`: `pr_view`, `pr_of_branch`, `pr_ready`, `pr_merge_squash`):
+
+| Step | GitHub | Gitea |
+|---|---|---|
+| Read by number | `gh pr view P --json number,state,isDraft,headRefName,headRefOid,baseRefName,mergeCommit` | `tea api /repos/{owner}/{repo}/pulls/P` |
+| Read by branch | `gh pr list --head B --state all --limit 100 --json <the same fields>` | `tea api /repos/{owner}/{repo}/pulls?state=all&limit=50&page=K`, until a page is empty |
+| Mark ready | `gh pr ready P` | `tea pr edit P --ready` |
+| Merge | `gh pr merge P --squash --match-head-commit SHA --subject "T (#P)" --body "[skip ci]"` | `tea pr merge P --style squash --title "T (#P)" --message "[skip ci]"` |
+
+- `tea pr merge` cannot bind the merge to a commit. On Gitea a push between step 2 and step 5
+  can merge a commit that was not checked. Step 6 finds this and stops before the clean-up.
+- Gitea changes `head.ref` to `refs/pull/<P>/head` when the branch is deleted. `head.label`
+  keeps the branch name, so `forge.py` reads the label first.
+- When a branch has more than one pull request, `pr_of_branch` takes the open one, else the
+  one with the highest number.
+
+`finish --status status:batched` refuses when the pull request of the card's branch is not
+merged. It writes nothing then. The other forms of `finish` do not read the pull request.
+
+Messages. Exit 2, because a card is not ready:
+
+```
+cards.py: merge: card t_w is running, not review
+cards.py: merge: check card t_a is running, not done
+```
+
+Exit 1:
+
+```
+cards.py: merge: --title must be one line of text
+cards.py: merge: card t_w has the branch fix/12-x, not a branch of issue #12
+cards.py: merge: pull request #34 is CLOSED, not open
+cards.py: merge: pull request #34 has the branch issue/13-y, not issue/12-x
+cards.py: merge: pull request #34 goes into dev, not into an integration branch
+cards.py: merge: secondCheck is set; give --check2
+cards.py: merge: check card t_a belongs to if-worker, not to if-checker
+cards.py: merge: check card t_a is not "check #12 @1a2b3c4"
+cards.py: merge: check card t_a has no verdict
+cards.py: merge: check card t_a names the commit <sha>, not the head <sha>
+cards.py: merge: check card t_a has no criteria
+cards.py: merge: check card t_a has 1 criterion not met: 3 (unclear)
+cards.py: merge: check card t_a has 2 criteria not met: 3 (unclear), 5 (unmet)
+cards.py: merge: the two checks have 5 and 4 criteria
+cards.py: merge: pull request #34 conflicts with batch/9-x
+cards.py: merge: pull request #34 is not merged after the merge call; nothing was cleaned up
+cards.py: merge: pull request #34 was merged at <sha>, not at the checked commit <sha>; nothing was cleaned up
+cards.py: finish: pull request #34 of branch issue/12-x is OPEN, not merged
+cards.py: finish: branch issue/12-x has no pull request
+cards.py: finish: card t_w has no branch
+```
+
+- The number of a criterion is its place in the verdict, from 1. A criterion without a
+  status shows as `(no status)`.
+- A failed call of git or of the forge exits 1 with the step and the last line of that call.
+- The message on a pull request that is not merged does not give the reason of the forge. The
+  PM reads the pull request for it.
+
+PM rules (skill `issue-flow-pm`, Stage C1). The PM merges a member only with this command.
+`references/forge.md` says the same and gives no other merge call for a member. The PM does
+not resolve the conflict of a member. A mechanical conflict goes back to the worker of the
+member. A semantic conflict becomes `status:needs-feedback`.
+Before the checks start, it looks for a conflict with the integration branch. Two members
+that change the same file are checked one after the other. When the CI of a project does not
+honor `[skip ci]` and the operator refuses a workflow change, the members keep their pull
+requests and CI runs for each one. The older fallback, a local merge without a pull request,
+is gone: it had no gate.
+
+Tests: `MergeTest`, `MergeGiteaTest` and `FinishBatchedTest` in `tests/test_cards.py`, and
+`PullRequestTest` and `GiteaPullRequestTest` in `tests/test_forge.py`. They use real
+temporary git repositories and the fake `gh`, `tea` and `hermes`. Git records each of its
+calls (`GIT_TRACE2_EVENT`). Each refusal test asserts that there is no forge write, no board
+write and no git call other than `fetch`, `merge-tree` and `show-ref`. So a `push` that fails
+is found, too. Not run live at the time of
+writing: a merge on GitHub or on Gitea with this command.
+
+### 12.27 Briefs that do not fit, and cards that cannot start
+
+**Causes.** Seen in live PM runs on 2026-12-25.
+
+- A checker brief still held `__SHA__`. The checker answered `unclear` 8 times.
+- After a reboot, briefs had a size of 0. An empty brief could go to a worker.
+- A criterion pointed at other text of the issue. The checker has only the criteria.
+- `cards.py answer` left a card in `ready`, and Hermes never started it.
+- `launch --tier light` without `modelLight` exited 0, and the card ran on another model.
+- The title `#<n> <slug>` did not tell a reader of the board what the card is.
+- The message on a long comment did not say how long the findings file may be.
+
+**Briefs.** `launch`, `check`, `check --second`, `verify` and `review-card` refuse an empty
+brief and an unfilled placeholder. They do this before any Kanban, git or forge call. A brief
+with only white space is empty. A placeholder is `__NAME__` or `@NAME@`. `NAME` holds upper
+case letters, digits and `_`. Text in backquotes does not count. The limit of 8192 characters
+stays.
+
+**Checker briefs.** `check` and `check --second` also need these two things:
+
+- A `headSha:` line that holds the full SHA of `--head-sha`. A short SHA is refused.
+- At least one numbered line (`1.` or `1)`) under a line `criteria:`. The list ends at the
+  next line that has no indentation and starts with `name:`. A deeper numbered line is part
+  of the criterion before it.
+
+A criterion with `above`, `below`, `listed here` or `this issue` gives a warning, not an
+error. The card is created. The words match whole words in any letter case. Words in
+backquotes do not count. The output then has the key `warnings`, with one text for each
+criterion and word. Without a warning the output has no `warnings` key.
+
+**Tier.** `launch --tier T` and `check --tier T` need the model of the tier in
+`.issue-flow.hermes.json`, for each of `light`, `standard` and `strong`. `--model` still wins.
+Without `--tier` and `--model` the card has no model override, as before. `verify` and
+`review-card` do not change.
+
+**Title.** The default title of a worker card is `#<n> <issue title>`. `launch` reads the
+title from the forge (`forge.issue_title`). When the read fails or gives no title, the title is
+`#<n> <slug>`. `--title` wins. `launch --fix` keeps `fix #<n> <slug>`.
+
+**Limits.** `escalate` and `step-up` name the length of the findings file and the room that
+the reason leaves for it. Both lengths are counted without white space at the two ends. A
+reason that is too long alone gives the older message on the card comment.
+
+**Cards that cannot start.** Hermes does not start a `ready` card that has a full pull request
+URL in a comment of the last 24 hours. It names this guard `active_pr`. Only a later handoff
+event lifts it. `wait` reports such a card, and `requeue` frees it (12.41). The source is
+Hermes commit `064c0c9df2`:
+
+| Fact | Source |
+|---|---|
+| The window is 24 hours, and the pattern is `https://github.com/<owner>/<repo>/pull/<n>` | `hermes_cli/kanban_db_respawn_guard.py` lines 39 to 45 |
+| The handoff events are `assigned`, `changes_requested` and `review_reopened`, strictly later than the comment | `hermes_cli/kanban_db_respawn_guard.py` lines 146 to 160 |
+| An `assigned` event counts only when it moves the card to a different profile. An unassign does not count. | `hermes_cli/kanban_db_respawn_guard.py` lines 202 to 214 |
+| `assign` writes `assigned` with `assignee` and `from` | `hermes_cli/kanban_db.py` lines 1425 to 1427 |
+| `unblock` writes `unblocked`, which is not a handoff | `hermes_cli/kanban_db.py` lines 3540 to 3547 |
+| `reopen-review` writes `review_reopened` | `hermes_cli/kanban_db.py` lines 3581 to 3582 |
+| `assign <id> none` removes the assignee | `hermes_cli/kanban.py` lines 40 to 42 and 573 to 579 |
+
+**The way that was built.** The card is requeued. No card is archived. The one card that is
+refused is a card that nothing can be assigned to (below).
+`answer`, and `escalate` and `step-up` from `blocked`, read the card again after their comment.
+When a comment holds such a URL, they run these calls:
+
+```
+hermes kanban --board B assign <id> none
+hermes kanban --board B assign <id> <profile>
+hermes kanban --board B unblock <id> --reason <text>
+```
+
+The second call moves the card from no profile to its profile, so it is a handoff. Hermes
+counts whole seconds, so the command first waits until the second after the newest such
+comment (1 second at most). Without such a comment, only `unblock` runs. `rework`,
+`checkpoint`, and `escalate` and `step-up` from `review` use `reopen-review`, which is a handoff
+already. They wait for the next second in the same way. `requeue` runs the two `assign` calls
+for a card in `ready` (12.41).
+
+The way was checked with the real CLI in a temporary `HERMES_HOME`. After a comment with a
+pull request URL and `unblock`, `dispatch --dry-run` named the card under `respawn_guarded`
+with the reason `active_pr`. After `assign <id> none` and `assign <id> <profile>`, it named the
+card under `spawned`.
+
+A rerun after a failed step completes the requeue. A card without an assignee gets the profile
+of its last run. A rerun of `escalate` continues when its own card comment is the newest one.
+
+**A card that nothing can be assigned to.** A blocked card can have no assignee and no run
+that names a profile. `unblock` would leave it in `ready`, and nothing would start it.
+`answer`, and `escalate` and `step-up` from `blocked`, refuse such a card. They do this before
+their first write to the card or the forge.
+
+`answer` refuses a text that holds a full pull request URL, before it reads the card. A write
+of that text would stop the card again. A URL in a findings file or in `--remaining` is
+allowed, because the handoff comes later than the comment.
+
+**Messages.** Exit 1, one line on stderr, and nothing is written:
+
+```
+cards.py: brief: the brief is empty
+cards.py: brief: the brief has an unfilled placeholder: __SHA__
+cards.py: brief: the brief does not name the head commit <sha>
+cards.py: brief: the brief has no numbered criteria
+cards.py: model: tier light needs modelLight in .issue-flow.hermes.json
+cards.py: model: tier standard needs modelStandard in .issue-flow.hermes.json
+cards.py: model: tier strong needs modelStrong in .issue-flow.hermes.json
+cards.py: answer: write the pull request as #34; a full URL stops the card from starting
+cards.py: escalation: the findings file has 2011 characters; with this reason the limit is 1952
+cards.py: tier step: the findings file has 2011 characters; with this reason the limit is 1953
+cards.py: answer: card t_x has no assignee and no earlier run; assign it first: hermes kanban --board B assign t_x if-worker
+cards.py: escalation: card t_x has no assignee and no earlier run; assign it first: hermes kanban --board B assign t_x if-worker
+cards.py: tier step: card t_x has no assignee and no earlier run; assign it first: hermes kanban --board B assign t_x if-worker
+```
+
+The repair command names the board (12.41).
+
+The warning text in the output:
+
+```
+criterion 2 points at text that the checker does not have: "above"
+```
+
+**Tests**, in `tests/test_cards.py`: `BriefGuardTest`, `CheckBriefTest`, `CheckTierTest`,
+`LaunchTest` (tier), `TitleTest`, `FindingsLimitTest` and `RequeueTest`. `RequeueTest` uses a
+card with a recent pull request URL, one without, and one with a URL older than 24 hours. It
+also uses a card without an assignee and without a run that names a profile. The
+fake `hermes` records `assigned` and `review_reopened` events. The test applies the rule of the
+guard to them.
+
+### 12.28 Skills: a run without an operator
+
+Reserved for issue #16. Not built yet.
+
+### 12.29 Skills: criteria, and what a failed check leads to
+
+Reserved for issue #17. Not built yet.
+
+### 12.30 Skills: batches with open members, stacked batches, deploy triggers
+
+Reserved for issue #18. Not built yet.
+
+### 12.31 The layout of a plan, and a hand-off that only looks
+
+Reserved for issue #26. Not built yet.
+
+### 12.32 The hand-off of an approved plan
+
+Reserved for issue #27. Not built yet.
+
+### 12.33 Changing an approved plan
+
+Reserved for issue #28. Not built yet.
+
+### 12.34 The page: hand-off and amendment
+
+Reserved for issue #29. Not built yet.
+
+### 12.35 The hand-off to another machine
+
+Reserved for issue #30. Not built yet.
+
+### 12.36 Skills: projects of one plan
+
+Reserved for issue #31. Not built yet.
+
+### 12.37 The state of a plan in a file
+
+Reserved for issue #32. Not built yet.
+
+### 12.38 The page: go on with a plan in a new conversation
+
+Reserved for issue #33. Not built yet.
+
+### 12.39 Model names in one file, and a check
+
+Reserved for issue #23. Not built yet.
+
+### 12.40 Checks in `install.sh` that hold under load
+
+**Cause.** `install.sh` runs with `set -o pipefail`. Two checks piped into `grep -q`. `grep -q` ends
+at its first match. The writer can then still have data to write. It gets SIGPIPE, and the pipe
+fails although `grep` found the match. A loaded machine makes this more likely. A toolset that was
+right counted as wrong: the installer set it again, or said `toolsets NOT set as intended`. A
+registered interview guard counted as not registered, and the installer wrote `config.yaml` again.
+
+**Behaviour.** Neither check uses a pipe. `tools_wrong` gives `grep` the state as a here-string.
+The check of the interview guard first reads all lines that name the guard, then searches them in a
+here-string. Both give the same answer at any load. The calls, the output and the files of an
+install, a second run and a dry run do not change. There is no new message.
+
+**Places looked at.** `pipefail` matters only where it is set and the exit code of the pipe decides
+something.
+
+- `install.sh` sets `pipefail`. The check in `tools_wrong` and the check of the interview guard in
+  `planning_registered` had the fault. Both are changed.
+- `install.sh`, `tools_state`: `printf` into `awk`. `awk` reads all its input. Not changed.
+- `install.sh`, `usage`: `awk` ends early, but it reads the file itself. There is no pipe.
+- `install.sh`, the other uses of `grep -q`: they read a file. There is no pipe.
+- `hooks/`: two Python files. There is no shell pipe.
+- `skills/issue-flow-pm/scripts/gitea-ci-watch.sh`, the one shell script under `skills/`: it pipes
+  into `grep -Eq` and into `head`. It sets `set -u` and not `pipefail`. The exit code of the `head`
+  pipe decides nothing. Not changed.
+
+**Tests** (`tests/test_install.py`, class `ChecksUnderLoad`). Each test puts the match in the first
+lines and adds several hundred kilobytes after it, so the old code fails on every run.
+
+- A list of toolsets with 50000 more entries (`FAKE_TOOLS_PAD` of the fake `hermes`): the first run
+  does not say `toolsets NOT set as intended`. A second run makes no `tools` change and says
+  `toolsets unchanged` for each role.
+- A `config.yaml` of `if-interviewer` with 50000 more lines that name the guard: the run says
+  `if-interviewer: interview guard already registered in config.yaml`, makes no `config` call and
+  changes no file.
+
+### 12.41 Follow-ups of `cards.py wait`, `check` and the requeue
+
+**Causes.** The review of batch #19 found these faults.
+
+- `check` and `check --second` got the old card back for a commit that had a card. A corrected
+  brief was dropped without a word, and the PM merged on a verdict about the old text.
+- Each `wait` took a new baseline at its first look. No later `wait` reported a parked card
+  that the operator moved while the PM handled another event. A comment never ended a wait.
+- A card in `ready` that the guard `active_pr` holds (12.27) counted as in flight. An
+  unattended PM then waited for ever.
+- The repair command of 12.27 had no `--board`. On a machine with several boards it could act
+  on the wrong one.
+- Some sentences of the PM skill were out of date.
+
+**A changed brief.** `check` and `check --second` read the board before they touch a worktree.
+The card of the commit is a card that is not archived and has the title of this call
+(`check #<N> @<first 7 of SHA>`, or `check2 ...`). When the body of that card is not the text
+of the brief, the command exits 1 and changes nothing:
+
+```
+cards.py: brief: card t_x checks this commit with another brief; archive it first: hermes kanban --board B archive t_x
+```
+
+With the same brief the command behaves as before. A byte order mark at the start of the brief
+does not count, because `hermes kanban create` drops it.
+
+**Parked cards between two waits.** A look of `wait` now also reads each parked card with
+`show --json`, for the number of its comments. A parked card changed when it has another status
+or another number of comments than in the baseline, is new, or is gone.
+
+The output has the key `seen`, from the last good look. It holds each parked card as
+`<id>:<status>:<comments>`, sorted by id and joined with `,`, for example
+`t_a:blocked:1,t_b:blocked:0`. It is empty without a parked card.
+
+`wait --seen TEXT` takes `TEXT` as the baseline in place of the first look. So a change between
+two waits ends the next one at its first look, with the reason `parked`. A parked card that is
+not in `TEXT` is new. An empty `TEXT` names no card. Without `--seen` the first look is the
+baseline.
+
+A change has the form of 12.25. For a new comment, `from` and `to` are the same status.
+`title` is null when a card of `TEXT` is no longer on the board.
+
+`TEXT` is empty, or a list of `<card id>:<status>:<number>` joined with `,`:
+
+- A card id is `t_` with lower case letters and digits, as in 12.43.
+- A status is one of `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`,
+  `done` and `archived`.
+- The number has no sign and no leading zero.
+- The cards are sorted by id, and each card is there once.
+
+Every other text is refused before the first look (exit 1):
+
+```
+cards.py: wait: --seen is not a value that wait printed
+```
+
+**A held card.** A named card is held when it is in `ready` and the guard `active_pr` holds it.
+The rule is the rule of 12.27, from the comments and the events of the card:
+
+- A comment of the last 24 hours holds a full pull request URL.
+- No handoff event is strictly later than the newest such comment.
+- A handoff event is `review_reopened`, `changes_requested`, or an `assigned` event that moves
+  the card to a different profile.
+
+`wait` then ends with the reason `held`. The entry of that card in `cards` has `"held": true`.
+No other entry has the key. When a named card is ready, the reason is `card`. `held` comes
+before `parked`.
+
+**`requeue`.**
+
+    cards.py requeue --card ID
+
+The command frees a held card. The card must be in `ready`, else exit 2:
+
+```
+cards.py: show: card t_x is running; expected ready
+```
+
+It runs the calls of 12.27 for a card in `ready`, without `unblock`: `assign <id> none`, then
+`assign <id> <profile>`, one second after the newest such comment. The profile is the assignee,
+else the profile of the last run. Without such a comment, a card with an assignee gets no call.
+Without an assignee and without such a run, exit 1:
+
+```
+cards.py: requeue: card t_x has no assignee and no earlier run; assign it first: hermes kanban --board B assign t_x if-worker
+```
+
+The output is `{"card", "requeued": true}`. The command writes nothing on the forge.
+
+**The repair command** of 12.27 names the board, for `answer`, `escalate`, `step-up` and
+`requeue`.
+
+**PM texts.**
+
+- The PM skill (Stage C) says to pass `--seen` from one wait to the next, and to run
+  `requeue` for the reason `held`. It names the two direct pushes that the Hard rules allow.
+- It waits for a checker card with `cards.py wait`. That wait ends at the first card, so the
+  second check needs one more wait.
+- It names `cards.py merge` where `merge` finishes a member.
+- `references/worktrees.md` names `cards.py requeue` after `reclaim`.
+- A member can be merged at another commit than the checked one. The PM then starts both
+  checks on the merged commit. A finding there becomes a fix pull request on the integration
+  branch.
+
+**Tests**, in `tests/test_cards.py`: `ChangedBriefTest`, `WaitTest`, `WaitSeenTest`,
+`WaitHeldTest`, `RequeueCommandTest`, `RequeueTest` and `FollowUpTextTest`. The fake `hermes`
+keeps the body of a card. `WaitHeldTest` and `RequeueCommandTest` apply the rule of the guard
+to the events of the fake. Not run live at the time of writing: a PM session that passes
+`--seen`, and `requeue` on a real held card.
+
+### 12.42 An oversight agent
+
+Cause. An operator can have one agent that plans across all projects, next to the PM of each project.
+That agent is a Hermes profile. Its board tools reach only the boards of its own machine. It can run
+in a sandbox without the `hermes` CLI. After a transfer it cannot tell which machine to ask. So the
+operator repeated to a PM what the planning had already decided.
+
+**The plugin.** `plugins/issue-flow-oversight/` is a Hermes plugin of its own, version `0.1.0`. It gives
+four agent tools. They run in the Hermes process on the host, not in the sandbox of the agent.
+
+| Tool | Arguments | `projects.py` command | Writes |
+|---|---|---|---|
+| `issue_flow_overview` | none | `list --parked`; `remote-status` for each project owned elsewhere | nothing |
+| `issue_flow_parked_show` | `slug`, `card` | `parked show` | nothing |
+| `issue_flow_request` | `slug`, `title`, `text` | `request --from=oversight` | one issue |
+| `issue_flow_parked_answer` | `slug`, `card`, `text` | `parked answer` | one answer on a card |
+
+- The plugin makes no SSH, forge or board call and reads no registry. It calls the installed
+  `projects.py`, which finds the owner at each call. After `set --owner` the next call goes to the new
+  owner. The plugin stores nothing about an owner.
+- The Hermes home of the registry is the one that holds the plugin. For a plugin in
+  `<root>/profiles/<name>/plugins/` it is `<root>`, unless that profile has its own
+  `issue-flow/projects.py`. A link is followed first.
+- When `PATH` has no `hermes` and `ISSUE_FLOW_HERMES_BIN` is not set, the plugin gives `projects.py` the
+  `hermes` beside its own Python.
+- A tool gives one JSON object. Text of a card or of another machine is only in its fields.
+- An error is `{"error": "<text>"}`. The error line of `projects.py` is passed on unchanged.
+- There is no tool for `transfer`, `set --owner`, `remove`, a merge or a deploy.
+- The description of `issue_flow_parked_answer` says: "Call it only after the operator has answered this
+  card, and pass the operator's words." A tool cannot prove this. So each call is logged.
+
+**`issue_flow_overview`** gives every project of the registry, in its order:
+
+```
+{"projects": [{"slug", "client", "owner", "cards": {"<status>": n} or null,
+               "parked": [{"id", "kind": "WILL"|"AIBOX"|"OPS", "title"}], "error": null or text}]}
+```
+
+- `parked` holds the blocked cards with a prefix, oldest first. `title` is without the prefix.
+- One machine that does not answer does not fail the call. Its projects have `cards` null, `parked` empty
+  and the `error` of `remote-status`. The other projects are complete.
+- When `remote-status` itself fails, `error` is its error line, for example `projects.py: no saved SSH
+  machine 'gone' on this host`.
+- For a project of this machine, `error` can be `the board cannot be read` or `the project has no board`.
+- At most 6 projects of other machines are read at the same time.
+
+**Access.** The operator names one profile in the settings of the plugin. The checks run in this order,
+before any call of `projects.py`:
+
+1. No profile is named, or the settings cannot be read.
+2. The caller is a `delegate_task` child, or a process that a child started. An answer of Hermes other
+   than "no" counts as a child.
+3. The caller is a Kanban worker: `HERMES_KANBAN_TASK` is set. Hermes pins such a process to the board of its
+   card, so each board would show the cards of that one.
+4. The calling profile is not the named one. The name is `unknown` when Hermes gives an error, no name,
+   or `custom`, its name for a home that is not a profile. `unknown` is always refused.
+
+```
+issue-flow-oversight: no profile is named in the settings
+issue-flow-oversight: a delegated agent may not use this tool
+issue-flow-oversight: a Kanban worker may not use this tool
+issue-flow-oversight: profile 'x' may not use this tool
+```
+
+Hermes marks each process that a Kanban worker or a child starts. So a `hermes` that one of them starts in its
+terminal is refused too.
+
+The rule has a limit. An agent in a normal chat that can run commands on the host can start `hermes` with the
+named profile. Hermes does not mark that process, and the plugin cannot see who started it. Such an agent can
+also run `projects.py` itself.
+
+Hermes gives the facts. The source is Hermes commit `064c0c9df2`:
+
+| Fact | Source |
+|---|---|
+| A plugin registers a tool with `ctx.register_tool` | `hermes_cli/plugins_context.py` line 560 |
+| The tool handler gets the arguments, and only the context values that its signature names | `tools/registry.py` line 1038 |
+| `get_active_profile_name()` gives the profile of the call, from the Hermes home that is bound to it | `hermes_cli/profiles.py` line 1973 |
+| `ctx.profile_name` gives `default` after an error, so the plugin does not use it | `hermes_cli/plugins_context.py` line 433 |
+| `ctx.in_delegated_child(include_subprocesses=True)` tells a child and a process that a child started | `hermes_cli/plugins_context.py` line 750, `agent/delegation_context.py` line 118 |
+| A child runs with that mark, and a tool thread keeps it | `agent/subagents/child_run.py` line 1170, `agent/tool_executor.py` line 1480 |
+| The start of a Kanban worker removes the mark | `hermes_cli/kanban_db_dispatch.py` line 2607 |
+| `ctx.get_config("profile")` reads `plugins.entries.issue-flow-oversight.settings.profile` in the `config.yaml` of the calling profile | `hermes_cli/plugins_context.py` line 221 |
+| User plugins are in `<home of the profile>/plugins/`, and a link works | `hermes_cli/plugins_discovery.py` line 206 |
+| The logs of a profile are in `<home of the profile>/logs/` | `hermes_logging.py` line 403 |
+
+The access rule was checked with the real plugin manager and tool registry of that commit, in a temporary
+Hermes home: the named profile, another profile, a child and a missing setting.
+
+**Log.** Each call of `issue_flow_request` and `issue_flow_parked_answer`, allowed or refused, adds one JSON
+line to `logs/issue-flow-oversight.jsonl` of the calling profile. The mode of the file is 0600.
+
+```
+{"time": "<UTC time>", "tool": "issue_flow_request", "slug", "issue": n or null, "result"}
+{"time": "<UTC time>", "tool": "issue_flow_parked_answer", "slug", "card", "result"}
+```
+
+- `result` is `created`, `found` (an open issue was there), `answered`, `refused` (the access rule) or
+  `failed` (every other error).
+- A `slug` or a `card` that does not have the form of one is null. So is a slug with the form of a token: 32 or
+  more hexadecimal digits, or `sk-` and 16 or more characters. No title, text or error text is in the line.
+- When the log cannot be opened, an allowed call does nothing and gives `issue-flow-oversight: the log cannot
+  be written`.
+- When the line cannot be written after the call, for example on a full disk, the result stays. It then has
+  `"warning": "issue-flow-oversight: the line of this call is not in the log"`.
+
+**Other texts of the plugin:**
+
+```
+issue-flow-oversight: <argument> must be a string
+issue-flow-oversight: the text is not valid Unicode
+issue-flow-oversight: projects.py is not installed; run install.sh --dashboard-plugin
+issue-flow-oversight: projects.py could not start with these values
+issue-flow-oversight: projects.py did not finish in 180 seconds
+issue-flow-oversight: projects.py printed no JSON object
+issue-flow-oversight: projects.py exit <n>
+```
+
+The last one is for a failure without an error line.
+
+**`parked` for a project of this machine.** `parked show` and `parked answer` accept every owner, so a caller
+does not need to know where a project lives. Section 12.22 has the rule.
+
+**`list --parked`** gives what `list --cards` gives, and `parkedCards` for each project: the blocked cards with
+a prefix, as objects of `cards` of `remote-status` (section 12.21). It makes the same one `hermes` call for each
+board. `parkedCards` is null when `cards` is null.
+
+**`request --slug S --title T --text-file F [--from NAME]`** makes one issue on the repository of the registry
+entry. It works for every owner, because the forge is the same. It makes no `hermes` and no SSH call and writes
+nothing on this machine. The login is the one of `gh`, as for the digest (section 12.21). Each `gh` call ends
+after 25 seconds. The steps, in order:
+
+1. `gh issue list --repo <owner>/<repo> --state open --limit 10000 --json number,title,url`. An open issue
+   with the same title ends the command with `created` false. Letter case and white space at the ends do not
+   count. The command does not use the search of GitHub, because its index is late.
+2. `gh label list --repo <owner>/<repo> --limit 1000 --json name`. When the label `from:<NAME>` is missing:
+   `gh label create from:<NAME> --repo <owner>/<repo> --color C5DEF5 --description "A request from <NAME>"`.
+3. `gh issue create --repo <owner>/<repo> --title T --body-file - --label from:<NAME>`, with the text on stdin.
+
+- `NAME` is `oversight` without `--from`. That is the label of a sender that is no project. It has the form
+  of a slug.
+- The issue gets no `status:` label. The PM triages it like an issue of a person.
+- The output is `{"slug", "issue": n, "url", "created": bool}`.
+- After a failure or a timeout, the same command finds an issue that was made, and makes no second one.
+- The text follows the rules of the answer text (section 12.22), with a limit of 65536 characters.
+
+Errors, exit 1. Those before the line of the forge come before any `gh` call:
+
+```
+projects.py: sender 'A b' is not valid: use [a-z0-9][a-z0-9-]{0,40}
+projects.py: the title is empty
+projects.py: the title has a control character
+projects.py: the title has 257 characters; the limit is 256
+projects.py: cannot read the text file: <reason>
+projects.py: the text is empty
+projects.py: the text has a control character; only newline and tab are allowed
+projects.py: the text has 65537 characters; the limit is 65536
+projects.py: no project with slug 'ghost'
+projects.py: cannot make the issue: the forge is gitea
+projects.py: cannot make the issue: the forge is not known
+projects.py: gh failed: <reason>
+projects.py: gh did not answer within 25 seconds
+projects.py: gh printed no list of issues
+projects.py: gh printed no list of labels
+projects.py: gh printed no address of the new issue; run the same command again to find it
+```
+
+The reason of `gh failed` is cleaned as section 12.21 says.
+
+Verified against the help of `gh` 2.108.0 (`gh issue list`, `gh issue create`, `gh label list`, `gh label
+create`). `gh label list --search` also gives labels with other names, so it is not used.
+
+**Installation.** `install.sh --dashboard-plugin` copies the plugin to `$HERMES_HOME/plugins/issue-flow-oversight/`,
+whole, as it does for `issue-flow-projects`. It never enables it and edits no `config.yaml`. The SUMMARY line has
+`oversight=installed`, `replaced`, `unchanged`, `removed` or `absent`. A NOTE line follows:
+
+```
+NOTE: issue-flow-oversight is installed and not enabled. README.md, "The oversight agent", has the steps to enable it for one profile.
+```
+
+`--uninstall` removes the folder. When it was there, a NOTE line follows. It names the command that disables the
+plugin in the profile, and the link that the operator made in the profile:
+
+```
+NOTE: when a profile uses issue-flow-oversight, run in that profile: hermes plugins disable issue-flow-oversight. Then remove its link <Hermes home>/profiles/<name>/plugins/issue-flow-oversight
+```
+
+The default profile has no link. An installation without `--dashboard-plugin` does not have the plugin. Without
+the operator's steps, no profile has the tools, and everything works as before.
+
+Not in this section: who answers in the channel of a project (its PM), shared chat history, a page control, a
+version change of `issue-flow-projects`.
+
+"Lint, type check and tests pass" in the issue means that the test modules of this repository pass. The
+repository has no lint and no type check. The class `tests.test_projects.RealHermesConfig` needs the config of
+a real `hermes` and cannot pass on every machine.
+
+Tests:
+
+- `tests/fixtures/projects/gh` answers `label list`, `label create` and `issue create`, with a state file.
+- `tests/fixtures/projects/ssh` can refuse the connection for single hosts.
+- `tests/test_projects.py` `ParkedHere`: both commands without SSH, a second run, the texts of 12.22.
+- `tests/test_projects.py` `OwnedElsewhereCards`: `list --parked`, also with a board that cannot be read.
+- `tests/test_projects.py` `Request`: the exact `gh` calls and the issue for both owners, with no `hermes` and no
+  SSH call; an open and a closed issue with the title; another sender; the limits; each refusal.
+- `tests/test_oversight.py` `Registration`: the four tools, the manifest, one place that starts a process.
+- `tests/test_oversight.py` `Access`: another profile, a child, a Kanban worker, no setting and an unknown
+  caller, for each tool, with no process started.
+- `tests/test_oversight.py` `Overview`: the exact object for a local project, one of a machine that answers and
+  one of a machine that does not; a change of the owner in both directions; no write.
+- `tests/test_oversight.py` `ParkedTools`: show and answer after each change of the owner; the unchanged texts;
+  the text file is private and is removed.
+- `tests/test_oversight.py` `RequestTool`: one issue with the label, and the same issue on the second call.
+- `tests/test_oversight.py` `Log`: one line for each allowed and refused call; no key path and no token; no write
+  without a log.
+- `tests/test_oversight.py` `Installed`: a link and a copy in a profile; a `projects.py` that is missing, hangs or
+  prints no JSON.
+- `tests/test_install.py` `OversightPlugin`: the copy, no enabling, a second run, `--dry-run`, `--uninstall`.
+
+### 12.43 Scratch directories of finished cards
+
+**Cause.** Measured on 2026-12-25, after about 12.5 hours of PM runs on two projects. The disk
+was at 91 %, and Hermes raised a low disk warning. The scratch directory of `if-checker` held
+63 GB in 425 entries. The scratch directory of `if-worker` held 11 GB. A checker made a full
+copy of a repository with `node_modules` (1.2 to 2.3 GB) for a probe. Nothing removed the
+copies. A run without an operator refuses `rm -rf`, and Hermes prunes an entry only after 24
+idle hours.
+
+**One directory for each card.** The name lets the PM work out the path:
+
+```
+<Hermes root>/profiles/<profile>/cache/scratch/card-<board>-<card id>
+```
+
+The worker, the checker and the deploy verifier make it at startup with this one command. The
+agent types its card id in place of `<card id>`:
+
+```
+export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
+```
+
+- The agent types the card id because no shell has it. Hermes removes `HERMES_KANBAN_TASK` from
+  the environment of each child process (`scrub_kanban_env` in `agent/delegation_context.py`,
+  Hermes commit `064c0c9df2`). It keeps `HERMES_KANBAN_BOARD` and `HERMES_HOME`.
+- `HERMES_HOME` of a card is `<Hermes root>/profiles/<profile>`.
+- The shell of a run keeps an exported variable between two `terminal` calls (checked in a live
+  worker run on 2026-12-25). So each later `mktemp -d` and each test run lands in the directory.
+- A second run of the same card makes the same path. The same command twice in one shell does,
+  too, because the path does not start from `TMPDIR`.
+- The agent deletes nothing. `cards.py` removes the directory.
+
+The path is longer than the older one. A program that puts a Unix socket below `TMPDIR` can pass
+the limit of 108 bytes of Linux.
+
+**`check-verdict`, `verify-verdict`, `finish` and `merge`** remove the directory of their card as
+the last step, when the card is `done`. `merge` removes the directory of the worker card.
+`check-verdict` removes the one of a check card. The profile is the assignee of the card, else
+the profile of its last run.
+
+- The output has the key `scratchRemoved`, true or false. It is false when there was no directory.
+- A failure to remove it does not fail the command. The output then also has `warnings`. Without
+  a failure there is no such key. The text is:
+
+```
+cannot remove <path of the scratch directory>: <reason>
+```
+
+- `<reason>` is the text of the operating system, for example `Permission denied`.
+- Read-only files and directories below it are removed, too. A Go module cache has them.
+- `git worktree prune` runs in the project when a worktree of the project was below it.
+
+The Hermes root comes from `HERMES_HOME`, else it is `~/.hermes`. When `HERMES_HOME` is
+`<root>/profiles/<name>`, the root is `<root>`.
+
+**`cards.py sweep [--dry-run]`** removes the directories of this board that no live card needs. It
+looks at the profiles `if-worker`, `if-checker` and `if-verifier`, in this order.
+
+1. Read the cards of the board with `list --json --archived`.
+2. A directory of a card that is `done` or `archived` is removed. A card in another status keeps
+   its directory. A directory of a card that is not on the board is kept and listed as unknown.
+
+```
+{"removed": [paths], "kept": [paths], "unknown": [paths], "freedBytes": n, "dryRun": bool}
+```
+
+- The paths of one profile are in the order of their names.
+- `freedBytes` is the size of the regular files in the removed directories. With `--dry-run` it is
+  the size that a real run frees.
+- `--dry-run` gives the same lists and changes nothing.
+- A directory that cannot be removed is at the end of `kept`. The output then has `warnings` with
+  the text above, and the command exits 0.
+- An entry of another board, of another form or of another type is not in any list.
+
+Messages (exit 1, nothing on stdout, nothing is removed):
+
+```
+cards.py: sweep: <last line of the failed list>
+cards.py: sweep: `list --json` printed no JSON list
+```
+
+**Safety.** `cards.py` removes a path only when all of these are true:
+
+- Its name has exactly the form `card-<board>-<card id>`. The board is the board of the command. A
+  card id is `t_` with lower case letters and digits. It has no hyphen, so a name with the longer
+  slug of another board does not match.
+- It lies directly below the temporary root of the profile.
+- It is a real directory. A file and a symbolic link with such a name stay.
+
+A symbolic link below the directory is removed as a link. Its target is not read, not changed
+and not removed.
+
+**Skills.**
+
+- `issue-flow-worker`, `issue-flow-checker` and `issue-flow-verifier` give the startup command.
+- The verifier leaves its screenshot at the path that `capture_screenshot()` prints. That path is
+  outside the directory, so the PM can still read it after `verify-verdict`.
+- `issue-flow-checker` allows at most one copy of the repository for one run. The guard blocks
+  `git clone` and `git worktree add`, because both can change git state. So the copy comes from
+  `git archive`, and the guard did not change:
+
+```
+mkdir -p "$TMPDIR/copy" && git archive HEAD | tar -x -C "$TMPDIR/copy"
+ln -s "$PWD/node_modules" "$TMPDIR/copy/node_modules"
+```
+
+- The copy has the tracked files and no `.git`. The second line links the dependencies in place
+  of a second copy. `node_modules` stands for the dependency directory of the project. The checker
+  never changes a file below the link.
+- `issue-flow-pm` runs `cards.py sweep` once in Phase 0, after the state recovery.
+
+**Not covered.** `~/.cache/go-build` stays with the operator. `~/beast-run` is not made by this
+repository. Older directories with another name stay until Hermes prunes them.
+
+**Tests.** `ScratchTest`, `SweepTest` and `ScratchSkillTest` in `tests/test_cards.py`, and
+`ScratchCommands` in `tests/test_readonly_guard.py`. They use a temporary Hermes root.
+`ScratchSkillTest` runs the command text of each skill, and then `cards.py` removes the directory
+that the command made. `MergeTest` runs `merge` with a directory of the worker card. Not run live
+at the time of writing: `sweep` on a real board.
+
+### 12.44 What a real transfer needs
+
+Cause. A review read sections 12.20 to 12.23 against two real machines. The fakes of the tests hid
+these faults:
+
+- The desktop app accepts and suggests a Hermes path that starts with `~`. No shell expands it in a
+  quoted request. So each remote call failed.
+- An unknown host key gave `Host key verification failed`. No text said what to do.
+- No text said how to install issue-flow on two machines.
+- `transfer` did not look at cards in `triage` and `review`. Hermes starts work on them by itself, with
+  `kanban.auto_decompose` and `kanban.review_dispatch`. Both are on by default. So a card could start on
+  the source after the move.
+- During a transfer, a board error said `choose another --board`. `transfer` has no such option.
+- `parked` printed the status of the other machine without the cleaning. The other machine could also
+  replace `slug`, `owner` and `card`.
+- `scrub()` ended at the first `@`. The rest of a password with an `@` stayed in the text.
+
+**The saved Hermes path.** `~/` at its start means the home directory on the other machine. The other
+machine expands it, in `remote-status`, `parked` and `transfer-step`. The request holds the path as it is
+saved. Every other path is used as it is, also `~user/x`, `$HOME/x` and a path with a space or a quote.
+No shell reads it.
+
+**The host key.** The SSH options do not change: `BatchMode=yes`, and no `StrictHostKeyChecking`. The
+operator decides about a new host key (ruling of the PM). `ssh` itself ends with exit 255. For that exit
+the reason of section 12.21 changes in two cases:
+
+| The reason holds | The reason is then |
+|---|---|
+| `Host key verification failed` | `the host key of 10.0.0.2 is not known here; run "ssh will@10.0.0.2" once as this user and check the key` |
+| `Permission denied` | `10.0.0.2 refused the key; the key must work without a prompt for this user` |
+
+- With a saved port that is not 22, the command is `ssh -p 2222 will@10.0.0.2`.
+- Without a saved user, the command is `ssh 10.0.0.2`.
+- Another exit is the exit of the command on the other machine. Its text does not change. So a `git push`
+  there that meets an unknown host key keeps its own words.
+- The words around the reason stay: `machine 'x' did not answer: <reason>` and `machine 'x' gave no
+  answer: <reason>`.
+
+**Cards that can start.** Step 1 and step 4 of `transfer` refuse these cards of the source board, in this
+order:
+
+1. A card in `running`, `ready`, `scheduled` or `triage`.
+2. A card in `review`, unless `kanban.review_dispatch` of the source is `false`. The value is the one of
+   the Hermes home that holds the registry, which is the default profile. It is read with `hermes config
+   get --json kanban.review_dispatch`, and only when a card is in `review`. A missing value is not `false`.
+
+```
+projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
+projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
+```
+
+A refusal writes nothing. In step 4 the message also names the step and the side, as section 12.23 says.
+
+**Board errors of a transfer.** The step `take` checks the board of the target before it clones. An error
+there leaves the target as it was. `add` keeps its hint `choose another --board`.
+
+```
+projects.py: step take failed on the target machine: the board 'if-widgets' on the target is archived; restore or delete it there first; run the same command again to continue
+projects.py: step take failed on the target machine: the board 'if-widgets' on the target belongs to another folder: /srv/old; run the same command again to continue
+```
+
+**Values of the other machine.** The status in `card t_ab12 is <status>; it waits for no answer` goes
+through the cleaning of section 12.21. An answer without a status is `the machine gave no answer that can
+be read`. `slug`, `owner` and `card` in the output of `parked show` are always the values of this machine.
+
+**A password in a URL.** `scrub()` replaces everything between `://` and the last `@` before the next `/`
+or white space with `***`. `https://user:p@ss@host/x` becomes `https://***@host/x`. The host of a remote URL
+is read in the same way. So `cannot tell the forge for host 'host'` does not hold a part of the password.
+
+**Texts.** README has the section "Two machines". The header of `install.sh`, the note of `--uninstall`,
+the docstring of `projects.py` and `session-config.md` say what is true now. Sections 10.2, 12.20 to 12.23
+and 12.42 are changed where this section overrides them.
+
+Not in this section: the page and the routes (section 12.45), `StrictHostKeyChecking`, a pull on the
+target.
+
+Tests:
+
+- `tests/test_projects.py` `SavedHermesPath`: `~/x/hermes` for `remote-status`, `parked show` and `parked
+  answer`; paths with `$HOME`, `$(...)`, a space, a quote and `~user`.
+- `tests/test_projects.py` `SshReasons`: both texts, with and without a port and a user; the unchanged
+  argument list; the same words from a command on the other machine.
+- `tests/test_projects.py` `RemoteFailures`: a refused key with the key path in the output of `ssh`.
+- `tests/test_projects.py` `ParkedValues`: an escape sequence in the status, no status, and an answer that
+  holds `slug`, `owner` and `card`.
+- `tests/test_projects.py` `ParsingHelpers`: `scrub()` and the host of a URL with an `@` in the password.
+  `ScrubbedMessages`: four messages about such a URL.
+- `tests/test_projects.py` `AddFromPath`: the hint of `add`, as whole messages.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the points of the README section in their order; each
+  command of `projects.py` and `install.sh` in it is accepted by the parser of the script.
+- `tests/test_transfer.py` `HermesPath`: `~/x/hermes` and paths that are used as they are, for each step.
+- `tests/test_transfer.py` `StartableCards`: `triage` and `review` in step 1 and in step 4, in both
+  directions; `kanban.review_dispatch` missing, `true`, the text `false` and `false`.
+- `tests/test_transfer.py` `BoardErrors`: both texts, with and without an entry on the target.
+- `tests/test_install.py` `OversightPlugin`: the note of `--uninstall` and the header.
+
+### 12.45 The web dashboard and the owner
+
+Cause. The page has two halves. Issue #12 changed only the desktop half (`desktop/plugin.js`,
+section 12.24). The web dashboard (`dashboard/dist/index.js`) showed a project of another machine
+as a normal row. `Edit channel` and `Remove` failed with 409, and `Usage` showed the figures of the
+old board on this machine. In both halves the Spec view reads the clone on this machine. Nobody
+updates that clone after a transfer, and the page did not say so.
+
+**Web dashboard.** A row whose `owner` is absent or `local` stays as before. For another owner:
+
+- The row shows `Runs on <owner>` beside the name.
+- It has no `Edit channel`, `Usage`, `Remove` and no `Next step`. It shows no open usage panel.
+- The cell of the counts says `on <owner>` in place of `unavailable`.
+- It has no remote status and no answer box. The desktop half and the Webapp have them.
+
+A table with such a row has this line under it:
+
+```
+A project that runs on another machine is shown here only by name. Open the Projects page of the desktop app or the Webapp for its status.
+```
+
+**Desktop half, Spec view.** For a project of another owner the sentence of section 12.24 has two
+more sentences after it:
+
+```
+This project runs on thebeast. Add comments there. You read the copy on this machine. It can be older than the one on thebeast.
+```
+
+A project of this machine has none of these sentences.
+
+**Usage route.** `GET /projects/{slug}/usage` for a project of another owner answers 409 with the
+text of section 12.20. It starts no `hermes` call and does not run `usage.py`:
+
+```
+projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine
+```
+
+**Parked routes.** `GET /projects/{slug}/parked/{card}` and the answer route of section 12.22 give
+two more statuses:
+
+- 409 for `projects.py: the project has no board`.
+- 502 when `hermes` on the other machine fails. The detail is the line of section 12.22.
+
+The line of a failed `hermes` has no fixed form. So the backend takes each line that
+`projects.py` does not write itself, and then reads the owner with `projects.py show`. `no such
+task` stays 404. A failed `hermes` for a project of this machine stays 500.
+
+The plugin version stays `0.4.0`, because this version is not released.
+
+Tests:
+
+- `tests/test_projects_plugin.py` `DashboardOwner`: runs `dist/index.js` in Node with the stand-in
+  `tests/fixtures/projects/dashboard/driver.js`. The exact cells, controls and line with a project
+  of another owner, and with local projects only.
+- `tests/test_projects_plugin.py` `Routes`: the 409 of the usage route, with no `hermes` call.
+- `tests/test_projects_plugin.py` `ParkedRoutes`: no board; a failed `hermes` on the other machine
+  and on this machine.
+- `tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run`: the sentences of the Spec view
+  for another owner, and none for a local project.
