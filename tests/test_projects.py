@@ -3200,20 +3200,194 @@ class PmSession(Base):
         super().setUp()
         self.db = self.home / "profiles" / "if-pm" / "state.db"
 
-    def make_db(self, rows, journal=None):
+    # The columns that say why a session ended and who made it. A database of the tests has them only on request.
+    LINEAGE = ("end_reason", "model_config", "created_source")
+
+    def make_db(self, rows, journal=None, lineage=()):
         import sqlite3
         con = sqlite3.connect(str(self.db))
         con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, chat_id TEXT, cwd TEXT, "
                     "git_repo_root TEXT, title TEXT, parent_session_id TEXT, last_activity_at REAL, "
                     "started_at REAL, archived INTEGER, hidden INTEGER, profile_name TEXT)")
+        for column in lineage:
+            con.execute(f"ALTER TABLE sessions ADD COLUMN {column} TEXT")
         for r in rows:
             row = dict(source="discord", chat_id=None, cwd=None, git_repo_root=None, title=None, parent_session_id=None,
                        last_activity_at=1.0, started_at=1.0, archived=0, hidden=0, profile_name="if-pm")
+            row.update(dict.fromkeys(lineage))
             row.update(r)
-            con.execute("INSERT INTO sessions VALUES (:id,:source,:chat_id,:cwd,:git_repo_root,:title,"
-                        ":parent_session_id,:last_activity_at,:started_at,:archived,:hidden,:profile_name)", row)
+            if isinstance(row.get("model_config"), dict):
+                row["model_config"] = json.dumps(row["model_config"])
+            columns = list(row)
+            con.execute(f"INSERT INTO sessions ({', '.join(columns)}) VALUES ({', '.join(':' + c for c in columns)})", row)
         con.commit()
         con.close()
+
+    # ---- continuations (contract 12.77). The rows have the values that Hermes 1.1.0 writes.
+
+    def chat(self, sid, at, **more):
+        return dict(id=sid, chat_id=self.CHAN, last_activity_at=at, title=f"title of {sid}", **more)
+
+    def after_reset(self, sid, at, parent, **more):
+        return self.chat(sid, at, parent_session_id=parent, model_config={"_reset_from": parent}, **more)
+
+    def delegated(self, sid, at, parent, **more):
+        return self.chat(sid, at, parent_session_id=parent, model_config={"_delegate_from": parent},
+                         created_source="subagent", **more)
+
+    def chosen(self, sid, at, source="discord"):
+        return {"session": {"id": sid, "title": f"title of {sid}", "source": source,
+                            "lastActivityAt": at, "profile": "if-pm"}}
+
+    def lineage_db(self, *rows):
+        self.db.unlink(missing_ok=True)
+        self.make_db(list(rows), lineage=self.LINEAGE)
+
+    def test_the_session_after_a_reset_is_chosen(self):
+        self.project(self.CHAN)
+        for reason in ("session_reset", "session_switch", "idle", "daily", "suspended", "resume_pending_expired"):
+            with self.subTest(reason=reason):
+                self.lineage_db(self.chat("s1", 100.0, end_reason=reason), self.after_reset("s2", 200.0, "s1"))
+                self.assertEqual(self.session(), self.chosen("s2", 200.0))
+
+    def test_the_last_session_after_two_resets_is_chosen(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("s1", 100.0, end_reason="session_reset"),
+                        self.after_reset("s2", 200.0, "s1", end_reason="session_reset"),
+                        self.after_reset("s3", 300.0, "s2"))
+        self.assertEqual(self.session(), self.chosen("s3", 300.0))
+
+    def test_the_session_that_a_compression_made_is_chosen(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("s1", 100.0, end_reason="compression"),
+                        self.chat("s2", 200.0, parent_session_id="s1"))
+        self.assertEqual(self.session(), self.chosen("s2", 200.0))
+        # a compression copies model_config, so a chat that a reset made keeps the marker of the older session
+        self.lineage_db(self.chat("s0", 50.0, end_reason="session_reset"),
+                        self.after_reset("s1", 100.0, "s0", end_reason="compression"),
+                        self.chat("s2", 200.0, parent_session_id="s1", model_config={"_reset_from": "s0"}))
+        self.assertEqual(self.session(), self.chosen("s2", 200.0))
+
+    def test_an_ended_session_is_not_chosen_while_its_continuation_is_there(self):
+        self.project(self.CHAN)
+        for reason in ("session_reset", "compression"):
+            with self.subTest(reason=reason):
+                self.lineage_db(self.chat("s1", 900.0, end_reason=reason),
+                                self.chat("s2", 200.0, parent_session_id="s1"))
+                self.assertEqual(self.session(), self.chosen("s2", 200.0))
+
+    def test_a_hidden_session_between_two_others_does_not_bring_back_the_first(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("s1", 900.0, end_reason="session_reset"),
+                        self.after_reset("s2", 200.0, "s1", end_reason="session_reset", hidden=1),
+                        self.after_reset("s3", 300.0, "s2"))
+        self.assertEqual(self.session(), self.chosen("s3", 300.0))
+
+    def test_an_archived_or_hidden_continuation_leaves_the_ended_session_as_the_choice(self):
+        self.project(self.CHAN)
+        for flag in ("archived", "hidden"):
+            with self.subTest(flag=flag):
+                self.lineage_db(self.chat("s1", 100.0, end_reason="session_reset"),
+                                self.after_reset("s2", 200.0, "s1", **{flag: 1}))
+                self.assertEqual(self.session(), self.chosen("s1", 100.0))
+
+    def test_a_delegated_run_is_never_chosen(self):
+        self.project(self.CHAN)
+        cases = {
+            "the parent is in use": [self.chat("p", 100.0), self.delegated("kid", 900.0, "p")],
+            "the parent ended by a reset": [self.chat("p", 100.0, end_reason="session_reset"),
+                                            self.delegated("kid", 900.0, "p")],
+            "the parent ended by a compression": [self.chat("p", 100.0, end_reason="compression"),
+                                                  self.delegated("kid", 900.0, "p")],
+            "only the marker says so": [self.chat("p", 100.0, end_reason="session_reset"),
+                                        self.chat("kid", 900.0, parent_session_id="p",
+                                                  model_config={"_delegate_from": "p"})],
+            "only created_source says so": [self.chat("p", 100.0, end_reason="session_reset"),
+                                            self.chat("kid", 900.0, parent_session_id="p", created_source="subagent")],
+        }
+        for name, rows in cases.items():
+            with self.subTest(name):
+                self.lineage_db(*rows)
+                self.assertEqual(self.session(), self.chosen("p", 100.0))
+
+    def test_the_compression_of_a_delegated_run_is_not_chosen(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("p", 100.0),
+                        self.delegated("kid", 800.0, "p", end_reason="compression"),
+                        self.chat("kid2", 900.0, parent_session_id="kid", model_config={"_delegate_from": "p"},
+                                  created_source="subagent"))
+        self.assertEqual(self.session(), self.chosen("p", 100.0))
+
+    def test_a_chat_that_a_reset_made_is_chosen_even_with_a_stray_delegate_marker(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("s1", 100.0, end_reason="session_reset"),
+                        self.chat("s2", 200.0, parent_session_id="s1",
+                                  model_config={"_reset_from": "s1", "_delegate_from": "s1"}))
+        self.assertEqual(self.session(), self.chosen("s2", 200.0))
+
+    def test_a_child_that_does_not_continue_its_parent_is_left_out(self):
+        self.project(self.CHAN)
+        cases = {
+            "a branch": ("branched", {"_branched_from": "p"}, {}),
+            "a branch of a session that a reset ended later": ("session_reset", {"_branched_from": "p"}, {}),
+            "a branch of a session that a compression ended later": ("compression", {"_branched_from": "p"}, {}),
+            "a tool session": ("compression", None, {"source": "tool"}),
+            "a parent that ended for another reason": ("agent_close", None, {}),
+            "a parent that is open": (None, None, {}),
+            "model_config that is not JSON": ("branched", "{not json", {}),
+        }
+        for name, (reason, config, more) in cases.items():
+            with self.subTest(name):
+                self.lineage_db(self.chat("p", 100.0, end_reason=reason),
+                                self.chat("kid", 900.0, parent_session_id="p", model_config=config, **more))
+                self.assertEqual(self.session(), self.chosen("p", 100.0))
+        with self.subTest("a parent that is not in the database"):
+            self.lineage_db(self.chat("p", 100.0), self.after_reset("kid", 900.0, "gone"))
+            self.assertEqual(self.session(), self.chosen("p", 100.0))
+
+    def test_a_thread_of_the_channel_is_not_chosen_for_the_channel(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("s1", 100.0, end_reason="session_reset"), self.after_reset("s2", 200.0, "s1"),
+                        dict(id="thread", chat_id=self.OTHER, last_activity_at=900.0))
+        self.assertEqual(self.session(), self.chosen("s2", 200.0))
+
+    def test_a_continuation_is_chosen_by_the_folder_for_a_project_without_channel(self):
+        path = self.project()["path"]
+        for reason in ("session_reset", "compression"):
+            with self.subTest(reason=reason):
+                self.lineage_db(dict(id="s1", source="tui", cwd=path, title="title of s1", end_reason=reason,
+                                     last_activity_at=900.0),
+                                dict(id="s2", source="tui", cwd=path, title="title of s2", parent_session_id="s1",
+                                     last_activity_at=200.0))
+                self.assertEqual(self.session(), self.chosen("s2", 200.0, "tui"))
+
+    def test_a_continuation_without_a_folder_has_the_folder_of_the_session_before_it(self):
+        path = self.project()["path"]
+        self.lineage_db(dict(id="s1", source="discord", git_repo_root=path, title="title of s1",
+                             end_reason="session_reset", last_activity_at=100.0),
+                        self.after_reset("s2", 200.0, "s1", end_reason="session_reset"),
+                        self.after_reset("s3", 300.0, "s2"))
+        self.assertEqual(self.session(), self.chosen("s3", 300.0))
+        # a continuation with a folder of its own keeps it
+        self.lineage_db(dict(id="s1", source="tui", cwd=path, title="title of s1", end_reason="session_reset",
+                             last_activity_at=100.0),
+                        self.after_reset("s2", 200.0, "s1", cwd=path + "-other"))
+        self.assertEqual(self.session(), self.chosen("s1", 100.0, "tui"))
+
+    def test_a_database_without_the_columns_leaves_out_every_session_with_a_parent(self):
+        self.project(self.CHAN)
+        rows = [self.chat("s1", 100.0), self.chat("s2", 200.0, parent_session_id="s1")]
+        for missing in self.LINEAGE:
+            with self.subTest(missing=missing):
+                self.db.unlink(missing_ok=True)
+                kept = [c for c in self.LINEAGE if c != missing]
+                self.make_db([dict(r, **({"end_reason": "session_reset"} if "end_reason" in kept else {}))
+                              for r in rows], lineage=kept)
+                self.assertEqual(self.session(), self.chosen("s1", 100.0))
+        with self.subTest("none of them"):
+            self.db.unlink()
+            self.make_db(rows)
+            self.assertEqual(self.session(), self.chosen("s1", 100.0))
 
     def project(self, channel=None, slug="widgets"):
         entry = self.add(slug)["project"]

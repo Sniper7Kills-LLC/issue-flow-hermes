@@ -2824,11 +2824,16 @@ def folder_key(text):
 def pm_session_pick(rows, entry):
     """The row of `sessions` (a dict) that is this project's conversation, or None.
 
-    Rows are already free of archived, hidden and child sessions. A project with a Discord channel
-    takes the latest `discord` session of that channel; else (also when the channel has none) the
-    latest session whose cwd or git_repo_root is the project's folder."""
+    The rows are the candidates of pm_session_rows. A project with a Discord channel takes the latest
+    `discord` session of that channel; else (also when the channel has none) the latest session whose
+    cwd or git_repo_root is the project's folder. A session is out of a choice when the choice also
+    holds a session that continues it."""
     def latest(candidates):
-        return max(candidates, key=lambda r: (r["activity"], r["started"], r["id"]), default=None)
+        # The activity does not decide between a session and its continuation: a late write can give the
+        # ended session the later activity (contract 12.77).
+        replaced = set().union(*(r["replaces"] for r in candidates))
+        return max((r for r in candidates if r["id"] not in replaced),
+                   key=lambda r: (r["activity"], r["started"], r["id"]), default=None)
     channel = entry.get("discordChannel")
     if channel:
         found = latest([r for r in rows if r["source"] == "discord" and str(r["chat_id"] or "") == str(channel)])
@@ -2840,12 +2845,66 @@ def pm_session_pick(rows, entry):
     return None
 
 
+# The reasons with which Hermes ends a session that a reset replaces (contract 12.77).
+PM_RESET_END_REASONS = ("session_reset", "session_switch", "idle", "daily", "suspended", "resume_pending_expired")
+# The columns that say whether a session with a parent continues it.
+PM_LINEAGE_COLUMNS = ("end_reason", "model_config", "created_source")
+
+
+def pm_session_continues(row, parent_reason):
+    """True when the session `row` continues its parent, which ended with `parent_reason`.
+
+    False for a run of a delegated agent, a branch, a tool session, and any other parent."""
+    try:
+        config = json.loads(row["model_config"] or "{}")
+    except ValueError:
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    parent = row["parent_session_id"]
+    # A chat owns a session that a reset made or that the user switched to, whatever other marker it has.
+    owned = config.get("_reset_from") or config.get("_chat_adopted")
+    if not owned and (config.get("_delegate_from") or row["created_source"] == "subagent"):
+        return False
+    if row["source"] == "tool" or config.get("_branched_from") == parent:
+        return False
+    if parent_reason == "compression":
+        # A compression copies model_config, so only a marker that names this parent makes a fork.
+        return parent not in (config.get("_delegate_from"), config.get("_reset_from"))
+    return parent_reason in PM_RESET_END_REASONS
+
+
+def pm_session_candidates(stored):
+    """The candidate rows from all rows of `sessions`, archived and hidden ones included.
+
+    Each candidate gets `replaces`: the ids of the sessions that it continues, directly or through
+    other sessions. A candidate without a folder of its own gets the folder of the nearest of them,
+    because a reset of the gateway records none."""
+    by_id = {r["id"]: r for r in stored}
+    continued = {r["id"]: r["parent_session_id"] for r in stored
+                 if r["parent_session_id"] in by_id
+                 and pm_session_continues(r, by_id[r["parent_session_id"]]["end_reason"])}
+    rows = []
+    for r in stored:
+        if r["archived"] or r["hidden"] or (r["parent_session_id"] and r["id"] not in continued):
+            continue
+        before, sid = [], r["id"]
+        while sid in continued and continued[sid] not in before:
+            sid = continued[sid]
+            before.append(sid)
+        folder = next((s for s in [r] + [by_id[i] for i in before] if s["cwd"] or s["git_repo_root"]), r)
+        rows.append(dict(r, cwd=folder["cwd"], git_repo_root=folder["git_repo_root"], replaces=set(before)))
+    return rows
+
+
 def pm_session_rows(db):
     """Candidate sessions of the PM profile's state.db, read through a read-only connection.
 
     (rows, warning). A missing file or table is ([], None); a database that stays busy for
-    PM_SESSION_WAIT seconds, or cannot be read, is ([], <why>). Nothing is written, and the one
-    statement takes only a read lock, so the gateway is never blocked."""
+    PM_SESSION_WAIT seconds, or cannot be read, is ([], <why>). Archived and hidden sessions are no
+    candidates. A session with a parent is one only when it continues the parent; a database without
+    PM_LINEAGE_COLUMNS cannot say that, so there it is none. Nothing is written, and each statement
+    takes only a read lock, so the gateway is never blocked."""
     if not db.is_file():
         return [], None
     uri = "file:" + urllib.parse.quote(str(db)) + "?mode=ro"
@@ -2854,14 +2913,19 @@ def pm_session_rows(db):
     except sqlite3.Error as error:
         return [], f"{db} cannot be opened: {error}"
     try:
+        columns = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
+        # A column that is missing reads as NULL: no parent then has an end reason, so no child continues one.
+        lineage = columns.issuperset(PM_LINEAGE_COLUMNS)
         cur = con.execute(
-            "SELECT id, source, chat_id, cwd, git_repo_root, title, last_activity_at, started_at FROM sessions "
-            "WHERE COALESCE(archived, 0) = 0 AND COALESCE(hidden, 0) = 0 "
-            "AND (parent_session_id IS NULL OR parent_session_id = '')")
-        rows = [{"id": str(r[0]), "source": r[1], "chat_id": r[2], "cwd": r[3], "git_repo_root": r[4], "title": r[5],
-                 "last": r[6], "activity": r[6] if isinstance(r[6], (int, float)) else (r[7] if isinstance(r[7], (int, float)) else 0),
-                 "started": r[7] if isinstance(r[7], (int, float)) else 0} for r in cur.fetchall()]
-        return rows, None
+            "SELECT id, source, chat_id, cwd, git_repo_root, title, last_activity_at, started_at, "
+            "parent_session_id, archived, hidden, "
+            + (", ".join(PM_LINEAGE_COLUMNS) if lineage else "NULL, NULL, NULL") + " FROM sessions")
+        stored = [{"id": str(r[0]), "source": r[1], "chat_id": r[2], "cwd": r[3], "git_repo_root": r[4], "title": r[5],
+                   "last": r[6], "activity": r[6] if isinstance(r[6], (int, float)) else (r[7] if isinstance(r[7], (int, float)) else 0),
+                   "started": r[7] if isinstance(r[7], (int, float)) else 0, "parent_session_id": r[8],
+                   "archived": r[9], "hidden": r[10], "end_reason": r[11], "model_config": r[12],
+                   "created_source": r[13]} for r in cur.fetchall()]
+        return pm_session_candidates(stored), None
     except sqlite3.OperationalError as error:
         text = str(error)
         if "no such table" in text:
