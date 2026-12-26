@@ -1218,12 +1218,26 @@ class OtherMachine(WriteBase):
             repository.update(state=state, sendTo=machine)
         self.assertEqual(self.ok(*self.ARGS), expected)
 
-    def test_a_retired_repository_does_not_wait(self):
+    def test_a_retired_repository_ends_the_wait_of_its_project(self):
         self.fail_the_second_transfer()
         self.write_layout(retired_web())
         self.assertEqual([r["sendTo"] for r in self.ok(*self.ARGS)["repositories"]], [None] * 3)
-        out = self.ok(*self.RUN)
-        self.assertEqual((out["status"], out["warnings"]), ("handed-off", []))
+        warning = ("inventory-web: its repository is retired, so the project stays here; to move it: "
+                   "projects.py transfer --slug inventory-web --to thebeast")
+        self.assertEqual(self.ok(*self.RUN), self.output(
+            updated=NAMES[:1], skipped=NAMES[1:2], done=NAMES[2:], warnings=[warning]))
+        self.assertEqual(self.registered(self.registry), [
+            self.entry(n, self.clone(n), owner, self.registry) for n, owner in enumerate(("thebeast", "local", "local"))])
+        self.make_old(self.registry)
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
+
+    def test_a_run_for_the_machine_does_not_send_the_project_of_a_retired_repository(self):
+        self.fail_the_second_transfer()
+        self.write_layout(retired_web())
+        out = self.ok(*self.TO)
+        self.assertEqual((out["moved"], len(out["warnings"])), (NAMES[2:], 1))
+        self.assertEqual(self.registered(self.registry)[1], self.entry(1, self.clone(1), "local", self.registry))
+        self.assertEqual(self.ok(*self.TO), self.moved(skipped=NAMES, moved=[]))
 
     def test_an_amended_plan_reaches_the_projects_there(self):
         self.ok(*self.TO)

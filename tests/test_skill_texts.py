@@ -665,5 +665,24 @@ class RunRulesTest(TextCase):
         ])
 
 
+class OtherOwnerTest(TextCase):
+    """The rule of 12.51: only `cards.py`, `plan-state.py` and the preflight stop by themselves."""
+
+    RULE = ("**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`, "
+            "say that the project runs on that machine, and stop.")
+
+    def test_each_skill_stops_in_its_first_phase(self):
+        for name, start, end in [
+            ("issue-flow-pm", "# Phase 0", "1. **Repo and forge check.**"),
+            ("project-planner", "## Phase 0", "**First of all, read the state:**"),
+            ("project-inherit", "## Phase 0", "**First of all, read the state:**"),
+            ("spec-to-issues", "## 1 ", "- Spec path from"),
+            ("spec-update", "# Spec Update", "**Preconditions.**"),
+            ("project-review", "# Phase 0", "1. **Repo check.**"),
+        ]:
+            with self.subTest(skill=name):
+                self.assert_rules(between(read(f"{name}/SKILL.md"), start, end), [self.RULE])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -94,6 +94,9 @@ A planning room does not use this file (see Team mode).
 
 ## Phase 0 — Survey before asking
 
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop.
+
 **First of all, read the state:**
 
 ```

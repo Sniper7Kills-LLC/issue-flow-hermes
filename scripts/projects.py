@@ -5778,6 +5778,18 @@ def record_copy(home, idea_slug, name, commit):
             write_json_atomic(registry_path(home), data)
 
 
+def end_wait(home, slug):
+    """Remove `sendTo` of a project that waits for its transfer. Returns the machine, or None when it does not wait."""
+    with registry_lock(home):
+        data = load_registry(home)
+        project = find(data, slug)
+        machine = waits_for(project)
+        if machine:
+            del project["sendTo"]
+            write_json_atomic(registry_path(home), data)
+    return machine
+
+
 def make_project(home, settings, idea, entry, state, files, copy, commit, discord, send_to=None):
     """Make the client, the repository, the clone, the seed and the project of one entry. Returns the warnings.
 
@@ -5874,6 +5886,10 @@ def hand_off(home, args):
     for name, entry, state, project in work:
         try:
             if state == "retired":
+                # No later run sends the project of a retired entry, so its wait would never end (contract 12.51).
+                waited = project and waits_for(project) and end_wait(home, project["slug"])
+                if waited:
+                    out["warnings"].append(f"{name}: {RETIRED_STAYS.format(slug=project['slug'], machine=waited)}")
                 out["skipped"].append(name)
             elif state != "project":
                 warnings = make_project(home, settings, idea, entry, state, seeds[entry["slug"]], copy, commit,

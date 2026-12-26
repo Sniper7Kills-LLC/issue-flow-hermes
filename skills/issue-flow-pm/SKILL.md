@@ -294,6 +294,10 @@ dev ◄────────────────────────�
 
 # Phase 0 — Preflight (run once per session)
 
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop. The preflight script below then prints
+one line that names the machine, and nothing else.
+
 With no operator, each step below that asks the user or the operator follows *Unattended run*
 point 1, and each step that uses a child follows point 3.
 
