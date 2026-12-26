@@ -191,7 +191,7 @@ class TransferBase(Base):
         `others` are the branches that `origin` gets next to `issue/5-x`."""
         stored = {"slug": "widgets", "client": "acme", "board": "if-widgets",
                   "forge": {"type": "gitea", "owner": "acme", "repo": "widgets"},
-                  "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+                  "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}", "hermesProject": "p_fake"}
         local = {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}"}
         # the source: the entry and the board stay, the three channel writes are gone
         self.assertEqual(self.entry(self.source), dict(stored, path=str(self.repo), owner=self.name))

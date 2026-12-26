@@ -2,7 +2,8 @@
 """Fake `hermes` for the projects tests: `kanban boards ...`, `kanban --board B list --json`, and
 `config get|set|unset` (see the comment at the `config` branch), and `project show|create|bind-board`
 (state "projects": {profile home: {slug: {"primary", "board"}}}, one set for each $HERMES_HOME as the real
-CLI shows a project only to the agents it is attached to).
+CLI shows a project only to the agents it is attached to), `plugins list` and the command `issue-flow-file-chat` of the
+plugin issue-flow-channels (contract 12.83).
 
 State: JSON file $FAKE_HERMES_STATE {"boards": {slug: meta}, "cards": {slug: [task, ...]},
 "fail": ["<words>", ...]}; every call is logged to $FAKE_HERMES_LOG as {"argv", "home"}. The config
@@ -130,11 +131,39 @@ if argv[:3] == ["gateway", "tickets", "--serve"]:
     if mode != "nohello":
         print(json.dumps({"type": "hello", "protocol": 1,
                           "endpoint": {"api_origin": os.environ.get("FAKE_GATEWAY_ORIGIN", ""), "extra": 1}}))
+    if not request:             # no request: the real CLI ends after the hello line
+        sys.exit(0)
     if mode == "refuse":
         print(json.dumps({"id": 1, "ok": False, "error": {"code": "forbidden", "message": "refused"}}))
     elif mode != "noreply":
         print(json.dumps({"id": json.loads(request).get("id"), "ok": True,
                           "ticket": os.environ.get("FAKE_GATEWAY_TICKET", "tkt-fake-secret"), "expires_in": 30}))
+    sys.exit(0)
+
+if argv == ["plugins", "list", "--json", "--user"]:
+    # state["channelsPlugin"]: the status of the plugin issue-flow-channels (default "enabled"), or null: not there.
+    status = state.get("channelsPlugin", "enabled")
+    print(json.dumps([{"name": "other", "status": "enabled"}]
+                     + ([{"name": "issue-flow-channels", "status": status}] if status else []), indent=2))
+    sys.exit(0)
+
+if argv[0] == "issue-flow-file-chat":
+    # The command of that plugin. As the gateway does, it writes the project into state.db of the profile.
+    # state["chats"]: {chat: "<reason>"} fails, {chat: ["<project>"]} was filed by somebody else in the meantime,
+    # {chat: null} ends with code 3 and without an answer.
+    import sqlite3
+    chat, project = argv[1:]
+    answer = state.get("chats", {}).get(chat, [project])
+    if answer is None:
+        print("a text of Hermes", file=sys.stderr)
+        sys.exit(3)
+    if isinstance(answer, str):
+        print(json.dumps({"failed": answer}))
+        sys.exit(1)
+    with sqlite3.connect(os.path.join(os.environ["HERMES_HOME"], "state.db")) as db:
+        db.execute("UPDATE sessions SET project_id = ? WHERE id = ?", (answer[0], chat))
+    print("a line of Hermes")
+    print(json.dumps({"project": answer[0], "filed": answer[0] == project}))
     sys.exit(0)
 
 if argv[0] == "project":

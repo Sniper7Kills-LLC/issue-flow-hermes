@@ -26,7 +26,7 @@
     projects.py [--hermes-home DIR] client list | add --slug S [--name N] [--github-owner O]
                     [--discord-category ID] [--data-dir DIR] | set --slug S ... | remove --slug S
     projects.py [--hermes-home DIR] discord channels | create-channel --name N
-                    [--category ID | --client C] [--topic T]
+                    [--category ID | --client C] [--topic T] | file-chats --slug S
     projects.py [--hermes-home DIR] github owners
     projects.py [--hermes-home DIR] spec show --slug S | page --slug S --path P
                     | comment --slug S --page P [--section ID] --text T [--author A]
@@ -90,6 +90,10 @@ opens an approved plan again: it posts the change to the room and sets the stage
 
 `pm-session` (contract 11.8) looks up the project's conversation in `<hermes home>/profiles/<pmProfile>/state.db`,
 opened read-only (`mode=ro`, one SELECT, a busy file is retried for 2 seconds): `{"session": {...} | null}`.
+
+`discord file-chats` (contract 12.83) files the chats of a project's channel and of its threads under its Hermes
+project. It reads the same database read-only. The gateway writes, through a command of the plugin issue-flow-channels.
+`add` and `set --discord-channel` do the same for the chats that are there.
 
 The Discord token is the environment variable DISCORD_BOT_TOKEN of this process, else the line
 DISCORD_BOT_TOKEN= of `<hermes home>/.env` (the file the gateway takes it from; a gateway that serves
@@ -1126,32 +1130,178 @@ def ensure_board(home, board, path):
 
 # ---- the Hermes project of a registered project (contract 12.17) ----------------------------
 
+def shown_project(home, settings, slug):
+    """{"id", "primary", "board"} of the Hermes project `slug` in the PM profile, each a text or None, or None."""
+    shown = run([hermes_bin(), "project", "show", slug], env=config_env(pm_profile_home(home, settings)), check=False)
+    if shown.returncode != 0:
+        return None
+    parts = {"id": r"(?m)^\S+\s+\[(p_[^\]\s]+)\]", "primary": r"(?m)^\s+primary:\s+(.+)$", "board": r"(?m)^\s+board:\s+(.+)$"}
+    found = {key: re.search(pattern, shown.stdout) for key, pattern in parts.items()}
+    return {key: match.group(1).strip() if match else None for key, match in found.items()}
+
+
+def hermes_project_id(home, settings, slug, path):
+    """The id of the Hermes project of a registered project, or None. One with another folder is another project."""
+    found = shown_project(home, settings, slug)
+    return found["id"] if found and found["primary"] and os.path.abspath(found["primary"]) == str(path) else None
+
+
 def hermes_project(home, settings, slug, path, board):
     """Give the PM profile a Hermes project for the folder: the group its chats and cards show under in
-    the app. (created, warning or None). Never raises: the registry entry is written already."""
+    the app. (created, id or None, warning or None). Never raises: the registry entry is written already."""
     pm_home = pm_profile_home(home, settings)
     if not pm_home.is_dir():
-        return False, None                  # no profiles on this home: nothing to attach a project to
-    env = dict(os.environ, HERMES_HOME=str(pm_home))
+        return False, None, None            # no profiles on this home: nothing to attach a project to
+    env = config_env(pm_home)
+    found = None
     try:
-        shown = run([hermes_bin(), "project", "show", slug], env=env, check=False)
-        if shown.returncode == 0:
-            primary = re.search(r"(?m)^\s+primary:\s+(.+)$", shown.stdout)
-            bound = re.search(r"(?m)^\s+board:\s+(.+)$", shown.stdout)
-            if not primary or os.path.abspath(primary.group(1).strip()) != str(path):
-                return False, (f"the Hermes project {slug} of profile {settings['pmProfile']} has another primary "
-                               f"folder ({primary.group(1).strip() if primary else 'none'}); it was not changed")
-            if not bound or bound.group(1).strip() != board:
+        found = shown_project(home, settings, slug)
+        if found:
+            if not found["primary"] or os.path.abspath(found["primary"]) != str(path):
+                return False, None, (f"the Hermes project {slug} of profile {settings['pmProfile']} has another primary "
+                                     f"folder ({found['primary'] or 'none'}); it was not changed")
+            if found["board"] != board:
                 run([hermes_bin(), "project", "bind-board", slug, board], env=env)
-            return False, None
+            return False, found["id"], None
         made = run([hermes_bin(), "project", "create", slug, str(path), "--slug", slug, "--board", board],
                    env=env, check=False)
         if made.returncode != 0:
             lines = (made.stderr or made.stdout or "").strip().splitlines()
-            return False, f"no Hermes project was made: {lines[-1] if lines else 'hermes project create failed'}"
-        return True, None
+            return False, None, f"no Hermes project was made: {lines[-1] if lines else 'hermes project create failed'}"
+        return True, hermes_project_id(home, settings, slug, path), None
     except ProjectsError as error:
-        return False, f"no Hermes project was made: {error}"
+        return False, found and found["id"], f"no Hermes project was made: {error}"
+
+
+# ---- the chats of a project's Discord channel (contract 12.83) -------------------------------
+
+CHANNELS_PLUGIN = "issue-flow-channels"
+FILE_CHAT = "issue-flow-file-chat"          # the command of that plugin
+
+
+def no_hermes_project(settings, slug):
+    return ProjectsError(f"the Hermes project of {slug} was not found in the profile {settings['pmProfile']}; "
+                         "its chats are not filed")
+
+
+def channel_chats(home, settings, channel):
+    """[(id, project or None)] of each chat of the channel and of its threads, the oldest first. Read-only.
+
+    An archived or hidden chat is among them. The project is an empty text when a person took the chat out of each one.
+    """
+    db = pm_profile_home(home, settings) / "state.db"
+    if not db.is_file():
+        return []
+    try:
+        con = sqlite3.connect("file:" + urllib.parse.quote(str(db)) + "?mode=ro", uri=True, timeout=PM_SESSION_WAIT)
+        try:
+            rows = con.execute("SELECT id, chat_id, origin_json, project_id FROM sessions WHERE source = 'discord' "
+                               "ORDER BY started_at, id").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as error:
+        if "no such table" in str(error):
+            return []
+        raise ProjectsError(f"state.db of the profile {settings['pmProfile']} cannot be read: {error}")
+
+    def parent(origin):
+        try:
+            data = json.loads(origin or "{}")
+        except ValueError:
+            return None
+        return data.get("parent_chat_id") if isinstance(data, dict) else None
+
+    return [(chat, project) for chat, place, origin, project in rows
+            if channel in (str(place or ""), str(parent(origin) or ""))]
+
+
+def need_filing(home, settings):
+    """Refuse when the PM profile cannot file a chat now. Both calls only read, and neither starts a gateway."""
+    env = config_env(pm_profile_home(home, settings))
+    listed = run([hermes_bin(), "plugins", "list", "--json", "--user"], env=env).stdout
+    try:
+        enabled = any(p["name"] == CHANNELS_PLUGIN and p["status"] == "enabled" for p in json.loads(listed))
+    except (ValueError, KeyError, TypeError):
+        enabled = False                     # without any plugin, Hermes prints a sentence
+    if not enabled:
+        raise ProjectsError(f"the plugin {CHANNELS_PLUGIN} is not enabled in the profile {settings['pmProfile']}")
+    # `run` gives it no input, so it names the gateway of the profile and ends.
+    if run([hermes_bin(), "gateway", "tickets", "--serve"], env=env, check=False).returncode != 0:
+        raise ProjectsError("the gateway of this machine does not run; start it and run discord file-chats again")
+
+
+def file_chat(home, settings, chat, project):
+    """(the project that the chat has now, None), or (None, why it was not filed). The gateway writes it."""
+    done = run([hermes_bin(), FILE_CHAT, chat, project], env=config_env(pm_profile_home(home, settings)), check=False)
+    try:
+        answer = json.loads(done.stdout.strip().splitlines()[-1])
+        if done.returncode == 0:
+            return answer["project"], None
+        return None, answer["failed"]
+    except (ValueError, IndexError, KeyError, TypeError):
+        return None, f"hermes ended with code {done.returncode}"
+
+
+def file_chats(home, settings, entry):
+    """File each chat of the channel that has no project. Returns the output of `discord file-chats`."""
+    slug, project = entry["slug"], entry["hermesProject"]
+    chats = channel_chats(home, settings, entry["discordChannel"])
+    count = {"filed": 0, "already": 0, "elsewhere": 0, "failed": 0}
+    first = None
+    for chat, current in chats:
+        if current is not None:
+            count["already" if current == project else "elsewhere"] += 1
+            continue
+        current, reason = file_chat(home, settings, chat, project)
+        count["failed" if reason else "filed" if current == project else "elsewhere"] += 1
+        first = first or reason
+
+    def were(number):
+        return "1 chat was" if number == 1 else f"{number} chats were"
+
+    if count["filed"] or first:
+        message = f"{were(count['filed'])} filed under the project {slug}."
+    else:
+        message = f"Each chat of {slug} is filed already." if chats else f"{slug} has no chat in its Discord channel yet."
+    out = {"slug": slug, "hermesProject": project, **count, "message": message}
+    if first:
+        failure = f"{were(count['failed'])} not filed: {first}."
+        raise PartialFailure(failure, {**out, "message": f"{message} {failure}"})
+    return out
+
+
+def cmd_discord_file_chats(home, args):
+    settings = load_settings(home)[1]
+    entry = find(load_registry(home), args.slug)
+    need_owner(entry)
+    if not entry.get("discordChannel"):
+        raise ProjectsError(f"{entry['slug']} has no Discord channel")
+    need_pm_profile(home, settings)
+    project = entry.get("hermesProject") or hermes_project_id(home, settings, entry["slug"], entry["path"])
+    if not project:
+        raise no_hermes_project(settings, entry["slug"])
+    need_filing(home, settings)
+    if not entry.get("hermesProject"):
+        with registry_lock(home):
+            data = load_registry(home)
+            entry = find(data, args.slug)
+            need_owner(entry)
+            entry["hermesProject"] = project
+            write_json_atomic(registry_path(home), data)
+    return file_chats(home, settings, entry)
+
+
+def file_bound_chats(home, settings, out):
+    """File the chats of a channel after `add` or `set` bound it. What stops that is a warning in `out`."""
+    entry = out["project"]
+    try:
+        if not entry.get("hermesProject"):
+            raise no_hermes_project(settings, entry["slug"])
+        need_filing(home, settings)
+        file_chats(home, settings, entry)
+    except ProjectsError as error:
+        out["warnings"] = [*out.get("warnings", []), str(error)]
+    return out
 
 
 def local_cards(home, board, env=None):
@@ -3077,7 +3227,8 @@ def cmd_add(home, args):
                 raise ProjectsError(f"{error}; the clone at {path} was left in place, "
                                     "run the same command again to continue")
             raise
-    return result
+    # Without the lock: each chat is one call of Hermes.
+    return file_bound_chats(home, settings, result) if result["project"]["discordChannel"] else result
 
 
 def refuse_used_folder(path):
@@ -3117,8 +3268,11 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
         created.update(done)
     data["projects"].append(entry)
     write_json_atomic(registry_path(home), data)
-    created["hermesProject"], warning = hermes_project(home, settings, slug, path, board)
+    created["hermesProject"], project, warning = hermes_project(home, settings, slug, path, board)
     warnings += [warning] if warning else []
+    if project:
+        entry["hermesProject"] = project
+        write_json_atomic(registry_path(home), data)
     out = {"project": entry, "created": created}
     if channel and gateway_note(created):
         out["gateway"] = gateway_note(created)
@@ -3206,6 +3360,9 @@ def cmd_set(home, args):
             changes.append(bind_channel(home, settings, new, guild))
         if old_channel and old_channel != channel:   # the route is one entry for the project: kept when rebound
             unbind_channel(home, new["slug"], old_channel, keep_route=bool(channel))
+        if args.discord_channel is not None and channel and not new.get("hermesProject"):
+            project = hermes_project_id(home, settings, new["slug"], new["path"])
+            new.update({"hermesProject": project} if project else {})
         entry.clear()
         entry.update(new)
         write_json_atomic(registry_path(home), data)
@@ -3214,7 +3371,7 @@ def cmd_set(home, args):
         out["gateway"] = gateway_note(*changes)
     if warnings:
         out["warnings"] = warnings
-    return out
+    return file_bound_chats(home, settings, out) if args.discord_channel is not None and channel else out
 
 
 # ---- a move between two machines (contract 12.23) --------------------------------------------
@@ -7129,6 +7286,8 @@ def build_parser():
     p.add_argument("--category")
     p.add_argument("--client")
     p.add_argument("--topic")
+    p = command("file-chats", g)
+    p.add_argument("--slug", required=True)
 
     g = group("github")
     command("owners", g)
@@ -7238,6 +7397,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("client", "list"): cmd_client_list, ("client", "add"): cmd_client_add,
             ("client", "set"): cmd_client_set, ("client", "remove"): cmd_client_remove,
             ("discord", "channels"): cmd_discord_channels, ("discord", "create-channel"): cmd_discord_create_channel,
+            ("discord", "file-chats"): cmd_discord_file_chats,
             ("github", "owners"): cmd_github_owners, ("spec", "show"): cmd_spec_show,
             ("spec", "page"): cmd_spec_page, ("spec", "comment"): cmd_spec_comment,
             ("spec", "comment-remove"): cmd_spec_comment_remove,
