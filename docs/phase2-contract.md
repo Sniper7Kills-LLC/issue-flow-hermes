@@ -9547,24 +9547,29 @@ the bot, and then it calls `_is_user_authorized_for_source` (`gateway/run.py:346
 right after the hook (`gateway/run_inbound.py:239`). The rules are in `_principal_authorized`, which
 `_is_user_authorized` calls (`gateway/authz_mixin.py:926`). Only the answer `True` counts as yes.
 
+The plugin asks two times: for the message in the channel, and for the same message in the thread. Hermes checks the event
+again when it comes from the thread, and one right counts only in the channel. Both answers must be yes. Discord gives
+the thread the id of its first message, so the plugin knows the place before the thread is there
+(<https://docs.discord.com/developers/resources/channel#start-thread-from-message>).
+
 These are the ways in which Hermes 1.1.0 allows a person in a Discord channel (read). The check covers all of them, because
 Hermes has no other check for the message:
 
 | Way | Where in `gateway/authz_mixin.py` | Covered |
 |---|---|---|
 | Everybody: `DISCORD_ALLOW_ALL_USERS` | line 966 | Yes |
-| A role: `DISCORD_ALLOWED_ROLES`. The adapter checks the role and writes `role_authorized` into the place of the message | line 969 | Yes. The hook gives `role_authorized` on, so the second check in the thread says yes too |
+| A role: `DISCORD_ALLOWED_ROLES`. The adapter checks the role and writes `role_authorized` into the place of the message | line 969 | Yes. The hook gives `role_authorized` on, so the answer for the thread is yes too |
 | Pairing: a code that the operator approved | line 974 | Yes |
 | The lists `DISCORD_ALLOWED_USERS` and `GATEWAY_ALLOWED_USERS`, also `*` | line 1003 | Yes |
 | `allow_from` in the settings of the adapter, when no list is set | line 988 | Yes |
 | Everybody: `GATEWAY_ALLOW_ALL_USERS`, when no list is set | line 990 | Yes |
-| `group_allowed_chats` in the settings of the adapter: each person in that channel | line 957 | Yes |
+| `group_allowed_chats` in the settings of the adapter: each person in that channel | line 957 | Yes. It does not count in a thread. So no thread is made, and the channel answers (`plugin 7`) |
 
 `DISCORD_ALLOWED_CHANNELS` is no such way. With only that one set, the Discord adapter lets each person of the channel in
 (`plugins/platforms/discord/adapter.py:3439`), and the check then says no. Without the check of the plugin, such a person
 would get a thread and no answer. The part `plugin 6` of the run shows this case.
 
-When the answer is no, the plugin writes no line. Hermes writes its own: `Unauthorized user: <id> on discord`.
+When the answer for the channel is no, the plugin writes no line. Hermes writes its own: `Unauthorized user: <id> on discord`.
 
 #### The name of the thread
 
@@ -9576,10 +9581,11 @@ cut to 80 characters, and a space at its end is taken off. When nothing is left,
 | A mention of another person | `@` and the name that Discord shows, or `@unknown-user` |
 | A mention of a role | `@` and the name of the role, or `@unknown-role` |
 | A mention of a channel | `#channel`. Discord hides the name of a channel from a person who may not see it. It can be the name of another project |
+| A link to a channel or a message of Discord | `#channel` |
 | An emoji of a server | `:<name>:` |
 | A mention of a slash command | `/<name>` |
 
-- No id is in the name.
+- No id of a mention, an emoji or a link of Discord is in the name.
 - The text of an attached file is not in the name. Hermes puts it into the text of the event, so the hook takes the text
   of the message.
 - After the first answer, Hermes can give the thread the title of the conversation, as it does for its own threads
@@ -9605,7 +9611,8 @@ issue-flow-channels: this Hermes has no <name>; no thread is made
 | 2 | `Discord did not answer in 30 seconds` |
 | 2 | `the gateway has no adapter for Discord` |
 | 2 | `the check of the person failed (<reason>)` |
-| 2 | `the thread was made, but Hermes did not take the message (<reason>)` |
+| 2 | `the person may use the bot only in the channel` |
+| 2 | `the thread was made, but Hermes did not take the message (<reason>)`. Without an error, the part in brackets is not there |
 | 3 | `gateway.adapters`, `gateway._authorize_source_prepared`, `adapter.build_source`, `adapter.handle_message` |
 
 - For each other error, `<reason>` is only the name of its class, for example `ConnectionError`. The text of an error can hold
@@ -9615,14 +9622,19 @@ issue-flow-channels: this Hermes has no <name>; no thread is made
   it to. If Discord makes the thread after that time, it stays empty.
 - The members of the channel see no text of an error. The lines are only in the log.
 
-**The thread was made, and then the adapter fails.** The message is not lost, and it is not answered twice:
+**The thread was made, and then the adapter fails.** The message is not lost, and it is not answered twice. Hermes marks an
+event that the adapter took with `_gateway_accepted` (`gateway/platforms/base.py:3759` and `:3795`), and the hook reads that:
 
-- The adapter did not take the event: the hook returns nothing, and the channel answers. The log has the line above. **The
+- The adapter did not take the event. It gave an error, or it refused the event without one, as it does while the gateway
+  stops. The hook returns nothing, and the channel answers. The log has the line above. **The
   empty thread stays.** The plugin does not delete it, because that needs the right Manage Threads
   (<https://docs.discord.com/developers/topics/threads>), and the invitation link of Hermes does not give it. The thread
   archives after one day. When somebody writes in it, the bot answers there, and it does not know the first message.
-- The adapter took the event and fails after that: the hook returns `skip`, and the answer comes in the thread. Hermes marks
-  an event that it took with `_gateway_accepted` (`gateway/platforms/base.py:3795`).
+- The adapter took the event and fails after that: the hook returns `skip`, and the answer comes in the thread.
+- An adapter without the mark took the event when it gives no error.
+
+**A known effect (read).** Hermes sets ✅ on a message when its turn ends. The skipped event ends at once, so the message in the
+channel can have ✅ before the answer is in the thread (`plugins/platforms/discord/adapter_reactions.py:104`).
 
 #### The run
 
@@ -9634,9 +9646,9 @@ plugin of the spike only files the chats, until #146 builds that. The run writes
 TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh plugin
 ```
 
-The run of 2026-12-26 used commit `8ccc58fae48d12cb254324843c2a714bb5a98a63` and Hermes 1.1.0. After a squash,
-`git fetch origin pull/168/head` gets the commit. The exit code was 0. A run before it gave the same lines. The lines about
-what the model got are left out where they say nothing new:
+The run of 2026-12-26 used commit `a3e92a3970fe55a2e6853c0580cd64f18d774d32` and Hermes 1.1.0. After a squash,
+`git fetch origin pull/168/head` gets the commit. The exit code was 0. The part `project` ran too, and gave the lines of
+section 12.76. The lines about what the model got are left out where they say nothing new:
 
 ```
 == plugin 1: the plugin only in the default home
@@ -9679,6 +9691,10 @@ no mention first, two seconds between: new threads: 1
 == plugin 6: only DISCORD_ALLOWED_CHANNELS is set: the adapter lets the person in, and the check of Hermes says no
 a mention: #project -> no answer; new threads: 0
    gateway.log of if-pm: WARNING gateway.run: Unauthorized user: 200000000000000111 on discord
+
+== plugin 7: the person may use the bot only through group_allowed_chats, a right for the channel
+a mention: #project -> #project; new threads: 0
+   gateway.log of if-pm: WARNING hermes_plugins.issue_flow_channels: issue-flow-channels: no thread in the channel of demo: the person may use the bot only in the channel
 ```
 
 - In `plugin 2`, the Discord adapter itself refuses the person who is not allowed. The hook does not see that message. In
@@ -9693,11 +9709,13 @@ a mention: #project -> no answer; new threads: 0
 - `AMention`: the whole call that makes the thread, the whole event for the adapter and the whole return value. An entry
   without an owner. The plugin in the default home. A new binding without a restart.
 - `NoThread`: one test for each "no" of the points 1 to 4, and an event of another form.
-- `WhoMayUseTheBot`: the answer no, a check that raises, a Hermes without the check.
+- `WhoMayUseTheBot`: the answer no, a person who may use the bot only in the channel, a check that raises, a Hermes without
+  the check.
 - `TheNameOfTheThread`: the exact name for each row above, 200 characters, only the mention, line breaks.
 - `WhenItDoesNotWork`: each line, whole. A broken, an empty and a missing `projects.json` are among them. Errors with a token
   in their text give lines without it.
-- `TheAdapterFailsAfterTheThread`: before and after the adapter took the event.
+- `TheAdapterFailsAfterTheThread`: an error before and after the adapter took the event, a refusal without an error, and an
+  adapter without the mark.
 
 `tests/test_project_channels_spike.py`, class `ThreadPlugin`: the run takes the threads from the plugin of the product.
 
