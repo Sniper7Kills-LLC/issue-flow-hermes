@@ -7,8 +7,8 @@
 # HERMES_HOME of the calling shell can be a live profile. So the script makes a new folder below TMPDIR,
 # puts HOME and HERMES_HOME into it, and refuses a folder below /home/hermes. The run has an empty
 # environment and no network: only the loopback of its own network namespace, where the fake Discord and
-# the fake model listen. The rest of the machine is read-only, and the data of the live homes is hidden (bwrap).
-# The folder stays, so that the result can be read after the run.
+# the fake model listen. The rest of the machine is read-only (bwrap). The profiles, the settings, the tokens and the
+# databases of the live home are hidden. The folder stays, so that the result can be read after the run.
 #
 # HERMES_SOURCE names the checkout of Hermes. HERMES_PYTHON names the Python that has its packages.
 set -euo pipefail
@@ -47,8 +47,8 @@ refuse_live HERMES_HOME "$spike/home/.hermes"
 mkdir -p "$spike/home/.hermes" "$spike/tmp" "$spike/tools"
 
 hide=()
-for name in config.yaml .env auth.json state.db projects.db; do
-  [ ! -e "$live/.hermes/$name" ] || hide+=(--ro-bind /dev/null "$live/.hermes/$name")
+for path in "$live"/.hermes/{config.yaml,.env,auth.json} "$live"/.hermes/*.db*; do
+  [ ! -f "$path" ] || hide+=(--ro-bind /dev/null "$path")
 done
 [ ! -d "$live/.hermes/profiles" ] || hide+=(--tmpfs "$live/.hermes/profiles")
 

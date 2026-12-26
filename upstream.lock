@@ -916,3 +916,33 @@ path = "tests/test_plan_state.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "spikes/project-channels/channels-plugin/__init__.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "spikes/project-channels/channels-plugin/plugin.yaml"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "spikes/project-channels/probe.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "spikes/project-channels/run.sh"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_project_channels_spike.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

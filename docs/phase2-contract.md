@@ -6789,4 +6789,319 @@ The plugin version is `0.5.1` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.76 Spike: what Hermes can do for the Discord channels of a project
 
-Reserved for issue #152. Not built yet.
+Issue #152. It finds facts for #149 (threads), #146 (the Hermes project) and #148 (topic and pinned message), and it
+builds nothing of the product. The three issues build what this section designs. Until then the channels behave as
+the older sections say.
+
+**The result.** All three can be built, without a change in Hermes. No setting of Hermes gives the threads of #149. A
+hook of a plugin in the home of the PM profile gives them. A second hook files each new chat under the project.
+
+#### How it was run
+
+```
+TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh [settings] [plugin] [project]
+```
+
+The run of 2026-12-26 used Hermes 1.1.0 (`install-stamp.json`), commit `064c0c9df2`. It starts the real gateway
+(`python -m hermes_cli.main gateway run`) with the real Discord adapter and the real `discord.py`. A fake Discord and
+a fake model listen on 127.0.0.1. Both come from the tests of Hermes. The run has an empty environment, new homes and
+no network. It refuses a home below `/home/hermes`. `spikes/project-channels/channels-plugin/` has the two hooks.
+
+In the output, `#project` has a route to `if-pm`, a channel prompt, and a place in `discord.free_response_channels`, as
+`projects.py` writes them. `#free` is only in `free_response_channels`. `#normal` is in none. `m1`, `m2` … are the
+messages of the person. The list at the end of a line shows which of them the model got.
+
+"Run" below means that this script showed it. "Read" means that only the source or the documentation says it. Paths
+without another name are files of Hermes 1.1.0.
+
+#### Threads (#149)
+
+**1. What happens today?** Run (`settings`).
+
+| Settings | No mention | A mention |
+|---|---|---|
+| In `free_response_channels`, `free_response_auto_thread` off (today) | Answer in the channel | Answer in the channel, same chat |
+| The same, `free_response_auto_thread` on | A new thread | A new thread |
+| Not in `free_response_channels` | No answer | A new thread |
+| Not in it, `require_mention` off | A new thread | A new thread |
+| `free_response_auto_thread` on, channel in `no_thread_channels` | Answer in the channel | Answer in the channel, same chat |
+
+```
+== settings 1: as projects.py writes it: free_response_channels, free_response_auto_thread off
+no mention: #project -> #project; new threads: 0
+a mention: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m1', 'm2']
+== settings 2: free_response_auto_thread on
+no mention: #project -> thread of #project; new threads: 1
+a mention: #project -> thread of #project; new threads: 1
+```
+
+The reason is `plugins/platforms/discord/adapter.py:5506-5511`. The step that makes a thread looks at the channel and at
+the settings. It does not look at the mention.
+
+**2. Is there a way for single channels?**
+
+- **a. Settings alone: no.** Run: no row of the table has "answer in the channel" and then "a new thread". Read: the
+  step above has no other setting.
+- **b. A hook of a plugin: yes.** Run (`plugin 2`). `pre_gateway_dispatch` gets each message of a person before Hermes
+  starts a turn (`gateway/run_inbound_hooks.py:134`, called at `gateway/run_inbound.py:230`). It gets the event, with the
+  message of `discord.py`, and the gateway. The hook makes the thread, gives the event to the adapter again with the thread
+  as its place, and returns `{"action": "skip"}` for the first event.
+- **c. A change in Hermes** is not needed.
+
+```
+== plugin 2: the plugin in the home of if-pm
+no mention: #project -> #project; new threads: 0
+a mention: #project -> thread of #project; new threads: 1
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m2']
+no mention again: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m1', 'm3']
+no mention, in the thread: thread of #project -> thread of #project; new threads: 0
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m2', 'm4']
+a mention, in the thread: thread of #project -> thread of #project; new threads: 0
+   the model got: profile if-pm; channel prompt yes; messages of the person ['m2', 'm4', 'm5']
+a mention in a free channel without a project: #free -> #free; new threads: 0
+a mention in a normal channel: #normal -> thread of #normal; new threads: 1
+a mention of a person who is not allowed: #project -> no answer; new threads: 0
+```
+
+What the design must know:
+
+- **The plugin must be in the home of the PM profile.** Run (`plugin 1`): with the plugin only in the default home, the
+  mention in `#project` is answered in the channel. The hook of the default home sees only the messages of `#free`.
+- **A busy channel is no problem.** Run (`plugin 3`): the thread is made and answers while the channel still answers
+  another message.
+- **When Discord refuses the thread, the channel answers.** Run (`plugin 4`), with status 403 and code 50013.
+- **Two texts of one person within 0.6 seconds are one event.** Hermes joins them (`adapter.py:732`). Run (`plugin 5`):
+  the first message decides. When only the second one has the mention, no thread is made, and the channel answers both. When
+  the first one has it, both go into the thread. With two seconds between them, the second one gets its thread.
+- **The hook uses parts of Hermes that are no fixed interface**: `gateway.adapters`, `adapter.build_source` and
+  `adapter.handle_message`. The documentation calls the objects of this hook "extremely privileged"
+  (`apps/docs/content/en/user-guide/features/hooks.md:492`). So a new version of Hermes can break it. The run `plugin`
+  shows that after an update.
+
+**3. What does the thread get?** Run (`plugin 2`, `project 3`, `project 4`).
+
+- The profile `if-pm` and the channel prompt of the channel. Read: the route and the prompt also look at the parent
+  channel (`gateway/profile_routing.py:103`, `adapter.py:4229`).
+- Its own chat. It knows nothing of the conversation of the channel: the model got only `m2`. The channel does not know
+  the thread either: later it got `m1` and `m3`.
+- No Hermes project by itself. With the second hook it gets the project (question 7).
+- Messages in the thread go on without a mention, also after a restart of the gateway. For that, Discord names the open
+  threads in its event Guild Create, and it sends an event before a message in an archived one. Read:
+  <https://docs.discord.com/developers/topics/threads>. The fake Discord of Hermes names no thread there, so `probe.py`
+  adds them.
+
+**4. A reply, and a mention inside a thread.** Run (`plugin 2`).
+
+- A reply to a message of the bot stays in the channel and in its chat: without a ping, with a ping, and with the name of
+  the bot in the text. The model gets the quoted message again, before the new one. The hook leaves each reply alone,
+  as the step of Hermes does (`adapter.py:5510`).
+- A mention inside a thread makes no second thread. The same chat goes on.
+
+#### The Hermes project (#146)
+
+**5. Does Hermes accept a project for a chat of Discord?** Yes. Run (`project 1`). The project must belong to the profile
+that has the chat. An unknown one gives `invalid_project` (`gateway/session_mutations.py:274`).
+
+```
+$ hermes -p if-pm spike-file <chat> p_unknown
+GatewayRPCError: invalid_project
+[exit 1]
+$ hermes -p if-pm spike-file <chat> p_f016941e
+{"session_id": "<chat>", "revision": 2, "execution_generation": 1, "operation": "sidebar", "project_membership": {"state": "assigned", "project_id": "p_f016941e"}, "project_id": "p_f016941e"}
+[exit 0]
+```
+
+**6. Which way may a program use?** Run: the gateway method `session.mutate` with the operation `sidebar`. The app uses the
+same one. It needs a running gateway and the Python of Hermes. Two callers work:
+
+- the hook `on_session_start` of a plugin, for each new chat (`agent/conversation_loop.py:947`);
+- a command of a plugin (`ctx.register_cli_command`), for the chats that are there. `spike-file` above is one. Hermes has no
+  command of its own for it (read: `hermes_cli/projects_cmd.py`).
+
+The hook gets no id of a channel. `get_session_env` of `gateway/session_context.py` has `HERMES_SESSION_CHAT_ID`, and for
+a thread also `HERMES_SESSION_PARENT_CHAT_ID`. The call has the number of the last change (`expected_revision`). A wrong
+number gives `revision_conflict` with the right one, and the second try fits. Nothing writes into `state.db`.
+
+**7. Does the next chat keep the project?** Run (`project 2` to `project 5`).
+
+| What happens | The project |
+|---|---|
+| A compression in the same chat (`compression.in_place` on, the default) | Stays: it is the same chat |
+| A compression that makes a new chat (`compression.in_place` off) | The new chat has it too |
+| `/new` | Lost. Read: "/new resets start unassigned" (`persistence/sqlite/conversation/_store/compression.py:320`) |
+| A new thread | None |
+| `/new` or a new thread, with the hook `on_session_start` | The project of the channel |
+| A restart of the gateway | Stays |
+
+```
+== project 3: the hook on_session_start files each new chat
+     S4: #project, project p_f016941e, cwd None, end None, parent S2
+     S5: thread of #project, project p_f016941e, cwd None, end None
+```
+
+**8. Does it change the folder or the prompt? What does the app show?**
+
+- Run: no change. `pwd` in the chat gives the home folder before and after. The system prompt is the same, and `cwd` of the
+  chat stays empty.
+- Run: the project list that the app asks for (`projects.tree`) counts no chat of Discord, filed or not:
+  `projects.tree: Demo: 0 chats`. The reason is a list of sources (`tui_gateway/methods_projects.py:388-394`).
+- Read, not run, because the app was not started. The classic side bar shows Discord chats in its own section for
+  messages. The new side bar puts a chat under the project that its row names (`project_id`,
+  `apps/desktop/src/store/portal-projects.ts:1516-1538`). #146 must look at this once in the app before its README
+  promises a place.
+
+**9. A channel whose route is not loaded?** Run (`project 6`). The default profile answers, with the channel prompt, and
+the chat is in the default profile. Filing it gives `invalid_project`, because that profile does not have the project. After
+the route is written and the gateway starts again, the next message makes a new chat in `if-pm`. It knows nothing of the
+old one. The old chat stays in the default profile.
+
+#### The topic and the pinned message (#148)
+
+**10. What ends a conversation of the channel, and what does the next one know?**
+
+| What | The next message | Shown by |
+|---|---|---|
+| `/new`, `/reset` | A new chat. The model gets only the new messages | Run for `/new` (`project 2`). Read for `/reset`: the same code (`gateway/slash_commands_session.py:332`) |
+| `/compress` | The same conversation, with a summary and the last messages | Run (`project 2`) |
+| A restart of the gateway | The same chat, with all messages | Run (`project 4`) |
+| Time without a message | The same chat. Hermes has no timer for it | Read: `hermes_cli/session_reset_retirement.py:3` |
+| A chat that is too long also after a compression | A new chat, by itself | Read: `gateway/run_turn_persistence.py:453` |
+| A chat that stops the gateway again and again | A new chat | Read: `gateway/stuck_loop_counts.py:147` |
+
+`/new` first asks for a confirmation, unless `approvals.destructive_slash_confirm` is off in the profile of the channel
+(`hermes_cli/config_defaults.py:1632`). The runs `project` have it off. Each person has an own chat in the channel, and all
+persons share the chat of a thread, unless the settings say something else (read: `gateway/session.py:749`).
+
+**11. Rights and limits.** Read in the documentation of Discord on 2026-12-26. Nothing was sent to Discord.
+
+| Action | Right | Limit | Address |
+|---|---|---|---|
+| Set the topic | Manage Channels | 1024 characters | <https://docs.discord.com/developers/resources/channel#modify-channel> |
+| Post the message | View Channel, Send Messages | 2000 characters | <https://docs.discord.com/developers/resources/message#create-message> |
+| Edit it | None more, but only its author can edit the text | 2000 characters | <https://docs.discord.com/developers/resources/message#edit-message> |
+| Pin and unpin | Pin Messages (`1 << 51`) | | <https://docs.discord.com/developers/resources/message#pin-message> |
+| Make a thread from a message | Create Public Threads | Name: 1 to 100 characters. One thread for each message | <https://docs.discord.com/developers/resources/channel#start-thread-from-message> |
+| Write in a thread | Send Messages in Threads | 2000 characters | <https://docs.discord.com/developers/topics/permissions> |
+
+- Manage Messages does not give the right to pin since 2026-02-23
+  (<https://docs.discord.com/developers/change-log>). The texts of Hermes still name Manage Messages
+  (`tools/discord_tool.py:571`).
+- The address for a pin is `PUT /channels/{channel}/messages/pins/{message}`. The one without `/messages` is deprecated.
+- The invitation link in the documentation of Hermes (`permissions=309237763136`) has the two rights for threads. It
+  has neither Manage Channels nor Pin Messages.
+
+#### The design for #149: a mention makes a thread
+
+**The way.** A new plugin `plugins/issue-flow-channels/` with the hook `pre_gateway_dispatch`. `install.sh` puts it into the
+home of the PM profile (`<Hermes home>/profiles/if-pm/plugins/`). The operator enables it once with
+`hermes -p if-pm plugins enable issue-flow-channels`. It is not a part of `issue-flow-projects`, because that one
+belongs in the default home, and its hook would not see these messages.
+
+The hook reads `<Hermes home>/issue-flow/projects.json` of the default home for each message. It makes a thread only when all
+of this is true:
+
+- the message is from Discord, in a channel, and not in a thread or a direct message;
+- an entry that this machine owns has the channel as `discordChannel`;
+- the message names the bot, is not a reply, is not a slash command, and is from a person.
+
+The name of the thread is the first 80 characters of the text without the mention, or `Conversation` for an empty text. When
+the registry cannot be read or Discord refuses the thread, the channel answers as today, and the log of the gateway gets
+one line. The case "from a bot" was not run. The proposal is that a mention by a bot stays in the channel, because the
+owner spoke of himself. The PM decides it when he plans #149.
+
+| | |
+|---|---|
+| `add`, `set --discord-channel` | Write nothing more than today. The registry entry is enough |
+| `set --discord-channel none`, `remove` | Take away nothing more than today. A thread that is there loses the route with the channel |
+| Restart of the gateway | Once, after the plugin is enabled or gets a new version. A binding needs the restart for its route, as today |
+| A channel without a project | No change: the hook returns nothing |
+| `discord.free_response_auto_thread` | Stays off. When it is on, Hermes makes a thread for each message before the hook |
+| `discord.freeResponse` off in the settings of issue-flow | Hermes itself makes a thread for a mention, and gives no answer without one (third row of question 1) |
+
+#### The design for #146: the chats are filed under the project
+
+**The way.** The same plugin gets the hook `on_session_start` and a command. The hook looks for the channel, or for the parent
+channel of a thread, in the registry, and calls `session.mutate` in a thread of its own, so that the answer does not
+wait. A failure is one line in the log, and the chat goes on.
+
+The entry needs the id of the Hermes project. `hermes -p if-pm project show <slug>` prints it as `<slug>  [p_…]`. `projects.py`
+stores it as `hermesProject` in the entry.
+
+For the chats that are there, `projects.py discord file-chats --slug S` finds them and calls the command of the plugin for
+each. It reads `state.db` of the PM profile read-only, as 11.8 does: `chat_id` is the channel, or `parent_chat_id` in
+`origin_json` is the channel (seen in the database of the run). It counts only those without this project, so a second
+run changes nothing.
+
+| | |
+|---|---|
+| `add`, `set --discord-channel` | Write `hermesProject` into the entry. Then file the chats that are there. A gateway that does not run is a warning, not an error |
+| `set --discord-channel none`, `remove` | Leave the chats where they are |
+| Restart of the gateway | None for the filing. The route needs it, as today: chats before it are in the default profile, and they stay there (question 9) |
+| A channel without a project, a project of another machine | No change |
+
+The wanted "the owner sees the chats under the project" depends on the app (question 8). For the project list of the
+classic side bar Hermes must change. The text of that request, which the operator can send:
+
+> The gateway method `projects.tree` leaves out each session of a messaging platform (`_PROJECT_TREE_EXCLUDED_SOURCES`), also
+> when a person or a plugin assigned it to a project with `session.mutate`. Please count and list a messaging session that
+> has an explicit `project_id`. Sessions without one can stay in the section for messages.
+
+#### The design for #148: the topic and the pinned message
+
+**The way.** `projects.py` calls Discord itself, as it does to create a channel. No plugin and no gateway is needed. A new
+command `projects.py discord describe --slug S [--force]` does it, and `add` and `set --discord-channel` call the same code.
+
+The topic, one line of at most 1024 characters:
+
+```
+<project> (<client>): the PM of this project answers here. Name the bot to start a thread.
+```
+
+What the runs allow the pinned message to say. #148 writes the exact text, of at most 2000 characters:
+
+- The PM answers each message here. No mention is needed.
+- A message that names the bot starts a thread. The thread is a conversation of its own. It does not know what was said
+  here. In the thread no mention is needed.
+- A reply stays in this conversation.
+- `/new` starts a new conversation here. It does not know the old one. A restart or a pause does not end a conversation.
+- The unattended run is another conversation. A decision reaches it through the issue.
+
+The sentences about a mention are true only when the plugin of #149 is enabled in the PM profile and the channel is in
+`free_response_channels`. Else the text says what question 1 shows for the settings in force.
+
+| | |
+|---|---|
+| `add`, `set --discord-channel` | Set the topic, post and pin the message, and store its id and the written topic in the entry. A second run edits the message and posts none |
+| `set --discord-channel none`, `remove` | Unpin the message and leave it. Clear the topic only when it is still the stored one |
+| Restart of the gateway | None |
+| A channel without a project | No call to Discord |
+| A missing right | The binding stays. The warning names Manage Channels or Pin Messages |
+
+#### The split
+
+One worker for each row, in this order. The rows share files, so they do not run side by side.
+
+| | Issue | What | Files |
+|---|---|---|---|
+| 1 | #154 | The Projects page opens the chat in use. Run (`project 2`, `project 5`): after `/new`, and after a compression that makes a new chat, it opens the ended one, because 11.8 leaves out each chat with a parent | `scripts/projects.py` (`pm_session_rows`), `tests/test_projects.py`, `tests/test_projects_plugin.py`, contract 11.8 |
+| 2 | #149, first part | The plugin with `pre_gateway_dispatch`, and tests with a fake event | `plugins/issue-flow-channels/` (new), `tests/test_channels_plugin.py` (new), contract |
+| 3 | #149, second part | `install.sh` puts the plugin into the PM profile, brings it up to date and removes it. README | `install.sh`, `tests/test_install.py`, `README.md`, contract |
+| 4 | #146 | `hermesProject` in the entry, the hook `on_session_start`, the command, `discord file-chats` | `plugins/issue-flow-channels/`, `scripts/projects.py`, `tests/test_channels_plugin.py`, `tests/test_projects.py`, `README.md`, contract |
+| 5 | #148 | The topic, the pinned message, `discord describe` | `scripts/projects.py`, `tests/test_projects.py`, `README.md`, contract |
+
+Row 1 can also come alone, before the others. #148 is last, because its text says what the others do. The tests of the
+product need no Hermes: the event, the adapter and the gateway are small fakes. `spikes/project-channels/run.sh` stays the
+check against the real one.
+
+#### Tests
+
+`tests/test_project_channels_spike.py`, with a fake Python in place of Hermes:
+
+- `RunGuard`: `run.sh` refuses a folder below `/home/hermes`, a link that leads there, and a home where only `HERMES_HOME`
+  leads there, each with the whole message. A run has new homes, no token of the calling shell, only the network `lo`, a
+  read-only checkout, and neither the profiles nor the settings of the live home.
+- `ProbeGuard`: `probe.py` started without `run.sh` refuses a live home and a process with a network.
+
+The plugin version does not change.

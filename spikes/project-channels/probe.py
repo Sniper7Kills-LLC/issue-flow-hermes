@@ -6,13 +6,13 @@ Hermes (`tests/fakes`, `tests/e2e/core/platforms`). All of them listen on 127.0.
 """
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
 import re
 import shutil
 import sqlite3
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -58,7 +58,7 @@ class Discord(discord_standin.DiscordStandin):
 class Rig:
     """One gateway with one configuration, in a home of its own."""
 
-    def __init__(self, name, discord=None, plugin=None, route=True, batch="0", pm=None):
+    def __init__(self, name, discord=None, plugin=None, route=True, pm=None):
         self.root = SPIKE / name
         self.home = self.root / "home" / ".hermes"
         self.pm = self.home / "profiles" / "if-pm"
@@ -76,8 +76,7 @@ class Rig:
         config = {"discord": extra, "platforms": {"discord": {"enabled": True}},
                   "gateway": {"multiplex_profiles": True, "profile_routes": ROUTES if route else []}}
         env = {"DISCORD_BOT_TOKEN": self.discord.token, "DISCORD_ALLOWED_USERS": USER,
-               "DISCORD_COMMAND_SYNC_POLICY": "bulk", "DISCORD_TEXT_BATCH_DELAY_SECONDS": batch,
-               "DISCORD_TEXT_BATCH_SPLIT_DELAY_SECONDS": batch,
+               "DISCORD_COMMAND_SYNC_POLICY": "bulk",
                "HERMES_STANDIN_DISCORD_API": self.discord.api_base,
                "HERMES_STANDIN_DISCORD_GATEWAY": self.discord.gateway_url, "PYTHONPATH_PREPEND": str(SHIM)}
         self.gateway = GatewayUnderTest(self.root, llm_base_url=self.model.base_url, config=config, env=env,
@@ -202,12 +201,13 @@ class Rig:
         log = home / "plugins" / "spike-channels" / "calls.log"
         return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
-    def hermes(self, *args, profile=None):
-        argv = (["-p", profile] if profile else []) + list(args)
-        done = self.gateway.run_cli(*argv)
-        print("$ hermes " + " ".join(argv))
-        print((done.stdout + done.stderr).strip() + f"\n[exit {done.returncode}]")
-        return done
+    def project(self):
+        """Make a Hermes project in the PM profile, as `projects.py add` does. Return its id."""
+        folder = self.root / "repository"
+        folder.mkdir()
+        made = self.gateway.run_cli("-p", "if-pm", "project", "create", "Demo", str(folder), "--slug", "demo").stdout
+        print("$ hermes -p if-pm project create Demo <repository> --slug demo\n" + made.splitlines()[0])
+        return re.search(r"\((p_\w+)\)", made).group(1)
 
 
 # ---- question 1 and 2a: the settings of Hermes ------------------------------------------------------
@@ -270,40 +270,49 @@ def part_plugin():
         rig.send("a mention", PROJECT, mention=True)
         print("   " + rig.calls(rig.pm)[-1])
 
-    title("plugin 5: two messages of one person inside the time in which Hermes joins texts (0.3 seconds)")
-    with Rig("plugin-batch", plugin=["if-pm"], batch="0.3") as rig:
-        for order in (("no mention first", False), ("the mention first", True)):
+    title("plugin 5: two messages of one person, one directly after the other, and with two seconds between them")
+    with Rig("plugin-batch", plugin=["if-pm"]) as rig:
+        for label, first, pause in (("no mention first", False, 0), ("the mention first", True, 0),
+                                    ("no mention first, two seconds between", False, 2)):
             rig.count += 2
             one, two = f"m{rig.count - 1}", f"m{rig.count}"
             before = set(rig.discord.channels)
-            rig.post(PROJECT, f"text [in:{one}]", mention=order[1])
-            rig.post(PROJECT, f"text [in:{two}]", mention=not order[1])
-            wait_until(lambda: rig.director.requests.get(two), "the joined turn", timeout=20)
+            rig.post(PROJECT, f"text [in:{one}]", mention=first)
+            time.sleep(pause)
+            rig.post(PROJECT, f"text [in:{two}]", mention=not first)
+            wait_until(lambda: rig.director.requests.get(two), "the turn of the second message", timeout=20)
             time.sleep(2)
-            print(f"{order[0]}: new threads: {len(set(rig.discord.channels) - before)}")
+            print(f"{label}: new threads: {len(set(rig.discord.channels) - before)}")
             print("   the model got: " + rig.seen(rig.director.requests[two][-1]))
 
 
 # ---- question 5 to 9: the project -------------------------------------------------------------------
-def file_chat(rig, home, session_id, project):
-    """File a chat from a process outside the gateway: the gateway method `session.mutate`."""
-    done = subprocess.run([sys.executable, str(HERE / "gateway_call.py"), "file", session_id, project], text=True,
-                          capture_output=True, timeout=60, env=dict(os.environ, HERMES_HOME=str(home)))
-    print(f"session.mutate sidebar project_membership {project}: "
-          + (done.stdout.strip() or (done.stderr.strip().splitlines() or ["?"])[-1]).replace(session_id, "<chat>"))
+def file_chat(rig, session_id, project, profile="if-pm"):
+    """File a chat from a process outside the gateway: a command of the plugin calls `session.mutate`."""
+    done = rig.gateway.run_cli("-p", profile, "spike-file", session_id, project)
+    print(f"$ hermes -p {profile} spike-file <chat> {project}")
+    print((done.stdout + done.stderr).strip().replace(session_id, "<chat>") + f"\n[exit {done.returncode}]")
 
 
 def tree(rig):
     """What the project list of the app gets: the gateway method `projects.tree`."""
-    done = subprocess.run([sys.executable, str(HERE / "gateway_call.py"), "tree"], text=True, capture_output=True,
-                          timeout=60, env=dict(os.environ, HERMES_HOME=str(rig.pm)))
+    done = rig.gateway.run_cli("-p", "if-pm", "spike-tree")
     if done.returncode:
         print("projects.tree: " + done.stderr.strip().splitlines()[-1])
         return
-    for node in json.loads(done.stdout).get("projects", []):
-        count = node.get("sessionCount", node.get("session_count"))
-        print(f"projects.tree: {node.get('label') or node.get('name')}: {count} chats, "
-              f"sources {[s.get('source') for s in node.get('previewSessions') or node.get('preview_sessions') or []]}")
+    for node in json.loads(done.stdout)["projects"]:
+        print(f"projects.tree: {node['label']}: {node['sessionCount']} chats")
+
+
+def page(rig):
+    """The chat that the Projects page opens for the channel: the code of scripts/projects.py."""
+    spec = importlib.util.spec_from_file_location("projects", HERE.parent.parent / "scripts/projects.py")
+    projects = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(projects)
+    rows, warning = projects.pm_session_rows(rig.pm / "state.db")
+    picked = projects.pm_session_pick(rows, {"discordChannel": PROJECT})
+    names = {r["id"]: f"S{n}" for n, r in enumerate(rig.rows(rig.pm), 1)}
+    print(f"   the Projects page opens: {names[picked['id']] if picked else None}, warning {warning}")
 
 
 def compress(rig):
@@ -317,12 +326,8 @@ def compress(rig):
 
 def part_project():
     title("project 1: file the chat of a channel from a process outside the gateway")
-    folder = SPIKE / "repository"
-    folder.mkdir()
     with Rig("project", plugin=["if-pm"]) as rig:
-        rig.hermes("project", "create", "Demo", str(folder), "--slug", "demo", profile="if-pm")
-        project = next(w[1:-1] for w in rig.hermes("project", "show", "demo", profile="if-pm").stdout.split()
-                       if w.startswith("["))
+        project = rig.project()
         pwd = [ToolCall("terminal", {"command": "pwd"})]
 
         def folder_of_turn():
@@ -334,8 +339,8 @@ def part_project():
         rig.sessions()
         tree(rig)
         chat = rig.rows(rig.pm)[-1]["id"]
-        file_chat(rig, rig.pm, chat, "p_unknown")
-        file_chat(rig, rig.pm, chat, project)
+        file_chat(rig, chat, "p_unknown")
+        file_chat(rig, chat, project)
         rig.sessions()
         tree(rig)
         before = rig.director.requests[f"m{rig.count}"][0]["messages"][0]
@@ -350,6 +355,7 @@ def part_project():
         rig.send("after /new", PROJECT)
         rig.send("a mention", PROJECT, mention=True)
         rig.sessions()
+        page(rig)
 
         title("project 3: the hook on_session_start files each new chat")
         rig.bind(rig.pm, project)
@@ -370,22 +376,18 @@ def part_project():
 
     title("project 5: a compression that makes a new chat (compression.in_place off)")
     with Rig("project-rotate", plugin=["if-pm"], pm={"compression": {"in_place": False}}) as rig:
-        rig.hermes("project", "create", "Demo", str(folder), "--slug", "demo", profile="if-pm")
-        project = next(w[1:-1] for w in rig.hermes("project", "show", "demo", profile="if-pm").stdout.split()
-                       if w.startswith("["))
-        rig.bind(rig.pm, project)
+        rig.bind(rig.pm, rig.project())
         compress(rig)
         time.sleep(2)
         rig.sessions()
+        page(rig)
 
     title("project 6: the gateway has not loaded the route")
-    with Rig("no-route", route=False) as rig:
-        rig.hermes("project", "create", "Demo", str(folder), "--slug", "demo", profile="if-pm")
-        project = next(w[1:-1] for w in rig.hermes("project", "show", "demo", profile="if-pm").stdout.split()
-                       if w.startswith("["))
+    with Rig("no-route", route=False, plugin=["default"]) as rig:
+        project = rig.project()
         rig.send("no mention", PROJECT)
         rig.sessions()
-        file_chat(rig, rig.home, rig.rows(rig.home)[-1]["id"], project)
+        file_chat(rig, rig.rows(rig.home)[-1]["id"], project, profile="default")
         print("the route is written, and the gateway starts again")
         rig.configure(rig.home, gateway={"profile_routes": ROUTES})
         rig.restart()
