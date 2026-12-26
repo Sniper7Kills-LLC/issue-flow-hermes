@@ -5691,4 +5691,3 @@ independently.
 - `tests/test_cards.py`: the warning together with a failed removal of the scratch directory.
 - `tests/test_skill_texts.py` `CheckerSummaryTest`: the text, the reason and the rule on other results in
   the skill; the text of the skill equals `NEUTRAL_SUMMARY` in `cards.py`.
-
