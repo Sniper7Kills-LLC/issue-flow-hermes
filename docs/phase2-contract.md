@@ -8406,3 +8406,7 @@ with a restart, and an empty list. The loads of 12.68 have an `update.json` with
 
 `tests/test_self_update.py` runs the real `install.sh` and the real `projects.py` together. Its fake `hermes` now answers the call for the list of
 boards.
+
+### 12.73 install.sh: the hooks of the operator stay as they are, and uninstall knows the recorded skills
+
+Reserved for issue #143. Not built yet.
