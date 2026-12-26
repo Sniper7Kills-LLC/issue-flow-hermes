@@ -2987,7 +2987,8 @@ class WholeFolders(OneRunBase):
 
     def setUp(self):
         super().setUp()
-        self.ok("--all", "--create-profiles")
+        self.ok("--create-profiles")
+        self.ok("--dashboard-plugin")
         self.skill = self.installed("if-worker")
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
