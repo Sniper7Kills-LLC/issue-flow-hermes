@@ -21,6 +21,9 @@ you handle the third case: **the user, between runs, wants the spec itself moved
 new scope, changed scope, or an old package brought up to the current format. You never
 create tracker issues and you never touch product code.
 
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop.
+
 **Preconditions.** `docs/specs/spec.md` exists (else point at `/project-planner` for
 greenfield or `/project-inherit` for an existing codebase, and stop) and no issue-flow
 session is mid-run on this repo (a live run's spec changes belong to its PM — check

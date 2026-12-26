@@ -22,6 +22,9 @@ Scope, deliberately narrow:
 * **Silent everywhere except an issue-flow project.** The script emits nothing unless the
   repository root carries a committed `.issue-flow.json` — the file the run
   configuration writes. Every other repo pays one stat call.
+* **One line for a project of another machine.** When `.issue-flow.hermes.local.json` names
+  an `owner` other than `local`, the script prints only that fact. It fetches nothing and
+  asks the forge nothing (contract 12.51).
 * **Read-only, plus one `git fetch --prune`.** Nothing is created, labeled, or pushed.
   Label *creation* stays in Phase 0 where the PM can act on it; the script only reports
   what is missing.
@@ -266,10 +269,24 @@ def forge_lines(root, config):
     return lines
 
 
+def other_owner(root):
+    """Return the machine that owns the project when it is not this one, else None (contract 12.51)."""
+    try:
+        with open(os.path.join(root, ".issue-flow.hermes.local.json"), encoding="utf-8") as handle:
+            owner = json.load(handle).get("owner")
+    except (OSError, ValueError, AttributeError):  # no file, or one that names no owner
+        return None
+    return owner if owner and owner != "local" else None
+
+
 def digest(cwd):
     root = repo_root(cwd)
     if not root:
         return None
+    owner = other_owner(root)
+    if owner:
+        return (f"issue-flow preflight: this project runs on machine {owner!r}. "
+                "Do no work here: no label, no comment, no card.")
     config_path = os.path.join(root, ".issue-flow.json")
     if not os.path.isfile(config_path):
         return None

@@ -87,6 +87,9 @@ have damaged.
 
 # Phase 0 — Preflight
 
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop.
+
 1. **Repo check.** Same as issue-flow: `git rev-parse --is-inside-work-tree`,
    `forge.repo.view`, `forge.auth.check`. Detect the remote name and the dev-vs-live
    branch model (review branches fork off dev when it exists, else the default branch).

@@ -38,6 +38,9 @@ patterns for each. Two rules carry the most weight here:
 
 ## 1 — Locate & validate the spec
 
+**Another owner.** When `.issue-flow.hermes.local.json` names an `owner` other than `local`,
+say that the project runs on that machine, and stop.
+
 - Spec path from the user's argument, else `docs/specs/spec.md` at the project root
   (one project per repo). Older layouts may nest under `docs/specs/<slug>/spec.md` —
   accept those too; several candidates → ask which (`clarify`).

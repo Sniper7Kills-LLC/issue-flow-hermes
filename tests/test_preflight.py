@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -182,6 +183,37 @@ class PreflightTest(unittest.TestCase):
         text = SCRIPT.read_text()
         for needle in ("CLAUDE_PLUGIN_ROOT", "hookSpecificOutput", "additionalContext", "sys.stdin"):
             self.assertNotIn(needle, text)
+
+    # --- a project of another machine (contract 12.51) -----------------------
+    def test_a_project_of_another_machine_gets_one_line_and_no_call(self):
+        self.github_project()
+        env, log = self.fake_gh({"label list": [], "pr list": [], "issue list": []})
+        bin_dir, git_log = self.base / "bin", self.base / "git.log"
+        bin_dir.mkdir()
+        (bin_dir / "git").write_text(f'#!/bin/sh\necho "$*" >> "{git_log}"\nexec "{shutil.which("git")}" "$@"\n')
+        (bin_dir / "git").chmod(0o755)
+        env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
+        local = ".issue-flow.hermes.local.json"
+        self.write_config(self.project, {"owner": "thebeast"}, local)
+        line = ("issue-flow preflight: this project runs on machine 'thebeast'. "
+                "Do no work here: no label, no comment, no card.\n")
+        self.assertEqual(self.digest(env=env), line)
+        self.assertEqual(git_log.read_text(), "rev-parse --show-toplevel\n")
+        self.assertFalse(log.exists())
+
+        (self.project / ".issue-flow.json").rename(self.base / "config.json")
+        self.assertEqual(self.digest(env=env), line, "a clone without a run configuration")
+        (self.base / "config.json").rename(self.project / ".issue-flow.json")
+
+        (self.project / local).unlink()
+        before = self.digest(env=env)
+        self.assertTrue(before.startswith("issue-flow preflight (mechanical facts"))
+        self.assertIn("fetch origin --prune --quiet\n", git_log.read_text())
+        self.assertTrue(log.exists())
+        for text in ('{"owner": "local"}', '{"board": "if-x"}', '{"owner": null}', "[]", "{broken"):
+            with self.subTest(local=text):
+                (self.project / local).write_text(text)
+                self.assertEqual(self.digest(env=env), before)
 
     # --- failure paths -------------------------------------------------------
     def test_no_remote(self):

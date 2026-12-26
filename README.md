@@ -287,6 +287,9 @@ page makes the projects:
    the plan into the first commit of each one, and registers the projects. When a run stops
    halfway, **Continue** makes what is left.
 
+Before the first run, let `git` use the login of `gh`. The hand-off pushes over HTTPS, and `gh`
+alone can be set to SSH. Run `gh auth setup-git` on the machine that makes the projects.
+
 Each repository gets its own part of the plan under `docs/specs/`, and a read-only copy of the
 whole plan under `docs/specs/program/`.
 

@@ -825,7 +825,7 @@ class Failures(WriteBase):
         self.commit()
         self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[:1], done=NAMES[1:]))
         self.assertEqual(self.messages("acme/inventory-web"), [
-            f"spec: main plan of inventory at {self.head()[:7]} [skip ci]",
+            f"spec: seed from inventory at {self.head()[:7]}",
             f"spec: seed from inventory at {old[:7]}", "Initial commit"])
 
     def test_a_clone_with_work_of_its_own_is_refused_before_the_push(self):
@@ -1218,12 +1218,26 @@ class OtherMachine(WriteBase):
             repository.update(state=state, sendTo=machine)
         self.assertEqual(self.ok(*self.ARGS), expected)
 
-    def test_a_retired_repository_does_not_wait(self):
+    def test_a_retired_repository_ends_the_wait_of_its_project(self):
         self.fail_the_second_transfer()
         self.write_layout(retired_web())
         self.assertEqual([r["sendTo"] for r in self.ok(*self.ARGS)["repositories"]], [None] * 3)
-        out = self.ok(*self.RUN)
-        self.assertEqual((out["status"], out["warnings"]), ("handed-off", []))
+        warning = ("inventory-web: its repository is retired, so the project stays here; to move it: "
+                   "projects.py transfer --slug inventory-web --to thebeast")
+        self.assertEqual(self.ok(*self.RUN), self.output(
+            updated=NAMES[:1], skipped=NAMES[1:2], done=NAMES[2:], warnings=[warning]))
+        self.assertEqual(self.registered(self.registry), [
+            self.entry(n, self.clone(n), owner, self.registry) for n, owner in enumerate(("thebeast", "local", "local"))])
+        self.make_old(self.registry)
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
+
+    def test_a_run_for_the_machine_does_not_send_the_project_of_a_retired_repository(self):
+        self.fail_the_second_transfer()
+        self.write_layout(retired_web())
+        out = self.ok(*self.TO)
+        self.assertEqual((out["moved"], len(out["warnings"])), (NAMES[2:], 1))
+        self.assertEqual(self.registered(self.registry)[1], self.entry(1, self.clone(1), "local", self.registry))
+        self.assertEqual(self.ok(*self.TO), self.moved(skipped=NAMES, moved=[]))
 
     def test_an_amended_plan_reaches_the_projects_there(self):
         self.ok(*self.TO)
@@ -1235,8 +1249,8 @@ class OtherMachine(WriteBase):
             self.assertIn("Another start.", self.show(repository, f"docs/specs/program/{FEATURES[0]}"))
 
 
-class AmendedPlan(WriteBase):
-    """Contract 12.33 from end to end: hand off, amend, approve and hand off again."""
+class AmendBase(WriteBase):
+    """A room for `idea amend` and `idea approve`."""
 
     def setUp(self):
         super().setUp()
@@ -1251,6 +1265,156 @@ class AmendedPlan(WriteBase):
         spec = self.folder / "docs" / "specs" / "spec.md"
         spec.write_text(spec.read_text().replace(f"status: {old}\n", f"status: {new}\n", 1))
         self.commit()
+
+
+class SeedOfAnOlderPlan(AmendBase):
+    """Contract 12.51: the seed is pushed, the registration fails, and the plan is amended before the next run."""
+
+    WEB = REPOSITORIES[1]
+    NEW_FEATURE = "features/03-reports.md"
+    STAYS = ("inventory-web: the repository has commits after its first plan, so docs/specs/spec.md and features/ "
+             "stay as they are; compare them with docs/specs/program/")
+
+    def setUp(self):
+        super().setUp()
+        self.old = self.head()
+        self.edit_registry(lambda data: data["ideas"][0].update(
+            room="room-1", members=["if-pm"], stage="approved", approvedCommit=self.old))
+        self.stop_at_the_registration()
+
+    def stop_at_the_registration(self):
+        self.fake_state(fail=["boards create if-inventory-web"])
+        r = self.cli(*self.RUN)
+        self.assertEqual(json.loads(r.stdout)["failed"]["name"], "inventory-web", r.stderr)
+        self.fake_state(fail=[])
+
+    def amend(self):
+        """The amendment changes one feature file of the web repository, removes one and adds one."""
+        self.ok("idea", "amend", "--slug", "inventory", "--text", "Reports in place of the screens.")
+        self.set_spec_status("approved", "review")
+        specs = self.folder / "docs" / "specs"
+        (specs / FEATURES[0]).write_text("---\nid: foundation\n---\n\n## Purpose\n\nAnother start.\n")
+        (specs / FEATURES[2]).unlink()
+        (specs / self.NEW_FEATURE).write_text("## Purpose\n\nThe reports.\n")
+        entries = layout_entries()
+        entries[1]["features"] = [FEATURES[0], self.NEW_FEATURE]
+        self.write_layout(entries)
+        self.ok("idea", "approve", "--slug", "inventory")
+        self.set_spec_status("review", "approved")
+
+    def specs(self):
+        """The git tree of docs/specs/ of the web repository."""
+        return self.git("rev-parse", "HEAD:docs/specs", cwd=self.bare(self.WEB))
+
+    def seed_of_a_first_run(self):
+        """docs/specs/ after a hand-off of the same plan into a new repository."""
+        for path in (self.tmp / "data" / "acme" / SLUGS[0], self.clone(1), self.tmp / "data" / "acme-labs",
+                     self.github_root):
+            path.rename(self.tmp / f"first-{path.name}")
+        self.github_root.mkdir()
+        self.state.unlink()
+
+        def reset(data):
+            data["projects"] = []
+            data["ideas"][0].update(status="approved", projects=[], copies={})
+
+        self.edit_registry(reset)
+        self.assertEqual(self.ok(*self.RUN), self.output(done=NAMES))
+        return self.specs()
+
+    def edit_repository(self, change, *commit):
+        """Another person changes the web repository: `change(tree)`, then a commit with these arguments."""
+        tree = self.tmp / "person"
+        self.git("clone", "-q", str(self.bare(self.WEB)), str(tree))
+        change(tree)
+        self.git("add", "-A", cwd=tree)
+        self.git("commit", "-q", *commit, cwd=tree)
+        self.git("push", "-q", "--force", "origin", "main", cwd=tree)
+
+    def test_the_new_seed_replaces_the_old_one(self):
+        self.assertIn(f"docs/specs/{FEATURES[2]}", self.files(self.WEB))
+        readme = self.show(self.WEB, "README.md")
+        self.amend()
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[:1], done=NAMES[1:]))
+        sha = self.head()
+        self.assertEqual(self.idea()["handedOffCommit"], sha)
+        self.assertEqual(self.messages(self.WEB), [f"spec: seed from inventory at {sha[:7]}",
+                                                   f"spec: seed from inventory at {self.old[:7]}", "Initial commit"])
+        self.assertEqual(self.files(self.WEB), [
+            "README.md", f"docs/specs/{FEATURES[0]}", f"docs/specs/{self.NEW_FEATURE}", "docs/specs/program/README.md",
+            f"docs/specs/program/{FEATURES[0]}", f"docs/specs/program/{FEATURES[1]}",
+            f"docs/specs/program/{self.NEW_FEATURE}", "docs/specs/program/pages/costs.md",
+            "docs/specs/program/repositories.json", "docs/specs/program/spec.md", "docs/specs/spec.md"])
+        self.assertEqual(self.show(self.WEB, "README.md"), readme)
+        self.assertEqual(self.git("status", "--porcelain", "--branch", cwd=self.clone(1)), "## main...origin/main\n")
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
+        found = self.specs()
+        self.assertEqual(found, self.seed_of_a_first_run())
+
+    def test_only_docs_specs_is_replaced(self):
+        def change(tree):
+            for name in ("main.py", "docs/notes.md", "docs/specs/extra.md"):
+                (tree / name).write_text("mine\n")
+
+        self.edit_repository(change, "--amend", "--no-edit")
+        self.clone(1).rename(self.tmp / "away")         # the clone has the seed that the person replaced
+        self.amend()
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[:1], done=NAMES[1:]))
+        self.assertEqual([self.show(self.WEB, name) for name in ("main.py", "docs/notes.md")], ["mine\n"] * 2)
+        self.assertNotIn("docs/specs/extra.md", self.files(self.WEB))
+        found = self.specs()
+        self.assertEqual(found, self.seed_of_a_first_run())
+
+    def test_the_files_stay_after_another_commit(self):
+        self.edit_repository(lambda tree: (tree / "main.py").write_text("mine\n"), "-m", "work")
+        names = ("main.py", "docs/specs/spec.md", f"docs/specs/{FEATURES[0]}", f"docs/specs/{FEATURES[2]}")
+        before = [self.show(self.WEB, name) for name in names]
+        self.amend()
+        self.assertEqual([r["state"] for r in self.ok(*self.ARGS)["repositories"]], ["project", "empty", "create"])
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[:1], done=NAMES[1:], warnings=[self.STAYS]))
+        sha = self.head()
+        self.assertEqual([self.show(self.WEB, name) for name in names], before)
+        self.assertNotIn(f"docs/specs/{self.NEW_FEATURE}", self.files(self.WEB))
+        self.assertIn(f" at commit {sha}. ", self.show(self.WEB, "docs/specs/program/README.md"))
+        self.assertEqual(self.messages(self.WEB), [
+            f"spec: main plan of inventory at {sha[:7]} [skip ci]", "work",
+            f"spec: seed from inventory at {self.old[:7]}", "Initial commit"])
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
+
+    def test_another_commit_and_the_same_plan_give_no_warning(self):
+        self.edit_repository(lambda tree: (tree / "main.py").write_text("mine\n"), "-m", "work")
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES[:1], done=NAMES[1:]))
+        self.assertEqual(self.messages(self.WEB), ["work", f"spec: seed from inventory at {self.old[:7]}",
+                                                   "Initial commit"])
+
+    def test_a_dev_branch_with_the_old_seed_gets_the_copy_and_the_warning(self):
+        self.git("branch", "dev", cwd=self.bare(self.WEB))
+        self.amend()
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[:1], done=NAMES[1:], warnings=[self.STAYS]))
+        sha = self.head()
+        self.assertEqual(self.messages(self.WEB)[0], f"spec: seed from inventory at {sha[:7]}")
+        self.assertEqual(self.messages(self.WEB, "dev")[0], f"spec: main plan of inventory at {sha[:7]} [skip ci]")
+
+    def test_a_branch_that_moves_during_the_run_is_not_overwritten(self):
+        self.amend()
+        wrapper, mark = Path(self.env["ISSUE_FLOW_GIT_BIN"]), self.tmp / "moved"
+        text, bare = wrapper.read_text(), self.bare(self.WEB)
+        # One push of a person comes after the run looked at the branch and before its own push.
+        wrapper.write_text(text.replace("esac\n", "\n".join([
+            "esac", 'case " $* " in *"/inventory-web push "*)', f'if [ ! -e "{mark}" ]; then touch "{mark}"',
+            f'work=$(git --git-dir "{bare}" commit-tree -p main -m work "main^{{tree}}")',
+            f'git --git-dir "{bare}" update-ref refs/heads/main "$work"; fi;; esac', ""]), 1))
+        r = self.cli(*self.RUN)
+        self.assertRegex(json.loads(r.stdout)["failed"]["reason"],
+                         r"\Agit push failed: ! \[rejected\] [0-9a-f]{40} -> main \(fetch first\)\Z")
+        seed = f"spec: seed from inventory at {self.old[:7]}"
+        self.assertEqual(self.messages(self.WEB), ["work", seed, "Initial commit"])
+        self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES[:1], done=NAMES[1:], warnings=[self.STAYS]))
+        self.assertEqual(self.messages(self.WEB)[1:], ["work", seed, "Initial commit"])
+
+
+class AmendedPlan(AmendBase):
+    """Contract 12.33 from end to end: hand off, amend, approve and hand off again."""
 
     def test_a_new_repository_and_the_new_plan_in_every_project(self):
         self.ok(*self.RUN)
