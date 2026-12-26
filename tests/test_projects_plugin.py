@@ -1398,8 +1398,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.5.0")
-        self.assertIn('\nversion: "0.5.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.5.1")
+        self.assertIn('\nversion: "0.5.1"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
