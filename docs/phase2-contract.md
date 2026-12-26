@@ -9002,3 +9002,11 @@ Point 4 has a row for each of the three new lines `OPEN: `. The end of the insta
 that fails at the third one, and an `applied` without a restart. `tests/test_skill_texts.py`, `ReadmeInstallTest`: the three rows and the line.
 
 The plugin version does not change.
+
+### 12.77 After /new in a project channel, the Projects page opens the ended chat
+
+Reserved for issue #154. Not built yet.
+
+### 12.78 install.sh --uninstall deletes a skill of the operator that --update kept
+
+Reserved for issue #155. Not built yet.
