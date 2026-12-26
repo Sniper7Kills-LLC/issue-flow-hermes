@@ -3841,6 +3841,88 @@ class OperatorHooks(RecordBase):
         self.assertEqual(self.config(PM), before)
 
 
+class ReadOnlyGuardAndYamlForms(RecordBase):
+    """Contract 12.74. The read-only guard asks hermes for the list, in each YAML form."""
+
+    ROLE = "if-checker"
+    OPTIONS = ((), ("--all",), ("--update",))
+    OTHER = ("hooks: {pre_tool_call: [{command: /usr/local/bin/audit.sh}]}\n",
+             'hooks:\n  "pre_tool_call":\n    - command: /usr/local/bin/audit.sh\n')
+    EMPTY = ("hooks: {pre_tool_call: []}\n", 'hooks:\n  "pre_tool_call": []\n')
+    OPEN = "OPEN: the guard of if-checker is not registered, because its config.yaml has other pre_tool_call hooks"
+    FAILED = "if-checker: 'hermes config get hooks.pre_tool_call' failed, so the guard entry was not compared."
+
+    def config(self):
+        return self.profile(self.ROLE) / "config.yaml"
+
+    def by_hand(self):
+        return """\
+if-checker: ACTION NEEDED: register the read-only guard in %s:
+    hooks:
+      pre_tool_call:
+        - matcher: "%s"
+          command: "%s"
+          timeout: 10
+          fail_closed: true
+""" % (self.config(), READONLY_MATCHER, self.guard_entry(self.ROLE)["command"])
+
+    def calls_of_the_role(self, verb):
+        start = "HERMES_HOME=%s config %s " % (self.profile(self.ROLE), verb)
+        return [c for c in self.calls() if c.startswith(start)]
+
+    def test_a_list_with_other_hooks_stays_and_the_step_by_hand_is_printed(self):
+        refusal = "if-checker: config.yaml already has other pre_tool_call hooks; not replacing them.\n"
+        for text in self.OTHER:
+            for option in self.OPTIONS:
+                with self.subTest(text=text, option=option):
+                    self.config().write_text(text)
+                    self.log.unlink(missing_ok=True)
+                    out = self.ok(*option)
+                    self.assertEqual(self.config().read_bytes(), text.encode())
+                    self.assertEqual(self.calls_of_the_role("set"), [])
+                    self.assertIn(refusal + self.by_hand(), out)
+                    self.assertEqual(self.open_lines(out), [self.OPEN] if option else [])
+
+    def test_an_empty_list_gets_the_guard(self):
+        for text in self.EMPTY:
+            for option in self.OPTIONS:
+                with self.subTest(text=text, option=option):
+                    self.config().write_text(text)
+                    out = self.ok(*option)
+                    self.assertEqual(self.hooks(self.ROLE), [self.guard_entry(self.ROLE)])
+                    self.assertEqual(self.open_lines(out), [])
+
+    def test_a_failed_read_writes_nothing(self):
+        for text in self.OTHER:
+            for option in self.OPTIONS:
+                with self.subTest(text=text, option=option):
+                    self.config().write_text(text)
+                    self.log.unlink(missing_ok=True)
+                    r = self.run_install(*option, env={"FAKE_GET_FAIL": "1"})
+                    self.assertEqual(self.config().read_bytes(), text.encode())
+                    self.assertEqual(self.calls_of_the_role("set"), [])
+                    self.assertIn(self.FAILED, r.stdout.splitlines())
+                    if option:
+                        self.assertEqual((r.returncode, r.stderr.splitlines()[-1]),
+                                         (1, "install.sh: the files are in place, but a call of hermes failed. "
+                                             "Run it again. No restart is needed"))
+                    else:
+                        self.assertEqual((r.returncode, r.stderr), (0, ""))
+                        self.assertIn(self.FAILED + "\n" + self.by_hand(), r.stdout)
+
+    def test_a_file_without_the_text_gets_no_call_that_reads_the_list(self):
+        for text in ("model: m\n", None):
+            for option in self.OPTIONS:
+                with self.subTest(text=text, option=option):
+                    self.config().unlink(missing_ok=True)
+                    if text:
+                        self.config().write_text(text)
+                    self.log.unlink(missing_ok=True)
+                    self.ok(*option)
+                    self.assertEqual(self.calls_of_the_role("get"), [])
+                    self.assertEqual(len(self.calls_of_the_role("set")), 1)
+
+
 class UninstallTheRecordedSkills(RecordBase):
     """Contract 12.73. --uninstall removes the skills that only applied.json names."""
 
