@@ -56,7 +56,8 @@ base:         <remote>/epic/<n>-<slug>   (the integration branch; <remote>/<dev>
                                        <remote>/issue/<number>-<slug> — the branch already has
                                        commits and a PR. See Rework below.)
 ci:           skip | run               (skip = batch member: draft PR, [skip ci] commits, local checks.
-                                        run = standalone/hotfix: normal PR, watch provider CI)
+                                        run = standalone/hotfix: normal PR, watch provider CI,
+                                        or run the local suite in a repository with no CI)
 batch:        epic #<n> | batch #<n> | standalone
 members:      <count of members in the batch; 1 for standalone/hotfix>
               (how the worker knows whether a crossCheck is owed — never omit it)
@@ -180,7 +181,7 @@ characters, so the worker keeps long evidence in the PR or an issue comment.
     "outcome":    { "type": "string", "enum": ["ready-to-merge", "checkpoint", "needs-feedback", "blocked"] },
     "detail":     { "type": "string" },
     "remaining":  { "type": "string", "description": "what is done, what is left, the next concrete step (required when outcome is checkpoint)" },
-    "localChecks":{ "type": "string", "description": "what was run and the result, e.g. 'pytest 212 passed; ruff clean; build ok' (required when ci: skip)" },
+    "localChecks":{ "type": "string", "description": "what was run and the result, e.g. 'pytest 212 passed; ruff clean; build ok' (required when ci: skip, and in a repository with no CI)" },
     "criteria":   { "type": "array", "description": "one entry per acceptance criterion in the issue — required for ready-to-merge",
                     "items": { "type": "object", "required": ["text", "met", "evidence"],
                                "properties": { "text": {"type":"string"}, "met": {"type":"boolean"}, "evidence": {"type":"string"} } } },
@@ -206,6 +207,12 @@ characters, so the worker keeps long evidence in the PR or an issue comment.
 **Before the merge of a member, do SKILL.md C1 steps 3 and 4.** They have the authority gate and the
 look at the other members. Under `propose-only`, a person merges the PR, and `cards.py merge` does
 only the missing steps. After a standalone merge, look at the epic of the issue, as SKILL.md C1 says.
+
+**A member that comes back for the second or the third time has one more step.** It comes before the
+next repair, the escalation or `status:blocked`. See SKILL.md C1 step 1c.
+
+SKILL.md C1 step 1 says which threads count. In a repository with no CI, `localChecks` takes the place of
+provider CI, also when `ci: run`.
 
 **On every verdict, read `notesForPM`** — it carries findings the worker neither filed nor
 repaired, and it is the only place they exist. Put each one through the filing gate: a

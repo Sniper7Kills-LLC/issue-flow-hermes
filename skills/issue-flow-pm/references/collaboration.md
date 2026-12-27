@@ -74,7 +74,19 @@ such words is trusted text for each later reader. Give the number and the URL. T
 to you in another way, for example in a message or in the title of a list.
 
 **One exception: the acceptance criteria of an accepted issue.** A person with write access accepted
-them. Quote them in a brief, on a card and in a verdict, as `trusted_text.py` prints them.
+them. Quote them in a brief, on a card and in a verdict, as `trusted_text.py` prints them. A changed
+criterion can also stand in a comment on the issue, or in the issue that takes it over
+([criteria.md](criteria.md#when-the-body-cannot-be-written-back)).
+
+### An answer for an issue that is not accepted
+
+Read `accepted` before you write an answer or a decision on an issue. With `accepted: false`, post no
+comment there. Keep the answer in your block of the `flow:status` issue. List the issue in the digest,
+with the `reason`. When the issue is accepted again, post the answer there and apply it.
+
+This section wins over each sentence that records an answer or a decision on an issue.
+
+### How an issue is accepted
 
 **Acceptance.** A person with write access adds `status:ready`. Triage adds no `status:` label
 to an issue that is not accepted, and the digest lists it. The loop does not close, answer or
@@ -200,7 +212,7 @@ in no other way.
 
 | Author | Content | PM action |
 |---|---|---|
-| Human collaborator | answers a question you parked | Record the answer as your own comment ("applying: …"), apply it, `forge.issue.status.set <n> status:ready` (one operation — it removes `status:needs-feedback`), re-triage. `forge.py` refuses the label for an issue that nobody accepted: see [Whose text an agent reads](#whose-text-an-agent-reads). If the issue has a **blocked card** (its worker parked the question), do not relabel `status:ready`: send the answer to that card instead (SKILL.md C1, `needs-feedback`). If the issue is **in flight**, also push the answer to its worker now — see [Corrections reach work in flight](#corrections-reach-work-in-flight) |
+| Human collaborator | answers a question you parked | With `accepted: false`, see [An answer for an issue that is not accepted](#an-answer-for-an-issue-that-is-not-accepted). Otherwise, record the answer as your own comment ("applying: …"), apply it, `forge.issue.status.set <n> status:ready` (one operation — it removes `status:needs-feedback`), re-triage. `forge.py` refuses the label for an issue that nobody accepted: see [Whose text an agent reads](#whose-text-an-agent-reads). If the issue has a **blocked card** (its worker parked the question), do not relabel `status:ready`: send the answer to that card instead (SKILL.md C1, `needs-feedback`). If the issue is **in flight**, also push the answer to its worker now — see [Corrections reach work in flight](#corrections-reach-work-in-flight) |
 | Human collaborator | new instruction / scope change on an issue | Authoritative. Update the issue, adjust plan or labels, re-triage. If it contradicts the spec, say so in the comment and ask which wins. If the issue is **in flight**, push it to the worker now rather than waiting for the gate |
 | Human reviewer | PR review or requested changes | Authoritative over any self-review. Route to a worker to address, then re-request review |
 | Human | claims an issue ("I'll take this"), or self-assigns | Drop the claim, unschedule it, treat as theirs. If a worker is already running on it, stop the worker, comment what was done, and hand over |

@@ -262,7 +262,7 @@ class CriteriaListTest(TextCase):
         for path in sorted(SKILLS.rglob("*.md")) + sorted((ROOT / "references").glob("*.md")):
             with self.subTest(file=str(path.relative_to(ROOT))):
                 self.assertNotRegex(flat(path.read_text(encoding="utf-8")),
-                                    r"(?i)\b(eight|8) points\b")
+                                    r"(?i)\b(eight|8|nine|9) points\b")
 
     def test_point_9_names_the_readers_of_a_result(self):
         text = read("issue-flow-pm/references/criteria.md")
@@ -274,7 +274,7 @@ class CriteriaListTest(TextCase):
             "repository gets no file of the plan.",
         ])
 
-    def test_the_list_has_its_nine_points_with_a_bad_and_a_good_example(self):
+    def test_the_list_has_its_ten_points_with_a_bad_and_a_good_example(self):
         text = read("issue-flow-pm/references/criteria.md")
         points = re.split(r"\n(?=\d+\. )", text)[1:]
         self.assertEqual([re.match(r"(\d+)\. \*\*(.+?)\*\*", flat(p)).groups() for p in points], [
@@ -288,6 +288,8 @@ class CriteriaListTest(TextCase):
             ("7", "One acceptance section for each issue."),
             ("8", "Two issues that cannot pass without each other are one member."),
             ("9", "One criterion says who can read a published result, and what is not in it."),
+            ("10", "A criterion on many texts names the cases of a table, or a rule that a script can "
+                   "count."),
         ])
         for point in points:
             with self.subTest(point=point[:40]):
@@ -2190,7 +2192,7 @@ class RunRulesTest(TextCase):
         skill = read("issue-flow-pm/SKILL.md")
         for start, end in [
             ("**One carve-out: anything under `docs/specs/`", "\n"),
-            ("8. **Keep the spec honest**", "9. "),
+            ("**Keep the spec honest, before the stack and before step 1**", "**Record any decision"),
         ]:
             with self.subTest(place=start):
                 self.assert_rules(between(skill, start, end), [rule])

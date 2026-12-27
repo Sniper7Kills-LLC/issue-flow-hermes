@@ -3226,13 +3226,16 @@ one escalation. The second rework round uses `cards.py rework`. The changed file
    in the issue.
 8. Two issues that cannot pass without each other are one member.
 
+Section 12.97 adds point 10: a criterion on many texts names the cases of a table, or a rule that a script can count.
+
 The PM reads each criterion of a member against this list before the first launch. When a
 criterion breaks a point, the PM rewrites it in the issue body and posts a decision comment. The
 form changes, and the demand stays. Another demand is a product question.
 
 **What a failed check leads to** (Stage C1 step 1c):
 
-1. A ruling or a changed criterion goes into the issue body and into the next check brief. A
+1. A ruling or a changed criterion goes into the issue body and into the next check brief. When the body cannot be written
+   back, it goes into a comment (12.97). A
    decision is never a verdict. After a change of a criterion, the check that did not say `met`
    runs again, also on the same commit. The PM archives its card first, because `cards.py check`
    returns the old card of the same commit until then. When the new text demands more than the
@@ -3266,7 +3269,8 @@ form changes, and the demand stays. Another demand is a product question.
      for it?
 
 So a failed check leads to these steps, in this order. Before each step, the PM asks whether a new check of the same
-commit is enough (12.87). When it is enough, the PM runs that check. Then it takes none of the steps:
+commit is enough (12.87). When it is enough, the PM runs that check. Then it takes none of the steps. When the member comes
+back for the second or the third time, section 12.97 has one more step before the next one:
 
 | State | Next step |
 |---|---|
@@ -3331,7 +3335,7 @@ time of writing: a second rework round.
 
 12.60 extends these rules: the merge of a batch names the tested head, and the promotion to live has
 rules of its own. Section 12.87 adds the audit of the parts before the stack and step 1. It also adds the
-epic that stays open.
+epic that stays open. Section 12.97 adds the spec writes and the quick tests before the stack and step 1.
 
 **Phase 0 step 6** asks whether the build command of the deploy runs somewhere without
 credentials, in CI or locally. When it does not, the PM files an issue: a guard that guards
@@ -4607,7 +4611,8 @@ The output is `{"card", "requeued": true}`. The command writes nothing on the fo
 **PM texts.**
 
 - The PM skill (Stage C) says to pass `--seen` from one wait to the next, and to run
-  `requeue` for the reason `held`. It names the two direct pushes that the Hard rules allow.
+  `requeue` for the reason `held`. It names the direct pushes that the Hard rules allow. They
+  were two, and 12.97 makes them three.
 - It waits for a checker card with `cards.py wait`. That wait ends at the first card, so the
   second check needs one more wait.
 - It names `cards.py merge` where `merge` finishes a member.
@@ -5323,7 +5328,7 @@ This section extends 12.28 (a run without an operator) and 12.36 (projects of on
   with the stage and the open questions, and ends the run. Phase 0 step 4 names this rule.
 
 **The copy of the main plan** (`project-review`, `references/spec-maintenance.md`, and the
-filing gate and Stage C2 step 8 of the PM skill). A wrong
+filing gate and Stage C2 of the PM skill, before step 1, 12.97). A wrong
 text in `docs/specs/program/` is no `type:spec-update` issue of this repository. The change
 goes to the owner of the idea (12.36, rule 4).
 
@@ -6487,7 +6492,7 @@ the plugin version does not change.
    function at the base branch and quotes what is there.
 
 **Criteria** (`references/criteria.md`). Point 9: one criterion says who can read a published result,
-and what is not in it. It has one bad and one good example. No text of a skill names eight points.
+and what is not in it. It has one bad and one good example. No text of a skill names eight points. 12.97 adds point 10.
 
 **The merge of a batch** (Stage C2 step 5). The merge names the head that was tested. On GitHub the
 merge gets `--match-head-commit <sha>`. GitHub refuses it when the head is another commit. Then the PM
@@ -11185,7 +11190,8 @@ and of `references/forge.md` only. No script and no plugin changes, and the plug
 - A criterion that was wider than its rule failed twice.
 - All checks of the members were green, and the parts together had faults.
 
-The numbers in the table are the numbers of the findings of that run.
+The numbers in the table are the numbers of the findings of that run. Section 12.97 has the rules of the next run. It also
+changes some of the sentences below.
 
 **Behaviour.** Each rule stands at the step where the PM needs it. "S" is `skills/issue-flow-pm/SKILL.md`. The other
 files are in `skills/issue-flow-pm/references/`.
@@ -11242,7 +11248,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
   - The merge is the fix of a red base. It comes first, also when a waiting member calls what the fix changes. Then each
     waiting member merges the new base. Its checks run at its new head.
 - Row 42 gives no right to a refused command. When the policy refuses the command to the PM, too, the criterion stays
-  `unclear`.
+  `unclear`. Section 12.97, rule 6, has the next step.
   The runbook of the checker does not change, because the line in the brief tells it what to write.
 - Before a new check of the same commit, the PM archives the card of the old check. Until then, `cards.py check` returns
   the old card. Rows 42 and 45 both need this step. In a card, a new key replaces it (12.89).
@@ -11655,7 +11661,8 @@ work to a session that does not exist.
   Only one browser card may run, and Hermes refuses the list that shows it. The operator gets the exact command and the
   brief. An auditor card and a scribe card drive no browser, and `cards.py review-card` reads the list only for an
   explorer card. So the PM card makes both with `kanban_create`. The file has their parameters.
-- **The audit of the parts of a batch.** Section 12.87 adds an auditor card for it. The PM card makes this card, too.
+- **The audit of the parts of a batch.** Section 12.87 adds an auditor card for it. The PM card makes this card, too. The
+  same holds for the audit of one kind of fault (12.97).
 - **When a scribe card is made.** The PM card makes it when the results of the explorer cards are there. After a later
   exploration or for a re-run, it makes a new one, with the next round in the title and in the key. The tree and the
   branch are the ones of `cards.py review-card`, and the card gets the tree as `dir`.
@@ -12667,7 +12674,133 @@ The plugin version does not change: 12.91 raised it for this epic.
 
 ### 12.97 The rules that the PM run of 2026-12-27 lacked
 
-Reserved for issue #211. Not built yet.
+Issue #211. This section extends 12.29, 12.30, 12.48, 12.60, 12.87, 12.89 and 12.103. It is text of the PM skill, of the
+worker skill and of `references/forge.md` only. No script and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM session on each machine, and everyone, because this repository is public; must not see: names of
+machines, people, customers, channels or projects of the owner. The new text has none of them.
+
+**Cause.** The PM run of 2026-12-27 lost time in ways that the skill did not name:
+
+1. One command name in a text changed the scan of the whole package from `safe` to `caution`. Both checks of the member
+   were green. The scan ran only at the batch gate, so it cost a fix card and a second full suite.
+2. A text test failed after ten minutes of the full suite. A parked member had taken the last heading away.
+3. Both checkers said `unclear` for a criterion on the width of a page. Nobody had seen a gap of 200 pixels.
+4. A page with states came back five times, each time for a failure after a failure.
+5. An audit after the last round found eight states at once. Each round had found one.
+6. 12.87 says that the PM runs what a checker cannot run. No text named the next step when the policy refuses the PM, too.
+7. "No two sentences contradict each other", over 1700 lines, was green for one checker and unmet for the other one in
+   each of twelve rounds. Each time, it was a new, rarer place.
+8. One issue had the texts of a page, and another one had the table of its states. Neither could be right alone. Six
+   rounds went by before the PM made one member of them.
+
+**Behaviour.** Each rule stands at the step where the PM needs it. "S" is `skills/issue-flow-pm/SKILL.md`. The other files
+are in `skills/issue-flow-pm/references/`.
+
+| # | Rule | Place | Without the tool |
+|---|---|---|---|
+| 1 | The PM runs a scan or another check of the whole package at the head of each member that can change its result. It does so before the criteria checks of that member | S, Stage C1 step 1c. `criteria.md`, "A check of the whole package" | The criteria checks start. The pull request into dev names the check under "not run" |
+| 2 | At a batch gate, the tests that take seconds run first, on the merged tree | S, Stage C2, before the stack and step 1, and Stage C1 step 4b. `batching.md`, "The quick tests come first". `worktrees.md`, "Suite runs" | The suite runs first |
+| 3 | For a member whose main work is how a screen looks, the PM gives the checkers pictures of the page. They show the head that the checkers read, at the widths of the criterion | S, Stage C1 step 1c. `criteria.md`, "Pictures of a page" | The pull request has the line `Not seen: <page> at <width> pixels.` |
+| 4 | An issue about a thing with states has the table of all its states before the launch. One row is the state "the answer is not there" | S, Stage B step 3. `criteria.md`, "An issue about a thing with states" | No tool is needed |
+| 5 | A member comes back for the second time with a new gap of the same kind. Then an audit of that kind runs before the next repair | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again". For a PM in a card: `headless-card.md`, "Make an auditor card or a scribe card" | The PM reads the code for that kind of fault itself |
+| 6 | Nobody here can run the proof of a criterion. The member does not merge on it. The PM looks for another proof of the same demand. Without one, the criterion moves into an issue of its own. A criterion on security or on data that can be lost never moves | S, Stage C1 step 1c and "Unattended run" point 2. `criteria.md`, "A proof that cannot run here" | This rule is the case without the tool |
+| 7 | A criterion on many texts names the cases of a table, or a rule that a script can count | S, Stage B step 3. `criteria.md`, point 10 | No tool is needed |
+| 8 | A member comes back for the third time. Then the PM looks for a second issue that it needs, and makes one member of the two | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again" | No tool is needed |
+
+**Exact texts.**
+
+- The line for a picture in a check brief, indented under its criterion:
+  `The PM made this picture of <page> at <sha>, <width> pixels wide: <absolute path>. Look at it.`
+- The line on the pull request when no browser can run: `Not seen: <page> at <width> pixels.`
+- The `conventions` of the audit of one kind: `Report only faults of this kind: <kind>. Report each place.`
+- The first line of a comment with a changed criterion: `Criterion <n> now reads:`
+- The comment for a criterion that moves away: `Criterion <n> is now issue #<m>.`
+
+**Limits of the rules.**
+
+- A member that goes back because of a scan uses no rework round, because no criterion failed. When the base has the same
+  bad result, the rule for a red base of 12.29 holds.
+- A fix pull request has no criteria check. The PM runs the check of the package before its merge.
+- The audit of rule 5 is not the audit of the parts of 12.87. That one looks between the members, this one at one member.
+  The failed check decides the next step, and the audit does not. When no repair follows, there is no audit.
+- A member comes back when step 1b or a failed check sends it back. A new check of the same commit does not count.
+- Another proof of rule 6 does nothing that the policy refused. When the branch does not have that proof, the criterion
+  goes back in a rework round.
+- The issue of rule 6 and the joined issue of rule 8 hold demands that are accepted already. The filing gate does not bind
+  them, and they do not count as `filed`.
+- The joined issue of rule 8 is a new member. Its rounds and its escalation count from zero. The two old issues close.
+- In a session of a card, no browser runs. So the PM there uses the case without a browser.
+
+**The leftovers of the checks of 12.87 and 12.103.** Each one was two sentences with a different next step, or a step that
+could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
+
+| # | Leftover | Place | The text that holds now |
+|---|---|---|---|
+| 1 | Stage C2 step 8 committed "with the batch" after the merge | S, Stage C2, before the stack, and step 8. `batching.md`, batch gate checklist. `spec-maintenance.md` | "**Keep the spec honest, before the stack and before step 1**". The commit goes to the integration branch before step 1. A later decision goes into the next batch |
+| 2 | "Deploy failed" step 1 commented a cause that step 2 finds | S, "Deploy failed" steps 1 and 2 | Step 1: "Comment the verdict of the watch or of the verifier." Step 2 reads the logs: "Then comment these three on the tracking issue." |
+| 3 | Stage C2 step 7 looked for a label that step 6 removed | S, Stage C2 step 7 | "run `cards.py finish` on it when its pull request is merged" |
+| 4 | `batching.md` point 4 and Stage C2 step 3 differed on a base that is red without the change | S, Stage C2 step 3. `batching.md`, batch gate checklist, point 4 | The fix worker repairs a failure that dev has, too. The tracking issue gets `status:blocked` only when no change of code can repair the failure |
+| 5 | The filing gate and the hard rule differed on a documentation commit to the integration branch | S, "Hard rules", the rule on direct pushes, and Stage C2 step 4 | "Three narrow direct pushes are part of this loop". One is "the documentation and spec writes on the integration branch, before CI or the suite tests it" |
+| 6 | Phase 0 step 12 opened a hotfix for each failed deploy | S, Phase 0 step 12 | With a comment `needs human input:`, the PM opens no hotfix issue. Without one, it does "Deploy failed" steps 2 and 3 |
+| 7 | "Never merge with red checks" had no exception for a CI that never ran | S, "Hard rules", and Stage C1, "Standalone/hotfix". `session-config.md`, "prAuthority — the merge gate". `references/forge.md`, "Safety" | "The one exception is a check that is red, and whose CI never ran. There, the local gate of Stage C2 step 3 counts." |
+| 8 | `references/forge.md` showed `--squash --delete-branch` for the merge of a batch | `references/forge.md`, the merge rows and "Never let a merge write its own commit message". S, Stage C2 step 7 | `--merge` with `--match-head-commit <sha>`. "**A merge deletes no branch.**" |
+| 9 | Without CI, a member with `ci: run` had no way to finish | Worker, runbook step 5, the text on `ci: run` and the return contract. `issue-worker.md`. `session-config.md`, "prGranularity — batch vs per-issue" | "Run the full local suite, as for `ci: skip`." "A green suite is enough for `ready-to-merge`." |
+| 10 | Triage writes no comment on an issue that nobody accepts any more, and Stage A step 4 recorded an answer there | S, Stage A step 4 and Stage C1, `needs-feedback`. `collaboration.md`, "An answer for an issue that is not accepted" | "With `accepted: false`, post no comment there. Keep the answer in your block of the `flow:status` issue." |
+| 11 | The worker had to answer each thread of a bot and each CI annotation, and `trusted_text.py` gives neither | Worker, runbook step 4 and the return contract. S, Stage C1 step 1 | "**Address every PR thread that `trusted_text.py` gives for your PR**". An item in `heldBack` does not count. A CI failure is read in its log |
+| 12 | A corrected criterion goes into the issue body, and `--raw` gives no body of an author without write access | `criteria.md`, "When the body cannot be written back". S, the introduction and Stage C1 step 1c. `operator-answers.md`, "A decision that changes the plan". Worker, "Acceptance criteria are your definition of done" | The whole criterion goes into a comment `Criterion <n> now reads:`. It holds for the worker and for each check brief |
+| 13 | After a new acceptance at the merge gate, `cards.py rework` left `status:ready` | S, Stage C1 step 1c. `headless-card.md`, "Send a worker back" | "`cards.py rework` sets no label, so run `forge.py status-set <n> status:in-review` directly after it." |
+
+**Older sentences that changed.** The table of the leftovers has the new text of each row that names a number.
+
+| Place | Before | After |
+|---|---|---|
+| S, Stage C2 step 8 | "8. **Keep the spec honest**" and "Commit it all with the batch." | Leftover 1. Step 8 is now "**Carry the late decisions over.**" |
+| `spec-maintenance.md`, mechanisms 1 and 3, and the table of the feature status | "Commit it with the batch.", "(SKILL.md C2 step 8)" and "its last issue closes at a batch gate" | Leftover 1. "the batch at the gate closes its last issue" |
+| S, "Deploy failed" step 1 | "Comment the cause, the failing step, and the log excerpt." | Leftover 2 |
+| S, Stage C2 step 7 | "run `cards.py finish` on it when its issue is `status:batched`" | Leftover 3 |
+| `batching.md`, batch gate checklist, point 4 | "CI red for pre-existing/base reasons → `blocked`." | Leftover 4 |
+| S, "Hard rules", the rule on direct pushes | "Two narrow direct pushes", with "the committed run-configuration/spec-bookkeeping writes (Phase 0 step 11, C2 step 8)" | Leftover 5 |
+| S, Stage C2 step 4 | "none of the two direct pushes" | "none of the direct pushes" |
+| S, Phase 0 step 12 | "never opened → open it now" | Leftover 6 |
+| S, "Hard rules" | "Never merge with red checks or unresolved threads." | The same, with the exception of leftover 7 |
+| `references/forge.md`, "Safety" | "A red check is a fix worker, never a flag." | The same, and a sentence on a CI that never ran |
+| `references/forge.md`, the merge rows | "`--squash --delete-branch`", "`--merge --delete-branch`" and "folded into `--delete-branch`" | Leftover 8 |
+| S, Stage C2 step 7 | "The merge did it already if `--delete-branch`." | "The merge did it already when the repository deletes merged branches." |
+| Worker, the text on `ci: run` | "and you watch provider CI." | The same, and: "In a repository with no CI, the full local suite takes its place." |
+| Worker, the return contract | "provider CI when `ci: run`", "required when ci: skip" and "all threads resolved" | Leftovers 9 and 11 |
+| `issue-worker.md`, the brief and the schema | "watch provider CI" and "(required when ci: skip)" | Leftover 9 |
+| S, Stage A step 4 | "**Answered** → record the answer as an issue comment" | Leftover 10 |
+| `collaboration.md`, the table of comments | "Record the answer as your own comment" | The same, after the look at `accepted` |
+| S, Stage C1, `needs-feedback` | "record it on the issue first" | "record it on the issue first, as Stage A step 4 says" |
+| Worker, runbook step 4 | "**Address every PR thread** — yours, humans', bots', CI annotations." | Leftover 11 |
+| S, Stage C1 step 1 | "all PR threads resolved" | The same, and which threads count |
+| S, the introduction | "(You change a criterion only in the issue body itself: Stage B step 3 and Stage C1 step 1c.)" | The same, and the comment of leftover 12 |
+| `criteria.md`, "After a verdict" | "Correct the text of the criterion in the issue body." | The same, and the link to the comment of leftover 12 |
+| `criteria.md`, "After a verdict" | "The criterion then stays `unclear`." | The same, and the link to the steps of rule 6 |
+| `collaboration.md`, the exception for acceptance criteria | "Quote them in a brief, on a card and in a verdict" | The same, and a changed criterion in a comment or in the issue that takes it over |
+| S, Stage C1 step 1c, a new acceptance | "send the card back with `cards.py rework`, because the text changed." | The same, and leftover 13 |
+| S, Stage C1 step 4b | "push a fresh trigger commit now." | "first run the quick tests (C2, before step 1). Then push a fresh trigger commit." |
+| S, Stage C2, the stack | "Run the suite once, on the top branch." | Before it: "Run the quick tests on the top branch." |
+| S, "Escalation to the strong tier" | "There are two triggers, and no others:" | The same, and the look of rules 5 and 8 before each one |
+
+The sentences of 12.29, 12.30, 12.48, 12.60, 12.87, 12.89 and 12.103 on these points name this section.
+
+**The words of 12.66.** The new text gives no order to change a file that tells agents how to work, and it names no such
+file.
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- `PmRunRules2Test`: at least one whole sentence for each of the eight rules, in the section where the rule stands. Each
+  link to a new part has a target. The rules with a scan, a browser or an auditor have the case without it. For each
+  leftover, the text that holds now, and the old text is gone. This section has one row for each rule and each leftover.
+- `CriteriaListTest`: the ten points. No text of a skill names eight or nine points.
+- `RunRulesTest`: the rule on `docs/specs/program/` stands in the new part of Stage C2.
+- `PmRunRulesTest`: the trigger of a complete batch comes after the quick tests.
+
+`tests/test_cards.py` `PmTexts` has the new form of the sentence on the direct pushes.
+
+`python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
 
 ### 12.98 The Projects page reads the card counts from the board file
 
@@ -12915,7 +13048,8 @@ Its reader is the operator, so this section does not change it.
   the number, the author, the URL and the `reason` in the digest. The card stays `blocked`.
   - A person with write access then adds `status:ready`. The PM sends `The issue is accepted again. Read it again.` to the card with `cards.py answer`.
   - When the PM sees the end of the acceptance at the merge gate, it starts no check. The label, the comment and the digest are the same. The card stays in
-    `review`, so the PM sends it back with `cards.py rework` after the new acceptance.
+    `review`, so the PM sends it back with `cards.py rework` after the new acceptance. Then it sets `status:in-review`, because
+    `cards.py rework` sets no label (12.97).
 - The criteria in the brief of a checker come from the output of the script. The checker itself reads no issue and no pull request, as before.
 - All sessions of a machine share one login with write access. A comment with the words of a stranger becomes trusted text. So a session gives the
   number and the URL, and never the words. The one exception is the acceptance criteria of an accepted issue, as the script prints them. They can stand in

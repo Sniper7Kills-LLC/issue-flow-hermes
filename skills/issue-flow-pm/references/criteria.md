@@ -48,6 +48,60 @@ again before the first launch (SKILL.md, Stage B step 3).
    - Bad: The hand-off copies the plan into each repository.
    - Good: The hand-off copies the plan only into private repositories. A public repository gets
      no file of the plan.
+10. **A criterion on many texts names the cases of a table, or a rule that a script can count.**
+    Without one of them, each check finds a new, rarer place, and the criterion has no end.
+   - Bad: No two sentences of the manual contradict each other.
+   - Good: The manual gives one next step for each of these cases: a refused card, an expired card,
+     a lost card.
+
+## An issue about a thing with states
+
+A page, a job and a connection are things with states. Before the launch, such an issue has a table
+of all its states:
+
+- Each row names one state, and what the user sees or gets in it.
+- One row is the state "the answer is not there".
+- Each action has a row for its failure, and a row for a failure after that failure.
+
+Put the table into the criterion that tests it, because the checker gets no other text of the issue.
+When nobody has decided what a state shows, ask. That is a question of the product (SKILL.md, Stage A
+step 4).
+
+## Before the checks of a member
+
+### A check of the whole package
+
+A repository can have a scan or another check that reads the whole package. One word in one file can
+change its result. A member can change it when the check reads a file that the member changes.
+
+- Run the check at the head of each such member, in a detached worktree.
+- Run it before the criteria checks of that member.
+- When the result is worse than at the base, start no criteria check. Send the member back to its
+  worker with the output. No criterion failed, so this is no rework round.
+- When the base has the same bad result, the base is red (SKILL.md, Stage C1 step 1c).
+- A fix pull request has no criteria check. Run the check of the package before its merge.
+
+**Without the check.** When the repository has no such check, go on with the criteria checks. When the
+policy refuses the check, or it cannot run here, go on, too. Then name it under "not run" on the pull
+request into dev. When a criterion demands the check, use
+[A proof that cannot run here](#a-proof-that-cannot-run-here).
+
+### Pictures of a page
+
+The main work of a member can be how a screen looks. Give the checkers of such a member pictures of
+the page.
+
+- Before you start a browser, look for a verify card that runs (SKILL.md, Stage D). Only one agent
+  drives a browser at a time.
+- Make the pictures yourself, at the head that the checkers read. Use no picture of the worker.
+- Make one picture for each width that a criterion names.
+- Save the pictures outside the repository.
+- Name each picture in each check brief, as an indented line under its criterion:
+  `The PM made this picture of <page> at <sha>, <width> pixels wide: <absolute path>. Look at it.`
+
+**Without a browser.** Write this line on the pull request of the member:
+`Not seen: <page> at <width> pixels.` Then start the checks without pictures. For a criterion that
+stays `unclear`, use [A proof that cannot run here](#a-proof-that-cannot-run-here).
 
 ## After a change of the issue
 
@@ -69,7 +123,8 @@ condition is wider than its rule, and correct code fails it.
 **The criterion was not exact, and the behavior follows the rule of the issue.** The worker has
 nothing to repair.
 
-- Correct the text of the criterion in the issue body.
+- Correct the text of the criterion in the issue body. When you cannot write the body, see
+  [When the body cannot be written back](#when-the-body-cannot-be-written-back).
 - Write the decision and its reason on the issue.
 - When no other criterion of the verdict fails, check the same commit again with the new text. A
   verdict that met the stricter text stays. See SKILL.md, Stage C1 step 1c.
@@ -80,12 +135,105 @@ nothing to repair.
 
 - Run the same command yourself, in a detached worktree at the same commit. When the
   policy refuses the command to you, too, do not get the same result another way. The criterion then
-  stays `unclear`.
+  stays `unclear`. Go on with [A proof that cannot run here](#a-proof-that-cannot-run-here).
 - Write the whole output and the exit code to a file outside the repository. Leave no line out.
 - Name the file in the next check brief, as an indented line under its criterion:
   `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that
   the PM ran it.`
 - Add no opinion and no claim of the worker. The checker reads the output and gives the status.
+
+## A proof that cannot run here
+
+The policy refuses a command to you, too, or nothing here can run it. The criterion stays `unclear`.
+Do not merge the member on it. Take the first of these three steps that fits.
+
+**1. Another proof of the same demand can run here.** An example is a test with a local server in
+place of a call to the live service. The other proof does nothing that the policy refused.
+
+- Write the other proof into the criterion.
+- When the branch has that proof already, check the same commit again.
+- When the branch does not have it, send the criterion back in a rework round. Without a round that is
+  left, go on with step 2 or 3.
+
+**2. There is no other proof, and the criterion is on security or on data that can be lost.** Never
+move such a criterion away. The member waits:
+
+- Park the proof as an operator step (SKILL.md, *Unattended run* point 4).
+- Set `status:blocked` on the member, with a comment that names the step. Free the slot.
+- When the result is there, set `status:in-review`. Then check again, with the result in the brief.
+
+**3. There is no other proof, and the criterion is on something else.** The proof is an operator step
+with an issue of its own:
+
+- Create an issue that holds only this criterion, with `status:blocked`. In the batch of an epic, link
+  it to the epic.
+- Park the step. The parked text names the new issue.
+- Take the criterion out of the member. Its issue names the new one.
+- Name the step under "not run" on the batch pull request. Without a batch, use the pull request of the
+  issue.
+- Check the rest of the member again at the same commit. A verdict that met the rest stays.
+
+The demand stays open in the new issue, so this does not make the criterion narrower. The filing gate
+does not bind that issue, and it does not count as `filed`. When the result shows the demand, close the
+issue. When the result shows a fault, set `status:ready`.
+
+## When a member comes back again
+
+Count how often step 1b or a failed check of SKILL.md Stage C1 sends the member back. The findings on
+its issue show the number. A new check of the same commit does not count.
+
+### The second time: an audit of one kind of fault
+
+The second failed check can have a new gap of the same kind as the first. An example is one more state
+without a text. Then an audit of that kind runs before the next repair:
+
+- Make a checkout at the head of the member:
+  `git worktree add --detach .worktrees/audit_<n> <head SHA>`.
+- Write the brief of the `issue-flow-auditor` runbook. `repo` is that checkout, and `recentWork` is the
+  member with its criteria.
+- Its `conventions` are: `Report only faults of this kind: <kind>. Report each place.`
+- For the card, use points 3 and 4 of [The audit of the parts](batching.md#the-audit-of-the-parts), with
+  a `<slug>` of its own.
+- Remove the checkout with `git worktree remove .worktrees/audit_<n>`.
+- Put each finding that breaks the failed criterion into the findings for the worker.
+- Put each other finding through the filing gate.
+
+The failed check decides which step comes next: a rework round, the `standard` tier or the escalation.
+The audit does not change that. When no repair follows, run no audit. This audit looks at one member,
+and the audit of the parts looks between the members.
+
+**Without an auditor card,** read the code for that kind of fault yourself. Then write the same list.
+
+### The third time: a second issue that it needs
+
+Look again for point 8 of the list above. Read the other open issues of the batch, and each issue that
+the failed criterion touches. Can this issue pass only after a change of the other one, and the other
+one only after a change of this one? Then make one member of the two, before you escalate and before
+you set `status:blocked`:
+
+- Create one new issue with the criteria of both. Its rounds and its escalation count from zero.
+- Plan it as a new member of the batch, with an addendum to the cross-check (SKILL.md, Stage B step 4).
+  The plan names both old branches and what to take from each.
+- Stop the cards of the two old issues (SKILL.md, Stage A0 step 3).
+- Close their pull requests.
+- Close the two old issues with `forge.py close <n> --reason not-planned --body-file <file>`. The
+  comment names the new issue.
+
+The filing gate does not bind the new issue, and it does not count as `filed`. When there is no such
+second issue, go on with the step that SKILL.md Stage C1 step 1c gives.
+
+## When the body cannot be written back
+
+`trusted_text.py --raw` prints no body of an author without write access. Never write such a body back.
+Instead, write each changed criterion into a comment of its own on the issue:
+
+- The first line is `Criterion <n> now reads:`. `<n>` is the number of the criterion in the issue.
+- Below it comes the whole criterion, not only the change.
+- A new criterion gets the next free number.
+- For a criterion that moves away, the comment is `Criterion <n> is now issue #<m>.`
+
+The newest comment on a number holds for the worker and for each check brief. This section wins over
+each sentence that changes the body of an issue.
 
 ## When a criterion breaks a point
 

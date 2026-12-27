@@ -264,6 +264,10 @@ Batch complete = every member `status:batched` or terminally parked.
   Entangled → hold the batch and surface per the feedback policy.
 - **When the members call each other or share code, audit the parts together** before step 1.
   Do it before a stack, too. See [The audit of the parts](#the-audit-of-the-parts).
+- **The spec and the decision records come before step 1, too** (SKILL.md Stage C2). Commit them to the
+  integration branch with `[skip ci]`.
+- **Then run the quick tests** on the merged tree. See
+  [The quick tests come first](#the-quick-tests-come-first).
 - **More than one finished batch waits: stack them** before step 1 (SKILL.md Stage C2).
   Merge each integration branch into the next one. Run the suite once on the top one.
   In a repository with CI, then start CI for all of them. Without CI, run the suite on each lower
@@ -330,7 +334,11 @@ Batch complete = every member `status:batched` or terminally parked.
    and squash-merges. Interim commits may `[skip ci]`. In a repository with CI, the re-trigger
    after the merge (point 2) re-runs it.
 
-   CI red for pre-existing/base reasons → `blocked`. With no CI, the fix PR's
+   A failure that dev has without the batch, too, goes to the same fix worker. Say so on the batch PR.
+   When no change of code can repair the failure, set `status:blocked` on the tracking issue. A comment
+   names the cause.
+
+   With no CI, the fix PR's
    independent check is a suite run at its head; no checker card.
 5. Conflict vs dev (another batch landed first) → resolve once here; semantic → park.
    A mechanical conflict goes to a fix worker, never to the PM's hands: `cards.py launch
@@ -397,6 +405,21 @@ operator step (SKILL.md, *Unattended run* point 4).
 **An issue with no batch closes at its own merge** (SKILL.md Stage C1, "Standalone/hotfix"). Stage D
 puts its labels on that closed issue. When it was the last open child of an epic, use the table for
 the epic at once.
+
+## The quick tests come first
+
+Some tests take seconds, and the full suite takes minutes. The quick ones find many faults of a merge.
+An example is a heading that is gone because its member is parked.
+
+- Take the tests that need seconds. A scan of the whole package is one of them when it is quick.
+- Make a detached worktree at the integration head ([worktrees.md](worktrees.md#suite-runs)).
+- When dev has commits that the head does not have, merge dev into that worktree. Push nothing from it.
+  A conflict there is the conflict of SKILL.md Stage C2 step 4: do that step first.
+- Run the quick tests there yourself. They need no child, because their output is short.
+- When one is red, start no suite and push no trigger. A fix worker repairs it (SKILL.md Stage C2 step 3).
+- Run them again on each new head, before its suite or its trigger.
+
+When the project has no test that takes seconds, start with the suite.
 
 ## The audit of the parts
 

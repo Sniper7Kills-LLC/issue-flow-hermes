@@ -248,7 +248,8 @@ Stage C2 step 3).
 
 When the gate is a local suite run (no CI in the repo, or CI that did not run), make a
 detached worktree of the integration branch and let one `delegate_task` child run the suite
-in it:
+in it. At a batch gate, first run the quick tests
+([batching.md](batching.md#the-quick-tests-come-first)):
 
 ```bash
 python3 ${HERMES_SKILL_DIR}/scripts/worktree.py create --project . --task suite_<n> --detach <remote>/<integration-branch>

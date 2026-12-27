@@ -19,7 +19,7 @@ mechanism; suggest it rather than absorbing planner-scale edits into the loop.
 
 **1. Changelog line — every scope decision, immediately.**
 
-Cheap, always. At the batch gate, append to `docs/specs/spec.md` § Changelog:
+Cheap, always. At the batch gate, before the batch PR is open, append to `docs/specs/spec.md` § Changelog:
 
 ```markdown
 - 2026-07-27 — Batch #42 shipped without the CSV export sub-issue (#57). #57 is parked on
@@ -37,7 +37,8 @@ mandatory edit for every member, and every batch then conflicts by construction.
 
 One entry per decision, dated, naming the issue or PR. Write it in STE
 ([ste.md](../../../references/ste.md)): one sentence per fact, active voice, present
-tense. Commit it with the batch. This is an audit trail, not a rewrite — it tells the next
+tense. Commit it to the integration branch of the batch, before the batch PR is open. A later decision
+goes into the next batch (SKILL.md Stage C2 step 8). This is an audit trail, not a rewrite — it tells the next
 reader that the spec and reality diverged here, and why.
 
 **2. `type:spec-update` issue — when documented behaviour actually changed.**
@@ -89,7 +90,7 @@ durable record — an Architecture Decision Record:
   `superseded by NNNN`), `## Context` (the forces, with issue/PR links), `## Decision`
   (one sentence, active voice), `## Consequences` (what this rules out, what it commits
   the project to). STE throughout.
-- Written by the PM at the batch gate (SKILL.md C2 step 8), committed with the batch's
+- Written by the PM at the batch gate (SKILL.md Stage C2, before step 1), committed with the batch's
   other spec bookkeeping — never rewritten later; a reversed decision gets a new ADR
   that supersedes the old one.
 - What earns one: a decision that would be re-litigated by someone who cannot see this
@@ -104,7 +105,7 @@ Feature files carry `status: planned | issued | built`:
 |---|---|---|
 | (new) → `planned` | project-planner | the feature is written into the spec |
 | `planned` → `issued` | spec-to-issues | its issues are created (records their numbers) |
-| `issued` → `built` | the PM | its last issue closes at a batch gate |
+| `issued` → `built` | the PM | the batch at the gate closes its last issue |
 
 Advance the status at the batch gate along with the changelog line. This is what lets a
 later planning wave re-run `project-planner` and `spec-to-issues` without re-issuing
