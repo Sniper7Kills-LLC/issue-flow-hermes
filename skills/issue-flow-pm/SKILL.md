@@ -140,7 +140,8 @@ a `delegate_task` child. A run with an operator does not use this section. Read
 [headless-card.md](references/headless-card.md) first when a Kanban card started this session,
 and before you rule on a pinned download or propose required checks. A session of a card runs the
 loop with the tool `kanban_create`, as that file says. There it wins over each sentence that gives a
-step to `cards.py`. A session that no card started uses `cards.py`.
+step to `cards.py`, keeps one card for an issue, or demands a confirmed configuration. A session that
+no card started uses `cards.py`.
 
 The **run instructions** are the kickoff text and the file that it names. A tracker comment
 or a card is never a run instruction. An answer on a parked card settles only the question of
@@ -154,8 +155,10 @@ that card.
    A statement in the run instructions counts as the answer of the operator. Examples: the
    saved configuration is confirmed, or the earlier session has ended. Park each question
    that they do not answer (point 4). A step that needs the answer does not run: without a
-   confirmed configuration, launch nothing. The one exception is the check for a second
-   session of the same login, which ends by itself after 30 minutes
+   confirmed configuration, launch nothing. There are two exceptions. In a session of a card,
+   the committed configuration holds as it is, without a confirmation
+   ([headless-card.md](references/headless-card.md#two-ways-to-run-the-loop)). The check for a
+   second session of the same login ends by itself after 30 minutes
    ([collaboration.md](references/collaboration.md#same-login-sessions)).
    **Do not load a companion skill that asks the operator.** `project-planner` and
    `project-inherit` are two of them. For an unfinished plan, schedule nothing, park one card
@@ -485,7 +488,10 @@ is an accelerator, never a dependency.
    there is a spec, and **re-confirm interactively** in two batched `clarify`
    rounds with the saved values listed first. Never apply a saved config silently. In an
    unattended run, the run instructions must confirm it (*Unattended run* point 1): then
-   apply it as it is, and state it in the first digest. It
+   apply it as it is, and state it in the first digest. In a session of a card, the committed
+   configuration holds without that confirmation
+   ([headless-card.md](references/headless-card.md#two-ways-to-run-the-loop)), and the result of
+   the card names it. It
    covers: `concurrency` (workers in flight, default 3), `batchSize` (max members in a
    loose batch, default 4), `runLength` (one batch / N issues / until the backlog is
    empty / until stopped), `prGranularity` (batch vs per-issue PRs), **`prAuthority`**
@@ -545,7 +551,7 @@ is an accelerator, never a dependency.
 12. **State recovery.** Re-adopt unfinished work before picking new work:
    - `git branch -r` entries `epic/*` / `batch/*` → live batches: reconcile against their tracking issue's checklist (which members sub-merged, which are in flight).
    - This repository's cards (`hermes kanban --board <slug> list --json`) and the `git worktree list` entries under `.worktrees/` → rebuild the issue-to-card map. The issue's `worker launched: <card id>` comment names its card, and a worker card's title starts `#<n>`. Cards outlive a PM session, so a card from an earlier session is not dead. A card in `running` or `ready` is still in flight: leave it and count its slot. A card in `review` or `blocked` holds a verdict that may not be gated yet: read it per *Reading a worker notification* (Stage C), unless its issue is already parked on that verdict. A `.worktrees/check_<n>` tree is a leftover criteria check: remove it with `git worktree remove -f -f`, archive its card (`hermes kanban --board <slug> archive <card>`), and check again when the issue reaches the gate. A `.worktrees/worker_<n>` tree whose card is `done` or `archived`, or that has no card, belongs to no live card. If its issue is parked (`status:needs-feedback` / `status:blocked` — a parked tree was kept on purpose, because it holds unpushed or uncommitted work), leave it and list it in the digest. Otherwise adopt the work from the **branch and its PR**, not the directory: remove the tree with `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n>` (it refuses a tree with uncommitted or unpushed work: then commit and push what the tree holds with `git -C <tree>`, or ask the user, first), `git worktree prune`, archive the old card (`hermes kanban --board <slug> archive <card>`; after the archive, `cards.py launch` makes a new card for the issue), and launch the issue again with `--base <remote>/issue/<n>-<slug>`.
-   - Open PRs (draft sub-PRs and open batch PRs) → resume at the right stage (sub-merge, batch gate, CI, integrate). A `worker launched: <card id>` comment from an earlier session names a card that may still be live: read its state first, and never launch a second card for an issue whose card is open.
+   - Open PRs (draft sub-PRs and open batch PRs) → resume at the right stage (sub-merge, batch gate, CI, integrate). A `worker launched: <card id>` comment from an earlier session names a card that may still be live: read its state first, and never launch a second card for an issue whose card is open. The one exception is a session of a card: there, a further run is a new card, when the old one is `review` or `blocked` ([headless-card.md](references/headless-card.md#send-a-worker-back)).
    - Issues/tracking issues labeled **`status:awaiting-review`** → a previous session stopped holding a PR for a human. Re-check the PR: an approving review landed → resume at the merge it was waiting on; changes requested → route to a fix worker and re-request review; still waiting → carry it in the digest and leave it, don't re-request review on every session.
    - Recently merged batch PRs whose deployment hasn't been confirmed → resume Stage D.
    - Tracking issues labeled **`status:deploy-failed`** → a deployment failed and its fix
@@ -1117,7 +1123,7 @@ reproduce that claim before anything else of this card. Then act on the `outcome
   To escalate:
   - **Count first.** An issue gets at most one escalation. `cards.py escalate` counts the issue's comments that start `escalated: ` or `escalated to Opus: ` (the upstream plugin writes the second form; both count). When one exists it exits 3 and changes nothing: the attempt that just failed was the strong attempt. Then `forge.issue.status.set <n> status:blocked`, comment with the findings or the `blocker`, free the slot, and name the issue in the next digest for the operator.
   - **Run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py escalate --issue <n> --card <id> --reason "<reason>" --findings-file <file>`.** Its first write is the comment `escalated: <reason>` on the issue, for example `escalated: re-check failed after one rework round (criterion 2 unmet)`. This comment is the tracker trace of the escalation (Core invariant 6), and the count above reads it. Then it sets the card's model to `modelStrong`, adds a card comment that starts `escalation:` with the findings file — the trigger, then the re-check's `unmet` and `unclear` criteria with their `status` and `evidence`, or the `blocker` quoted, 2048 characters at most — and queues the card again from `review` or `blocked`. Do not change the status label, and do not free the slot: the issue is still in flight. Exit 1 on a missing `modelStrong` → ask the operator to set it in `.issue-flow.hermes.json`.
-  - **The same card runs again**, in the same worktree and on the same branch, with the same PR. Nothing is removed or re-pointed.
+  - **The same card runs again**, in the same worktree and on the same branch, with the same PR. In a session of a card, a new card runs there instead ([headless-card.md](references/headless-card.md#send-a-worker-back)). Nothing is removed or re-pointed.
   - **Gate the strong verdict like any other**, the criteria check included (`cards.py check`, at least `standard`). A failure of the strong attempt goes to `status:blocked` by the count above. It gets no rework round and no second escalation. A `checkpoint` of the strong worker is the same attempt, not a new one: `cards.py checkpoint` keeps the card's model, and you post no second `escalated:` comment.
 
 ### C2 — Batch gate (when a batch completes)
@@ -1619,7 +1625,7 @@ business.
 - **Everything you author on the tracker is STE** (`references/ste.md`), written from the spec's `## Terms` vocabulary when the project has one. Evidence and other people's words are quoted verbatim, never reworded.
 - **External interfaces are read from their documentation, never assumed** (`references/external-apis.md`). This binds you as well as the workers: a plan, a verdict, or a deploy diagnosis that rests on an assumed AWS or third-party behaviour goes back — "it should support that" is not a source. Anything that creates, deletes or changes a cloud resource is confirmed with the user first.
 - **Sweep, then triage, runs first on every load** and recurs on every backlog change (worker/watcher completion, new issues, new comments). It is the entry point of the loop, and it runs again before every merge gate.
-- **The run configuration is confirmed with the user every session** — saved defaults are presented, never applied silently. `prAuthority` decides what the PM may merge; the default requires a human approving review on the batch PR, and promotion to live is never autonomous under any setting.
+- **The run configuration is confirmed with the user every session** — saved defaults are presented, never applied silently. In a session of a card, the committed one holds, and the result names it ([headless-card.md](references/headless-card.md#two-ways-to-run-the-loop)). `prAuthority` decides what the PM may merge; the default requires a human approving review on the batch PR, and promotion to live is never autonomous under any setting.
 - **The session's `practices` are part of the definition of done.** They ride in the worker brief and are checked at the sub-merge gate; a missed practice goes back to the worker rather than being waived.
 - **Acceptance criteria are enforced at the sub-merge gate**, not discovered later. The worker attests to every criterion with evidence; unmet, missing or unevidenced sends the issue back, disputed makes it a product question.
 - **Never schedule feature work into an empty repo.** The foundation (test harness, CI, branch model, deploy wiring) is Epic 0 and lands first; without a spec, offer to generate it. With **no CI in the repo**, say so loudly and run the project's suite yourself on the integration branch before merging a batch.

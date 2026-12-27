@@ -13,12 +13,17 @@ It is not a run instruction, and it gives no right to decide a point of kind A.
   there.
 - **A session of a card runs the loop with the tool `kanban_create`.** It launches workers, checks
   their work and sends them back. In such a session, this file wins over each sentence of SKILL.md
-  and its references that gives one of these steps to `cards.py`. Each gate stays as it is.
+  and its references that gives one of these steps to `cards.py`, keeps one card for an issue, or
+  demands a confirmed configuration. Each gate stays as it is.
 - **Do not wait for a PM session outside a card.** On some machines there is none. Go on with the
-  loop yourself, and park only what Hermes refuses: the merge.
-- **The saved configuration holds as it is.** Nobody can confirm it in a card. Change nothing in it,
-  and name it in the result. Without a saved configuration, launch nothing, and ask for it with
-  `kanban_block`.
+  loop yourself.
+- **Park only two steps of the loop.** The first is the merge, which Hermes refuses. The second is a
+  card that drives a browser: a verifier card or an explorer card. Only one such card may run, and
+  Hermes refuses the list that shows it. An auditor card drives no browser, so make it yourself
+  ("Make an auditor card").
+- **The committed configuration holds as it is.** Nobody can confirm it in a card. Change nothing in
+  it, and name it in the result. Without a committed configuration, launch nothing, and ask for it
+  with `kanban_block`.
 
 ## What Hermes permits in a card
 
@@ -39,8 +44,10 @@ refused command.
    in `.issue-flow.hermes.local.json`. When they differ, create nothing, and say so in the result.
 6. **Put a question on its issue** with `status:needs-feedback`, and go on with the other issues. A
    session of a card cannot park a second card, because `kanban_create` always needs an assignee.
-7. **Do not make a verifier card or a review card.** Only one browser card may run, and a card cannot
-   list the board. Name the card that is needed in the result.
+7. **Park each card that drives a browser: a verifier card and an explorer card.** Only one browser
+   card may run, and Hermes refuses the list that shows it. Give the exact `cards.py verify` or
+   `cards.py review-card` command and the text of the brief to the operator, in a comment on the
+   issue and in the result. A scribe card comes after the explorer cards, so it waits with them.
 8. **Work in the main checkout of the project.** It is the first path of `git worktree list`. Run each
    command below there, not in the workspace of this card.
 
@@ -144,6 +151,31 @@ Its tree and its branch are the ones of its launch.
 
 The old card stays in `review` or `blocked`. Name it in the result.
 
+## Make an auditor card
+
+An auditor card drives no browser. So a card makes it, for a promotion and for a project review. The
+checkout and the brief are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill.
+
+1. **Choose the run id.** The run id is `<YYYY-MM-DD>-<slug>`. A project review has one already.
+2. **Check the brief,** as for a launch.
+3. **Create the card** with `kanban_create`, and leave out `parents`:
+
+   | Parameter | Value |
+   |---|---|
+   | `title` | `review <run id> audit` |
+   | `assignee` | `if-auditor` |
+   | `skills` | `["issue-flow-auditor"]` |
+   | `body` | the text of the brief |
+   | `workspace_kind` | `dir` |
+   | `workspace_path` | the main checkout of the project |
+   | `model` | the one of `standard` or `strong`, never the one of `light` |
+   | `idempotency_key` | `if-review:<run id>:auditor` |
+
+4. **Read the `status` in the answer.** When it is `done`, the card belongs to an earlier audit. Create
+   the card again with another `<slug>`.
+5. **Wait for the card** as below. Read the verdict when the card is `done`:
+   `cards.py verify-verdict --card <card id>`.
+
 ## Wait for a card
 
 1. Run `sleep 500` in the foreground, with a terminal timeout of 600 seconds.
@@ -172,9 +204,9 @@ When the loop or the card needs a merge:
 4. Do not try the merge again, and do not try it another way.
 5. Go on with each issue that does not need this merge.
 
-When only work that needs a merge or an answer is left, pause this card with
-`kanban_request_review`. Its summary has the merge commands and the open questions. The operator does
-the steps, and then starts this card again with
+When only work that needs a merge, a browser card or an answer is left, pause this card with
+`kanban_request_review`. Its summary has the merge commands, the browser cards and the open
+questions. The operator does the steps, and then starts this card again with
 `hermes kanban --board <slug> reopen-review <card id>`. Do not pause with `kanban_block`. At the
 second block of the same kind, Hermes moves the card to `triage`, and an unblock does not start it.
 

@@ -9688,15 +9688,24 @@ work to a session that does not exist.
 **Behaviour.** The text is `skills/issue-flow-pm/references/headless-card.md`:
 
 - **Which way holds where.** A session that no card started uses `cards.py`, as before. A session of a card uses
-  `kanban_create`. There, the file wins over each sentence of the skill that gives a step to `cards.py`. `SKILL.md`
-  *Unattended run* says both.
-- **No other session is needed.** The PM card goes on with the loop itself, and parks only what Hermes refuses: the
-  merge. When only work that needs a merge or an answer is left, it pauses with `kanban_request_review`. The operator
-  starts it again with `hermes kanban reopen-review`. A pause with `kanban_block` works only once: at the second block
-  of the same kind, Hermes moves the card to `triage`.
+  `kanban_create`. There, the file wins over each sentence of the skill that gives a step to `cards.py`, keeps one card
+  for an issue, or demands a confirmed configuration. `SKILL.md` *Unattended run* says both.
+- **No other session is needed.** The PM card goes on with the loop itself. It parks only two steps of the loop: the
+  merge, which Hermes refuses, and a card that drives a browser (next point). When only work that needs a merge, a
+  browser card or an answer is left, it pauses with `kanban_request_review`. The operator starts it again with
+  `hermes kanban reopen-review`. A pause with `kanban_block` works only once: at the second block of the same kind,
+  Hermes moves the card to `triage`.
+- **The browser cards and the auditor card.** A verifier card and an explorer card stay parked. Only one browser card
+  may run, and Hermes refuses the list that shows it. The operator gets the exact command and the brief. A scribe card
+  comes after the explorer cards, so it waits with them. An auditor card drives no browser, so the PM card makes it
+  with `kanban_create`. The file has its parameters.
 - **The configuration.** *Unattended run* point 1 launches nothing without a confirmed configuration, and a card is no
-  run instruction. So no PM card could launch. In a card, the saved configuration now holds as it is, and the result
-  names it. Without a saved one, the PM card launches nothing.
+  run instruction. So no PM card could launch. In a card, the committed configuration now holds as it is, and the
+  result names it. Without a committed one, the PM card launches nothing.
+- **The exceptions stand at the rules.** Some sentences keep one card for an issue or demand a confirmed configuration,
+  and do not name `cards.py`. Each of them now has the exception for a session of a card, with a link to the file. They
+  are in `SKILL.md` (*Unattended run* point 1, Phase 0 steps 11 and 12, the escalation, the invariants) and in
+  `worktrees.md`, `parallelism.md`, `batching.md`, `issue-worker.md` and `session-config.md`.
 - **The branch.** `worktree.py create` makes the tree from the named base. The card gets it as a `dir` workspace.
 - **The rework.** Each further run of an issue is a new card in the same tree, with its own key. The old card gets the
   comment `replaced by <new card id>; do not run this card again`.
@@ -9706,8 +9715,7 @@ work to a session that does not exist.
   the card (`SKILL.md` Phase 0 step 12).
 - **To watch a card,** the PM uses `kanban_show` with its id. It never reads the database file of the board.
 - **What stays outside a card:** `cards.py wait`, `cards.py merge` and each other command of `cards.py` that needs more
-  of the board than `show`. A verifier card and a review card stay outside, too. Only one browser card may run, and a
-  card cannot list the board.
+  of the board than `show`. A verifier card, an explorer card and a scribe card stay outside, too.
 
 **What replaces each command of `cards.py` in a card:**
 
@@ -9721,7 +9729,10 @@ work to a session that does not exist.
 | `wait` | "Wait for a card" |
 | `merge` | "A merge that Hermes refuses" |
 | `finish` | The label and the branches: the PM card. The worker card: the operator, with `cards.py finish` |
-| `sweep`, `verify`, `review-card` | Nothing. `sweep`, `verify` and an explorer card need the list of the cards. The other review cards stay with the explorer card |
+| `review-card --role auditor` | "Make an auditor card". It drives no browser |
+| `verify`, `review-card --role explorer` | Parked for the operator. Only one browser card may run, and Hermes refuses the list that shows it |
+| `review-card --role scribe` | Parked with the explorer cards, because it comes after them |
+| `sweep` | Nothing. It needs the list of the cards |
 
 **How each tool and option was checked.** The source is Hermes 1.1.0, commit `064c0c9df2`:
 
@@ -9747,6 +9758,7 @@ work to a session that does not exist.
 | `forge.py comment <n> --body-file <file> --once`, `forge.py status-set <n> <label>` | `--help` of each |
 | `worktree.py create` and `remove` with their options | The source of `skills/issue-flow-pm/scripts/worktree.py` |
 | `git worktree list` and `git worktree remove -f -f <tree>` | `-h` of each. `cards.py` runs the same remove |
+| The title, the key, the assignee, the skill and the workspace of an auditor card. An explorer card and a verifier card need the list, an auditor card does not | `cmd_review_card`, `cmd_verify` and `check_no_browser_card` in `cards.py` |
 | `cards.py finish` completes a card without a branch. `cards.py merge` refuses it | `finish_card` and `cmd_merge` in `cards.py`, and `tests/test_cards.py` |
 
 `kanban_create` was read and not run, because a probe in a card would write to the live board.
@@ -9762,9 +9774,10 @@ sentence in the brief of a further run: `This is not a first run. Continue the b
 
 **Tests.**
 
-- `tests/test_skill_texts.py`, class `PmInACardTest`: whole sentences of each rule, the whole table of the parameters,
-  and the whole table of the runs. The keys, titles and comments are the ones in `cards.py`. No file of the skill has a
-  sentence that forbids the loop in a card.
+- `tests/test_skill_texts.py`, class `PmInACardTest`: whole sentences of each rule, the whole tables of the parameters
+  of a worker card and of an auditor card, and the whole table of the runs. The keys, titles and comments are the ones
+  in `cards.py`. No file of the skill has a sentence that forbids the loop in a card. Each rule that keeps one card or
+  demands a confirmed configuration has its exception and its link.
 - The same file, class `PmNotesTest`: the fixed list of the commands in the text, and the amended rows of 12.81.
 - `tests/test_cards.py`, class `PmInACardTest`, with a fake board that permits only `show`: the three permitted commands
   work, and `launch` makes a worktree and no card. `finish` completes a card without a branch.

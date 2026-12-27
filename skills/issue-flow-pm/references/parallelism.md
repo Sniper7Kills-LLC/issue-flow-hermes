@@ -65,7 +65,9 @@ python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --issue <number> --slug <slu
 ```
 
 Rework, checkpoint and escalation are new runs of the **same card** in the same worktree, so
-a second attempt cannot reset away the first attempt's commits. A new card for an issue
+a second attempt cannot reset away the first attempt's commits. In a session of a card, each
+further run is a new card in the same worktree
+([headless-card.md](headless-card.md#send-a-worker-back)). A new card for an issue
 whose card is gone passes the issue's **own published branch** as the base
 (`<remote>/issue/<number>-<slug>`).
 
