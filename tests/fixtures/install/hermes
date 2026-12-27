@@ -24,6 +24,9 @@
 #                                   FAKE_TOOLS_PAD=N: N more enabled toolsets after them
 #   tools disable|enable [--platform P] NAME...   updates that file; unknown names print an error
 #                                   and still exit 0, like the real CLI
+#   plugins list --json --user      the plugins below $HERMES_HOME/plugins/ with their status, as the real CLI: a name
+#                                   in the list plugins.disabled is disabled, also when it is in plugins.enabled
+#                                   (contract 12.85). A value that is no list counts as an empty one.
 #   kanban --board B list --json    prints the file $FAKE_BOARDS/B.json (for tests/test_self_update.py)
 #   kanban boards list --json       prints the board `default` and each B that has a file in $FAKE_BOARDS
 # FAKE_TOOLS_FAIL set: `tools disable|enable` exits 1 without changing anything.
@@ -201,6 +204,25 @@ else:
     with open(path, "w") as fh:
         for n in NAMES:
             fh.write(f"{n} {state[n]}\n")
+PY
+    ;;
+  "plugins list")
+    [ "${*:3}" = "--json --user" ] || { echo "fake hermes: unsupported: $*" >&2; exit 64; }
+    python3 - "${HERMES_HOME:?}" <<'PY'
+import json, pathlib, sys
+home, lists = pathlib.Path(sys.argv[1]), {}
+config = home / "config.yaml"
+for line in config.read_text().splitlines() if config.exists() else []:
+    for key in ("enabled", "disabled"):
+        if line.startswith("plugins.%s: " % key):
+            value = json.loads(line.split(": ", 1)[1])
+            lists[key] = value if isinstance(value, list) else []
+def status(name):
+    if name in lists.get("disabled", []):
+        return "disabled"
+    return "enabled" if name in lists.get("enabled", []) else "not enabled"
+print(json.dumps([{"name": p.parent.name, "status": status(p.parent.name)}
+                  for p in sorted(home.glob("plugins/*/plugin.yaml"))], indent=2))
 PY
     ;;
   "kanban --board")

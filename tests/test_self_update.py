@@ -282,6 +282,25 @@ class WholeWay(OneRunBase):
                          [f"the skill issue-flow-worker of if-worker was changed; the old folder is in {folder}"])
         self.assertNotIn("quagga", (self.home / "issue-flow" / "update.json").read_text())
 
+    def test_the_plugin_for_the_discord_channels(self):
+        """Contract 12.85. Changed Python of the enabled plugin asks for the restart. Without it, the point is open."""
+        rel = "plugins/issue-flow-channels/__init__.py"
+        for lists, restart, points in (
+                ({"enabled": ["issue-flow-channels"]}, RESTART, []),
+                ({}, "", ["the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat "
+                          "is filed; run: hermes -p if-pm plugins enable issue-flow-channels"])):
+            with self.subTest(lists=lists):
+                self.set_plugins(**lists)
+                self.edit(rel, "\n# The next version.\n")
+                new = self.commit()
+                self.pull()
+                self.task()
+                stored = self.stored()
+                self.assertTrue(stored["message"].startswith(f"issue-flow {new[:7]} is in use." + restart), stored["message"])
+                self.assertEqual((stored["open"], RESTART in stored["message"]), (points, bool(restart)))
+                self.assertEqual((self.profile("if-pm") / rel).read_bytes(), (self.repo / rel).read_bytes())
+                self.assertEqual(self.task()[0][1].count(RESTART), 0)
+
     def test_a_pin_keeps_its_commit(self):
         # Hermes checks out the commit without a branch, and writes this record (plugins_cmd_install.py:628-632).
         self.git("-C", str(self.clone), "checkout", "-q", "--detach", self.first)
