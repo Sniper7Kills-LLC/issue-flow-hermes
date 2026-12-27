@@ -2689,7 +2689,7 @@ class ReadmeInstallTest(TextCase):
                 "roles of a planning room |",
                 "| A new version has another `timeout` or `fail_closed` for a guard |",
                 "| The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a "
-                "read-only role, each other hook counts. For `if-pm` and `if-interviewer`, they count only when it is "
+                "read-only role, each other hook counts. For `if-pm`, `if-worker` and `if-interviewer`, they count only when it is "
                 "not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere "
                 "in the file, or with a key that Hermes masks |",
                 "The message of `projects.py update` and a notice on the page name each point that needs a person, for "
@@ -2732,19 +2732,19 @@ class ReadmeInstallTest(TextCase):
              'echo "OPEN: the SOUL.md of $p was edited and stays; the new text is in $REPO/profiles/$p/SOUL.md"',
              self.installer),
             ("the guard entry of <name> in config.yaml was edited and stays",
-             'echo "OPEN: the guard entry of $p in config.yaml was edited and stays"', self.installer),
+             'echo "OPEN: the $(open_guard "$k") entry of ${k%+read} in config.yaml was edited and stays"', self.installer),
             ("the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks",
-             'echo "OPEN: the guard of $p is not registered, because its config.yaml has other pre_tool_call hooks"',
+             'echo "OPEN: the $(open_guard "$k") of ${k%+read} is not registered, because its config.yaml has other pre_tool_call hooks"',
              self.installer),
             ("the skill <skill> of <name> is not from issue-flow and stays; this version has a skill with the same name",
              'echo "OPEN: the skill $skill of $p is not from issue-flow and stays; this version has a skill with the same name"',
              self.installer),
             ("the guard of <name> is registered and not approved, so a gateway skips it; approve it as in step 1 of the "
              "install by hand",
-             'echo "OPEN: the guard of $p is registered and not approved, so a gateway skips it; approve it as in step 1 of '
+             'echo "OPEN: the $(open_guard "$k") of ${k%+read} is registered and not approved, so a gateway skips it; approve it as in step 1 of '
              'the install by hand"', self.installer),
             ("the guard entry of <name> has a new timeout or fail_closed; a running gateway uses it after its next restart",
-             'echo "OPEN: the guard entry of $p has a new timeout or fail_closed; a running gateway uses it after its next '
+             'echo "OPEN: the $(open_guard "$k") entry of ${k%+read} has a new timeout or fail_closed; a running gateway uses it after its next '
              'restart"', self.installer),
             ("the profile <name> belongs to no role any more and stays",
              'echo "OPEN: the profile $p belongs to no role any more and stays"', self.installer),
@@ -3216,6 +3216,16 @@ class TrustedTextTest(TextCase):
             "To accept the issue of another person, read it and add the label `status:ready`.",
             "When its author changes the title or the body after that, the acceptance ends. To accept the new text, remove "
             "every `status:` label, wait more than 5 seconds, and add `status:ready` again.",
+        ])
+
+    def test_the_readme_says_how_a_person_switches_the_guard_off(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assert_rules(between(text, "### Whose text the agents read", "### "), [
+            "It is a hook in the profiles `if-pm` and `if-worker`. In a project of issue-flow, it refuses a `gh` or `tea` "
+            "command that prints the text of an issue, a comment or a review.",
+            "To switch the guard off for a profile, add this line to the file `.env` of the profile, for example "
+            "`~/.hermes/profiles/if-pm/.env`: ``` ISSUE_FLOW_READ_GUARD=off ```",
+            "`if-worker` has an `.env` of its own. To switch the guard on again, remove the line and restart the gateway.",
         ])
 
 

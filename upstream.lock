@@ -150,6 +150,20 @@ notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a
 upstream_path = "scripts/test-trusted-text.py"
 
 [[file]]
+path = "hooks/tracker-read-guard.py"
+mode = "patched"
+upstream_sha256 = "312bdee9cbebfa7f60febde77bb767de4212fbc25ca321951f9f9e4787b1f809"
+notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. The next sync does not show its later changes: compare it by hand from this commit on. The input, the answer, the message, the folders and the switch are those of a Hermes hook (contract 12.104)."
+upstream_path = "issue-flow/hooks/guard-tracker-read.py"
+
+[[file]]
+path = "tests/test_tracker_read_guard.py"
+mode = "patched"
+upstream_sha256 = "fe5bb153c7110d2992734d0e510764ff6763ec20066d6b134e86829294061523"
+notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. Without the test of hooks.json, with the classes SkillTexts, Home and Message (contract 12.104)."
+upstream_path = "scripts/test-guard-tracker-read.py"
+
+[[file]]
 path = "skills/issue-flow-pm/scripts/usage.py"
 mode = "rewritten"
 upstream_sha256 = "7b85a815c2902aaa8eb29511d1e950d0b52d854dab9679cd400ebf656806e21e"
