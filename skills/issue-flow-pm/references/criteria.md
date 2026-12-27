@@ -68,8 +68,8 @@ nothing to repair.
 
 - Correct the text of the criterion in the issue body.
 - Write the decision and its reason on the issue.
-- When no other criterion of the verdict fails, check the same commit again with the new text
-  (SKILL.md, Stage C1 step 1c). A verdict that met the stricter text stays.
+- When no other criterion of the verdict fails, check the same commit again with the new text. A
+  verdict that met the stricter text stays. See SKILL.md, Stage C1 step 1c.
 - When another criterion truly fails, that one goes back to the worker. The check of the new head
   then covers both.
 

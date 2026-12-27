@@ -136,14 +136,16 @@ PM does three things, in this order:
 1. Update the tracker — comment, and relabel if the answer changes state. The tracker stays
    the source of truth, because the message is not durable and the worker may be replaced.
    When the correction changes what the issue demands, change the issue text first, its criteria
-   included.
+   included. Without the changed text and the comment of point 2 together, the next check costs a
+   rework round.
 2. Add the correction as a card comment, at most 2048 characters: what changed, what to do
-   differently, and whether to keep or discard work already done. After a change of the issue
-   text, the comment also says: `Read the issue text again before your last commit.` Without
-   the changed text and the comment together, the next check costs a rework round. A running card:
+   differently, and whether to keep or discard work already done. A running card:
    `hermes kanban --board <slug> comment <card> "<text>"` (and `reclaim` when it cannot
    wait). A card in `review`: `cards.py rework` with the correction as the findings file. A
    `blocked` card: `cards.py answer` with the correction as the text file.
+
+   After a change of the issue text, the comment also says:
+   `Read the issue text again before your last commit.`
 3. Carry on. Do **not** block waiting for an acknowledgement — the worker folds it into its
    next step and reports at its verdict as usual.
 

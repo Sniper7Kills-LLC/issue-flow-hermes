@@ -243,8 +243,8 @@ Batch complete = every member `status:batched` or terminally parked.
 - **Ship-partial decision** (PM): parked members that stand alone → ship the rest now,
   move parked members to a future batch, comment the decision on the tracking issue.
   Entangled → hold the batch and surface per the feedback policy.
-- **When the members call each other or share code, audit the parts together** before step 1 and
-  before a stack ([The audit of the parts](#the-audit-of-the-parts)).
+- **When the members call each other or share code, audit the parts together** before step 1.
+  Do it before a stack, too. See [The audit of the parts](#the-audit-of-the-parts).
 - **More than one finished batch waits: stack them** before step 1 (SKILL.md Stage C2).
   In short: merge each integration branch into the next one, run the suite once on the top
   one, and start CI for all of them. Each of these merges goes through a pull request with a
@@ -278,9 +278,10 @@ Batch complete = every member `status:batched` or terminally parked.
 3. **Batch review**, for each batch with more than one member. One subagent reviews the whole
    integration→dev diff for cross-member integration problems: interface drift between members,
    duplicate migrations, conflicting config. Only when the batch has a single member, or when one
-   member wrote the entire diff, leave it out. Then say so on the batch PR. Cheap — no CI involved. In an
-   unattended run it has the first claim on the small budget for children (SKILL.md, *Unattended
-   run* point 3).
+   member wrote the entire diff, leave it out. Then say so on the batch PR.
+
+   Cheap — no CI involved. In an unattended run it has the first claim on the small budget for
+   children (SKILL.md, *Unattended run* point 3).
 4. CI failure → fix worker, a card launched with `cards.py launch --fix` on the tracking
    issue with `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3). It opens a
    PR from `fix/<tracking issue>-<slug>` into the integration branch, which the PM gates
@@ -342,8 +343,9 @@ of the members are green. When the batch is complete, it runs once, before the b
    - `repo`: the path of that checkout.
    - `recentWork`: the members of the batch, with their criteria.
    - `conventions`: `Report only faults between two parts. Read each path for a system in real use:
-     old data, changes by hand, a second run, a killed run.` Add what each of the four means in
-     this project. A look with a fresh system alone misses the worst faults.
+     old data, changes by hand, a second run, a killed run.`
+   - Add to `conventions` what each of the four means in this project. A look with a fresh system
+     alone misses the worst faults.
 3. Launch the card:
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py review-card --role auditor --run <YYYY-MM-DD>-<slug> --brief-file <file> --tier standard`
    Then wait for it with `cards.py wait --card <id>`.

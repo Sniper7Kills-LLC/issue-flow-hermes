@@ -938,7 +938,7 @@ class PmRunRulesTest(TextCase):
             "Correct the text of the criterion in the issue body.",
             "Write the decision and its reason on the issue.",
             "When no other criterion of the verdict fails, check the same commit again with the "
-            "new text (SKILL.md, Stage C1 step 1c). A verdict that met the stricter text stays.",
+            "new text. A verdict that met the stricter text stays. See SKILL.md, Stage C1 step 1c.",
             "When another criterion truly fails, that one goes back to the worker. The check of "
             "the new head then covers both.",
         ])
@@ -955,15 +955,18 @@ class PmRunRulesTest(TextCase):
             "send back only the one that fails.",
             "goes back to the worker in the rework round. Quote it with the `status` and "
             "`evidence` of each checker, and name the model of each. When a new check of the same "
-            "commit is enough (*What a failed check leads to*), it does not go back.",
-            "do not pick one. Unless a new check of the same commit is enough (*What a failed "
-            "check leads to*), the rework note states both. The worker then answers the stricter "
-            "one with evidence.",
-            "look again at *What a failed check leads to*. When a new check of the same commit is "
-            "enough, run that check. Then do not escalate. When it is not enough and the rules "
-            "allow a **second rework round**, start that round. When it is not enough and the "
-            "rules allow no second round, escalate the issue to the strong tier (see \"Escalation "
-            "to the strong tier\" below).",
+            "commit is enough, it does not go back. See *What a failed check leads to*.",
+            "do not pick one. Unless a new check of the same commit is enough, the rework note "
+            "states both. The worker then answers the stricter one with evidence. See *What a "
+            "failed check leads to*.",
+            "one of three cases applies. Look again at *What a failed check leads to*: "
+            "- When a new check of the same commit is enough, run that check. Then do not "
+            "escalate. "
+            "- When it is not enough and the rules allow a **second rework round**, start that "
+            "round. "
+            "- When it is not enough and the rules allow no second round, escalate the issue to "
+            "the strong tier. The findings of the re-check go with it. See \"Escalation to the "
+            "strong tier\" below.",
             "The third case of the next point is yours.",
             "In the third case the code already follows the rule, so it is no product question. "
             "Write the condition of the rule into the criterion",
@@ -983,8 +986,8 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(audit, [
             "**When the members call each other or share code, audit the parts together, before "
             "step 1 and before a stack.**",
-            "Its brief names the state of a system in real use: old data, changes by hand, a "
-            "second run, a killed run.",
+            "Its brief names the state of a system in real use. That is old data, changes by "
+            "hand, a second run and a killed run.",
             "Before step 1, a fix worker repairs each finding that cannot wait.",
             "When the batch has one member, leave the audit out. When the members share no code "
             "and do not call each other, leave it out, too. Say on the batch PR what the audit "
@@ -1464,8 +1467,9 @@ class FailedCheckTest(TextCase):
             "It gets no rework round and no second escalation.",
         ])
         self.assert_rules(self.skill, [
-            "When a new check of the same commit is not enough (step 1c), an `unmet` or `unclear` "
-            "criterion goes back to the worker. The rework rounds and the escalation of step 1c "
+            "For an `unmet` or `unclear` criterion, first look whether a new check of the same "
+            "commit is enough (step 1c). When it is not enough, the criterion goes back to the "
+            "worker. The rework rounds and the escalation of step 1c "
             "hold here, too.",
             "When a check has a finding, first look whether a new check of the same commit is "
             "enough (step 1c). Otherwise, do not send the member back: its PR is closed.",
