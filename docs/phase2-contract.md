@@ -11282,7 +11282,8 @@ projects.py: issue-flow <new> is not completely in place: <last line>; run proje
 
 **A run that ends before its lines.** `--all` and `--update` print the two kinds of lines of 12.82 also when they end with an error before the
 other lines. They are the last lines on stdout. A line is printed only when the folder is at its new place. When the run puts a folder back,
-no line names it. The other kinds of lines are not printed then. A run by another option prints its line directly at the move, as before.
+no line names it. The other kinds of lines are not printed then. `./install.sh` and the uninstalls do not change here: they name a changed skill at the
+move, and print the one line for unknown checksums at their end.
 
 #### A skill folder that cannot be moved
 
@@ -11325,7 +11326,7 @@ issue-flow-channels stays in the list plugins.enabled of if-pm. It does nothing 
 - The cases do not change. The first line comes with each `--dashboard-plugin --uninstall` and `--all --uninstall`, after the SUMMARY line of the
   plugins. The second one comes with each `--uninstall` and `--all --uninstall` that removes the folder of the enabled plugin (section 12.85).
 - A dry run prints the lines without `[dry-run] `, as before.
-- `issue-flow-oversight` never had such a line. It has the line `NOTE: when a profile uses issue-flow-oversight, …` of section 12.51, and that line
+- `issue-flow-oversight` never had such a line. It has the line `NOTE: when a profile uses issue-flow-oversight, …` of section 12.42, and that line
   does not change here.
 - No step of a person is needed. The operator disables a plugin before an uninstall only when a later install must find it off.
 - The part `channels` of `spikes/self-update/run.sh` does not run the failing command any more. After the uninstall it installs again and
