@@ -12142,10 +12142,14 @@ review found one more order that it did not handle. These rules hold for all of 
    - An answer that the row shows already stays until the next request to that machine has its answer or fails.
 5. **A success has `Close` only when its `at` is known.** Until then the page asks for the state every three seconds. Before, `Close` was
    there without `at`, the page could not store it, and a reload showed the result again.
-   - The last writes of the state file can fail after a success. The file then says `stopped`. The page keeps the success, and `Close` stores
-     the `at` of that file. The line `Finished at <at>.` is not there, because that is not the time of the end. The success is open, also when
-     the operator closed that stop before the answer came.
-   - When the file has no such stop and no end, the page never finds the `at`. The report then stays without `Close` until a reload.
+   - The state file always wins. When it has another end, that end is shown in place of the success, with the row of the table.
+   - The last writes of the state file can fail after a success. The file then says `stopped`. For a stop in `release` that is row 10 (to this
+     machine) or row 19 (to `<M>`). Both are true then, and `Continue` in row 10 can be used again without harm (12.91). When the writes failed
+     from an earlier step on, the row is the one for that step, as after a reload.
+   - Before, the page took each `stopped` with the same direction for the end of its own success. So it could hide a later move of another window
+     that stopped in `release`, and with it that both machines count as owner.
+   - `Refresh` starts no second read for such a success. The timer reads the state.
+   - When the file has no other end, the page never finds the `at`. The report then stays without `Close` until a reload.
 
 A row says what the last read of this page says. An event in another window is there after `Refresh` or a reload, and from then on the row is as
 the table says. A return to the tab reads the moves and the machines, but not the registry (12.92), so the owner in the row can be old until then.
@@ -12321,7 +12325,8 @@ All cases for the rules:
 - **Rule 4:** `Refresh` asks the machine again while `Confirm` waits for it. The replaced answer comes first, and it comes last. The newest answer
   is no, is missing, or is yes. In both kinds of row. The page sends one POST after a yes of the newest answer, and none in the other cases.
 - **Rule 5:** a success whose time comes after a failed read, and then a reload after `Close`; a success whose last writes of the file failed, from
-  `release` on and from `push` on; the same after the operator closed the stop.
+  `release` on in both directions and from `push` on; the same after the operator closed the stop, which stays closed; a success without a time,
+  and then another window whose move in the same direction stops in `release`, up to TR, the steps and `Continue`.
 - **Orders of events:** `Close` before the page has read the file of a refusal, when the read directly after the answer works, fails or finds no
   end, and then another window that fails with the same text; a request from a page that did not know the state before it; another window
   that ends a move while a preview is open, or closes the report; a registry that is older than the state or cannot be read; a machine that leaves

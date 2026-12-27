@@ -3115,16 +3115,21 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.deepEqual(JSON.parse(store.get('closedMoves')), [['widgets', doneIn.at]])
     await open(world, { store }); is([], [MOVE])
   }
-  for (const late of [true, false]) {
-    // The status after a success could not be read. A later failure of another window is shown all the same.
-    const world = worldOf('lab', none, { lab: true })
-    const h = await start(world, BRING)
-    world.move = offline(); world.owner = 'local'; world.owns.lab = false; await settlePost(h, result('lab', 'local')); await serve(h, world)
-    is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [])
-    // The last write of the state file failed, so the file says `stopped`. The page had the answer of the move and knows better.
-    if (late) { world.move = file(in_, 'release', 'stopped'); await poll(h, world) }
-    is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], late ? [CLOSE] : [])
-    world.move = file(out_, 'push', 'failed'); if (late) await refresh(h, world); else await poll(h, world)
+  for (const late of [true, false]) for (const [way, first, from, to] of [[in_, BRING, 'lab', 'local'], [out_, MOVE, 'local', 'lab']]) {
+    // The status after a success could not be read. The file always wins, so each other end in it takes the place of the success.
+    const world = worldOf(from, none, { lab: from === 'lab' })
+    const h = await start(world, first)
+    world.move = offline(); world.owner = to; world.owns.lab = to === 'lab'; await settlePost(h, result(from, to)); await serve(h, world)
+    is([`widgets runs on ${way === in_ ? HERE : 'lab'} now.`, GATE(way === in_ ? 'lab' : HERE), GATE(way === in_ ? HERE : 'lab')], [])
+    // The last write of the state file failed, so the file says `stopped`: row 10 or row 19.
+    if (late) {
+      world.move = file(way, 'release', 'stopped'); await poll(h, world)
+      if (way === in_) is([at('release', 'stopped'), BACK, TN('lab')], [CONTINUE, CLOSE])
+      else is([GONE, GATE(HERE), GATE('lab')], [CLOSE])
+      assert.equal(h.polls.size, 0)
+    }
+    world.owner = 'local'; world.owns.lab = false
+    world.move = file(out_, 'push', 'failed'); await refresh(h, world); if (!late) await poll(h, world)
     is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
   }
 
@@ -3233,15 +3238,30 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       is([...success, `Finished at ${doneOut.at}.`], [CLOSE]); assert.equal(h.polls.size, 0)
       await click(CLOSE); is([], [BRING]); await open(world, { store }); is([], [BRING])
     },
+    'another window repeats the move after a success without a time, and that move stops': async () => {
+      for (const next of [HOLD, null, true, false]) {
+        const world = worldOf('lab', none, { lab: true })
+        const h = await start(world, BRING)
+        world.move = offline(); world.owner = 'local'; world.owns.lab = false
+        await settlePost(h, result('lab', 'local')); await serve(h, world)
+        is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [])
+        // The other window moved the project back and brought it again. That second return trip stopped in `release`.
+        world.move = file(in_, 'release', 'stopped'); world.owns.lab = next
+        await refresh(h, world); await poll(h, world)
+        is([at('release', 'stopped'), BACK, next === false ? TN('lab') : TR], [CONTINUE, CLOSE], String(next))
+        for (const step of ['inspect', 'push', 'take']) assert.ok(lines().includes(at(step, 'done')), step)
+        await click(CONTINUE); await serve(h, world)
+        assert.deepEqual(sent(h), Array(2).fill({ from: 'lab', dryRun: false }))
+      }
+    },
     'the last write of a success failed': async () => {
       const store = new Map(), world = worldOf('local', none, { lab: false })
       const h = await start(world, MOVE, { store })
-      const success = ['widgets runs on lab now.', GATE(HERE), GATE('lab')]
       // The page reads the file after the end of the process and before the answer.
       world.move = file(out_, 'release', 'stopped'); world.owns.lab = HOLD; await poll(h, world)
       is([at('release', 'stopped'), BACK, TR], [CONTINUE, CLOSE])
       world.owner = 'lab'; await settlePost(h, result('local', 'lab')); await serve(h, world)
-      is(success, [CLOSE]); assert.equal(h.polls.size, 0)
+      is([GONE, GATE(HERE), GATE('lab')], [CLOSE]); assert.equal(h.polls.size, 0)
       await click(CLOSE); is([], [BRING]); await open(world, { store }); is([], [BRING])
     },
     'an older read answers last': async () => {
@@ -3322,15 +3342,16 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const world = worldOf('local', none, { lab: false })
       const h = await start(world, MOVE)
       world.move = file(out_, 'release', 'stopped'); await poll(h, world); await click(CLOSE)
-      world.owner = 'lab'; world.owns.lab = true; await settlePost(h, result('local', 'lab')); await serve(h, world); await refresh(h, world)
-      is(['widgets runs on lab now.', GATE(HERE), GATE('lab')], [CLOSE])
+      world.owner = 'lab'; world.owns.lab = true; await settlePost(h, result('local', 'lab')); await serve(h, world)
+      is([], [BRING], 'that report stays closed'); assert.equal(h.polls.size, 0)
+      await refresh(h, world); is([], [BRING])
     },
     'the last writes of a success failed, from an earlier step on': async () => {
       const world = worldOf('lab', none, { lab: true })
       const h = await start(world, BRING)
       world.move = file(in_, 'push', 'stopped'); world.owner = 'local'; world.owns.lab = false
       await settlePost(h, result('lab', 'local')); await serve(h, world)
-      is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [CLOSE])
+      is([at('push', 'stopped'), BACK, PUSH_IN], [CONTINUE, CLOSE], 'row 5, as after a reload')
     },
     'the owner in the row changes during the read before a move': async () => {
       const world = worldOf('lab', file(in_, 'push', 'failed'), { lab: true })

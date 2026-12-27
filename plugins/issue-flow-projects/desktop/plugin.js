@@ -2076,7 +2076,7 @@ function MovePreview({ answer }) {
 }
 
 function MoveReport({ report, move, run, close }) {
-  const { slug, step, state, message, result, at, cut, lost, starting } = move
+  const { slug, step, state, message, result, at, lost, starting } = move
   const from = machineName(move.from), to = machineName(move.to)
   const restart = name => div(null, `Restart the gateway of ${name}.`)
   if (report.kind === 'lost') return div(moveStyle,
@@ -2086,7 +2086,7 @@ function MoveReport({ report, move, run, close }) {
     const gateway = result.gateway || {}
     return div(moveStyle,
       div(S.title, `${slug} runs on ${to} now.`),
-      at && !cut ? div(S.quiet, `Finished at ${at}.`) : null,
+      at ? div(S.quiet, `Finished at ${at}.`) : null,
       ...(result.warnings || []).map((text, i) => h('div', { key: i }, text)),
       gateway.source ? restart(from) : null,
       gateway.target ? restart(to) : null,
@@ -2147,8 +2147,8 @@ function useBySlug() {
 //   posting   the request of this page that still waits for its answer
 //   misses    that request was lost, so the move can have started or not. This counts the answers without a change
 //   lost      the last request had no answer
-//   cut       the last writes of the file failed after a success, so `at` is not the time of the end
-// An end without `at` is the answer to a request, and the page has not found it in the file.
+// An end without `at` is the answer to a request, and the page has not found it in the file. The file always wins:
+// each other end that it has takes the place of that answer.
 function useMoves(api, load, alive, registry) {
   const states = useBySlug()
   const starts = useBySlug() // a move whose request waits for the read before it
@@ -2219,21 +2219,9 @@ function useMoves(api, load, alive, registry) {
       states.set(slug, { ...file, key, since, posting: live ? before.posting : undefined })
       return
     }
-    if (before?.state === 'done' && !before.at) {
-      // The request had a success. The file says `stopped` when its last writes failed.
-      const cut = file.state === 'stopped' && file.from === before.from && file.to === before.to
-      if (cut) {
-        api.closedMoves.set(slug, file.at, false) // the operator can have closed the stop, but not this success
-        states.set(slug, { ...before, key, at: file.at, cut })
-        return
-      }
-      if (same) {
-        states.set(slug, { ...before })
-        return
-      }
-    }
     if (same) {
-      if (live) {
+      if (before.state === 'done' && !before.at) states.set(slug, { ...before }) // a new object starts the next wait
+      else if (live) {
         // The file is from before the request of this page. After a lost request, it alone says whether the move started.
         const misses = before.misses === undefined ? undefined : before.misses + 1
         states.set(slug, misses === START_READS
@@ -2251,7 +2239,7 @@ function useMoves(api, load, alive, registry) {
     if (afterAnswer && hasEnded(before) && !before.at && closed.get(slug) && file.message && before.message.includes(file.message)) {
       api.closedMoves.set(slug, file.at, true)
     }
-    // After `stopped` the answer can still come and say that only the last write of the file failed.
+    // After `stopped` the answer can still come: the file can have the stop of another window.
     end(slug, { ...file, key, posting: live && file.state === 'stopped' ? before.posting : undefined }, live)
   }
 
@@ -2277,8 +2265,10 @@ function useMoves(api, load, alive, registry) {
     try {
       const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', { ...body, dryRun: false }, 5420000)
       if (!mine()) return
+      const now = states.get(slug)
       stamp(slug)
-      end(slug, { slug, from, to, state: 'done', result, key: states.get(slug).key }, true)
+      // Without a key, the next read counts also when the page has seen its end already.
+      end(slug, { slug, from, to, state: 'done', result, key: now.state === 'running' ? now.key : undefined }, true)
     } catch (e) {
       const now = states.get(slug)
       if (!mine() || now.state !== 'running') return
