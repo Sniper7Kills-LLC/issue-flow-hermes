@@ -1584,9 +1584,30 @@ BOARD_SHOWN = [shown(5, "running", 50, started=55), shown(6, "review", 60, assig
 FROM_COMMAND = ({"ready": 1}, [])
 
 
-class BoardFileCases:
-    """The read of a board file (contract 12.98), here and on another machine. A subclass says where the board
-    is, what the command knows and how the board is read."""
+class BoardFileHere(Base):
+    """The read of a board file (contract 12.98) on this machine. `BoardFileThere` runs the same tests through
+    SSH, so it says where the board is, what the command knows and how the board is read."""
+
+    def setUp(self):
+        super().setUp()
+        self.add("mine", "acme")
+        self.log.unlink()
+        self.board, self.board_home = "if-mine", self.home
+        self.module = load_module()
+
+    def command_has(self, cards):
+        self.fake_state(cards={self.board: list(cards)})
+
+    def command_calls(self):
+        return self.calls()
+
+    def use_board(self):
+        self.fake_state(boards={self.board: {"slug": self.board, "archived": False}})
+        self.log.unlink(missing_ok=True)
+
+    def read(self):
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return self.module.shown_cards(self.home, self.board)
 
     def board_folder(self):
         return self.board_home / "kanban" / "boards" / self.board
@@ -1723,30 +1744,19 @@ class BoardFileCases:
         self.assertEqual(self.command_calls(), [])
 
 
-class BoardFileHere(BoardFileCases, Base):
+class BoardDisplayHere(Base):
+    """Which commands of this machine read the board file (contract 12.98)."""
+
     def setUp(self):
         super().setUp()
         self.add("mine", "acme")
         self.log.unlink()
-        self.board, self.board_home = "if-mine", self.home
+        folder = self.home / "kanban" / "boards" / "if-mine"
+        make_board_file(folder / "kanban.db", BOARD)
+        (folder / "board.json").write_text("{}")
         self.module = load_module()
 
-    def command_has(self, cards):
-        self.fake_state(cards={self.board: [c for c in cards]})
-
-    def command_calls(self):
-        return self.calls()
-
-    def use_board(self):
-        self.fake_state(boards={self.board: {"slug": self.board, "archived": False}})
-        self.log.unlink(missing_ok=True)
-
-    def read(self):
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            return self.module.shown_cards(self.home, self.board)
-
     def test_list_cards_and_show_start_no_hermes_process(self):
-        self.board_file()
         listed = self.ok("list", "--parked")["projects"][0]
         self.assertEqual((listed["cards"], listed["parkedCards"]), (BOARD_COUNTS, [BOARD_SHOWN[2]]))
         self.assertEqual(self.ok("list", "--cards")["projects"][0]["cards"], BOARD_COUNTS)
@@ -1754,8 +1764,7 @@ class BoardFileHere(BoardFileCases, Base):
         self.assertEqual(self.calls(), [])
 
     def test_running_cards_and_open_cards_run_the_command(self):
-        self.board_file()
-        self.command_has([card(1, "running", 10)])
+        self.fake_state(cards={"if-mine": [card(1, "running", 10)]})
         with mock.patch.dict(os.environ, self.env, clear=True):
             self.assertEqual(self.module.running_cards(self.home, "if-mine"), ["t_1"])
             self.assertEqual(self.module.open_cards(self.home, "if-mine"), [{"id": "t_1", "status": "running"}])
@@ -1770,9 +1779,9 @@ class BoardFileHere(BoardFileCases, Base):
                     self.assertEqual(self.module.kanban_root(home), root)
 
 
-class BoardFileThere(BoardFileCases, RemoteBase):
+class BoardFileThere(BoardFileHere, RemoteBase):
     def setUp(self):
-        super().setUp()
+        RemoteBase.setUp(self)          # the other machine, not the project of `BoardFileHere`
         self.board, self.board_home = "if-widgets", self.tmp / "remote-home"
 
     def command_has(self, cards):

@@ -12068,14 +12068,14 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
 
 **Tests.**
 
-- `tests/test_projects.py` `BoardFileCases` runs on this machine (`BoardFileHere`) and through the fake SSH (`BoardFileThere`):
+- `tests/test_projects.py` `BoardFileHere` runs on this machine, and `BoardFileThere` runs the same tests through the fake SSH:
   - The file and the command give the same object for a board with a card in each status, an archived card included.
   - The command answers for: no file, no database file, a locked file, a file that is no database, a file without the table, a table without each of
     the columns, an archived board, no `board.json`, a `board.json` that cannot be read, `HERMES_KANBAN_DB`, `HERMES_KANBAN_TASK` and a `.env` that
     names the boards.
   - `HERMES_KANBAN_HOME`, the board `default` and a time in text.
   - Nothing is written to the board file. A card that is only in the write-ahead log is counted.
-- `BoardFileHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban
+- `BoardDisplayHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban
   home of each kind of Hermes home.
 - `BoardFileThere`: the read is in the one SSH call.
 - `tests/test_projects_plugin.py` `DesktopHalf`: the sentence at the top of the Projects tab.
