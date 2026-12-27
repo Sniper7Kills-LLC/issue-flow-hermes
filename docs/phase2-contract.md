@@ -11909,6 +11909,10 @@ No plugin changes, so no version changes.
 
 The fake `hermes` takes `-p default`. Without it, `config get` follows the file `active_profile`, as the real CLI does.
 
+### 12.95 remove and set wait for a move, and the preview names what it writes over
+
+Reserved for issue #208. Not built yet.
+
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
 Reserved for issue #202. Not built yet.
