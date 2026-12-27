@@ -300,8 +300,10 @@ async function askList(call, kept) {
   }
   try {
     const quick = projectsIn(await call('GET', '/projects?cards=false', undefined, QUICK_MS))
-    const countsOf = p => (kept || []).find(k => k.slug === p.slug && k.key === p.key && k.board === p.board && k.owner === p.owner)?.cards
-    return { error, answer: quick.map(p => ({ ...p, cards: countsOf(p) })) }
+    return { error, answer: quick.map(p => {
+      const old = (kept || []).find(k => k.slug === p.slug && k.key === p.key && k.board === p.board && k.owner === p.owner)
+      return { ...p, cards: old?.cards, openCards: old?.openCards }
+    }) }
   } catch (err) {
     return { error: messageOf(err, QUICK_MS) }
   }
@@ -1387,6 +1389,7 @@ function useIdeaState(idea, api, active, stamp) {
         if (!alive.current || mine !== asked.current) return
         // The idea left the stage in which it can be approved: the next plan is shown anew (contract 12.58).
         if (data && data.idea && data.process && data.process.stage !== 'plan') shownPlans.delete(planKey(data.idea))
+        api.ideaQuestions.set(idea.slug, data?.process?.action === 'answer' ? Number(data.process.openQuestions) : 0)
         setInfo({ state: 'done', data, warning: (data && data.warning) || '', error: '' })
       },
       err => {
@@ -3036,6 +3039,15 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
   const busy = loading || !!sending
   const count = Array.from(text).length
   const invalid = !text.trim() || count > 2000
+  const field = useRef(null)
+  const target = drafts.target
+  useEffect(() => {
+    if (target?.key !== draftKey(form)) return
+    if (detail) {
+      field.current?.focus()
+      drafts.aim(null)
+    } else if (!asking.current) show()
+  }, [target, detail])
 
   async function show() {
     if (asking.current) return
@@ -3075,7 +3087,7 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
       ...detail.comments.map((comment, i) => h('div', { key: i, style: S.comment },
         span(S.quiet, comment.author), div(S.text, comment.body))),
       h('label', { htmlFor: id }, 'Your answer'),
-      h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 },
+      h('textarea', { id, ref: field, style: { ...S.input, minHeight: '72px', minWidth: 0 },
         value: text, onChange: e => drafts.keep(form, { text: e.target.value }), 'aria-describedby': id + '-count', 'aria-invalid': count > 2000 || undefined }),
       div(S.row, btn('Send answer', answer, invalid || busy),
         h('span', { id: id + '-count', style: count > 2000 ? S.problem : S.quiet }, count + ' / 2000'),
@@ -3488,6 +3500,67 @@ function footOf(version) {
   return [version && version.message, update.state === 'waiting' && update.message].filter(Boolean).join(' ')
 }
 
+// The rows own the reads. The summary follows their answers even when another tab shows.
+function WorkSummary({ api, list, machines, ideas, ideasError, oldBackend, answerCard, answerIdea }) {
+  const [, draw] = useState(null)
+  const projects = list.answer
+  useEffect(() => {
+    const boards = (projects || []).filter(p => p.owner && p.owner !== 'local').map(p => api.sources.get(boardKey(p)))
+    const again = () => draw({})
+    boards.forEach(board => board.draws.add(again))
+    again()
+    return () => boards.forEach(board => board.draws.delete(again))
+  }, [projects])
+  const questions = [], waiting = new Set(), failed = new Map(), missing = new Set()
+  function check(machine, source) {
+    if (source.error.includes(OLD_BACKEND)) return
+    if (source.error && !source.run) {
+      if (!failed.has(machine)) failed.set(machine, [])
+      failed.get(machine).push(source)
+    } else if (source.answer === undefined) waiting.add(machine)
+  }
+  function question(key, title, label, where, onClick) {
+    questions.push(h('div', { key, style: S.row }, span(S.title, label), span(S.quiet, where),
+      h('button', { type: 'button', style: S.plain, 'aria-label': 'Answer: ' + title, onClick }, 'Answer')))
+  }
+  if (!oldBackend) check('this machine', list)
+  for (const project of projects || []) {
+    const { slug, owner } = project
+    const remote = owner && owner !== 'local'
+    const where = slug + ' on ' + (remote ? owner : 'this machine')
+    let cards = project.openCards
+    if (!remote && cards === null && !oldBackend) {
+      if (list.run) waiting.add('this machine')
+      else failed.set('this machine', [list])
+    }
+    if (remote) {
+      const board = api.sources.get(boardKey(project))
+      if (machines.answer && !machines.answer.some(m => m.id === owner)) missing.add(owner)
+      else check(owner, board)
+      cards = board.answer?.cards
+    }
+    for (const card of cards || []) {
+      if (card.parked !== 'WILL' || card.status !== 'blocked') continue
+      const title = card.title.replace(/^WILL:\s*/, '')
+      const key = placeOf(project) + '\n' + card.id
+      question(key, title, title, where, () => answerCard(key))
+    }
+  }
+  for (const idea of ideas || []) {
+    const n = api.ideaQuestions.get(idea.slug), title = idea.name || idea.slug
+    if (n > 0) question('idea:' + idea.slug, title, title + ': ' + plural(n, 'question', 'questions'), 'Idea', () => answerIdea(idea.slug))
+  }
+  const empty = !questions.length && !waiting.size && !failed.size && !missing.size && !ideasError && !list.error &&
+    ideas?.every(idea => api.ideaQuestions.get(idea.slug) !== undefined)
+  return h('div', { id: 'ifp-needs', style: S.box },
+    span(S.title, 'Needs you (' + questions.length + ')'), ...questions,
+    empty ? span(S.quiet, 'Nothing needs you.') : null,
+    ...[...waiting].map(name => h('span', { key: 'ask:' + name, style: S.quiet }, 'Asking ' + name)),
+    ...[...failed].map(([name, sources]) => h('div', { key: 'fail:' + name, style: S.row },
+      span(S.problem, name + ' did not answer. A question there can be missing here.'), sbtn('Retry', () => sources.forEach(s => readSource(s))))),
+    ...[...missing].map(name => h('span', { key: 'missing:' + name, style: S.problem }, 'This machine cannot read ' + name + '. A question there can be missing here.')))
+}
+
 function ProjectsPage({ api }) {
   const { call } = api
   const [tab, setTabState] = useState(VIEW.tab || 'projects')
@@ -3585,6 +3658,21 @@ function ProjectsPage({ api }) {
     again: () => { if (list.run) doubted.current = true; else load() }
   }, machines.answer)
   const drafts = useDrafts(moves.isAnother)
+  api.ideaQuestions = useBySlug()
+  const [target, aim] = useState(null)
+  drafts.target = target
+  drafts.aim = aim
+  function answerCard(key) {
+    setSelected('')
+    setTab('projects')
+    aim({ key })
+  }
+  function answerIdea(slug) {
+    setPlanning(false)
+    openIdea(slug)
+    setTab('ideas')
+  }
+  useEffect(() => { if (tab !== 'projects') aim(null) }, [tab])
   // `Answer sent to <owner>.` stands until the next visit, also when its row comes back before that.
   useVisits(tab === 'projects', refreshes, () => drafts.answered.clear())
   // An older backend is named once: a source that never had an answer shows its whole error at the top already.
@@ -3640,6 +3728,7 @@ function ProjectsPage({ api }) {
 
   return div(
     S.root,
+    h(WorkSummary, { api, list, machines, ideas, ideasError, oldBackend: moves.oldBackend, answerCard, answerIdea }),
     h(
       'div',
       { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: S.tabs },

@@ -4106,6 +4106,45 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const digestText = () => flat(textOf(digestDetails()))
   const titleOf = start => findAll('span', n => textOf(n).startsWith(start)).map(n => n.props.title)
 
+  // 12.100: Answer uses the field of the project, even from another tab.
+  const needs = () => flat(textOf(byId('ifp-needs')))
+  {
+    const will = { ...card, parked: 'WILL', title: 'WILL: Decide' }
+    const here = { ...local(1), openCards: [{ ...will, id: 't_2' }, card, { ...card, id: 't_3', parked: 'AIBOX', title: 'AIBOX: Build' }] }
+    const i = idea('road', 'acme', { name: 'Road' })
+    const h = await open([], { [LIST]: { projects: [here, remote] }, '/ideas': { ideas: [i] },
+      [BOARD]: { ...answerOf(BOARD, 1, {}), cards: [{ ...will, title: 'WILL: Check' }] } })
+    assert.equal(needs(), 'Needs you (2) Decide widgets on this machine Answer Check gadgets on lab Answer')
+    assert.ok(hasButton('OPS: Choose') && hasButton('AIBOX: Build'))
+    await click('Ideas')
+    await reply(h, '/ideas/road', { idea: i, process: { action: 'answer', openQuestions: 1 } })
+    assert.equal(needs(), 'Needs you (3) Decide widgets on this machine Answer Check gadgets on lab Answer Road: 1 question Idea Answer')
+    assert.deepEqual(findButtons(b => textOf(b) === 'Answer').map(b => b.props['aria-label']), ['Answer: Decide', 'Answer: Check', 'Answer: Road'])
+    await click('Answer', 2); assert.ok(!rowEl('road'))
+    await reply(h, '/ideas/road', { idea: i, process: { action: 'answer', openQuestions: 2 } })
+    await click('Answer', 1); await reply(h, show, { body: 'Check?', comments: [] })
+    assert.equal(focused()?.props.id, field)
+    await click('Clients'); await click('Answer')
+    const path = '/projects/widgets/parked/t_2', id = 'ifp-answer-widgets-t_2'
+    await reply(h, path, { body: 'Decide?', comments: [] }); assert.equal(focused()?.props.id, id)
+    await type(id, 'Yes'); await click('Send answer', 0)
+    assert.equal(h.calls.filter(c => c.path === path + '/answer').length, 1)
+    await reply(h, path + '/answer', {})
+    assert.equal(needs(), 'Needs you (2) Check gadgets on lab Answer Road: 2 questions Idea Answer')
+  }
+  {
+    const h = await open([BOARD]); assert.equal(needs(), 'Needs you (0) Asking lab')
+    await fail(h, BOARD, new Error('offline'))
+    assert.equal(needs(), 'Needs you (0) lab did not answer. A question there can be missing here. Retry')
+    await click('Retry'); await serve(h); assert.equal(needs(), 'Needs you (0) Nothing needs you.')
+    await open([BOARD], { [MACHINES]: { machines: [] } })
+    assert.equal(needs(), 'Needs you (0) This machine cannot read lab. A question there can be missing here.')
+    await open([], { [LIST]: { projects: [{ ...local(1), cards: null, openCards: null }] } })
+    assert.equal(needs(), 'Needs you (0) this machine did not answer. A question there can be missing here. Retry')
+    await open([], { '/ideas': { ideas: [idea('road', 'acme')] } })
+    assert.equal(needs(), 'Needs you (0)')
+  }
+
   // 12.100: both owners have the same order. An empty part has no label.
   {
     const here = { ...local(1), cards: { blocked: 1 }, openCards: [card] }
