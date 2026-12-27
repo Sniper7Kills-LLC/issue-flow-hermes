@@ -1432,9 +1432,10 @@ class ReadmeInstallTest(TextCase):
     def test_each_plugins_command_names_its_profile(self):
         oversight = between(self.readme, "### The oversight agent\n", "### ")
         self.assertEqual(self.profiles_of_plugins_commands(oversight), {"-p planner"})
-        self.assertEqual(self.profiles_of_plugins_commands(self.readme.replace(oversight, "")), {"-p default"})
+        self.assertEqual(self.profiles_of_plugins_commands(self.readme.replace(oversight, "")), {"-p default", "-p if-pm"})
         self.assert_rules(self.section[:self.section.index("### 1. Install")], [
-            "Each `hermes` line has `-p default`, because `hermes` without it acts on the active profile.",
+            "Each `hermes` line names a profile, for example with `-p default`, because `hermes` without it acts on the "
+            "active profile.",
         ])
         contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
         design = between(contract, "#### The design (option A)", "#### ")
@@ -1466,8 +1467,8 @@ class ReadmeInstallTest(TextCase):
                 "`projects.py update` by hand (points 6 and 7) prints its result and posts nothing.",
                 "When the new version drops a skill, the update removes it from the profile. A skill of your own, with a "
                 "name that issue-flow does not use, is never touched.",
-                "The gateway is never restarted by an update. When the Python files of the Projects page or of the "
-                "oversight plugin changed, the message says",
+                "The gateway is never restarted by an update. When the Python files of the Projects page, of the "
+                "oversight plugin or of the enabled plugin for the Discord channels changed, the message says",
                 "An update that waits for a card gives no message, and a point that needs a person gives none either."],
             "4. What is never done by itself": [
                 "| You edited a `SOUL.md` (point 2 says what does not count as edited) |",
@@ -1490,7 +1491,9 @@ class ReadmeInstallTest(TextCase):
                 "| The board of a project was deleted or archived | The update goes on, and this is a point that needs a "
                 "person: `the board <board> of the project <project> is not there` | Remove the project on the Projects "
                 "page when you do not need it. Or leave it |",
-                "| The Python files of a plugin changed: the page or the oversight plugin |",
+                "| The Python files of a plugin changed: the page, the oversight plugin, or the plugin for the Discord "
+                "channels when it is enabled |",
+                "| The page, the oversight plugin or the plugin for the Discord channels declares something new |",
                 "Another clone does not help for long: after its `./install.sh`, the next look without a running card "
                 "brings the version of the checkout back."],
             "5. Stop": [
@@ -1609,6 +1612,53 @@ class ReadmeChangedSkillTest(TextCase):
             "An update deletes no skill of issue-flow that was changed. It moves the old folder (point 4).",
             "A skill that was changed goes to `~/.hermes/profiles/<name>/replaced-skills/`, and a line names it.",
         ])
+
+
+class ReadmeChannelsPluginTest(TextCase):
+    """The README says what the plugin for the Discord channels does, and how to switch it on and off (12.85)."""
+
+    ENABLE = "hermes -p if-pm plugins enable issue-flow-channels"
+    DISABLE = "hermes -p if-pm plugins disable issue-flow-channels"
+    RESTART = "hermes -p default gateway restart"
+    SCRIPT = "python3 ~/.hermes/issue-flow/projects.py discord "
+
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+        cls.section = between(cls.readme, "#### Discord channels\n", "#### ")
+
+    def test_the_section_says_what_a_mention_a_reply_and_a_thread_do(self):
+        self.assert_rules(self.section, [
+            "- **A mention** of the bot opens a thread with a conversation of its own. The thread does not know what was said "
+            "in the channel.",
+            "- **A reply** stays in the conversation of the channel, also when it names the bot.",
+            "- **In a thread** the PM answers each message. You do not need to name the bot there.",
+            "- Each new chat of the channel and of its threads is filed under the Hermes project of that project.",
+            "Without the plugin, a mention stays in the conversation of the channel, and no chat is filed. `install.sh` puts "
+            "the plugin into the PM profile and keeps it current. It does not enable it.",
+            "When you want to uninstall issue-flow, disable the plugin before that: Hermes disables only a plugin that is there.",
+        ])
+
+    def test_the_commands_stand_in_their_order(self):
+        self.assertEqual(re.findall(r"^```bash\n(.*?)^```$", self.section, re.M | re.S), [
+            f"{self.ENABLE}\n{self.RESTART}\n",
+            f"{self.SCRIPT}file-chats --slug <slug>\n{self.SCRIPT}describe --all\n",
+            f"{self.DISABLE}\n{self.RESTART}\n{self.SCRIPT}describe --all\n"])
+
+    def test_no_sentence_says_that_the_plugin_is_not_installed(self):
+        self.assertNotIn("does not install this plugin", flat(self.readme))
+
+    def test_point_4_has_the_row_with_the_text_of_the_code(self):
+        table = between(self.readme, "### 4. What is never done by itself\n", "### ")
+        row = ("| The plugin for the Discord channels is not enabled in `if-pm`, and you did not disable it | The plugin is in "
+               "its place and does nothing, and this is a point that needs a person: `the plugin issue-flow-channels of if-pm is "
+               f"not enabled, so a mention starts no thread and no chat is filed; run: {self.ENABLE}` | Do the steps in "
+               f"[Discord channels](#discord-channels). When you do not want it, run `{self.DISABLE}`. Then no run says it again |")
+        self.assertEqual(table.splitlines().count(row), 1)
+        self.assertIn('echo "$1: the plugin $CHANNELS_NAME of $PM_ROLE is not enabled, so a mention starts no thread and no '
+                      'chat is filed; run: hermes -p $PM_ROLE plugins enable $CHANNELS_NAME"', self.installer)
+        self.assertIn("\n  say_not_enabled OPEN\n", self.installer)
 
 
 class PlannerLayoutTest(TextCase):
