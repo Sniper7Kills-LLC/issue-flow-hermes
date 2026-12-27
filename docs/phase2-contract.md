@@ -12001,6 +12001,18 @@ No test opens a connection.
 - `tests/test_projects_plugin.py` `MoveOverRpc`: the 409 of the three routes with the whole text, over HTTP and through `dispatch`, with the real
   `projects.py`.
 
+### 12.98 The Projects page reads the card counts from the board file
+
+Reserved for issue #212. Not built yet.
+
+### 12.96 The Projects page tells the truth in every state of a move
+
+Reserved for issue #209. Not built yet.
+
+### 12.97 The rules that the PM run of 2026-12-27 lacked
+
+Reserved for issue #211. Not built yet.
+
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
 Reserved for issue #202. Not built yet.
