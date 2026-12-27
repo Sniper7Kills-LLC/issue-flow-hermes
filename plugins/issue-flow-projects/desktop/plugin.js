@@ -2045,7 +2045,7 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
     h(
       'tr',
       { key: p.slug },
-      h('td', { style: S.td }, span(S.title, p.slug)),
+      h('td', { style: S.td }, div(S.row, span(S.title, p.slug), span(S.chip, 'Runs on this machine'))),
       h('td', { style: S.td }, div(null, forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : '-'), div(S.mono, show(p.path))),
       h('td', { style: { ...S.td, ...S.mono } }, show(p.board)),
       h('td', { style: S.td }, h(CardCounts, { cards: p.cards, state: cardsState })),

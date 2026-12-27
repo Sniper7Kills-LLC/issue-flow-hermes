@@ -1764,15 +1764,15 @@ class DashboardOwner(unittest.TestCase):
                      "discordChannel": None, "forge": {"type": "github", "owner": "acme", "repo": slug},
                      "cards": {"ready": 2}}, **more)
 
-    def show(self, *projects, versions=(None,)):
+    def show(self, *projects, versions=(None,), machines=()):
         driver = ROOT / "tests" / "fixtures" / "projects" / "dashboard" / "driver.js"
         r = subprocess.run(["node", str(driver), str(DASH / "dist" / "index.js"), json.dumps(projects),
-                            json.dumps(versions)], capture_output=True, text=True, timeout=60)
+                            json.dumps(versions), json.dumps(machines)], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         return json.loads(r.stdout)
 
     def shown(self, slug, name=None, counts="ready 2", actions="Edit channel Usage Remove", buttons=None):
-        return {"cells": [name or slug, f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
+        return {"cells": [name or slug + " Runs on this machine", f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
                 "buttons": self.BUTTONS if buttons is None else buttons}
 
     def test_a_project_of_another_owner_has_its_name_only(self):
@@ -1783,7 +1783,12 @@ class DashboardOwner(unittest.TestCase):
         ], "lines": [self.LINE]}])
         self.assertNotIn("Next step", out["text"])
 
-    def test_a_page_with_local_projects_only_is_as_before(self):
+    def test_a_saved_machine_adds_the_move_sentence_without_a_move_button(self):
+        out = self.show(self.row("widgets"), machines=[{"id": "thebeast", "label": "The Beast"}])
+        self.assertEqual(out["tables"], [{"rows": [self.shown("widgets")], "lines": [
+            self.LINE + " To move a project, open the Projects page of the desktop app or the Webapp."]}])
+
+    def test_local_projects_without_a_saved_machine_have_no_note(self):
         out = self.show(self.row("widgets", owner="local"), self.row("older", cards=None))
         self.assertEqual(out["tables"], [{"rows": [
             self.shown("widgets"), self.shown("older", counts="unavailable")], "lines": []}])
@@ -1794,7 +1799,7 @@ class DashboardOwner(unittest.TestCase):
         self.assertEqual(len(loads), len(VERSION_ANSWERS))
         for number, (load, answer, notices) in enumerate(zip(loads, VERSION_ANSWERS, VERSION_NOTICES, strict=True)):
             with self.subTest(answer):
-                self.assertEqual(load["asked"], ["/version", "/projects?cards=false", "/projects?cards=true"])
+                self.assertEqual(load["asked"], ["/version", "/machines", "/projects?cards=false", "/projects?cards=true"])
                 head, *shown, table = load["blocks"][:len(notices) + 2]
                 self.assertEqual((head["type"], table["type"]), ("Card", "Card"))
                 self.assertTrue(head["text"].startswith("Projects Refresh "), head)
@@ -2123,8 +2128,8 @@ class DesktopHalf(unittest.TestCase):
         self.check_transport()
         self.check_version()
         self.assertEqual(self.sc["ownership"], {
-            "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": 0},
-            "remote": {"buttons": ["Spec"], "next": False, "owner": 1},
+            "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": ["Runs on this machine"]},
+            "remote": {"buttons": ["Spec"], "next": False, "owner": ["Runs on thebeast"]},
         })
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------

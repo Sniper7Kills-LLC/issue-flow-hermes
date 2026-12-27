@@ -2139,7 +2139,7 @@ projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that
 projects.py: project 'widgets' already exists and is owned by machine 'thebeast'
 ```
 
-**`set --slug S --owner M`.** This command is the only way to change the owner by hand. The route
+**`set --slug S --owner M`.** The operator can also name the owner on the page (section 12.92). The route
 `POST /projects/{slug}/owner` runs it for another machine than `local` (section 12.91). `transfer`
 (section 12.23) uses the same steps on both machines. `set --owner` is
 allowed for every owner. It stands alone. With `--client`, `--discord-channel` or
@@ -2654,7 +2654,7 @@ target: the project is at <path> already; --dest was not used
 - A `pre-push` hook of the repository runs in the step `push`. A hook that fails stops the step.
 - An idea and its planning room do not move.
 - The settings of the client (name, GitHub owner, Discord category, data folder) do not move.
-- The Projects page has no control for a transfer.
+- The desktop app and the Webapp offer a transfer on the Projects page (section 12.92).
 
 Tests, in `tests/test_transfer.py`. The fake `ssh` of section 12.21 runs the command here with a
 second Hermes home. The repositories are real, with a local bare `origin`. The fake `hermes` of
@@ -2686,7 +2686,7 @@ actions that the owner check refuses.
 This section describes the desktop half (section 10.5), which the Webapp shows too. Section 12.45
 describes the web dashboard.
 
-If `owner` is absent or `local`, the row stays as before. Otherwise it shows
+Section 12.92 adds the move controls. If `owner` is absent or `local`, the row says `Runs on this machine`. Otherwise it shows
 `Runs on <owner>` beside the name. It omits `Edit channel`, `Remove`, `Usage` and
 `Next step`. `Spec` shows the pages and comments without the comment form or remove
 controls. It says `This project runs on <owner>. Add comments there.` Section 12.45 adds
@@ -5049,7 +5049,7 @@ as a normal row. `Edit channel` and `Remove` failed with 409, and `Usage` showed
 old board on this machine. In both halves the Spec view reads the clone on this machine. Nobody
 updates that clone after a transfer, and the page did not say so.
 
-**Web dashboard.** A row whose `owner` is absent or `local` stays as before. For another owner:
+**Web dashboard.** Section 12.92 adds `Runs on this machine` for an absent or `local` owner and a sentence about moves. For another owner:
 
 - The row shows `Runs on <owner>` beside the name.
 - It has no `Edit channel`, `Usage`, `Remove` and no `Next step`. It shows no open usage panel.
@@ -11754,4 +11754,59 @@ No test opens a connection.
 
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
-Reserved for issue #202. Not built yet.
+Cause. The operator could not move a project without a command. The page did not name the machine for each project.
+
+**Both pages.** Beside the name the row says `Runs on this machine` or `Runs on <machine>`.
+The page calls `local` `this machine`. A project that waits keeps `waits for <label>` in the hand-off (12.50).
+The web dashboard has no move control. With a saved machine it shows the line of 12.45 even without a remote project.
+It adds `To move a project, open the Projects page of the desktop app or the Webapp.`
+
+**Desktop app and Webapp.** The page uses the routes of 12.91. Only a saved SSH machine in `GET /machines` permits a move.
+The local row offers `Move to another machine`. A row of a saved owner offers `Bring to this machine`.
+For another owner it offers neither. It says `This machine cannot reach <machine>, so the move must start there.`
+
+**Preview.** The panel offers `Machine` for a choice of destinations. `Show what will happen` sends `dryRun: true`.
+`Check again` repeats the preview. A refusal shows its whole text instead of a move button. A preview shows:
+
+- `<slug> moves from <from> to <to>.`
+- `Branches that will be pushed: <names>` or `No branch has to be pushed.`
+- For cards: `Cards that stay on the old board: <ids>` and `They get a comment. The work goes on from the issues.`
+- For files: `Files that are not committed. They stay on the old machine:` then each worktree and its files.
+- For commits: `Commits on no branch. They stay on the old machine:` then each worktree and its commits.
+- Each warning.
+- `The new machine gets a new board. A file such as .env is not copied.`
+
+`Move the project` asks `Move <slug> to <machine>? The PM there takes over.`
+`Cancel` sends nothing. `Confirm` sends `dryRun: false` once, even on a double click.
+
+**Move.** Even after a reload, the row disables other controls during a move.
+It asks `GET /projects/{slug}/transfer` every three seconds until the panel closes, the tab changes or the move ends.
+It shows the state of each step in words. It marks the failed step and shows the whole message.
+
+| Step | Label | After a failure or stop |
+|---|---|---|
+| `inspect` | `Check both machines` | `Nothing was changed. The project runs on <from>.` |
+| `push` | `Push the branches` | `The project still runs on <from>. Some branches can be on GitHub already.` |
+| `take` | `Set up on the new machine` | `The project still runs on <from>. <to> can have a part of it.` |
+| `release` | `Hand over` | `Both machines count as owner now. Continue soon, so that only one PM works.` |
+
+During the move the panel says `This can take minutes. You can close this page; the move goes on.`
+After a failure or stop it says `There is no way back from here. To undo a finished move, move the project again.`
+`Continue` repeats the move without a preview. `Close` leaves `The move stopped. Show it` until a move succeeds.
+
+On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
+For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
+
+**Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine.
+For no answer it says only below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
+If both machines own a project, the row shows the texts below. It omits them during a move and after a failure or stop in `release`.
+
+- `<machine> has this project, too, and both count as owner. Two PMs can work on it.`
+- `It runs on <machine>` asks `Name <machine> as the owner of <slug>? This machine then only shows it.`
+  Confirmation sends `POST /projects/{slug}/owner` once. The row then names that machine.
+- `When it runs here, move it from <machine> to this machine: name <machine> first, then use Bring to this machine.`
+
+**Tests.** In `tests/test_projects_plugin.py`, `DashboardOwner` checks the cells and lines with and without a saved machine.
+`DesktopHalf` uses Node and the fake SDK. It checks the rows, choices, preview texts and refusals.
+It checks cancellation, double clicks, the steps, a reload and the last status request.
+It checks each failure, a stop, a second failure, both directions, restart order, two owners and a machine that does not answer.

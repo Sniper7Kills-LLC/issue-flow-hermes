@@ -69,6 +69,7 @@ global.window = {
     components: Object.fromEntries(names.map(n => [n, n])),
     fetchJSON: url => {
       asked.push(url.replace('/api/plugins/issue-flow-projects', ''))
+      if (url.endsWith('/machines')) return Promise.resolve({ machines: JSON.parse(process.argv[5] || '[]') })
       if (url.endsWith('/version')) return version ? Promise.resolve(version) : Promise.reject(new Error('404: {"detail":"Not Found"}'))
       return Promise.resolve({
         projects: url.endsWith('cards=true') ? projects : projects.map(({ cards, ...rest }) => rest)
