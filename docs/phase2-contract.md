@@ -9989,3 +9989,7 @@ in each entry of a hand-off, and not on a machine without the PM profile.
 `tests/test_project_channels_spike.py` (`ProductPlugin`) says that the run uses the plugin and the command of the product.
 
 The version of `issue-flow-projects` does not change.
+
+### 12.84 A project channel says how it works: a topic and a pinned message
+
+Reserved for issue #175. Not built yet.
