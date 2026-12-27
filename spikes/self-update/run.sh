@@ -252,7 +252,9 @@ part_repository() {
   title "repository: the first install"
   show hermes plugins install "file://$copy" --enable
   # Of its output, the end says enough. The file has all of it.
-  show bash "$checkout/install.sh" --all --create-profiles | tee "$spike/install.txt" | grep -E '^(\$|\[exit|issue-flow |install\.sh: )'
+  show bash "$checkout/install.sh" --all --create-profiles | tee "$spike/install.txt" | grep -E '^(\$|\[exit|issue-flow |install\.sh: )|issue-flow-channels'
+  # Hermes finds the plugin of the PM profile at the place where install.sh put it (contract 12.85).
+  show hermes -p if-pm plugins list --user --plain
   title "repository: a new commit that changes one line of five files, then the update check"
   # Each row: the file of the repository, and its place in the home.
   local files=(

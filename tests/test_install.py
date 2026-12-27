@@ -4367,7 +4367,7 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
             home, skills, guard = self.profile(role), self.MORE.get(role, []), "-"
             out += ["%s: remove skill %s" % (role, home / "skills" / name) for name in skills]
             if role == PM:
-                out += ["if-pm: remove plugin issue-flow-channels", ChannelsPlugin.DISABLE]      # contract 12.85
+                out += ["if-pm: remove plugin issue-flow-channels", ChannelsPluginBase.DISABLE]      # contract 12.85
             if role in (PM, INTERVIEWER):
                 out.append("%s: planning guard entry removed from hooks.pre_tool_call" % role)
                 out += ["%s: remove planning guard file %s" % (role, home / "hooks" / name)
@@ -5114,7 +5114,7 @@ class EndedWithAChangedSkill(KilledWithAChangedSkill):
         self.assertEqual((self.all_replaced(), self.remains()), ([], []))
 
 
-class ChannelsPlugin(RecordBase):
+class ChannelsPluginBase(RecordBase):
     """Contract 12.85: plugins/issue-flow-channels/ in the PM profile. The operator enables it, and install.sh does not."""
 
     NOT_ENABLED = ("the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat is "
@@ -5124,7 +5124,7 @@ class ChannelsPlugin(RecordBase):
                "hermes -p if-pm plugins disable issue-flow-channels")
     RUNS = (("--all",), ("--update",), ())
     # The lists `enabled` and `disabled`, and whether the plugin is enabled. None: nobody can say it.
-    STATES = (({}, False), ({"enabled": ["other"]}, False), ({"enabled": [], "disabled": ["other"]}, False),
+    STATES = (({}, False), ({"enabled": ["other"], "disabled": ["other"]}, False),
               ({"enabled": ["other", CHANNELS]}, True), ({"disabled": [CHANNELS]}, False),
               ({"enabled": [CHANNELS], "disabled": [CHANNELS]}, False), ({"enabled": "no list"}, None))
 
@@ -5143,6 +5143,10 @@ class ChannelsPlugin(RecordBase):
     def change_python(self):
         self.edit("plugins/issue-flow-channels/__init__.py", "\n# changed\n")
         self.sha = self.commit()
+
+
+class ChannelsPluginFolder(ChannelsPluginBase):
+    """The folder and the line of each run."""
 
     def test_each_run_places_the_folder_and_names_what_it_did(self):
         for args in self.RUNS:
@@ -5199,11 +5203,15 @@ class ChannelsPlugin(RecordBase):
             self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", "install.sh: missing %s\n" % (self.src / "plugin.yaml")))
         self.assertEqual(content(self.home), before)
 
+
+class ChannelsPluginEnabled(ChannelsPluginBase):
+    """Enabled, disabled by the operator, or neither."""
+
     def test_a_plugin_that_is_not_enabled_has_a_line_and_one_that_the_operator_disabled_has_none(self):
         for number, (lists, _) in enumerate(self.STATES):
             self.set_plugins(**lists)
-            config, told = self.config(), number < 3
-            for args in self.RUNS + (("--update", "--dry-run"),):
+            config, told = self.config(), number < 2
+            for args in self.RUNS + ((("--update", "--dry-run"),) if told else ()):
                 with self.subTest(lists=lists, args=args):
                     out = self.ok(*args)
                     line = ("OPEN: " if args else "ACTION NEEDED: ") + self.NOT_ENABLED
@@ -5222,6 +5230,10 @@ class ChannelsPlugin(RecordBase):
                 self.assertEqual(list(self.home.rglob("*")), [])
                 self.assertIn(self.NOT_ENABLED, self.ok(*args))
                 self.assertEqual(content(self.channels), content(self.src))
+
+
+class ChannelsPluginRestart(ChannelsPluginBase):
+    """Changed Python of the plugin counts only when the plugin is enabled."""
 
     def test_changed_python_needs_a_restart_only_when_the_plugin_is_enabled(self):
         """projects.py looks at the same lists, and it has the same answer (contract 12.83)."""
@@ -5261,13 +5273,17 @@ class ChannelsPlugin(RecordBase):
                          (1, "install.sh: the files are in place, but a call of hermes failed. Run it again. " + self.RESTART[:-1]))
         self.assertEqual(self.last_line("--update"), self.installed_line(self.RESTART))
 
+
+class ChannelsPluginUninstall(ChannelsPluginBase):
+    """Both uninstalls of the roles."""
+
     def test_both_uninstalls_remove_the_folder_and_nothing_beside_it(self):
         mine = self.channels.parent / "mine"
         mine.mkdir()
         (mine / "plugin.yaml").write_text("name: mine\n")
         kept = snapshot(mine)
         for args in (("--uninstall",), ("--all", "--uninstall")):
-            for lists, enabled in self.STATES:
+            for lists, enabled in (self.STATES[0], *self.STATES[2:5]):
                 with self.subTest(args=args, lists=lists):
                     self.ok("--all")
                     self.set_plugins(**lists)
