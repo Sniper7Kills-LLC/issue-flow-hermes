@@ -1,8 +1,8 @@
 """issue-flow-channels: two hooks and a command for the Discord channels of the projects.
 
-A mention of the bot or of its role starts a thread (contract 12.79, 12.105). The hook `pre_gateway_dispatch` sees each message before Hermes
-checks who may use the bot. So the hook asks that check itself before it makes a thread. In each other case it returns
-nothing, and Hermes answers as it does without the plugin.
+A mention of the bot or of its role starts a thread (contract 12.79, 12.105). The hook `pre_gateway_dispatch` sees each
+message before Hermes checks who may use the bot. So the hook asks that check itself before it makes a thread. In each
+other case it returns nothing, and Hermes answers as it does without the plugin.
 
 A new chat is filed under the Hermes project of the channel (contract 12.83). The hook `on_session_start` does it for a
 new chat, and the command `hermes issue-flow-file-chat` for one that is there. The gateway writes, never the plugin.
