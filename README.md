@@ -523,7 +523,8 @@ When the plugin `issue-flow-channels` is enabled in the PM profile, each new cha
 is filed under the Hermes project of that project. `install.sh` does not install this plugin yet. For a project that has its
 channel already, enable the plugin, start the gateway, and run
 `python3 ~/.hermes/issue-flow/projects.py discord file-chats --slug <slug>` once. A second run changes nothing, and a chat
-that you moved to another project stays there. The project list of the classic side bar does not show Discord chats, filed
+that you moved to another project stays there. When a project gets a channel that has chats already, they are not filed, and
+a warning names the command that files them. The project list of the classic side bar does not show Discord chats, filed
 or not.
 
 A project channel says how it works. `add` and `set --discord-channel` set the channel topic, which names the project, its
@@ -730,7 +731,8 @@ Before the first transfer, do these steps in this order.
    files without a commit and open cards.
 
 6. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
-   Until then, both machines can answer in the Discord channel:
+   Until then, both machines can answer in the Discord channel. The machine that gave the project away then ignores this
+   channel and its threads, and its gateway needs the restart for that:
 
    ```bash
    hermes gateway restart
