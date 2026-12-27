@@ -4776,12 +4776,8 @@ whole, as it does for `issue-flow-projects`. It never enables it and edits no `c
 NOTE: issue-flow-oversight is installed and not enabled. README.md, "The oversight agent", has the steps to enable it for one profile.
 ```
 
-`--uninstall` removes the folder. When it was there, a NOTE line follows. It names the command that disables the
-plugin in the profile, and the link that the operator made in the profile:
-
-```
-NOTE: when a profile uses issue-flow-oversight, run in that profile: hermes plugins disable issue-flow-oversight. Then remove its link <Hermes home>/profiles/<name>/plugins/issue-flow-oversight
-```
+`--uninstall` removes the folder. When it was there, the run prints one NOTE line for each profile with a link to
+it. Section 12.94 has the lines and their cases.
 
 The default profile has no link. An installation without `--dashboard-plugin` or `--all` does not have the plugin. Without
 the operator's steps, no profile has the tools, and everything works as before.
@@ -11530,11 +11526,12 @@ issue-flow-projects stays in the list plugins.enabled of default. It does nothin
 issue-flow-channels stays in the list plugins.enabled of if-pm. It does nothing without its folder. A later install finds the plugin enabled.
 ```
 
-- The cases do not change. The first line comes with each `--dashboard-plugin --uninstall` and `--all --uninstall`, after the SUMMARY line of the
-  plugins. The second one comes with each `--uninstall` and `--all --uninstall` that removes the folder of the enabled plugin (section 12.85).
+- The first line comes with a `--dashboard-plugin --uninstall` or `--all --uninstall`, after the SUMMARY line of the plugins. Since section
+  12.94, it comes only when the list of the default profile has the plugin. The second one comes with each `--uninstall` and
+  `--all --uninstall` that removes the folder of the enabled plugin (section 12.85).
 - A dry run prints the lines without `[dry-run] `, as before.
-- `issue-flow-oversight` never had such a line. It has the line `NOTE: when a profile uses issue-flow-oversight, …` of section 12.42, and that line
-  does not change here.
+- `issue-flow-oversight` had no such line in this section. Section 12.94 gives it one for the default profile, and replaces the NOTE of
+  section 12.42 on it.
 - No step of a person is needed. The operator disables a plugin before an uninstall only when a later install must find it off.
 - The part `channels` of `spikes/self-update/run.sh` does not run the failing command any more. After the uninstall it installs again and
   lists the plugin. It was not run against the real Hermes for this section. The output in 12.85 is the one of before.
@@ -11848,7 +11845,69 @@ The version of `issue-flow-projects` does not change.
 
 ### 12.94 An uninstall names a command that fails and a list that does not have the plugin
 
-Reserved for issue #206. Not built yet.
+Issue #206. This section extends 12.42 and 12.90.
+
+**Causes:**
+
+1. **The NOTE on `issue-flow-oversight` named a command that fails.** It named `hermes plugins disable issue-flow-oversight` after the folder of
+   the plugin was removed. The link in the profile then points to nothing. Hermes looks for the plugin first (`cmd_disable` in
+   `hermes_cli/plugins_cmd.py`) and ends with an error.
+2. **The line on `issue-flow-projects` came without a look at the list.** It came also when nobody had enabled the plugin, and on a machine
+   where nothing was installed.
+
+#### The links to the oversight plugin
+
+The run does this when it removes the folder of `issue-flow-oversight`, or would remove it with `--dry-run`. This is a
+`--dashboard-plugin --uninstall` or an `--all --uninstall`. It looks at each profile below `<Hermes home>/profiles` for the link
+`plugins/issue-flow-oversight` that points to the removed folder. It looks before the removal. For each such profile it prints one of these
+lines, sorted by the name of the profile:
+
+```
+NOTE: issue-flow-oversight stays in the list plugins.enabled of <profile>. It does nothing without its folder. To remove its link: rm <Hermes home>/profiles/<profile>/plugins/issue-flow-oversight
+NOTE: the link of issue-flow-oversight in <profile> points to nothing now. To remove it: rm <Hermes home>/profiles/<profile>/plugins/issue-flow-oversight
+```
+
+- The first line comes when `plugins.enabled` of the profile has the plugin. The second one comes when the list does not have it, or when
+  it cannot be read.
+- A profile without a link has no line. A folder with this name that is no link, and a link to another place, have none either.
+- The path is quoted for the shell when it has a space or another special character.
+- The installer removes no link. It names no command that disables the plugin.
+- The lines come last, after the other lines on the plugins.
+- A second uninstall removes no folder, so it has none of these lines.
+
+#### The lists of the default profile
+
+An uninstall of the plugins prints this line for `issue-flow-projects`, and then for `issue-flow-oversight`, each only when
+`plugins.enabled` of the default profile has that plugin:
+
+```
+issue-flow-projects stays in the list plugins.enabled of default. It does nothing without its folder. A later install finds the plugin enabled.
+issue-flow-oversight stays in the list plugins.enabled of default. It does nothing without its folder. A later install finds the plugin enabled.
+```
+
+- The lines come directly after the SUMMARY line of the plugins.
+- A list that cannot be read gives no line.
+- Only the list decides. A second uninstall has the line again while the list has the plugin.
+
+#### How a list is read
+
+- The run reads `hermes config get --json plugins.enabled`. It writes nothing.
+- A home or a profile without `config.yaml` has no list, and the run makes no call of `hermes`.
+- For the default profile the call has `-p default`. Without it, `hermes` reads the profile of `hermes profile use`.
+
+No plugin changes, so no version changes.
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home and the fake `hermes`. Each assertion has the whole lines.
+
+- `UninstallNotes`: two profiles with the link and the plugin in the list, a profile with the link only, a list that cannot be read, no
+  link, a real folder, a link to another place, a relative link and a quoted path. A dry run changes nothing and has the same lines. The
+  lines of the default profile: each plugin in the list, without it, with a list that cannot be read, and a second uninstall. The call with
+  `-p default`. No uninstall of the three kinds names `plugins disable`.
+- `DashboardPlugin` and `OversightPlugin`: the two older tests follow the new behaviour.
+
+The fake `hermes` takes `-p default`. Without it, `config get` follows the file `active_profile`, as the real CLI does.
 
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 

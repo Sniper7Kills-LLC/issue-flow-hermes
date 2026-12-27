@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -110,7 +111,9 @@ def snapshot(root):
     for p in sorted(root.rglob("*")):
         rel = str(p.relative_to(root))
         st = p.lstat()
-        if p.is_dir():
+        if p.is_symlink() and not p.exists():
+            out[rel] = ("link", os.readlink(p), st.st_mtime_ns, st.st_mode)
+        elif p.is_dir():
             out[rel] = ("dir", None, None if rel == "issue-flow" else st.st_mtime_ns, st.st_mode)
         else:
             out[rel] = ("file", p.read_bytes(), st.st_mtime_ns, st.st_mode)
@@ -210,17 +213,13 @@ class OversightPlugin(InstallBase):
         self.assertIn("[dry-run] remove plugin", self.dashboard("--uninstall", "--dry-run"))
         self.assertTrue(self.plugin.is_dir())
 
-    def test_uninstall_removes_it_and_names_the_command_that_disables_it(self):
+    def test_uninstall_removes_it_and_a_home_without_profiles_has_no_note(self):
         self.dashboard()
         out = self.dashboard("--uninstall")
         self.assertFalse(self.plugin.exists())
         self.assertIn(" oversight=removed\n", out)
-        note = ("NOTE: when a profile uses issue-flow-oversight, run in that profile: hermes plugins disable "
-                f"issue-flow-oversight. Then remove its link {self.home}/profiles/<name>/plugins/issue-flow-oversight")
-        self.assertIn(note, out.splitlines())
-        out = self.dashboard("--uninstall")
-        self.assertIn(" oversight=absent\n", out)
-        self.assertNotIn("NOTE: when a profile uses", out)
+        self.assertNotIn("NOTE: ", out)
+        self.assertIn(" oversight=absent\n", self.dashboard("--uninstall"))
 
     def test_the_help_names_it_at_both_options(self):
         text = self.run_install("--help").stdout
@@ -239,6 +238,157 @@ class OversightPlugin(InstallBase):
         r = self.run_install("--dashboard-plugin")
         self.assertEqual((r.returncode, r.stderr), (1, f"install.sh: missing {self.src / '__init__.py'}\n"))
         self.assertFalse((self.home / "plugins").exists())
+
+
+class UninstallNotes(InstallBase):
+    """The notes of an uninstall on the lists plugins.enabled and on the links to the oversight plugin (contract 12.94)."""
+
+    OVERSIGHT = "issue-flow-oversight"
+    PROJECTS = "issue-flow-projects"
+    STAYS = ("%s stays in the list plugins.enabled of default. It does nothing without its folder. "
+             "A later install finds the plugin enabled.")
+    IN_LIST = ("NOTE: issue-flow-oversight stays in the list plugins.enabled of %s. It does nothing without its folder. "
+               "To remove its link: rm %s")
+    LINK_ONLY = "NOTE: the link of issue-flow-oversight in %s points to nothing now. To remove it: rm %s"
+
+    def setUp(self):
+        super().setUp()
+        self.install_plugins()
+
+    def install_plugins(self):
+        r = self.run_install("--dashboard-plugin")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+    def set_list(self, folder, value):
+        """Write plugins.enabled of the home or of a profile."""
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "config.yaml").write_text("plugins.enabled: %s\n" % json.dumps(value))
+
+    def place(self, profile):
+        path = self.profile(profile) / "plugins" / self.OVERSIGHT
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def link(self, profile, target=None):
+        path = self.place(profile)
+        path.symlink_to(target or self.home / "plugins" / self.OVERSIGHT)
+        return path
+
+    def notes(self, *args):
+        """The lines after the SUMMARY line of the plugins."""
+        r = self.run_install("--dashboard-plugin", "--uninstall", *args)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertNotIn("plugins disable", r.stdout)
+        lines = r.stdout.splitlines()
+        at = next(i for i, line in enumerate(lines) if line.startswith("SUMMARY dashboard-plugin: "))
+        return lines[at + 1:]
+
+    def assert_notes(self, expected):
+        """A dry run changes nothing and has the lines of the run that follows it."""
+        before = snapshot(self.home)
+        self.assertEqual(self.notes("--dry-run"), expected)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(self.notes(), expected)
+
+    def test_two_profiles_with_the_link_and_the_plugin_in_the_list_have_a_line_each_sorted_by_name(self):
+        links = {name: self.link(name) for name in ("b", "a-b", "a")}
+        for name in links:
+            self.set_list(self.profile(name), ["other", self.OVERSIGHT])
+        self.assert_notes([self.IN_LIST % (name, links[name]) for name in ("a", "a-b", "b")])
+        self.assertEqual([links[name].is_symlink() for name in links], [True] * 3, "the run removes no link")
+
+    def test_a_profile_with_the_link_only_has_the_short_line(self):
+        none, other = self.link("none"), self.link("other")
+        self.set_list(self.profile("other"), ["other"])
+        self.assert_notes([self.LINK_ONLY % ("none", none), self.LINK_ONLY % ("other", other)])
+
+    def test_a_list_that_cannot_be_read_gives_the_short_line(self):
+        path = self.link("p")
+        self.set_list(self.profile("p"), self.OVERSIGHT)     # a text and no list
+        self.assert_notes([self.LINK_ONLY % ("p", path)])
+        self.install_plugins()
+        self.set_list(self.profile("p"), [self.OVERSIGHT])
+        self.env["FAKE_GET_FAIL"] = "1"
+        self.assert_notes([self.LINK_ONLY % ("p", path)])
+
+    def test_a_profile_without_the_link_has_no_line(self):
+        self.set_list(self.profile("p"), [self.OVERSIGHT])
+        self.assert_notes([])
+
+    def test_a_real_folder_with_the_name_has_no_line(self):
+        self.place("p").mkdir()
+        self.set_list(self.profile("p"), [self.OVERSIGHT])
+        self.assert_notes([])
+
+    def test_a_link_to_another_place_has_no_line(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        self.link("p", other)
+        self.link("gone", self.tmp / "gone")
+        self.set_list(self.profile("p"), [self.OVERSIGHT])
+        self.assert_notes([])
+
+    def test_a_relative_link_to_the_folder_counts(self):
+        path = self.link("p", os.path.join("..", "..", "..", "plugins", self.OVERSIGHT))
+        self.assert_notes([self.LINK_ONLY % ("p", path)])
+
+    def test_a_path_with_a_space_or_a_special_character_is_quoted_for_the_shell(self):
+        self.home = self.tmp / "hermes home"
+        self.home.mkdir()
+        self.env["HERMES_HOME"] = str(self.home)
+        self.install_plugins()
+        path = self.link("it's")
+        quoted = "'%s/hermes home/profiles/it'\"'\"'s/plugins/issue-flow-oversight'" % self.tmp
+        self.assertEqual(shlex.split(quoted), [str(path)])
+        self.assert_notes([self.LINK_ONLY % ("it's", quoted)])
+
+    def test_the_default_profile_has_a_line_for_each_plugin_in_its_list_and_again_at_a_second_uninstall(self):
+        self.set_list(self.home, [self.PROJECTS, self.OVERSIGHT])
+        expected = [self.STAYS % self.PROJECTS, self.STAYS % self.OVERSIGHT]
+        self.assert_notes(expected)
+        self.assert_notes(expected)
+
+    def test_each_line_of_the_default_profile_needs_its_own_name_in_the_list(self):
+        for name in (self.PROJECTS, self.OVERSIGHT):
+            with self.subTest(name=name):
+                self.install_plugins()
+                self.set_list(self.home, ["other", name])
+                self.assert_notes([self.STAYS % name])
+
+    def test_a_default_list_without_the_plugins_or_no_list_gives_no_line_also_at_a_second_uninstall(self):
+        for value in (None, [], ["other"], self.PROJECTS):
+            with self.subTest(value=value):
+                self.install_plugins()
+                if value is not None:
+                    self.set_list(self.home, value)
+                self.assert_notes([])
+                self.assert_notes([])
+
+    def test_a_default_list_that_hermes_does_not_give_has_no_line(self):
+        self.set_list(self.home, [self.PROJECTS, self.OVERSIGHT])
+        self.env["FAKE_GET_FAIL"] = "1"
+        self.assert_notes([])
+
+    def test_the_default_list_is_read_also_when_another_profile_is_the_active_one(self):
+        (self.home / "active_profile").write_text("p\n")
+        self.set_list(self.profile("p"), [self.PROJECTS])
+        self.set_list(self.home, [self.OVERSIGHT])
+        self.assert_notes([self.STAYS % self.OVERSIGHT])
+
+    def test_no_uninstall_names_the_command_that_disables_a_plugin(self):
+        self.make_profiles()
+        for name in (PM, "p"):
+            self.set_list(self.profile(name), [CHANNELS, self.OVERSIGHT])
+        self.link("p")
+        self.set_list(self.home, [self.PROJECTS, self.OVERSIGHT])
+        for args in (("--uninstall",), ("--dashboard-plugin", "--uninstall"), ("--all", "--uninstall")):
+            self.assertEqual(self.run_install("--all").returncode, 0)
+            for dry in (("--dry-run",), ()):
+                with self.subTest(args=args, dry=dry):
+                    r = self.run_install(*args, *dry)
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    self.assertNotIn("plugins disable", r.stdout)
+                    self.assertIn("remove ", r.stdout)
 
 
 class DashboardPlugin(InstallBase):
@@ -351,8 +501,9 @@ class DashboardPlugin(InstallBase):
         self.assertEqual(self.all_calls(), [])
 
     def test_each_uninstall_says_that_the_plugin_stays_in_the_list(self):
-        """Contract 12.90. Hermes disables only a plugin that is there, so the run names no command."""
+        """Contracts 12.90 and 12.94. Hermes disables only a plugin that is there, so the run names no command."""
         self.make_profiles()
+        (self.home / "config.yaml").write_text('plugins.enabled: ["issue-flow-projects"]\n')
         line = ("issue-flow-projects stays in the list plugins.enabled of default. It does nothing without its folder. "
                 "A later install finds the plugin enabled.")
         for args in (("--dashboard-plugin", "--uninstall"), ("--all", "--uninstall")):

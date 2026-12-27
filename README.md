@@ -823,6 +823,9 @@ cannot check that, so look at the log and the card.
 To stop it, run `hermes -p planner plugins disable issue-flow-oversight`, remove the link and restart the
 gateway.
 
+When the plugin goes away with an uninstall, disable it before. After the uninstall the command fails, because Hermes
+disables only a plugin that is there. The uninstall then names each link to the removed folder and removes none.
+
 ### The scripts
 
 The PM does not compose `gh` or `hermes kanban` calls by hand for anything these cover.
