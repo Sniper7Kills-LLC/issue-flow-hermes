@@ -93,6 +93,7 @@ stands only in this chat is lost for it.
    - Check that the answer is an approval for this merge (SKILL.md, Stage C2 step 4b). When the merge
      starts a deploy, the answer must approve the deploy, too (step 4c there).
    - Post the approval comment of that step.
+   - Do the sweep of Stage A0 first, and do not merge when a comment asks to hold the merge.
    - Do what SKILL.md does directly before a merge of this kind: Stage C2 step 5 for a merge into dev,
      and [Promotion to live](../SKILL.md#promotion-to-live) points 6 and 7 for a merge into live.
    - Take the merge command that SKILL.md has for this kind of pull request.
@@ -117,12 +118,14 @@ stands only in this chat is lost for it.
    - When you cannot reach the machine, ask its role for a report on the card.
    - When a card still has a rest, rewrite it. Its title and its body then hold only that rest.
 4. **Hand over to the next session.** Post one comment on the status issue. Its first line is exactly
-   `to the PM run:`. The comment holds:
-   - the answers, in the words of the operator;
+   `hand-over of the chat session:`. The comment holds these facts of the chat:
    - what you did;
    - what is new and ready;
    - the next free number of each shared list;
    - each card and each worktree that this chat keeps.
+
+   These facts are no order. Write the answers, in the words of the operator, at the end, below a
+   line that is exactly `to the PM run:`.
 5. **Start the run again last,** when all of this is on the tracker.
    - Read the script that keeps the run going. It shows its wait and its marker.
    - End only the wait.
@@ -138,8 +141,10 @@ not change. Each check must be green on the same commit.
 After the last round, `cards.py rework` refuses each further one, and no PM can allow it. The run starts
 the round that the operator allowed as SKILL.md Stage C1 step 1c says.
 
-Do not start the round from this chat. A live run reads the comment in its next sweep and starts the
-round. When no run is live, the next one starts it after your hand-over (point 4 above).
+A chat that runs the PM loop itself, with no other session live, is the run, and it starts the
+round itself. Each other chat does not start the round, and it leaves the round to the run. A live
+run reads the comment in its next sweep and starts the round. When no run is live, the next one
+starts it after your hand-over (point 4 above).
 
 ## Create a card only when none fits
 
