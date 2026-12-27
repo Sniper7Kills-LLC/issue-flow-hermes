@@ -4812,8 +4812,8 @@ Not in this section: who answers in the channel of a project (its PM), shared ch
 version change of `issue-flow-projects`.
 
 "Lint, type check and tests pass" in the issue means that the test modules of this repository pass. The
-repository has no lint and no type check. The class `tests.test_projects.RealHermesConfig` needs the config of
-a real `hermes` and cannot pass on every machine.
+repository has no lint and no type check. The class `tests.test_projects.RealHermesConfig` needs a real `hermes` on
+the `PATH`. Section 12.108 says how it runs without an install of Hermes.
 
 Tests:
 
@@ -11880,7 +11880,7 @@ one have the whole line, and the one after them does not.
 `tests/test_skill_texts.py`: the rows and the sentence of the README, and the old line is not in `install.sh`, the README and the tests.
 `tests/test_self_update_spike.py`: the calls of the part `channels`.
 
-`tests.test_projects.RealHermesConfig` needs the config of a real `hermes`. It is left out on a machine where it cannot run.
+`tests.test_projects.RealHermesConfig` needs a real `hermes` on the `PATH`. Since 12.108 it needs no install of Hermes.
 
 No plugin changes, so no version changes.
 
@@ -13197,4 +13197,38 @@ Reserved for issue #228. Not built yet.
 
 ### 12.108 The test class with the real Hermes leaves nothing behind
 
-Reserved for issue #238. Not built yet.
+Issue #238. The change is in the class `RealHermesConfig` of `tests/test_projects.py`. `scripts/projects.py` does not
+change. No plugin changes, so no version changes.
+
+**Cause.** Each test of the class uses a new, empty Hermes home. The installed Hermes installs the default plugins into
+such a home in a process of its own (`hermes_cli/default_plugins.py`, `step_install_default_plugins` and
+`spawn_install`; read at commit `4f19896848`). That gave two faults:
+
+- The process still writes into the home while the test deletes it. The delete fails with "Directory not empty", and
+  the folder stays in the temporary directory.
+- Hermes adds its own keys `plugins` and `_default_plugins_installed` at the end of `config.yaml`. The test on comments
+  and other channels wanted `# trailer` as the last line, so it failed.
+
+**Behaviour.**
+
+1. The class sets `HERMES_DISABLE_LAZY_INSTALLS=1` for each test. Each call of `hermes`, also a call of `projects.py`,
+   gets it. The variable is read in `pm/install.py` (`lazy_installs_allowed`, line 202), in
+   `hermes_cli/default_plugins.py` (`fetch_policy`, line 299) and in `hermes_cli/venv_sync.py` (line 701). With it,
+   Hermes fetches nothing and starts no install. So the test does not wait for a process.
+2. The class does not use the setting `security.allow_lazy_installs` of `config.yaml`. Some tests write the whole file,
+   and then the setting is gone.
+3. The class still runs the real `hermes config`.
+4. The test on comments and other channels compares the start of `config.yaml` with the whole text that it wrote before
+   the changes, from `# my notes` to `# trailer`. Text after `# trailer` does not count.
+5. The class makes one folder for each test, `projects-real-hermes-*`. Its cleanup is registered in the next line, so
+   it also runs after a failed test. The cleanup hides no error.
+
+The class needs no download. It runs on a machine where the download of Hermes fails.
+
+**Tests.** `tests/test_projects.py`, class `RealHermesConfig`.
+
+- `test_hermes_installs_nothing_in_the_home`: the variable is `1`, one `config set` works, and the home has no
+  `plugins` folder, no file `cache/default-plugins.*` and no key `_default_plugins_installed`. It fails on the code
+  before the change, at its first line, before it calls `hermes`.
+- `test_other_keys_comments_and_other_channels_survive`: it fails with a copy of `projects.py` that drops the line
+  `# trailer`. It also fails with a copy that drops the key of the channel `222`.
