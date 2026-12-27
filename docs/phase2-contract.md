@@ -11887,14 +11887,19 @@ It shows the state of each step in words. It marks the failed step and shows the
 During the move the panel says `This can take minutes. You can close this page; the move goes on.`
 After a failure or stop it says `There is no way back from here. To undo a finished move, move the project again.`
 On a return trip, `take` can name this machine as the owner before `release` starts.
-After a failure or stop in either step, the local row still shows the report after a reload.
+After a failure or stop in any step, the row shows the report if the owner is the source.
+It also shows the report if this machine is both the owner and the target.
+This applies after a reload and when `Continue` fails in an earlier step.
 `Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
 `Close` leaves `The move stopped. Show it` until a move succeeds.
+Beside it the row offers `Move to another machine` or `Bring to this machine`.
+After a failure or stop in `release`, it offers only `The move stopped. Show it`.
 
 On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
 For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
 
 **Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine.
+When a move fails or stops, the page asks the other machine again. The new report replaces the old one.
 For no answer it says only below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
 If both machines own a project, the row shows the texts below. It omits them during a move and after a failure or stop in `release`.
 
@@ -11911,4 +11916,6 @@ The page uses theme colors and labels each control. It treats replies as text, n
 `DesktopHalf` uses Node and the fake SDK. It checks the rows, choices, preview texts and refusals.
 It checks cancellation, double clicks, the steps, a reload and the last status request.
 It checks `Continue` after a reload when `take` already names this machine as the owner.
+In both directions it checks the report and the two owners when `Continue` fails in `inspect` after a stop in `release`.
+It checks that `Close` lets the operator choose another machine after `push` but not after `release`.
 It checks each failure, a stop, a second failure, both directions, restart order, two owners and a machine that does not answer.

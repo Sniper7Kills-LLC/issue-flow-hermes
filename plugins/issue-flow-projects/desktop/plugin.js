@@ -2002,6 +2002,9 @@ function useMoves(api, load, alive) {
   const [states, setStates] = useState({})
   const latest = useRef(new Map())
   function save(slug, status) {
+    if (latest.current.get(slug)?.state === 'running' && ['failed', 'stopped'].includes(status.state)) {
+      readReport(status.to === 'local' ? status.from : status.to)
+    }
     latest.current.set(slug, status)
     setStates(old => ({ ...old, [slug]: status }))
   }
@@ -2044,6 +2047,20 @@ function useMoves(api, load, alive) {
     }
   }
   const [reports, setReports] = useState([])
+  const requests = useRef(new Map())
+  function clearReports() {
+    requests.current.clear()
+    setReports([])
+  }
+  async function readReport(id) {
+    // A reply from before take must not replace the new owner list.
+    const request = api.call('GET', '/machines/' + encodeURIComponent(id) + '/projects', undefined, LIST_MS)
+    requests.current.set(id, request)
+    const report = await request.catch(() => ({ machine: id, ok: false }))
+    if (alive.current && requests.current.get(id) === request) {
+      setReports(old => [...old.filter(r => r.machine !== id), report])
+    }
+  }
   const [warnings, setWarnings] = useState({})
   async function nameOwner(slug, owner) {
     const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/owner', { owner }, 620000)
@@ -2051,7 +2068,7 @@ function useMoves(api, load, alive) {
     setWarnings(old => ({ ...old, [slug]: result.warnings || [] }))
     load()
   }
-  return { states, save, read, run, reports, setReports, warnings, nameOwner }
+  return { states, save, read, run, reports, clearReports, readReport, warnings, nameOwner }
 }
 
 function LocalMove({ project, api, machines, moves, active }) {
@@ -2132,14 +2149,18 @@ function MovePanel({ project, api, machines, moves, active }) {
   }
   // On a return trip, take can write the local owner before release starts.
   // A manual choice of a remote owner must still allow Bring to this machine.
-  const localTarget = !remote && status?.to === 'local' && ['take', 'release'].includes(status.step)
+  const localTarget = !remote && status?.to === 'local'
   const retry = ['failed', 'stopped'].includes(status?.state) && (status.from === (owner || 'local') || localTarget)
-  if (status?.state === 'done' || status?.state === 'running' || retry) {
-    if (!status.hidden) return h(MoveReport, { status, run: moves.run, close: () => moves.save(slug, { ...status, hidden: true }) })
-    if (status.state !== 'done') return sbtn('The move stopped. Show it', () => moves.save(slug, { ...status, hidden: false }))
+  if ((status?.state === 'done' || status?.state === 'running' || retry) && !status.hidden) {
+    return h(MoveReport, { status, run: moves.run, close: () => {
+      reset('closed')
+      moves.save(slug, { ...status, hidden: true })
+    } })
   }
   if (phase === 'closed') return div(S.row,
-    sbtn(remote ? 'Bring to this machine' : 'Move to another machine', () => reset('choose')))
+    retry ? sbtn('The move stopped. Show it', () => moves.save(slug, { ...status, hidden: false })) : null,
+    retry && status.step === 'release' ? null :
+      sbtn(remote ? 'Bring to this machine' : 'Move to another machine', () => reset('choose')))
   const checking = phase === 'checking'
   return div(moveStyle,
     !remote && machines.length > 1 && phase !== 'question' ? div(S.fields,
@@ -2821,17 +2842,13 @@ function ProjectsPage({ api }) {
   useEffect(() => {
     if (tab !== 'projects' || !registryStamp) return
     let current = true
-    moves.setReports([])
+    moves.clearReports()
     api.call('GET', '/machines', undefined, LIST_MS).then(
       data => {
         if (!current) return
         const saved = data.machines || []
         setMachines(saved)
-        for (const { id } of saved) {
-          api.call('GET', '/machines/' + encodeURIComponent(id) + '/projects', undefined, LIST_MS)
-            .catch(() => ({ machine: id, ok: false }))
-            .then(report => { if (current) moves.setReports(old => [...old, report]) })
-        }
+        for (const { id } of saved) moves.readReport(id)
       },
       () => { if (current) setMachines(null) })
     return () => { current = false }

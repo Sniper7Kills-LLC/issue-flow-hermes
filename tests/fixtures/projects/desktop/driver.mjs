@@ -2558,16 +2558,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const lab = '/machines/lab/projects', box = '/machines/box/projects'
   const owned = { machine: 'lab', ok: true, projects: [{ slug: 'widgets', owned: true }], error: null }
   const both = 'lab has this project, too, and both count as owner. Two PMs can work on it.'
-  await reply(loadedMove, lab, owned)
+  await reply(loadedMove, lab, { ...owned, projects: [] })
   assert.ok(!lines().includes(both))
   steps()
   const stopped = { ...running, step: 'release', state: 'stopped', message: 'the move stopped in this step; run it again to continue' }
   await poll(loadedMove, stopped)
+  await reply(loadedMove, lab, owned)
   assert.equal(loadedMove.polls.size, 0)
   line('Hand over: stopped'); line(stopped.message)
   line('Both machines count as owner now. Continue soon, so that only one PM works.')
   line('There is no way back from here. To undo a finished move, move the project again.')
   await click('Close'); assert.equal(loadedMove.polls.size, 0)
+  assert.ok(!hasButton(move) && !hasButton(bring))
   assert.ok(!lines().includes(both))
   await click('The move stopped. Show it'); line(stopped.message)
   const failed = { ...running, state: 'failed', message: 'A step failed. Here is the full reason.' }
@@ -2579,7 +2581,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.deepEqual(posts(loadedMove), [...previous, send])
     await fail(loadedMove, path, new Error('409: ' + JSON.stringify({ detail: failed.message })))
     await reply(loadedMove, path, { ...failed, step })
-    if (step === 'inspect') line(both)
+    await reply(loadedMove, lab, step === 'inspect' ? owned : { ...owned, projects: [] })
+    assert.equal(lines().filter(t => t === both).length, step === 'inspect' ? 1 : 0)
     line(text); line(failed.message); assert.equal(loadedMove.polls.size, 0)
   }
   const result = { ...empty, dryRun: false, warnings: [warning], gateway: { source: {}, target: {} } }
@@ -2664,10 +2667,30 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       line(both)
     }
     await click('Close'); assert.ok(!hasButton('Continue'))
+    assert.equal(hasButton(move), report.step !== 'release')
     await click('The move stopped. Show it'); line(report.message)
     await twice('Continue')
     assert.deepEqual(posts(local), [['POST', path, { from: 'lab', dryRun: false }]])
+    await fail(local, path, new Error('409: ' + JSON.stringify({ detail: failed.message })))
+    await reply(local, path, { ...failed, ...reverse, step: 'inspect' })
+    line('Check both machines: failed'); line(failed.message); line('This run changed nothing.')
+    await reply(local, lab, owned)
+    assert.equal(lines().filter(t => t === both).length, 1)
+    assert.ok(hasButton('Continue') && hasButton('Close'))
   }
+  const alternate = await row('local', machines, failed)
+  await click('Close')
+  assert.ok(hasButton('The move stopped. Show it') && hasButton(move))
+  await click(move); await type('ifp-move-widgets', 'box'); await click(show)
+  await reply(alternate, path, { ...empty, to: 'box' })
+  await click(ask); await click('Confirm')
+  assert.deepEqual(posts(alternate), [true, false].map(dryRun => ['POST', path, { to: 'box', dryRun }]))
+  await reply(alternate, path, { ...result, to: 'box' })
+  await success(alternate, 'this machine', 'box', 'box')
+  assert.ok(!hasButton('The move stopped. Show it'))
+  await row('lab', machines, { ...failed, ...reverse })
+  await click('Close')
+  assert.ok(hasButton('The move stopped. Show it') && hasButton(bring))
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()
