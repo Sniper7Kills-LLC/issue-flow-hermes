@@ -68,6 +68,7 @@ Before each step and at its end, a move writes its state to `<hermes home>/issue
 machine, and which of them that machine owns. Both only read. While a move runs on this machine, `set` and `remove` of
 the project are refused (contract 12.95). `list` and `machine-projects` give the `key` of each project, because two
 machines can use one slug for two projects. `remove` deletes the state of the last move (contract 12.106).
+So do the steps `take` and `release` of a later move that the other machine calls (contract 12.109).
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
 over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`. With `--no-digest`
@@ -4615,7 +4616,10 @@ def cmd_transfer_step(home, args):
     hermes = request.get("hermes") or (None if have_executable(hermes_bin()) else "~/.local/bin/hermes")
     if hermes:
         os.environ["ISSUE_FLOW_HERMES_BIN"] = os.path.expanduser(hermes) if hermes.startswith("~/") else hermes
-    return TRANSFER_STEPS[args.step](home, request)
+    out = TRANSFER_STEPS[args.step](home, request)
+    if args.step in ("take", "release"):        # the owner here is written, so an older move of this machine is over
+        out["warnings"] = [*out["warnings"], *forget_ended_move(home, request["slug"])]
+    return out
 
 
 def too_old(machine):
@@ -4850,7 +4854,14 @@ class MoveRecord:
 def read_move(home, slug):
     """The stored state of the last move of the project, or None without a file."""
     path = move_path(home, slug)
-    return read_json_object(path, "the state of the move") if path.exists() else None
+    if not path.exists():
+        return None
+    try:
+        return read_json_object(path, "the state of the move")
+    except ProjectsError:
+        if path.exists():
+            raise
+        return None         # a step of the other machine deleted it after the first look (contract 12.109)
 
 
 def local_key(home, slug):
@@ -4920,8 +4931,8 @@ def move_state(home, slug):
         except BlockingIOError:
             return stored
         # The move can have ended between the two looks. With the lock held here, no other one writes the file.
-        stored = read_move(home, slug) or stored
-        return {**stored, **stopped} if stored.get("state") == "running" else stored
+        stored = read_move(home, slug)
+        return {**stored, **stopped} if stored and stored.get("state") == "running" else stored
     finally:
         os.close(fd)
 
@@ -4975,17 +4986,44 @@ def cmd_machine_projects(home, args):
 
 
 def forget_move(home, slug):
-    """Delete the state of the last move of a removed project. Returns the warnings.
+    """Delete the state of the last move of the project. Returns the warnings.
 
-    The next project with this slug must not show it or continue it (contract 12.106).
+    After `remove`, the next project with this slug must not show it or continue it (contract 12.106).
     """
     try:
         move_path(home, slug).unlink()
     except (FileNotFoundError, NotADirectoryError):     # there was no move
         pass
     except OSError as error:
-        return [f"the state of the last move could not be deleted: {error.strerror}"]
+        return [move_kept(error)]
     return []
+
+
+def move_kept(error):
+    return f"the state of the last move could not be deleted: {error.strerror}"
+
+
+def forget_ended_move(home, slug):
+    """Delete the state of the last move after a step that the other machine called. Returns the warnings.
+
+    The other machine moves the project now, so the page here must not continue an older move (contract 12.109).
+    A move that runs on this machine keeps its file.
+    """
+    if not move_path(home, slug).exists():
+        return []
+    try:
+        # A new move makes a missing lock file and takes it, so this one must make it, too.
+        fd = os.open(str(move_lock_path(home, slug)), os.O_RDONLY | os.O_CREAT, 0o600)
+    except OSError as error:
+        return [move_kept(error)]
+    try:
+        # Shared: a move that starts now waits for the delete, as for a reader. It would be refused beside LOCK_EX.
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return forget_move(home, slug)
+    except BlockingIOError:
+        return []
+    finally:
+        os.close(fd)
 
 
 def cmd_remove(home, args):
