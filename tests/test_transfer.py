@@ -1820,6 +1820,24 @@ class TransferStatus(MoveBase):
         self.assertEqual(self.fails("transfer-status", "--slug", "widgets"),
                          f"projects.py: the state of the move {self.move_file()} is not a JSON object\n")
 
+    def test_a_state_that_cannot_be_reached_is_an_error(self):
+        """Contract 12.109: only a file that is not there gives `none`."""
+        self.begin("to")
+        path = self.move_file()
+        path.parent.mkdir()
+        path.write_text(json.dumps(self.state_of("take", "target", "failed", "The whole reason.")))
+        self.addCleanup(path.parent.chmod, 0o700)
+        for place, mode in ((path.parent, 0o400), (path.parent, 0o000), (path, 0o000)):
+            with self.subTest(place=place.name, mode=oct(mode)):
+                usual = place.stat().st_mode & 0o777
+                place.chmod(mode)
+                try:
+                    err = self.fails("transfer-status", "--slug", "widgets")
+                finally:
+                    place.chmod(usual)
+                self.assertEqual(err, f"projects.py: cannot read the state of the move {path}: "
+                                      f"[Errno 13] Permission denied: '{path}'\n")
+
 
 class LastMoveOfTheProject(MoveBase):
     """Contract 12.106: the state file is of one project, and `remove` deletes it."""
@@ -2057,15 +2075,26 @@ class StepsOfTheOtherMachine(MoveBase):
         self.assertEqual((seen, self.move_file().exists()), (["widgets"], False))
 
     def test_a_state_that_cannot_be_deleted_is_a_warning(self):
+        """With 0400 and 0000 the step cannot even look at the file. That is not the same as no file."""
         for name in ("take", "release"):
-            with self.subTest(step=name):
-                self.setUp()
-                before, folder = self.store(), self.move_file().parent
-                folder.chmod(0o500)
-                self.addCleanup(folder.chmod, 0o700)
-                self.succeeds(name, self.UNDELETED)
-                self.assertEqual(self.move_file().read_bytes(), before)
-                folder.chmod(0o700)
+            for mode in (0o500, 0o400, 0o000):
+                with self.subTest(step=name, mode=oct(mode)):
+                    self.setUp()
+                    before, folder = self.store(), self.move_file().parent
+                    self.addCleanup(folder.chmod, 0o700)
+                    folder.chmod(mode)
+                    try:
+                        self.succeeds(name, self.UNDELETED)
+                    finally:
+                        folder.chmod(0o700)
+                    self.assertEqual(self.move_file().read_bytes(), before)
+
+    def test_a_file_in_the_place_of_the_folder_is_no_state(self):
+        self.move_file().parent.write_text("a file is in the place of the folder")
+        for name in ("take", "release"):
+            self.succeeds(name)
+            self.assertFalse((self.here.home / "issue-flow" / "transfer-widgets.lock").exists())
+        self.assertEqual(self.status(), {"slug": "widgets", "state": "none"})
 
     def test_the_machine_that_calls_shows_the_warning_with_the_side(self):
         """The older state is on box, and this machine calls the move."""

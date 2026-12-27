@@ -4755,6 +4755,8 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
 # ---- the state of a move, for the Projects page (contract 12.91) -----------------------------
 
 MOVE_STOPPED = "the move stopped in this step; run it again to continue"
+# Only these errors mean that there is no state file. `Path.exists` is also False for a file that it cannot reach.
+NO_MOVE = (FileNotFoundError, NotADirectoryError)
 MOVE_LOCK_TRIES = 20         # one second in all: `transfer-status` holds the lock for a moment when it looks
 
 
@@ -4853,15 +4855,12 @@ class MoveRecord:
 
 def read_move(home, slug):
     """The stored state of the last move of the project, or None without a file."""
-    path = move_path(home, slug)
-    if not path.exists():
-        return None
     try:
-        return read_json_object(path, "the state of the move")
-    except ProjectsError:
-        if path.exists():
-            raise
-        return None         # a step of the other machine deleted it after the first look (contract 12.109)
+        return read_json_object(move_path(home, slug), "the state of the move")
+    except ProjectsError as error:
+        if isinstance(error.__context__, NO_MOVE):
+            return None
+        raise
 
 
 def local_key(home, slug):
@@ -4992,7 +4991,7 @@ def forget_move(home, slug):
     """
     try:
         move_path(home, slug).unlink()
-    except (FileNotFoundError, NotADirectoryError):     # there was no move
+    except NO_MOVE:
         pass
     except OSError as error:
         return [move_kept(error)]
@@ -5009,11 +5008,12 @@ def forget_ended_move(home, slug):
     The other machine moves the project now, so the page here must not continue an older move (contract 12.109).
     A move that runs on this machine keeps its file.
     """
-    if not move_path(home, slug).exists():
-        return []
     try:
+        os.lstat(move_path(home, slug))     # without a state file, this makes no lock file
         # A new move makes a missing lock file and takes it, so this one must make it, too.
         fd = os.open(str(move_lock_path(home, slug)), os.O_RDONLY | os.O_CREAT, 0o600)
+    except NO_MOVE:
+        return []
     except OSError as error:
         return [move_kept(error)]
     try:

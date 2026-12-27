@@ -11981,6 +11981,8 @@ A state file that is no JSON object is exit 1:
 projects.py: the state of the move <path> is not a JSON object
 ```
 
+A state file that cannot be read or reached is exit 1, too (section 12.109).
+
 #### `machine-projects --machine M`
 
 It asks a saved SSH machine for its registry and prints:
@@ -13352,6 +13354,28 @@ A failure without a later move keeps its report and its `Continue`.
 
 The file can go away while `transfer-status` reads it. The command then gives `none`, and no error.
 
+#### A state file that cannot be reached is not a missing one
+
+The folder `transfers/` can have a mode, for example 0400, that hides the file from the command. `Path.exists` gives False for such a file, as for
+a missing one. So the commands do not use it. There is no state file only when the system says that the file or its folder does not exist, or that a
+part of the path is no folder. Each other error is an error:
+
+- `take` and `release` through `transfer-step` succeed and give the warning above. The file stays.
+- `transfer-status` ends with exit 1. Before, it gave `none`. The text is the one that a file gives which cannot be read:
+
+```
+projects.py: cannot read the state of the move <path>: <error of the system>
+```
+
+- A move goes on without the stored state, as for each file that cannot be read. With `--continue --run` it is refused with the text above,
+  because it cannot see that the file is of that run.
+
+For the page this is a read that failed (12.96, point 6), with the status 500 of 12.91. A row with no known state says `The state of the last move is
+not known.`, and its usual control stays. Each machine is silent for that row. A known state stays. `Confirm` and `Continue` send nothing and say
+`The state of the last move is not known, so nothing was sent.` The page does not change for this.
+
+The commands do not look for the lock file before they open it, so nothing changes there.
+
 #### A report does not name an owner that denies it
 
 Row 18 of 12.96 is now two rows. Row 18 is for a machine `<M>` that counts as owner or is silent. Its texts and controls stay.
@@ -13378,8 +13402,11 @@ No test opens a connection.
   - `inspect`, `push` and a step that fails keep the file. Without a file there is no warning and no lock file.
   - A move that runs here keeps its file and goes to its end. A reader of the state does not keep the file. A move that starts during the delete
     can wait for it.
-  - A file that cannot be deleted gives the exact warning, and the step succeeds. The machine that calls shows it with the side.
+  - A file that cannot be deleted gives the exact warning, and the step succeeds. The folder has the modes 0500, 0400 and 0000. The machine that
+    calls shows the warning with the side.
+  - A file in the place of the folder is no state: no warning and no lock file.
   - A file that goes away during a look gives `none`.
+- `tests/test_transfer.py` `TransferStatus`: a folder with the modes 0400 and 0000, and a file with the mode 0000, give the exact error.
 - `tests/test_transfer.py` `MoveState` reads the file before each step and after the end of a move that this machine calls, in both directions. So
   `take` and `release` here keep it.
 - `DesktopHalf`: the cases of the rows 18 and 18a in the table of 12.96, in `tests/fixtures/projects/desktop/driver.mjs`. For row 18a they compare the
