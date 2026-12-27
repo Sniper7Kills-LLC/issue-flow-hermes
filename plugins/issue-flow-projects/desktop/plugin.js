@@ -9,7 +9,8 @@
 // the installation, not to an agent. On a backend without those methods it uses ctx.rest
 // (/api/plugins/issue-flow-projects/), as before. The page reads the registry
 // with the card counts in one request: the counts come from the file of each board (contract 12.98), so they cost
-// no `hermes` process. When that request fails, it reads the registry without them. Each read keeps its last good
+// no `hermes` process. For each board whose file cannot give them, the backend starts one `hermes` command. When the
+// request fails, the page reads the registry without the counts. Each read keeps its last good
 // answer on the page while it runs again (contract 12.99, "the sources" below).
 //
 // The UI kit gives no props for most of its components in the SDK reference, so the page uses the
@@ -252,14 +253,15 @@ function useSource(api, key, ask) {
 }
 
 // Call `visit(forced)` when this part of the page appears, on each return to the tab, and on `Refresh`, which counts `stamp` up.
-function useVisits(active, stamp, visit) {
+// `of`: what the part shows. When it changes, the part has other sources.
+function useVisits(active, stamp, visit, of) {
   const seen = useRef(stamp)
   useEffect(() => {
     if (!active) return
     const forced = seen.current !== stamp
     seen.current = stamp
     visit(forced)
-  }, [active, stamp])
+  }, [active, stamp, of])
 }
 
 // What the page says about the state of a source: the table of contract 12.99. The answer itself stands elsewhere.
@@ -288,7 +290,7 @@ async function askList(call, kept) {
   }
   try {
     const quick = projectsIn(await call('GET', '/projects?cards=false', undefined, QUICK_MS))
-    const countsOf = p => (kept || []).find(k => k.slug === p.slug && k.board === p.board && k.owner === p.owner)?.cards
+    const countsOf = p => (kept || []).find(k => k.slug === p.slug && k.key === p.key && k.board === p.board && k.owner === p.owner)?.cards
     return { error, answer: quick.map(p => ({ ...p, cards: countsOf(p) })) }
   } catch (err) {
     return { error: messageOf(err, QUICK_MS) }
@@ -301,7 +303,8 @@ const askMachines = call => call('GET', '/machines', undefined, LIST_MS).then(
 const askChannels = call => call('GET', '/discord/channels', undefined, LOOKUP_MS).then(
   data => ({ answer: channelInfoOf(data) }), err => ({ error: messageOf(err, LOOKUP_MS) }))
 
-const boardKey = (slug, owner) => 'board:' + slug + '\n' + owner
+// The answers belong to one project, not to its slug: another project can get the slug, and then the `key` differs (contract 12.106).
+const boardKey = ({ slug, owner, key }) => ['board:' + slug, owner, key || ''].join('\n')
 const askBoard = (call, slug, owner) => call('GET', '/projects/' + encodeURIComponent(slug) + '/remote?digest=false', undefined, QUICK_MS).then(
   board => (board.ok ? { answer: board, time: board.fetchedAt } : { error: owner + ' did not answer: ' + board.error }),
   err => ({ error: owner + ' did not answer: ' + messageOf(err, QUICK_MS) }))
@@ -1683,13 +1686,16 @@ function IdeasList({ ideas, error, loading, clients, settings, formOpen, notice,
 
 // ---- one project -----------------------------------------------------------------------------
 
-function ChannelEditor({ project, api, onDone, onCancel }) {
+// `text`: what the operator typed or chose before, when the project was away for a time. `onKeep` keeps the text, and whether a
+// request is on its way, outside this form: the project can get another owner (contract 12.99).
+function ChannelEditor({ project, api, text, onKeep, onDone, onCancel }) {
   const { call } = api
   const [channels, setChannels] = useState({ state: 'loading', data: null, error: '' })
-  const [pick, setPick] = useState(project.discordChannel || '')
-  const [typed, setTyped] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [pick, setPick] = useState(text || project.discordChannel || '')
+  const [typed, setTyped] = useState(text || '')
+  const [busy, setSending] = useState(false)
   const [error, setError] = useState('')
+  const setBusy = sending => { setSending(sending); onKeep({ sending }) }
   useEffect(() => {
     call('GET', '/discord/channels', undefined, LOOKUP_MS).then(
       data => setChannels({ state: 'done', data, error: '' }),
@@ -1727,18 +1733,19 @@ function ChannelEditor({ project, api, onDone, onCancel }) {
       options.push({ value: c.id, disabled: !!taken, label: '#' + c.name + (c.category && cats[c.category] ? ' (' + cats[c.category] + ')' : '') + (taken ? ' — taken by ' + c.boundTo : '') })
     })
   }
+  const listed = options.some(o => o.value === pick) // a kept text can be no channel of the list
   return div(
     S.box,
     channels.state === 'loading' ? span(S.quiet, 'Loading the channels of the server…') : null,
     channels.state === 'failed' ? h(ErrorBox, { text: 'Discord channels: ' + channels.error }) : null,
     channels.state === 'done'
       ? div(S.row,
-          h('select', { style: S.input, value: pick, disabled: busy, onChange: e => setPick(e.target.value) }, ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))),
-          btn('Use this channel', () => save(pick), busy || !pick || pick === project.discordChannel))
+          h('select', { style: S.input, value: listed ? pick : '', disabled: busy, onChange: e => { setPick(e.target.value); onKeep({ text: e.target.value }) } }, ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))),
+          btn('Use this channel', () => save(pick), busy || !pick || !listed || pick === project.discordChannel))
       : null,
     channels.state === 'failed'
       ? div(S.row,
-          h('input', { style: S.input, value: typed, placeholder: 'channel id', disabled: busy, onChange: e => setTyped(e.target.value) }),
+          h('input', { style: S.input, value: typed, placeholder: 'channel id', disabled: busy, onChange: e => { setTyped(e.target.value); onKeep({ text: e.target.value }) } }),
           btn('Use this id', () => save(typed.trim()), busy || !typed.trim()))
       : null,
     div(S.row,
@@ -2713,12 +2720,21 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   // Hidden, not taken away: a move of another window must not remove what the operator typed.
   const unlessMoving = moving ? { display: 'none' } : null
   const gone = goneDrafts(drafts, project.slug, 'local')
-  const comment = { slug: project.slug, owner: 'local', card: { id: SPEC_DRAFT, title: 'Comment on the spec of ' + project.slug } }
+  const comment = formOf(project.slug, 'spec')
   const onTyped = text => { if (text) drafts.set(draftKey(comment), { ...comment, text }); else drafts.drop(draftKey(comment)) }
   const { call } = api
   const p = project
   const forge = p.forge || {}
-  const [mode, setMode] = useState('') // '', 'channel', 'remove'
+  // '', 'channel' or 'remove'. An open form is one of `drafts`, so it is still there when the project gets another owner.
+  const mode = ['channel', 'remove'].find(kind => drafts.get(draftKey(formOf(p.slug, kind)))) || ''
+  const keep = (kind, change) => {
+    const form = formOf(p.slug, kind), key = draftKey(form)
+    drafts.set(key, { ...form, ...drafts.get(key), ...change })
+  }
+  function setMode(next) {
+    for (const kind of ['channel', 'remove']) drafts.drop(draftKey(formOf(p.slug, kind)))
+    if (next) keep(next)
+  }
   const [archive, setArchive] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -2769,7 +2785,11 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   function remove() {
     setBusy('remove')
     setError('')
-    call('DELETE', '/projects/' + encodeURIComponent(p.slug) + (archive ? '?archive_board=true' : ''), undefined, SLOW_MS).then(() => done(''), failed(SLOW_MS))
+    keep('remove', { sending: true })
+    call('DELETE', '/projects/' + encodeURIComponent(p.slug) + (archive ? '?archive_board=true' : ''), undefined, SLOW_MS).then(() => done(''), err => {
+      keep('remove', { sending: false })
+      failed(SLOW_MS)(err)
+    })
   }
   function showUsage() {
     setBusy('usage')
@@ -2783,7 +2803,8 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   const working = busy !== ''
   let actions
   if (mode === 'channel') {
-    actions = h(ChannelEditor, { project: p, api, onDone: () => done('Channel changed. A new or removed Discord route applies after the gateway is restarted.'), onCancel: () => setMode('') })
+    actions = h(ChannelEditor, { project: p, api, text: drafts.get(draftKey(formOf(p.slug, 'channel'))).text, onKeep: change => keep('channel', change),
+      onDone: () => done('Channel changed. A new or removed Discord route applies after the gateway is restarted.'), onCancel: () => setMode('') })
   } else if (mode === 'remove') {
     actions = div(
       S.box,
@@ -2852,8 +2873,14 @@ function cardAge(card) {
 }
 
 // The texts that the operator has open: { slug, owner, card, text, sending }. The page keeps them above the rows, because a new
-// answer of a source can take away the card, or the whole row of its machine. A comment on the spec has the card `SPEC_DRAFT`.
-const SPEC_DRAFT = 'spec'
+// answer of a source can take away the card, or the whole row of its machine. A form of a row of this machine is one of them, too:
+// it has the name of the form as the id of its card.
+const FORMS = new Map([
+  ['spec', { title: 'Comment on the spec of ', label: 'Comment', there: 'Add comments there.' }],
+  ['channel', { title: 'Channel of ', label: 'Channel id', there: 'Change its channel there.' }],
+  ['remove', { title: 'Remove ', there: 'Remove it there.' }]
+])
+const formOf = (slug, kind) => ({ slug, owner: 'local', card: { id: kind, title: FORMS.get(kind).title + slug }, text: '', sending: false })
 const draftKey = ({ slug, owner, card }) => [slug, owner, card.id].join('\n')
 
 // The open texts whose card is not in the row of this owner any more. `board` is its last good answer, if it has one.
@@ -2866,12 +2893,12 @@ function goneDrafts(drafts, slug, owner, board) {
 // `owner`: the machine that the project runs on now, or nothing when it is not in the registry.
 function GoneCard({ draft, owner, close }) {
   const id = 'ifp-answer-' + draft.slug + '-' + draft.card.id
-  const comment = draft.card.id === SPEC_DRAFT
+  const form = FORMS.get(draft.card.id)
   return div(S.comment,
     span(S.title, draft.card.title),
-    div(null, !comment ? 'This card is not open any more.'
-      : owner ? 'This project runs on ' + owner + '. Add comments there.' : 'This project is not in the registry any more.'),
-    draft.text ? h('label', { htmlFor: id }, comment ? 'Comment' : 'Your answer') : null,
+    div(null, !form ? 'This card is not open any more.'
+      : owner ? 'This project runs on ' + owner + '. ' + form.there : 'This project is not in the registry any more.'),
+    draft.text ? h('label', { htmlFor: id }, form ? form.label : 'Your answer') : null,
     draft.text ? h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 }, readOnly: true, value: draft.text }) : null,
     div(S.row, sbtn('Close', close)))
 }
@@ -2945,8 +2972,8 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
   useLastMove(slug, moves, api, active, stamp)
   const view = moves.viewOf(project)
   const moving = !!view.report && view.report.kind === 'running'
-  const board = useSource(api, boardKey(slug, owner), () => askBoard(api.call, slug, owner))
-  const digest = useSource(api, 'digest:' + slug, () => askDigest(api.call, slug))
+  const board = useSource(api, boardKey(project), () => askBoard(api.call, slug, owner))
+  const digest = useSource(api, ['digest:' + slug, project.key || ''].join('\n'), () => askDigest(api.call, slug))
   const [digestOpen, setDigestOpen] = useState(false)
   const [specOpen, setSpecOpen] = useState(false)
   const [sent, setSent] = useState(false)
@@ -2954,12 +2981,12 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
     setSent(false)
     visitSource(board, forced)
     if (digestOpen) visitSource(digest, forced)
-  })
+  }, project.key)
 
-  const readBoardAgain = () => api.sources.changed(boardKey(slug, owner))
+  const readBoardAgain = () => api.sources.changed(boardKey(project))
   function onSent(id) {
     setSent(true)
-    api.sources.edit(boardKey(slug, owner), old => ({ ...old, cards: old.cards.filter(card => card.id !== id) }))
+    api.sources.edit(boardKey(project), old => ({ ...old, cards: old.cards.filter(card => card.id !== id) }))
     readBoardAgain()
   }
   // The browser reports each change of `open`, also the one that this page made.

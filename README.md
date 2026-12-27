@@ -520,7 +520,9 @@ The page keeps the last answer of each read and shows it at once. It never empti
 - **PM digest** on a project of another machine is closed. The page reads it from GitHub when you open it.
 
 An answer that you type to a parked card stays during a refresh. When somebody else closed the card, the page says
-`This card is not open any more.` and keeps your text until you choose **Close**. The page does not keep the answers on
+`This card is not open any more.` and keeps your text until you choose **Close**. When a project moves to another machine while
+its channel form, its question on a remove or a spec comment is open, the page says which machine runs it now. It keeps your
+text until **Close** and sends nothing. The page does not keep the answers on
 a disk: after a reload, or on another host or profile, it starts with none.
 
 #### Discord channels

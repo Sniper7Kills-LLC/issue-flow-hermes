@@ -4237,6 +4237,70 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await serve(h, 4, [], { ...lists, ...board([card, { ...card, id: 't_2', title: 'Build', parked: null, status: 'running' }]) })
     assert.ok(pageText().includes('Build')); assert.equal(reads(), 1)
   }
+  {
+    // The channel form and the question on a remove belong to a row of this machine. The project gets another owner while they are open.
+    const path = '/projects/widgets', other = alone([{ ...local(1), owner: 'lab' }, remote]), typed = '700000000000000007', id = 'ifp-answer-widgets-channel'
+    const input = () => findAll('input', n => n.props.placeholder === 'channel id')[0]
+    const writes = h => h.calls.filter(c => c.options.method !== 'GET').map(c => [c.options.method, c.path])
+    const gone = () => findAll('div', n => n.kids.length > 1 && /^(Channel of|Remove) widgets$/.test(textOf(n.kids[0]))).map(n => flat(textOf(n)))
+    const CHANNEL_GONE = 'Channel of widgets This project runs on lab. Change its channel there.', NOT_THERE = 'This project is not in the registry any more.'
+    const editing = async (text = typed) => {
+      const h = await open(); await click('Edit channel'); await fail(h, NAMES, lost); await serve(h)
+      if (text) { input().props.onChange({ target: { value: text } }); render() }
+      return h
+    }
+    const h = await editing()
+    await click('Refresh'); await serve(h, 2); assert.equal(input().props.value, typed, 'the project is still here')
+    await click('Refresh'); await serve(h, 2, [], other)
+    for (const note of ['the owner changed', 'and the text stays']) {
+      assert.deepEqual([gone(), val(id), byId(id).props.readOnly, !!input(), hasButton('Use this id')], [[CHANNEL_GONE + ' Channel id Close'], typed, true, false, false], note)
+      await click('Refresh'); await serve(h, 2, [], other)
+    }
+    // The project comes back, and its form is there again. The host names its channels now, and the text is none of them.
+    await click('Refresh'); await serve(h, 2)
+    assert.deepEqual(gone(), []); assert.ok(hasButton('Cancel') && !hasButton('Edit channel') && buttonDisabled('Use this channel'))
+    await click('Refresh'); await serve(h, 2, [], other); assert.equal(val(id), typed)
+    await click('Close'); assert.ok(!has(id)); assert.deepEqual(gone(), [])
+    await click('Refresh'); await serve(h, 2); assert.ok(hasButton('Edit channel'), 'after Close the form is not there again')
+    assert.deepEqual(writes(h), [], 'nothing is sent')
+
+    // A channel of the list, a form without a text, and a project that is not in the registry.
+    const picked = await open(); await click('Edit channel'); await serve(picked)
+    findAll('select', n => n.kids.some(k => textOf(k).startsWith('#room-')))[0].props.onChange({ target: { value: '600000000000000002' } }); render()
+    await click('Refresh'); await serve(picked, 2, [], other); assert.deepEqual([gone(), val(id)], [[CHANNEL_GONE + ' Channel id Close'], '600000000000000002'])
+    const empty = await editing(''); await click('Refresh'); await serve(empty, 2, [], other); assert.deepEqual([gone(), has(id)], [[CHANNEL_GONE + ' Close'], false])
+    const removed = await editing(); await click('Refresh'); await serve(removed, 2, [], alone([remote]))
+    assert.deepEqual([gone(), val(id)], [[`Channel of widgets ${NOT_THERE} Channel id Close`], typed])
+    const cancelled = await editing(); await click('Cancel'); await click('Refresh'); await serve(cancelled, 2, [], other); assert.deepEqual(gone(), [])
+
+    // The question on a remove.
+    const asks = await open(); await click('Remove'); await click('Refresh'); await serve(asks, 2, [], other)
+    assert.deepEqual([gone(), hasButton('Confirm remove')], [['Remove widgets This project runs on lab. Remove it there. Close'], false])
+    await click('Close'); assert.deepEqual(gone(), []); assert.deepEqual(writes(asks), [])
+
+    // A request on its way: its form is not gone because of it. After a failure the text is there.
+    for (const works of [true, false]) {
+      const s = await editing(); await click('Use this id'); assert.deepEqual(writes(s), [['PATCH', path]])
+      await click('Refresh'); await serve(s, 2, [], other); assert.deepEqual(gone(), [], 'the answer is not there yet')
+      if (works) await reply(s, path, { project: local(1) }); else await fail(s, path, lost)
+      await serve(s, 2, [], other); assert.deepEqual(gone(), works ? [] : [CHANNEL_GONE + ' Channel id Close'])
+      const r = await open(); await click('Remove'); await click('Confirm remove'); await click('Refresh'); await serve(r, 2, [], alone([remote])); assert.deepEqual(gone(), [])
+      const [call] = r.calls.filter(c => !c.done && c.options.method === 'DELETE')
+      if (works) call.resolve({}); else call.reject(lost)
+      await settle(); await serve(r, 2, [], alone([remote])); assert.deepEqual(gone(), works ? [] : [`Remove widgets ${NOT_THERE} Close`])
+    }
+  }
+  {
+    // Another project has the slug now (12.106). No kept answer of the old project is on its row.
+    const h = await open([], {}, true); assert.ok(row().includes('blocked 1') && digestText().includes('Digest 1'))
+    const swapped = alone([{ ...local(1), key: 'another' }, { ...remote, key: 'another' }])
+    await click('Refresh'); await serve(h, 2, [BOARD, DIGEST], swapped)
+    assert.equal(row(), 'loading… PM digest loading…')
+    await serve(h, 3, [], swapped); assert.ok(row().includes('blocked 3') && digestText().includes('Digest 3'))
+    await click('Refresh'); await serve(h, 3, [LIST], swapped); await fail(h, LIST, lost)
+    await serve(h, 3, [], { [QUICK]: { projects: [{ ...local(0), cards: undefined, key: 'a third one' }, remote] } })
+    assert.ok(pageText().includes('unavailable') && !pageText().includes('todo 1'), 'the counts are of the old project')
+  }
 
   // ---- a write never uses a kept answer ----
   {

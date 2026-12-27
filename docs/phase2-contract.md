@@ -8678,7 +8678,7 @@ Both halves show, beside what 12.68 has:
   state, `off` too, when `restart` is true, because it is true then.
 
 An `update.json` without `open` shows no such notice. The page never shows `openBefore`. The plugin version is `0.6.1` in `plugin.yaml` and
-`dashboard/manifest.json` (12.91 raises it to `0.7.0`).
+`dashboard/manifest.json` (12.91 raises it to `0.7.0`, and 12.99 to `0.8.0`).
 
 #### Tests
 
@@ -12071,7 +12071,8 @@ body: a JSON object is required
 - An error of `inspect` that is no refusal, for example a `git fetch` that fails, names no side. It has the status that its words give, and
   that is 500 when no other rule fits.
 
-The plugin version is `0.7.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the version covers 12.92 too.
+The plugin version is `0.7.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the version covers 12.92 too. Section 12.99 raises it
+to `0.8.0`.
 
 #### README
 
@@ -12832,6 +12833,9 @@ A source is one of these reads. Each one has its own state, and no source waits 
 - A read that still runs is not started a second time. When a write or a move made it too old, a newer read takes its place, and the older answer counts
   nowhere.
 - An unknown count is never shown as 0. It is `loading…` during the first read of the list, and `unavailable` after it.
+- A board, a digest and the counts belong to one project, by its `key` (12.106). When another project gets the slug, its row starts with none.
+- The sentence on an older backend (12.106) stands under the states. It is not there while the first read of the list or of the channel names has
+  failed and its error has the sentence already. In row 5 that error is only a title, so the sentence is there.
 - The last good answers are in the memory of the page, so a page that is closed and opened again shows them at once. They belong to the host and the
   profile that the window is connected to: `connectionId` and `gatewayProfile` of `host.state`. Another host or profile starts with none, also on the way
   back. While `gateway` of `host.state` is not `open`, the app can name no host, and the page keeps its answers. Nothing is written to a disk.
@@ -12843,14 +12847,18 @@ gone when it does not wait any more, when its project has another owner, and whe
 
 - A typed comment on the spec stays in the same way when its project gets another owner. The title is `Comment on the spec of <slug>`, and the sentence is
   `This project runs on <owner>. Add comments there.` For a project that is not in the registry it is `This project is not in the registry any more.`
-- The other forms of a row of this machine (the channel, the question on a remove) close when the project gets another owner. That row has no such
-  action (12.24).
+- The channel form and the question on a remove stay in the same way. The card has the title `Channel of <slug>` or `Remove <slug>`, and `Close`. Its
+  sentence is `This project runs on <owner>. Change its channel there.` or `This project runs on <owner>. Remove it there.` For a project that is not in
+  the registry it is the sentence above. The label `Channel id` stands before the id that the operator typed or chose. Nothing is sent.
+  - When the project comes back to this machine before `Close`, its form or its question is open again.
+  - The card is not there while a request of the form runs, and not after it worked. After a failure it is there.
 - A row, a notice or a client that comes or goes does not empty a form beside it. An open client form keeps its text when the numbers of the client change.
 
 #### What does not use a kept answer
 
 - **The owners and the moves.** The answers of `GET /machines/{machine}/projects` and the state of a move keep the rules of 12.96. A page that opens again
-  has none of them. A failed read makes the machine silent, and an answer from before the end of a move does not count.
+  has none of them. A failed read makes the machine silent, and an answer from before the end of a move does not count. The 30 seconds of point 3 below
+  only say when the page reads them again. `Confirm` and `Continue` of a move always read the state of the move first (12.96, rule 1).
 - **A write.** The answer to a parked card goes to `parked answer`, which reads the card at the owner first (12.22). `Confirm` of `It runs on <M>` asks
   `<M>` first (12.96, point 8), also directly after an answer.
 - **After a write** the page reads the sources again that the write changes:
@@ -12904,6 +12912,9 @@ The oversight plugin calls `remote-status` without the option, so it gets the di
     of the three ways.
   - A typed spec comment, the add form and a client form, when a project moves, a notice goes away or a client gets a project. An open Spec view of
     another machine, when that machine gets a card.
+  - The channel form with a typed id, with a chosen channel and without a text, and the question on a remove, when the project gets another owner, comes
+    back, or is not in the registry any more. No request is sent. A request that runs at that moment, and its failure.
+  - Another project with the same slug: its row shows no board, no digest and no counts of the older one.
   - The answer to a card and the choice of an owner directly after an answer. A read from before a write that answers last.
   - A page that opens again, a lost connection, another host and another profile.
 - The block of 12.24 in the driver: the board is there before the digest, and only opening the digest reads it. `check_loading`: the calls of the first load.
@@ -12919,6 +12930,10 @@ of the answers to `cards=false` and `cards=true`. These cases changed in another
 | 12.96 | `an older read answers last` | Two clicks on `Refresh` make the two reads. A return to the tab starts no second one. |
 | 12.96 | another window moves the project and closes its report | The return is 31 seconds later. |
 | 12.96 | the registry cannot be read, after a failure and on `Refresh` | Both lists fail, with and without the counts. |
+
+The driver cases of 12.106 (`identity`) are not changed.
+
+The plugin version is `0.8.0` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.100 The Projects page starts with what needs the operator
 
