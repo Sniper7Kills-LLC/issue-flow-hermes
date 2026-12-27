@@ -933,8 +933,10 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(self.reference("criteria.md", "## After a verdict"), [
             "Correct the text of the criterion in the issue body.",
             "Write the decision and its reason on the issue.",
-            "Check the same commit again with the new text (SKILL.md, Stage C1 step 1c). A "
-            "verdict that met the stricter text stays.",
+            "When no other criterion of the verdict fails, check the same commit again with the "
+            "new text (SKILL.md, Stage C1 step 1c). A verdict that met the stricter text stays.",
+            "When another criterion truly fails, that one goes back to the worker. The check of "
+            "the new head then covers both.",
         ])
 
     def test_34_and_45_a_wrong_criterion_costs_no_rework_round(self):
@@ -947,8 +949,9 @@ class PmRunRulesTest(TextCase):
             "the same commit, and no rework. So does one that the checker could not run.",
             "When another criterion of the same verdict truly fails, correct the text first. Then "
             "send back only the one that fails.",
-            "goes back to the worker in the rework round. When a new check of the same commit is "
-            "enough (*What a failed check leads to*), it does not go back.",
+            "goes back to the worker in the rework round. Quote it with the `status` and "
+            "`evidence` of each checker, and name the model of each. When a new check of the same "
+            "commit is enough (*What a failed check leads to*), it does not go back.",
             "do not pick one. Unless a new check of the same commit is enough (*What a failed "
             "check leads to*), the rework note states both. The worker then answers the stricter "
             "one with evidence.",
@@ -1469,14 +1472,14 @@ class FailedCheckTest(TextCase):
             "Both come before the escalation.",
         ])
         self.assert_rules(between(self.worker, "## How the PM reacts", "## Why this"), [
-            "a re-check that still finds one has three cases: a new check of the same commit is "
-            "enough → run that check, and do not escalate; it is not enough, one small named gap "
-            "is left and the repair is clear → a **second rework round**, once for each issue; it "
-            "is not enough and the rules allow no second round → **escalate to the strong tier** "
-            "(below)",
+            "a re-check that still finds one → one of the three cases of SKILL.md C1 step 1c: a "
+            "new check of the same commit, the **second rework round** (once for each issue), or "
+            "the **escalation to the strong tier** (below)",
+            "disputed → `needs-feedback`; wider than the rule of the issue → neither, correct the "
+            "criterion: SKILL.md C1 step 1c)",
             "the same cases after a failed check",
-            "The strong verdict goes through the same gate, with a new check of the same commit "
-            "when that is enough; a failure is `status:blocked`, with no rework round.",
+            "The strong verdict goes through the same gate. When a new check of the same commit is "
+            "enough, run that check first. A failure is `status:blocked`, with no rework round.",
             "Triggered only by a failed re-check when no rework round of SKILL.md C1 step 1c is "
             "left, or by a technical `blocked`. When a new check of the same commit is enough "
             "(SKILL.md C1 step 1c), a re-check does not trigger it.",
