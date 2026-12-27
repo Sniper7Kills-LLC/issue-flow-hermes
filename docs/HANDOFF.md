@@ -219,7 +219,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.75 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.75, 12.77, 12.78 and 12.80 to 12.82 are built.
 
 | Batch | Contract |
 |---|---|
@@ -236,6 +236,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #115 the earlier layouts of an idea that is added again; the hold on `dev` during a promotion | 12.61, 12.62 |
 | #122 a feature file without a repository, `insteadOf`, the approved commits in git, a secret in an address | 12.64 |
 | #112 the repository is a Hermes plugin that follows `main`: the security scan, `install.sh --all` and `--update`, `projects.py update` and `version`, the page and the channels, README | 12.63, 12.65 to 12.75 |
+| #159 the chat in use, an uninstall and the operator's skills, a fixed text for a channel, the notes of PM sessions, a changed skill is kept | 12.77, 12.78, 12.80 to 12.82 |
 
 The Projects plugin is version 0.6.1, and the plugin `issue-flow` at the top is 0.1.0. The oversight plugin is 0.1.0 and is not enabled.
 
@@ -243,7 +244,7 @@ Seen live in this run: two checks on two vendors for each member, rework rounds,
 worker question that the PM answered, fix workers, and the design worker. These cards ran with the
 installed skills of 2517b26, not with the texts of this run.
 
-Not run live: everything that sections 12.20 to 12.75 add. Sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home.
+Not run live: everything that sections 12.20 to 12.82 add. Sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home.
 In this run a check that started late could read the counts of an earlier check (12.53). The tests use a fake `ssh`, a fake `gh`
 with bare repositories, and the page with a stand-in for the SDK. `RealHermesConfig` cannot run on
 thebeast.
