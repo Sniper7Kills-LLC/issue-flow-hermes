@@ -1956,6 +1956,7 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
 }
 
 const machineName = id => id === 'local' ? 'this machine' : id
+const owns = (report, slug) => report.projects.some(p => p.slug === slug && p.owned)
 const TWO_OWNERS = 'Both machines count as owner now. Continue soon, so that only one PM works.'
 const moveStyle = { ...S.box, minWidth: 0, maxWidth: 'min(65ch, 75vw)', overflowWrap: 'anywhere' }
 
@@ -2054,6 +2055,8 @@ function useMoves(api, load, alive) {
     const { slug, from, to } = plan
     const previous = latest.current.get(slug)
     if (previous?.state === 'running') return
+    // This run can drop the report. So an answer that already denies the owner must end the state with two owners now.
+    forget((s, other) => s === slug && reports.some(r => r.ok && r.machine === other && !owns(r, slug)))
     const sending = { at: previous?.at }
     save(slug, { slug, from, to, state: 'running', step: 'inspect', sending })
     const current = () => alive.current && latest.current.get(slug)?.sending === sending
@@ -2075,13 +2078,15 @@ function useMoves(api, load, alive) {
     setReports([])
   }
   async function readReport(id) {
+    // A report from before a stop says nothing about the owners after it. Until the next answer the machine is silent.
+    setReports(old => old.filter(r => r.machine !== id))
     // A reply from before take must not replace the new owner list.
     const request = api.call('GET', '/machines/' + encodeURIComponent(id) + '/projects', undefined, LIST_MS)
     requests.current.set(id, request)
     const report = await request.catch(() => ({ machine: id, ok: false }))
     if (alive.current && requests.current.get(id) === request) {
       setReports(old => [...old.filter(r => r.machine !== id), report])
-      if (report.ok) forget((slug, other) => other === id && !report.projects.some(p => p.slug === slug && p.owned))
+      if (report.ok) forget((slug, other) => other === id && !owns(report, slug))
     }
   }
   // An owner that the registry names later, for example after `set --owner`, ends the state with two owners.
@@ -2112,7 +2117,7 @@ function LocalMove({ project, api, machines, moves, active }) {
   const pending = useRef(false)
   const status = moves.states.get(slug)
   const covered = status?.state === 'running' || (status?.step === 'release' && ['failed', 'stopped'].includes(status.state))
-  const owners = covered ? [] : moves.reports.filter(r => r.ok && r.projects.some(p => p.slug === slug && p.owned))
+  const owners = covered ? [] : moves.reports.filter(r => r.ok && owns(r, slug))
   async function confirm() {
     if (pending.current) return
     pending.current = true

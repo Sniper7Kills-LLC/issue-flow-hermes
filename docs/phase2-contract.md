@@ -12097,9 +12097,11 @@ On success the row names the new machine without a reload. The panel says `<slug
 For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
 
 **Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine.
-When a move fails or stops, the page asks the other machine again. The new report replaces the old one.
-It also loads the registry again, because `take` can have changed the owner here. The report stays when the row changes.
-For no answer it says only below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
+When a move fails or stops, the page drops the older report of the other machine and asks that machine again.
+Until its next answer, the machine is silent for this row. An answer to an earlier request does not count.
+It also loads the registry again, because `take` can have changed the owner here. The report on the move stays when the row changes.
+Only after a failed read it says below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
+While the page waits for an answer, this line is not there.
 If both machines own a project, the row shows the texts below. It omits them during a move and after a failure or stop in `release`.
 While the question on the owner is open, the first and the last of these texts stay above it. The other controls of a move are not there.
 
@@ -12113,6 +12115,7 @@ The row then keeps `Both machines count as owner now. Continue soon, so that onl
 It is also there while the page waits for the answer, during the next `Continue` and after `Close`.
 It goes away when a move succeeds, when the other machine answers, or when the registry names another machine as the owner.
 If the answer says that the other machine owns the project, the row shows the texts above instead.
+If the answer says that it does not, a later `Continue` that fails in an earlier step does not bring the sentence back.
 The page knows this only while it is open, because the state file has only the last run.
 
 **The list of machines.** When a later read of `GET /machines` fails, the page keeps the list that it had. So each row, its steps and its texts stay.
@@ -12140,6 +12143,8 @@ It checks each failure, a stop, a second failure, both directions, restart order
 It checks the order of the two texts and the open question on the owner.
 In both directions it checks a stop in `release`, then a `Continue` that fails while the other machine does not answer.
 There it checks what keeps the sentence on two owners and what ends it.
+In both directions it holds back the answer after a stop. A report from before the stop does not hide the sentence.
+The line below the table is not there during that time. Then it checks an answer that names the other machine as an owner, and one that does not.
 In both directions it checks a later `GET /machines` that fails: the steps of a move that runs stay, and so does the sentence on two owners.
 It checks that a first `GET /machines` that fails gives no control for a move.
 It checks a move and the choice of an owner for `constructor`, `toString` and `__proto__`, with and without a warning.

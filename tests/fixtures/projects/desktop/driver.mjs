@@ -2819,6 +2819,34 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(count(release), 0)
   }
 
+  // An answer from before the stop says nothing about the owners after it. The new answer is held back here.
+  const noAnswer = 'lab did not answer, so the page cannot say whether it has the same projects.'
+  const denied = { ...owned, projects: [{ slug: 'widgets', owned: false }] }
+  for (const direction of [{}, reverse]) {
+    for (const [older, next, texts] of [[{ ...owned, projects: [] }, owned, [0, 1]], [{ ...owned, projects: [] }, denied, [0, 0]],
+      [silent, owned, [0, 1]]]) {
+      const waiting = await row('local', machines, { ...running, ...direction })
+      await reply(waiting, lab, older)
+      assert.equal(count(noAnswer), older.ok ? 0 : 1)
+      await poll(waiting, written({ ...stopped, ...direction }))
+      assert.deepEqual([count(release), count(both), count(noAnswer)], [1, 0, 0])
+      await click('Continue'); await refuse(waiting, failed.message)
+      await reply(waiting, path, written({ ...failed, ...direction, step: 'inspect' }))
+      line('This run changed nothing.')
+      assert.deepEqual([count(release), count(both), count(noAnswer)], [1, 0, 0])
+      await answer(waiting, lab, next)
+      assert.deepEqual([count(release), count(both), count(noAnswer)], [...texts, 0])
+    }
+    // An answer from after the stop counts, also when the page reads the stop again and then waits for the next answer.
+    const settled = await row('local', machines, written({ ...stopped, ...direction }))
+    await reply(settled, lab, denied)
+    await click('Close'); await click('The move stopped. Show it')
+    await click('Continue'); await refuse(settled, failed.message)
+    await reply(settled, path, written({ ...failed, ...direction, step: 'inspect' }))
+    line('This run changed nothing.')
+    assert.deepEqual([count(release), count(both)], [0, 0])
+  }
+
   // The list of machines cannot be read again. The page keeps the list that it had, and asks those machines.
   const unread = async (host, owner = 'local') => {
     await answer(host, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner })] })
