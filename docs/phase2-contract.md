@@ -12086,6 +12086,109 @@ No test opens a connection.
   `dispatch`; a body that is no JSON object. `MoveOverRpc`: a move goes on after the page went away. `RouterLayer`: the list of the routes. `Manifest`: the version.
 - `tests/test_handoff.py` `OtherMachine`: the state of each transfer of a hand-off.
 
+### 12.92 The Projects page moves a project to another machine and names the machine of each project
+
+Cause. The operator could not move a project without a command. The page did not name the machine for each project.
+
+**Both pages.** Beside the name the row says `Runs on this machine` or `Runs on <machine>`.
+The page calls `local` `this machine`. A project that waits keeps `waits for <label>` in the hand-off (12.50).
+The web dashboard has no move control. With a saved machine it shows the line of 12.45 even without a remote project.
+It adds `To move a project, open the Projects page of the desktop app or the Webapp.`
+
+**Desktop app and Webapp.** The page uses the routes of 12.91. Only a saved SSH machine in `GET /machines` gives a control that starts a move.
+The local row offers `Move to another machine`. A row of a saved owner offers `Bring to this machine`. The table of 12.96 names the exceptions.
+For another owner it offers neither. It says `This machine cannot reach <machine>, so the move must start there.`
+
+**Preview.** The panel offers `Machine` for a choice of destinations. `Show what will happen` sends `dryRun: true`.
+`Check again` repeats the preview. A refusal shows its whole text instead of a move button. A preview shows:
+
+- `<slug> moves from <from> to <to>.`
+- `Branches that will be pushed: <names>` or `No branch has to be pushed.`
+- For cards: `Cards that stay on the old board: <ids>` and `They get a comment. The work goes on from the issues.`
+- For files: `Files that are not committed. They stay on the old machine:` then each worktree and its files.
+- For commits: `Commits on no branch. They stay on the old machine:` then each worktree and its commits.
+- For each value that the move writes over on the target: the line of 12.96, point 4.
+- Each warning.
+- `The new machine gets a new board. A file such as .env is not copied.`
+
+`Move the project` asks `Move <slug> to <machine>? The PM there takes over.`
+`Cancel` sends nothing. `Confirm` sends `dryRun: false` once, even on a double click.
+
+**Move.** Even after a reload, the row disables other controls during a move.
+It asks `GET /projects/{slug}/transfer` every three seconds until the page closes, the tab changes or the move ends.
+It shows the state of each step in words. It marks the failed step and shows the whole message.
+
+| Step | Label | After a failure or stop |
+|---|---|---|
+| `inspect` | `Check both machines` | `This run changed nothing.` |
+| `push` | `Push the branches` | `The project still runs on <from>. Some branches can be on GitHub already.` |
+| `take` | `Set up on the new machine` | `The project still runs on <from>. <to> can have a part of it.` |
+| `release` | `Hand over` | `Both machines count as owner now. Continue soon, so that only one PM works.` |
+
+During the move the panel says `This can take minutes. You can close this page; the move goes on.`
+After a failure or stop it says `There is no way back from here. To undo a finished move, move the project again.`
+
+**Section 12.96 has the table of all states.** It decides which report, which sentences and which controls a row has, and nothing else does.
+Where the texts below and the table differ, the table holds. The step texts above have these exceptions there: `push` and `take` of a return
+trip, and each step after which the owner is known.
+
+`Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
+It repeats only the run of the report on the screen. For another run, or another project with the slug, it sends nothing (12.106).
+A move can be refused before its first step, for example when another move runs. The state file then still describes the older run.
+The page compares the file with the one from before the request. If it is the same, the page shows the new refusal at `inspect`.
+A refusal can hold the word `aborted`, for example in the name of a branch. A text with a status and a `detail` is an answer and is shown whole.
+`Close` leaves `The move stopped. Show it` until a move succeeds.
+Beside it the row offers `Move to another machine` or `Bring to this machine`, unless the table says "no usual control".
+
+On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
+For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
+The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
+
+**Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine, and again after an end.
+Section 12.96 says when an answer counts. When a move that the page saw fails or stops, the page also loads the registry again, because `take` can have changed
+the owner here. The report on the move stays when the row changes.
+Only after a failed read it says below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
+While the page waits for an answer, this line is not there.
+If this machine and another one count as owner, the row can have these texts and controls:
+
+- `<machine> has this project, too, and both count as owner. Two PMs can work on it.`
+- `It runs on <machine>` asks `Name <machine> as the owner of <slug>? This machine then only shows it.`
+  `Cancel` sends nothing. `Confirm` first asks that machine whether it counts as owner (12.96, point 8). Then it sends
+  `POST /projects/{slug}/owner` once. The row then names that machine and shows each warning.
+- `It runs here` opens the preview of a move from that machine (12.96, point 4). It replaces the sentence on the way back that this section had.
+
+While the question on the owner or the preview is open, the first text stays above it. The other controls of a move are not there.
+
+After a failure or stop in `release`, a `Continue` can fail in an earlier step (`inspect`, `push`, or `take` out) while the other machine does not
+answer.
+The row then keeps `Both machines count as owner now. Continue soon, so that only one PM works.`
+It goes away when a move succeeds, when the other machine answers, or when the registry names another machine as the owner.
+If the answer says that the other machine owns the project, the row shows the texts above instead.
+If the answer says that it does not, a later `Continue` that fails in an earlier step does not bring the sentence back.
+The page knows this only while it is open, because the state file has only the last run.
+
+**The list of machines.** When a later read of `GET /machines` fails, the page keeps the list that it had. So the controls of each row stay.
+The page then asks each machine of that list for its projects, as after a good read.
+When the first read fails, the page has no list, and the rows have no control that needs one. The report, the steps and `Continue` do not
+need it (12.96, point 9).
+
+**Names.** In the desktop half, each lookup by the slug of a project or of a client is a `Map`.
+A plain object already has a member `constructor`.
+There a project or a client named `constructor`, `toString` or `__proto__` works like each other one.
+
+At 400 pixels and at full width, the tables scroll within the page if necessary. The panel wraps long text.
+The `Machine` field uses its row for width, not height. The `Bring to this machine` button fits its text.
+The page uses theme colors and labels each control. It treats replies as text, not HTML.
+
+**Tests.** In `tests/test_projects_plugin.py`, `DashboardOwner` checks the cells and lines with and without a saved machine.
+`DesktopHalf` uses Node and the fake SDK. Its block "Contract 12.92" checks the rows, choices, preview texts and refusals.
+It checks cancellation, double clicks, the steps, a reload and the last status request.
+It checks both directions, the restart order, and the two texts of the question on the owner.
+It checks a refusal that names a branch with `aborted`, and a new refusal behind the file of an older run.
+It checks that `Close` lets the operator choose another machine after `push`.
+It checks a move and the choice of an owner for `constructor`, `toString` and `__proto__`, with and without a warning.
+Section 12.96 lists the tests of the states, the answers on the owners, and the list of machines.
+
 ### 12.93 A project that comes back writes nothing into the channel of another project
 
 Issue #203. It has the findings S1 and S2 of the review of #199, and it extends 12.79, 12.84 and 12.88.
@@ -12317,99 +12420,6 @@ No test opens a connection.
   One test has another project on the target, and no output names it.
 - `tests/test_projects_plugin.py` `MoveOverRpc`: the 409 of the three routes with the whole text, over HTTP and through `dispatch`, with the real
   `projects.py`.
-
-### 12.98 The Projects page reads the card counts from the board file
-
-Issue #212. This section overrides the older sentences on the read of the card counts for a display (the table of section 10, and
-sections 12.21 and 12.42).
-
-**Cause.** The page waits for the card counts. For each board, `local_cards` started a whole `hermes` process that read each finished card, only
-to count the cards. `REMOTE_BOARD` did the same on the other machine. The board is a SQLite file already.
-
-**What reads the file.** `list --cards`, `list --parked` and `show` for a board of this machine, and `remote-status` on the other machine
-(`REMOTE_BOARD`, in the same one SSH call). The function is `board_file_rows`. `REMOTE_BOARD` holds its source, so both machines run the same code.
-
-**What keeps the command.** Each check that decides whether something may happen: `transfer` (`open_cards`) and `update` (`running_cards`, which
-calls `local_cards`). `parked show` and `parked answer` read their card with the command too.
-
-**The file.**
-
-- The board `default`: `<kanban home>/kanban.db`. Each other board: `<kanban home>/kanban/boards/<board>/kanban.db`.
-- The kanban home is `HERMES_KANBAN_HOME`, else the root of the Hermes home. A Hermes home at or below `~/.hermes` has the root `~/.hermes`. Another
-  home `<root>/profiles/<name>` has the root `<root>`. Each other home is its own root. On the other machine the Hermes home is its `HERMES_HOME`,
-  else `~/.hermes`. `HERMES_DATA_DIR_SUFFIX`, when it is set, ends the name `~/.hermes`.
-
-**The read.**
-
-- SQLite opens the file with `mode=ro` and a time limit of 1 second for a lock. There is no `immutable=1` and no copy, so a card that is only in the
-  write-ahead log is counted.
-- It reads the columns `id`, `title`, `assignee`, `status`, `created_at` and `started_at` of the table `tasks`. It leaves out the archived cards. The
-  order is that of the command: `priority` from high to low, then `created_at`.
-- The command makes a card ready when its parents are done. The read does not. The dispatcher of Hermes does it within a minute, so the page can
-  show `todo` for that time. While no dispatcher runs, the page shows `todo` longer. The same is true for each other change of status that the
-  command makes before it lists.
-
-**The way back.** The command `hermes kanban --board <board> list --json` runs as before, and its answer is shown, in each of these cases:
-
-- `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK` is set, because Hermes then chooses the board another way.
-- One of the three names `HERMES_KANBAN_HOME`, `HERMES_KANBAN_DB` and `HERMES_KANBAN_TASK` stands anywhere in a `.env` file that `hermes` loads, also
-  in a comment. The read drops the NUL bytes of the file first, so it finds a name in a UTF-16 file. It does not parse the file. A wrong hit costs one
-  second and never gives a wrong count. The read looks at these files (`env_names_boards`), each with the `.op.env` beside it:
-  - The `.env` of the Hermes home.
-  - The `.env` of the profile that `active_profile` in the root of the Hermes home names, in `<Hermes home>/profiles/<name>`. Hermes takes this
-    profile when the Hermes home is a root. A Hermes home that is a profile has no such folder. The name `default` names no profile.
-  - The `.env` in `HERMES_MANAGED_DIR`, else in `/etc/hermes`. This one has no `.op.env`.
-- The name of the board is not a valid name of Hermes.
-- The board is not `default`, and `board.json` is not there, cannot be read, or says `archived`.
-- The database file is not there, cannot be read, is locked for longer than the time limit, or does not have the table and the columns.
-
-The way back must stay, because a new version of Hermes can change the table.
-
-**Limits.** No decision uses the read, so each case changes only what the page shows.
-
-- The read skips the checks of the database that Hermes does. So a damaged file can show counts where the command fails.
-- When `active_profile` names a profile that does not exist, the command fails and the read shows counts.
-- The read does not look at the `.env` in the install directory of Hermes. The `hermes` command is a wrapper, so that directory is not known without
-  a start of `hermes`. Hermes ships no such file.
-- The read does not see a secret source outside these files that sets one of the three names.
-
-**Texts.** The sentence at the top of the Projects tab is:
-
-```
-Registry, boards and Discord channels of issue-flow. Cards by status come from each board.
-```
-
-The text for the usage (`Loading usage. This can take up to a minute.`) does not change. No message of `projects.py` changes.
-
-**The time.** One machine with three projects and three local boards of about 340 cards each, Hermes v1.1.1 (2026.9.24), Python 3.14.9. Each value is
-the wall time of one whole call, measured with the `time` of bash, three runs each:
-
-```
-env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOME/.hermes" list --cards
-```
-
-| `list --cards` | Time |
-|---|---|
-| Before the change | 1.02 to 1.05 s |
-| After the change | 0.18 to 0.20 s |
-| After the change, with `HERMES_KANBAN_TASK` set, so that the command runs | 1.03 to 1.11 s |
-
-`list` without `--cards` took 0.17 to 0.18 s. The three outputs of `list --cards` had the same bytes.
-
-**Tests.**
-
-- `tests/test_projects.py` `BoardFileHere` runs on this machine, and `BoardFileThere` runs the same tests through the fake SSH:
-  - The file and the command give the same object for a board with a card in each status, an archived card included.
-  - The command answers for: no file, no database file, a locked file, a file that is no database, a file without the table, a table without each of
-    the columns, an archived board, no `board.json`, a `board.json` that cannot be read, `HERMES_KANBAN_DB`, `HERMES_KANBAN_TASK` and each `.env`
-    and `.op.env` above that names the boards. A `.env` with a byte order mark, a quoted key, UTF-16 text or a name in a comment counts, too. A `.env`
-    without one of the three names and a saved profile whose `.env` names no board change nothing.
-  - `HERMES_KANBAN_HOME`, the board `default` and a time in text.
-  - Nothing is written to the board file. A card that is only in the write-ahead log is counted.
-- `BoardDisplayHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban
-  home of each kind of Hermes home.
-- `BoardFileThere`: the read is in the one SSH call.
-- `tests/test_projects_plugin.py` `DesktopHalf`: the sentence at the top of the Projects tab.
 
 ### 12.96 The Projects page tells the truth in every state of a move
 
@@ -12667,6 +12677,99 @@ saves `_lab`, `my box`, `local`, a host of 65 characters without an id, and a go
 refuses each of the others with its whole text.
 
 The plugin version does not change: 12.91 raised it for this epic.
+
+### 12.98 The Projects page reads the card counts from the board file
+
+Issue #212. This section overrides the older sentences on the read of the card counts for a display (the table of section 10, and
+sections 12.21 and 12.42).
+
+**Cause.** The page waits for the card counts. For each board, `local_cards` started a whole `hermes` process that read each finished card, only
+to count the cards. `REMOTE_BOARD` did the same on the other machine. The board is a SQLite file already.
+
+**What reads the file.** `list --cards`, `list --parked` and `show` for a board of this machine, and `remote-status` on the other machine
+(`REMOTE_BOARD`, in the same one SSH call). The function is `board_file_rows`. `REMOTE_BOARD` holds its source, so both machines run the same code.
+
+**What keeps the command.** Each check that decides whether something may happen: `transfer` (`open_cards`) and `update` (`running_cards`, which
+calls `local_cards`). `parked show` and `parked answer` read their card with the command too.
+
+**The file.**
+
+- The board `default`: `<kanban home>/kanban.db`. Each other board: `<kanban home>/kanban/boards/<board>/kanban.db`.
+- The kanban home is `HERMES_KANBAN_HOME`, else the root of the Hermes home. A Hermes home at or below `~/.hermes` has the root `~/.hermes`. Another
+  home `<root>/profiles/<name>` has the root `<root>`. Each other home is its own root. On the other machine the Hermes home is its `HERMES_HOME`,
+  else `~/.hermes`. `HERMES_DATA_DIR_SUFFIX`, when it is set, ends the name `~/.hermes`.
+
+**The read.**
+
+- SQLite opens the file with `mode=ro` and a time limit of 1 second for a lock. There is no `immutable=1` and no copy, so a card that is only in the
+  write-ahead log is counted.
+- It reads the columns `id`, `title`, `assignee`, `status`, `created_at` and `started_at` of the table `tasks`. It leaves out the archived cards. The
+  order is that of the command: `priority` from high to low, then `created_at`.
+- The command makes a card ready when its parents are done. The read does not. The dispatcher of Hermes does it within a minute, so the page can
+  show `todo` for that time. While no dispatcher runs, the page shows `todo` longer. The same is true for each other change of status that the
+  command makes before it lists.
+
+**The way back.** The command `hermes kanban --board <board> list --json` runs as before, and its answer is shown, in each of these cases:
+
+- `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK` is set, because Hermes then chooses the board another way.
+- One of the three names `HERMES_KANBAN_HOME`, `HERMES_KANBAN_DB` and `HERMES_KANBAN_TASK` stands anywhere in a `.env` file that `hermes` loads, also
+  in a comment. The read drops the NUL bytes of the file first, so it finds a name in a UTF-16 file. It does not parse the file. A wrong hit costs one
+  second and never gives a wrong count. The read looks at these files (`env_names_boards`), each with the `.op.env` beside it:
+  - The `.env` of the Hermes home.
+  - The `.env` of the profile that `active_profile` in the root of the Hermes home names, in `<Hermes home>/profiles/<name>`. Hermes takes this
+    profile when the Hermes home is a root. A Hermes home that is a profile has no such folder. The name `default` names no profile.
+  - The `.env` in `HERMES_MANAGED_DIR`, else in `/etc/hermes`. This one has no `.op.env`.
+- The name of the board is not a valid name of Hermes.
+- The board is not `default`, and `board.json` is not there, cannot be read, or says `archived`.
+- The database file is not there, cannot be read, is locked for longer than the time limit, or does not have the table and the columns.
+
+The way back must stay, because a new version of Hermes can change the table.
+
+**Limits.** No decision uses the read, so each case changes only what the page shows.
+
+- The read skips the checks of the database that Hermes does. So a damaged file can show counts where the command fails.
+- When `active_profile` names a profile that does not exist, the command fails and the read shows counts.
+- The read does not look at the `.env` in the install directory of Hermes. The `hermes` command is a wrapper, so that directory is not known without
+  a start of `hermes`. Hermes ships no such file.
+- The read does not see a secret source outside these files that sets one of the three names.
+
+**Texts.** The sentence at the top of the Projects tab is:
+
+```
+Registry, boards and Discord channels of issue-flow. Cards by status come from each board.
+```
+
+The text for the usage (`Loading usage. This can take up to a minute.`) does not change. No message of `projects.py` changes.
+
+**The time.** One machine with three projects and three local boards of about 340 cards each, Hermes v1.1.1 (2026.9.24), Python 3.14.9. Each value is
+the wall time of one whole call, measured with the `time` of bash, three runs each:
+
+```
+env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOME/.hermes" list --cards
+```
+
+| `list --cards` | Time |
+|---|---|
+| Before the change | 1.02 to 1.05 s |
+| After the change | 0.18 to 0.20 s |
+| After the change, with `HERMES_KANBAN_TASK` set, so that the command runs | 1.03 to 1.11 s |
+
+`list` without `--cards` took 0.17 to 0.18 s. The three outputs of `list --cards` had the same bytes.
+
+**Tests.**
+
+- `tests/test_projects.py` `BoardFileHere` runs on this machine, and `BoardFileThere` runs the same tests through the fake SSH:
+  - The file and the command give the same object for a board with a card in each status, an archived card included.
+  - The command answers for: no file, no database file, a locked file, a file that is no database, a file without the table, a table without each of
+    the columns, an archived board, no `board.json`, a `board.json` that cannot be read, `HERMES_KANBAN_DB`, `HERMES_KANBAN_TASK` and each `.env`
+    and `.op.env` above that names the boards. A `.env` with a byte order mark, a quoted key, UTF-16 text or a name in a comment counts, too. A `.env`
+    without one of the three names and a saved profile whose `.env` names no board change nothing.
+  - `HERMES_KANBAN_HOME`, the board `default` and a time in text.
+  - Nothing is written to the board file. A card that is only in the write-ahead log is counted.
+- `BoardDisplayHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban
+  home of each kind of Hermes home.
+- `BoardFileThere`: the read is in the one SSH call.
+- `tests/test_projects_plugin.py` `DesktopHalf`: the sentence at the top of the Projects tab.
 
 ### 12.102 The web dashboard shows a client named constructor
 
@@ -12997,106 +13100,3 @@ No test opens a connection.
 | `` an older backend `` | the sentence once, no blame, and what ends it |
 
 The version of `issue-flow-projects` does not change: 12.91 raised it for this epic.
-
-### 12.92 The Projects page moves a project to another machine and names the machine of each project
-
-Cause. The operator could not move a project without a command. The page did not name the machine for each project.
-
-**Both pages.** Beside the name the row says `Runs on this machine` or `Runs on <machine>`.
-The page calls `local` `this machine`. A project that waits keeps `waits for <label>` in the hand-off (12.50).
-The web dashboard has no move control. With a saved machine it shows the line of 12.45 even without a remote project.
-It adds `To move a project, open the Projects page of the desktop app or the Webapp.`
-
-**Desktop app and Webapp.** The page uses the routes of 12.91. Only a saved SSH machine in `GET /machines` gives a control that starts a move.
-The local row offers `Move to another machine`. A row of a saved owner offers `Bring to this machine`. The table of 12.96 names the exceptions.
-For another owner it offers neither. It says `This machine cannot reach <machine>, so the move must start there.`
-
-**Preview.** The panel offers `Machine` for a choice of destinations. `Show what will happen` sends `dryRun: true`.
-`Check again` repeats the preview. A refusal shows its whole text instead of a move button. A preview shows:
-
-- `<slug> moves from <from> to <to>.`
-- `Branches that will be pushed: <names>` or `No branch has to be pushed.`
-- For cards: `Cards that stay on the old board: <ids>` and `They get a comment. The work goes on from the issues.`
-- For files: `Files that are not committed. They stay on the old machine:` then each worktree and its files.
-- For commits: `Commits on no branch. They stay on the old machine:` then each worktree and its commits.
-- For each value that the move writes over on the target: the line of 12.96, point 4.
-- Each warning.
-- `The new machine gets a new board. A file such as .env is not copied.`
-
-`Move the project` asks `Move <slug> to <machine>? The PM there takes over.`
-`Cancel` sends nothing. `Confirm` sends `dryRun: false` once, even on a double click.
-
-**Move.** Even after a reload, the row disables other controls during a move.
-It asks `GET /projects/{slug}/transfer` every three seconds until the page closes, the tab changes or the move ends.
-It shows the state of each step in words. It marks the failed step and shows the whole message.
-
-| Step | Label | After a failure or stop |
-|---|---|---|
-| `inspect` | `Check both machines` | `This run changed nothing.` |
-| `push` | `Push the branches` | `The project still runs on <from>. Some branches can be on GitHub already.` |
-| `take` | `Set up on the new machine` | `The project still runs on <from>. <to> can have a part of it.` |
-| `release` | `Hand over` | `Both machines count as owner now. Continue soon, so that only one PM works.` |
-
-During the move the panel says `This can take minutes. You can close this page; the move goes on.`
-After a failure or stop it says `There is no way back from here. To undo a finished move, move the project again.`
-
-**Section 12.96 has the table of all states.** It decides which report, which sentences and which controls a row has, and nothing else does.
-Where the texts below and the table differ, the table holds. The step texts above have these exceptions there: `push` and `take` of a return
-trip, and each step after which the owner is known.
-
-`Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
-It repeats only the run of the report on the screen. For another run, or another project with the slug, it sends nothing (12.106).
-A move can be refused before its first step, for example when another move runs. The state file then still describes the older run.
-The page compares the file with the one from before the request. If it is the same, the page shows the new refusal at `inspect`.
-A refusal can hold the word `aborted`, for example in the name of a branch. A text with a status and a `detail` is an answer and is shown whole.
-`Close` leaves `The move stopped. Show it` until a move succeeds.
-Beside it the row offers `Move to another machine` or `Bring to this machine`, unless the table says "no usual control".
-
-On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
-For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
-The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
-
-**Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine, and again after an end.
-Section 12.96 says when an answer counts. When a move that the page saw fails or stops, the page also loads the registry again, because `take` can have changed
-the owner here. The report on the move stays when the row changes.
-Only after a failed read it says below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
-While the page waits for an answer, this line is not there.
-If this machine and another one count as owner, the row can have these texts and controls:
-
-- `<machine> has this project, too, and both count as owner. Two PMs can work on it.`
-- `It runs on <machine>` asks `Name <machine> as the owner of <slug>? This machine then only shows it.`
-  `Cancel` sends nothing. `Confirm` first asks that machine whether it counts as owner (12.96, point 8). Then it sends
-  `POST /projects/{slug}/owner` once. The row then names that machine and shows each warning.
-- `It runs here` opens the preview of a move from that machine (12.96, point 4). It replaces the sentence on the way back that this section had.
-
-While the question on the owner or the preview is open, the first text stays above it. The other controls of a move are not there.
-
-After a failure or stop in `release`, a `Continue` can fail in an earlier step (`inspect`, `push`, or `take` out) while the other machine does not
-answer.
-The row then keeps `Both machines count as owner now. Continue soon, so that only one PM works.`
-It goes away when a move succeeds, when the other machine answers, or when the registry names another machine as the owner.
-If the answer says that the other machine owns the project, the row shows the texts above instead.
-If the answer says that it does not, a later `Continue` that fails in an earlier step does not bring the sentence back.
-The page knows this only while it is open, because the state file has only the last run.
-
-**The list of machines.** When a later read of `GET /machines` fails, the page keeps the list that it had. So the controls of each row stay.
-The page then asks each machine of that list for its projects, as after a good read.
-When the first read fails, the page has no list, and the rows have no control that needs one. The report, the steps and `Continue` do not
-need it (12.96, point 9).
-
-**Names.** In the desktop half, each lookup by the slug of a project or of a client is a `Map`.
-A plain object already has a member `constructor`.
-There a project or a client named `constructor`, `toString` or `__proto__` works like each other one.
-
-At 400 pixels and at full width, the tables scroll within the page if necessary. The panel wraps long text.
-The `Machine` field uses its row for width, not height. The `Bring to this machine` button fits its text.
-The page uses theme colors and labels each control. It treats replies as text, not HTML.
-
-**Tests.** In `tests/test_projects_plugin.py`, `DashboardOwner` checks the cells and lines with and without a saved machine.
-`DesktopHalf` uses Node and the fake SDK. Its block "Contract 12.92" checks the rows, choices, preview texts and refusals.
-It checks cancellation, double clicks, the steps, a reload and the last status request.
-It checks both directions, the restart order, and the two texts of the question on the owner.
-It checks a refusal that names a branch with `aborted`, and a new refusal behind the file of an older run.
-It checks that `Close` lets the operator choose another machine after `push`.
-It checks a move and the choice of an owner for `constructor`, `toString` and `__proto__`, with and without a warning.
-Section 12.96 lists the tests of the states, the answers on the owners, and the list of machines.
