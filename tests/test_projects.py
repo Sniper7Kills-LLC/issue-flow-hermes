@@ -3464,30 +3464,34 @@ class Guide(DiscordBase):
         self.names_no_other(r)
         return json.loads(r.stdout)
 
+    def gateway_note(self):
+        return {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+
     def test_set_owner_local_writes_nothing_into_the_channel_of_another_project(self):
         self.bound()
         bound = self.entries()[0]
         self.ok("set", "--slug", "widgets", "--owner", "thebeast")
         out = self.run_kept("set", "--slug", "widgets", "--owner", "local")
-        gateway = out.pop("gateway")
-        self.assertTrue(gateway["restartNeeded"])
-        self.assertEqual({"project": bound, "warnings": [self.ANOTHER]}, out)
+        self.assertEqual({"project": bound, "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
         self.assertEqual([bound], self.entries())
 
     def test_add_writes_nothing_into_the_channel_of_another_project(self):
         out = self.run_kept("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo),
                             "--discord-channel", CHANNEL)
-        entry = self.entries()[0]
-        self.assertEqual((CHANNEL, None), (entry["discordChannel"], entry.get("discordGuide")))
+        entry = {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
+                 "forge": {"type": "github", "owner": "acme", "repo": "widgets"}, "discordChannel": CHANNEL,
+                 "notifyTarget": f"discord:{CHANNEL}", "addedAt": out["project"]["addedAt"], "owner": "local",
+                 "hermesProject": "p_fake"}
         self.assertEqual({"project": entry, "created": self.created(board=True, channelPrompt=True, route=True,
                                                                     freeResponse=True),
-                          "gateway": out["gateway"], "warnings": [self.ANOTHER]}, out)
+                          "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
+        self.assertEqual([entry], self.entries())
 
     def test_set_discord_channel_writes_nothing_into_the_channel_of_another_project(self):
         before = self.add("widgets", "acme", self.repo)["project"]
         out = self.run_kept("set", "--slug", "widgets", "--discord-channel", CHANNEL)
         entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
-        self.assertEqual({"project": entry, "gateway": out["gateway"], "warnings": [self.ANOTHER]}, out)
+        self.assertEqual({"project": entry, "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
         self.assertEqual([entry], self.entries())
 
     def test_describe_writes_nothing_for_each_form_of_the_topic_of_another_project(self):
