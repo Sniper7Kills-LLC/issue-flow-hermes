@@ -11886,7 +11886,10 @@ It shows the state of each step in words. It marks the failed step and shows the
 
 During the move the panel says `This can take minutes. You can close this page; the move goes on.`
 After a failure or stop it says `There is no way back from here. To undo a finished move, move the project again.`
-`Continue` repeats the move without a preview. `Close` leaves `The move stopped. Show it` until a move succeeds.
+On a return trip, `take` can name this machine as the owner before `release` starts.
+After a failure or stop in either step, the local row still shows the report after a reload.
+`Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
+`Close` leaves `The move stopped. Show it` until a move succeeds.
 
 On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
 For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
@@ -11906,4 +11909,5 @@ The page uses theme colors and labels each control. It treats replies as text, n
 **Tests.** In `tests/test_projects_plugin.py`, `DashboardOwner` checks the cells and lines with and without a saved machine.
 `DesktopHalf` uses Node and the fake SDK. It checks the rows, choices, preview texts and refusals.
 It checks cancellation, double clicks, the steps, a reload and the last status request.
+It checks `Continue` after a reload when `take` already names this machine as the owner.
 It checks each failure, a stop, a second failure, both directions, restart order, two owners and a machine that does not answer.

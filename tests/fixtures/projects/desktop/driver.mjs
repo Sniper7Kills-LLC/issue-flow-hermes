@@ -2632,6 +2632,33 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   line(warning)
   assert.ok(!lines().includes(both) && hasButton(bring))
   assert.ok(findAll('span').map(textOf).includes('Runs on lab'))
+
+  for (const status of [{ ...failed, step: 'release' }, stopped, { ...stopped, step: 'take' }]) {
+    const trip = await row('lab')
+    await click(bring); await click(show)
+    await reply(trip, path, { ...empty, ...reverse })
+    await click(ask); await click('Confirm')
+    const report = { ...status, ...reverse }
+    await fail(trip, path, new Error('409: ' + JSON.stringify({ detail: report.message })))
+    await reply(trip, path, report)
+    line(report.message)
+    const local = await row('local', machines, report)
+    await reply(local, lab, owned)
+    line(report.message)
+    if (report.step === 'release') {
+      line('Hand over: ' + report.state)
+      line('Both machines count as owner now. Continue soon, so that only one PM works.')
+      assert.ok(!lines().includes(both))
+    } else {
+      line('Set up on the new machine: stopped')
+      line('The project still runs on lab. this machine can have a part of it.')
+      line(both)
+    }
+    await click('Close'); assert.ok(!hasButton('Continue'))
+    await click('The move stopped. Show it'); line(report.message)
+    await twice('Continue')
+    assert.deepEqual(posts(local), [['POST', path, { from: 'lab', dryRun: false }]])
+  }
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

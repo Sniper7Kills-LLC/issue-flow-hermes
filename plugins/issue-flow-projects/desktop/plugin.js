@@ -2130,8 +2130,11 @@ function MovePanel({ project, api, machines, moves, active }) {
       setAnswer, e => setError(messageOf(e, 2020000))
     ).then(() => { pending.current = false; setPhase('preview') })
   }
-  // After a change of owner, a failed outgoing move must not block the return trip.
-  if (status?.state === 'done' || status?.state === 'running' || (status?.from && status.from === (owner || 'local'))) {
+  // On a return trip, take can write the local owner before release starts.
+  // A manual choice of a remote owner must still allow Bring to this machine.
+  const localTarget = !remote && status?.to === 'local' && ['take', 'release'].includes(status.step)
+  const retry = ['failed', 'stopped'].includes(status?.state) && (status.from === (owner || 'local') || localTarget)
+  if (status?.state === 'done' || status?.state === 'running' || retry) {
     if (!status.hidden) return h(MoveReport, { status, run: moves.run, close: () => moves.save(slug, { ...status, hidden: true }) })
     if (status.state !== 'done') return sbtn('The move stopped. Show it', () => moves.save(slug, { ...status, hidden: false }))
   }
