@@ -12138,6 +12138,10 @@ Reserved for issue #209. Not built yet.
 
 Reserved for issue #211. Not built yet.
 
+### 12.102 The web dashboard shows a client named constructor
+
+Reserved for issue #218. Not built yet.
+
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
 Reserved for issue #202. Not built yet.
