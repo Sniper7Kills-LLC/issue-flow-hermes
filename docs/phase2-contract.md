@@ -12015,7 +12015,30 @@ Reserved for issue #211. Not built yet.
 
 ### 12.102 The web dashboard shows a client named constructor
 
-Reserved for issue #218. Not built yet.
+**Cause.** `dashboard/dist/index.js` grouped the projects by client in a plain object. `constructor` is a valid name for a client (`NAME` in
+`projects.py`). For that name, `groups[p.client]` was the function `Object`, which has no `push`. The page failed with a `TypeError` and showed
+no project.
+
+**Behaviour.** The web dashboard looks up a name from outside in an object without a prototype. The function `named` of `index.js` makes it. So
+`constructor`, `toString` and `__proto__` are names like each other one. The order and the texts of the page do not change. There is no new message.
+
+These are all the places where the page looks up a name from outside:
+
+| Place | Name | For `constructor` now | Before |
+|---|---|---|---|
+| `ProjectsPage`, `groups` | the client of a project | The client has its own card `constructor (n)` with its projects. | `TypeError`, no project was shown. |
+| `CardCounts`, `cards` | the status of a card | The badge shows `constructor` and its count. | The same: the page read own keys only. |
+| `UsagePanel`, `byRole` | the role of a run | The row shows `constructor` and its numbers. | The same: the page read own keys only. |
+
+The page looks up no project, model or channel by its name. It shows the slug and the channel as text, and it shows no model.
+
+**Tests.** `tests/test_projects_plugin.py` `DashboardOwner`, with the driver `tests/fixtures/projects/dashboard/driver.js`:
+
+- The clients `constructor`, `__proto__`, `toString` and `acme`, one project each. Each client has its card, its title and the cells of its project,
+  in the order of the names. This test fails on the code before the change.
+- The statuses and the roles `constructor`, `__proto__` and `toString`, with the whole cells and the rows of the usage panel. The driver takes a
+  usage report and uses the button `Usage`. This test also passes on the code before the change: it keeps the two lookups that had no fault.
+- The older cases of the class pass without a change.
 
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
