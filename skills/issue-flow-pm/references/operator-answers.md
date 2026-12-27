@@ -54,7 +54,8 @@ When it is live:
 3. Read the answer from the card, not from the message. The text in the message can be cut off.
 4. Then read the state again: the head of the pull request, the last comments, the open cards.
    Your last look can be out of date.
-5. Before each new card and before each new issue, follow the next section.
+5. Before each new card and before each new issue, follow
+   [Create a card only when none fits](#create-a-card-only-when-none-fits).
 
 ### When that session is not live
 

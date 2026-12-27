@@ -13429,7 +13429,8 @@ on another machine never had them.
 | Watch and port an upstream | `operator-machines.md`, "Watch and port an upstream" |
 
 `operator-machines.md` is a new file. `SKILL.md` Stage A0 step 2 links the four new sections of `operator-answers.md` and the
-three sections of `operator-machines.md`.
+three sections of `operator-machines.md`. Point 5 of "A chat session beside an unattended run" said "follow the next section".
+It now links "Create a card only when none fits", because the new parts stand between the two.
 
 **The rule on a lesson.** It stands at one place, in "Hard rules" of `SKILL.md`:
 
