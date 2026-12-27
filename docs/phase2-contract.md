@@ -454,7 +454,8 @@ so the package also ships a desktop half.
 - It contributes one page "Projects" with a sidebar nav entry. The page has the same
   functions as the dashboard tab: projects grouped by client (repository, board, cards by
   status, Discord channel), the add form (client, slug, existing path or clone URL, Discord
-  channel id), edit channel, remove with a confirm step, and the usage view.
+  channel id), edit channel, remove with a confirm step, and the usage view. Section 12.101 has the text of
+  that step and the keyboard of the page.
 - All data goes through `ctx.rest` to the existing routes of `dashboard/plugin_api.py`.
   The backend does not change. A failing or disabled backend shows the error text in the
   page; it never throws out of the plugin.
@@ -598,9 +599,11 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
 
 - **Settings**: a settings page registered the way the SDK reference gives for plugin
   settings pages, showing the keys of 11.1 from `GET /settings` and saving through
-  `PUT /settings`. Server-side, so every browser and the scripts see the same values.
+  `PUT /settings`. Server-side, so every browser and the scripts see the same values. Section 12.101: no field is
+  judged before the settings are read, and a failed read has `Retry`.
 - **Clients**: a section to add, rename and remove clients and set their GitHub owner,
-  Discord category and data directory.
+  Discord category and data directory. Section 12.101: the list is a source, and `Save client` sends only the
+  changed fields.
 - **Add project**, in this order: client (a choice of the known clients, plus "new client");
   project name (slug, validated as typed); source, one of "new GitHub repository" (owner
   choice from `GET /github/owners`, name default = slug, visibility), "clone a URL",
@@ -1376,7 +1379,8 @@ gains `--interview`. `POST /ideas/{slug}/start` → `idea start` (12.8 route rul
 **The page: one sidebar entry, three tabs.** One route (`/issue-flow-projects`) and one
 sidebar entry stay. The page has a tab bar: **Ideas**, **Projects**, **Clients**. The tab
 and the open idea are kept for the life of the app page (a module-level value), so that
-leaving for a conversation and coming back shows the same view. First view: Ideas.
+leaving for a conversation and coming back shows the same view. First view: Ideas. The tab bar has one tab stop and
+takes the arrow keys, `Home` and `End` (section 12.101).
 
 - **Ideas tab, list view.** "Plan an idea with the team" (opens the form, below) and
   Refresh. One compact row for each idea: name, client, the current stage name with the
@@ -2720,7 +2724,9 @@ the tab asks again, and what the row shows during a read and after a failed one.
 
 - Parked cards first, under `Waiting for you`, with the kind and title.
 - Counts by status. Each running, review or blocked card shows its title, status and age.
-  Age starts at `startedAt`, else `createdAt`. Without either time it says `age unknown`.
+  Age starts at `startedAt`, else `createdAt`. Without either time, or with a value that is no number, it says
+  `age unknown` (12.101).
+- The page does not take a board whose `owner` is not the owner of the row. It reads the projects again (12.101).
 - `Read at <fetchedAt>` and `PM digest`. The digest starts closed. Opening it asks
   `GET /projects/{slug}/digest` (12.99). It opens in place with its text, `updatedAt` and a link with
   the label `Open issue`. If the digest cannot be read, the row says `PM digest: <reason>` there.
@@ -12802,6 +12808,7 @@ Issue #213. It describes the desktop half, which the Webapp shows too. It overri
 #### The sources and their states
 
 A source is one of these reads. Each one has its own state, and no source waits for another one unless it needs its answer.
+Section 12.101 adds two sources, the clients and the settings, and one answer that a board does not take: that of another owner.
 
 | Source | Request | Name in the state |
 |---|---|---|
@@ -12970,7 +12977,118 @@ Reserved for issue #214. Not built yet.
 
 ### 12.101 The Projects page: the text of a remove, failed reads and the keyboard
 
-Reserved for issue #215. Not built yet.
+Issue #215. It describes the desktop half, which the Webapp shows too. It overrides the older sentences in the sections 10.5, 11.6, 12.9, 12.24 and
+12.99. Each of them names this section. The reader is the operator on the Projects page. No text of this section holds a token.
+
+**Causes:**
+
+1. The question before a remove said `The clone and the board stay.`, also with `Also archive the board`.
+2. After a first read of the clients that failed, the page had an empty list, and it said `No client yet` below the error.
+3. The settings page judged its empty form. While the settings loaded, and after a failed read, it said that fields were missing.
+4. The tabs had the role `tab` and no arrow keys. A control that opens a question went away, and the focus was lost. No hint and no error was linked
+   to its field.
+5. A date of a card that is no number gave `NaN h`.
+6. An open client form stays open during a refresh (12.99). `Save client` sent all four fields, so it could write an old value over the change of
+   another window.
+7. The page showed the board of another machine also when its `owner` was not the owner of the row.
+
+#### The question before a remove
+
+The sentence depends on the check box `Also archive the board`:
+
+```
+Remove <slug> from the registry and unbind its channel? The clone and the board stay.
+Remove <slug> from the registry and unbind its channel? The clone stays. The board is archived.
+```
+
+For a project with a channel, ` The route of the channel is dropped after the gateway is restarted.` follows, as before.
+
+#### The clients and the settings are sources
+
+`GET /clients/full` and `GET /settings` are sources as in 12.99, with its five rows and its one `Retry`. Their names are `Clients:` and `Settings:`.
+The page reads both when it opens, with `Refresh` and after a write, as before. A return to the tab does not read them.
+
+- **Clients.** The state stands in the Clients panel. `No client yet. …` is there only when a good read gave no client. During the first read the
+  panel says `Clients: loading…`.
+- **Settings, Projects tab.** The state stands in the box of `Refresh`, and only after a failed read: `Settings: <reason>` and `Retry`.
+- **Settings page.** It reads the settings each time it opens. While they load it says `Loading the settings…`. After a failed read it says
+  `Settings: <reason>` with `Retry`, or `Offline. Last checked <time>.` with `Retry` after an older good read. `Retry` takes the place of
+  `Try again`.
+- **The check of the fields** starts when the form holds the settings of a good read. Before that no field has a problem, and `Save settings` is
+  disabled.
+- The settings page keeps its answer for one host and one profile, as the Projects page does.
+
+#### The keyboard
+
+**The tabs.** The tab list has one tab stop, the selected tab. `ArrowLeft` and `ArrowRight` select the tab beside it, and they go round at both ends.
+`Home` selects the first tab and `End` the last one. The focus goes with the selection. A key with `Alt`, `Ctrl` or `Meta` does nothing. Each panel
+has the name of its tab (`aria-labelledby`).
+
+**The questions.** These controls open a question or a form in their place, or are disabled by it: `Remove`, `Edit channel`, `Edit` and
+`Remove client` of a client, `Restart the room` and `Remove idea` of an idea, `Start the team`, `Write the plan now` and `Approve the plan`,
+`Create the projects (<n>)` and `Update the projects`, `It runs on <M>`, `It runs here`, `Move to another machine`, `Bring to this machine` and
+`Move the project`.
+
+- The question that opens gets the focus on its first control. A question that the list of ideas opened does so, too.
+- The channel form gets its first control with the answer on the channels. Until then the form itself has the focus, so no key reaches
+  `Unbind the channel` by chance.
+- While the first preview of `It runs here` runs, no control is ready. Then the question itself has the focus.
+- `Cancel`, `Close` and a sent answer give the focus back to the control that opened the question. When that control is gone, or is not ready, the
+  part around the question gets it: the row of the project, the client, the view of the idea or its stage panel.
+- After `Confirm` of `It runs on <M>` the row of the new owner takes the place of the old row. That row gets the focus.
+- A remove that ends well takes the row away, or the client, or the idea. Then the selected tab gets the focus.
+- A form that the page shows again, for example after it was closed and opened, does not take the focus.
+
+**Hint and error.** The control of a field names its hint or its error with `aria-describedby`. With an error it has `aria-invalid`. A field of a
+form shows the error in the place of the hint. In the two client forms the error now stands below its field. When the operator clicks
+`Save new client` without a valid value, the error is at that field, and not in a box.
+
+#### The age of a card
+
+A `startedAt` or `createdAt` that is no number gives `age unknown`.
+
+#### `Save client` sends only what the operator changed
+
+A changed field is one that differs from the value at the click on `Edit`. Spaces at both ends do not count. `Save client` is disabled without a
+changed field.
+
+1. `Save client` reads `GET /clients/full` first. When the read fails, the form shows the reason and sends nothing.
+2. When a changed field has another value in this answer than at the click on `Edit`, the page sends nothing. It says this for each such field:
+
+```
+Another window changed <field> to <value>.
+```
+
+`<field>` is `name`, `GitHub owner`, `Discord category` or `data directory`. `<value>` is the new value, or `no value`.
+
+3. The next click on `Save client` reads again. It sends when no changed field has a value that the operator has not seen.
+4. `PATCH /clients/{slug}` holds only the changed fields. An empty field is null.
+
+A change of another window between the read and the `PATCH` is not seen. The `PATCH` then writes only the changed fields. The route does not change.
+
+#### The board of another owner
+
+The answer of `GET /projects/{slug}/remote` names its `owner`. When that is not the owner of the row, the page does not take the answer: no card, no
+count and no error of it. It reads the list of projects again. The row then names the new owner and reads its own board.
+
+The version of `issue-flow-projects` does not change: 12.99 raised it for this batch.
+
+#### Tests
+
+`tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run`, the block "Contract 12.101" of `tests/fixtures/projects/desktop/driver.mjs`. The
+driver gives each host node an element with a focus, as much of the DOM as the page uses. No test opens a connection.
+
+- The whole question before a remove, with and without the check box, with and without a channel.
+- The clients: no `No client yet` while the first read runs and after it failed, `Retry`, and the sentence after a good read.
+- The settings: no problem of a field while they load and after a failed read, `Retry`, and the problem after a good read.
+- The link of hint and error to the field in the settings, the add form, the channel form, the client form and the idea form.
+- The arrow keys, `Home` and `End`: the selected tab, the one tab stop, the focus and the name of the panel.
+- The focus after a question opens and closes, for a project, a client, an idea, the hand-off, a move and a change of owner.
+- A date as text and a card without a date show `age unknown`.
+- Only a changed field is sent. A field that both changed gives the sentence, and the next `Save client` sends it.
+- The board of another owner is not shown, and the page reads the projects again.
+- The older cases `clients` and `settingsFail` changed: `Save client` reads first and sends three fields, and `Retry` takes the place of
+  `Try again`.
 
 ### 12.102 The web dashboard shows a client named constructor
 
