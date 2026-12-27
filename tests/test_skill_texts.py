@@ -776,7 +776,7 @@ class PmNotesTest(TextCase):
     def test_the_file_for_a_card_names_only_the_checked_commands(self):
         self.assertNotIn("```", self.headless)
         code = set(re.findall(r"`([^`]+)`", flat(self.headless)))
-        tools = r"(hermes|gh|git|cards\.py|forge\.py|worktree\.py|printenv|sleep|kanban_\w+)\b"
+        tools = r"(hermes|gh|git|cards\.py|forge\.py|worktree\.py|echo|printenv|sleep|kanban_\w+)\b"
         self.assertEqual({c for c in code if re.match(tools, c)}, {
             # Named as refused, or as a thing not to do.
             "hermes kanban", "hermes kanban list", "cards.py", "cards.py wait", "cards.py merge",
@@ -802,7 +802,7 @@ class PmNotesTest(TextCase):
             "worktree.py create --project . --task scribe_<run id> --branch review/<run id> "
             "--base <base> --remote <remote>",
             "worktree.py remove --project . --task worker_<n> --merged",
-            "printenv HERMES_KANBAN_BOARD", "sleep 500",
+            'echo "$HERMES_KANBAN_BOARD"', "sleep 500",
             "git -C <tree> branch --show-current", "git push <remote> --delete issue/<n>-<slug>",
             "git merge-tree --write-tree <remote>/<dev> <head>", "git rev-parse <head>^{tree}",
         })
@@ -1652,6 +1652,11 @@ class SecurityScanWordsTest(TextCase):
             "- They go into the operator's own project. - The operator can read them there.",
             "**A green scan does not say that this package writes no such files.** It does write them.",
         ])
+
+    def test_no_file_of_a_skill_names_the_command_that_prints_the_environment(self):
+        # The scan rule `dump_all_env` reads the word as a dump of each variable, also for one variable.
+        files = [path for path in sorted(SKILLS.rglob("*")) if path.is_file() and "__pycache__" not in path.parts]
+        self.assertEqual([str(path.relative_to(SKILLS)) for path in files if b"printenv" in path.read_bytes()], [])
 
     def test_no_character_is_hidden(self):
         for name, text in [("scaffold.md", self.scaffold), ("README.md", self.section)]:

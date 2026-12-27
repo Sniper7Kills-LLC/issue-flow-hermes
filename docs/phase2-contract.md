@@ -9773,6 +9773,12 @@ work to a session that does not exist.
 - `cards.py merge` refuses a worker card that `kanban_create` made. The operator merges with the command of the text.
 - The PM card counts the workers itself. Nothing refuses one card too many.
 
+**The security scan.** The scan of 12.66 gave `high dump_all_env` for point 5 of "What Hermes permits in a card" in
+`headless-card.md`, and that was a false finding, because the line read one variable only. The old words were "Compare
+`printenv HERMES_KANBAN_BOARD` with `board`". The new words are "Compare the variable `HERMES_KANBAN_BOARD` with
+`board`", and the command `echo "$HERMES_KANBAN_BOARD"` prints it. The owner's rule of 12.66 permits this change,
+because the new words are plain and true and hide nothing.
+
 **Messages.** No script gets a new message. The new fixed texts are the comment on a replaced card, above, and this
 sentence in the brief of a further run: `This is not a first run. Continue the branch and its pull request.`
 
