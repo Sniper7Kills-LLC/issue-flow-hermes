@@ -10079,8 +10079,9 @@ The PM of <project> answers here when you name the bot.
 - A topic of more than 1024 characters is cut at a word. The message stays below 2000 characters: it has the slug and the
   address, and no other text of a person.
 - The address is `<forge>/<owner>/<repo>/issues`. The forge is the first of these: `forge.host` of `.issue-flow.json`, the
-  web address of an `http(s)` remote `origin`, `https://github.com` for GitHub, the host of an SSH remote. A user or a
-  token in an address is left out. Without a forge in the entry, or without a host, the line about the work is left out.
+  web address of an `http(s)` remote `origin`, `https://github.com` for GitHub, the host of an SSH remote when it has a dot.
+  A name without a dot is an alias or a name of the local network, so no text gets it. A user or a token in an address is
+  left out. Without a forge in the entry, or without a host, the line about the work is left out.
 - The post and the edit have `"allowed_mentions": {"parse": []}`.
 
 #### Where each sentence was seen
@@ -10140,6 +10141,15 @@ For one project, and for `--all` a list of it under `projects`:
 
 A step that did not work has `failed`, or `pinned: false`. A project of `--all` that stops before the first step has
 `failed` two times, `pinned: false` and the reason as its one warning.
+
+The id of a new message is stored directly after the post. So a run that ends after that posts no second one. These cases
+can leave a second message in a channel:
+
+- Discord takes the post, and its answer is lost. No id is stored, so the next run posts again.
+- The project leaves a channel and comes back to it. The old message stays there, unpinned, as "The channel is left" says.
+
+A message that another bot wrote cannot be edited. After a transfer to a machine with another bot, each `describe` has the
+warning `the message of <slug> was not posted: 403`.
 
 #### When Discord refuses
 

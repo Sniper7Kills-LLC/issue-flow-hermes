@@ -2918,6 +2918,7 @@ class GuideTexts(unittest.TestCase):
         self.assertEqual("http://git.example:3000/acme/widgets/issues",
                          address("http://user:secret@git.example:3000/acme/widgets.git"))
         self.assertEqual("https://git.example/acme/widgets/issues", address("git@git.example:acme/widgets.git"))
+        self.assertIsNone(address("git@forge-nas:acme/widgets.git"), "an alias of this machine")
         self.assertEqual(ISSUES, address("git@github-work:acme/widgets.git", "github"))
         self.assertIsNone(address("/srv/remotes/acme/widgets.git"))
         (tmp / ".issue-flow.json").write_text(json.dumps({"forge": {"host": "forge.example"}}))
@@ -3052,6 +3053,24 @@ class Guide(DiscordBase):
         self.assertEqual(self.result(), self.describe())
         self.assertEqual([self.ID], list(self.discord.messages))
         self.assertTrue(self.discord.messages[self.ID]["pinned"])
+
+    def test_the_id_of_a_new_message_is_stored_before_the_pin(self):
+        module = load_module()
+        self.bound()
+        data = json.loads(self.registry.read_text())
+        del data["projects"][0]["discordGuide"]
+        self.registry.write_text(json.dumps(data))
+        stored = []
+        real = module.discord_request
+
+        def request(method, path, *args, **kwargs):
+            if method == "PUT":
+                stored.append(self.guide())
+            return real(method, path, *args, **kwargs)
+
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(module, "discord_request", request):
+            module.describe_project(self.home, "widgets")
+        self.assertEqual([{"message": "500000000000000002", "topic": self.TOPIC}], stored)
 
     def test_a_message_that_cannot_be_read_gets_no_second_one(self):
         self.bound()

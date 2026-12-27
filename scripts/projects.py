@@ -2185,7 +2185,9 @@ def issues_address(entry):
         host = url                              # the web address of the forge, with its port
     if not host and forge.get("type") == "github":
         host = "github.com"                     # the host of an SSH address can be an alias of this machine
-    host = str(host or remote_host(url))
+    if not host and "." in remote_host(url):
+        host = remote_host(url)                 # a name without a dot is an alias or a name of the local network
+    host = str(host or "")
     parts = urlsplit(host if "://" in host else "https://" + host)
     if not parts.hostname:
         return None
@@ -2220,8 +2222,10 @@ def guide_lock(home):
         os.close(fd)
 
 
-def write_guide(channel, slug, topic, message, stored, force):
+def write_guide(channel, slug, topic, message, stored, force, keep):
     """Bring the topic, the message and the pin of one channel up to date, each step on its own.
+
+    `keep` stores a `discordGuide`. It is called right after a post, so a run that ends in the next step loses no id.
 
     Returns (output, the failures that give exit code 1, the new value of `discordGuide` or None).
     """
@@ -2270,6 +2274,7 @@ def write_guide(channel, slug, topic, message, stored, force):
         if found is None:
             message_id = str(discord_request("POST", f"{where}/messages", body, step=True)["id"])
             out["message"] = "posted"
+            keep({"message": message_id, "topic": new_topic})
         elif found.get("content") != message:
             discord_request("PATCH", f"{where}/messages/{message_id}", body, step=True)
             out["message"] = "edited"
@@ -2304,16 +2309,20 @@ def describe_project(home, slug, force=False):
         client = next((c.get("name") for c in data["clients"] if c.get("slug") == entry.get("client")), None)
         topic, message = guide_texts(entry["slug"], client or entry.get("client"),
                                      guide_case(home, settings, channel), issues_address(entry))
-        out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force)
-        with registry_lock(home):
-            data = load_registry(home)
-            entry = find(data, slug)
-            if entry.get("discordChannel") == channel and entry.get("discordGuide") != guide:
-                if guide:
-                    entry["discordGuide"] = guide
-                else:
-                    del entry["discordGuide"]
-                write_json_atomic(registry_path(home), data)
+        def keep(guide):
+            with registry_lock(home):
+                data = load_registry(home)
+                entry = find(data, slug)
+                if entry.get("discordChannel") == channel and entry.get("discordGuide") != guide:
+                    if guide:
+                        entry["discordGuide"] = guide
+                    else:
+                        del entry["discordGuide"]
+                    write_json_atomic(registry_path(home), data)
+                return entry
+
+        out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force, keep)
+        entry = keep(guide)
     return out, failed, entry
 
 
