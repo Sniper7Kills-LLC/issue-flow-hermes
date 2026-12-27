@@ -85,10 +85,10 @@ Fetch comments **only** for items the search returned — never sweep the whole 
 Sweep by content, not by login: agents share a login. A filter on your own login also hides a
 "hold this" from another agent or from a person who uses that login.
 
-Skip only the comments that you or your scripts wrote. You know them by their first line, such as
-`## Plan`, `worker launched:`, `checkpoint <k>:` or `escalated:`. On the status issue, skip none.
-Read every other comment, `finding:` included. Read the new comments of the parked cards (`WILL:`,
-`OPS:`, `AIBOX:`) too, also when the card is `done`: an answer comes back there.
+On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts
+wrote. You know them by their first line, such as `## Plan`, `worker launched:`, `checkpoint <k>:`
+or `escalated:`. Read every other comment, `finding:` included. Read the new comments of the parked
+cards (`WILL:`, `OPS:`, `AIBOX:`) too, also when the card is `done`: an answer comes back there.
 
 Read each new comment of your own status issue in full. Leave none out by its first words.
 An order can start with the same words as a comment of yours.

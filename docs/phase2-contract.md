@@ -11240,17 +11240,20 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
   the old card. Rows 42 and 45 both need this step. In a card, a new key replaces it (12.89).
 - After a late merge, the PM pushes no new trigger while a member is still in flight. It pushes one after the last
   member, and again after each later push. Stage C1 step 4b had this rule already, and the batch gate now says the same.
+- In a repository without CI, the PM pushes no trigger at any of these places. The suite runs on the head that merges
+  (Stage C2 step 3). Stage C2 step 1 had this limit already. The orders in Stage C1 step 4b, in Stage C2 step 3 and in
+  `batching.md` now name it, too.
 - The reservation of row 46 stands in the plans and in the cross-check comment. It adds no direct push to the hard rule.
 
 **Older sentences that changed.**
 
 | Place | Before | After |
 |---|---|---|
-| S, Stage C2 step 2 | "Batch review — optional, but the choice is recorded." "Run it by default for any batch with more than one member; skipping is reasonable for a single member or a diff that is entirely one member's work." | "Batch review — for each batch with more than one member. Record the choice." "Only when the batch has a single member, or when one member wrote the entire diff, leave it out." |
+| S, Stage C2 step 2 | "Batch review — optional, but the choice is recorded." "Run it by default for any batch with more than one member; skipping is reasonable for a single member or a diff that is entirely one member's work." | "Batch review — for each batch whose diff comes from more than one member. Record the choice." "When the batch has a single member, or when one member wrote the entire diff, leave it out." |
 | S, Stage C2 step 2 | "A skipped optional step and a step that found nothing leave the same trace, which is none, and the step then quietly stops happening: measured across two runs" and the rest of that sentence | "A skipped step and a step that found nothing leave the same trace, which is none." The rest is the same facts in short sentences |
-| `batching.md`, batch gate checklist, point 3 | "Optional **batch review**: one subagent reviews the whole integration→dev diff" | "**Batch review**, for each batch with more than one member. One subagent reviews the whole integration→dev diff" |
+| `batching.md`, batch gate checklist, point 3 | "Optional **batch review**: one subagent reviews the whole integration→dev diff" | "**Batch review**, for each batch whose diff comes from more than one member. One subagent reviews the whole integration→dev diff" |
 | S, Stage C1 step 1b, and `issue-worker.md`, row `ready-to-merge` | "Any criterion `met: false`, missing, or evidenced only by "implemented" goes **back to the worker**" and "a criterion the worker argues is wrong or unbuildable is a product question" | The same. Both have one exception, a criterion that is wider than the rule of the issue that it tests |
-| S, Stage C1 step 1c, the two checks | "A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the rework round." | The same, and: "When a new check of the same commit is enough, it does not go back. See *What a failed check leads to*." |
+| S, Stage C1 step 1c, the two checks | "A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the rework round." | "For a criterion that is `unmet` or `unclear` in either verdict, first look at *What a failed check leads to*. When a new check of the same commit is not enough, the criterion goes back to the worker in the rework round." |
 | S, Stage C1 step 1c, the two checks | "The rework note states both, and the worker answers the stricter one with evidence." | "Unless a new check of the same commit is enough, the rework note states both. The worker then answers the stricter one with evidence. See *What a failed check leads to*." |
 | S, Stage C1 step 1c, the re-check, and `issue-worker.md`, row `ready-to-merge` | "a **second rework round**, when *What a failed check leads to* below allows it", and "otherwise" the escalation | Three cases, one by one. A new check of the same commit is enough: the PM runs it. Then it does not escalate. It is not enough, and the rules allow a second rework round: that round starts. It is not enough, and the rules allow no second round: the PM escalates |
 | S, "Escalation to the strong tier", the strong verdict, and `issue-worker.md`, row *escalation* | "A failure of the strong attempt goes to `status:blocked` by the count above." | The same, but the PM first runs a new check of the same commit when that is enough |
@@ -11270,14 +11273,17 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." |
 | S, Stage C1 step 1c, "A red base", and point 6 of the list in 12.29 | "the fix of the base merges first. Then the members merge the new base before their checks." | The fix merges first. It does not wait for a member that calls what the fix changes. Each waiting member then merges the new base. Its checks run at its new head. A member that is in its checks does the same |
 | S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
-| S, Stage C2 step 1 | "So the trigger is not a one-time step at the top of C2: **re-run it after every later push to the integration branch**" | "While a member is still in flight, push no new trigger (C1 step 4b). **Push one after the last member, and again after each later push.**" The sentence on the SHA of the gate is shorter |
-| `batching.md`, batch gate checklist, point 2 | "**Repeat this step after every later push to the integration branch**" | "While a member is still in flight, push no new trigger (sub-merge step 3b). **Push one after the last member, and again after each later push.**" |
-| S, Stage C2 step 3, after the merge of a fix | "Then re-trigger — the re-trigger commit gets the same subject-only message and the same one-line check as step 1." | "Then re-trigger as step 1 says. The re-trigger commit gets the same subject-only message and the same one-line check." Point 4 of the checklist in `batching.md` names its point 2 |
-| S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The command and its file are in three short sentences |
+| S, Stage C2 step 1 | "So the trigger is not a one-time step at the top of C2: **re-run it after every later push to the integration branch**" | "While a member is still in flight, push no new trigger (C1 step 4b). **In a repository with CI, push one after the last member, and again after each later push.**" The sentence on the SHA of the gate is shorter |
+| S, Stage C2 step 1 | "Push an empty commit **without** the skip token to make CI run" | "In a repository with CI, push an empty commit **without** the skip token to make CI run". The sentences on a repository without CI add: "It runs on the head that merges." |
+| S, Stage C1 step 4b | "Then, **if the batch PR for this integration branch is already open**" and "**This was the last member**: push a fresh trigger commit now" | Both have the limit "in a repository with CI". Before them: "In a repository without CI, push no trigger commit, and go on with step 5. The suite runs on the head that merges (C2 step 3)." |
+| `batching.md`, sub-merge gate checklist, point 3b, and batch gate checklist, points 2 and 4 | "**If the batch PR is already open**", "Trigger CI:" and "the re-trigger after the merge re-runs CI" | Each has the limit "In a repository with CI". Point 2 starts with the case without CI |
+| `batching.md`, batch gate checklist, point 2 | "**Repeat this step after every later push to the integration branch**" | "While a member is still in flight, push no new trigger (sub-merge step 3b). **In a repository with CI, push one after the last member, and again after each later push.**" |
+| S, Stage C2 step 3, after the merge of a fix | "Then re-trigger — the re-trigger commit gets the same subject-only message and the same one-line check as step 1." | "In a repository with CI, re-trigger as step 1 says. The re-trigger commit gets the same subject-only message and the same one-line check." Point 4 of the checklist in `batching.md` names its point 2 |
+| S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The issues that the command is for stand before the command |
+| S, Stage C2 step 6, and `batching.md`, batch gate checklist, point 8 | "Close the batch tracking issue" and "Close the `type:batch` tracking issue; an epic closes when its last child closes." | "When the tracking issue is a `type:batch` issue, close it. An epic closes only when its last child is closed and no criterion waits for a real machine." |
 | S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
-| `batching.md`, batch gate checklist, point 8 | "an epic closes when its last child closes" | The exception of row 40 follows |
 | `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
-| S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | The same, and: "On the status issue, skip none." |
+| S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |
 | `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
 | S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
 
@@ -11308,8 +11314,9 @@ file. Issue #180 lists the kinds of names that the text must not have, and it ha
   Its command is the one of the promotion, which `PromotionTest` reads with the parser of `cards.py`. No text of the PM
   skill calls the batch review optional. Each new link has a target. This section has one row for each finding.
 
-  Both lists of the merges that do not wait have the same two cases. No text says that there is only one. Both texts of
-  the batch gate push no new trigger while a member is in flight. Two texts tell the PM to archive the old check card.
+  Both lists of the cases before a merge have the same two merges that do not wait. No text says that there is only
+  one. Both texts of the batch gate push no new trigger while a member is in flight. The orders to push one after a
+  merge have the limit to a repository with CI. Two texts tell the PM to archive the old check card.
 - `FailedCheckTest`: the three cases, and the verdict that stays. Some texts send a failed criterion back or escalate
   it. Each of them has the exception for a new check of the same commit. The re-check has its three cases in `SKILL.md`
   and in `issue-worker.md`. Neither text has the word "otherwise" directly before the escalation.

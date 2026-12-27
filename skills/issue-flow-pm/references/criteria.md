@@ -63,6 +63,9 @@ condition is wider than its rule, and correct code fails it.
 
 ## After a verdict
 
+**Before a new check of the same commit, archive the card of the old check.** Until then,
+`cards.py check` returns the old card.
+
 **The criterion was not exact, and the behavior follows the rule of the issue.** The worker has
 nothing to repair.
 
@@ -83,9 +86,6 @@ nothing to repair.
   `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that
   the PM ran it.`
 - Add no opinion and no claim of the worker. The checker reads the output and gives the status.
-
-**Before a new check of the same commit, archive the card of the old check.** Until then,
-`cards.py check` returns the old card.
 
 ## When a criterion breaks a point
 

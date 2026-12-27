@@ -871,18 +871,18 @@ class PmRunRulesTest(TextCase):
 
     def test_38_each_new_comment_of_the_status_issue_is_read_in_full(self):
         self.assert_rules(between(self.skill, "## Stage A0", "## Stage A "), [
-            "Skip only the comments that you or your scripts wrote. You know them by their first "
-            "line, such as `## Plan`, `worker launched:`, `checkpoint <k>:` or `escalated:`. On "
-            "the status issue, skip none.",
+            "On the status issue, skip none. Everywhere else, skip only the comments that you or "
+            "your scripts wrote. You know them by their first line, such as `## Plan`, `worker "
+            "launched:`, `checkpoint <k>:` or `escalated:`.",
             "Read each one in full. Leave none out by its first words.",
             "An order of the operator to a PM run starts with the fixed first line `to the PM "
             "run:`. A session that passes such an order on writes this line first.",
         ])
         text = read("issue-flow-pm/references/collaboration.md")
         self.assert_rules(between(text, "## 3 ", "## 4 "), [
-            "Skip only the comments that you or your scripts wrote. You know them by their first "
-            "line, such as `## Plan`, `worker launched:`, `checkpoint <k>:` or `escalated:`. On "
-            "the status issue, skip none.",
+            "On the status issue, skip none. Everywhere else, skip only the comments that you or "
+            "your scripts wrote. You know them by their first line, such as `## Plan`, `worker "
+            "launched:`, `checkpoint <k>:` or `escalated:`.",
             "Read each new comment of your own status issue in full.",
             "An order without the line counts, too.",
             "The line gives no right: the last row of the table below holds for an order, too.",
@@ -953,9 +953,10 @@ class PmRunRulesTest(TextCase):
             "the same commit, and no rework. So does one that the checker could not run.",
             "When another criterion of the same verdict truly fails, correct the text first. Then "
             "send back only the one that fails.",
-            "goes back to the worker in the rework round. Quote it with the `status` and "
-            "`evidence` of each checker, and name the model of each. When a new check of the same "
-            "commit is enough, it does not go back. See *What a failed check leads to*.",
+            "For a criterion that is `unmet` or `unclear` in either verdict, first look at *What a "
+            "failed check leads to*. When a new check of the same commit is not enough, the "
+            "criterion goes back to the worker in the rework round. Quote it with the `status` "
+            "and `evidence` of each checker, and name the model of each.",
             "do not pick one. Unless a new check of the same commit is enough, the rework note "
             "states both. The worker then answers the stricter one with evidence. See *What a "
             "failed check leads to*.",
@@ -1023,15 +1024,16 @@ class PmRunRulesTest(TextCase):
 
     def test_the_batch_review_is_nowhere_optional(self):
         self.assert_rules(self.gate, [
-            "2. **Batch review — for each batch with more than one member. Record the choice.**",
-            "Only when the batch has a single member, or when one member wrote the entire diff, "
+            "2. **Batch review — for each batch whose diff comes from more than one member. Record "
+            "the choice.**",
+            "When the batch has a single member, or when one member wrote the entire diff, "
             "leave it out.",
             "A skipped step and a step that found nothing leave the same trace, which is none.",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
-            "3. **Batch review**, for each batch with more than one member.",
-            "Only when the batch has a single member, or when one member wrote the entire diff, "
+            "3. **Batch review**, for each batch whose diff comes from more than one member.",
+            "When the batch has a single member, or when one member wrote the entire diff, "
             "leave it out. Then say so on the batch PR.",
         ])
         for path in [SKILLS / "issue-flow-pm/SKILL.md", *sorted(self.REFERENCES.glob("*.md"))]:
@@ -1041,23 +1043,28 @@ class PmRunRulesTest(TextCase):
 
     def test_40_an_epic_with_open_steps_on_a_real_machine_stays_open(self):
         self.assert_rules(between(self.gate, "6. **Close member issues.**", "7. "), [
-            "The epic closes when its last child does, except an epic that stays open (below).",
-            "**An epic with a criterion that only a real machine can show stays open.** Give it "
-            "`status:blocked`. List the open steps in a comment.",
-            "When Stage D uses the epic, set this label after Stage D has verified the deploy. "
-            "Never set it in place of `status:deploy-failed`.",
-            "When each step has its result on the issue, close the epic.",
-            "Run it for a tracking issue that does not stay open, and for each member that you "
-            "close by hand.",
+            "When the tracking issue is a `type:batch` issue, close it. An epic closes only when "
+            "its last child is closed and no criterion waits for a real machine (below).",
+            "**An epic with a criterion that only a real machine can show stays open.** When Stage "
+            "D uses the epic, first wait until Stage D has verified the deploy. An epic with "
+            "`status:deploy-failed` keeps that label. Give each other such epic `status:blocked`. "
+            "List the open steps in a comment. When each step has its result on the issue, close "
+            "the epic.",
+            "For a tracking issue that closes now, and for each member that you close by hand, use "
+            "one command.",
         ])
+        self.assertNotIn("Close the batch tracking issue", self.gate)
         self.assert_rules(self.skill, [
             "An epic that stayed open for steps on a real machine never becomes `status:ready`. "
             "When each step has its result, close it (Stage C2 step 6).",
             "The epic closes when its children do, except as Stage C2 step 6 says.",
         ])
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
-            "The one exception is an epic with a criterion that only a real machine can show. It "
-            "stays open with `status:blocked` and a comment that lists the open steps.",
+            "When the tracking issue is a `type:batch` issue, close it. An epic closes only when "
+            "its last child is closed and no criterion waits for a real machine.",
+            "An epic with a criterion that only a real machine can show stays open. When Stage D "
+            "uses the epic, first wait until Stage D has verified the deploy. An epic with "
+            "`status:deploy-failed` keeps that label. Give each other such epic `status:blocked`.",
         ])
 
     def test_40_without_a_batch_stage_c1_looks_at_the_epic(self):
@@ -1077,32 +1084,37 @@ class PmRunRulesTest(TextCase):
     def test_41_a_merge_waits_for_a_member_that_describes_what_comes_in(self):
         self.assert_rules(between(self.skill, "  4. Sweep for new comments on the PR", "  4b. "), [
             "Then look at each other member that waits for its checks or is in them. Does it describe "
-            "or call what comes in with this merge? When one does, wait for the verdict of its "
-            "criteria check before you merge.",
+            "or call what comes in with this merge? When one does, take the first of these cases "
+            "that fits:",
+            "- In each other case, first wait for the verdict of the criteria check of that member. "
+            "Then merge.",
             "After the merge, read the text of the other member again. When the text is no longer "
             "true, send that member back to its worker.",
         ])
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
-            "When it describes or calls what comes in, merge after its criteria check has its "
-            "verdict.",
+            "When it describes or calls what comes in, take the first of these cases that fits:",
+            "- In each other case, first wait for the verdict of the criteria check of that member. "
+            "Then merge.",
         ])
 
     def test_41_two_merges_do_not_wait_for_the_other_member(self):
         # Without these exceptions, two members wait for each other.
         self.assert_rules(between(self.skill, "  4. Sweep for new comments on the PR", "  4b. "), [
-            "In two cases, merge without this wait: "
-            "- The other member changes the same file and waits for this merge (step 1c). "
-            "- This merge is the fix of a red base. Each waiting member then merges the new base. "
-            "Its checks run at its new head (step 1c). "
-            "After the merge,",
+            "take the first of these cases that fits: "
+            "- The other member changes the same file and waits for this merge (step 1c): merge "
+            "without a wait. "
+            "- This merge is the fix of a red base: merge without a wait. Each waiting member then "
+            "merges the new base. Its checks run at its new head (step 1c). "
+            "- In each other case,",
         ])
         self.assert_rules(self.reference(
             "batching.md", "## Sub-merge gate checklist (PM, per member — Stage C1)"), [
-            "In two cases, merge without this wait: "
-            "- The other member changes the same file and waits for this merge. "
-            "- This merge is the fix of a red base. Each waiting member then merges the new base. "
-            "Its checks run at its new head. "
-            "After the merge,",
+            "take the first of these cases that fits: "
+            "- The other member changes the same file and waits for this merge: merge without a "
+            "wait. "
+            "- This merge is the fix of a red base: merge without a wait. Each waiting member then "
+            "merges the new base. Its checks run at its new head. "
+            "- In each other case,",
         ])
         for name in ("SKILL.md", "references/batching.md"):
             with self.subTest(file=name):
@@ -1117,25 +1129,51 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.gate, "   **The trigger holds only until the next push.**",
                                   "   **On `no-run-registered`"), [
             "While a member is still in flight, push no new trigger (C1 step 4b).",
-            "**Push one after the last member, and again after each later push.**",
-        ])
-        self.assert_rules(self.gate, [
-            "Then re-trigger as step 1 says. The re-trigger commit gets the same subject-only "
-            "message and the same one-line check.",
+            "**In a repository with CI, push one after the last member, and again after each later "
+            "push.**",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
             "While a member is still in flight, push no new trigger (sub-merge step 3b).",
-            "**Push one after the last member, and again after each later push.**",
+            "**In a repository with CI, push one after the last member, and again after each later "
+            "push.**",
         ])
         for name in ("SKILL.md", "references/batching.md"):
             with self.subTest(file=name):
                 self.assertNotIn("after every later push", flat(read(f"issue-flow-pm/{name}")))
 
+    def test_41_a_repository_without_ci_gets_no_trigger(self):
+        # Each order to push a trigger names the limit. Without CI, the suite run is the gate.
+        self.assert_rules(between(self.skill, "  4b. ", "  5. "), [
+            "In a repository without CI, push no trigger commit, and go on with step 5. The suite "
+            "runs on the head that merges (C2 step 3). In a repository with CI, **if the batch PR "
+            "for this integration branch is already open,",
+            "**This was the last member**: in a repository with CI, push a fresh trigger commit now",
+        ])
+        self.assert_rules(self.gate, [
+            "In a repository with CI, push an empty commit **without** the skip token",
+            "When the repository has no CI workflow at all, push no trigger commit: nothing would "
+            "start. Say so on the PR, and the local suite run of step 3 is then the gate. It runs "
+            "on the head that merges.",
+            "In a repository with CI, re-trigger as step 1 says. The re-trigger commit gets the "
+            "same subject-only message and the same one-line check.",
+        ])
+        self.assert_rules(self.reference(
+            "batching.md", "## Sub-merge gate checklist (PM, per member — Stage C1)"), [
+            "In a repository without CI, push no trigger commit (point 2 of the batch checklist). "
+            "In a repository with CI, **if the batch PR is already open**,",
+        ])
+        self.assert_rules(self.reference("batching.md",
+                                         "## Batch gate checklist (PM, per batch — Stage C2)"), [
+            "2. In a repository without CI, push no trigger commit. The suite runs on the head "
+            "that merges (SKILL.md Stage C2 step 3). In a repository with CI, trigger it:",
+            "In a repository with CI, the re-trigger after the merge (point 2) re-runs it.",
+        ])
+
     def test_42_the_old_check_card_is_archived_before_a_new_check(self):
         self.assert_rules(between(self.skill, "     - **The checker could not run something.**",
                                   "     - **A rework round holds"), [
-            "Archive the card of the old check before the new check. Until then, `cards.py check` "
+            "Before the new check, archive the card of the old check. Until then, `cards.py check` "
             "returns the old card.",
         ])
         self.assert_rules(self.reference("criteria.md", "## After a verdict"), [

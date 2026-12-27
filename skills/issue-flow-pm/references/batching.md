@@ -204,12 +204,13 @@ request has no gate. Everything else in the flow is unchanged.
    after the other: a conflict after the checks costs the checks again.
 
    Before the merge, look at each other member that waits for its checks or is in them. When it
-   describes or calls what comes in, merge after its criteria check has its verdict. Without the
-   wait, the integration branch changes during that check. In two cases, merge without this wait:
+   describes or calls what comes in, take the first of these cases that fits:
 
-   - The other member changes the same file and waits for this merge.
-   - This merge is the fix of a red base. Each waiting member then merges the new base. Its checks
-     run at its new head.
+   - The other member changes the same file and waits for this merge: merge without a wait.
+   - This merge is the fix of a red base: merge without a wait. Each waiting member then merges the
+     new base. Its checks run at its new head.
+   - In each other case, first wait for the verdict of the criteria check of that member. Then
+     merge. Without the wait, the integration branch changes during that check.
 
    After the merge, read whether the text of the other member is still true. When it is not, send
    that member back to its worker.
@@ -234,7 +235,8 @@ request has no gate. Everything else in the flow is unchanged.
      | grep -ciE '\[(skip[ -]?ci|ci skip|no ci|skip actions|actions skip)\]' || true
    ```
 
-   `0` means a run just started. **If the batch PR is already open**, the sub-merge
+   `0` means a run just started. In a repository without CI, push no trigger commit (point 2 of
+   the batch checklist). In a repository with CI, **if the batch PR is already open**, the sub-merge
    replaced the head the batch gate was watching: push a fresh subject-only trigger commit
    and re-anchor the watch **when this is the last member**, and otherwise leave the branch
    CI-free and let the gate (step 2 of the batch checklist) re-trigger once on the final
@@ -264,8 +266,11 @@ Batch complete = every member `status:batched` or terminally parked.
 
 1. Open **one PR integration branch → dev**. Title `Epic #<n>: <title>` /
    `Batch #<n>: <summary>`. Body: member table + one `Closes #<m>` line per member.
-2. Trigger CI: the last commit likely carries `[skip ci]`, so push an empty commit
-   without it — `git commit --allow-empty -m "ci: run full suite for batch #<n>"` (in an
+2. In a repository without CI, push no trigger commit. The suite runs on the head that merges
+   (SKILL.md Stage C2 step 3).
+
+   In a repository with CI, trigger it: the last commit likely carries `[skip ci]`, so push an
+   empty commit without it — `git commit --allow-empty -m "ci: run full suite for batch #<n>"` (in an
    integration-branch worktree) and push. **One `-m`, subject only, no body:** both
    providers match the token anywhere in the message, body included, so a body that
    *explains* the token suppresses the run just as well as one that uses it. Verify
@@ -286,25 +291,25 @@ Batch complete = every member `status:batched` or terminally parked.
 
    A later push replaces the head that the trigger started. The sub-merge of a late member also
    brings the token in again (sub-merge step 3), so no run starts. While a member is still in
-   flight, push no new trigger (sub-merge step 3b). **Push one after the last member, and again
-   after each later push.**
-3. **Batch review**, for each batch with more than one member. One subagent reviews the whole
-   integration→dev diff for cross-member integration problems:
+   flight, push no new trigger (sub-merge step 3b). **In a repository with CI, push one after the
+   last member, and again after each later push.**
+3. **Batch review**, for each batch whose diff comes from more than one member. One subagent
+   reviews the whole integration→dev diff for cross-member integration problems:
 
    - interface drift between members
    - duplicate migrations
    - conflicting config
 
-   Only when the batch has a single member, or when one member wrote the entire diff, leave it out.
-   Then say so on the batch PR.
+   When the batch has a single member, or when one member wrote the entire diff, leave it out. Then
+   say so on the batch PR.
 
    Cheap — no CI involved. In an unattended run it has the first claim on the small budget for
    children (SKILL.md, *Unattended run* point 3).
 4. CI failure → fix worker, a card launched with `cards.py launch --fix` on the tracking
    issue with `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3). It opens a
    PR from `fix/<tracking issue>-<slug>` into the integration branch, which the PM gates
-   and squash-merges. Interim commits may `[skip ci]`. The re-trigger after the merge
-   (point 2) re-runs CI.
+   and squash-merges. Interim commits may `[skip ci]`. In a repository with CI, the re-trigger
+   after the merge (point 2) re-runs it.
 
    CI red for pre-existing/base reasons → `blocked`. With no CI, the fix PR's
    independent check is a suite run at its head; no checker card.
@@ -336,15 +341,17 @@ Batch complete = every member `status:batched` or terminally parked.
    branch (`git push <remote> --delete <integration-branch>` when the merge did not, and no
    open pull request has it as its base).
 8. Close members: automatic via `Closes #` **only when dev is the default branch**;
-   otherwise close each manually with a comment linking the batch PR. Close the `type:batch`
-   tracking issue; an epic closes when its last child closes.
+   otherwise close each manually with a comment linking the batch PR. When the tracking
+   issue is a `type:batch` issue, close it. An epic closes only when its last child is closed and
+   no criterion waits for a real machine.
 
-   The one exception is an epic with a criterion that only a real machine can show. It stays open
-   with `status:blocked` and a comment that lists the open steps. When Stage D uses the epic, set
-   this label after Stage D has verified the deploy. Never set it in place of `status:deploy-failed`. The
-   batch PR has no `Closes` line for it. When each step has its result on the issue, close the epic.
+   An epic with a criterion that only a real machine can show stays open. When Stage D uses the
+   epic, first wait until Stage D has verified the deploy. An epic with `status:deploy-failed`
+   keeps that label. Give each other such epic `status:blocked`. List the open steps in a comment.
+   When each step has its result on the issue, close the epic.
 
-   With no operator, park the steps as an operator step (SKILL.md, *Unattended run* point 4).
+   The batch PR has no `Closes` line for such an epic. With no operator, park the steps as an
+   operator step (SKILL.md, *Unattended run* point 4).
 
    Close with `forge.py close <n>
    --body-file <file>`; clear the `status:batched` label of each auto-closed member with
@@ -355,6 +362,9 @@ Batch complete = every member `status:batched` or terminally parked.
 
 A member check sees one member. The audit looks for the faults between the parts, after all checks
 of the members are green. When the batch is complete, it runs once, before the batch PR is open.
+
+When the batch has one member, leave the audit out. When the members share no code and do not call
+each other, leave it out, too. Then the batch PR has one line that names the reason.
 
 1. Fetch the remote with `git fetch <remote>`. Then make a checkout at the head of the integration
    branch:
@@ -379,9 +389,6 @@ of the members are green. When the batch is complete, it runs once, before the b
    before the batch PR is open. The CI run of the batch, or the suite run without CI, then tests
    the fix. It needs no second audit. One that can wait goes through the filing gate.
 6. Write on the batch PR what the audit found and what became of each finding.
-
-When the batch has one member, leave the audit out. When the members share no code and do not call
-each other, leave it out, too. Then the batch PR has one line that names the reason.
 
 The audit does not replace the batch review. The review reads the diff of the batch, with its text
 and its quality. The audit reads the code as it runs together.
