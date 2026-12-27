@@ -2333,6 +2333,19 @@ function moveView({ slug, owner, move, hidden, released, answers, machines }) {
 
 const REPLACED = new Map([['client', 'client'], ['discordChannel', 'Discord channel'], ['notifyTarget', 'notify target']])
 
+function MoveEffect({ answer }) {
+  const files = answer.left.dirty.reduce((n, tree) => n + tree.files.length, 0)
+  const values = answer.replaces?.length
+  const target = machineName(answer.to)
+  return div(S.group,
+    div(null, answer.to === 'local'
+      ? `The PM of this machine takes over. ${answer.from} then only shows the project.`
+      : `The PM on ${target} takes over. This machine then only shows the project.`),
+    files ? div(null, files === 1 ? '1 file that is not committed stays on the old machine.'
+      : `${files} files that are not committed stay on the old machine.`) : null,
+    values ? div(null, values === 1 ? `1 value on ${target} changes.` : `${values} values on ${target} change.`) : null)
+}
+
 function MovePreview({ answer }) {
   const { slug, from, to, pushed, left, warnings, replaces } = answer
   const value = v => v === null || v === undefined ? 'no value' : v
@@ -2373,15 +2386,16 @@ function MoveReport({ report, move, repeat, close }) {
   const steps = [['inspect', 'Check both machines'], ['push', 'Push the branches'], ['take', 'Set up on the new machine'], ['release', 'Hand over']]
   const current = steps.findIndex(([name]) => name === step)
   return div(moveStyle,
-    h('div', { role: 'status' }, ...steps.map(([name, label], i) => h('div', { key: name, style: i === current ? S.title : S.quiet },
-      label + ': ' + (i < current ? 'done' : i === current ? state : 'waiting')))),
-    message ? div(S.text, message) : null,
-    report.kind === 'running' && lost ? h('div', { role: 'status' }, 'The connection was lost. The move can still run.') : null,
-    report.kind === 'running' ? (starting ? null : div(S.quiet, 'This can take minutes. You can close this page; the move goes on.'))
-      : report.denied ? div(S.row, sbtn('Close', close)) : div(S.group,
+    report.kind === 'running' || report.denied ? null : div(S.group,
       report.text ? div(null, report.text) : null,
       div(S.quiet, 'There is no way back from here. To undo a finished move, move the project again.'),
-      div(S.row, btn('Continue', repeat), sbtn('Close', close))))
+      div(S.row, btn('Continue', repeat), sbtn('Close', close))),
+    h('div', { role: 'status' }, ...steps.map(([name, label], i) => h('div', { key: name, style: i === current ? S.title : S.quiet },
+      label + ': ' + (i < current ? 'done' : i === current ? state : 'waiting')))),
+    message ? h('details', null, h('summary', null, 'Message'), div(S.text, message)) : null,
+    report.kind === 'running' && lost ? h('div', { role: 'status' }, 'The connection was lost. The move can still run.') : null,
+    report.kind === 'running' ? (starting ? null : div(S.quiet, 'This can take minutes. You can close this page; the move goes on.'))
+      : report.denied ? div(S.row, sbtn('Close', close)) : null)
 }
 
 // The detail when a route refused the request, or null when the request got no answer of its route.
@@ -2810,14 +2824,16 @@ function MoveForm({ slug, project, source, take, machines, api, moves, run, clos
       h(Choice, { id: 'ifp-move-' + slug, label: 'Machine', value: target, disabled: checking,
         onChange: id => { pick(id); reset('choose') }, options: machines.map(m => ({ value: m.id, label: m.label })) })) : null,
     h(ErrorBox, { text: error }),
-    answer ? h(MovePreview, { answer }) : null,
     phase === 'question' ? h('div', { ref: focus.question, tabIndex: -1 },
       div(S.title, take ? `Take ${slug} from ${source}? Only this machine then counts as owner.`
         : `Move ${slug} to ${machineName(answer.to)}? The PM there takes over.`),
-      div(S.row, btn('Confirm', () => run(answer, project)), sbtn('Cancel', () => setPhase('preview')))) :
+      div(S.row, btn('Confirm', () => run(answer, project)), sbtn('Cancel', () => setPhase('preview'))),
+      h(MoveEffect, { answer })) :
       div(S.row, answer ? opens('move-question', btn('Move the project', () => setPhase('question'))) : null,
         sbtn(checking ? 'Checking' : phase === 'preview' ? 'Check again' : 'Show what will happen', preview, checking),
-        sbtn('Close', () => close(), checking)))
+        sbtn('Close', () => close(), checking)),
+    answer ? h('details', { key: phase, open: phase !== 'question' },
+      h('summary', null, 'What will happen'), h(MovePreview, { answer })) : null)
 }
 
 function LocalProject(props) {

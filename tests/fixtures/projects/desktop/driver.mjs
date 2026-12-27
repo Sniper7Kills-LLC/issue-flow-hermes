@@ -2605,6 +2605,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     'Files that are not committed. They stay on the old machine:', '/a: x, y', '/b: z',
     'Commits on no branch. They stay on the old machine:', '/c: abc', warning, note]
   full.forEach(line)
+  const details = () => findAll('details', n => n.kids.some(k => textOf(k) === 'What will happen'))[0]
+  assert.ok(details()?.props.open, 'The preview opens before the question.')
+  assert.equal(flat(details()).trim(), ['What will happen', ...full].join(' '))
+  await click(ask)
+  assert.ok(!details().props.open)
+  assert.ok(pageText().includes('Move widgets to lab? The PM there takes over. Confirm Cancel The PM on lab takes over. This machine then only shows the project. 3 files that are not committed stay on the old machine. What will happen'))
+  assert.equal(flat(details()).trim(), ['What will happen', ...full].join(' '))
+  await click('Cancel')
+  assert.ok(details().props.open)
   assert.equal(findAll('img').length, 0)
   await click(again)
   await reply(h, path, empty)
@@ -3032,7 +3041,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       if (!denied) { await report('18', worldOf('lab', move, owns), [text], [says, offers]); continue }
       const h = await plain('18a', worldOf('lab', move, owns), [at(step, state), ...says], [CLOSE, ...offers])
       const whole = [...Object.keys(STEP).map((name, i, all) => at(name, i < all.indexOf(step) ? 'done' : name === step ? state : 'waiting')),
-        'The whole reason.', CLOSE].join(' ')
+        'Message', 'The whole reason.', CLOSE].join(' ')
       const panel = () => findAll('div', n => n.kids.some(k => k && k.props && k.props.role === 'status')).map(n => textOf(n).replace(/\s+/g, ' ').trim())
       assert.deepEqual(panel(), [whole])
       await click(CLOSE); is(says, [SHOW, ...offers], '18a closed'); assert.deepEqual(panel(), [])
@@ -3589,12 +3598,13 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     is([T2('lab')], [CLOSE], 'the sentence stays')
     await settlePost(h, refusal('projects.py: these cards are running or can start: t_1; wait for them or block them first'))
     assert.ok(pageText().includes('these cards are running or can start: t_1; wait for them or block them first') && !hasButton('Move the project'))
-    await click('Check again'); await settlePost(h, { ...preview, ...in_, replaces: [
+    await click('Check again'); await settlePost(h, { ...preview, ...in_, left: { ...preview.left, dirty: [{ worktree: '/a', files: ['x'] }] }, replaces: [
       { field: 'client', old: 'old', new: 'acme' }, { field: 'discordChannel', old: '223456789012345678', new: null }, { field: 'notifyTarget', old: null, new: 'discord:1' }] })
     for (const text of ['On this machine, the client changes from old to acme.', 'On this machine, the Discord channel changes from 223456789012345678 to no value.',
       'On this machine, the notify target changes from no value to discord:1.']) assert.ok(lines().includes(text), text)
     await click('Move the project')
     assert.ok(lines().includes('Take widgets from lab? Only this machine then counts as owner.'))
+    assert.ok(pageText().includes('Confirm Cancel The PM of this machine takes over. lab then only shows the project. 1 file that is not committed stays on the old machine. 3 values on this machine change. What will happen'))
     await click('Cancel'); await click('Move the project'); await twice('Confirm'); await serve(h, world)
     assert.deepEqual(posts(h), [true, true, false].map(dryRun => [path, { from: 'lab', dryRun }]))
     world.move = file(in_, 'release', 'done'); world.owns.lab = false
@@ -3608,6 +3618,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     for (const text of ['On lab, the client changes from no value to <img src=x>.', 'On lab, the Discord channel changes from 1 to 2.',
       'On lab, the notify target changes from a to no value.']) assert.ok(lines().includes(text), text)
     assert.equal(findAll('img').length, 0)
+    await click('Check again'); await settlePost(h, { ...preview, replaces: [{ field: 'client', old: null, new: 'acme' }] })
+    await click('Move the project')
+    assert.ok(pageText().includes('This machine then only shows the project. 1 value on lab changes. What will happen'))
   }
 
   // ---- point 5: a return trip that stops late in `take`, seen by the page that started it ----
@@ -3617,10 +3630,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await start(world, BRING)
     world.move = file(in_, step, state); world.owner = 'local'
     const line = `projects.py: step ${step} failed on the target machine: The whole reason.; run the same command again to continue`
+    if (state === 'failed') world.move.message = line
     await settlePost(h, state === 'stopped' ? offline() : refusal(line))
     if (state === 'stopped') await poll(h, world); else await serve(h, world)
     assert.ok(findAll('span').map(textOf).includes('Runs on this machine'))
     is([at(step, state), BACK, TR], [CONTINUE, CLOSE])
+    assert.ok(pageText().includes(`${TR} ${BACK} Continue Close Check both machines: done`))
+    const message = findAll('details', n => n.kids.some(k => textOf(k) === 'Message'))[0]
+    assert.ok(!message.props.open)
+    assert.equal(flat(message).trim(), 'Message ' + (state === 'failed' ? line : 'The whole reason.'))
     await twice(CONTINUE); await serve(h, world)
     assert.deepEqual(posts(h).map(p => p[1]), [{ from: 'lab', dryRun: true }, { from: 'lab', dryRun: false }, { from: 'lab', dryRun: false, continue: true, run: world.move.run }])
     world.move = file(in_, 'inspect', 'failed'); await settlePost(h, refusal('projects.py: The whole reason.')); await serve(h, world)
