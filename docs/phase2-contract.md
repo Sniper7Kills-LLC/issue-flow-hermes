@@ -13194,3 +13194,7 @@ bot, so it is not enough. `Guild.self_role` (`discord/guild.py`) uses the same c
 ### 12.106 A project has an identity, and Continue keeps the options of a move
 
 Reserved for issue #228. Not built yet.
+
+### 12.108 The test class with the real Hermes leaves nothing behind
+
+Reserved for issue #238. Not built yet.
