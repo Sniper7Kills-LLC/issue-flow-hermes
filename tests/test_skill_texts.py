@@ -1533,7 +1533,12 @@ class PmRunRules2Test(TextCase):
             "Run it before the criteria checks of that member.",
             "**Without the check.** When the repository has no such check, go on with the criteria "
             "checks.",
-            "Then name it under \"not run\" on the pull request into dev.",
+            "Then write `Not run: <check>.` in a comment on the tracking issue. The batch pull request "
+            "gets it when it opens (SKILL.md, Stage C2 step 1). Without a batch, write the line on the "
+            "pull request of the issue.",
+        ])
+        self.assert_rules(between(self.contract, "**Exact texts.**", "**The walk of rule 6.**"), [
+            "The comment on the tracking issue for a check that did not run: `Not run: <check>.`",
         ])
 
     def test_rule_2_the_quick_tests_run_before_a_suite(self):
@@ -1544,6 +1549,8 @@ class PmRunRules2Test(TextCase):
         ])
         self.assert_rules(self.reference("batching.md", "## The quick tests come first"), [
             "When one is red, start no suite. Push no trigger either.",
+            "The quick tests run before the batch PR is open. A comment that such a step puts on the "
+            "batch PR then goes on the tracking issue.",
             "When the project has no test that takes seconds, start with the suite.",
         ])
 
@@ -1872,6 +1879,14 @@ class PmRunRules2Test(TextCase):
             rows = re.findall(r"^\| (\d+) " + r"\| [^|]+ " * (columns - 1) + r"\|$", text, re.M)
             with self.subTest(count=count):
                 self.assertEqual([int(number) for number in rows], list(range(1, count + 1)))
+
+    def test_the_contract_quotes_the_removed_sentences(self):
+        self.assert_rules(between(self.contract, "**Older sentences", "**The words of 12.66.**"), [
+            "\"A thread is one that `trusted_text.py` gives for your PR, so the text of a review bot is "
+            "held back.\"",
+            "`pull_request_write(method: \"merge\", merge_style: \"squash\", "
+            "title: \"<title> (#<pr>)\", message: \"\", delete_branch: true)`",
+        ])
 
 
 class PmInACardTest(TextCase):

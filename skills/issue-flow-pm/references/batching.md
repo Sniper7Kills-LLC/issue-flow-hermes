@@ -421,7 +421,7 @@ An example is a heading that is gone because its member is parked.
   A conflict there is the conflict of SKILL.md Stage C2 step 4: do that step first.
 - Run the quick tests there yourself. They need no child, because their output is short.
 - When one is red, start no suite. Push no trigger either. A fix worker repairs it (SKILL.md Stage C2 step 3).
-- Before the first trigger, no batch PR is open. A comment that such a step puts on the batch PR then
+- The quick tests run before the batch PR is open. A comment that such a step puts on the batch PR then
   goes on the tracking issue.
 - Run them again on each new head, before its suite or its trigger. After a fix before the first
   trigger, go on with SKILL.md Stage C2 step 1.

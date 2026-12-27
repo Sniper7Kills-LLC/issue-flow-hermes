@@ -82,8 +82,11 @@ change its result. A member can change it when the check reads a file that the m
 - A fix pull request has no criteria check. Run the check of the package before its merge.
 
 **Without the check.** When the repository has no such check, go on with the criteria checks. When the
-policy refuses the check, or it cannot run here, go on, too. Then name it under "not run" on the pull
-request into dev. When a criterion demands the check, use
+policy refuses the check, or it cannot run here, go on, too. Then write `Not run: <check>.` in a comment
+on the tracking issue. The batch pull request gets it when it opens (SKILL.md, Stage C2 step 1). Without
+a batch, write the line on the pull request of the issue.
+
+When a criterion demands the check, use
 [A proof that cannot run here](#a-proof-that-cannot-run-here).
 
 ### Pictures of a page

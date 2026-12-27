@@ -12703,7 +12703,7 @@ are in `skills/issue-flow-pm/references/`.
 
 | # | Rule | Place | Without the tool |
 |---|---|---|---|
-| 1 | The PM runs a scan or another check of the whole package at the head of each member that can change its result. It does so before the criteria checks of that member | S, Stage C1 step 1c. `criteria.md`, "A check of the whole package" | The criteria checks start. The pull request into dev names the check under "not run" |
+| 1 | The PM runs a scan or another check of the whole package at the head of each member that can change its result. It does so before the criteria checks of that member | S, Stage C1 step 1c. `criteria.md`, "A check of the whole package" | The criteria checks start. The line `Not run: <check>.` goes on the tracking issue. The batch pull request gets it when it opens |
 | 2 | At a batch gate, the tests that take seconds run first, on the merged tree | S, Stage C2, before the stack and step 1, and Stage C1 step 4b. `batching.md`, "The quick tests come first". `worktrees.md`, "Suite runs" | The suite runs first |
 | 3 | For a member whose main work is how a screen looks, the PM gives the checkers pictures of the page. They show the head that the checkers read, at the widths of the criterion | S, Stage C1 step 1c. `criteria.md`, "Pictures of a page" | The pull request has the line `Not seen: <page> at <width> pixels.` |
 | 4 | An issue about a thing with states has the table of all its states before the launch. One row is the state "the answer is not there" | S, Stage B step 3. `criteria.md`, "An issue about a thing with states" | No tool is needed |
@@ -12722,6 +12722,7 @@ are in `skills/issue-flow-pm/references/`.
 - The comment for a criterion that moves away: `Criterion <n> is now issue #<m>.`
 - The comment on the operator card of a proof: `Write the result here. It belongs to issue #<m>.`
 - The comment on the tracking issue for a step that did not run: `Not run: <step>, see #<m>.`
+- The comment on the tracking issue for a check that did not run: `Not run: <check>.`
 
 **The walk of rule 6.** The rule was read once from its start to its end, for each kind of session. Each step is possible in
 this order, and no other text gives another step for it. The start is a criterion that stays `unclear`, because the policy
@@ -12735,7 +12736,7 @@ refuses the command to the PM, too. "Card" is the parked card `OPS: <step>`.
 | 2. The result comes back | It goes on the issue. `status:in-review`, and a new check | The same. `cards.py wait` reports the comment on the card | The same. The answer is on the issue |
 | 3. Each other criterion: park the step | The card comes first, so no issue can take its place | The same | There is no card. The issue comes first, and the step is a comment on it |
 | 3. Create the issue with `status:blocked` | The issue, then its number as a comment on the card | The same | The issue only |
-| 3. Take the criterion out, and write `Not run:` | On the tracking issue. The batch pull request opens later and gets the line then | The same | The same |
+| 3. Take the criterion out. Write `Not run:` | On the tracking issue. The batch pull request opens later and gets the line then | The same | The same |
 | 3. Check the rest again | Archive the old cards, then each check again | The same | A new key for each check. No card can be archived |
 | 3. The result comes back | It shows the demand: close the issue. It shows a fault: `status:ready` | The same | The same |
 
@@ -12806,7 +12807,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | `references/forge.md`, the merge rows for GitHub | "`gh pr merge <pr> --squash --delete-branch`", "`gh pr merge <pr> --merge --delete-branch`" and "folded into `--delete-branch`" | The same without `--delete-branch`. `forge.branch.delete` is `git push <remote> --delete <branch>` |
 | `references/forge.md`, the merge rows for Gitea | "`tea pr merge <pr> --style squash`, then `forge.branch.delete`" and "`tea pr merge <pr> --style merge`, then `forge.branch.delete`" | The same without "then `forge.branch.delete`" |
 | `references/forge.md`, the merge rows for the Gitea MCP | `merge_style: "squash", delete_branch: true)` and `merge_style: "merge", delete_branch: true)` | `delete_branch: false` |
-| `references/forge.md`, the merge of a batch | "`gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "" --delete-branch`" and "`tea pr merge <pr> --style squash --title "<title> (#<pr>)" --message ""`, then `forge.branch.delete`" | Leftover 8 |
+| `references/forge.md`, the merge of a batch | "`gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "" --delete-branch`" and "`tea pr merge <pr> --style squash --title "<title> (#<pr>)" --message ""`, then `forge.branch.delete`". For the Gitea MCP: `pull_request_write(method: "merge", merge_style: "squash", title: "<title> (#<pr>)", message: "", delete_branch: true)` | Leftover 8 |
 | S, Stage C2 step 7 | "The merge did it already if `--delete-branch`." | "The merge did it already when the repository deletes merged branches." |
 | Worker, the text on `ci: run` | "and you watch provider CI." | The same, and: "In a repository with no CI, the full local suite takes its place." |
 | Worker, the return contract | "checks green (local suite when `ci: skip`, provider CI when `ci: run`)", "required when ci: skip" and "all threads resolved" | Leftovers 9 and 11 |
@@ -12814,7 +12815,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | S, Stage A step 4 | "**Answered** → record the answer as an issue comment" | Leftover 10 |
 | `collaboration.md`, the table of comments | "Record the answer as your own comment ("applying: …"), apply it". "(one operation — it removes `status:needs-feedback`), re-triage". "do not relabel `status:ready`: send the answer to that card instead". "also push the answer to its worker now — see" | The cell links to the new part "An answer to a parked question". It has one action in each sentence. It looks at `accepted` and at the result of a proof first |
 | S, Stage C1, `needs-feedback` | "record it on the issue first" | The same, and: "With `accepted: false`, do none of this. Stage A step 4 says what to do then." |
-| Worker, runbook step 4 | "**Address every PR thread** — yours, humans', bots', CI annotations." | Leftover 11 |
+| Worker, runbook step 4 | "**Address every PR thread** — yours, humans', bots', CI annotations." and "A thread is one that `trusted_text.py` gives for your PR, so the text of a review bot is held back." | Leftover 11 |
 | S, Stage C1 step 1 | "all PR threads resolved" | The same, and which threads count |
 | S, the introduction | "(You change a criterion only in the issue body itself: Stage B step 3 and Stage C1 step 1c.)" | The same in a paragraph of its own, and the comment of leftover 12 |
 | Worker, runbook step 5 | "return `blocked` naming that — substituting a local gate is the PM's call." | "The PM then goes on with a local gate, and that is not your call." |
