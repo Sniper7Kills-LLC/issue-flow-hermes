@@ -3317,16 +3317,26 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
 
   // ---- orders of events between a request, a read, a click and another window ----
   {
-    // `Close` before the page has read the file of a refused move: the report stays closed, also after `Refresh` and a reload.
-    for (const readFails of [false, true]) {
+    // `Close` before the page has read the file of a refused move. Only the read directly after the answer can name that report.
+    const message = 'step push failed on the source machine: The whole reason.; run the same command again to continue'
+    const refused = () => file(out_, 'push', 'failed', { message })
+    const shown = [[at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE]]
+    for (const first of ['works', 'fails', 'finds no end']) {
       const store = new Map(), world = worldOf('local', none, { lab: false })
-      const h = await start(world, MOVE, { store })
-      world.move = HOLD; await settlePost(h, refusal('projects.py: step push failed on the source machine: The whole reason.; run the same command again to continue'))
-      if (readFails) { world.move = offline(); await serve(h, world) }
-      await click(CLOSE); is([], [SHOW, MOVE])
-      world.move = file(out_, 'push', 'failed', { message: 'step push failed on the source machine: The whole reason.; run the same command again to continue' })
-      await serve(h, world); await refresh(h, world); is([], [SHOW, MOVE], 'closed before the read')
-      await open(world, { store }); is([], [SHOW, MOVE], 'closed after a reload')
+      let h = await start(world, MOVE, { store })
+      world.move = HOLD; await settlePost(h, refusal('projects.py: ' + message))
+      await click(CLOSE); is([], [SHOW, MOVE], first)
+      const own = refused()
+      world.move = first === 'works' ? own : first === 'fails' ? offline() : none
+      await serve(h, world); is([], [SHOW, MOVE], first)
+      if (first === 'works') {
+        await refresh(h, world); is([], [SHOW, MOVE], 'the same report stays closed')
+        h = await open(world, { store }); is([], [SHOW, MOVE], 'closed after a reload')
+      }
+      // Another window tries again and fails with the same text.
+      world.move = refused(); assert.notEqual(world.move.at, own.at)
+      await refresh(h, world); is(...shown, first + ': a later end is a new report')
+      await click(CLOSE); await open(world, { store }); is([], [SHOW, MOVE], first + ': closed after a reload')
     }
   }
   for (const old of [file(out_, 'push', 'failed'), doneIn, doneOut]) {

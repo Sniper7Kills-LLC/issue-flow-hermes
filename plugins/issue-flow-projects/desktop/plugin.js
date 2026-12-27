@@ -2189,7 +2189,8 @@ function useMoves(api, load, alive, registry) {
   }
 
   // Read the state file. The result is the file, or null when the read failed.
-  async function read(slug) {
+  // `afterAnswer`: the read directly after the answer to a request. Only it can give a closed failure its `at`.
+  async function read(slug, afterAnswer) {
     const asked = ++clock.current
     let file = null, refusal = null
     try {
@@ -2200,7 +2201,7 @@ function useMoves(api, load, alive, registry) {
     if (!alive.current || asked < (newest.current.get(slug) || 0)) return file
     if (file) {
       newest.current.set(slug, asked)
-      accept(slug, file)
+      accept(slug, file, afterAnswer)
       return file
     }
     const before = states.get(slug)
@@ -2210,7 +2211,7 @@ function useMoves(api, load, alive, registry) {
     return null
   }
 
-  function accept(slug, file) {
+  function accept(slug, file, afterAnswer) {
     const before = states.get(slug), since = before?.since
     const key = fileKey(file), same = key === before?.key
     const live = before?.state === 'running'
@@ -2246,7 +2247,8 @@ function useMoves(api, load, alive, registry) {
       return
     }
     // The operator closed the answer to the request. This is its file, so the report stays closed.
-    if (hasEnded(before) && !before.at && closed.get(slug) && file.message && before.message.includes(file.message)) {
+    // A later read can find the same message from another window, and that is a new report.
+    if (afterAnswer && hasEnded(before) && !before.at && closed.get(slug) && file.message && before.message.includes(file.message)) {
       api.closedMoves.set(slug, file.at, true)
     }
     // After `stopped` the answer can still come and say that only the last write of the file failed.
@@ -2288,7 +2290,7 @@ function useMoves(api, load, alive, registry) {
       }
       end(slug, { slug, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, key: now.key }, true)
     }
-    read(slug) // the answer has no time, but the file has
+    read(slug, true) // the answer has no time, but the file has
   }
 
   // `Close` and `Show it` change only this. A read that runs still counts.

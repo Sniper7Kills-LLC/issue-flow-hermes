@@ -12126,12 +12126,15 @@ review found one more order that it did not handle. These rules hold for all of 
    - An answer to an older read does not count after the answer to a newer one, or after the answer to the move.
    - All windows share the storage of point 2. A read of the state also reads there whether the report is closed. `Close` in a window that
      still shows an older report does not open the newer one that another window closed.
+   - The answer to a move has no `at`. When the operator closes a failure without `at`, only the read that the page sends directly after the
+     answer can name it. That read knows the file by its message, and the report stays closed. When that read fails or does not find the file,
+     a later end is a new report and is shown. Before, each later read could name it. So the page also closed the report of another window that
+     failed with the same text.
 3. **Each end that the page sees for the first time is new,** also one that another window closed. Its report stays closed, but the older
    answers of the machines do not count. Before, such an end dropped no answer, and an old answer could hide that both machines count as owner.
    - An end can come while `It runs on <M>` waits for the answer of `<M>` (point 8). Then the page asks `<M>` once more.
    - A registry that can be older than the end does not decide who counts as owner. The page reads it again first.
    - The answer to a move has no `at`. When the page then finds the end in the file, it is a new end. So the page asks the machines twice.
-   - The report of a refusal that the operator closed before that stays closed. The page knows the file by its message.
 4. **A success has `Close` only when its `at` is known.** Until then the page asks for the state every three seconds. Before, `Close` was
    there without `at`, the page could not store it, and a reload showed the result again.
    - The last writes of the state file can fail after a success. The file then says `stopped`. The page keeps the success, and `Close` stores
@@ -12139,7 +12142,8 @@ review found one more order that it did not handle. These rules hold for all of 
      the operator closed that stop before the answer came.
    - When the file has no such stop and no end, the page never finds the `at`. The report then stays without `Close` until a reload.
 
-A row says what the last read of this page says. An event of another window is there after the next read.
+A row says what the last read of this page says. An event in another window is there after `Refresh` or a reload, and from then on the row is as
+the table says. A return to the tab reads the moves and the machines, but not the registry (12.92), so the owner in the row can be old until then.
 
 #### Causes and behaviour
 
@@ -12293,7 +12297,8 @@ No row offers a control that `projects.py` refuses in each case. These checks of
   that another window closes and opens again; an end while the page asks a machine before it names it; a registry from before the end.
 - **Rule 4:** a success whose time comes after a failed read, and then a reload after `Close`; a success whose last writes of the file failed, from
   `release` on and from `push` on; the same after the operator closed the stop.
-- **Orders of events:** `Close` before the page has read the file of a refusal; a request from a page that did not know the state before it; another window
+- **Orders of events:** `Close` before the page has read the file of a refusal, when the read directly after the answer works, fails or finds no
+  end, and then another window that fails with the same text; a request from a page that did not know the state before it; another window
   that ends a move while a preview is open, or closes the report; a registry that is older than the state or cannot be read; a machine that leaves
   the list during a request; a request whose answer never comes while the file has the end.
 
