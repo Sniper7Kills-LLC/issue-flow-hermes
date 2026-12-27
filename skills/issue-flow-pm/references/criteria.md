@@ -77,7 +77,8 @@ change its result. A member can change it when the check reads a file that the m
 - Run the check at the head of each such member, in a detached worktree.
 - Run it before the criteria checks of that member.
 - When the result is worse than at the base, start no criteria check. Send the member back to its
-  worker with the output, through `cards.py rework`. This is a repair round.
+  worker with the output, through `cards.py rework`. This is a repair round. When none is left, set
+  `status:needs-feedback` and ask the operator.
 - When the base has the same bad result, the base is red (SKILL.md, Stage C1 step 1c).
 - A fix pull request has no criteria check. Run the check of the package before its merge.
 
@@ -211,7 +212,20 @@ the demand.
 
 `cards.py rework` counts the returns of the member: each repair round is a return (SKILL.md, Stage C1
 step 1c). A failed check is none when a new check of the same commit is enough. A conflict is none either.
-The newest comment `repair round <k> of <max>:` on the issue shows the number. Make no second count.
+A tier step and an escalation count as a round, too.
+
+To read the number of rounds before you start the next one, run this command:
+
+```bash
+python3 ${HERMES_SKILL_DIR}/scripts/forge.py comments <n> --prefix "repair round " \
+  --prefix "worker moved to the standard tier: " \
+  --prefix "escalated: " --prefix "escalated to Opus: "
+```
+
+- Each comment that it prints under `comments` is one round. The next round has the number after it.
+- The number in the newest comment `repair round <k> of <max>:` is too low when a tier step or an
+  escalation came after it.
+- For a fix worker, count only the comments with the line `branch: <its branch>`.
 
 ### The second return: an audit of one kind of fault
 

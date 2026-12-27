@@ -1066,7 +1066,8 @@ reproduce that claim before anything else of this card. Then act on the `outcome
   **Third, is the blocker technical?** The worker
   cannot make the tests pass, or it has no way forward in the code of the issue. Then
   escalate the issue to the strong tier (see "Escalation to the strong tier" below; a
-  `light` card goes to `standard` first) and do not label it. A blocker
+  `light` card goes to `standard` first) and do not label it. When no repair round is left, do
+  not escalate: set `status:needs-feedback` and ask the operator. A blocker
   outside the worker's reach is not technical: a permission refusal, a missing env file, a
   base that is red without the change, an external service. A standalone pull request whose CI
   never ran is not blocked: go on with "Standalone/hotfix" below. Otherwise
@@ -1096,7 +1097,7 @@ reproduce that claim before anything else of this card. Then act on the `outcome
      - When the provider of the second check cannot run (rate limit, login), the card ends without a verdict: the same rule applies. Never drop the second check to keep the batch moving.
      The re-check after a repair round runs the same checks again, on the new head. For a change of texts only, that is the one check (below). After round 3, it is always both checks.
 
-     **Repair rounds.** `cards.py rework` starts the next repair round of an issue, counts it, and gives it its model. The count is on the issue, in the comments `repair round <k> of <max>: <model>`. Never write such a comment by hand. Only a session of a card does it, because it cannot run the command ([headless-card.md](references/headless-card.md#send-a-worker-back)).
+     **Repair rounds.** `cards.py rework` starts the next repair round of an issue, counts it, and gives it its model. The count is on the issue, in the comments `repair round <k> of <max>: <model>`. A tier step and an escalation of the issue count as a round, too. Never write such a comment by hand. Only a session of a card does it, because it cannot run the command ([headless-card.md](references/headless-card.md#send-a-worker-back)).
 
      | Round | Model | Card |
      |---|---|---|
@@ -1108,7 +1109,7 @@ reproduce that claim before anything else of this card. Then act on the `outcome
      - **After round 3, go on with the new card.** The command prints its id as `card`. The old card is archived.
      - **When the command fails, repair the cause and run the same command again.** The round counts once, whatever step failed. Another command would start the card without the model of the round. Exit 2 with `is ready` or `is running` means that the round started already.
      - **Each return through `cards.py rework` counts as a round. A return only for a merge conflict does not count:** use `cards.py rework --conflict` for it. Use it also when the member must only take in the new base.
-     - **A return without a fault is no round.** Examples are a verdict that is missing and an issue text that changed. Use `cards.py checkpoint` for it. Never use it, or `--conflict`, for a criterion that failed. The one exception is a further round that the operator allowed (next point).
+     - **A return without a fault is no round.** Examples are a verdict that is missing and an issue text that changed. Use `cards.py checkpoint` for it, and `cards.py answer` for a `blocked` card. Never use one of the two, or `--conflict`, for a criterion that failed. The one exception is a further round that the operator allowed (next point).
      - **When the check after the last round fails, set `status:needs-feedback` and ask the operator.** Post the findings and the question on the issue, and free the slot. `cards.py rework` then exits 3, changes nothing and names this step. You cannot allow a further round. Only the operator can ([operator-answers.md](references/operator-answers.md#more-rounds-of-repair)). Quote that permission on the issue first. Then start the round with `cards.py checkpoint`, whose `--remaining` names the comment with the findings, and set `status:in-review` directly after it. For a `blocked` card, use `cards.py answer` with `--status status:in-review`. In a session of a card, make a new card ([headless-card.md](references/headless-card.md#send-a-worker-back)).
      - **The form of a sentence is no acceptance criterion and starts no repair round.** A text that gives a wrong or contradictory next step still blocks. When a verdict is `unmet` only for the form of a sentence, archive its card. Then check the same commit again, with this rule in the brief.
 

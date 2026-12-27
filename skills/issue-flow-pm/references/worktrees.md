@@ -110,8 +110,9 @@ again before it opens its PR and before Verify. So:
 2. **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
    `hermes kanban --board <slug> comment <card> "<text>"`. For a card in `review`, use
    `cards.py checkpoint` with the text, or the link to it, as `--remaining`: it comments and
-   queues the card again, and it is no repair round. For a criterion that failed, use
-   `cards.py rework`. For a `blocked` card, use
+   queues the card again, and it is no repair round. **For a criterion that failed, use
+   `cards.py rework`,** for a card in `review` and for a `blocked` card. SKILL.md C1 step 1c
+   says what comes after the last round. For each other text to a `blocked` card, use
    `cards.py answer --issue <n> --card <id> --text-file <file>`: it comments and queues the
    card again with `unblock`.
 3. **Stop a run only when waiting is worse.** `hermes kanban --board <slug> reclaim <card>`

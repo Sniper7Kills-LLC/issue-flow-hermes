@@ -270,7 +270,8 @@ PM does three things, in this order:
    `hermes kanban --board <slug> comment <card> "<text>"` (and `reclaim` when it cannot
    wait). A card in `review`: `cards.py checkpoint`, with the correction in one line, or the link to
    it, as `--remaining`. This is no repair round, because no check failed. A
-   `blocked` card: `cards.py answer` with the correction as the text file.
+   `blocked` card: `cards.py answer` with the correction as the text file. When a check of the
+   card failed, use `cards.py rework` in place of both.
 
    After a change of the issue text, the comment also says:
    `Read the issue text again before your last commit.`

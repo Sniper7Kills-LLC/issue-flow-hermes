@@ -100,8 +100,9 @@ and the open PR first, and change nothing that a prior attempt already pushed.
 ## Escalation — when your brief carries `escalation:`
 
 A lower-tier worker already tried this issue and returned `blocked` for a technical reason. You are
-the one strong-tier attempt. There is no second one: if you return `blocked` for a technical reason,
-too, the issue goes to `status:blocked` for the operator.
+the one strong-tier attempt. There is no second one. If you return `blocked` for a technical reason,
+too, the PM sets `status:blocked` when a repair round is left, and `status:needs-feedback` when none
+is left.
 
 - **Continue the published branch.** Your worktree is already on `issue/<number>-<slug>`
   with the earlier commits, so the branch check below continues it. Adopt the open PR

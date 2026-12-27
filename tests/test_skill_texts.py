@@ -1622,7 +1622,6 @@ class PmRunRules2Test(TextCase):
         self.assert_rules(self.reference("criteria.md", "## When a member comes back again"), [
             "`cards.py rework` counts the returns of the member: each repair round is a return "
             "(SKILL.md, Stage C1 step 1c).",
-            "Make no second count.",
             "A failed check is none when a new check of the same commit is enough.",
         ])
         self.assert_rules(self.reference(
@@ -2558,6 +2557,61 @@ class RepairRoundTest(TextCase):
             "allowed\". Post no comment `repair round` for it.",
         ])
 
+    def test_a_failed_criterion_has_one_command_for_each_state_of_the_card(self):
+        # `cards.py answer` and `checkpoint` count no round, so neither can carry a failed criterion.
+        self.assert_rules(read("issue-flow-pm/references/worktrees.md"), [
+            "**For a criterion that failed, use `cards.py rework`,** for a card in `review` and for a "
+            "`blocked` card.",
+            "For each other text to a `blocked` card, use `cards.py answer --issue <n> --card <id> "
+            "--text-file <file>`:",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/collaboration.md"), [
+            "A `blocked` card: `cards.py answer` with the correction as the text file. When a check "
+            "of the card failed, use `cards.py rework` in place of both.",
+        ])
+        self.assert_rules(self.step, [
+            "Use `cards.py checkpoint` for it, and `cards.py answer` for a `blocked` card. Never use "
+            "one of the two, or `--conflict`, for a criterion that failed.",
+        ])
+
+    def test_the_count_can_be_read_before_a_round(self):
+        text = read("issue-flow-pm/references/criteria.md")
+        self.assert_rules(text, [
+            "A tier step and an escalation count as a round, too.",
+            "Each comment that it prints under `comments` is one round.",
+            "The number in the newest comment `repair round <k> of <max>:` is too low when a tier step "
+            "or an escalation came after it.",
+            "For a fix worker, count only the comments with the line `branch: <its branch>`.",
+        ])
+        self.assertNotIn("on the issue shows the number", flat(text))
+        # The command names each text that the script counts.
+        script = read("issue-flow-pm/scripts/cards.py")
+        for prefix in ("repair round ", "worker moved to the standard tier: ", "escalated: ",
+                       "escalated to Opus: "):
+            with self.subTest(prefix=prefix):
+                self.assertIn(f'--prefix "{prefix}"', flat(text))
+                self.assertIn(f'"{prefix}', script)
+        self.assert_rules(self.step, [
+            "A tier step and an escalation of the issue count as a round, too."])
+
+    def test_after_the_last_round_each_place_asks_the_operator(self):
+        self.assert_rules(read("issue-flow-worker/SKILL.md"), [
+            "There is no second one. If you return `blocked` for a technical reason, too, the PM sets "
+            "`status:blocked` when a repair round is left, and `status:needs-feedback` when none is "
+            "left.",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/SKILL.md"), "### C1 ", "  1c. "), [
+            "When no repair round is left, do not escalate: set `status:needs-feedback` and ask the "
+            "operator.",
+        ])
+        worker = read("issue-flow-pm/references/issue-worker.md")
+        blocked = next(x for x in worker.splitlines() if x.startswith("| `blocked` |"))
+        self.assertIn("When no repair round is left, set `status:needs-feedback` and ask the operator "
+                      "instead.", blocked)
+        self.assert_rules(read("issue-flow-pm/references/criteria.md"), [
+            "This is a repair round. When none is left, set `status:needs-feedback` and ask the "
+            "operator."])
+
     def test_point_5_the_form_of_a_sentence_starts_no_round(self):
         self.assert_rules(self.step, [
             "**The form of a sentence is no acceptance criterion and starts no repair round.** A text "
@@ -2652,7 +2706,8 @@ class FailedCheckTest(TextCase):
             "one is left.",
             "Triggered only by a technical `blocked`. A failed check starts a repair round instead "
             "(SKILL.md C1 step 1c).",
-            "A card on `strong` or on another provider has no escalation: then `status:blocked`.",
+            "A card on `strong` or on another provider has no escalation: then `status:blocked`, when "
+            "a repair round is left.",
         ])
 
     def test_no_text_still_allows_only_one_round(self):

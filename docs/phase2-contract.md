@@ -12849,6 +12849,9 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 
 The sentences of 12.29, 12.30, 12.41, 12.48, 12.60, 12.87, 12.89 and 12.103 on these points name this section.
 
+Since 12.110, `cards.py rework` takes a `blocked` card, too. It is the command for a criterion that failed, in place of
+`cards.py answer` in leftover 7 and in the rows above on `issue-worker.md`, `batching.md` and `worktrees.md`.
+
 **The words of 12.66.** The new text gives no order to change a file that tells agents how to work, and it names no such
 file.
 
@@ -13674,6 +13677,11 @@ next step is always the question to the operator.
 **One check for a change of texts only.** `cards.py merge` without `--check2`, with `secondCheck` in the configuration, reads the
 changed files between the base branch and the head. It accepts one green check when all of this holds:
 
+- **There is a list of changed files, and it is not empty.** A person can merge the pull request before the command runs. Then the
+  base branch can hold the head already. So for a merged pull request, the command compares the head with the first parent of the
+  merge commit. That is the base branch before the merge. The list is then the one of the open pull request, after a merge commit,
+  a squash or a rebase. A fast-forward has no merge commit of its own, so it gives no list. A merge commit that git does not have
+  gives none either.
 - **Each changed file is a text.** Its name ends in `.md` or `.rst`, or `textPaths` has its exact path. A `.txt` file is none,
   because a tool can read it (`requirements.txt`, `CMakeLists.txt`).
 - `textPaths` is a list in `.issue-flow.hermes.json`. The script reads it from the base branch, so a member cannot add a path for
@@ -13713,6 +13721,7 @@ cards.py: rework: the worktree <path> has changes that are not committed; commit
 cards.py: rework: the branch issue/12-x has 1 commit not on origin; push first
 cards.py: rework: the branch issue/12-x has 2 commits not on origin; push first
 cards.py: merge: install.sh is no text, so this member needs the second check
+cards.py: merge: pull request #34 gives no list of changed files, so this member needs the second check
 cards.py: merge: the check t_a ran on the main provider, and so did the worker; use the check of the other provider
 cards.py: merge: the check t_b ran on openai-codex, and so did the worker; use the check of the other provider
 cards.py: merge: both providers wrote this member, so it needs the second check
@@ -13721,7 +13730,20 @@ cards.py: merge: textPaths has install.sh, and only a file below a folder test o
 cards.py: merge: check card t_b is not "check #12 @1a2b3c4" or "check2 #12 @1a2b3c4"
 ```
 
-**The skills.** SKILL.md Stage C1 step 1c has the parts "Repair rounds" and "One check for a change of texts only". A session of a
+**The skills.** SKILL.md Stage C1 step 1c has the parts "Repair rounds" and "One check for a change of texts only". Each text of
+the skills gives one next step for each of these cases:
+
+| Case | Command or label |
+|---|---|
+| A criterion failed, and a round is left | `cards.py rework`, for a card in `review` and for a `blocked` card |
+| `blocked` for a technical reason, and a round is left | `cards.py step-up` from `light`, `cards.py escalate` from `standard`. On `strong`, on another provider or after the escalation: `status:blocked` |
+| A criterion failed or `blocked` for a technical reason, and no round is left | `status:needs-feedback`, and the question to the operator |
+| `blocked` for another reason | `status:blocked`. When the blocker is gone: `cards.py answer` |
+| A return without a fault, and a round that the operator allowed | `cards.py checkpoint` for a card in `review`, `cards.py answer` for a `blocked` card |
+| A merge conflict | `cards.py rework --conflict` |
+
+`criteria.md` has the command that prints the comments of the rounds before the next round starts. The newest comment alone can
+show too low a number, because a tier step or an escalation can come after it. A session of a
 card cannot run `cards.py rework`, so `headless-card.md` gives it the same comments and models by hand. The runbook of the worker
 knows a repair round on a new card. This change does not edit the settings of this repository. The PM asks the operator for
 `textPaths`.
@@ -13738,8 +13760,10 @@ and the count of the returns), 12.103 (the return after a new acceptance) and 12
 - `OtherProviderRoundTest`: round 3 keeps the branch and the pull request. Its refusals write nothing. A rerun makes one card, and
   a late one posts the missing comment.
 - `RoundOfOtherCommandsTest`: `escalate` and `step-up`, a rerun after each failed step, and an older comment with the same reason.
-- `OneCheckTest`: one green check for texts only, and each refusal.
+- `OneCheckTest`: one green check for texts only, and each refusal. A pull request that a person merged with a merge commit, a
+  squash or a rebase gives the same list as the open one. An empty list, a fast-forward and an unknown merge commit are refused.
 
 In `tests/test_skill_texts.py`: `RepairRoundTest` has one test for each of the five points, one for the same checks, one for the
-label after the last round and one for a round that the operator allowed. `FailedCheckTest` has the new
+label after the last round and one for a round that the operator allowed. Three more tests cover the command for a failed criterion,
+the way to read the count, and the places that name the step after the last round. `FailedCheckTest` has the new
 steps. Not run live at the time of writing: a round 3, and a merge with one check.

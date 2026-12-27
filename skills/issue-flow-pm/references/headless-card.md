@@ -146,7 +146,8 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
 
    The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
 
-   No command counts the repair rounds in a card, so count them yourself. Each comment of a
+   No command counts the repair rounds in a card, so count them yourself. The command in
+   [criteria.md](criteria.md#when-a-member-comes-back-again) prints the comments. Each comment of a
    repair round, of a tier step and of an escalation is one round. The text of the table is its
    first line. `<max>` is 3, or 2 when the configuration names no other provider. For a fix
    worker, put the line `branch: <its branch>` into the comment, and count only the comments
