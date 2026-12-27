@@ -799,6 +799,8 @@ class PmNotesTest(TextCase):
             "worktree.py create --project . --task worker_<n> --branch issue/<n>-<slug> "
             "--base <base> --remote <remote>",
             "worktree.py create --project . --task check_<n> --detach <head SHA>",
+            "worktree.py create --project . --task scribe_<run id> --branch review/<run id> "
+            "--base <base> --remote <remote>",
             "worktree.py remove --project . --task worker_<n> --merged",
             "printenv HERMES_KANBAN_BOARD", "sleep 500",
             "git -C <tree> branch --show-current", "git push <remote> --delete issue/<n>-<slug>",
@@ -869,8 +871,9 @@ class PmInACardTest(TextCase):
             "with the loop yourself.",
             "**Park only two steps of the loop.** The first is the merge, which Hermes refuses. The "
             "second is a card that drives a browser: a verifier card or an explorer card. Only one "
-            "such card may run, and Hermes refuses the list that shows it. An auditor card drives no "
-            "browser, so make it yourself (\"Make an auditor card\").",
+            "such card may run, and Hermes refuses the list that shows it. An auditor card and a "
+            "scribe card drive no browser, so make them yourself (\"Make an auditor card or a scribe "
+            "card\").",
             "**The committed configuration holds as it is.** Nobody can confirm it in a card.",
             "Change nothing in it, and name it in the result.",
             "Without a committed configuration, launch nothing, and ask for it with `kanban_block`.",
@@ -895,6 +898,9 @@ class PmInACardTest(TextCase):
                 "never launch a second card for an issue whose card is open. The one exception is a "
                 "session of a card: there, a further run is a new card, when the old one is `review` "
                 f"or `blocked` ([headless-card.md](references/{back})).",
+                "**Run the same card again**, never a new card. The one exception is a session of a "
+                f"card: there, a new card runs instead ([headless-card.md](references/{back})). "
+                "The command is `python3 ${HERMES_SKILL_DIR}/scripts/cards.py checkpoint ",
                 "**The same card runs again**, in the same worktree and on the same branch, with the "
                 "same PR. In a session of a card, a new card runs there instead "
                 f"([headless-card.md](references/{back})).",
@@ -932,28 +938,56 @@ class PmInACardTest(TextCase):
             with self.subTest(file=name):
                 self.assert_rules(read(f"issue-flow-pm/{name}"), rules)
 
-    def test_an_auditor_card_is_made_in_a_card(self):
-        section = self.section("Make an auditor card")
-        self.assertEqual(re.findall(r"^ +\| `(\w+)` \| (.+) \|$", section, re.M), [
-            ("title", "`review <run id> audit`"),
-            ("assignee", "`if-auditor`"),
-            ("skills", '`["issue-flow-auditor"]`'),
-            ("body", "the text of the brief"),
-            ("workspace_kind", "`dir`"),
-            ("workspace_path", "the main checkout of the project"),
-            ("model", "the one of `standard` or `strong`, never the one of `light`"),
-            ("idempotency_key", "`if-review:<run id>:auditor`"),
+    def test_an_auditor_card_and_a_scribe_card_are_made_in_a_card(self):
+        section = self.section("Make an auditor card or a scribe card")
+        model = "the one of `standard` or `strong`, never the one of `light`"
+        self.assertEqual(re.findall(r"^ +\| `(\w+)` \| (.+) \| (.+) \|$", section, re.M), [
+            ("title", "`review <run id> audit`", "`review <run id> scribe r<k>`"),
+            ("assignee", "`if-auditor`", "`if-scribe`"),
+            ("skills", '`["issue-flow-auditor"]`', '`["issue-flow-scribe"]`'),
+            ("body", "the text of the brief", "the text of the brief"),
+            ("workspace_kind", "`dir`", "`dir`"),
+            ("workspace_path", "the main checkout of the project", "the worktree of point 3"),
+            ("model", model, model),
+            ("idempotency_key", "`if-review:<run id>:auditor`", "`if-review:<run id>:scribe:<k>`"),
         ])
         self.assert_rules(section, [
-            "An auditor card drives no browser. So a card makes it, for a promotion and for a "
-            "project review.",
+            "An auditor card and a scribe card drive no browser. So a card makes them: an auditor "
+            "card for a promotion and for a project review, a scribe card for a project review.",
+            "**Make a scribe card when the results that it reads are there.** These are the results "
+            "of the explorer cards.",
+            "After a later exploration, and for a re-run of the `project-review` skill, make a new "
+            "scribe card. `<k>` is 1 for the first scribe card of a run, and 1 more for each later "
+            "one. Make it only when the scribe card before it is not `ready` or `running`.",
             "The run id is `<YYYY-MM-DD>-<slug>`.",
-            "When it is `done`, the card belongs to an earlier audit. Create the card again with "
-            "another `<slug>`.",
+            "**Make the worktree, only for a scribe card:** `worktree.py create --project . "
+            "--task scribe_<run id> --branch review/<run id> --base <base> --remote <remote>`.",
+            "`<base>` is the `base` of the brief. When the tree is there already and `git -C <tree> "
+            "branch --show-current` prints the branch, use it.",
+            "When it is `done`, the key gave back an old card. For an auditor card, take another "
+            "`<slug>`. For a scribe card, take the next `<k>`.",
             "Read the verdict when the card is `done`: `cards.py verify-verdict --card <card id>`.",
         ])
         script = (SKILLS / "issue-flow-pm/scripts/cards.py").read_text(encoding="utf-8")
-        self.assertIn('key, title = f"if-review:{run_id}:auditor", f"review {run_id} audit"', script)
+        for written in ['key, title = f"if-review:{run_id}:auditor", f"review {run_id} audit"',
+                        'f"if-review:{run_id}:scribe:{args.round}"',
+                        'f"review {run_id} scribe r{args.round}"',
+                        'branch, base = f"review/{run_id}", args.base',
+                        'ctx.ensure_worktree(f"scribe_{run_id}", branch, base, args.remote)']:
+            with self.subTest(written=written):
+                self.assertIn(written, script)
+
+    def test_the_contract_parks_only_the_browser_cards(self):
+        contract = (ROOT / "docs/phase2-contract.md").read_text(encoding="utf-8")
+        section = between(contract, "### 12.89 ", "### ")
+        rows = dict(re.findall(r"^\| (`(?:verify|review-card).*?) \| (.+) \|$", section, re.M))
+        self.assertEqual(rows, {
+            "`review-card --role auditor`, `review-card --role scribe`":
+                "\"Make an auditor card or a scribe card\". They drive no browser",
+            "`verify`, `review-card --role explorer`":
+                "Parked for the operator. Only one browser card may run, and Hermes refuses the list "
+                "that shows it",
+        })
 
     def test_no_sentence_of_the_skill_forbids_the_loop_in_a_card(self):
         for path in sorted((SKILLS / "issue-flow-pm").rglob("*.md")):
@@ -987,8 +1021,10 @@ class PmInACardTest(TextCase):
             "browser card may run, and Hermes refuses the list that shows it.",
             "Give the exact `cards.py verify` or `cards.py review-card` command and the text of the "
             "brief to the operator, in a comment on the issue and in the result.",
-            "A scribe card comes after the explorer cards, so it waits with them.",
+            "In a card, the comments `worker launched: <card id>` on the issues, with `kanban_show`, "
+            "replace the list of the cards that SKILL.md reads.",
         ])
+        self.assertNotIn("scribe", section)
 
     def test_a_launch_has_the_branch_the_card_and_the_trace(self):
         section = self.section("Launch a worker")

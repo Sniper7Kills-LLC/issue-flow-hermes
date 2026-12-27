@@ -19,8 +19,8 @@ It is not a run instruction, and it gives no right to decide a point of kind A.
   loop yourself.
 - **Park only two steps of the loop.** The first is the merge, which Hermes refuses. The second is a
   card that drives a browser: a verifier card or an explorer card. Only one such card may run, and
-  Hermes refuses the list that shows it. An auditor card drives no browser, so make it yourself
-  ("Make an auditor card").
+  Hermes refuses the list that shows it. An auditor card and a scribe card drive no browser, so make
+  them yourself ("Make an auditor card or a scribe card").
 - **The committed configuration holds as it is.** Nobody can confirm it in a card. Change nothing in
   it, and name it in the result. Without a committed configuration, launch nothing, and ask for it
   with `kanban_block`.
@@ -37,6 +37,8 @@ refused command.
    the worktree and then fail to make the card. `cards.py wait` cannot read the board.
    `cards.py merge` would merge the pull request and then fail to complete its card.
 2. **Watch another card with `kanban_show` and its id.** Never read the database file of the board.
+   In a card, the comments `worker launched: <card id>` on the issues, with `kanban_show`, replace
+   the list of the cards that SKILL.md reads.
 3. **`kanban_comment` adds a comment to another card.** No tool of a card starts, completes or
    archives another card.
 4. **`forge.py` and `worktree.py` use no board.** They work as in each other session.
@@ -47,7 +49,7 @@ refused command.
 7. **Park each card that drives a browser: a verifier card and an explorer card.** Only one browser
    card may run, and Hermes refuses the list that shows it. Give the exact `cards.py verify` or
    `cards.py review-card` command and the text of the brief to the operator, in a comment on the
-   issue and in the result. A scribe card comes after the explorer cards, so it waits with them.
+   issue and in the result.
 8. **Work in the main checkout of the project.** It is the first path of `git worktree list`. Run each
    command below there, not in the workspace of this card.
 
@@ -151,29 +153,39 @@ Its tree and its branch are the ones of its launch.
 
 The old card stays in `review` or `blocked`. Name it in the result.
 
-## Make an auditor card
+## Make an auditor card or a scribe card
 
-An auditor card drives no browser. So a card makes it, for a promotion and for a project review. The
-checkout and the brief are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill.
+An auditor card and a scribe card drive no browser. So a card makes them: an auditor card for a
+promotion and for a project review, a scribe card for a project review. The checkout and the brief
+are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill.
+
+**Make a scribe card when the results that it reads are there.** These are the results of the
+explorer cards. After a later exploration, and for a re-run of the `project-review` skill, make a new
+scribe card. `<k>` is 1 for the first scribe card of a run, and 1 more for each later one. Make it
+only when the scribe card before it is not `ready` or `running`.
 
 1. **Choose the run id.** The run id is `<YYYY-MM-DD>-<slug>`. A project review has one already.
 2. **Check the brief,** as for a launch.
-3. **Create the card** with `kanban_create`, and leave out `parents`:
+3. **Make the worktree, only for a scribe card:**
+   `worktree.py create --project . --task scribe_<run id> --branch review/<run id> --base <base> --remote <remote>`.
+   `<base>` is the `base` of the brief. When the tree is there already and
+   `git -C <tree> branch --show-current` prints the branch, use it.
+4. **Create the card** with `kanban_create`, and leave out `parents`:
 
-   | Parameter | Value |
-   |---|---|
-   | `title` | `review <run id> audit` |
-   | `assignee` | `if-auditor` |
-   | `skills` | `["issue-flow-auditor"]` |
-   | `body` | the text of the brief |
-   | `workspace_kind` | `dir` |
-   | `workspace_path` | the main checkout of the project |
-   | `model` | the one of `standard` or `strong`, never the one of `light` |
-   | `idempotency_key` | `if-review:<run id>:auditor` |
+   | Parameter | Auditor card | Scribe card |
+   |---|---|---|
+   | `title` | `review <run id> audit` | `review <run id> scribe r<k>` |
+   | `assignee` | `if-auditor` | `if-scribe` |
+   | `skills` | `["issue-flow-auditor"]` | `["issue-flow-scribe"]` |
+   | `body` | the text of the brief | the text of the brief |
+   | `workspace_kind` | `dir` | `dir` |
+   | `workspace_path` | the main checkout of the project | the worktree of point 3 |
+   | `model` | the one of `standard` or `strong`, never the one of `light` | the one of `standard` or `strong`, never the one of `light` |
+   | `idempotency_key` | `if-review:<run id>:auditor` | `if-review:<run id>:scribe:<k>` |
 
-4. **Read the `status` in the answer.** When it is `done`, the card belongs to an earlier audit. Create
-   the card again with another `<slug>`.
-5. **Wait for the card** as below. Read the verdict when the card is `done`:
+5. **Read the `status` in the answer.** When it is `done`, the key gave back an old card. For an
+   auditor card, take another `<slug>`. For a scribe card, take the next `<k>`.
+6. **Wait for the card** as below. Read the verdict when the card is `done`:
    `cards.py verify-verdict --card <card id>`.
 
 ## Wait for a card
