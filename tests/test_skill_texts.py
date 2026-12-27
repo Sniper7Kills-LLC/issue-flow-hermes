@@ -915,7 +915,7 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.skill, "## Stage A0", "## Stage A "), [
             "On the status issue, skip none. Everywhere else, skip only the comments that you or "
             "your scripts wrote. You know them by their first line, such as `## Plan`, `worker "
-            "launched:`, `checkpoint <k>:` or `escalated:`.",
+            "launched:`, `checkpoint <k>:`, `repair round <k> of <max>:` or `escalated:`.",
             "Read each one in full. Leave none out by its first words.",
             "An order of the operator to a PM run starts with the fixed first line `to the PM "
             "run:`. A session that passes such an order on writes this line first.",
@@ -924,7 +924,7 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(text, "## 3 ", "## 4 "), [
             "On the status issue, skip none. Everywhere else, skip only the comments that you or "
             "your scripts wrote. You know them by their first line, such as `## Plan`, `worker "
-            "launched:`, `checkpoint <k>:` or `escalated:`.",
+            "launched:`, `checkpoint <k>:`, `repair round <k> of <max>:` or `escalated:`.",
             "Read each new comment of your own status issue in full.",
             "An order without the line counts, too.",
             "The line gives no right: the last row of the table below holds for an order, too.",
@@ -990,27 +990,24 @@ class PmRunRulesTest(TextCase):
                                   "  2. **Conflict vs the integration branch**"), [
             "first look at *What a failed check leads to* below. When a new check of the same "
             "commit is enough, run that check. When it is not enough, send the member back to the "
-            "worker for its **first rework round**.",
-            "They come before a rework round. A criterion that was not exact needs a new check of "
-            "the same commit, and no rework. So does one that the checker could not run.",
+            "worker for its next **repair round** (*Repair rounds* below).",
+            "They come before a repair round. A criterion that was not exact needs a new check of "
+            "the same commit, and no repair round. So does one that the checker could not run.",
             "When another criterion of the same verdict truly fails, correct the text first. Then "
             "send back only the one that fails.",
             "For each `unmet` or `unclear` criterion of either verdict, first look at *What a "
             "failed check leads to*. When a new check is not enough, the criterion goes back to "
-            "the worker in the rework round. Quote it with the `status` "
+            "the worker in the repair round. Quote it with the `status` "
             "and `evidence` of each checker, and name the model of each.",
-            "do not pick one. Unless a new check of the same commit is enough, the rework note "
-            "states both. The worker then answers the stricter one with evidence. See *What a "
+            "do not pick one. Unless a new check of the same commit is enough, the findings "
+            "state both. The worker then answers the stricter one with evidence. See *What a "
             "failed check leads to*.",
             "one of three cases applies. Look again at *What a failed check leads to*: "
-            "- When a new check of the same commit is enough, run that check. Then do not "
-            "escalate. A proof that nobody here can run is no reason to escalate either. It has "
-            "its own point below. "
-            "- When it is not enough and the rules allow a **second rework round**, start that "
-            "round. "
-            "- When it is not enough and the rules allow no second round, escalate the issue to "
-            "the strong tier. The findings of the re-check go with it. See \"Escalation to the "
-            "strong tier\" below.",
+            "- When a new check of the same commit is enough, run that check. A proof that nobody "
+            "here can run starts no repair round either. It has its own point below. "
+            "- When it is not enough and a repair round is left, start that round. "
+            "- When it is not enough and no round is left, set `status:needs-feedback` and ask the "
+            "operator (*Repair rounds* below).",
             "You decide the third case of the next point.",
             "In the third case the code already follows the rule, so it is no product question. "
             "Write the condition of the rule into the criterion",
@@ -1171,7 +1168,8 @@ class PmRunRulesTest(TextCase):
             "- In each other case, first wait for the verdict of the criteria check of that member. "
             "Then merge.",
             "After the merge, read the text of the other member again. When the text is no longer "
-            "true, send that member back to its worker.",
+            "true, send that member back to its worker with `cards.py rework --conflict`: it is a "
+            "conflict with the new base.",
         ])
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
             "When it describes or calls what comes in, take the first of these cases that fits:",
@@ -1461,7 +1459,7 @@ class PmRunRulesTest(TextCase):
 
     def test_42_the_old_check_card_is_archived_before_a_new_check(self):
         self.assert_rules(between(self.skill, "     - **The checker could not run something.**",
-                                  "     - **A rework round holds"), [
+                                  "     - **A repair round holds"), [
             "Before the new check, archive the card of the old check. Until then, `cards.py check` "
             "returns the old card.",
         ])
@@ -1617,12 +1615,13 @@ class PmRunRules2Test(TextCase):
 
     def test_rule_5_an_audit_of_one_kind_runs_at_the_second_return(self):
         self.assert_rules(self.check, [
-            "**At the second return with a new gap of the same kind, audit that kind before the next "
-            "repair** ([criteria.md](references/criteria.md#when-a-member-comes-back-again)).",
+            "**Before round 2, look whether the new gap is of the same kind as the first one.** Then "
+            "audit that kind before the repair "
+            "([criteria.md](references/criteria.md#when-a-member-comes-back-again)).",
         ])
         self.assert_rules(self.reference("criteria.md", "## When a member comes back again"), [
-            "Step 1b sends a verdict back, or a check of step 1c fails: each of these is a return "
-            "(SKILL.md, Stage C1).",
+            "`cards.py rework` counts the returns of the member: each repair round is a return "
+            "(SKILL.md, Stage C1 step 1c).",
             "A failed check is none when a new check of the same commit is enough.",
         ])
         self.assert_rules(self.reference(
@@ -1694,7 +1693,7 @@ class PmRunRules2Test(TextCase):
         self.assert_rules(self.skill, [
             "An issue that holds only a proof gets no `status:ready` here: "
             "[criteria.md](references/criteria.md#a-proof-that-cannot-run-here) has its step.",
-            "That step wins over each sentence that starts a rework round or an escalation, or that sets "
+            "That step wins over each sentence that starts a repair round or an escalation, or that sets "
             "`status:blocked`.",
         ])
         worker = read("issue-flow-pm/references/issue-worker.md")
@@ -1739,8 +1738,8 @@ class PmRunRules2Test(TextCase):
 
     def test_rule_8_the_third_return_looks_for_a_second_issue(self):
         self.assert_rules(self.check, [
-            "**At the third return, look for a second issue that the member needs, before you escalate "
-            "or set `status:blocked`** "
+            "**Before round 3, look for a second issue that the member needs.** Do it also before you "
+            "ask the operator or set `status:blocked` "
             "([criteria.md](references/criteria.md#when-a-member-comes-back-again)).",
         ])
         self.assert_rules(self.reference(
@@ -1890,18 +1889,18 @@ class PmRunRules2Test(TextCase):
 
     def test_leftover_13_a_rework_after_a_new_acceptance_sets_the_label(self):
         self.assert_rules(self.check, [
-            "`cards.py rework` sets no label, so run `forge.py status-set <n> status:in-review` "
-            "directly after it."])
+            "No check failed, so this is no repair round. `cards.py checkpoint` sets no label, so run "
+            "`forge.py status-set <n> status:in-review` directly after it."])
         self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
-            "For a rework after a new acceptance, set `status:in-review`."])
+            "For a rework after a new acceptance, and for a round that the operator allowed, set "
+            "`status:in-review`."])
 
     def test_a_proof_that_nobody_can_run_leads_to_no_escalation(self):
         self.assert_rules(self.check, [
-            "A proof that nobody here can run is no reason to escalate either. It has its own point "
+            "A proof that nobody here can run starts no repair round either. It has its own point "
             "below.",
             "When you cannot run it either, the point on that case below holds."])
         self.assert_rules(self.skill, [
-            "Do not escalate for a proof that nobody here can run either.",
             "A member that waited for the result of a proof gets `status:in-review` instead"])
 
     def test_both_checks_run_again_when_a_criterion_leaves_the_member(self):
@@ -1927,12 +1926,12 @@ class PmRunRules2Test(TextCase):
             "The *Hard rules* of the PM skill have the one exception, for a CI that never ran."])
 
     def test_leftover_7_findings_can_go_back_to_a_blocked_card(self):
-        # `cards.py rework` needs `review`, and a card whose CI never ran is `blocked`.
+        # Since 12.110, `cards.py rework` takes a `blocked` card, too.
         back = between(self.skill, "  **Anything that goes back to the worker**",
                        "  **Escalation to the strong tier.**")
         self.assert_rules(back, [
-            "The card must be in `review` (exit 2 otherwise). When the card is `blocked`, send the "
-            "findings with `cards.py answer` and `--status status:in-review`.",
+            "The card must be in `review` or `blocked` (exit 2 otherwise). The command sets no label. "
+            "When the issue does not have `status:in-review`, set it.",
         ])
         row = next(line for line in self.contract.splitlines() if line.startswith("| 7 | \"Never merge"))
         self.assertIn("When the card is `blocked`, send the findings with `cards.py answer` and "
@@ -1940,18 +1939,17 @@ class PmRunRules2Test(TextCase):
 
     def test_each_text_on_a_rework_has_the_way_for_a_blocked_card(self):
         self.assert_rules(self.reference("issue-worker.md", "## Rework: the same card runs again"), [
-            "So every one of them goes back the same way. The one exception is a `blocked` card in "
-            "point 2:",
-            "When the card is `blocked`, use `cards.py answer` with `--status status:in-review`. "
-            "There, the file goes to `--text-file`."])
+            "So every one of them goes back the same way:",
+            "It needs the card in `review` or `blocked` (exit 2 otherwise), adds the findings as a "
+            "card comment, and queues the card again.",
+            "For a merge conflict, add `--conflict`: that is no round."])
         link = "[issue-worker.md](issue-worker.md#rework-the-same-card-runs-again)"
         self.assert_rules(self.reference(
             "batching.md", "## Sub-merge gate checklist (PM, per member — Stage C1)"), [
-            "Anything sent back to the worker instead goes to the same card with `cards.py rework`. "
-            f"For a `blocked` card, {link} has the other command."])
+            "Anything sent back to the worker instead goes to the same card with `cards.py rework`, "
+            f"and a merge conflict with `cards.py rework --conflict` ({link})."])
         self.assert_rules(self.reference("worktrees.md", "## Rework and re-spawn"), [
-            "| rework | `cards.py rework`. For a `blocked` card, `cards.py answer` "
-            f"({link}) |"])
+            f"| repair rounds 1 and 2 | `cards.py rework` ({link}) |"])
         self.assert_rules(self.check, [
             "A `blocked` card stays `blocked`. Send it back with `cards.py answer` and "
             "`--status status:in-review`."])
@@ -2233,8 +2231,9 @@ class PmInACardTest(TextCase):
                 f"holds, and the result names it ([headless-card.md](references/{ways})).",
             ],
             "references/worktrees.md": [
-                "[Rework](#rework-and-re-spawn) below. The one exception is a session of a card: "
-                f"there, each further run is a new card in the same worktree ([headless-card.md]({back})).",
+                "[Rework](#rework-and-re-spawn) below. There are two exceptions. Repair round 3 is a "
+                "new card on the same branch. In a session of a card, "
+                f"each further run is a new card in the same worktree ([headless-card.md]({back})).",
                 "One card per issue avoids both. In a session of a card, a new card starts only when "
                 f"the old one is `review` or `blocked` ([headless-card.md]({back})).",
             ],
@@ -2411,8 +2410,15 @@ class PmInACardTest(TextCase):
             "For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is "
             "`fix worker launched: <new card id>`.",
         ])
-        self.assertEqual(re.findall(r"^ +\| ([A-Z][a-z ]+) \| (.+) \| (.+) \|$", section, re.M)[1:], [
-            ("Rework", "the findings", "the same"),
+        self.assertEqual(re.findall(r"^ +\| ([A-Z][a-z0-9 ]+) \| (.+) \| (.+) \|$", section, re.M)[1:], [
+            ("Repair round 1", "`repair round 1 of <max>: <model>`, then the findings", "the same"),
+            ("Repair round 2", "`repair round 2 of <max>: <model>`, then the findings",
+             "`modelStrong`. For a design worker, the same"),
+            ("Repair round 3", "`repair round 3 of 3: <model>`, then the findings",
+             "the strong model of the other provider, with its `provider`"),
+            ("Round that the operator allowed",
+             "`checkpoint <k>: <the comment with the findings>, replacement spawned`", "the same"),
+            ("Merge conflict", "the findings", "the same"),
             ("Checkpoint", "`checkpoint <k>: <what remains>, replacement spawned`", "the same"),
             ("Tier step", "`worker moved to the standard tier: <reason>`", "`modelStandard`"),
             ("Escalation", "`escalated: <reason>`", "`modelStrong`"),
@@ -2461,6 +2467,170 @@ class PmInACardTest(TextCase):
         ])
 
 
+class RepairRoundTest(TextCase):
+    """The repair rounds, and one check for a change of texts only (12.110)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.step = between(read("issue-flow-pm/SKILL.md"),
+                           "  1c. **Independent criteria check.**",
+                           "  2. **Conflict vs the integration branch**")
+
+    def test_point_1_the_script_counts_and_each_round_has_its_model(self):
+        self.assert_rules(self.step, [
+            "`cards.py rework` starts the next repair round of an issue, counts it, and gives it its "
+            "model.",
+            "| 1 | The model of the worker | The same card |",
+            "| 2 | The strong model of the same provider. A worker that is on it already stays there "
+            "| The same card |",
+            "| 3 | The strong model of the other provider | A new card. The branch and the pull "
+            "request stay |",
+            "A return only for a merge conflict does not count:** use `cards.py rework --conflict` "
+            "for it.",
+        ])
+
+    def test_point_2_without_another_provider_round_2_is_the_last_one(self):
+        self.assert_rules(self.step, [
+            "When the configuration names no other provider, round 2 is the last one."])
+
+    def test_point_3_after_the_last_round_the_operator_decides(self):
+        self.assert_rules(self.step, [
+            "**When the check after the last round fails, set `status:needs-feedback` and ask the "
+            "operator.**",
+            "`cards.py rework` then exits 3, changes nothing and names this step. You cannot allow a "
+            "further round.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/operator-answers.md"), [
+            "After the last round, `cards.py rework` refuses each further one, and no PM can allow "
+            "it.",
+        ])
+
+    def test_point_4_a_change_of_texts_only_needs_one_check(self):
+        self.assert_rules(self.step, [
+            "A member that changes only texts needs one check, on the provider that did not write the "
+            "change.",
+            "A script, a hook, a plugin, an installer or a configuration file is never a text.",
+            "A text is a file that ends in `.md` or `.rst`, or a path in `textPaths` "
+            "([session-config.md](references/session-config.md)). A `.txt` file is none, because a "
+            "tool can read it.",
+            "The command reads the changed files itself.",
+        ])
+        self.assertNotIn("a tool reads a changed `.txt` file", flat(self.step))
+
+    def test_a_further_check_is_the_same_check(self):
+        # With one check on the other provider, `cards.py check` alone would be another check.
+        self.assert_rules(self.step, [
+            "run the same check command once more, with `--second` when that card had it.",
+            "The re-check after a repair round runs the same checks again, on the new head. For a "
+            "change of texts only, that is the one check (below). After round 3, it is always both "
+            "checks.",
+        ])
+        self.assertNotIn("is again both checks", flat(self.step))
+
+    def test_after_the_last_round_no_text_sets_blocked(self):
+        escalation = between(read("issue-flow-pm/SKILL.md"), "  **Escalation to the strong tier.**",
+                             "### C2")
+        self.assert_rules(escalation, [
+            "**After the last round, set `status:needs-feedback` and ask the operator, as step 1c "
+            "says.** This holds for each case below.",
+            "When the trigger fires on such a card and a repair round is left, treat it as a failed "
+            "strong attempt:",
+            "- `issue <n> was already escalated`: `forge.issue.status.set <n> status:blocked`,",
+            "- `#<n> has had <k> of <max> repair rounds`: `forge.issue.status.set <n> "
+            "status:needs-feedback`, and ask the operator (step 1c). Do not set `status:blocked`.",
+            "Set `status:blocked` when a repair round is left, and `status:needs-feedback` when "
+            "none is left.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "After the last round, both commands exit 3, and in each case the issue gets "
+            "`status:needs-feedback` and not `status:blocked`."])
+
+    def test_a_round_that_the_operator_allowed_has_a_way_with_and_without_the_command(self):
+        self.assert_rules(self.step, [
+            "Then start the round with `cards.py checkpoint`, whose `--remaining` names the comment "
+            "with the findings, and set `status:in-review` directly after it. For a `blocked` card, "
+            "use `cards.py answer` with `--status status:in-review`.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
+            "The one exception is a further round that the operator allowed. Quote that permission "
+            "on the issue first. Then make the card with the row \"Round that the operator "
+            "allowed\". Post no comment `repair round` for it.",
+        ])
+
+    def test_a_failed_criterion_has_one_command_for_each_state_of_the_card(self):
+        # `cards.py answer` and `checkpoint` count no round, so neither can carry a failed criterion.
+        self.assert_rules(read("issue-flow-pm/references/worktrees.md"), [
+            "**For a criterion that failed, use `cards.py rework`,** for a card in `review` and for a "
+            "`blocked` card.",
+            "For each other text to a `blocked` card, use `cards.py answer --issue <n> --card <id> "
+            "--text-file <file>`:",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/collaboration.md"), [
+            "A `blocked` card: `cards.py answer` with the correction as the text file. When a check "
+            "of the card failed, use `cards.py rework` in place of both.",
+        ])
+        self.assert_rules(self.step, [
+            "Use `cards.py checkpoint` for it, and `cards.py answer` for a `blocked` card. Never use "
+            "one of the two, or `--conflict`, for a criterion that failed.",
+        ])
+
+    def test_the_count_can_be_read_before_a_round(self):
+        text = read("issue-flow-pm/references/criteria.md")
+        self.assert_rules(text, [
+            "A tier step and an escalation count as a round, too.",
+            "Each comment that it prints under `comments` is one round.",
+            "The number in the newest comment `repair round <k> of <max>:` is too low when a tier step "
+            "or an escalation came after it.",
+            "For a fix worker, count only the comments with the line `branch: <its branch>`.",
+        ])
+        self.assertNotIn("on the issue shows the number", flat(text))
+        # The command names each text that the script counts.
+        script = read("issue-flow-pm/scripts/cards.py")
+        for prefix in ("repair round ", "worker moved to the standard tier: ", "escalated: ",
+                       "escalated to Opus: "):
+            with self.subTest(prefix=prefix):
+                self.assertIn(f'--prefix "{prefix}"', flat(text))
+                self.assertIn(f'"{prefix}', script)
+        self.assert_rules(self.step, [
+            "A tier step and an escalation of the issue count as a round, too."])
+
+    def test_after_the_last_round_each_place_asks_the_operator(self):
+        self.assert_rules(read("issue-flow-worker/SKILL.md"), [
+            "There is no second one. If you return `blocked` for a technical reason, too, the PM sets "
+            "`status:blocked` when a repair round is left, and `status:needs-feedback` when none is "
+            "left.",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/SKILL.md"), "### C1 ", "  1c. "), [
+            "When no repair round is left, do not escalate: set `status:needs-feedback` and ask the "
+            "operator.",
+        ])
+        worker = read("issue-flow-pm/references/issue-worker.md")
+        blocked = next(x for x in worker.splitlines() if x.startswith("| `blocked` |"))
+        self.assertIn("When no repair round is left, set `status:needs-feedback` and ask the operator "
+                      "instead.", blocked)
+        self.assert_rules(read("issue-flow-pm/references/criteria.md"), [
+            "This is a repair round. When none is left, set `status:needs-feedback` and ask the "
+            "operator."])
+
+    def test_point_5_the_form_of_a_sentence_starts_no_round(self):
+        self.assert_rules(self.step, [
+            "**The form of a sentence is no acceptance criterion and starts no repair round.** A text "
+            "that gives a wrong or contradictory next step still blocks.",
+        ])
+
+    def test_the_settings_and_the_worker_know_the_new_words(self):
+        self.assert_rules(read("issue-flow-pm/references/session-config.md"), [
+            "`cards.py merge` reads this key from the base branch, so a member cannot add a path for "
+            "itself.",
+            "Each path must be below a folder `test` or `tests`. Another path stops `cards.py "
+            "merge` with one check."])
+        self.assert_rules(read("issue-flow-worker/SKILL.md"), [
+            "**Repair round on a new card.** Your brief has the lines `repairRound:` and `findings:`."])
+        self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
+            "When `<max>` rounds are used, make no card: set `status:needs-feedback` and ask the "
+            "operator."])
+
+
 class FailedCheckTest(TextCase):
     """What a failed check leads to, in each place that says it (12.29)."""
 
@@ -2478,22 +2648,18 @@ class FailedCheckTest(TextCase):
             "brief.**",
             "A decision is never a verdict: after a change of a criterion, the check that did not "
             "say `met` runs again, also on the same commit.",
-            "When the new text demands more than the old one, run both checks again. When it "
+            "When the new text demands more than the old one, run the same checks again, also one "
+            "that said `met`. When it "
             "demands less, a verdict that met the stricter text stays.",
             "**In three cases only, make a criterion narrower after a verdict.** No worker can "
             "build it as written. It would break something. Or it is wider than the rule of the "
             "issue that it tests. The reason stands on the issue and in the digest.",
             "When the rule demands a behavior that the code just does not have, never narrow the "
             "criterion.",
-            "**A rework round holds the criteria that failed, and nothing else.**",
+            "**A repair round holds the criteria that failed, and nothing else.**",
             "A side note of a checker becomes its own issue when it passes the filing gate, or a "
             "pending repair.",
-            "**A second rework round is allowed, once for each issue,** when one small named gap is "
-            "left and the repair is clear.",
-            "It is also allowed when only one checker names the gap. It comes before the "
-            "escalation. Both checks must be green on the new head. A card that started on "
-            "`strong` gets it, too.",
-            "**When a rework finds another path of the same rule,** the next findings ask for one "
+            "**When a repair finds another path of the same rule,** the next findings ask for one "
             "place that covers all paths.",
             "**A red base:** the fix of the base merges first. It does not wait for a member that "
             "calls what the fix changes (step 4). Then each waiting member merges the new base. Its "
@@ -2504,47 +2670,44 @@ class FailedCheckTest(TextCase):
         ])
 
     def test_a_failed_check_leads_to_the_same_step_everywhere(self):
-        # Each place names the three cases. A bare "otherwise" would also escalate the first one.
+        # Since 12.110, a failed check never escalates. It starts a repair round.
         for text in (self.step, between(self.worker, "## How the PM reacts", "## Why this")):
             self.assertNotRegex(text, r"(?i)otherwise\W+(→ )?\W*escalate")
         self.assert_rules(self.escalation, [
-            "When a new check of the same commit is enough (step 1c), run that check first. A "
-            "failure of the strong attempt goes to `status:blocked` by the count above.",
-            "the worker had its rework round, the re-check on the new head still finds one, and "
-            "the second rework round of step 1c is used or not allowed. When a new check of the "
-            "same commit is enough (step 1c), do not escalate.",
-            "It gets the rework rounds of step 1c like any other card, and the second one is its "
-            "last.",
-            "It gets no rework round and no second escalation.",
+            "There is one trigger, and no other: **the worker returns `blocked` for a technical "
+            "reason** (the `blocked` bullet above).",
+            "A failed check does not escalate either: it starts a repair round (step 1c). Each "
+            "escalation and each tier step counts as one repair round of the issue.",
+            "When its check fails, the next repair round starts, if one is left (step 1c).",
+            "`cards.py escalate` refuses a card on another provider.",
         ])
         self.assert_rules(self.skill, [
             "For an `unmet` or `unclear` criterion, first look whether a new check of the same "
             "commit is enough (step 1c). When it is not enough, the criterion goes back to the "
-            "worker. The rework rounds and the escalation of step 1c "
-            "hold here, too.",
+            "worker. The repair rounds of step 1c hold here, too.",
             "When a check has a finding, first look whether a new check of the same commit is "
             "enough (step 1c). Otherwise, do not send the member back: its PR is closed.",
         ])
         self.assert_rules(between(self.skill, "# Hard rules", "- **A deploy is done"), [
             "disputed makes it a product question. Stage C1 steps 1b and 1c have the exceptions.",
-            "When a new check of the same commit is not enough, a failed criteria check gets one "
-            "rework round. For one small named gap only, a second one follows (Stage C1 step 1c). "
-            "Both come before the escalation.",
+            "When a new check of the same commit is not enough, a failed criteria check starts a "
+            "repair round. `cards.py rework` counts the rounds and gives each one its model (Stage "
+            "C1 step 1c). After the last round, only the operator can allow more.",
         ])
         self.assert_rules(between(self.worker, "## How the PM reacts", "## Why this"), [
             "a re-check that still finds one → one of the three cases of SKILL.md C1 step 1c: a "
-            "new check of the same commit, the **second rework round** (once for each issue), or "
-            "the **escalation to the strong tier** (below)",
+            "new check of the same commit, the next repair round, or, after the last round, "
+            "`status:needs-feedback` and the question to the operator",
             "disputed → `needs-feedback`; wider than the rule of the issue → neither, correct the "
             "criterion: SKILL.md C1 step 1c)",
             "the same cases after a failed check",
             "The strong verdict goes through the same gate. When a new check of the same commit is "
-            "enough, run that check first. A failure is `status:blocked`, with no rework round.",
-            "Triggered only by a failed re-check when no rework round of SKILL.md C1 step 1c is "
-            "left, or by a technical `blocked`. When a new check of the same commit is enough "
-            "(SKILL.md C1 step 1c), a re-check does not trigger it.",
-            "A card that started on `strong` gets the same rework rounds and has no escalation: "
-            "then `status:blocked`.",
+            "enough, run that check first. When its check fails, the next repair round starts, if "
+            "one is left.",
+            "Triggered only by a technical `blocked`. A failed check starts a repair round instead "
+            "(SKILL.md C1 step 1c).",
+            "A card on `strong` or on another provider has no escalation: then `status:blocked`, when "
+            "a repair round is left.",
         ])
 
     def test_no_text_still_allows_only_one_round(self):

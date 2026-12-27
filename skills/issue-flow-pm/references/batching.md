@@ -38,7 +38,8 @@ python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --issue <m> --slug <slug> \
 ```
 
 Rework, checkpoint and escalation are new runs of the **same card**, on the same branch in
-the same worktree, so nothing is re-pointed between attempts. In a session of a card, each
+the same worktree, so nothing is re-pointed between attempts. Repair round 3 is a new card on that
+branch, which `cards.py rework` makes. In a session of a card, each
 further run is a new card in the same worktree
 ([headless-card.md](headless-card.md#send-a-worker-back)). A new card for an issue whose
 earlier card is gone (SKILL.md Phase 0 step 12) passes `--base <remote>/issue/<m>-<slug>`:
@@ -218,7 +219,7 @@ request has no gate. Everything else in the flow is unchanged.
      merge. Without the wait, the integration branch changes during that check.
 
    After the merge, read whether the text of the other member is still true. When it is not, send
-   that member back to its worker.
+   that member back to its worker with `cards.py rework --conflict`.
 3. `cards.py merge --issue <m> --card <id> --pr <pr> --check <card> [--check2 <card>] --title
    "<title>"`. It refuses unless the checks are green on the PR's head commit. It
    squash-merges with the subject `<title> (#<pr>)` and the body `[skip ci]`, completes the
@@ -255,8 +256,8 @@ request has no gate. Everything else in the flow is unchanged.
 4. When `cards.py merge` fails, read its message, repair the cause, and run the same command
    again: it does only the missing steps. Then tick the tracking checklist; launch any
    sequenced successor. Anything sent
-   back to the worker instead goes to the same card with `cards.py rework`. For a `blocked` card,
-   [issue-worker.md](issue-worker.md#rework-the-same-card-runs-again) has the other command.
+   back to the worker instead goes to the same card with `cards.py rework`, and a merge conflict with
+   `cards.py rework --conflict` ([issue-worker.md](issue-worker.md#rework-the-same-card-runs-again)).
 
 ## Batch gate checklist (PM, per batch — Stage C2)
 

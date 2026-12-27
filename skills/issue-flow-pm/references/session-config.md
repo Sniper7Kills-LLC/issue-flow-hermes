@@ -91,7 +91,10 @@ keeps only upstream keys, in the upstream format.
   | `pluginVersion` | The version that last ran this project under Hermes (see below). |
   | `modelLight` | The model of the `light` tier. Missing: `cards.py launch --tier light` and `cards.py step-up` fail. |
   | `modelStandard` | The model of the `standard` tier. Missing: `cards.py launch --tier standard`, `cards.py check --tier standard` and `cards.py step-up` fail. |
-  | `modelStrong` | The model of the `strong` tier. Missing: `cards.py launch --tier strong`, `cards.py check --tier strong` and `cards.py escalate` fail. |
+  | `modelStrong` | The model of the `strong` tier. Missing: `cards.py launch --tier strong`, `cards.py check --tier strong`, `cards.py escalate` and repair round 2 of `cards.py rework` fail. |
+  | `secondCheck` | Optional. The `model` and the `provider` of the second check, on another provider. |
+  | `designWorker` | Optional. The `model` and the `provider` of a design worker. Repair round 3 uses it, too. Missing: an issue has two repair rounds and not three. |
+  | `textPaths` | Optional. A list of files that count as texts, each by its exact path from the root. A member that changes only texts can merge with one check. Files that end in `.md` or `.rst` are texts without it. An example is a test that only asserts texts. Each path must be below a folder `test` or `tests`. Another path stops `cards.py merge` with one check. `cards.py merge` reads this key from the base branch, so a member cannot add a path for itself. A file `.issue-flow*` is never a text. The operator decides what goes in. |
 
   ```json
   { "pluginVersion": "<version>", "modelLight": "<model>", "modelStandard": "<model>", "modelStrong": "<model>" }

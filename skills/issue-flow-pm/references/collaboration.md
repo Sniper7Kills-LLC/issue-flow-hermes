@@ -193,8 +193,8 @@ Sweep by content, not by login: agents share a login. A filter on your own login
 "hold this" from another agent or from a person who uses that login.
 
 On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts
-wrote. You know them by their first line, such as `## Plan`, `worker launched:`, `checkpoint <k>:`
-or `escalated:`. Read every other comment, `finding:` included. Read the new comments of the parked
+wrote. You know them by their first line, such as `## Plan`, `worker launched:`, `checkpoint <k>:`,
+`repair round <k> of <max>:` or `escalated:`. Read every other comment, `finding:` included. Read the new comments of the parked
 cards (`WILL:`, `OPS:`, `AIBOX:`) too, also when the card is `done`: an answer comes back there.
 
 Read each new comment of your own status issue in full. Leave none out by its first words.
@@ -264,12 +264,14 @@ PM does three things, in this order:
    the source of truth, because the message is not durable and the worker may be replaced.
    When the correction changes what the issue demands, change the issue text first, its criteria
    included. Without the changed text and the comment of point 2 together, the next check
-   fails, and a rework round follows.
+   fails, and a repair round follows.
 2. Add the correction as a card comment, at most 2048 characters: what changed, what to do
    differently, and whether to keep or discard work already done. A running card:
    `hermes kanban --board <slug> comment <card> "<text>"` (and `reclaim` when it cannot
-   wait). A card in `review`: `cards.py rework` with the correction as the findings file. A
-   `blocked` card: `cards.py answer` with the correction as the text file.
+   wait). A card in `review`: `cards.py checkpoint`, with the correction in one line, or the link to
+   it, as `--remaining`. This is no repair round, because no check failed. A
+   `blocked` card: `cards.py answer` with the correction as the text file. When a check of the
+   card failed, use `cards.py rework` in place of both.
 
    After a change of the issue text, the comment also says:
    `Read the issue text again before your last commit.`
