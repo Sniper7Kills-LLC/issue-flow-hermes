@@ -157,8 +157,9 @@ The old card stays in `review` or `blocked`. Name it in the result.
 ## Make an auditor card or a scribe card
 
 An auditor card and a scribe card drive no browser. So a card makes them: an auditor card for a
-promotion and for a project review, a scribe card for a project review. The checkout and the brief
-are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill.
+promotion and for a project review, a scribe card for a project review. A card also makes the auditor
+card for [the audit of the parts](batching.md#the-audit-of-the-parts) of a batch. The checkout and the
+brief are the ones of that section, of SKILL.md, *Promotion to live*, or of the `project-review` skill.
 
 **Make a scribe card when the results that it reads are there.** These are the results of the
 explorer cards. After a later exploration, and for a re-run of the `project-review` skill, make a new

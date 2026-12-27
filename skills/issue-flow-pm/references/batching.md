@@ -66,10 +66,10 @@ branch that a `delegate_task` child runs the suite in
 ([worktrees.md](worktrees.md#suite-runs)). A fix worker is a card made by
 `cards.py launch --fix` (SKILL.md Stage C2 step 3).
 
-## What the members share is reserved before the first launch
+## Reserve what the members share before the first launch
 
-Members can need the next number, a heading in a shared file, or the name of a migration. Give each
-member its own before the first launch, also a member that starts later. Write it into the plan of
+Members can need the next number, a heading in a shared file, or the name of a migration. Before the
+first launch, give each member its own, also a member that starts later. Write it into the plan of
 the member and into the cross-check comment. The reservation needs no push. A heading that the PM
 pushes for a later member conflicts with the member that runs. A member that joins later gets the
 next free one.
@@ -198,10 +198,10 @@ request has no gate. Everything else in the flow is unchanged.
    checks start (SKILL.md Stage C1 step 1c). Check two members that change the same file one
    after the other: a conflict after the checks costs the checks again.
 
-   Before the merge, look at each other member that is handed in or in its checks. When it
+   Before the merge, look at each other member that waits for its checks or is in them. When it
    describes or calls what comes in, merge after its criteria check has its verdict. Without the
    wait, the integration branch changes under that check. After the merge, read whether the text of
-   the other member is still true. When it is not, send that back to its worker. A member that
+   the other member is still true. When it is not, send that member back to its worker. A member that
    changes the same file and waits for this merge is the one exception.
 3. `cards.py merge --issue <m> --card <id> --pr <pr> --check <card> [--check2 <card>] --title
    "<title>"`. It refuses unless the checks are green on the PR's head commit. It
@@ -277,8 +277,8 @@ Batch complete = every member `status:batched` or terminally parked.
    quietly suppresses the run again.
 3. **Batch review**, for each batch with more than one member. One subagent reviews the whole
    integration→dev diff for cross-member integration problems: interface drift between members,
-   duplicate migrations, conflicting config. Leave it out only for a single member, or for a diff
-   that is entirely one member's work. Then say so on the batch PR. Cheap — no CI involved. In an
+   duplicate migrations, conflicting config. Only when the batch has a single member, or when one
+   member wrote the entire diff, leave it out. Then say so on the batch PR. Cheap — no CI involved. In an
    unattended run it has the first claim on the small budget for children (SKILL.md, *Unattended
    run* point 3).
 4. CI failure → fix worker, a card launched with `cards.py launch --fix` on the tracking
@@ -320,7 +320,7 @@ Batch complete = every member `status:batched` or terminally parked.
 
    The one exception is an epic with a criterion that only a real machine can show. It stays open
    with `status:blocked` and a comment that lists the open steps. When Stage D uses the epic, set
-   this label after the deploy is verified. Never set it in place of `status:deploy-failed`. The
+   this label after Stage D has verified the deploy. Never set it in place of `status:deploy-failed`. The
    batch PR has no `Closes` line for it. When each step has its result on the issue, close the epic.
 
    With no operator, park the steps as an operator step (SKILL.md, *Unattended run* point 4).
@@ -349,7 +349,7 @@ of the members are green. When the batch is complete, it runs once, before the b
    Then wait for it with `cards.py wait --card <id>`.
 4. Read the verdict with `cards.py verify-verdict --card <id>`. Then remove the checkout with
    `git worktree remove .worktrees/audit`.
-5. Sort each finding. One that must be fixed goes to a fix worker (SKILL.md Stage C2 step 3)
+5. Sort each finding. One that cannot wait goes to a fix worker (SKILL.md Stage C2 step 3)
    before the batch PR is open. The CI run of the batch, or the suite run without CI, then tests
    the fix. It needs no second audit. One that can wait goes through the filing gate.
 6. Write on the batch PR what the audit found and what became of each finding.

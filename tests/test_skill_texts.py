@@ -940,8 +940,9 @@ class PmRunRulesTest(TextCase):
     def test_34_and_45_a_wrong_criterion_costs_no_rework_round(self):
         self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**",
                                   "  2. **Conflict vs the integration branch**"), [
-            "first look at *What a failed check leads to* below. A new check of the same commit "
-            "can be enough. Otherwise, send the member back to the worker",
+            "first look at *What a failed check leads to* below. When a new check of the same "
+            "commit is enough, run that check. When it is not enough, send the member back to the "
+            "worker for its **first rework round**.",
             "They come before a rework round. A criterion that was not exact needs a new check of "
             "the same commit, and no rework. So does one that the checker could not run.",
             "When another criterion of the same verdict truly fails, correct the text first. Then "
@@ -951,16 +952,17 @@ class PmRunRulesTest(TextCase):
             "do not pick one. Unless a new check of the same commit is enough (*What a failed "
             "check leads to*), the rework note states both. The worker then answers the stricter "
             "one with evidence.",
-            "first look again whether a new check of the same commit is enough (*What a failed "
-            "check leads to*). If it is not, and the same rules allow it, a **second rework "
-            "round** follows.",
+            "look again at *What a failed check leads to*. When a new check of the same commit is "
+            "enough, run that check, and do not escalate. When it is not enough and the rules "
+            "allow a **second rework round**, start that round. When it is not enough and the "
+            "rules allow no second round, escalate the issue to the strong tier.",
             "The third case of the next point is yours.",
             "In the third case the code already follows the rule, so it is no product question. "
             "Write the condition of the rule into the criterion",
         ])
         self.assert_rules(between(self.skill, "  1b. **Acceptance criteria gate.**", "  1c. "), [
-            "The one exception is a criterion that is wider than the rule of the issue that it "
-            "tests. Correct it as step 1c says.",
+            "The one exception to both is a criterion that is wider than the rule of the issue "
+            "that it tests. Correct it as step 1c says.",
         ])
         self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
             "any `unmet` or `unclear` criterion that is exact, and that the checker could run "
@@ -975,10 +977,10 @@ class PmRunRulesTest(TextCase):
             "step 1 and before a stack.**",
             "Its brief names the state of a system in real use: old data, changes by hand, a "
             "second run, a killed run.",
-            "Before step 1, a fix worker repairs each finding that must be fixed.",
+            "Before step 1, a fix worker repairs each finding that cannot wait.",
             "When the batch has one member, leave the audit out. When the members share no code "
             "and do not call each other, leave it out, too. Say on the batch PR what the audit "
-            "found, or why it was left out.",
+            "found, or why you left it out.",
         ])
         self.assertLess(self.gate.index(audit), self.gate.index("\n1. Open **one PR"))
         self.assert_rules(self.reference("batching.md", "## The audit of the parts"), [
@@ -988,6 +990,12 @@ class PmRunRulesTest(TextCase):
             "It needs no second audit.",
             "Then the batch PR has one line that names the reason.",
             "The audit does not replace the batch review.",
+        ])
+        # A PM that runs in a card makes the auditor card itself (12.89).
+        self.assert_rules(self.reference("headless-card.md",
+                                         "## Make an auditor card or a scribe card"), [
+            "A card also makes the auditor card for [the audit of the parts]"
+            "(batching.md#the-audit-of-the-parts) of a batch.",
         ])
 
     def test_the_audit_command_is_one_that_cards_py_accepts(self):
@@ -999,17 +1007,16 @@ class PmRunRulesTest(TextCase):
 
     def test_the_batch_review_is_nowhere_optional(self):
         self.assert_rules(self.gate, [
-            "2. **Batch review — for each batch with more than one member, and the choice is "
-            "recorded.**",
-            "Leave it out only for a single member, or for a diff that is entirely one member's "
-            "work.",
+            "2. **Batch review — for each batch with more than one member. Record the choice.**",
+            "Only when the batch has a single member, or when one member wrote the entire diff, "
+            "leave it out.",
             "A skipped step and a step that found nothing leave the same trace, which is none.",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
             "3. **Batch review**, for each batch with more than one member.",
-            "Leave it out only for a single member, or for a diff that is entirely one member's "
-            "work. Then say so on the batch PR.",
+            "Only when the batch has a single member, or when one member wrote the entire diff, "
+            "leave it out. Then say so on the batch PR.",
         ])
         for path in [SKILLS / "issue-flow-pm/SKILL.md", *sorted(self.REFERENCES.glob("*.md"))]:
             with self.subTest(file=path.name):
@@ -1021,8 +1028,8 @@ class PmRunRulesTest(TextCase):
             "The epic closes when its last child does, except an epic that stays open (below).",
             "**An epic with a criterion that only a real machine can show stays open.** Give it "
             "`status:blocked` and a comment that lists the open steps.",
-            "When Stage D uses the epic, set this label after the deploy is verified. Never set it "
-            "in place of `status:deploy-failed`.",
+            "When Stage D uses the epic, set this label after Stage D has verified the deploy. "
+            "Never set it in place of `status:deploy-failed`.",
             "When each step has its result on the issue, close the epic.",
             "Run it for a tracking issue that does not stay open, and for each member that you "
             "close by hand.",
@@ -1039,7 +1046,7 @@ class PmRunRulesTest(TextCase):
 
     def test_41_a_merge_waits_for_a_member_that_describes_what_comes_in(self):
         self.assert_rules(between(self.skill, "  4. Sweep for new comments on the PR", "  4b. "), [
-            "Then look at each other member that is handed in or in its checks. Does it describe "
+            "Then look at each other member that waits for its checks or is in them. Does it describe "
             "or call what comes in with this merge? When one does, wait for the verdict of its "
             "criteria check before you merge.",
             "The one exception is a member that changes the same file and waits for this merge "
@@ -1061,7 +1068,8 @@ class PmRunRulesTest(TextCase):
             "ran it. The verdict says so, too",
         ])
         self.assert_rules(self.reference("criteria.md", "## After a verdict"), [
-            "When it is refused to you, too, it stays refused, and the criterion stays `unclear`.",
+            "When the policy refuses the command to you, too, do not go around it. The criterion "
+            "then stays `unclear`.",
             "`The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the "
             "evidence that the PM ran it.`",
             "Add no opinion and no claim of the worker.",
@@ -1084,14 +1092,14 @@ class PmRunRulesTest(TextCase):
             "migration names. Do it also for a member that starts later.",
         ])
         self.assert_rules(self.reference(
-            "batching.md", "## What the members share is reserved before the first launch"), [
+            "batching.md", "## Reserve what the members share before the first launch"), [
             "Write it into the plan of the member and into the cross-check comment. The "
             "reservation needs no push.",
         ])
 
     def test_each_link_of_the_new_text_has_a_target(self):
         for link in ["batching.md#the-audit-of-the-parts",
-                     "batching.md#what-the-members-share-is-reserved-before-the-first-launch",
+                     "batching.md#reserve-what-the-members-share-before-the-first-launch",
                      "collaboration.md#corrections-reach-work-in-flight",
                      "criteria.md#after-a-verdict", "worktrees.md#suite-runs"]:
             name, _, anchor = link.partition("#")
@@ -1411,8 +1419,8 @@ class FailedCheckTest(TextCase):
             "say `met` runs again, also on the same commit.",
             "When the new text demands more than the old one, run both checks again. When it "
             "demands less, a verdict that met the stricter text stays.",
-            "**A criterion is made narrower after a verdict only in three cases.** It cannot be "
-            "built as written. It would break something. Or it is wider than the rule of the "
+            "**Make a criterion narrower after a verdict only in three cases.** No worker can "
+            "build it as written. It would break something. Or it is wider than the rule of the "
             "issue that it tests. The reason stands on the issue and in the digest.",
             "When the rule demands a behavior that the code just does not have, never narrow the "
             "criterion.",
@@ -1434,10 +1442,12 @@ class FailedCheckTest(TextCase):
         ])
 
     def test_a_failed_check_leads_to_the_same_step_everywhere(self):
-        self.assert_rules(self.step, [
-            "Otherwise, escalate the issue to the strong tier",
-        ])
+        # Each place names the three cases. A bare "otherwise" would also escalate the first one.
+        for text in (self.step, between(self.worker, "## How the PM reacts", "## Why this")):
+            self.assertNotRegex(text, r"(?i)otherwise\W+(→ )?\W*escalate")
         self.assert_rules(self.escalation, [
+            "When a new check of the same commit is enough (step 1c), run that check first. A "
+            "failure of the strong attempt goes to `status:blocked` by the count above.",
             "the worker had its rework round, the re-check on the new head still finds one, and "
             "the second rework round of step 1c is used or not allowed. When a new check of the "
             "same commit is enough (step 1c), the trigger does not fire.",
@@ -1459,10 +1469,14 @@ class FailedCheckTest(TextCase):
             "Both come before the escalation.",
         ])
         self.assert_rules(between(self.worker, "## How the PM reacts", "## Why this"), [
-            "a re-check that still finds one → a **second rework round**, once for each issue, only "
-            "when one small named gap is left and the repair is clear; otherwise → **escalate to "
-            "the strong tier** (below)",
-            "the same rework rounds, then escalation",
+            "a re-check that still finds one has three cases: a new check of the same commit is "
+            "enough → run that check, and do not escalate; it is not enough, one small named gap "
+            "is left and the repair is clear → a **second rework round**, once for each issue; it "
+            "is not enough and the rules allow no second round → **escalate to the strong tier** "
+            "(below)",
+            "the same cases after a failed check",
+            "The strong verdict goes through the same gate, with a new check of the same commit "
+            "when that is enough; a failure is `status:blocked`, with no rework round.",
             "Triggered only by a failed re-check when no rework round of SKILL.md C1 step 1c is "
             "left, or by a technical `blocked`. When a new check of the same commit is enough "
             "(SKILL.md C1 step 1c), a re-check does not trigger it.",
