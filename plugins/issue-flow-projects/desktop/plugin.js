@@ -2057,6 +2057,7 @@ function useMoves(api, load, alive) {
 function LocalMove({ project, api, machines, moves, active }) {
   const { slug } = project
   const [choice, choose] = useState('')
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef(false)
   const status = moves.states[slug]
@@ -2065,18 +2066,20 @@ function LocalMove({ project, api, machines, moves, active }) {
   async function confirm() {
     if (pending.current) return
     pending.current = true
+    setSaving(true)
     setError('')
     try {
       await moves.nameOwner(slug, choice)
     } catch (e) {
       pending.current = false
+      setSaving(false)
       setError(messageOf(e, 620000))
     }
   }
   if (owners.some(r => r.machine === choice)) return div(moveStyle,
     div(S.title, `Name ${choice} as the owner of ${slug}? This machine then only shows it.`),
     h(ErrorBox, { text: error }),
-    div(S.row, btn('Confirm', confirm, pending.current), sbtn('Cancel', () => choose(''), pending.current)))
+    div(S.row, btn('Confirm', confirm, saving), sbtn('Cancel', () => choose(''), saving)))
   return div(S.group,
     h(MovePanel, { project, api, machines, moves, active }),
     owners.map(({ machine }) => h('div', { key: machine, style: moveStyle },

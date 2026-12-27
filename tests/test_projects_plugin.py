@@ -1892,6 +1892,10 @@ class Bundle(unittest.TestCase):
         self.assertIn("SDK.fetchJSON(", self.js)
         self.assertIn("Card", out["used"]["components"])
 
+    def test_the_project_table_scrolls_inside_a_narrow_page(self):
+        self.assertTrue('className: "ifp-projects-scroll"' in self.js)
+        self.assertRegex(self.css, r"\.ifp-projects-scroll\s*\{[^}]*overflow-x: auto;")
+
     def test_style_uses_theme_variables_for_colours(self):
         self.assertIn("var(--color-border)", self.css)
         self.assertNotRegex(self.css, r"#[0-9a-fA-F]{3,8}\b")

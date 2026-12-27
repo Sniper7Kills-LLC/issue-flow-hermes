@@ -2623,6 +2623,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   line('Name lab as the owner of widgets? This machine then only shows it.')
   await click('Cancel'); assert.deepEqual(posts(dual), [])
   await click('It runs on lab'); await twice('Confirm')
+  assert.ok(buttonDisabled('Confirm') && buttonDisabled('Cancel'))
   const ownerPath = '/projects/widgets/owner'
   assert.deepEqual(posts(dual), [['POST', ownerPath, { owner: 'lab' }]])
   const remote = w('widgets', 'acme', { owner: 'lab' })

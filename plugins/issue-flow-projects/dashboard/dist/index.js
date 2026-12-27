@@ -248,14 +248,14 @@
     return h(C.Card, null,
       h(C.CardHeader, null, h(C.CardTitle, null, props.client + " (" + props.projects.length + ")")),
       h(C.CardContent, null,
-        h("table", { className: "ifp-table" },
+        h("div", { className: "ifp-projects-scroll" }, h("table", { className: "ifp-table" },
           h("thead", null, h("tr", null,
             ["Project", "Repository", "Board", "Cards by status", "Discord channel", ""].map(function (name, i) {
               return h("th", { key: i }, name);
             }))),
           h("tbody", null, props.projects.map(function (p) {
             return h(ProjectRow, { key: p.slug, project: p, onChanged: props.onChanged });
-          }))),
+          })))),
         props.hasMachine || props.projects.some(otherOwner)
           ? h("p", { className: "text-sm text-muted-foreground" },
               "A project that runs on another machine is shown here only by name. Open the Projects page of the " +

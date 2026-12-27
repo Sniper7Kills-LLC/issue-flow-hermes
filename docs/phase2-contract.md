@@ -11897,8 +11897,11 @@ If both machines own a project, the row shows the texts below. It omits them dur
 
 - `<machine> has this project, too, and both count as owner. Two PMs can work on it.`
 - `It runs on <machine>` asks `Name <machine> as the owner of <slug>? This machine then only shows it.`
-  Confirmation sends `POST /projects/{slug}/owner` once. The row then names that machine.
+  `Cancel` sends nothing. `Confirm` sends `POST /projects/{slug}/owner` once. The row then names that machine and shows each warning.
 - `When it runs here, move it from <machine> to this machine: name <machine> first, then use Bring to this machine.`
+
+At 400 pixels and at full width, the tables scroll within the page if necessary. The panel wraps long text.
+The page uses theme colors and labels each control. It treats replies as text, not HTML.
 
 **Tests.** In `tests/test_projects_plugin.py`, `DashboardOwner` checks the cells and lines with and without a saved machine.
 `DesktopHalf` uses Node and the fake SDK. It checks the rows, choices, preview texts and refusals.

@@ -689,10 +689,22 @@ python3 $P discord channels
 
 ### Two machines
 
-A project has one owner: the machine whose PM and board work on it. `projects.py transfer` moves
-a project to another machine. One machine runs the whole transfer and reaches the other one over
-SSH. The other machine needs no key. The names below are examples: `thebeast` is the other
-machine, `widgets` is the project.
+A project has one owner: the machine whose PM and board work on it. Open **Projects** in the
+desktop app or the Webapp. Each row names the machine. The web dashboard only shows the name.
+In these examples, the other machine is `thebeast` and the project is `widgets`.
+
+After setup (below), use the page on the machine with the saved SSH connection. Only that machine needs a key.
+
+- **Two owners:** If both machines claim `widgets`, check which PM must work on it. Choose **It runs on thebeast**
+  and confirm to name that machine as owner. This does not move the files. If the project must run here,
+  name `thebeast` first. Then choose **Bring to this machine**.
+- **Move:** Choose **Move to another machine** and select the destination. For the return trip, choose
+  **Bring to this machine**. Select **Show what will happen**. Check the branches and the files, commits
+  and cards that stay behind. The new machine gets a new board. Copy files such as `.env` separately.
+  Choose **Move the project**, then **Confirm**.
+- **Check the result:** You can close the page during the move. Open it again to see the current step.
+  If the move stops, fix the problem and choose **Continue**. After the handover, restart the gateways
+  that the page names, in the order shown. To undo a finished move, move the project back.
 
 Before the first transfer, do these steps in this order.
 
@@ -708,7 +720,8 @@ Before the first transfer, do these steps in this order.
    `projects.py` on the other machine, `transfer` stops.
 
 2. **A project that was moved by hand.** Do this after step 1 and before the first transfer. On
-   the machine that does not run the project any more, run these commands. Run `set` once for each
+   the machine that does not run the project any more, use **It runs on thebeast** if the connection is ready.
+   Otherwise use these commands. Run `set` once for each
    such project. `<machine>` is the id of the machine that runs the project now:
 
    ```bash
@@ -751,7 +764,7 @@ Before the first transfer, do these steps in this order.
    python3 $P settings set --key discord.guildId --value <server id>
    ```
 
-5. **Look first, then transfer.** Run these commands on the machine that calls:
+5. **Look first, then transfer.** Use the page as above or run these commands on the machine that calls:
 
    ```bash
    P=~/.hermes/issue-flow/projects.py
