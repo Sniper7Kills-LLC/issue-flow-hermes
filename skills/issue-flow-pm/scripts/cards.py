@@ -1049,6 +1049,24 @@ def text_paths(ctx, base):
     return paths
 
 
+def changed_files(ctx, pr, base):
+    """Return the fields of `git diff --raw -z` for the pull request, or [] when git cannot tell.
+
+    A merged pull request gives the list that it had while it was open.
+    """
+    if pr["state"] == "MERGED":
+        # The base branch can hold the head by now. Its state before the merge is the first parent.
+        merge = pr["mergeSha"]
+        # A fast-forward makes no commit of its own, so its parent can be a commit of the member.
+        if (not merge or ctx.git_ok("merge-base", "--is-ancestor", merge, pr["headSha"]).returncode == 0
+                or ctx.git_ok("rev-parse", "-q", "--verify", f"{merge}^1").returncode != 0):
+            return []
+        base = f"{merge}^1"
+    # Without renames, a script that becomes a text still shows as a deleted script.
+    return ctx.git("merge", "diff", "--raw", "-z", "--no-renames", "--no-relative",
+                   "--ignore-submodules=none", f"{base}...{pr['headSha']}").split("\0")[:-1]
+
+
 def require_texts(ctx, pr, remote):
     """Fail when the pull request changes a file that is no text (contract 12.110)."""
     base = f"refs/remotes/{remote}/{pr['base']}"
@@ -1057,9 +1075,10 @@ def require_texts(ctx, pr, remote):
     if ctx.git_ok("cat-file", "-e", f"{pr['headSha']}^{{commit}}").returncode != 0:
         ctx.git("merge", "fetch", "-q", remote, f"refs/heads/{pr['branch']}")
     named = text_paths(ctx, base)
-    # Without renames, a script that becomes a text still shows as a deleted script.
-    fields = ctx.git("merge", "diff", "--raw", "-z", "--no-renames", "--no-relative",
-                     "--ignore-submodules=none", f"{base}...{pr['headSha']}").split("\0")
+    fields = changed_files(ctx, pr, base)
+    if not fields:
+        fail("merge", f"pull request #{pr['number']} gives no list of changed files, so this "
+                      "member needs the second check")
     for info, name in zip(fields[::2], fields[1::2]):
         # A link, a submodule and an executable file have another mode, whatever their name is.
         plain = set(info.lstrip(":").split()[:2]) <= {"000000", "100644"}

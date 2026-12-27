@@ -2064,7 +2064,8 @@ class MemberCase(CardExtras, CardsTest):
         # `trusted_text.py` reads the remotes. That call has no `-C`.
         calls = [e["argv"][3:] for e in events if e["event"] == "start" and "/" not in e["sid"]
                  and e["argv"][1:] != ["remote", "-v"]]
-        reads = ("fetch", "merge-tree", "show-ref", "diff", "show", "cat-file")
+        reads = ("fetch", "merge-tree", "show-ref", "diff", "show", "cat-file", "rev-parse",
+                 "merge-base")
         return [argv for argv in calls if argv[0] not in reads]
 
     def merges(self):
@@ -4425,8 +4426,100 @@ class OneCheckTest(MemberCase):
         self.assertEqual(self.merge(checks=self.CHECK).returncode, 1)
         self.set_forge(fail_on=None)
         self.assertEqual(git(self.project, "ls-remote", "--heads", "origin", BRANCH), "")
-        self.assertEqual(self.merged(checks=self.CHECK), self.output())
+        # The false forge makes no commit, so the test makes the one of the merge.
+        sha = self.land("squash")
+        self.assertEqual(self.merged(checks=self.CHECK), self.output(mergeSha=sha))
         self.assertEqual(len(self.merges()), 1)
+
+    def two_commits(self, first, second):
+        """Put a new head on the branch of the member: one commit for each file."""
+        self.change(first)
+        (self.writer / second).write_text("text\n")
+        git(self.writer, "add", "-f", second)
+        self.push_head()
+
+    def land(self, how):
+        """Merge the head into the base branch as a person does. Return the merge commit."""
+        git(self.writer, "fetch", "-q", "origin")
+        git(self.writer, "checkout", "-q", "--detach", f"origin/{self.BASE}")
+        if how == "merge":
+            git(self.writer, "merge", "-q", "--no-ff", "-m", "merge", self.head)
+        elif how == "squash":
+            git(self.writer, "merge", "-q", "--squash", self.head)
+            git(self.writer, "commit", "-q", "-m", "squash")
+        elif how == "rebase":
+            git(self.writer, "cherry-pick", f"origin/{self.BASE}..{self.head}")
+        else:
+            git(self.writer, "merge", "-q", "--ff-only", self.head)
+        git(self.writer, "push", "-q", "origin", f"HEAD:refs/heads/{self.BASE}")
+        sha = git(self.writer, "rev-parse", "HEAD")
+        self.set_pr(state="MERGED", draft=False, mergeSha=sha)
+        return sha
+
+    def assert_same_list_after(self, how):
+        """A merged pull request gives the list of the open one, without the files of others."""
+        self.two_commits("install.sh", "a.md")
+        self.base_file("other.sh", "echo a\n")
+        self.refused("install.sh")
+        self.land(how)
+        self.refused("install.sh")
+        # The next commit on the base branch changes nothing.
+        self.base_file("later.sh", "echo a\n")
+        self.refused("install.sh")
+
+    def assert_texts_pass_after(self, how):
+        self.two_commits("b.md", "a.md")
+        self.base_file("other.sh", "echo a\n")
+        sha = self.land(how)
+        self.assertEqual(self.merged(checks=self.CHECK), self.output(mergeSha=sha))
+        self.assertEqual(self.merges(), [])
+
+    def test_a_merge_commit_hides_no_file(self):
+        self.assert_same_list_after("merge")
+
+    def test_a_squash_hides_no_file(self):
+        self.assert_same_list_after("squash")
+
+    def test_a_rebase_hides_no_file(self):
+        self.assert_same_list_after("rebase")
+
+    def test_texts_pass_after_a_merge_commit(self):
+        self.assert_texts_pass_after("merge")
+
+    def test_texts_pass_after_a_squash(self):
+        self.assert_texts_pass_after("squash")
+
+    def test_texts_pass_after_a_rebase(self):
+        self.assert_texts_pass_after("rebase")
+
+    def no_list(self):
+        self.assert_refused("pull request #34 gives no list of changed files, so this member needs "
+                            "the second check", checks=self.CHECK)
+
+    def test_an_empty_list_is_never_texts_only(self):
+        self.two_commits("install.sh", "a.md")
+        self.land("fast-forward")
+        self.set_pr(state="OPEN", mergeSha=None)
+        self.no_list()
+
+    def test_a_fast_forward_gives_no_list(self):
+        # Its first parent is a commit of the member, so the list would lack `install.sh`.
+        self.two_commits("install.sh", "a.md")
+        self.land("fast-forward")
+        self.no_list()
+
+    def test_a_merged_pull_request_without_a_known_merge_commit_gives_no_list(self):
+        self.change("a.md")
+        self.land("squash")
+        for sha in (None, "e" * 40):
+            with self.subTest(sha=sha):
+                self.set_pr(mergeSha=sha)
+                self.no_list()
+
+    def test_two_checks_need_no_list(self):
+        self.two_commits("install.sh", "a.md")
+        sha = self.land("fast-forward")
+        self.assertEqual(self.merged(), self.output(mergeSha=sha))
 
 
 if __name__ == "__main__":
