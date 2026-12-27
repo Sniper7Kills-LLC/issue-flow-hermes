@@ -2819,6 +2819,38 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(count(release), 0)
   }
 
+  // The list of machines cannot be read again. The page keeps the list that it had, and asks those machines.
+  const unread = async (host, owner = 'local') => {
+    await answer(host, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner })] })
+    await click('Refresh', 0)
+    await reply(host, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner })] })
+    await fail(host, '/machines', new Error('offline'))
+  }
+  for (const direction of [{}, reverse]) {
+    const moving = await row('local', machines, { ...running, ...direction })
+    await unread(moving); steps()
+    await poll(moving, { ...running, ...direction }); steps()
+
+    const kept = await row('local', machines, written({ ...stopped, ...direction }))
+    await click('Continue'); await refuse(kept, failed.message)
+    await reply(kept, path, written({ ...failed, ...direction, step: 'inspect' }))
+    await reload(kept, 'local', silent)
+    await unread(kept)
+    assert.equal(count(release), 1)
+    line('This run changed nothing.'); line(failed.message)
+    await reply(kept, lab, silent)
+    line('lab did not answer, so the page cannot say whether it has the same projects.')
+    assert.deepEqual([count(release), count(both)], [1, 0])
+    await unread(kept); await reply(kept, lab, owned)
+    assert.deepEqual([count(release), count(both)], [0, 1])
+  }
+  const far = await row('lab')
+  await unread(far, 'lab'); assert.ok(hasButton(bring))
+  // Without a first list there is nothing to keep.
+  const blank = await loaded([w('widgets', 'acme')])
+  await fail(blank, '/machines', new Error('offline'))
+  assert.ok(!hasButton(move) && !pending(blank, lab))
+
   // An object of JavaScript has these names already. Each is the slug of the project and of its client here.
   for (const slug of ['constructor', 'toString', '__proto__']) {
     const where = '/projects/' + slug + '/transfer'

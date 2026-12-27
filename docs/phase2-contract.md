@@ -12115,6 +12115,10 @@ It goes away when a move succeeds, when the other machine answers, or when the r
 If the answer says that the other machine owns the project, the row shows the texts above instead.
 The page knows this only while it is open, because the state file has only the last run.
 
+**The list of machines.** When a later read of `GET /machines` fails, the page keeps the list that it had. So each row, its steps and its texts stay.
+The page then asks each machine of that list for its projects, as after a good read.
+When the first read fails, the page has no list, and the rows have no control for a move.
+
 **Names.** In the desktop half, each lookup by the slug of a project or of a client is a `Map`.
 A plain object already has a member `constructor`.
 There a project or a client named `constructor`, `toString` or `__proto__` works like each other one.
@@ -12136,4 +12140,6 @@ It checks each failure, a stop, a second failure, both directions, restart order
 It checks the order of the two texts and the open question on the owner.
 In both directions it checks a stop in `release`, then a `Continue` that fails while the other machine does not answer.
 There it checks what keeps the sentence on two owners and what ends it.
+In both directions it checks a later `GET /machines` that fails: the steps of a move that runs stay, and so does the sentence on two owners.
+It checks that a first `GET /machines` that fails gives no control for a move.
 It checks a move and the choice of an owner for `constructor`, `toString` and `__proto__`, with and without a warning.

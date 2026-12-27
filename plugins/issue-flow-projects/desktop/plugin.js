@@ -2880,15 +2880,17 @@ function ProjectsPage({ api }) {
   useEffect(() => {
     if (tab !== 'projects' || !registryStamp) return
     let current = true
+    const ask = saved => { for (const { id } of saved) moves.readReport(id) }
     moves.clearReports()
     api.call('GET', '/machines', undefined, LIST_MS).then(
       data => {
         if (!current) return
         const saved = data.machines || []
         setMachines(saved)
-        for (const { id } of saved) moves.readReport(id)
+        ask(saved)
       },
-      () => { if (current) setMachines(null) })
+      // Without the older list the rows would lose their steps and the texts on two owners.
+      () => { if (current) ask(machines || []) })
     return () => { current = false }
   }, [tab, registryStamp])
   const groups = new Map() // a client can have the name of a member of every object, for example `constructor`
