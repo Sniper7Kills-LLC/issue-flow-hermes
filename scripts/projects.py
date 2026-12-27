@@ -12,7 +12,7 @@
                                         [--notify-target T|none]
     projects.py [--hermes-home DIR] set --slug S --owner local|MACHINE
     projects.py [--hermes-home DIR] transfer --slug S (--to MACHINE | --from MACHINE) [--dest DIR]
-                                        [--as NAME] [--dry-run]
+                                        [--as NAME] [--continue] [--dry-run]
     projects.py [--hermes-home DIR] transfer-status --slug S
     projects.py [--hermes-home DIR] machine-projects --machine MACHINE
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
@@ -59,11 +59,13 @@ another owner refuses each write to its entry, its clone and its channel. These 
 `set --owner`, `request`, `parked answer`, `transfer`, and the internal `transfer-step`.
 
 `transfer` (contract 12.23) moves a project to or from a saved SSH machine. It runs the other half there as
-the internal command `transfer-step` of the installed projects.py. A second run continues after a failure.
+the internal command `transfer-step` of the installed projects.py. A second run continues after a failure. With
+`--continue` it also takes the `--dest` and `--as` of the run that failed or stopped (contract 12.106).
 Before each step and at its end, a move writes its state to `<hermes home>/issue-flow/transfers/<slug>.json` (contract
 12.91). `transfer-status` prints that state. `machine-projects` prints the slugs in the registry of a saved SSH
 machine, and which of them that machine owns. Both only read. While a move runs on this machine, `set` and `remove` of
-the project are refused (contract 12.95).
+the project are refused (contract 12.95). `list` and `machine-projects` give the `key` of each project, because two
+machines can use one slug for two projects. `remove` deletes the state of the last move (contract 12.106).
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
 over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`.
@@ -1195,16 +1197,45 @@ def remote_key(url):
     return host, (path.lower() if host == "github.com" else path)
 
 
+def plain_url(url):
+    """The text of a remote URL without a slash or `.git` at the end."""
+    url = url.strip().rstrip("/")
+    return url[:-4] if url.endswith(".git") else url
+
+
 def same_url(a, b):
     """True when two remote URLs name the same repository. `git@host:owner/repo.git`,
     `ssh://git@host/owner/repo` and `https://host/owner/repo` are the same repository."""
-    def norm(u):
-        u = u.strip().rstrip("/")
-        return u[:-4] if u.endswith(".git") else u
-    if norm(a) == norm(b):
+    if plain_url(a) == plain_url(b):
         return True
     key_a, key_b = remote_key(a), remote_key(b)
     return key_a is not None and key_a == key_b
+
+
+def project_key(entry):
+    """The identity of a project (contract 12.106), or None when its clone or its entry does not give it.
+
+    It has 16 characters and names no repository. The registry does not hold the host, so the clone gives the
+    address. The address is read as `same_url` reads it: equal addresses always give equal keys.
+    """
+    try:
+        path = Path(entry["path"])
+        kind, board = entry["forge"]["type"], entry["board"]
+        origin = origin_url(path) if is_git_repo(path) else None
+        if not (origin and kind and board):
+            return None
+        # A local path has no host. Its whole text counts, as in `same_url`.
+        host, name = remote_key(origin) or ("", plain_url(origin))
+        owner, _, repo = name.rpartition("/")
+        text = "\n".join((kind, host, owner, repo, board)).lower()
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    except (ProjectsError, OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def is_key(value):
+    """True for a text that `project_key` can give. The value can come from another machine or from a file."""
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{16}", value) is not None
 
 
 def clone_repository(url, dest):
@@ -3864,7 +3895,7 @@ def with_state(entries):
 
 
 def cmd_list(home, args):
-    entries = [dict(e, owner=owner_of(e)) for e in load_registry(home)["projects"]
+    entries = [dict(e, owner=owner_of(e), key=project_key(e)) for e in load_registry(home)["projects"]
                if not args.client or e.get("client") == args.client]
     return {"projects": with_state(with_cards(home, entries, args.parked) if args.cards or args.parked
                                    else entries)}
@@ -4418,7 +4449,7 @@ def inspect_source(home, request):
     return {"origin": url_without_user(origin_url(path)), "given": owner == target, "push": push,
             "project": {**{key: entry.get(key) for key in ("client", "board", "discordChannel", "notifyTarget")},
                         **{key: entry[key] for key in TRANSFER_KEYS if key in entry}},
-            "values": taken_values(entry),
+            "values": taken_values(entry), "key": project_key(entry),
             "left": {"dirty": dirty, "detached": detached, "cards": [c["id"] for c in cards]}, "warnings": warnings}
 
 
@@ -4622,16 +4653,22 @@ def cmd_transfer(home, args):
 
     if args.to is None:
         source, target, ends = there, here, (other, "local")
-        name = check_machine(short_host_name() if args.as_name is None else args.as_name)
-        if name == "local":
-            raise ProjectsError("the name 'local' means the machine itself; give another name with --as")
+        if args.dest:       # stored for --continue, which can run in another folder
+            args.dest = given_folder(args.dest)
     else:
-        source, target, ends, name = here, there, ("local", other), check_machine(other)
+        source, target, ends = here, there, ("local", other)
+    # With --continue, the stored --as can be the name, so an older move decides about the default one.
+    name = None if args.go_on and args.as_name is None else target_name(args)
 
     if args.dry_run:
-        return run_move(args, slug, source, target, ends, name, lambda step, side: None)
+        if args.go_on:
+            take_stored_options(home, args, slug, ends)
+        return run_move(args, slug, source, target, ends, name or target_name(args), lambda step, side, key=None: None)
     with transfer_lock(home, slug):
-        record = MoveRecord(home, slug, ends)
+        if args.go_on:      # with the lock, so that no other move changes the file now
+            take_stored_options(home, args, slug, ends)
+        name = name or target_name(args)
+        record = MoveRecord(home, slug, ends, args)
         try:
             out = run_move(args, slug, source, target, ends, name, record.enter)
         except ProjectsError as error:
@@ -4641,11 +4678,29 @@ def cmd_transfer(home, args):
         return out
 
 
+def target_name(args):
+    """The name that the source stores as the new owner."""
+    if args.to is not None:
+        return check_machine(args.to)
+    name = check_machine(short_host_name() if args.as_name is None else args.as_name)
+    if name == "local":
+        raise ProjectsError("the name 'local' means the machine itself; give another name with --as")
+    return name
+
+
+def given_folder(text):
+    """A folder of this machine as it was given. A relative one gets the current folder in front."""
+    return text if text.startswith(("/", "~")) else str(absolute(text))
+
+
 def run_move(args, slug, source, target, ends, name, enter):
-    """Run the steps of a transfer and return its output. `enter(step, side)` is called before each step."""
+    """Run the steps of a transfer and return its output.
+
+    `enter(step, side)` is called before each step. The second call also has the key of the project on the source.
+    """
     enter("inspect", "source")
     found = source("inspect", {"side": "source", "slug": slug, "target": name})
-    enter("inspect", "target")
+    enter("inspect", "target", found.get("key"))
     checked = target("inspect", {"side": "target", "slug": slug, "origin": found["origin"],
                                  "board": found["project"]["board"], "given": found["given"]})
     out = {"slug": slug, "from": ends[0], "to": ends[1]}
@@ -4740,20 +4795,26 @@ def refuse_during_move(home, slug):
 class MoveRecord:
     """The file that says which step of a move runs. A write that fails becomes a warning of the move."""
 
-    def __init__(self, home, slug, ends):
+    def __init__(self, home, slug, ends, args):
+        self.home = home
         self.path = move_path(home, slug)
         self.problem = None
+        self.source_key = None
         self.data = {"version": 1, "slug": slug, "from": ends[0], "to": ends[1], "state": "running",
-                     "step": None, "side": None, "startedAt": now(), "at": None, "message": None, "result": None}
+                     "step": None, "side": None, "startedAt": now(), "at": None, "message": None, "result": None,
+                     "key": None, "dest": args.dest, "as": args.as_name}
 
     def write(self, **changes):
-        self.data.update(changes, at=now())
+        # A project that comes to this machine has no entry here before the step `take`. Then the key of the source counts.
+        self.data.update(changes, at=now(), key=local_key(self.home, self.data["slug"]) or self.source_key)
         try:
             write_json_atomic(self.path, self.data)
         except OSError as error:
             self.problem = f"the state of the move cannot be written to {self.path}: {error.strerror}"
 
-    def enter(self, step, side):
+    def enter(self, step, side, key=None):
+        if is_key(key):
+            self.source_key = key
         self.write(step=step, side=side)
 
     def finish(self, out, here):
@@ -4772,11 +4833,55 @@ def read_move(home, slug):
     return read_json_object(path, "the state of the move") if path.exists() else None
 
 
+def local_key(home, slug):
+    """The key of the project of this slug in the registry here, or None."""
+    try:
+        return project_key(find(load_registry(home), slug))
+    except ProjectsError:
+        return None
+
+
+def of_another_project(home, slug, stored):
+    """True when the state file is of an earlier project with the same slug (contract 12.106).
+
+    A file of an older version has no key, and a slug can have no entry here. Then nothing can be compared.
+    """
+    key = local_key(home, slug) if is_key(stored.get("key")) else None
+    return key is not None and key != stored["key"]
+
+
+def take_stored_options(home, args, slug, ends):
+    """Give `args` the stored --dest and --as of a move with the same ends that failed or stopped (contract 12.106).
+
+    An option of the command line wins. The caller of a real move holds the lock, so `running` means `stopped` there.
+    """
+    try:
+        stored = (move_state if args.dry_run else read_move)(home, slug) or {}
+    except ProjectsError:       # the move writes over a file that cannot be read
+        return
+    wanted = ("failed", "stopped") if args.dry_run else ("failed", "running")
+    if (stored.get("state") not in wanted or (stored.get("from"), stored.get("to")) != ends
+            or of_another_project(home, slug, stored)):
+        return
+    if args.dest is None and isinstance(stored.get("dest"), str):
+        args.dest = stored["dest"]
+    if args.as_name is None and isinstance(stored.get("as"), str):
+        args.as_name = stored["as"]
+
+
 def cmd_transfer_status(home, args):
     slug = check_name(args.slug, "slug")
+    stored = move_state(home, slug)
+    if stored is None or of_another_project(home, slug, stored):
+        return {"slug": slug, "state": "none"}
+    return stored
+
+
+def move_state(home, slug):
+    """The stored state of the last move, with `stopped` for one that nobody runs any more. None without a file."""
     stored = read_move(home, slug)
     if stored is None:
-        return {"slug": slug, "state": "none"}
+        return None
     if stored.get("state") != "running":
         return stored
     stopped = {"state": "stopped", "message": MOVE_STOPPED}
@@ -4796,10 +4901,14 @@ def cmd_transfer_status(home, args):
         os.close(fd)
 
 
-# Runs on the other machine. It only reads, and only the slug and the owner of an entry leave that machine. It reads
-# the file itself, so the version of projects.py there does not matter.
-REMOTE_PROJECTS = r'''
-import json, os
+# Runs on the other machine. It only reads, and only the slug, the owner and the key of an entry leave that machine. It
+# reads the file itself, so the version of projects.py there does not matter.
+REMOTE_PROJECTS = "\n\n".join([
+    "import hashlib, json, os, re, subprocess\nfrom pathlib import Path\nfrom urllib.parse import urlsplit",
+    f"AFTER_URL = {AFTER_URL!r}\n\n\nclass ProjectsError(Exception):\n    pass\n",
+    *(inspect.getsource(part) for part in (scrub, git_bin, run, remote_host, remote_key, plain_url, origin_url,
+                                           is_git_repo, project_key)),
+    r'''
 home = os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
 path = os.path.join(home, "issue-flow", "projects.json")
 try:
@@ -4809,25 +4918,25 @@ try:
             data = json.load(handle)
         if data["version"] != 1:
             raise ValueError
-        projects = [{"slug": entry["slug"], "owned": (entry.get("owner") or "local") == "local"}
-                    for entry in data["projects"]]
+        projects = [{"slug": entry["slug"], "owned": (entry.get("owner") or "local") == "local",
+                     "key": project_key(entry)} for entry in data["projects"]]
     print(json.dumps({"ok": True, "projects": projects}))
 except Exception:
     print(json.dumps({"ok": False}))
-'''
+'''])
 
 
 def machine_projects(machine):
-    """[{"slug", "owned"}] of the registry of a saved machine. Raises RemoteError."""
+    """[{"slug", "owned", "key"}] of the registry of a saved machine. Raises RemoteError."""
     answer = remote_json(machine, REMOTE_PROJECTS, {})
     if answer.get("ok") is False:
         raise RemoteError("the registry of the machine cannot be read")
     rows = answer.get("projects")
     if not isinstance(rows, list) or not all(
             isinstance(row, dict) and isinstance(row.get("slug"), str) and NAME.match(row["slug"])
-            and isinstance(row.get("owned"), bool) for row in rows):
+            and isinstance(row.get("owned"), bool) and (row.get("key") is None or is_key(row["key"])) for row in rows):
         raise RemoteError(NO_ANSWER)
-    return [{"slug": row["slug"], "owned": row["owned"]} for row in rows]
+    return [{"slug": row["slug"], "owned": row["owned"], "key": row.get("key")} for row in rows]
 
 
 def cmd_machine_projects(home, args):
@@ -4838,6 +4947,20 @@ def cmd_machine_projects(home, args):
     except RemoteError as error:
         out.update(ok=False, error=str(error))
     return out
+
+
+def forget_move(home, slug):
+    """Delete the state of the last move of a removed project. Returns the warnings.
+
+    The next project with this slug must not show it or continue it (contract 12.106).
+    """
+    try:
+        move_path(home, slug).unlink()
+    except (FileNotFoundError, NotADirectoryError):     # there was no move
+        pass
+    except OSError as error:
+        return [f"the state of the last move could not be deleted: {error.strerror}"]
+    return []
 
 
 def cmd_remove(home, args):
@@ -4859,7 +4982,8 @@ def cmd_remove(home, args):
             data["projects"] = [e for e in data["projects"] if e is not entry]
             left = note_left(data, entry.get("discordChannel"), entry.get("discordGuide"))
             write_json_atomic(registry_path(home), data)
-        warnings = retire_guide(home, entry["slug"], left)
+            forgotten = forget_move(home, entry["slug"])
+        warnings = [*retire_guide(home, entry["slug"], left), *forgotten]
     out = {"removed": args.slug, "boardArchived": archived}
     if warnings:
         out["warnings"] = warnings
@@ -8243,6 +8367,7 @@ def build_parser():
     p.add_argument("--from", dest="source")
     p.add_argument("--dest")
     p.add_argument("--as", dest="as_name")
+    p.add_argument("--continue", dest="go_on", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     p = command("transfer-step")
     p.add_argument("step", choices=TRANSFER_STEPS)

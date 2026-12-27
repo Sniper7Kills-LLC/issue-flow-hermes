@@ -26,9 +26,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 try:
-    from tests.test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, load_module
+    from tests.test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, key_of, load_module
 except ImportError:
-    from test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, load_module
+    from test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, key_of, load_module
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
@@ -1376,21 +1376,28 @@ class MoveBase(TransferBase):
     def move_file(self, slug="widgets"):
         return self.here.home / "issue-flow" / "transfers" / f"{slug}.json"
 
+    def key(self, board="if-widgets", origin=None):
+        """The key of the project. The origin is a local path, so it has no host."""
+        origin = origin or self.origin
+        return key_of("gitea", "", str(origin.parent), origin.stem, board)
+
     def moving(self):
-        """The whole state file without its two times, which are checked here."""
+        """The whole state file without its two times and its key, which are checked here."""
         data = json.loads(self.move_file().read_text())
         self.assertEqual(list(data), ["version", "slug", "from", "to", "state", "step", "side", "startedAt", "at",
-                                      "message", "result"])
+                                      "message", "result", "key", "dest", "as"])
         times = data.pop("startedAt"), data.pop("at")
         for text in times:
             self.assertRegex(text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertLessEqual(*times)
+        self.assertIn(data.pop("key"), (None, self.key(), self.key("if-other")))
         return data
 
-    def state_of(self, step, side, state="running", message=None, result=None):
+    def state_of(self, step, side, state="running", message=None, result=None, dest=None):
         ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
         return {"version": 1, "slug": "widgets", "from": ends[0], "to": ends[1], "state": state, "step": step,
-                "side": side, "message": message, "result": result}
+                "side": side, "message": message, "result": result, "dest": dest,
+                "as": None if self.way == "to" else "laptop"}
 
     def watched(self):
         """Run the move in this process. Gives ([(step, the file before it)], exit code, stdout, stderr)."""
@@ -1783,13 +1790,265 @@ class TransferStatus(MoveBase):
                          f"projects.py: the state of the move {self.move_file()} is not a JSON object\n")
 
 
+class LastMoveOfTheProject(MoveBase):
+    """Contract 12.106: the state file is of one project, and `remove` deletes it."""
+
+    def failed_move(self):
+        """A move that fails in `take` with --dest."""
+        self.edit_state(self.target, fail=["boards create"])
+        self.fails(*self.args, "--dest", str(self.tmp / "chosen"))
+        self.edit_state(self.target, fail=[])
+        self.assertEqual(self.status()["state"], "failed")
+
+    def add_another(self):
+        """Another repository with the slug and the board of the project that was removed."""
+        other = self.make_bare("acme", "gadgets")
+        shutil.rmtree(self.here.src)
+        self.edit_state(self.here, boards={})
+        self.on(self.here, "add", "--slug", "widgets", "--client", "acme", "--clone", str(other))
+        return other
+
+    def test_the_key_before_each_step(self):
+        for way in self.both_ways():
+            module, seen = load_module(), []
+            write = module.write_json_atomic
+
+            def watch(path, data):
+                if path == self.move_file():
+                    seen.append(data["key"])
+                write(path, data)
+
+            with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(module, "write_json_atomic", watch), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                module.main(["--hermes-home", str(self.home), *self.args])
+            # A project without an entry here has the key that the source gives.
+            self.assertEqual(seen, [self.key() if way == "to" else None, *[self.key()] * 5])
+
+    def test_an_older_script_on_the_source_gives_no_key(self):
+        self.begin("from")
+        script = self.box.home / "issue-flow" / "projects.py"
+        text, line = script.read_text(), ', "key": project_key(entry),\n'
+        self.assertEqual(text.count(line), 1)
+        script.write_text(text.replace(line, ",\n"))
+        self.hook("pre-receive", "exit 1\n")
+        self.fails(*self.args)
+        self.assertIsNone(json.loads(self.move_file().read_text())["key"])
+        self.assertEqual(self.status()["state"], "failed")
+        (self.origin / "hooks" / "pre-receive").unlink()
+        self.assertEqual(self.transfer("--continue"), self.expected())
+        self.assertEqual(json.loads(self.move_file().read_text())["key"], self.key())
+
+    def test_remove_deletes_the_state_and_the_next_project_has_none(self):
+        self.begin("to")
+        self.failed_move()
+        self.assertEqual(self.ok("remove", "--slug", "widgets"), {"removed": "widgets", "boardArchived": False})
+        self.assertFalse(self.move_file().exists())
+        self.add_another()
+        self.assertEqual(self.status(), {"slug": "widgets", "state": "none"})
+
+    def test_a_state_that_cannot_be_deleted_is_a_warning_and_is_not_of_the_next_project(self):
+        self.begin("to")
+        self.failed_move()
+        folder = self.move_file().parent
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        self.assertEqual(self.ok("remove", "--slug", "widgets"), {
+            "removed": "widgets", "boardArchived": False,
+            "warnings": ["the state of the last move could not be deleted: Permission denied"]})
+        self.assertIsNone(self.entry(self.here))
+        self.assertTrue(self.move_file().exists())
+        other = self.add_another()
+        self.assertEqual(self.status(), {"slug": "widgets", "state": "none"})
+        # The options of the old move are not of this project either.
+        folder.chmod(0o700)
+        out = self.ok("transfer", "--slug", "widgets", "--to", "thebeast", "--continue", "--dry-run")
+        self.assertEqual((out["slug"], out["dryRun"]), ("widgets", True))
+        out = self.ok("transfer", "--slug", "widgets", "--to", "thebeast", "--continue")
+        self.assertEqual((out["target"]["path"], self.entry(self.box)["path"]), (str(self.copy), str(self.copy)))
+        stored = json.loads(self.move_file().read_text())
+        self.assertEqual((stored["key"], stored["dest"]), (self.key(origin=other), None))
+
+    def test_remove_without_a_move_has_no_warning(self):
+        self.begin("to")
+        self.move_file().parent.write_text("a file is in the place of the folder")
+        self.assertEqual(self.ok("remove", "--slug", "widgets"), {"removed": "widgets", "boardArchived": False})
+
+    def test_a_file_with_the_key_of_another_project_gives_none(self):
+        self.begin("to")
+        self.failed_move()
+        stored = json.loads(self.move_file().read_text())
+        for key, state in ((stored["key"], "failed"), ("0" * 16, "none"), (None, "failed"), (7, "failed")):
+            with self.subTest(key=key):
+                self.move_file().write_text(json.dumps({**stored, "key": key}))
+                self.assertEqual(self.status(), {**stored, "key": key} if state == "failed" else {"slug": "widgets", "state": "none"})
+        # Without a clone the project has no key, so nothing can be compared.
+        self.move_file().write_text(json.dumps({**stored, "key": "0" * 16}))
+        shutil.rmtree(self.repo)
+        self.assertEqual(self.status()["state"], "failed")
+
+
+class ContinueKeepsTheOptions(MoveBase):
+    """Contract 12.106: `transfer --continue`."""
+
+    def setUp(self):
+        super().setUp()
+        self.chosen = self.tmp / "chosen" / "folder"
+
+    def plain(self):
+        """The command that the page sends: no --dest and no --as."""
+        return [part for part in self.args if part not in ("--as", "laptop")]
+
+    def set_host(self, name):
+        """The short host name is the default of --as."""
+        folder = self.tmp / "host"
+        folder.mkdir(exist_ok=True)
+        (folder / "sitecustomize.py").write_text(f"import socket\nsocket.gethostname = lambda: {name!r}\n")
+        self.env["PYTHONPATH"] = str(folder)
+
+    def fails_in(self, step, *extra):
+        """The move fails in `take` or in `push`."""
+        hook = None
+        if step == "take":
+            self.edit_state(self.target, fail=["boards create"])
+        else:
+            hook = self.hook("pre-receive", "exit 1\n")
+        self.assertIn(f"projects.py: step {step} failed on the ", self.fails(*self.args, *extra))
+        if hook:
+            hook.unlink()
+        else:
+            self.edit_state(self.target, fail=[])
+
+    def options(self):
+        stored = json.loads(self.move_file().read_text())
+        return stored["state"], stored["dest"], stored["as"]
+
+    def test_a_move_that_failed_ends_with_the_stored_values(self):
+        for step in ("take", "push"):
+            for way in self.both_ways():
+                with self.subTest(step=step, way=way):
+                    self.set_host("another-name")
+                    self.copy = self.chosen
+                    given = str(self.chosen), None if way == "to" else "laptop"
+                    self.fails_in(step, "--dest", given[0])
+                    self.assertEqual(self.options(), ("failed", *given))
+                    out = self.ok(*self.plain(), "--continue")
+                    self.assertEqual(self.options(), ("done", *given))
+                    self.assertEqual((out["target"]["path"], out["warnings"]), (given[0], self.expected()["warnings"]))
+                    self.assert_moved()
+            self.setUp()
+
+    def test_a_second_failure_keeps_them_and_a_move_that_was_killed_has_them(self):
+        self.begin("from")
+        self.set_host("another-name")
+        self.args += ["--dest", str(self.chosen)]
+        self.end_move(self.begin_move())
+        self.blocker.unlink()
+        self.assertEqual(self.status()["state"], "stopped")
+        self.args = [*self.plain()[:-2], "--continue"]
+        self.fails_in("take")
+        self.assertEqual(self.options(), ("failed", str(self.chosen), "laptop"))
+        self.copy = self.chosen
+        self.ok(*self.args)
+        self.assert_moved()
+
+    def test_the_preview_takes_them_too(self):
+        self.begin("from")
+        self.set_host("local")      # no name for this machine, so the stored one must count
+        self.fails_in("push")
+        before = self.photo()
+        self.assertIs(self.ok(*self.plain(), "--continue", "--dry-run")["dryRun"], True)
+        self.assertEqual(self.photo(), before)
+        self.assertEqual(self.fails(*self.plain(), "--dry-run"),
+                         "projects.py: the name 'local' means the machine itself; give another name with --as\n")
+
+    def test_the_command_line_wins(self):
+        self.begin("from")
+        self.fails_in("push", "--dest", str(self.tmp / "first"))
+        self.copy, self.name = self.chosen, "desk"
+        self.ok(*self.plain(), "--continue", "--dest", str(self.chosen), "--as", "desk")
+        self.assertEqual(self.options(), ("done", str(self.chosen), "desk"))
+        self.assertFalse((self.tmp / "first").exists())
+        self.assertEqual(self.entry(self.source)["owner"], "desk")
+
+    def test_each_other_case_changes_nothing(self):
+        """The clone goes into the default folder, and the owner has the default name."""
+        def ends(**changes):
+            stored = {**self.state_of("take", "target", "failed", "x", dest=str(self.chosen)), "as": "laptop",
+                      "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z", "key": self.key(), **changes}
+            self.move_file().parent.mkdir(exist_ok=True)
+            self.move_file().write_text(json.dumps(stored))
+
+        done = {"state": "done", "step": "release", "side": "source", "message": None}
+        cases = {"another machine": lambda: ends(**{"from": "box"}), "the other direction": lambda: ends(**{"from": "local", "to": "thebeast"}),
+                 "a move that is done": lambda: ends(**done), "no file": lambda: None,
+                 "no JSON object": lambda: (ends(), self.move_file().write_text("[]")),
+                 "a file of an older version": lambda: ends(dest=None, **{"as": None}),
+                 "values of another kind": lambda: ends(dest=7, **{"as": ["x"]})}
+        for name, prepare in cases.items():
+            with self.subTest(name=name):
+                self.setUp()
+                self.begin("from")
+                self.set_host("Desk.lan")
+                prepare()
+                self.ok(*self.plain(), "--continue")
+                self.assertEqual(self.options(), ("done", None, None))
+                self.assertFalse(self.chosen.exists())
+                self.assertEqual((self.entry(self.target)["path"], self.entry(self.source)["owner"]), (str(self.copy), "desk"))
+
+    def test_without_the_option_nothing_is_taken(self):
+        self.begin("to")
+        self.fails_in("push", "--dest", str(self.chosen))
+        self.assertEqual(self.transfer(), self.expected())
+        self.assertFalse(self.chosen.exists())
+        self.assertEqual(self.options(), ("done", None, None))
+
+    def test_a_relative_folder_of_this_machine_is_stored_with_its_whole_path(self):
+        """The page continues in another folder than the shell."""
+        self.begin("from")
+        self.fails_in("push", "--dest", "chosen/folder")
+        folder = json.loads(self.move_file().read_text())["dest"]
+        self.assertTrue(Path(folder).is_absolute() and folder.endswith("/chosen/folder"), folder)
+        module = load_module()
+        for text in ("~/x", "/srv/x"):
+            self.assertEqual(module.given_folder(text), text)
+
+    def test_an_error_of_the_options_comes_before_the_lock(self):
+        self.begin("from")
+        before = self.photo()
+        self.assertEqual(self.fails(*self.plain(), "--continue", "--as", "local"),
+                         "projects.py: the name 'local' means the machine itself; give another name with --as\n")
+        self.assertEqual(self.photo(), before)
+
+
+class StateOfAnOlderVersion(MoveBase):
+    """A state file from before contract 12.106 has no `key`, no `dest` and no `as`."""
+
+    def test_it_is_shown_and_continued_as_before(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.edit_state(self.target, fail=["boards create"])
+                self.fails(*self.args)
+                self.edit_state(self.target, fail=[])
+                stored = json.loads(self.move_file().read_text())
+                for name in ("key", "dest", "as"):
+                    del stored[name]
+                self.move_file().write_text(json.dumps(stored))
+                self.assertEqual(self.status(), stored)
+                self.move_file().write_text(json.dumps({**stored, "state": "running", "message": None}))
+                self.assertEqual(self.status(), {**stored, "state": "stopped", "message": STOPPED})
+                out = self.transfer("--continue")
+                self.assertEqual(out["target"], {"path": str(self.copy), "board": "if-widgets", "created": self.created(clone=False)})
+                self.assert_moved()
+
+
 class MachineProjects(TransferBase):
     ENTRIES = [{"slug": "widgets", "client": "acme", "path": "/srv/hidden-path", "board": "if-hidden-board",
                 "forge": {"type": "github", "owner": "hidden-owner", "repo": "hidden-repo"}, "discordChannel": CHANNEL,
                 "notifyTarget": f"discord:{CHANNEL}", "addedAt": "2026-12-27T01:02:03Z", "owner": "local"},
                {"slug": "gadgets", "client": "hidden-client", "path": "/srv/hidden-two", "owner": "hidden-machine"},
                {"slug": "older", "client": "acme", "path": "/srv/hidden-three"}]
-    SHOWN = [{"slug": "widgets", "owned": True}, {"slug": "gadgets", "owned": False}, {"slug": "older", "owned": True}]
+    SHOWN = [{"slug": "widgets", "owned": True, "key": None}, {"slug": "gadgets", "owned": False, "key": None},
+             {"slug": "older", "owned": True, "key": None}]
 
     def there(self, text):
         (self.box.home / "issue-flow" / "projects.json").write_text(text)
@@ -1816,6 +2075,25 @@ class MachineProjects(TransferBase):
         self.assertEqual(answer, {"ok": True, "projects": self.SHOWN})
         self.assertNotIn("hidden", self.cli("machine-projects", "--machine", "thebeast").stdout)
 
+    def test_the_key_of_a_project_with_its_clone(self):
+        """Contract 12.106: two machines with one slug, for one repository and for two."""
+        there = self.make_repo("there", remote="https://user:secret@github.com/Hidden-Owner/hidden-repo.git")
+        entry = {**self.ENTRIES[0], "path": str(there)}
+        self.there(json.dumps({"version": 1, "projects": [entry, self.ENTRIES[1]], "clients": []}))
+        key = key_of("github", "github.com", "hidden-owner", "hidden-repo", "if-hidden-board")
+        self.asks(projects=[{"slug": "widgets", "owned": True, "key": key}, self.SHOWN[1]])
+        output = self.cli("machine-projects", "--machine", "thebeast").stdout
+        for word in ("hidden", "secret", "github"):
+            self.assertNotIn(word, output.lower())
+        for remote, same in (("git@github.com:hidden-owner/hidden-repo.git", True), ("https://github.com/acme/widgets.git", False)):
+            here = self.make_repo("here-" + str(same), remote=remote)
+            (self.home / "issue-flow" / "projects.json").write_text(json.dumps({"version": 1, "projects": [{**entry, "path": str(here)}]}))
+            self.assertEqual(self.ok("list")["projects"][0]["key"] == key, same)
+
+    def test_an_answer_without_a_key_has_null(self):
+        self.env.update(FAKE_SSH_MODE="output", FAKE_SSH_STDOUT='{"ok": true, "projects": [{"slug": "a", "owned": true}]}')
+        self.asks(projects=[{"slug": "a", "owned": True, "key": None}])
+
     def test_an_empty_and_a_missing_registry(self):
         self.there(json.dumps({"version": 1, "projects": [], "clients": []}))
         self.asks()
@@ -1839,7 +2117,8 @@ class MachineProjects(TransferBase):
 
     def test_an_answer_of_another_shape(self):
         for answer in ("hello", "{}", '{"ok": true, "projects": [{"slug": "a b", "owned": true}]}',
-                       '{"ok": true, "projects": [{"slug": "a", "owned": "yes"}]}', '{"ok": true, "projects": ["a"]}'):
+                       '{"ok": true, "projects": [{"slug": "a", "owned": "yes"}]}', '{"ok": true, "projects": ["a"]}',
+                       '{"ok": true, "projects": [{"slug": "a", "owned": true, "key": "acme/widgets"}]}'):
             with self.subTest(answer=answer):
                 self.env.update(FAKE_SSH_MODE="output", FAKE_SSH_STDOUT=answer)
                 self.asks(ok=False, error="the machine gave no answer that can be read")
