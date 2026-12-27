@@ -77,7 +77,7 @@ change its result. A member can change it when the check reads a file that the m
 - Run the check at the head of each such member, in a detached worktree.
 - Run it before the criteria checks of that member.
 - When the result is worse than at the base, start no criteria check. Send the member back to its
-  worker with the output. No criterion failed, so this is no rework round.
+  worker with the output, through `cards.py rework`. This is a repair round.
 - When the base has the same bad result, the base is red (SKILL.md, Stage C1 step 1c).
 - A fix pull request has no criteria check. Run the check of the package before its merge.
 
@@ -158,7 +158,7 @@ place of a call to the live service. The other proof does nothing that the polic
 - When the branch does not have that proof and no round is left, go on with step 2 or 3.
 - Write the other proof into the criterion.
 - When the branch has that proof already, check the same commit again.
-- When the branch does not have it, send the criterion back in a rework round.
+- When the branch does not have it, send the criterion back in a repair round.
 
 **2. No other proof can come in: none exists, or no round is left.** The criterion is on security or on
 data that can be lost. Never move such a criterion away. When the issue has no other criterion, take this
@@ -209,14 +209,14 @@ the demand.
 
 ## When a member comes back again
 
-Count the returns of the member. Step 1b sends a verdict back, or a check of step 1c fails: each of these
-is a return (SKILL.md, Stage C1). A failed check is none when a new check of the same commit is enough. A
-conflict and a bad scan are none either. The findings on the issue show the number.
+`cards.py rework` counts the returns of the member: each repair round is a return (SKILL.md, Stage C1
+step 1c). A failed check is none when a new check of the same commit is enough. A conflict is none either.
+The newest comment `repair round <k> of <max>:` on the issue shows the number. Make no second count.
 
 ### The second return: an audit of one kind of fault
 
-The second return can have a new gap of the same kind as the first one. An example is one more state
-without a text. Then an audit of that kind runs before the next repair:
+Before round 2, compare the new gap with the first one. The new gap can be of the same kind. An example is
+one more state without a text. Then an audit of that kind runs before the repair:
 
 - Make a checkout at the head of the member:
   `git worktree add --detach .worktrees/audit_<n> <head SHA>`.
@@ -230,7 +230,7 @@ without a text. Then an audit of that kind runs before the next repair:
 - Put each finding that breaks the failed criterion into the findings for the worker.
 - Put each other finding through the filing gate.
 
-SKILL.md Stage C1 decides which step comes next: a rework round, the `standard` tier or the escalation.
+SKILL.md Stage C1 decides which step comes next: a repair round, or the question to the operator.
 The audit does not change that. When no repair follows, run no audit. This audit looks at one member,
 and the audit of the parts looks between the members.
 
@@ -240,10 +240,10 @@ and the audit of the parts looks between the members.
 
 Look again for point 8 of the list above. Read the other open issues of the batch, and each issue that
 the failed criterion touches. Can this issue pass only after a change of the other one, and the other
-one only after a change of this one? Then make one member of the two, before you escalate and before
-you set `status:blocked`:
+one only after a change of this one? Then make one member of the two, before round 3, and before you ask
+the operator or set `status:blocked`:
 
-- Create one new issue with the criteria of both. Its rounds and its escalation count from zero.
+- Create one new issue with the criteria of both. Its repair rounds and its escalation count from zero.
 - Plan it as a new member of the batch, with an addendum to the cross-check (SKILL.md, Stage B step 4).
   The plan names both old branches and what to take from each.
 - Stop the cards of the two old issues (SKILL.md, Stage A0 step 3). In a session of a card, leave these

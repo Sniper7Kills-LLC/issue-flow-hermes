@@ -115,7 +115,8 @@ and the key `if-fix:<n>:<slug>`. Its comment is `fix worker launched: <card id>`
    of `light`. The key is `if-check:<n>:<head SHA>`.
 4. **Make the second check, too, when `.issue-flow.hermes.json` has `secondCheck`.** Its tree is
    `check2_<n>`, its title starts with `check2`, and its key starts with `if-check2`. It gets the
-   `model` and the `provider` of `secondCheck`.
+   `model` and the `provider` of `secondCheck`. A change of texts only needs one check, on the provider
+   that did not write it (SKILL.md, Stage C1 step 1c).
 5. **Read the verdict when the card is `done`:** `cards.py check-verdict --issue <n> --card <card id>`,
    with `--second` for the second check. It prints the verdict and removes the tree of the checker.
 
@@ -133,13 +134,23 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
 
    | Run | Comment on the issue | Model of the new card |
    |---|---|---|
-   | Rework | the findings | the same |
+   | Repair round 1 | `repair round 1 of <max>: <model>`, then the findings | the same |
+   | Repair round 2 | `repair round 2 of <max>: <model>`, then the findings | `modelStrong`. For a design worker, the same |
+   | Repair round 3 | `repair round 3 of 3: <model>`, then the findings | the strong model of the other provider, with its `provider` |
+   | Merge conflict | the findings | the same |
    | Checkpoint | `checkpoint <k>: <what remains>, replacement spawned` | the same |
    | Tier step | `worker moved to the standard tier: <reason>` | `modelStandard` |
    | Escalation | `escalated: <reason>` | `modelStrong` |
    | Answer | the answer | the same |
 
    The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
+
+   No command counts the repair rounds in a card, so count them yourself. Each comment of a
+   repair round, of a tier step and of an escalation is one round. The text of the table is its
+   first line. `<max>` is 3, or 2 when the configuration names no other provider. When `<max>`
+   rounds are used, make no card: set `status:needs-feedback` and ask the operator. For a fix
+   worker, put the line `branch: <its branch>` into the comment, and count only the comments
+   with that line.
 3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`. Add
    the id of the old card, the pull request as `#<pr>`, and the findings, the answer or what remains.
    For an escalation, put the findings into the field `escalation:`. Add this sentence:

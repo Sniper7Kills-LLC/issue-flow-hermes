@@ -67,7 +67,7 @@ A run that finds **Prior attempts** or a comment thread in its context is not a 
 The branch and the PR already exist. Never reset the branch, never force-push it, and never
 open a second PR. Decide which kind of run you are in:
 
-- **First run.** No prior attempts and no comments. Do the **First action**, then the
+- **First run.** No prior attempts, no comments and no `repairRound:` in the brief. Do the **First action**, then the
   runbook from step 1.
 - **Rework run.** The newest prior attempt ended with `outcome: ready-to-merge` in its
   metadata, and the newest comment holds the PM's findings: an unevidenced or unmet
@@ -75,6 +75,10 @@ open a second PR. Decide which kind of run you are in:
   exactly what the comment names. Do not re-point the branch. Push. Run the steps that the
   fix touches again (3, 4, 5). Return a new verdict that carries the whole contract, with
   every criterion in `criteria`. The comment is authoritative, as a PM message always was.
+- **Repair round on a new card.** Your brief has the lines `repairRound:` and `findings:`. A worker on
+  another provider wrote the branch, and its check failed. This is a rework run, although the card has
+  no prior attempt. The findings are in the brief and not in a comment. Adopt the open PR (runbook
+  step 2). Read the branch log and the diff before you edit.
 - **Checkpoint continuation.** The newest prior attempt ended with `outcome: checkpoint`,
   and the newest comment starts `checkpoint <k>:` and names what remains. Read `remaining`
   in that attempt's metadata. Do the **First action**. Adopt the open PR (runbook step 2).
@@ -95,15 +99,15 @@ and the open PR first, and change nothing that a prior attempt already pushed.
 
 ## Escalation — when your brief carries `escalation:`
 
-A lower-tier worker already tried this issue and failed: its re-check after the rework
-still found an unmet criterion, or it returned `blocked` for a technical reason. You are
-the one strong-tier attempt. There is no second one: if your work also fails the PM's criteria
-check, the issue goes to `status:blocked` for the operator.
+A lower-tier worker already tried this issue and returned `blocked` for a technical reason. You are
+the one strong-tier attempt. There is no second one: if you return `blocked` for a technical reason,
+too, the issue goes to `status:blocked` for the operator.
 
 - **Continue the published branch.** Your worktree is already on `issue/<number>-<slug>`
   with the earlier commits, so the branch check below continues it. Adopt the open PR
   (runbook step 2). Never reset the branch to the integration branch.
-- **Read the findings before the code.** Each finding in `escalation:` (in your brief, or in the card comment that starts `escalation:`) names a criterion
+- **Read the findings before the code.** Each finding in `escalation:` (in your brief, or in the card comment that starts `escalation:`) names the blocker,
+  or a criterion
   and the evidence that it is not met. Reproduce each one first, then fix it. The
   previous worker's claim that a criterion is met is not evidence; the checker's
   finding is the starting point.

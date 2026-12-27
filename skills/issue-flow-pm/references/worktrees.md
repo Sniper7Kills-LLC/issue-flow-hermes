@@ -11,7 +11,8 @@ below prevent.
   brief. `cards.py` makes the worktree and gives its path to Kanban.
 - One card per issue, for the whole life of the issue. Rework, checkpoint and escalation
   are new runs of the **same card**, in the same worktree and on the same branch — see
-  [Rework](#rework-and-re-spawn) below. The one exception is a session of a card: there, each
+  [Rework](#rework-and-re-spawn) below. There are two exceptions. Repair round 3 is a new card
+  on the same branch. In a session of a card, each
   further run is a new card in the same worktree
   ([headless-card.md](headless-card.md#send-a-worker-back)).
 - Nobody in the run runs `git worktree add`, `remove` or `prune` on a card's worktree but
@@ -85,8 +86,8 @@ Verified against Hermes v0.23.5 and the port's spike:
 - A card in `review` or `blocked` keeps its workspace. Hermes cleans a workspace up only on
   completion or archive.
 - `hermes kanban set-model` on a card that already ran applies to its next run (measured).
-  `cards.py escalate` and `cards.py step-up` use this; they are the only commands that
-  change a card's model.
+  `cards.py escalate`, `cards.py step-up` and repair round 2 of `cards.py rework` use this;
+  they are the only commands that change a card's model.
 - **The scratch directory is not isolated.** Workers share the temporary root of their
   profile, so each card makes its own directory under it, `card-<board>-<card id>` (the worker
   runbook, Worktree boundary). `cards.py check-verdict`, `verify-verdict`, `finish` and `merge`
@@ -108,8 +109,9 @@ again before it opens its PR and before Verify. So:
    card reads the issue too.
 2. **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
    `hermes kanban --board <slug> comment <card> "<text>"`. For a card in `review`, use
-   `cards.py rework` with the text as its findings file: it comments and queues the card
-   again. For a `blocked` card, use
+   `cards.py checkpoint` with the text, or the link to it, as `--remaining`: it comments and
+   queues the card again, and it is no repair round. For a criterion that failed, use
+   `cards.py rework`. For a `blocked` card, use
    `cards.py answer --issue <n> --card <id> --text-file <file>`: it comments and queues the
    card again with `unblock`.
 3. **Stop a run only when waiting is worse.** `hermes kanban --board <slug> reclaim <card>`
@@ -154,7 +156,9 @@ same card again:
 
 | | command | worktree | branch | context of the next run |
 |---|---|---|---|---|
-| rework | `cards.py rework`. For a `blocked` card, `cards.py answer` ([issue-worker.md](issue-worker.md#rework-the-same-card-runs-again)) | the same | the same | empty, plus earlier attempts and the findings comment |
+| repair rounds 1 and 2 | `cards.py rework` ([issue-worker.md](issue-worker.md#rework-the-same-card-runs-again)) | the same | the same | empty, on the model of the round, plus earlier attempts and the findings comment |
+| repair round 3 | `cards.py rework`, which makes a new card | made again on the branch | the same | empty, on the other provider, with the findings in the brief |
+| merge conflict | `cards.py rework --conflict` | the same | the same | empty, plus earlier attempts and the findings comment |
 | checkpoint | `cards.py checkpoint` | the same | the same | empty, plus earlier attempts and the `checkpoint <k>:` comment |
 | escalation | `cards.py escalate` | the same | the same | empty, on the `strong` model, plus the `escalation:` comment |
 | tier step | `cards.py step-up` | the same | the same | empty, on the `standard` model, plus the `tier step:` comment |
@@ -226,7 +230,7 @@ up neither. Do not remove the tree of a parked card: the card's next run needs i
 that run can commit and push what the tree holds.
 
 When the answer comes or the blocker is gone, send it to the same card (`cards.py answer`
-from `blocked`, or `cards.py rework` from `review`; SKILL.md C1). The card
+from `blocked`, or `cards.py checkpoint` from `review`; SKILL.md C1). The card
 runs again in the same tree.
 
 A parked card that nobody will answer this session holds one tree on disk. List the parked

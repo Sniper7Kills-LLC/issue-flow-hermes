@@ -69,10 +69,10 @@ sequenceDiagram
     alt all criteria met
         PM->>F: cards.py merge (squash into the batch branch, status:batched)
     else a criterion is unmet
-        PM->>W: cards.py rework (one round, a second for one small gap)
+        PM->>W: cards.py rework (repair rounds 1 and 2, then 3 on another provider)
         W-->>PM: new verdict
         PM->>C: check again
-        Note over PM,C: still unmet: cards.py escalate (strong tier, once)
+        Note over PM,C: still unmet after the last round: status:needs-feedback
     end
 ```
 
@@ -107,9 +107,12 @@ The PM chooses a tier for each issue when it plans it, and says why in the plan 
 |---|---|
 | `light` | A mechanical issue with no design decision |
 | `standard` | The default for workers, and the minimum for a checker |
-| `strong` | One escalation for an issue that failed its check after a rework round |
+| `strong` | Repair round 2 after a failed check, and one escalation for a worker that is blocked for a technical reason |
 
-A `light` worker that fails moves to `standard` first (`cards.py step-up`). That step is
+An issue has two repair rounds after a failed check. It has a third one on another provider when
+`designWorker` names one. Then the PM asks the operator.
+
+A `light` worker that is blocked for a technical reason moves to `standard` first (`cards.py step-up`). That step is
 not the escalation. The models behind the tiers are set for each repository in
 `.issue-flow.hermes.json`.
 
@@ -889,7 +892,7 @@ Each command checks what already exists and is safe to run again after a failure
 
 | Script | Purpose |
 |---|---|
-| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `wait` blocks until a named card or a parked card needs the PM. `sweep` removes the scratch directories of finished cards |
+| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `rework` counts the repair rounds and gives each one its model. `wait` blocks until a named card or a parked card needs the PM. `sweep` removes the scratch directories of finished cards |
 | `forge.py` | Status label swaps that leave exactly one `status:` label, comments, sub-issue links |
 | `trusted_text.py` | The text of one issue or pull request that a person with write access wrote or accepted ([whose text the agents read](#whose-text-the-agents-read)) |
 | `worktree.py` | Create and remove the worktree of a card |

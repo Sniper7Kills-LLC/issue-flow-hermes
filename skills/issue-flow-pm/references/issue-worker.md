@@ -23,14 +23,15 @@ worker's address for everything below, and it outlives this session. One card co
 whole life of the issue — rework, checkpoint and escalation are new runs of the same card.
 In a session of a card, each of them is a new card in the same worktree
 ([headless-card.md](headless-card.md#send-a-worker-back)).
+Repair round 3 is a new card everywhere, and `cards.py rework` makes it.
 See [worktrees.md](worktrees.md) for how the worktree is made and removed.
 Sequenced batch members (dependency chains) launch only after their predecessor
 sub-merges. The PM reads each card's events (SKILL.md, *Reading a worker notification*) —
 it does **not** sit and wait. In an unattended run it waits with `cards.py wait` (SKILL.md,
 *Unattended run* point 1).
 
-The worker is an **independent engineer** (on the tier the plan named, or on `strong`
-after the one escalation of SKILL.md C1): it may research (web), use the MCP servers of the
+The worker is an **independent engineer** (on the tier the plan named, or on the model of
+its repair round or of the one escalation of SKILL.md C1): it may research (web), use the MCP servers of the
 `if-worker` profile, and spawn its own `delegate_task` children — all on the
 **standard** tier, all **confined to that issue's worktree** and its own scratch directory,
 and all finished before it returns its verdict. The PM sets none of this;
@@ -89,11 +90,10 @@ shows a worker only the first 8 KiB of a card body, and `cards.py` refuses a lon
 and writes nothing. Link the plan comment instead of pasting a long plan.
 
 The brief has no `escalation:` field when you launch. `cards.py escalate` adds the
-escalation as a card comment that starts `escalation:` (the trigger and its reason, then
-each `unmet` or `unclear` criterion of the re-check with its status and evidence, or the
+escalation as a card comment that starts `escalation:` (the reason, then the
 `blocker` of the lower-tier run, quoted), and the worker's runbook reads either form. The
 model is not a brief field either: the tier goes to `cards.py launch --tier`, and only
-`cards.py escalate` moves a card to `strong`.
+`cards.py escalate` and repair round 2 of `cards.py rework` move a card to `strong`.
 
 The brief has no `pluginRoot`. The worker's runbook resolves its `references/` and
 `scripts/` paths (forge operations, the writing standard, the finding policy, the Gitea
@@ -131,20 +131,24 @@ it needs must be allowed by the approval settings of the `if-worker` profile.
 
 Several gates send an issue **back to the worker** — an unevidenced criterion, a missed
 practice, a review comment, a conflict to resolve. Hermes has no channel into a running
-card and no way to resume a finished run. So every one of them goes back the same way. The one
-exception is a `blocked` card in point 2:
+card and no way to resume a finished run. So every one of them goes back the same way:
 
 1. Post the findings on the forge first (an issue comment, or a PR comment for review
    feedback). The tracker stays the source of truth.
 2. Write the same findings to a file (at most 2048 characters; link the forge comment for
    more) and run
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py rework --issue <n> --card <id> --findings-file <file>`.
-   It needs the card in `review` (exit 2 otherwise), adds the findings as a card comment,
-   and queues the card again with `reopen-review`. When the card is `blocked`, use
-   `cards.py answer` with `--status status:in-review`. There, the file goes to `--text-file`.
+   It needs the card in `review` or `blocked` (exit 2 otherwise), adds the findings as a card
+   comment, and queues the card again. It counts the repair round and sets the model of that
+   round (SKILL.md C1 step 1c). For a merge conflict, add `--conflict`: that is no round.
+   After the last round it exits 3. Then set `status:needs-feedback` and ask the operator.
 3. A fresh run of the same card starts in the same worktree, on the same branch, with the
    same PR. It reads the card's earlier attempts and its comment thread, so nothing is
    re-pointed and nothing can be lost. The comment is authoritative for the worker.
+4. Repair round 3 runs on the other provider. The command archives the card and makes a new
+   one on the same branch, with the same PR. The findings are in its brief. When the old
+   worktree has work that is not pushed, the command refuses and names the reason. Go on
+   with the `card` that it prints.
 
 A new card is the fallback only when the issue has no open card (a card archived by hand,
 or SKILL.md Phase 0 step 12). Its brief carries `base: <remote>/issue/<number>-<slug>` — the
@@ -157,7 +161,7 @@ stays the one of the old brief ([headless-card.md](headless-card.md#send-a-worke
 worktree has the branch already, so nothing is re-pointed.
 
 The card keeps its worktree until the issue is `status:batched` or terminally parked —
-not only between rework rounds, but across checkpoints and the escalation too.
+not only between repair rounds, but across checkpoints and the escalation too.
 
 ## Return contract
 
@@ -199,19 +203,19 @@ characters, so the worker keeps long evidence in the PR or an issue comment.
 
 | outcome | PM action (the gate) |
 |---|---|
-| `ready-to-merge` | Verify threads resolved + `localChecks` green (or CI green when `ci: run`) + the **pre-patch check** when the PR adds or changes tests (`localChecks` states the new tests failed against the pre-patch code — absent goes back to the worker) + **every acceptance criterion in `criteria` met and evidenced** (missing/unmet/unevidenced → back to the worker with `cards.py rework`, see Rework; disputed → `needs-feedback`; wider than the rule of the issue → neither, correct the criterion: SKILL.md C1 step 1c) + the **independent criteria check** (SKILL.md C1 step 1c: `cards.py check` on the PR head, never below `standard`, with the criteria quoted from the issue and never the worker's verdict, then `cards.py check-verdict`; any `unmet` or `unclear` criterion that is exact, and that the checker could run (otherwise a new check of the same commit, SKILL.md C1 step 1c) → back to the worker with `cards.py rework`, quoting the checker's `status` and `evidence`, for its **first rework round**, then the whole gate again with a re-check on the new head; a re-check that still finds one → one of the three cases of SKILL.md C1 step 1c: a new check of the same commit, the **second rework round** (once for each issue), or the **escalation to the strong tier** (below); merge only the `headSha` it checked); look for a conflict vs the integration branch before the checks start (SKILL.md C1 step 1c); then **`cards.py merge --issue <n> --card <id> --pr <pr> --check <card> [--check2 <card>] --title "<title>"`** (SKILL.md C1 step 4 — it reads the checks itself, squash-merges with `[skip ci]` in the body, completes the card, deletes the member branch once Hermes has removed the worktree, and sets `status:batched`); then **check what landed** — fetch the integration branch and grep its head, re-triggering only per C1 step 4b (SKILL.md C1 step 4b); then tick the tracking checklist, handle a worktree that `merge` reports as kept (SKILL.md C1 step 6), launch any sequenced successor. When the batch completes → batch gate (Stage C2). Standalone/hotfix: gate the PR like a batch PR into dev (the batch-PR column of `prAuthority` — [session-config.md](session-config.md)), run the same criteria check on the PR head (`base` is dev; the same cases after a failed check), merge `--squash` without `--delete-branch`, **close the issue** (`Closes #` auto-closes only when dev is the default branch; otherwise close it manually with a comment linking the PR) and clear its status label, `cards.py finish`, then Stage D directly. No escalation for a proof that nobody here can run: [criteria.md](criteria.md#a-proof-that-cannot-run-here) has its step. |
+| `ready-to-merge` | Verify threads resolved + `localChecks` green (or CI green when `ci: run`) + the **pre-patch check** when the PR adds or changes tests (`localChecks` states the new tests failed against the pre-patch code — absent goes back to the worker) + **every acceptance criterion in `criteria` met and evidenced** (missing/unmet/unevidenced → back to the worker with `cards.py rework`, see Rework; disputed → `needs-feedback`; wider than the rule of the issue → neither, correct the criterion: SKILL.md C1 step 1c) + the **independent criteria check** (SKILL.md C1 step 1c: `cards.py check` on the PR head, never below `standard`, with the criteria quoted from the issue and never the worker's verdict, then `cards.py check-verdict`; any `unmet` or `unclear` criterion that is exact, and that the checker could run (otherwise a new check of the same commit, SKILL.md C1 step 1c) → back to the worker with `cards.py rework`, quoting the checker's `status` and `evidence`, for its next **repair round**, then the whole gate again with a re-check on the new head; a re-check that still finds one → one of the three cases of SKILL.md C1 step 1c: a new check of the same commit, the next repair round, or, after the last round, `status:needs-feedback` and the question to the operator; merge only the `headSha` it checked); look for a conflict vs the integration branch before the checks start (SKILL.md C1 step 1c); then **`cards.py merge --issue <n> --card <id> --pr <pr> --check <card> [--check2 <card>] --title "<title>"`** (SKILL.md C1 step 4 — it reads the checks itself, squash-merges with `[skip ci]` in the body, completes the card, deletes the member branch once Hermes has removed the worktree, and sets `status:batched`); then **check what landed** — fetch the integration branch and grep its head, re-triggering only per C1 step 4b (SKILL.md C1 step 4b); then tick the tracking checklist, handle a worktree that `merge` reports as kept (SKILL.md C1 step 6), launch any sequenced successor. When the batch completes → batch gate (Stage C2). Standalone/hotfix: gate the PR like a batch PR into dev (the batch-PR column of `prAuthority` — [session-config.md](session-config.md)), run the same criteria check on the PR head (`base` is dev; the same cases after a failed check), merge `--squash` without `--delete-branch`, **close the issue** (`Closes #` auto-closes only when dev is the default branch; otherwise close it manually with a comment linking the PR) and clear its status label, `cards.py finish`, then Stage D directly. No escalation for a proof that nobody here can run: [criteria.md](criteria.md#a-proof-that-cannot-run-here) has its step. |
 | `checkpoint` | The worker hit its turn budget with work pushed; nothing is wrong. Run the **same card** again with `cards.py checkpoint --issue <n> --card <id> --remaining "<one line>"`: the next run is a fresh process with an empty context — which is what the checkpoint exists for — in the same worktree, and it reads the full `remaining` from the prior attempt. **When the issue was escalated**, the card keeps its `strong` model and its `escalation:` comment, and the PM posts no second `escalated:` comment: it is the same attempt (*escalation* row below). Keep the worktree. **Leave the status label untouched** — `status:in-review` if the worker had opened its PR, `status:in-progress` if it checkpointed before that; both are correct and the next run adopts the open PR. `cards.py checkpoint` posts the one terse `checkpoint <k>:` comment (the chain cap counts these). **Does not free the slot** — the issue is still in flight. No gate, no digest line. |
 | `needs-feedback` | Label `status:needs-feedback`, post `question` as an issue comment, park per the feedback policy (notify; ask interactively only when it gates work; in an unattended run, never ask: SKILL.md, *Unattended run* point 4). The card stays `blocked` with its worktree; the answer goes to it with `cards.py answer --issue <n> --card <id> --text-file <file> --status <label>` (SKILL.md C1). Free the slot. **Never escalated:** it is a product question for the operator. |
 | `blocked` | A missing `crossCheck` is the PM's own omission: post it, and give the card the URL with `cards.py answer` (the text `crossCheck: <URL>`, no `--status`; SKILL.md C1). The acceptance of the issue ended (`accepted: false`) → remove the `status:` label, post no comment, list it in the digest (SKILL.md C1). A **technical** blocker — the worker cannot make the tests pass, or has no way forward in the code — → **escalate to the strong tier** (below; a `light` card goes to `standard` first with `cards.py step-up`). A standalone PR whose CI never ran is not blocked: go on with "Standalone/hotfix" (SKILL.md C1). Any other blocker (a permission refusal, a missing env file, a red base, an external service) → label `status:blocked`, comment naming `blocker`, free the slot; the card stays `blocked` until the blocker is gone, then `cards.py answer` with what changed. |
-| *escalation* | Triggered only by a failed re-check when no rework round of SKILL.md C1 step 1c is left, or by a technical `blocked`. When a new check of the same commit is enough (SKILL.md C1 step 1c), a re-check does not trigger it. No escalation for a proof that nobody here can run: [criteria.md](criteria.md#a-proof-that-cannot-run-here) has its step. A card that started on `strong` gets the same rework rounds and has no escalation: then `status:blocked`. A card on the `light` tier moves to `standard` first with `cards.py step-up --issue <n> --card <id> --reason "<reason>" --findings-file <file>`, which is not the escalation (SKILL.md C1). At most one escalation per issue: `cards.py escalate --issue <n> --card <id> --reason "<reason>" --findings-file <file>` exits 3 when the issue already has an `escalated: ` or `escalated to Opus: ` comment, and the issue then goes to `status:blocked` with the findings instead. Otherwise it comments `escalated: <reason>` (the tracker trace, Core invariant 6), sets the card's model to `modelStrong`, adds the findings as an `escalation:` card comment, and queues the same card again; leave the label and the slot. It is the only command that changes a card's model to `strong`. The strong verdict goes through the same gate. When a new check of the same commit is enough, run that check first. A failure is `status:blocked`, with no rework round. (SKILL.md C1, "Escalation to the strong tier".) |
-| *(no verdict)* | A card in `running` or `ready` → not an outcome; keep the slot, the verdict follows. A card in `review` or `blocked` with no verdict JSON (Hermes blocked it after failed runs, or the metadata does not parse) → run it once more with a card comment that asks for the verdict (`cards.py rework` from `review`, `cards.py answer` from `blocked`), then `blocked`. For an issue already gated → ignore. (SKILL.md, *Reading a worker notification*.) |
+| *escalation* | Triggered only by a technical `blocked`. A failed check starts a repair round instead (SKILL.md C1 step 1c). No escalation for a proof that nobody here can run: [criteria.md](criteria.md#a-proof-that-cannot-run-here) has its step. A card on `strong` or on another provider has no escalation: then `status:blocked`. Each escalation and each tier step counts as one repair round, and after the last round both commands exit 3. A card on the `light` tier moves to `standard` first with `cards.py step-up --issue <n> --card <id> --reason "<reason>" --findings-file <file>`, which is not the escalation (SKILL.md C1). At most one escalation per issue: `cards.py escalate --issue <n> --card <id> --reason "<reason>" --findings-file <file>` exits 3 when the issue already has an `escalated: ` or `escalated to Opus: ` comment, and the issue then goes to `status:blocked` with the findings instead. Otherwise it comments `escalated: <reason>` (the tracker trace, Core invariant 6), sets the card's model to `modelStrong`, adds the findings as an `escalation:` card comment, and queues the same card again; leave the label and the slot. The strong verdict goes through the same gate. When a new check of the same commit is enough, run that check first. When its check fails, the next repair round starts, if one is left. (SKILL.md C1, "Escalation to the strong tier".) |
+| *(no verdict)* | A card in `running` or `ready` → not an outcome; keep the slot, the verdict follows. A card in `review` or `blocked` with no verdict JSON (Hermes blocked it after failed runs, or the metadata does not parse) → run it once more with a card comment that asks for the verdict (`cards.py checkpoint` from `review`, `cards.py answer` from `blocked`; neither is a repair round), then `blocked`. For an issue already gated → ignore. (SKILL.md, *Reading a worker notification*.) |
 
 **Before the merge of a member, do SKILL.md C1 steps 3 and 4.** They have the authority gate and the
 look at the other members. Under `propose-only`, a person merges the PR, and `cards.py merge` does
 only the missing steps. After a standalone merge, look at the epic of the issue, as SKILL.md C1 says.
 
 **The second and the third return of a member can have one more step.** It comes before the
-next repair, the escalation or `status:blocked`. See SKILL.md C1 step 1c.
+next repair or the question to the operator. See SKILL.md C1 step 1c.
 
 SKILL.md C1 step 1 says which threads count. In a repository with no CI, read `localChecks` also when
 `ci: run`. It does not replace the suite run of the PM (SKILL.md C1, "Standalone/hotfix").
