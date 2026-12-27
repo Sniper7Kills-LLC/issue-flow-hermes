@@ -3128,7 +3128,24 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
   }
 
-  // ---- the four rules for the order of events ----
+  // ---- while the state of the last move is not there, or its first read failed, each machine is silent for the row ----
+  for (const [owner, owns, usual, says, offers] of [
+    ['local', { lab: true, box: false }, MOVE, [T2('lab')], [MOVE, ...both]],
+    ['lab', { lab: true, box: true }, BRING, [T2('box'), FIRST], [BRING]],
+    ['lab', { lab: false, box: true }, BRING, [OTHER('lab', 'box')], [RUN_ON('box')]],
+    ['lab', { lab: false, box: false }, BRING, NOBODY, []]
+  ]) {
+    const world = worldOf(owner, HOLD, owns)
+    const held = await open(world); is([], [usual], 'the state is not there yet')
+    world.move = none; await serve(held, world); is(says, offers, 'the state is there')
+    world.move = offline()
+    const failed = await open(world); is([UNKNOWN], [usual], 'the first read failed')
+    await refresh(failed, world); is([UNKNOWN], [usual], 'the second read failed, too')
+    world.move = none; await refresh(failed, world); is(says, offers, 'a later read works')
+    world.move = offline(); await refresh(failed, world); is(says, offers, 'a known state stays')
+  }
+
+  // ---- the five rules for the order of events ----
   const UNSENT = 'The state of the last move is not known, so nothing was sent.'
   const sent = h => posts(h).filter(p => p[1].dryRun === false).map(p => p[1])
   const confirmMove = async (h, world) => {
@@ -3178,7 +3195,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       root = null; render() // the operator leaves the page
       world.move = none; await serve(h, world); assert.deepEqual(sent(h), [{ to: 'lab', dryRun: false }])
     },
-    '`Close` while a read runs': async () => {
+    'Close while a read runs': async () => {
       const world = worldOf('local', file(out_, 'push', 'failed'), { lab: false })
       const h = await open(world)
       world.move = HOLD; await refresh(h, world); await click(CLOSE); is([], [SHOW, MOVE])
@@ -3204,7 +3221,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       store.set('closedMoves', JSON.stringify([['widgets', doneOut.at]])); await refresh(h, world); is([], [BRING])
       store.set('closedMoves', '[]'); await refresh(h, world); assert.ok(hasButton(CLOSE))
     },
-    'a success has `Close` when its time is known': async () => {
+    'a success has Close when its time is known': async () => {
       const store = new Map(), world = worldOf('local', none, { lab: false })
       const h = await start(world, MOVE, { store })
       const success = ['widgets runs on lab now.', GATE(HERE), GATE('lab')]
@@ -3260,6 +3277,27 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       old.resolve({ machine: 'lab', ok: true, projects: [{ slug: 'widgets', owned: true }], error: null })
       await settle(); world.owns.lab = false; await serve(h, world)
       assert.deepEqual(posts(h), []); assert.ok(lines().includes('lab does not count as owner now, so nothing changed here.'))
+    },
+    'Refresh replaces the request of Confirm to a machine that it is about to name': async () => {
+      const says = owned => owned === null ? { machine: 'x', ok: false, projects: [], error: 'offline' }
+        : { machine: 'x', ok: true, projects: [{ slug: 'widgets', owned }], error: null }
+      for (const [owner, first, target] of [['local', { lab: true, box: false }, 'lab'], ['lab', { lab: false, box: true }, 'box']]) {
+        for (const order of ['the replaced answer comes first', 'the replaced answer comes last']) for (const newest of [false, null, true]) {
+          const note = [target, order, newest].join(', ')
+          const world = worldOf(owner, none, first)
+          const h = await open(world); await click(RUN_ON(target))
+          world.owns[target] = HOLD; await click('Confirm'); await refresh(h, world)
+          const [older, newer] = h.calls.filter(c => c.path === `/machines/${target}/projects` && !c.done)
+          assert.ok(older && newer, note)
+          const answers = [() => older.resolve(says(newest !== true)), () => newer.resolve(says(newest))]
+          if (order.endsWith('last')) answers.reverse()
+          answers[0](); await settle(); assert.deepEqual(posts(h), [], note + ': the click waits')
+          answers[1](); await settle()
+          assert.deepEqual(posts(h), newest ? [[ownerPath, { owner: target }]] : [], note)
+          const text = target + (newest === null ? ' did not answer' : ' does not count as owner now') + ', so nothing changed here.'
+          assert.equal(lines().includes(text), !newest, note)
+        }
+      }
     },
     '`Close` of an old report in a window that is behind': async () => {
       const store = new Map(), world = worldOf('local', file(out_, 'push', 'failed'), { lab: false })

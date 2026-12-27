@@ -2302,30 +2302,36 @@ function useMoves(api, load, alive, registry) {
 
   // Ask a machine which projects it owns. `again`: after the end of a move. Such requests to one machine wait for each other,
   // so many projects with an old move do not open many connections at once.
-  async function ask(id, again) {
+  // An answer that a newer request replaced counts nowhere: the caller then gets the answer to the newest one.
+  function ask(id, again) {
     const silent = { machine: id, ok: false, owned: new Set() }
     if (list.current && !list.current.some(m => m.id === id)) return silent
-    const open = asks.current.get(id)
-    if (again && open?.again) {
-      open.more = true
+    const last = asks.current.get(id)
+    if (again && last?.again && last.open) {
+      last.more = true
       return silent
     }
-    const request = { again }
-    const asked = ++clock.current
+    const request = { again, open: true, asked: ++clock.current }
     asks.current.set(id, request)
     // The line under the table is about a read that failed, not about one that runs.
     setAnswers(old => old.filter(a => a.ok || a.machine !== id))
+    request.answer = hear(id, request, silent)
+    return request.answer
+  }
+  async function hear(id, request, silent) {
+    const { asked } = request
     const reply = await api.call('GET', '/machines/' + encodeURIComponent(id) + '/projects', undefined, LIST_MS).catch(() => null)
     const answer = { ...silent, ok: !!(reply && reply.ok), asked }
     if (answer.ok) answer.owned = new Set(reply.projects.filter(p => p.owned).map(p => p.slug))
-    if (!alive.current || asks.current.get(id) !== request) return answer
-    asks.current.delete(id)
+    const newest = asks.current.get(id)
+    if (newest !== request) return newest.answer
+    request.open = false
+    if (!alive.current) return answer
     // The list came during the request, and the machine is not saved any more.
     if (list.current && !list.current.some(m => m.id === id)) return answer
     setAnswers(old => [...old.filter(a => a.machine !== id), answer])
     if (answer.ok) forget((slug, other) => other === id && !answer.owned.has(slug) && asked > (states.get(slug)?.since || 0))
-    if (request.more) ask(id, true)
-    return answer
+    return request.more ? ask(id, true) : answer
   }
   function askAll(saved) {
     if (saved) {
@@ -2356,7 +2362,9 @@ function useMoves(api, load, alive, registry) {
   const moveOf = slug => starts.get(slug) || states.get(slug)
   function viewOf({ slug, owner }) {
     const move = moveOf(slug)
-    const counted = answers.filter(a => a.ok && a.asked > (move?.since || 0)).map(a => [a.machine, a.owned.has(slug)])
+    // Without the state of the last move, the page does not know which answers are too old. So no answer counts.
+    const known = !!move && move.state !== 'unknown'
+    const counted = answers.filter(a => known && a.ok && a.asked > (move.since || 0)).map(a => [a.machine, a.owned.has(slug)])
     return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug), answers: new Map(counted), machines })
   }
   return { states, notes, notices, machines, answers, read, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }

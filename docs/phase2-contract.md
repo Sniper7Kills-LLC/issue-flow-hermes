@@ -12111,7 +12111,7 @@ drops the older answers for that row and asks again. Until the next answer, a ma
 - Such requests to one machine wait for each other. So a page with many old moves has at most one of them open for each machine.
 - A refusal that wrote no state file ran nothing. The page drops the older answers after it, too, because it cannot know that yet.
 
-**Four rules for the order of events.** Before, the page had one exception for each order of a request, a read, a click and another window. Each
+**Five rules for the order of events.** Before, the page had one exception for each order of a request, a read, a click and another window. Each
 review found one more order that it did not handle. These rules hold for all of them:
 
 1. **Read before each move.** `Confirm` and `Continue` read the state of the last move first, each time. Before, the page read it only when it
@@ -12135,7 +12135,12 @@ review found one more order that it did not handle. These rules hold for all of 
    - An end can come while `It runs on <M>` waits for the answer of `<M>` (point 8). Then the page asks `<M>` once more.
    - A registry that can be older than the end does not decide who counts as owner. The page reads it again first.
    - The answer to a move has no `at`. When the page then finds the end in the file, it is a new end. So the page asks the machines twice.
-4. **A success has `Close` only when its `at` is known.** Until then the page asks for the state every three seconds. Before, `Close` was
+4. **An answer that a newer request to the same machine replaced counts nowhere,** also not for `Confirm` of `It runs on <M>`. That click waits for
+   the newest answer. Before, the click used the answer to its own request, also when `Refresh` had asked `<M>` again. So the page could name an
+   owner that the newest answer denies.
+   - When the newest request fails, `<M>` did not answer, whatever the older answer says.
+   - An answer that the row shows already stays until the next request to that machine has its answer or fails.
+5. **A success has `Close` only when its `at` is known.** Until then the page asks for the state every three seconds. Before, `Close` was
    there without `at`, the page could not store it, and a reload showed the result again.
    - The last writes of the state file can fail after a success. The file then says `stopped`. The page keeps the success, and `Close` stores
      the `at` of that file. The line `Finished at <at>.` is not there, because that is not the time of the end. The success is open, also when
@@ -12247,7 +12252,10 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
 |---|---|---|---|
 | 22 | any | any | only `This machine cannot reach <machine>, so the move must start there.` |
 
-- While the state of the last move or the answer of a machine is not there yet, the row is as for a silent machine.
+- While the answer of a machine is not there yet, the row is as for a silent machine.
+- While the state of the last move is not there yet, or its first read failed, each machine is silent for the row. The page does not know then
+  which answers are too old. Before, the page used them. So a row could say `No PM works on this project.` while a move ran.
+  `The state of the last move is not known.` is there only after the failed read.
 - A row that waits for its transfer (12.50) stays as it is.
 - `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92.
 - A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
@@ -12288,6 +12296,21 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 - **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the two cases.
 - **Point 4:** the dry run, the refusal, the question, `Cancel` and one move with `from`. `replaces` in both directions, three fields and null.
 - **Points 5, 6, 7 and 9:** the texts on the page for each case above.
+- **The state is not there:** both kinds of row, with the answers of the machines there and the state held back, and with a first read that
+  failed. The row is as for silent machines. After the state it is as the table says, also when a later read fails.
+
+Each of the five rules has a driver case in the object `orders`. The name of the first case for each rule:
+
+| Rule | Driver case |
+|---|---|
+| 1 | `another window failed with another target, and the POST is lost` |
+| 2 | `Close while a read runs` |
+| 3 | `another window closed an end that this page has not seen` |
+| 4 | `Refresh replaces the request of Confirm to a machine that it is about to name` |
+| 5 | `a success has Close when its time is known` |
+
+All cases for the rules:
+
 - **Rule 1:** another window failed with another target and the POST is lost; the read before `Confirm` and before `Continue` fails; the read finds
   a move that runs; a double click during the read, and a page that is left during it; an owner in the row that changes during it; a closed report
   and then a move that does not start.
@@ -12295,7 +12318,9 @@ No row offers a control that `projects.py` refuses in each case. These checks of
   window that is behind.
 - **Rule 3:** an end that another window closed, first seen after a slow read, after a failed read and after a read without a move; a report
   that another window closes and opens again; an end while the page asks a machine before it names it; a registry from before the end.
-- **Rule 4:** a success whose time comes after a failed read, and then a reload after `Close`; a success whose last writes of the file failed, from
+- **Rule 4:** `Refresh` asks the machine again while `Confirm` waits for it. The replaced answer comes first, and it comes last. The newest answer
+  is no, is missing, or is yes. In both kinds of row. The page sends one POST after a yes of the newest answer, and none in the other cases.
+- **Rule 5:** a success whose time comes after a failed read, and then a reload after `Close`; a success whose last writes of the file failed, from
   `release` on and from `push` on; the same after the operator closed the stop.
 - **Orders of events:** `Close` before the page has read the file of a refusal, when the read directly after the answer works, fails or finds no
   end, and then another window that fails with the same text; a request from a page that did not know the state before it; another window
