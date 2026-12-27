@@ -67,7 +67,7 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
 | `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
-| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26; a run without an operator, section 12.28) |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched: sections 12.26, 12.28 and 12.87) |
 | `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim (now patched; the label `from:<slug>`, section 12.36) |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
@@ -2092,6 +2092,8 @@ criterion that either verdict marks `unmet` or `unclear` goes back in the rework
 with both findings. A second rework round is allowed once, for one small named gap (12.29).
 A second check without a verdict is run once more and is never dropped.
 
+When a new check of the same commit is enough, the criterion does not go back (12.87).
+
 The two checks must not see each other. So each checker gives the same neutral `summary` (12.53).
 
 Tests: `tests/test_cards.py`, the `second` cases of `CheckTest` and `DesignLaunchTest`.
@@ -3147,6 +3149,7 @@ the file that it names. A tracker comment or a card is never one. The five point
 - Phase 0 step 12: after a machine restart, look for cards blocked with `gave_up`, for check
   worktrees with no live card, and for own files of size 0.
 - Stage A0: sweep by content, not by login. Read the comments of parked cards that are `done`.
+  Read each new comment of the status issue in full (12.87).
 - Stage C, "How an event reaches you": the wait in the foreground, and the result of a child in
   the same call.
 - Stage C1: read `notesForPM` first, on every outcome. Reproduce a security claim before
@@ -3234,9 +3237,15 @@ form changes, and the demand stays. Another demand is a product question.
    runs again, also on the same commit. The PM archives its card first, because `cards.py check`
    returns the old card of the same commit until then. When the new text demands more than the
    old one, both checks run again.
-2. A criterion is made narrower after a verdict only when it cannot be built as written, or when
-   it would break something. The reason stands on the issue and in the digest. A criterion that
-   states a behavior that the code just does not have is never narrowed.
+
+   When it demands less, a verdict that met the stricter text stays (12.87).
+2. In three cases only, the PM makes a criterion narrower after a verdict:
+   - No worker can build it as written.
+   - It would break something.
+   - It is wider than the rule of the issue that it tests (12.87).
+
+   The reason stands on the issue and in the digest. When the rule demands a behavior that the code
+   just does not have, the PM never narrows the criterion.
 3. A rework round holds the criteria that failed, and nothing else. A side note of a checker
    becomes its own issue when it passes the filing gate, or a pending repair.
 4. A second rework round is allowed, once for each issue, when one small named gap is left and
@@ -3246,8 +3255,9 @@ form changes, and the demand stays. Another demand is a product question.
    says that it is the second round.
 5. When a rework finds another path of the same rule, the next findings ask for one place that
    covers all paths.
-6. A red base: the fix of the base merges first. Then the members merge the new base before their
-   checks.
+6. A red base: the fix of the base merges first. It does not wait for a member that calls what the
+   fix changes (12.87). Then each waiting member merges the new base. Its checks run at its new head.
+   A member that is in its checks does the same.
 7. A check brief carries these questions when they fit, as an indented line under the criterion
    that they concern:
    - A decision rests on a read directly before a write: is the read consistent, and is there a
@@ -3255,7 +3265,8 @@ form changes, and the demand stays. Another demand is a product question.
    - The change adds a storage prefix or a resource: does the role of the function have the right
      for it?
 
-So a failed check leads to these steps, in this order:
+So a failed check leads to these steps, in this order. Before each step, the PM asks whether a new check of the same
+commit is enough (12.87). When it is enough, the PM runs that check. Then it takes none of the steps:
 
 | State | Next step |
 |---|---|
@@ -3309,7 +3320,8 @@ time of writing: a second rework round.
    source branch (`stack/<tracking issue>`), with a merge commit and the body `[skip ci]`. So no new
    direct push to an integration branch exists. When the lowest branch is behind dev, dev is merged
    into it first. Then each integration branch is merged into the next one. The suite runs once, on
-   the top branch. Then CI starts for all batches. The batches merge from the lowest up, and a held
+   the top branch. In a repository with CI, CI then starts for all batches. Without CI, the suite also
+   runs on each lower head (12.87). The batches merge from the lowest up, and a held
    batch holds each batch above it. A batch merges only when
    `git merge-tree --write-tree <remote>/<dev> <sha>` prints the tree of `<sha>`, the head that was
    tested. Otherwise dev or the changed lower branch is merged upward, and the new heads are tested.
@@ -3318,7 +3330,8 @@ time of writing: a second rework round.
    operator. `prAuthority` covers the merge only.
 
 12.60 extends these rules: the merge of a batch names the tested head, and the promotion to live has
-rules of its own.
+rules of its own. Section 12.87 adds the audit of the parts before the stack and step 1. It also adds the
+epic that stays open.
 
 **Phase 0 step 6** asks whether the build command of the deploy runs somewhere without
 credentials, in CI or locally. When it does not, the PM files an issue: a guard that guards
@@ -5301,7 +5314,8 @@ This section extends 12.28 (a run without an operator) and 12.36 (projects of on
   without credentials (Phase 0 step 6 finds it).
 - Stage A0 step 1: in each sweep the PM reads the new comments of its own `flow:status` issue.
   A limit or a decision there holds from then on. It is no run instruction: `prAuthority` and
-  the gates stay as they are.
+  the gates stay as they are. The PM reads each comment in full (12.87). An order to a PM run
+  has a fixed first line.
 - Stage A0 step 3: `hermes kanban block` does not stop a run. The PM uses `reclaim`, and
   queues the card again only when its process is gone.
 - *Unattended run* point 1: the PM does not load a companion skill that asks the operator.
@@ -6497,7 +6511,7 @@ is never automatic, and its pull request goes through the same gates.
    card, too. 12.62 adds what the PM does with each finding before the request.
 3. The request for the review names the exact head. It asks the reviewer to reproduce each finding, to
    run the reproductions of an earlier review again, and to say for each finding "fix before the merge"
-   or "can wait".
+   or "can wait". The request also names who makes the issues from the answer (12.87).
 4. From the request for the review until the promotion is merged, nothing is merged into dev or pushed
    to it. The hard rule on direct pushes says the same. 12.62 has the comments that show the hold, the
    one exception, and the look for the hold before each merge into dev.
@@ -10051,7 +10065,7 @@ that is not taken over has only its subject here, because some of these rules ar
 | | **The copy of `collaboration.md`** | |
 | 1 | Look for a live unattended session first, by its signs | Answers, "A chat session beside an unattended run". The signs are the ones that each project has |
 | 2 | Do only what the answer asks, and record the decision on the issue or pull request | The same section, point 1 |
-| 3 | Leave launches, gates, merges and the status issue to that session, and say so | The same section, point 2 |
+| 3 | Leave launches, gates, merges and the status issue to that session, and say so | The same section, point 2. Section 12.87 adds the one exception: a comment with an order of the operator |
 | 4 | Read the answer from the card, because the message can be cut off | The same section, point 3 |
 | 5 | Read the state again before you act | The same section, point 4 |
 | 6 | List the open cards and the newest issues, in one command, before each new card or issue. Create only when none fits | Answers, "Create a card only when none fits", points 1 and 3. The search and its example look at both kinds, because the other session can have made the other one |
@@ -11156,6 +11170,292 @@ The tests of 12.77 for a reset, a compression and a delegated run do not change 
 
 The plugin version does not change.
 
+### 12.87 The rules that the PM run of 2026-12-26 lacked
+
+Issue #180. This section extends 12.19, 12.28, 12.29, 12.30, 12.48, 12.60, 12.81 and 12.89. It is text of the PM skill
+and of `references/forge.md` only. No script and no plugin changes, and the plugin version does not change.
+
+**Cause.** The PM run of 2026-12-26 lost time in ways that the skill did not name:
+
+- The PM read an order three hours late.
+- Two sessions made the same issues.
+- A worker built an old issue text.
+- A criterion that was wider than its rule failed twice.
+- All checks of the members were green, and the parts together had faults.
+
+The numbers in the table are the numbers of the findings of that run.
+
+**Behaviour.** Each rule stands at the step where the PM needs it. "S" is `skills/issue-flow-pm/SKILL.md`. The other
+files are in `skills/issue-flow-pm/references/`.
+
+| # | Rule | Place |
+|---|---|---|
+| 32 | A card that asks for a review names who makes the issues from its answer. By default, that is the run that made the card | S, "Unattended run" point 4 and "Promotion to live" point 3. `operator-answers.md`, "Create a card only when none fits", point 8 |
+| 33 | The issue text changes first. Then a comment tells the running card to read the issue text again before the last commit | S, Stage A0 step 2. `collaboration.md`, "Corrections reach work in flight", points 1 and 2. The order "tracker first, then the card" was there already |
+| 34 | After each change of an issue, the PM reads all its criteria again. A criterion has the condition of the rule that it tests | S, Stage B step 3. `criteria.md`, "After a change of the issue" |
+| 38 | The PM reads each new comment of its status issue in full. It leaves none out by its first words. An order to a PM run has the first line `to the PM run:` | S, Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" and "Same-login sessions". `operator-answers.md`, "A chat session beside an unattended run", point 2 |
+| 39 | When the members call each other or share code, one audit of the parts together comes before the batch gate | S, Stage C2, before the stack and step 1. `batching.md`, "The audit of the parts" and "Batch gate checklist (PM, per batch — Stage C2)". For a PM in a card (12.89): `headless-card.md`, "Make an auditor card or a scribe card". For the promotion, 12.60 and 12.62 had an audit already |
+| 40 | An epic can have a criterion that only a real machine can show. Such an epic stays open, with `status:blocked` and a comment that lists the open steps | S, Stage C2 step 6 and Stage A step 2. `batching.md`, "When a tracking issue closes". Without batches, Stage C2 does not run. Then the step is in S, Stage C1, after "Standalone/hotfix". `session-config.md`, "prGranularity — batch vs per-issue", says so |
+| 41 | Before a merge, the PM looks at each member that waits for its checks or is in them. When one describes or calls what comes in, the merge comes after the verdict of its criteria check. Two merges do not wait ("Limits of the rules" below). After the merge, the PM reads whether the text of the other member is still true | S, Stage C1 step 4, and step 1c, "A red base". `batching.md`, "Sub-merge gate checklist (PM, per member — Stage C1)", point 2 |
+| 42 | The PM runs what a checker could not run, at the same commit. The brief names the file with the whole output. It also says who ran it. The verdict says so, too | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict" |
+| 43 | The PM compares a list of tests of the project with the test runner. It does so before the first gate and after each change of the list | S, Phase 0 step 7. `worktrees.md`, "Suite runs" |
+| 44 | The brief of the audit names the state of a system in real use. "Exact texts" below lists the four parts of that state | S, Stage C2, the paragraph of row 39. `batching.md`, "The audit of the parts", point 2 |
+| 45 | A verdict shows that a criterion was not exact, and the behavior is right. The PM corrects the text. It writes the decision on the issue. Then it checks the same commit again. A verdict that met the stricter text stays | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict". The new check of the same commit was there already. For a PM in a card, 12.89 has it, too: `headless-card.md`, "Check a worker" |
+| 46 | Before the first launch, the PM reserves the numbers and the names that members share. A heading is such a name, and so is the name of a migration | S, Stage B step 4. `batching.md`, "Reserve what the members share before the first launch" |
+
+The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is about a script.
+
+**Exact texts.**
+
+- The first line of an order to a PM run: `to the PM run:`. The line only makes the order easy to find. It gives no
+  right, and an order without the line counts, too.
+- The sentence for a running card: `Read the issue text again before your last commit.`
+- The line in a check brief, indented under its criterion:
+  `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that the PM ran it.`
+- The start of `conventions` in the brief of an audit: `Report only faults between two parts. Read each path for a system
+  in real use.`
+- The four parts of that state are in the brief, too. It says what each one means in the project:
+  - old data
+  - changes by hand
+  - a second run
+  - a killed run
+
+**Beside 12.62 and 12.89.** No rule of this section says the opposite of a text there:
+
+- 12.62 sorts the findings of the audit of a promotion. The audit of the parts sorts its findings in the same way, but
+  before the batch pull request is open. A promotion still has its own audit.
+- 12.89 replaces the commands of `cards.py` in a card. So a PM in a card makes the auditor card of row 39 with
+  `kanban_create`. It adds the comment of row 33 with `kanban_comment`.
+- In a card, the operator does the merge of row 41. The PM first looks at the other members. Then it gives the merge
+  command. That look is a part of the gate.
+
+**Limits of the rules.**
+
+- The audit is one card of the role `if-auditor`, with the command of "Promotion to live" point 2. So it needs no child
+  of the small budget of an unattended run. For a batch of one member, the PM leaves it out. When the members share no
+  code and do not call each other, the PM leaves it out, too. The batch pull request then names the reason. The batch
+  review stays a step of its own.
+- Row 41 has two exceptions. Without them, two members would wait for each other:
+  - The other member changes the same file. It waits for this merge before its checks start (Stage C1 step 1c).
+  - The merge is the fix of a red base. It comes first, also when a waiting member calls what the fix changes. Then each
+    waiting member merges the new base. Its checks run at its new head.
+- Row 42 gives no right to a refused command. When the policy refuses the command to the PM, too, the criterion stays
+  `unclear`.
+  The runbook of the checker does not change, because the line in the brief tells it what to write.
+- Before a new check of the same commit, the PM archives the card of the old check. Until then, `cards.py check` returns
+  the old card. Rows 42 and 45 both need this step. In a card, a new key replaces it (12.89).
+- After a late merge, the PM pushes no new trigger while the batch has an open member. An open member is neither
+  `status:batched` nor parked with `status:blocked` or `status:needs-feedback`. Stage C2 calls a batch without an open
+  member complete. When the batch is complete, the PM pushes a trigger, and again after each later push. Stage C1 step
+  4b and the batch gate use this one definition.
+- The batch review counts only the members of the batch itself. A lower batch of a stack can be open, and then its work
+  is in the diff against dev, too. So the review reads the diff from the head of the lower batch.
+- In a repository without CI, the PM pushes no trigger at any of these places. The suite runs on the head that merges
+  (Stage C2 step 3). Stage C2 step 1 had this limit already. The orders in Stage C1 step 4b, in Stage C2 step 3 and in
+  `batching.md` now name it, too.
+- The reservation of row 46 stands in the plans and in the cross-check comment. It adds no direct push to the hard rule.
+- `forge.py close` removes each `status:` label, and the preflight reads `status:deploy-failed` on open issues only. So a
+  tracking issue stays open until Stage D has verified the deploy. This holds for a `type:batch` issue and for an epic.
+- An issue without a batch closes at its merge, because `Closes #` can close it. So the state recovery of Phase 0 also
+  searches the closed issues for `status:deploy-failed`.
+
+**The walk through the steps.** Five subjects, each one in each kind of run. A kind of run that has no row does not change
+the steps.
+
+| Subject | Kind of run | Steps in their order | Place |
+|---|---|---|---|
+| Review of a batch | An epic or a `type:batch` issue | Step 1 opens the batch pull request. Step 2 reviews the diff against dev. The pull request says what the review found | S, Stage C2 steps 1 and 2 |
+| Review of a batch | A stack | The stack comes before step 1. The lower batch is not merged at step 2, so the diff starts at its head | S, Stage C2, the stack and step 2 |
+| Review of a batch | One member wrote the whole diff | Step 2 has no review. The batch pull request names the reason | S, Stage C2 step 2 |
+| Review of a batch | Standalone, per-issue mode | Stage C2 does not run, so there is no batch review | `session-config.md`, "prGranularity — batch vs per-issue" |
+| Review of a batch | No operator | The review gets the first child. When no child is left, the PM does the review itself | S, "Unattended run" point 3 |
+| Second check | A member, a standalone issue, per-issue mode | The PM corrects the text and writes the decision. It archives the old card. Then it checks the same commit | S, Stage C1 step 1c and "Standalone/hotfix". `criteria.md`, "After a verdict" |
+| Second check | No operator | The PM decides the case of a criterion that is wider than its rule. Another demand is a question | S, Stage C1 step 1c and "Unattended run" point 4 |
+| Second check | A session of a card | A new key replaces the archive | `headless-card.md`, "Check a worker" |
+| Merge of a member | `autonomous`, `batch-review` | The checks are green. The PM looks at the other members, and merges. Then it reads the head, and does the bookkeeping | S, Stage C1 steps 1c to 6 |
+| Merge of a member | `review-all` | The approval of a person comes first. Then the steps are the same | S, Stage C1 step 3 |
+| Merge of a member | `propose-only` | The PM looks at the other members, and requests the review. A person merges. Then the PM runs the merge command, which does only the missing steps | S, Stage C1 steps 3 and 4 |
+| Merge of a member | A person merged the pull request before the PM looked | The PM runs the merge command, which does only the missing steps. A batch pull request goes on at the head check. A standalone issue goes on where it closes | S, Stage A0 step 3 and Phase 0 step 12 |
+| Merge of a member | A session of a card | The operator merges. Then the PM reads the text of the other members again. It sets the label, does step 4b, and does the bookkeeping | `headless-card.md`, "A merge that Hermes refuses" |
+| Merge of a member | Standalone, per-issue mode | The pull request goes into dev. The PM looks for the hold on dev before the merge | S, Stage C1, "Standalone/hotfix" |
+| Trigger of CI | With CI, the batch pull request is not open | No trigger, also after the fix of an audit finding. Step 1 opens the pull request and pushes the trigger | S, Stage C2 steps 1 and 3 |
+| Trigger of CI | With CI, the batch pull request is open | While the batch has an open member, no trigger. When the batch is complete, one trigger, and again after each later push | S, Stage C1 step 4b and Stage C2 step 1 |
+| Trigger of CI | With CI, no run registered, and the commit has the skip token | When the batch is complete, one trigger. While it has an open member, no trigger | S, Stage C2 step 1. `batching.md`, batch gate checklist, point 2. `references/forge.md`, "Recovering from `no-run-registered`" |
+| Trigger of CI | A stack | The suite runs on the top branch. With CI, step 1 then starts CI for each batch. Without CI, the suite runs on each lower head, too | S, Stage C2, the stack |
+| Trigger of CI | Without CI | No trigger. A child runs the suite in a detached worktree, on the head that merges. When no child is left, the PM runs it there. After a fix with the same tree, its result carries over | S, Phase 0 step 7, Stage C2 steps 1 and 3, and "Hard rules". `worktrees.md`, "Suite runs" |
+| Trigger of CI | Standalone, per-issue mode | The pushes of the worker start CI. Without CI, the suite run of Stage C2 step 3 is on the head of the pull request | S, Stage C1, "Standalone/hotfix" |
+| Trigger of CI | After a merge into dev | The head of dev has the skip token. When a push starts CI or a deploy, the PM pushes one empty commit. In each other case it pushes nothing | S, Stage C2 step 5 |
+| Trigger of CI | A session of a card | The PM pushes the trigger to the integration branch. Hermes refuses a push to `main` or `master`, so that one is an operator step | `headless-card.md`, "A merge that Hermes refuses" and "What Hermes permits in a card" point 6 |
+| Closing of a tracking issue | No Stage D for this merge | The members close. Then the table of `batching.md` applies at once, to a `type:batch` issue and to an epic | S, Stage C2 step 6 |
+| Closing of a tracking issue | Stage D | Step 6 leaves the issue open. Step 9 starts Stage D. After the verdict `verified`, the table applies | S, Stage C2 steps 6 and 9, and Stage D |
+| Closing of a tracking issue | A failed deploy | The issue keeps `status:deploy-failed`. After the fix is verified, the table applies | S, "Deploy failed" step 4 |
+| Closing of a tracking issue | Standalone, per-issue mode | The issue closes at its merge, and Stage D labels it there. After the last child, the table applies to the epic at once | S, Stage C1, after "Standalone/hotfix" |
+| Closing of a tracking issue | A promotion with a deploy | Its `type:batch` issue closes when the deploy is verified | S, "Promotion to live" point 7 |
+| Closing of a tracking issue | No operator | The PM parks the open steps of an epic as an operator step | `batching.md`, "When a tracking issue closes" |
+| Closing of a tracking issue | A session of a card | The operator starts the verifier card. The issue stays open until its verdict. The open steps of an epic go into a comment and into the result | `headless-card.md`, "What Hermes permits in a card" points 6 and 7 |
+
+**Read for the walk.** The walk covers these parts, too. Each one got one read, sentence by sentence, for the five
+subjects:
+
+- in S:
+  - "Hard rules", each rule
+  - "Core invariants"
+  - "The batch model"
+  - Phase 0 step 12
+  - Stage A0 steps 3 and 3b
+  - Stage E, "Stop"
+- `references/forge.md`
+- in `skills/issue-flow-pm/references/`:
+  - `labels.md`
+  - `session-config.md`
+  - `issue-worker.md`
+  - `worktrees.md`
+
+Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
+
+**Older sentences that changed.**
+
+| Place | Before | After |
+|---|---|---|
+| S, Stage C2 step 2 | "Batch review — optional, but the choice is recorded." "Run it by default for any batch with more than one member; skipping is reasonable for a single member or a diff that is entirely one member's work." | "Batch review — for each batch with the work of more than one member. Record the choice." "When the batch has a single member, or when one member wrote this entire diff, leave the review out." |
+| S, Stage C2 step 2, and `batching.md`, batch gate checklist, point 3: a stacked batch | "One reviewer pass over the whole batch diff" and "the whole integration→dev diff", with no word on a lower batch | "Count only the members of this batch." When the lower batch is not merged yet, the diff starts at the head of the lower batch. An upper batch with one member gets no review |
+| S, Stage C2 step 2 | "A skipped optional step and a step that found nothing leave the same trace, which is none, and the step then quietly stops happening: measured across two runs" and the rest of that sentence | "A skipped step and a step that found nothing leave the same trace, which is none." The rest is the same facts in short sentences |
+| `batching.md`, batch gate checklist, point 3 | "Optional **batch review**: one subagent reviews the whole integration→dev diff" | "**Batch review**, for each batch with the work of more than one member. One subagent reviews the whole batch diff" |
+| S, Stage C1 step 1b, and `issue-worker.md`, row `ready-to-merge` | "Any criterion `met: false`, missing, or evidenced only by "implemented" goes **back to the worker**" and "a criterion the worker argues is wrong or unbuildable is a product question" | The same. Both have one exception, a criterion that is wider than the rule of the issue that it tests |
+| S, Stage C1 step 1c, the two checks | "A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the rework round." | "For each `unmet` or `unclear` criterion of either verdict, first look at *What a failed check leads to*. When a new check is not enough, the criterion goes back to the worker in the rework round." |
+| S, Stage C1 step 1c, the two checks | "The rework note states both, and the worker answers the stricter one with evidence." | "Unless a new check of the same commit is enough, the rework note states both. The worker then answers the stricter one with evidence. See *What a failed check leads to*." |
+| S, Stage C1 step 1c, the re-check, and `issue-worker.md`, row `ready-to-merge` | "a **second rework round**, when *What a failed check leads to* below allows it", and "Otherwise, escalate the issue to the strong tier" | Three cases, one by one. A new check of the same commit is enough: the PM runs it. Then it does not escalate. It is not enough, and the rules allow a second rework round: that round starts. It is not enough, and the rules allow no second round: the PM escalates |
+| S, "Escalation to the strong tier", the strong verdict, and `issue-worker.md`, row *escalation* | "A failure of the strong attempt goes to `status:blocked` by the count above." In `issue-worker.md`: "The strong verdict goes through the same gate; a failure is `status:blocked`, with no rework round." | When a new check of the same commit is enough, the PM first runs that check. The old sentence stays for each other case |
+| `issue-worker.md`, row `ready-to-merge`, the worker's own list of criteria | "missing/unmet/unevidenced → back to the worker with `cards.py rework`, see Rework; disputed → `needs-feedback`" | The same, and: "wider than the rule of the issue → neither, correct the criterion: SKILL.md C1 step 1c" |
+| `issue-worker.md`, row `ready-to-merge`, the standalone gate | "`base` is dev; the same rework rounds, then escalation" | "`base` is dev; the same cases after a failed check" |
+| `headless-card.md`, "Make an auditor card or a scribe card" | "The checkout and the brief are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill." | A list of the three texts. "The audit of the parts" is the new one |
+| S, Stage C1 step 5, a merge that no check saw | "When a check has a finding, do not send the member back: its PR is closed." | "When a check has a finding, first look whether a new check of the same commit is enough (step 1c). Otherwise, do not send the member back: its PR is closed." |
+| S, Stage C1, "Standalone/hotfix" | "An `unmet` or `unclear` criterion goes back to the worker, with the rework rounds and the escalation of step 1c." | "For an `unmet` or `unclear` criterion, first look whether a new check of the same commit is enough (step 1c). When it is not enough, the criterion goes back to the worker. The rework rounds and the escalation of step 1c hold here, too." |
+| S, "Escalation to the strong tier", trigger 1, and `issue-worker.md`, row *escalation* | A failed re-check with no rework round left | When a new check of the same commit is enough, the PM does not escalate. The old trigger stays for each other case |
+| S, "Hard rules", the rule on acceptance criteria | "unmet, missing or unevidenced sends the issue back, disputed makes it a product question." | The same, and: "Stage C1 steps 1b and 1c have the exceptions." |
+| S, "Hard rules", the rule on tiers, and its copy in `docs/pm-port-aliases.json` | "A failed criteria check gets one rework round, and a second one only for one small named gap" | "When a new check of the same commit is not enough, a failed criteria check gets one rework round. For one small named gap only, a second one follows" |
+| S, Stage A step 3 | "`forge.issue.status.set <n> status:ready`" for each blocked issue whose blocker is resolved | The same, and a paragraph on epics. An epic with sub-issues never gets `status:ready`. When its last child is closed or each open step has its result, the PM does Stage C2 step 6 |
+| `operator-answers.md`, "A chat session beside an unattended run", point 2 | "Leave worker launches, gates, merges and the status issue to the unattended session." | The same, with one exception: a comment on the status issue that passes an order of the operator on |
+| S, Stage C1 step 1c | "send the member back to the worker for its **first rework round**" | First the PM looks whether a new check of the same commit is enough |
+| `issue-worker.md`, row `ready-to-merge` | "any `unmet` or `unclear` criterion → back to the worker" | The same, for a criterion that is exact and that the checker could run |
+| S, Stage C1 step 1c | "A criterion is made narrower after a verdict only when it cannot be built as written, or when it would break something." | Three cases. The third is a criterion that is wider than the rule of the issue that it tests |
+| S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "When the rule demands a behavior that the code just does not have, never narrow the criterion." |
+| S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." |
+| S, Stage C1 step 1c, "A red base", and point 6 of the list in 12.29 | "the fix of the base merges first. Then the members merge the new base before their checks." | The fix merges first. It does not wait for a member that calls what the fix changes. Each waiting member then merges the new base. Its checks run at its new head. A member that is in its checks does the same |
+| S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
+| S, Stage C2 step 1 | "So the trigger is not a one-time step at the top of C2: **re-run it after every later push to the integration branch**" | "While the batch has an open member (C1 step 4b), push no new trigger. **In a repository with CI, a complete batch needs a trigger: push one. After each later push, push one again.**" The sentence on the SHA of the gate is shorter |
+| S, Stage C2 step 1 | "Push an empty commit **without** the skip token to make CI run" | "In a repository with CI, push an empty commit **without** the skip token to make CI run". The sentences on a repository without CI add: "It runs on the head that merges." |
+| S, Stage C1 step 4b | "Then, **if the batch PR for this integration branch is already open**" | Before it: "In a repository without CI, push no trigger commit. The suite runs on the head that merges (C2 step 3). The rest of this step is for a repository with CI only." |
+| S, Stage C1 step 4b, the first case | "**More members still in flight** (any member of this batch is `status:in-progress`/`status:in-review`, or a worker is running): do **not** push a trigger commit yet." | "**The batch has an open member**: push **no** trigger commit yet." The definition follows. A member in `status:ready` or `status:awaiting-review` is open, too |
+| S, Stage C1 step 4b, the second case | "**This was the last member**: push a fresh trigger commit now" | "**The batch is complete with this merge**: push a fresh trigger commit now." The rest of the old sentence is now three sentences |
+| `batching.md`, sub-merge gate checklist, point 3b | "re-anchor the watch **when this is the last member**, and otherwise leave the branch CI-free" | "**When the batch is complete with this merge**, push a fresh subject-only trigger commit." Then: "While the batch has an open member (SKILL.md Stage C1 step 4b), leave the branch CI-free." |
+| `batching.md`, sub-merge gate checklist, point 3b | "**If the batch PR is already open**" | Before it: "In a repository without CI, push no trigger commit (point 2 of the batch checklist). The rest of this point is for a repository with CI only." |
+| `batching.md`, batch gate checklist, points 2 and 4 | "Trigger CI: the last commit likely carries `[skip ci]`, so push an empty commit without it" and "the re-trigger after the merge re-runs CI" | Both have the limit "In a repository with CI". Point 2 starts with the case without CI |
+| `batching.md`, batch gate checklist, point 2 | "**Repeat this step after every later push to the integration branch**" | "While the batch has an open member (SKILL.md Stage C1 step 4b), push no new trigger. **In a repository with CI, a complete batch needs a trigger: push one. After each later push, push one again.**" |
+| S, Stage C2 step 3, after the merge of a fix | "Then re-trigger — the re-trigger commit gets the same subject-only message and the same one-line check as step 1." | "When the batch PR is open in a repository with CI, re-trigger as step 1 says. The re-trigger commit gets the same subject-only message and the same one-line check. Before the batch PR is open, push no trigger: step 1 pushes it." Point 4 of the checklist in `batching.md` names its point 2 |
+| S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The issues that the command is for stand before the command |
+| S, Stage C2 step 6, and `batching.md`, batch gate checklist, point 8 | "Close the batch tracking issue" and "Close the `type:batch` tracking issue; an epic closes when its last child closes." | "**Then look at the tracking issue.** When Stage D watches the deploy of this merge, leave the tracking issue open now, with its label." The table of `batching.md`, "When a tracking issue closes", has each case |
+| S, Stage C2 step 6, the labels | "Clear lingering status labels." | "Clear the lingering status labels of the members." The tracking issue keeps its label while Stage D watches the deploy |
+| `batching.md`, batch gate checklist, point 8, the commands | "Close with `forge.py close <n> --body-file <file>`; clear the `status:batched` label of each auto-closed member with `forge.py status-clear <m>`." | "Clear the `status:batched` label of each auto-closed member with `forge.py status-clear <m>`." The close command now stands in "When a tracking issue closes" |
+| S, Stage D, the verdict `verified`, and "Deploy failed" step 4. `deploy.md`, "PM reaction (Stage D)" | The step ends with the comment on the tracking issue | The same, and: "Then do Stage C2 step 6 for the tracking issue." |
+| `labels.md`, "State transitions" | "Phase 0 recovery re-adopts any issue left in `deploy-failed`." | The same, and: "The tracking issue stays open during Stage D". A standalone issue has the two labels itself |
+| S, Phase 0 step 12 | "merged and deployed green → clear the label and comment." | The same, and: "*Deploy failed* step 4 has the steps. Search the closed issues, too: a standalone issue closes at its merge." |
+| S, Stage C2, the stack, and `batching.md`, batch gate checklist | "Then start CI for all of the batches (step 1)." In `batching.md`: "In short: merge each integration branch into the next one, run the suite once on the top one, and start CI for all of them." | "In a repository with CI, start CI for all of the batches (step 1). Without CI, run the suite on each lower head, too (step 3)." |
+| S, Stage C2, the stack | "Then run the suite and CI on the new heads, and compare again." | "Then test the new heads in the same way. After that, compare the trees again." |
+| S, Stage C2 step 4 | "and re-run step 1 on the new integration head" | "After that, run steps 1 and 3 again on the new integration head." Without CI, step 3 is the test |
+| S, Stage C2 step 5, and `batching.md`, batch gate checklist, point 7 | "**The remedy is one clean subject-only empty commit on `dev`, pushed**" | Before it: "When the repository has no CI and no deploy that a push starts, push nothing. In each other case, repair it." |
+| S, Stage C1, "Standalone/hotfix" | "CI green for the head SHA" | The same, and: "In a repository without CI, the suite run of C2 step 3 on that head takes the place of CI." |
+| S, Stage C1 step 3 | "Merge only after a human approving review lands", for `review-all` and `propose-only` | The sentence holds for `review-all`. Under `propose-only`, a person merges the PR. Then the merge command does only the missing steps. `session-config.md` said already that the PM merges nothing |
+| S, Stage C1 step 5, a merge that no check saw | The step ends with `cards.py finish` | The same, and: "Then do step 4b." |
+| `headless-card.md`, "A merge that Hermes refuses", the steps after the merge | "and do the bookkeeping of SKILL.md Stage C1" | "Then do SKILL.md Stage C1 step 4b. After it, do the bookkeeping of step 6." |
+| `headless-card.md`, "What Hermes permits in a card", point 6 | A question goes on its issue. No word on an operator step | "Put an operator step into a comment on its issue and into the result. The issue keeps the label that SKILL.md gives it." |
+| `headless-card.md`, "Check a worker" | "To check the same commit again, put `:2` at the end of the key." | The same, and: "For each later check of that commit, use the next number." |
+| S, Stage C2 step 4b | "Only `autonomous` lets you merge a batch PR yourself." | "Only `autonomous` lets you merge a batch PR without one. Under `propose-only`, a person merges it." |
+| `batching.md`, both checklists | No word on the authority gate | Both name it before the merge. Under `propose-only`, the look at the other members comes before the request for the review, as in S |
+| `headless-card.md`, "A merge that Hermes refuses", point 1 after the merge | "Go on only when it is merged at the tested head." | The same, and: "When this merge makes the text of another member untrue, send that member back (SKILL.md Stage C1 step 4)." |
+| S, Stage C2, the stack and step 5 | "with no CI the suite ran on it" | "with no CI the suite ran on it or on the same tree (step 3)" |
+| S, Stage D, `no-deployment-observed` | "Re-run C2 step 5's merged-head token check first" | The status command comes first, as in `deploy.md`. A newer deployment gets no recovery commit. The steps are a list |
+| S, Phase 0 step 7 | "**the PM runs the project's full suite itself on the integration branch before merging any batch**" | A child runs the full suite in a detached worktree of the integration branch. "When no child is left, run the suite there yourself." |
+| S, "Hard rules", the rule on an empty repository | "say so loudly and run the project's suite yourself on the integration branch before merging a batch" | The same as in Phase 0 step 7 |
+| S, Stage C2 step 3 | "and that is the gate. Say in the digest which of the two happened." | Between the two: "When no child is left, run the suite there yourself." |
+| S, "Hard rules", the last rule on a deploy, and `deploy.md`, "The deploy-verifier agent (browser check)" | "A failed deploy spins up a hotfix issue (standalone, CI on) or a `needs-feedback`/`blocked` label". In `deploy.md`: "flows into the same hotfix / needs-feedback routing as a deploy failure" | It leads to a hotfix issue or to a comment that asks for human input. The issue keeps `status:deploy-failed`, as "Deploy failed" says |
+| S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
+| `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
+| S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |
+| `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
+| S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
+| S, "Hard rules", the rule on direct pushes (the sentence is a rule of its own now), and `batching.md`, "Keeping sub-issue PRs CI-free" | "A member merges only through `cards.py merge`." and "Members still merge only through `cards.py merge`" | "You merge a member only through `cards.py merge`." Under `propose-only`, a person merges it, and the command does the rest |
+| `references/forge.md`, the merge rows and "Never let a merge write its own commit message" | "A member merges only through" and "A batch member merges only through `cards.py merge`" | The PM merges a member only through the command. The case `propose-only` follows |
+| S, "The batch model", the point on the sub-merge | "The PM **sub-merges** each finished member into the integration branch with `cards.py merge` (Stage C1)." | The same, and the case `propose-only` |
+| S, "The batch model", "Core invariants" point 4 and "Hard rules" | "Never open a CI-running PR per sub-issue." | The same, with the mode `per-issue` as the exception. "The batch model" also names the suite run without CI |
+| S, "Core invariants" point 1 and "Hard rules" | "Anything needing human input is labeled `status:needs-feedback`" | The same, and: "When a step names another label, such as `status:deploy-failed`, use that one." |
+| S, Stage C2 step 1, `no-run-registered` | "A hit is a suppressed commit: push one clean subject-only trigger and re-watch." | "When the batch is complete, push one clean subject-only trigger. Then watch the new SHA." While the batch has an open member, the PM pushes nothing |
+| `batching.md`, batch gate checklist, point 2, `no-run-registered` | "a token in the message → push one clean subject-only trigger and re-watch" | The same as in S. The two cases are a list, and `references/forge.md` has the details of a clean message |
+| `references/forge.md`, "Recovering from `no-run-registered`" | "Push one clean trigger — `git commit --allow-empty -m "<subject>"`, one `-m`, subject only, no body" | The case of an open member comes first. "In each other case, push one clean trigger". The command, the check before the push and the watch after it are the same |
+| `references/forge.md`, "Recovering from `no-run-registered`", the row `CONFLICTING` | "The push is the event, so the run starts on its own" | The same, and the case of a batch pull request. The merge of its fix has the skip token, so the PM pushes the trigger |
+| S, Stage A0 step 3 | "Your PR merged/closed by someone else → accept it and move on." | "When someone else closed your PR, accept it. When a person merged it, do the steps after the merge." The step for each kind of pull request follows |
+| `collaboration.md`, section 4, "External changes to work in flight" | "**Someone merged or closed your PR** → accept it, tick the checklist, move to the next stage. Do not re-open." | Two points. After a merge by a person, the PM does the steps of Stage A0 step 3. The PM accepts a closed pull request and does not reopen it |
+| S, Phase 0 step 12, `status:awaiting-review` | "changes requested → route to a fix worker and re-request review" | A list of four cases. A member goes back to its own worker, and a batch pull request gets a fix worker. A merge by a person is a case, too |
+| S, Stage C1, after "Standalone/hotfix" | "Do it at once: Stage D uses the closed issue, and not the epic." This sentence is from an earlier commit of this change | "Do it at once. Here, step 6 does not wait for Stage D. The labels of Stage D go on the closed issue, and not on the epic." |
+| `session-config.md`, "prAuthority — the merge gate" | "the PM labels the tracking issue `status:awaiting-review`, requests review" | The PM first requests the review, and then sets the label. The tracking issue has the label for a batch pull request. For each other pull request, its own issue has it, as in Stage C1 step 3 |
+| `session-config.md`, "prAuthority — the merge gate" | "The PM merges only on an actual **approving review**" | The point before it limits this one to a pull request that needs an approval |
+| S, Phase 0 step 7 and Stage C1 step 4b, the first case | "That independent run — not a worker's self-reported `localChecks` — is the batch gate." "Each one starts a full run on the integration branch, and four late members would burn four runs" | New form only, the same step |
+
+The sentences of 12.19, 12.28, 12.29, 12.30, 12.48, 12.60, 12.81 and 12.89 on these points name this section.
+
+**Changed files.** `upstream.lock` has an entry for each of these files already. Only the note of `references/forge.md`
+changes there:
+
+- `skills/issue-flow-pm/SKILL.md`
+- `references/forge.md`
+- `upstream.lock`
+- in `skills/issue-flow-pm/references/`:
+  - `batching.md`
+  - `collaboration.md`
+  - `criteria.md`
+  - `deploy.md`
+  - `headless-card.md`
+  - `issue-worker.md`
+  - `labels.md`
+  - `operator-answers.md`
+  - `session-config.md`
+  - `worktrees.md`
+- `docs/pm-port-aliases.json`
+- `docs/phase2-contract.md`
+- `tests/test_skill_texts.py`
+
+**The words of 12.66.** The new text gives no order to change a file that tells agents how to work. It names no such
+file. Issue #180 lists the kinds of names that the text must not have, and it has none of them.
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- `PmRunRulesTest`: whole sentences of each rule, in the section where the rule stands. The audit stands before step 1.
+  Its command is the one of the promotion, which `PromotionTest` reads with the parser of `cards.py`. No text of the PM
+  skill calls the batch review optional. Each new link has a target. This section has one row for each finding.
+
+  Both lists of the cases before a merge have the same two merges that do not wait. No text says that there is only
+  one. Both texts of the batch gate push no new trigger while the batch has an open member. Stage C1 step 4b has the
+  definition of an open member. The orders to push one after a merge have the limit to a repository with CI. Two texts
+  tell the PM to archive the old check card.
+
+  Both texts on the batch review count only the members of the batch. They name the diff of a stacked batch.
+
+  The tracking issue stays open until Stage D has verified the deploy. The table of `batching.md` has one row for each
+  case. A person merges a member under `propose-only`. Each way to complete a member leads to Stage C1 step 4b. The walk
+  has rows for the five subjects.
+
+  Without CI, three places of `SKILL.md` name the same runner of the suite. They are Phase 0 step 7, Stage C2 step 3 and
+  the hard rule on an empty repository.
+
+  Three texts give a suppressed commit its trigger only in a complete batch. No text says that a member merges only
+  through the command. The PM merges it so, and a person merges under `propose-only`. The hard rule and the invariant
+  on CI name the mode `per-issue`.
+- `FailedCheckTest`: the three cases, and the verdict that stays. Some texts send a failed criterion back or escalate
+  it. Each of them has the exception for a new check of the same commit. The re-check has its three cases in `SKILL.md`
+  and in `issue-worker.md`. Neither text has the word "otherwise" directly before the escalation.
+
+`python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
+
 ### 12.88 The Discord channel of a project after a transfer, a change and a failure
 
 Issue #185. It has the seven findings of the audit of batch #151, and it extends 12.20, 12.23, 12.83 and 12.84. Paths
@@ -11354,6 +11654,7 @@ work to a session that does not exist.
   Only one browser card may run, and Hermes refuses the list that shows it. The operator gets the exact command and the
   brief. An auditor card and a scribe card drive no browser, and `cards.py review-card` reads the list only for an
   explorer card. So the PM card makes both with `kanban_create`. The file has their parameters.
+- **The audit of the parts of a batch.** Section 12.87 adds an auditor card for it. The PM card makes this card, too.
 - **When a scribe card is made.** The PM card makes it when the results of the explorer cards are there. After a later
   exploration or for a re-run, it makes a new one, with the next round in the title and in the key. The tree and the
   branch are the ones of `cards.py review-card`, and the card gets the tree as `dir`.

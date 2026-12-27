@@ -49,6 +49,46 @@ again before the first launch (SKILL.md, Stage B step 3).
    - Good: The hand-off copies the plan only into private repositories. A public repository gets
      no file of the plan.
 
+## After a change of the issue
+
+After each change of an issue, read all its criteria again, not only the changed one. A new
+criterion can contradict an older one, and then no commit can pass.
+
+**Write the condition of the rule into the criterion that tests it.** A criterion without the
+condition is wider than its rule, and correct code fails it.
+
+- The rule: A logged-in user gets the file. A guest gets status 401.
+- Bad: `GET /report` answers with status 200.
+- Good: `GET /report` answers with status 200 to a logged-in user, and with 401 to a guest.
+
+## After a verdict
+
+**Before a new check of the same commit, archive the card of the old check.** Until then,
+`cards.py check` returns the old card.
+
+**The criterion was not exact, and the behavior follows the rule of the issue.** The worker has
+nothing to repair.
+
+- Correct the text of the criterion in the issue body.
+- Write the decision and its reason on the issue.
+- When no other criterion of the verdict fails, check the same commit again with the new text. A
+  verdict that met the stricter text stays. See SKILL.md, Stage C1 step 1c.
+- When another criterion truly fails, that one goes back to the worker. The check of the new head
+  then covers both.
+
+**The checker could not run something.** An example is a script that its limits refuse.
+
+- Run the same command yourself, in a detached worktree at the same commit. When the
+  policy refuses the command to you, too, do not get the same result another way. The criterion then
+  stays `unclear`.
+- Write the whole output and the exit code to a file outside the repository. Leave no line out.
+- Name the file in the next check brief, as an indented line under its criterion:
+  `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that
+  the PM ran it.`
+- Add no opinion and no claim of the worker. The checker reads the output and gives the status.
+
+## When a criterion breaks a point
+
 When a criterion breaks a point, change its form, and keep what it demands. When the repair
 needs another demand, that is a question of the product. Ask it, and do not guess (SKILL.md,
 Stage A step 4; with no operator, *Unattended run* point 4).
