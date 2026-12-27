@@ -2493,7 +2493,7 @@ Decisions (architect and PM, 2026-12-25):
   still know the other side, so there is no `--to local`.
 
 ```
-projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue] [--dry-run]
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue [--run RUN]] [--dry-run]
 ```
 
 - `--to M` sends a project that is here. `--from M` fetches one that is there. With `--from` the
@@ -2502,7 +2502,7 @@ projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--co
   target that has an entry keeps its folder, and `warnings` says so.
 - `--as` is the name that the source stores for this machine. It goes with `--from` only. The
   default is the short host name in lower case.
-- `--continue` takes the `--dest` and `--as` of a run that failed or stopped (section 12.106).
+- `--continue` takes the `--dest` and `--as` of a run that failed or stopped, and `--run` names that run (section 12.106).
 
 **The other half.** The local half and the other half are the same functions. The other half runs
 over SSH, with the argument list of section 12.21 and this last argument:
@@ -12003,7 +12003,7 @@ Each route works over HTTP and through `dispatch` (section 12.15).
 
 | Route | Command | Time limit |
 |---|---|---|
-| `POST /projects/{slug}/transfer`, body `{"to": M}` or `{"from": M}`, `"dryRun": bool` and `"continue": bool` | `transfer --slug S --to M` or `--from M`, with `--continue` (section 12.106) and `--dry-run` | 2000 seconds for a dry run, 5400 for a move |
+| `POST /projects/{slug}/transfer`, body `{"to": M}` or `{"from": M}`, `"dryRun": bool`, `"continue": bool` and `"run": RUN` | `transfer --slug S --to M` or `--from M`, with `--continue`, `--run` (section 12.106) and `--dry-run` | 2000 seconds for a dry run, 5400 for a move |
 | `GET /projects/{slug}/transfer` | `transfer-status --slug S` | 120 seconds |
 | `GET /machines/{machine}/projects` | `machine-projects --machine M` | 120 seconds |
 | `POST /projects/{slug}/owner`, body `{"owner": M}` | `set --slug S --owner M` | 600 seconds |
@@ -12021,6 +12021,8 @@ give exactly one of to and from
 unknown field '<key>'
 dryRun is not valid: true or false
 continue is not valid: true or false
+run '<value>' is not valid
+run goes with continue
 to '<value>' is not valid
 from '<value>' is not valid
 owner '<value>' is not valid
@@ -12047,7 +12049,7 @@ body: a JSON object is required
 
 | Status | Lines |
 |---|---|
-| 409 | `a transfer of project '<slug>' runs already`, and the refusals of step 1 in 12.23, also `origin of <path> names no default branch` |
+| 409 | `a transfer of project '<slug>' runs already`, `another move of <slug> ran in the meantime, so nothing was moved` (section 12.106), and the refusals of step 1 in 12.23, also `origin of <path> names no default branch` |
 | 502 | `machine '<id>' gave no answer: ...`, and `the projects.py on machine '<id>' is too old ...` as in 12.35 |
 | 502 | `step <step> failed on the <side> machine: ...` when that side is the other machine |
 | 500 | `step <step> failed on the <side> machine: ...` when that side is this machine |
@@ -12433,7 +12435,7 @@ review found one more order that it did not handle. These rules hold for all of 
      `Refresh`, the next click on a control of the row, or a new end of a move.
    - When a move runs already, the page shows that move and sends nothing.
    - When `Continue` finds another run than the one of its report, or another state than the one from before a refusal, the page shows it and
-     sends nothing (12.106).
+     sends nothing. When another run starts after this read, `projects.py` refuses the move, and the page shows that run (12.106).
    - When the row has another `key` than at the first click, the page sends nothing and says so (12.106).
    - Otherwise that state is the state from before the POST (point 1). If it is a new end, rule 3 holds for it, too.
    - During this read the page shows the step `inspect` as running, and no other control. It does not say yet that the page can be closed.
@@ -12580,7 +12582,7 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
   which answers are too old. Before, the page used them. So a row could say `No PM works on this project.` while a move ran.
   `The state of the last move is not known.` is there only after the failed read.
 - A row that waits for its transfer (12.50) stays as it is.
-- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92. With a run in the report it adds `"continue": true` (12.106).
+- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92. With a run in the report it adds `"continue": true` and its `run` (12.106).
 - A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
   is not true then. The rows 7 and 9 say nothing about it until the move is done.
 - While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there. A new
@@ -12814,10 +12816,21 @@ read the registry again, for example after `Refresh`.
 `startedAt` in its place. When the read before the move finds another run, the page shows the report of that run and sends nothing.
 So `Continue` uses `dest` and `as` only of a run that the operator sees.
 
+**The command has the last word.** Another window can start a run after each read of the page, also when the page compares twice. So `Continue` sends
+the `run` of its report, and `transfer --run` compares it with the lock of the move. The comparison on the page only saves a POST that the command
+refuses. After this refusal the page reads the state and shows the other move:
+
+```
+projects.py: another move of <slug> ran in the meantime, so nothing was moved
+```
+
+When that read fails, the row shows the refusal at `inspect`, and the next `Continue` finds the other run and sends nothing. For a report without
+`run`, from an older version, the page sends none, and only the comparison on the page holds.
+
 - A run that goes on is shown with its steps. A report that another window closed stays closed (12.96, rule 3), and the row has `The move stopped. Show it`.
 - When the state is `none` now, the project of the report was removed. The report goes away, and with it the sentence of row 6a.
 - The report of a `Continue` that was refused or lost keeps the run that this `Continue` belongs to. So it is a report with a run,
-  and the next `Continue` sends `"continue": true` again. When another window started another run, that `Continue` sends nothing, as above.
+  and the next `Continue` sends `"continue": true` and the same `run` again. When another window started another run, that `Continue` sends nothing, as above.
 - A refusal of `Confirm` that wrote no file has no run. The same holds for a failure of `Confirm` whose file the page could not read, and for
   `The move did not start.` after a `Confirm`.
   Such a report keeps the state of the file from before its request: `state`, `step`, `run`, `at` and `message`.
@@ -12831,7 +12844,7 @@ So `Continue` uses `dest` and `as` only of a run that the operator sees.
 #### `transfer --continue`
 
 ```
-projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue] [--dry-run]
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue [--run RUN]] [--dry-run]
 ```
 
 `dest` and `as` of the state file are the values of `--dest` and `--as` as they were given, or null. There is one exception. With `--from`, a relative
@@ -12854,6 +12867,26 @@ object. A stored value that is null or no text is not taken.
 - `--continue` has no error text of its own for the options. Their errors stay as they are.
 - Without `--continue`, a second run takes no stored value, as before.
 
+**`--run <run>`** names the run that `--continue` belongs to, by the `run` of `transfer-status`. The command compares it with the state file after it has
+the lock of the move, and before it writes a file or calls the other machine. When the file is of another run, it ends with exit 1:
+
+```
+another move of <slug> ran in the meantime, so nothing was moved
+```
+
+- The state file stays byte for byte as it is. There is no new run.
+- The refusal is the same without a file, for a file without `run`, for a file that is no JSON object, and for a file of another project, as
+  `transfer-status` decides it.
+- For the same run the command goes on as with `--continue` alone. The new run gets its own `run`.
+- With `--dry-run` it compares, too, but without the lock.
+- An error of the other options comes first. While a move runs, the refusal of the lock comes first.
+- Without `--run`, `--continue` works as above.
+- `--run` without `--continue` is refused:
+
+```
+--run goes with --continue
+```
+
 **A project without a key here.** With `--from`, the project can have no entry here, so the command cannot compare the key of the file before it asks the
 source. When all of the conditions above are true and the file has a `key`, it compares that one with the `key` in the answer of the source to
 `inspect`. For another `key` it refuses, also with `--dry-run`, and no step after `inspect` runs:
@@ -12874,12 +12907,21 @@ true or false is a 400, null too:
 continue is not valid: true or false
 ```
 
-**The page** sends `"continue": true` only from the control `Continue` of a report with a run. The preview and `Confirm` do not send it.
+Beside `"continue": true` it takes `"run"`, the 16 hexadecimal characters in lower case, and gives `--run`. Another value is a 400, null too. So is a
+`run` without `"continue": true`. The refusal of another run is a 409 with the whole line:
+
+```
+run '<value>' is not valid
+run goes with continue
+```
+
+**The page** sends `"continue": true` only from the control `Continue` of a report with a run, and beside it the `run` of that report. The preview and
+`Confirm` send neither.
 
 #### An older version
 
 - A state file of the version before this section has no `key`, no `dest`, no `as` and no `run`. It is shown and continued as before.
-  Two of its runs that start in the same second count as one.
+  Two of its runs that start in the same second count as one. `Continue` sends no `run` for it, so the command does not compare.
 - The requests of a move to the other machine do not change. The answer of `inspect` of the source has one more key, `key`, and an older version
   does not read it.
 
@@ -12901,7 +12943,7 @@ The backend of this plugin does not know this request. Either it is older than t
 
 #### README
 
-"Two machines" names `--continue`, `--dest` and `--as` for a run after a failure.
+"Two machines" names `--continue`, `--dest` and `--as` for a run after a failure, and `--run`.
 
 #### Tests
 
@@ -12916,10 +12958,12 @@ No test opens a connection.
   `--continue` for another project of the source without an entry here: the refusal, the file after it, and the run without `--continue`.
 - `ContinueKeepsTheOptions`: a failure in `take` and in `push`, in both directions, that ends with the stored values. A second failure, a move that was
   killed, and a preview. Each other case changes nothing. The command line wins. A relative folder.
+  `--run`: the same run ends with the stored values in both directions. Each refusal has the exact text, leaves each file as it is and makes no
+  call, also with `--dry-run`. A run that comes directly before the lock is refused, too. `Usage` has `--run` without `--continue`.
 - `TransferStatus`: three runs in one second, one with `--continue`. Each has another `run`, and one run has the same value in each write.
 - `StateOfAnOlderVersion`: a file of the version before, shown and continued in both directions.
-- `tests/test_projects_plugin.py` `MoveRoutes`: the argument lists and each 400 for `continue`. `MoveOverRpc`: a move with `--dest` and `--as` from a shell,
-  and then `continue` through the route with the real `projects.py`.
+- `tests/test_projects_plugin.py` `MoveRoutes`: the argument lists and each 400 for `continue` and `run`. `MoveOverRpc`: a move with `--dest` and `--as` from
+  a shell, and then `continue` through the route with the real `projects.py`: a 409 for another `run`, and then the move.
 - `DesktopHalf`: these cases of the object `identity` in `tests/fixtures/projects/desktop/driver.mjs`. The test compares the names with this table.
 
 | Driver case | It shows |
@@ -12942,6 +12986,7 @@ No test opens a connection.
 | `` two runs that started in the same second, and then `Continue` `` | the same, also after a refusal. Only `run` tells the two apart |
 | `` a poll brings a run while the request waits, then a refusal, and then `Continue` `` | the same for `Confirm` and for `Continue` |
 | `` a state file without `run`, and then `Continue` `` | the field `continue` for the same `startedAt`, and no POST for another run |
+| `` another window starts a run after the read of `Continue` `` | the POST has the `run` of the report. After the refusal the page shows the other run, also when `Refresh` reads beside `Continue` |
 | `` an older backend `` | the sentence once, no blame, and what ends it |
 
 The version of `issue-flow-projects` does not change: 12.91 raised it for this epic.

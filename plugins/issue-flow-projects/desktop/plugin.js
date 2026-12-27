@@ -2169,7 +2169,7 @@ function useBySlug() {
 //   misses    that request was lost, so the move can have started or not. This counts the answers without a change
 //   lost      the last request had no answer
 //   project   the key of the project of a request of this page, until the state is from the file
-// `run` is of the file. Until the state is from the file, it is the run that a `Continue` belongs to, and a `Confirm` has none.
+// `run` and `startedAt` are of the file. Until the state is from the file, they are of the run that a `Continue` belongs to, and a `Confirm` has none.
 // An end without `at` is the answer to a request, and the page has not found it in the file. The file always wins:
 // each other end that it has takes the place of that answer.
 function useMoves(api, load, alive, registry) {
@@ -2291,25 +2291,27 @@ function useMoves(api, load, alive, registry) {
     if (isAnother(slug, project)) return ANOTHER_PROJECT
     if (file === undefined) return 'Nothing was sent.' // the top of the tab says why
     if (!file) return 'The state of the last move is not known, so nothing was sent.'
-    // The report on the screen can have changed during the read. Then the operator did not see what it says now.
+    // The report on the screen can have changed during the read. Then the operator did not see what it says now, and the
+    // command would refuse the POST. The newest state counts, not `file`: `send` takes its key from there.
     // A report without a run of its own keeps the state from before its request.
     const now = states.get(slug), own = runOf(plan)
     if (again && (own ? runOf(now) !== own : now?.key !== plan.key)) return ''
     // Without a run of its own, the options in the file are of another one.
-    if (file.state !== 'running' && now?.state !== 'running') send(slug, from, to, project, again ? own : undefined)
+    if (file.state !== 'running' && now?.state !== 'running') send(slug, from, to, project, again && own ? { run: plan.run, startedAt: plan.startedAt } : undefined)
     return ''
   }
 
   // `ofRun`: the run that a `Continue` belongs to. A refused or lost `Continue` keeps it in its report,
-  // so the next `Continue` belongs to the same run.
+  // so the next `Continue` belongs to the same run. projects.py compares `run` when it has the lock, because another
+  // window can start a run after each read of the page.
   async function send(slug, from, to, project, ofRun) {
     const before = states.get(slug)
     const posting = {}
     setNotes(old => new Map([...old].filter(([s]) => s !== slug)))
     closed.set(slug, false)
-    states.set(slug, { slug, from, to, state: 'running', step: 'inspect', key: before?.key, run: ofRun, since: before?.since, posting, project })
+    states.set(slug, { slug, from, to, state: 'running', step: 'inspect', key: before?.key, ...ofRun, since: before?.since, posting, project })
     const mine = () => alive.current && states.get(slug)?.posting === posting
-    const body = { ...(to === 'local' ? { from } : { to }), dryRun: false, ...(ofRun ? { continue: true } : {}) }
+    const body = { ...(to === 'local' ? { from } : { to }), dryRun: false, ...(ofRun ? { continue: true } : {}), ...(ofRun?.run ? { run: ofRun.run } : {}) }
     try {
       const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', body, 5420000)
       if (!mine()) return
@@ -2328,7 +2330,7 @@ function useMoves(api, load, alive, registry) {
       }
       // A poll can have brought the run of another window during the request. This report is not of that run,
       // so it keeps the state from before its request.
-      end(slug, { slug, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, key: before?.key, run: ofRun, project }, true)
+      end(slug, { slug, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, key: before?.key, ...ofRun, project }, true)
     }
     read(slug, true) // the answer has no time, but the file has
   }
