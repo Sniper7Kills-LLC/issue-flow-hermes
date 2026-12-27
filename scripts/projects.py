@@ -2220,6 +2220,15 @@ GUIDE_MENTIONS = {
              "do not need to name the bot.",
 }
 GUIDE_STAYS = "the topic of the channel of {} was written by a person and stays; --force replaces it"
+GUIDE_ANOTHER = ("the channel of {0} says that it belongs to another project; nothing was written there. Give {0} another "
+                 "channel, or run: projects.py discord describe --slug {0} --force")
+# The sentences of a topic. `guide_texts` writes them, and `GUIDE_TOPIC_OF` knows a topic of this script by them.
+GUIDE_ANSWERS = ": the PM of this project answers here."
+GUIDE_ASK = " Name the bot and write your question to start a thread."
+GUIDE_ASK_BEFORE = " Name the bot to start a thread."      # the sentence of 12.84 until 12.88: channels still have it
+# The group is the name of the project. It has no space, so a sentence of a person before these words is no match.
+GUIDE_TOPIC_OF = re.compile(rf"(\S+)(?: \(.*\))?{re.escape(GUIDE_ANSWERS)}"
+                            rf"(?:{re.escape(GUIDE_ASK)}|{re.escape(GUIDE_ASK_BEFORE)})?")
 
 
 def guide_name(text):
@@ -2243,9 +2252,9 @@ def guide_texts(project, client, case, address):
     """(topic, message) of the channel in the case `thread`, `plain`, `each` or `named`."""
     name = guide_name(project)
     head = f"{name} ({guide_name(client)})" if client else name
-    topic = f"{head}: the PM of this project answers here."
+    topic = head + GUIDE_ANSWERS
     if case in ("thread", "named"):
-        topic += " Name the bot and write your question to start a thread."
+        topic += GUIDE_ASK
     if discord_length(topic) > GUIDE_TOPIC_MAX:
         cut = discord_cut(topic, GUIDE_TOPIC_MAX + 1)
         topic = (cut.rsplit(" ", 1)[0] if " " in cut else discord_cut(cut, GUIDE_TOPIC_MAX)).rstrip("\\")
@@ -2351,6 +2360,9 @@ def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
 
     `left` holds the topics of earlier bindings. They are of this script, too, so the new one replaces them.
 
+    Another topic of this script that names another project stops all three steps without `force` (contract 12.93).
+    The other machine can have given the channel to that project, maybe one of another client.
+
     `keep` stores a `discordGuide`. It is called right after a post, so a run that ends in the next step loses no id.
 
     Returns (output, the failures that give exit code 1, the new value of `discordGuide` or None).
@@ -2370,9 +2382,15 @@ def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
     step = None
     try:
         current = discord_request("GET", where, step=True).get("topic") or ""
+        script = GUIDE_TOPIC_OF.fullmatch(current)
+        named = script.group(1) if script else None
         if current == topic:
             new_topic = topic       # ours, also without a stored one: a run can stop between the write and the entry
-        elif current and current not in (stored_topic, *left) and not force:
+        elif current and current not in (stored_topic, *left) and named != guide_name(slug) and not force:
+            if named:
+                out.update(topic="kept", message="kept")
+                out["warnings"].append(GUIDE_ANOTHER.format(slug))
+                return out, failed, stored or None
             out["topic"] = "kept"
             out["warnings"].append(GUIDE_STAYS.format(slug))
         else:

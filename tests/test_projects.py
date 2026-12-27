@@ -3439,6 +3439,114 @@ class Guide(DiscordBase):
         self.ok("client", "set", "--slug", "globex", "--name", "Globex")
         self.assertEqual([], self.discord.requests)
 
+    # -- the topic of another project (contract 12.93) --
+    ANOTHER = ("the channel of widgets says that it belongs to another project; nothing was written there. Give widgets "
+               "another channel, or run: projects.py discord describe --slug widgets --force")
+    ASK = " Name the bot and write your question to start a thread."
+    ASK_BEFORE_12_88 = " Name the bot to start a thread."
+
+    def nothing_written(self, **more):
+        return {**self.result("kept", "kept", False, [self.ANOTHER]), **more}
+
+    def names_no_other(self, *results):
+        for r in results:
+            self.assertNotIn("gadgets", r.stdout + r.stderr)
+            self.assertNotIn("globex", r.stdout + r.stderr)
+
+    def run_kept(self, *args):
+        """Run a command on a channel of another project: no call that writes. Returns the whole output."""
+        self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+        self.discord.requests.clear()
+        r = self.cli(*args)
+        self.assertEqual((0, ""), (r.returncode, r.stderr))
+        self.assertEqual([], self.writes())
+        self.assertEqual(self.OTHER_TOPIC, self.discord.topics[CHANNEL])
+        self.names_no_other(r)
+        return json.loads(r.stdout)
+
+    def test_set_owner_local_writes_nothing_into_the_channel_of_another_project(self):
+        self.bound()
+        bound = self.entries()[0]
+        self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        out = self.run_kept("set", "--slug", "widgets", "--owner", "local")
+        gateway = out.pop("gateway")
+        self.assertTrue(gateway["restartNeeded"])
+        self.assertEqual({"project": bound, "warnings": [self.ANOTHER]}, out)
+        self.assertEqual([bound], self.entries())
+
+    def test_add_writes_nothing_into_the_channel_of_another_project(self):
+        out = self.run_kept("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo),
+                            "--discord-channel", CHANNEL)
+        entry = self.entries()[0]
+        self.assertEqual((CHANNEL, None), (entry["discordChannel"], entry.get("discordGuide")))
+        self.assertEqual({"project": entry, "created": self.created(board=True, channelPrompt=True, route=True,
+                                                                    freeResponse=True),
+                          "gateway": out["gateway"], "warnings": [self.ANOTHER]}, out)
+
+    def test_set_discord_channel_writes_nothing_into_the_channel_of_another_project(self):
+        before = self.add("widgets", "acme", self.repo)["project"]
+        out = self.run_kept("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        self.assertEqual({"project": entry, "gateway": out["gateway"], "warnings": [self.ANOTHER]}, out)
+        self.assertEqual([entry], self.entries())
+
+    def test_describe_writes_nothing_for_each_form_of_the_topic_of_another_project(self):
+        self.bound()
+        entry = self.entries()[0]
+        self.discord.messages[self.ID].update(content="old", pinned=False)
+        for head in ("gadgets", "gadgets (globex)", "big\\*data\\_co", "big\\*data\\_co (A \\*B\\_ (C))"):
+            for ask in ("", self.ASK, self.ASK_BEFORE_12_88):
+                topic = f"{head}: the PM of this project answers here.{ask}"
+                with self.subTest(topic=topic):
+                    self.discord.topics[CHANNEL] = topic
+                    self.discord.requests.clear()
+                    self.assertEqual(self.nothing_written(), self.describe())
+                    self.assertEqual([("GET", self.CH, None)], self.discord.calls())
+                    self.assertEqual([entry], self.entries())
+        self.assertEqual({"channel": CHANNEL, "content": "old", "pinned": False}, self.discord.messages[self.ID])
+
+    def test_force_replaces_the_topic_of_another_project(self):
+        self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+        self.bind()
+        self.discord.requests.clear()
+        self.assertEqual(self.result("written", "posted"), self.describe("--force"))
+        self.assertEqual([("PATCH", self.CH), ("POST", self.POSTS), ("PUT", f"{self.POSTS}/pins/{self.ID}")],
+                         self.writes())
+        self.assertEqual({"message": self.ID, "topic": self.TOPIC}, self.guide())
+
+    def test_a_topic_of_the_project_with_another_name_of_the_client_is_written_as_its_own(self):
+        self.bound()
+        for head in ("widgets", "widgets (Old Name)"):
+            for ask in ("", self.ASK, self.ASK_BEFORE_12_88):
+                topic = f"{head}: the PM of this project answers here.{ask}"
+                if topic == self.TOPIC:
+                    continue
+                with self.subTest(topic=topic):
+                    self.discord.topics[CHANNEL] = topic
+                    self.assertEqual(self.result("written"), self.describe())
+                    self.assertEqual(self.TOPIC, self.discord.topics[CHANNEL])
+
+    def test_a_sentence_of_a_person_before_the_words_of_the_script_is_a_topic_of_a_person(self):
+        topic = "Our channel: the PM of this project answers here."
+        self.discord.topics[CHANNEL] = topic
+        self.assertEqual([self.PERSON], self.bind()["warnings"])
+        self.assertEqual({"message": self.ID, "topic": None}, self.guide())
+        self.assertEqual((topic, [self.ID]), (self.discord.topics[CHANNEL], self.pinned()))
+
+    def test_all_goes_on_after_the_channel_of_another_project(self):
+        def entry(slug, channel):
+            return {"slug": slug, "client": "acme", "path": str(self.repo), "board": f"if-{slug}",
+                    "discordChannel": channel}
+
+        self.seed_registry([entry("widgets", CHANNEL), entry("two", CHANNEL2)])
+        self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+        r = self.cli("discord", "describe", "--all")
+        self.assertEqual((0, ""), (r.returncode, r.stderr))
+        self.assertEqual({"projects": [self.nothing_written(), self.result("written", "posted", slug="two")]},
+                         json.loads(r.stdout))
+        self.assertEqual({CHANNEL2}, {path.split("/")[2] for _, path in self.writes()})
+        self.names_no_other(r)
+
     # -- refusals and --all --
     def test_a_project_without_a_channel_or_of_another_machine_is_refused_before_any_call(self):
         self.add("widgets", "acme", self.repo)
