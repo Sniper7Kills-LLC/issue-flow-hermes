@@ -369,7 +369,7 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `list [--client C] [--cards] [--parked]` | Read the registry. Print `owner` for each project (section 12.20). With `--cards`, add for each project that this machine owns the count of cards by status from `hermes kanban --board B list --json` (a board that cannot be read gives `"cards": null`). A project owned elsewhere has `cards` null, with no `hermes` call for its board (section 12.21). `--parked` does the same and adds `parkedCards` (section 12.42). | `{"projects": [...]}` |
+| `list [--client C] [--cards] [--parked]` | Read the registry. Print `owner` for each project (section 12.20). With `--cards`, add for each project that this machine owns the count of cards by status from the file of the board, else from `hermes kanban --board B list --json` (section 12.98) (a board that cannot be read gives `"cards": null`). A project owned elsewhere has `cards` null, with no `hermes` call for its board (section 12.21). `--parked` does the same and adds `parkedCards` (section 12.42). | `{"projects": [...]}` |
 | `show --slug S` | One entry, with `owner` (section 12.20), `cards` as above (null for a project owned elsewhere, section 12.21), and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
 | `machines` | Print the saved SSH machines (section 12.21). | `{"machines": [...]}` |
 | `remote-status --slug S` | Read the board of a project that another machine owns, over SSH, and the PM digest (section 12.21). | the object of section 12.21 |
@@ -2251,7 +2251,7 @@ a saved machine and returns its JSON answer. The argument list is, in this order
 - A failure raises `RemoteError` with one line: no `ssh`, a nonzero exit, no answer in time, or no
   JSON object.
 
-The script of this section runs `hermes kanban --board B list --json` and nothing else. It installs
+The script of this section reads the file of the board, and else runs `hermes kanban --board B list --json` (section 12.98). It does nothing else. It installs
 and writes nothing on the other machine. `parked show` and `parked answer` (section 12.22) use the
 same function. The script of `parked answer` writes on the board there. `transfer` (section 12.23)
 uses its inner function `ssh_json(machine, command, script="", timeout=None, limit=300)`, which takes
@@ -2268,7 +2268,7 @@ any last argument and does write there.
 
 - The board is the `board` of the registry entry.
 - `counts` holds every status except `archived`, as `list --cards` counts a local board.
-  `list --json` without `--archived` leaves archived cards out.
+  The read of the file and `list --json` without `--archived` leave archived cards out (section 12.98).
 - `cards` holds the cards in `running`, `review` and `blocked`, in this order of status. In each
   status the oldest card is first.
 - `createdAt` and `startedAt` are the `created_at` and `started_at` of `hermes`: seconds since 1970,
@@ -4727,8 +4727,8 @@ The last one is for a failure without an error line.
 does not need to know where a project lives. Section 12.22 has the rule.
 
 **`list --parked`** gives what `list --cards` gives, and `parkedCards` for each project: the blocked cards with
-a prefix, as objects of `cards` of `remote-status` (section 12.21). It makes the same one `hermes` call for each
-board. `parkedCards` is null when `cards` is null.
+a prefix, as objects of `cards` of `remote-status` (section 12.21). It reads each board as `list --cards` does, one time (section
+12.98). `parkedCards` is null when `cards` is null.
 
 **`request --slug S --title T --text-file F [--from NAME]`** makes one issue on the repository of the registry
 entry. It works for every owner, because the forge is the same. It makes no `hermes` and no SSH call and writes
@@ -12003,7 +12003,78 @@ No test opens a connection.
 
 ### 12.98 The Projects page reads the card counts from the board file
 
-Reserved for issue #212. Not built yet.
+Issue #212. This section overrides the older sentences on the read of the card counts for a display (the table of section 10, and
+sections 12.21 and 12.42).
+
+**Cause.** The page waits for the card counts. For each board, `local_cards` started a whole `hermes` process that read each finished card, only
+to count the cards. `REMOTE_BOARD` did the same on the other machine. The board is a SQLite file already.
+
+**What reads the file.** `list --cards`, `list --parked` and `show` for a board of this machine, and `remote-status` on the other machine
+(`REMOTE_BOARD`, in the same one SSH call). The function is `board_file_rows`. `REMOTE_BOARD` holds its source, so both machines run the same code.
+
+**What keeps the command.** Each check that decides whether something may happen: `transfer`, `update` (`running_cards`, which calls
+`local_cards`), `set`, `remove` (`open_cards`) and the parked cards.
+
+**The file.**
+
+- The board `default`: `<kanban home>/kanban.db`. Each other board: `<kanban home>/kanban/boards/<board>/kanban.db`.
+- The kanban home is `HERMES_KANBAN_HOME`, else the root of the Hermes home. A Hermes home at or below `~/.hermes` has the root `~/.hermes`. Another
+  home `<root>/profiles/<name>` has the root `<root>`. Each other home is its own root. On the other machine the Hermes home is its `HERMES_HOME`,
+  else `~/.hermes`.
+
+**The read.**
+
+- SQLite opens the file with `mode=ro` and a time limit of 1 second for a lock. There is no `immutable=1` and no copy, so a card that is only in the
+  write-ahead log is counted.
+- It reads the columns `id`, `title`, `assignee`, `status`, `created_at` and `started_at` of the table `tasks`. It leaves out the archived cards. The
+  order is that of the command: `priority` from high to low, then `created_at`.
+- The command makes a card ready when its parents are done. The read does not. Hermes does it itself within a minute, so the page can show `todo`
+  for that time.
+
+**The way back.** The command `hermes kanban --board <board> list --json` runs as before, and its answer is shown, in each of these cases:
+
+- `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK` is set, because Hermes then chooses the board another way.
+- The name of the board is not a valid name of Hermes.
+- The board is not `default`, and `board.json` is not there, cannot be read, or says `archived`.
+- The database file is not there, cannot be read, is locked for longer than the time limit, or does not have the table and the columns.
+
+The way back must stay, because a new version of Hermes can change the table.
+
+**Texts.** The sentence at the top of the Projects tab is:
+
+```
+Registry, boards and Discord channels of issue-flow. Cards by status come from each board.
+```
+
+The text for the usage (`Loading usage. This can take up to a minute.`) does not change. No message of `projects.py` changes.
+
+**The time.** One machine with three projects and three local boards of about 340 cards each, Hermes v1.1.1 (2026.9.24), Python 3.14.9. Each value is
+the wall time of one whole call, measured with the `time` of bash, three runs each:
+
+```
+env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOME/.hermes" list --cards
+```
+
+| `list --cards` | Time |
+|---|---|
+| Before the change | 1.02 to 1.05 s |
+| After the change | 0.18 to 0.20 s |
+| After the change, with `HERMES_KANBAN_TASK` set, so that the command runs | 1.03 to 1.11 s |
+
+`list` without `--cards` took 0.17 to 0.18 s. The three outputs of `list --cards` had the same bytes.
+
+**Tests.**
+
+- `tests/test_projects.py` `BoardFileCases` runs on this machine (`BoardFileHere`) and through the fake SSH (`BoardFileThere`):
+  - The file and the command give the same object for a board with a card in each status, an archived card included.
+  - The command answers for: no file, no database file, a locked file, a file that is no database, a file without the table, a table without each of
+    the columns, an archived board, no `board.json`, a `board.json` that cannot be read, `HERMES_KANBAN_DB` and `HERMES_KANBAN_TASK`.
+  - `HERMES_KANBAN_HOME`, the board `default` and a time in text.
+  - Nothing is written to the board file. A card that is only in the write-ahead log is counted.
+- `BoardFileHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban
+  home of each kind of Hermes home.
+- `BoardFileThere`: the read is in the one SSH call.
+- `tests/test_projects_plugin.py` `DesktopHalf`: the sentence at the top of the Projects tab.
 
 ### 12.96 The Projects page tells the truth in every state of a move
 
