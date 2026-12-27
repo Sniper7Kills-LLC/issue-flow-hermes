@@ -777,7 +777,9 @@ Before the first transfer, do these steps in this order.
    `remote-status` refuses a project of this machine. When the other machine owns no project yet, leave
    it out: the `--dry-run` tests the connection too. After the transfer it shows `widgets`. After a
    failure, run the same `transfer` command again. The output lists under `left` what stays behind:
-   files without a commit and open cards. `python3 $P transfer-status --slug widgets` shows the step of a transfer
+   files without a commit and open cards. It lists under `replaces` the client, the channel and the notify target
+   that the transfer writes over on the target. During a transfer, `set` and `remove` of the project are
+   refused on this machine. `python3 $P transfer-status --slug widgets` shows the step of a transfer
    that runs, or how the last one ended. `python3 $P machine-projects --machine thebeast` lists the projects in
    the registry of the other machine and says which of them it owns.
 
@@ -835,6 +837,9 @@ cannot check that, so look at the log and the card.
 
 To stop it, run `hermes -p planner plugins disable issue-flow-oversight`, remove the link and restart the
 gateway.
+
+When the plugin goes away with an uninstall, disable it before. After the uninstall the command fails, because Hermes
+disables only a plugin that is there. The uninstall then names each link to the removed folder and removes none.
 
 ### The scripts
 

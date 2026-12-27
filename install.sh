@@ -1199,11 +1199,11 @@ PY
 read_pre_tool_call() { read_list "$1" hooks.pre_tool_call; } # profile-dir
 
 # A setting of a profile as a JSON list on stdout ("[]" when not set); fails otherwise.
-read_list() { # profile-dir key
+read_list() { # profile-dir key, arguments of hermes before `config`
   local out rc=0
   # A warning on stderr is no part of the list. Only a call that failed is made again, to see why.
-  out="$(at_home "$1" config get --json "$2" 2>/dev/null)" || rc=$?
-  if [ "$rc" != 0 ]; then out="$(at_home "$1" config get --json "$2" 2>&1)" || true; fi
+  out="$(at_home "$1" "${@:3}" config get --json "$2" 2>/dev/null)" || rc=$?
+  if [ "$rc" != 0 ]; then out="$(at_home "$1" "${@:3}" config get --json "$2" 2>&1)" || true; fi
   python3 - "$rc" "$out" <<'PY'
 import json, sys
 rc, out = int(sys.argv[1]), sys.argv[2]
@@ -1607,6 +1607,14 @@ say_stays_in_list() { # plugin name, profile
   echo "$1 stays in the list plugins.enabled of $2. It does nothing without its folder. A later install finds the plugin enabled."
 }
 
+# False also when nobody can say it. Without config.yaml there is no list, and a call of hermes can make files.
+lists_plugin() { # profile-dir, plugin name, arguments of hermes before `config`
+  local enabled
+  [ -f "$1/config.yaml" ] || return 1
+  enabled="$(read_list "$1" plugins.enabled "${@:3}")" || return 1
+  python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.loads(sys.argv[2]) else 1)' "$2" "$enabled"
+}
+
 # ---- dashboard plugin (--dashboard-plugin) --------------------------------------------------
 PLUGIN_NAME=issue-flow-projects
 PLUGIN_SRC="$REPO/plugins/$PLUGIN_NAME"
@@ -1706,8 +1714,31 @@ report_dashboard() { # after place_dashboard
   echo "NOTE: $OVERSIGHT_NAME is installed and not enabled. README.md, \"The oversight agent\", has the steps to enable it for one profile."
 }
 
+# The profiles with a link to the folder of the oversight plugin, one name on each line, sorted. -ef follows the
+# link, so this look comes before the removal of the folder.
+oversight_links() {
+  local link
+  for link in "$HERMES_ROOT"/profiles/*/plugins/"$OVERSIGHT_NAME"; do
+    if [ -L "$link" ] && [ "$link" -ef "$OVERSIGHT_DST" ]; then
+      link="${link%/plugins/*}"
+      echo "${link##*/}"
+    fi
+  done | LC_ALL=C sort
+}
+
+# The installer removes no link of the operator. So it names the command (contract 12.94).
+say_link_stays() { # profile
+  local path
+  path="$(python3 -c 'import shlex,sys; print(shlex.quote(sys.argv[1]))' "$(profile_dir "$1")/plugins/$OVERSIGHT_NAME")"
+  if lists_plugin "$(profile_dir "$1")" "$OVERSIGHT_NAME"; then
+    echo "NOTE: $OVERSIGHT_NAME stays in the list plugins.enabled of $1. It does nothing without its folder. To remove its link: rm $path"
+  else
+    echo "NOTE: the link of $OVERSIGHT_NAME in $1 points to nothing now. To remove it: rm $path"
+  fi
+}
+
 uninstall_dashboard() {
-  local pstate=absent sstate=absent rstate=absent
+  local pstate=absent sstate=absent rstate=absent name links=()
   if [ -e "$PLUGIN_DST" ]; then
     say "remove dashboard plugin $PLUGIN_DST"
     [ "$DRY" = 1 ] || rm -rf "$PLUGIN_DST"
@@ -1725,6 +1756,7 @@ uninstall_dashboard() {
   fi
   local ostate=absent
   if [ -e "$OVERSIGHT_DST" ]; then
+    mapfile -t links < <(oversight_links)
     say "remove plugin $OVERSIGHT_DST"
     [ "$DRY" = 1 ] || rm -rf "$OVERSIGHT_DST"
     ostate=removed
@@ -1732,14 +1764,15 @@ uninstall_dashboard() {
   local dstate
   dstate="$(desktop_copy_state)"
   echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate oversight=$ostate"
-  say_stays_in_list "$PLUGIN_NAME" default
+  # -p default: without it, hermes reads the profile of `hermes profile use`.
+  for name in "$PLUGIN_NAME" "$OVERSIGHT_NAME"; do
+    if lists_plugin "$HERMES_ROOT" "$name" -p default; then say_stays_in_list "$name" default; fi
+  done
   case "$dstate" in
     copied) echo "NOTE: the desktop copy $DESKTOP_COPY is Hermes' own and is left for Hermes: it drops it at its next scan, now that the package is gone (Capabilities > Plugins > Rescan does it at once)." ;;
     hand-installed) echo "NOTE: $DESKTOP_COPY has no $PACKAGE_MARKER: it is not this package's copy and is left alone." ;;
   esac
-  if [ "$ostate" = removed ]; then
-    echo "NOTE: when a profile uses $OVERSIGHT_NAME, run in that profile: hermes plugins disable $OVERSIGHT_NAME. Then remove its link $HERMES_ROOT/profiles/<name>/plugins/$OVERSIGHT_NAME"
-  fi
+  for name in "${links[@]}"; do say_link_stays "$name"; done
 }
 
 # ---- one role, in three steps --------------------------------------------------------------
