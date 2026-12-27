@@ -11271,9 +11271,9 @@ file. It names no machine, person, customer, channel or project.
 - `PmRunRulesTest`: whole sentences of each rule, in the section where the rule stands. The audit stands before step 1.
   Its command is the one of the promotion, which `PromotionTest` reads with the parser of `cards.py`. No text of the PM
   skill calls the batch review optional. Each new link has a target. This section has one row for each finding.
-- `FailedCheckTest`: the three cases, and the verdict that stays. Some texts send a failed criterion back or escalate it. Each
-  of them has the exception for a new check of the same commit. The re-check has its three cases in `SKILL.md` and in
-  `issue-worker.md`, and neither text escalates with a bare "otherwise".
+- `FailedCheckTest`: the three cases, and the verdict that stays. Some texts send a failed criterion back or escalate
+  it. Each of them has the exception for a new check of the same commit. The re-check has its three cases in `SKILL.md`
+  and in `issue-worker.md`, and neither text escalates with a bare "otherwise".
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a PM session with these texts.
 
