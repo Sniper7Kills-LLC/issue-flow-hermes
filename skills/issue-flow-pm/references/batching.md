@@ -38,7 +38,9 @@ python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --issue <m> --slug <slug> \
 ```
 
 Rework, checkpoint and escalation are new runs of the **same card**, on the same branch in
-the same worktree, so nothing is re-pointed between attempts. A new card for an issue whose
+the same worktree, so nothing is re-pointed between attempts. In a session of a card, each
+further run is a new card in the same worktree
+([headless-card.md](headless-card.md#send-a-worker-back)). A new card for an issue whose
 earlier card is gone (SKILL.md Phase 0 step 12) passes `--base <remote>/issue/<m>-<slug>`:
 `worktree.py` reuses a local branch of that name when one exists, and otherwise starts the
 branch from the published one. Pointing an existing member branch at the integration branch

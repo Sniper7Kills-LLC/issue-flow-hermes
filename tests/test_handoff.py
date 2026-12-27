@@ -582,7 +582,8 @@ class HandOff(WriteBase):
         self.assertEqual([{k: v for k, v in p.items() if k != "addedAt"} for p in data["projects"]], [
             {"slug": slug, "client": repository.split("/")[0], "path": str(self.clone(n)), "board": f"if-{slug}",
              "forge": {"type": "github", "owner": repository.split("/")[0], "repo": repository.split("/")[1]},
-             "discordChannel": None, "notifyTarget": None, "owner": "local", "idea": "inventory", "component": name}
+             "discordChannel": None, "notifyTarget": None, "owner": "local", "idea": "inventory", "component": name,
+             "hermesProject": "p_fake"}
             for n, (name, slug, repository) in enumerate(zip(NAMES, SLUGS, REPOSITORIES))])
         self.assertEqual(data["clients"][1:], [{"slug": "acme-labs", "name": "acme-labs", "githubOwner": "acme-labs",
                                                 "discordCategory": None, "dataDir": None}])
@@ -1231,6 +1232,8 @@ class OtherMachine(WriteBase):
         return {"slug": SLUGS[number], "client": client, "path": str(path), "board": f"if-{SLUGS[number]}",
                 "forge": {"type": "github", "owner": client, "repo": repo}, "discordChannel": None,
                 "notifyTarget": None, "addedAt": self.times.get((registry, SLUGS[number])), "owner": owner,
+                # The other machine has no PM profile, so it has no Hermes project (contract 12.17 and 12.83).
+                **({"hermesProject": "p_fake"} if registry == self.registry else {}),
                 "idea": "inventory", "component": NAMES[number], **more}
 
     def assert_here(self, *owners, status="handed-off", waits=None):
@@ -1321,6 +1324,18 @@ class OtherMachine(WriteBase):
         self.assert_here("thebeast", "local", status="approved", waits=1)
         self.assert_there(1)
         self.make_old(self.registry)
+
+    def test_each_transfer_writes_the_state_of_its_move(self):
+        """Contract 12.91."""
+        self.fail_the_second_transfer()
+        folder = self.home / "issue-flow" / "transfers"
+        states = {path.name: json.loads(path.read_text()) for path in folder.iterdir()}
+        self.assertEqual(
+            {name: (s["from"], s["to"], s["state"], s["step"], s["side"], s["message"]) for name, s in states.items()},
+            {f"{SLUGS[0]}.json": ("local", "thebeast", "done", "release", "source", None),
+             f"{SLUGS[1]}.json": ("local", "thebeast", "failed", "take", "target", (
+                 f"step take failed on the target machine: clone destination {self.used} exists and is not empty; "
+                 f"the clone at {self.used} was left in place; run the same command again to continue"))})
 
     def test_a_failed_transfer_is_finished_by_the_next_run(self):
         self.fail_the_second_transfer()

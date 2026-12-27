@@ -41,6 +41,10 @@ if state.get("failOn") == " ".join([cmd, *rest]):
     print("fake hermes: the board is locked", file=sys.stderr)
     sys.exit(1)
 
+if state.get("inCard") and cmd != "show":  # as Hermes answers in the terminal of a card
+    print("kanban: delegate_task child contexts cannot mutate Kanban tasks via the CLI",
+          file=sys.stderr)
+    sys.exit(1)
 
 if cmd == "create":
     key = opt("--idempotency-key")

@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -3598,6 +3599,53 @@ class WorkerLimitTest(WorkerLimitCase):
         self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(note),
                 "--status", "status:in-review")
         self.assertEqual(self.hermes_writes(), [])
+
+
+class PmInACardTest(CardsTest):
+    """The commands that a PM in a card may use, on a board that permits only `show` (12.89)."""
+
+    REFUSED = ("create card: kanban: delegate_task child contexts cannot mutate Kanban tasks "
+               "via the CLI")
+
+    def in_card(self, **changes):
+        self.set_hermes(**{**self.hermes(), "inCard": True, **changes})
+
+    def permitted(self):
+        """Return the commands that the text permits."""
+        text = (ROOT / "skills/issue-flow-pm/references/headless-card.md").read_text(encoding="utf-8")
+        start = text.index("**Three commands of `cards.py` work")
+        return re.findall(r"`cards\.py ([\w-]+)`", text[start:text.index("Use no other one.", start)])
+
+    def test_each_permitted_command_works(self):
+        commands = self.permitted()
+        self.assertEqual(commands, ["check-verdict", "verify-verdict", "block-reason"])
+        self.add_card("t_done", status="done", assignee="if-checker")
+        self.add_card("t_blocked", status="blocked", assignee="if-worker")
+        self.in_card()
+        for command in commands:
+            with self.subTest(command=command):
+                card = "t_blocked" if command == "block-reason" else "t_done"
+                issue = ["--issue", "19"] if command == "check-verdict" else []
+                self.assertEqual(self.ok(command, *issue, "--card", card)["card"], card)
+        self.assertEqual({c[0] for c in self.hermes_calls()}, {"show"})
+
+    def test_a_launch_makes_the_worktree_and_no_card(self):
+        self.permitted()
+        self.in_card()
+        result = self.cli("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                          "--brief-file", str(self.brief), "--tier", "standard")
+        self.assertEqual((result.returncode, result.stderr), (1, f"cards.py: {self.REFUSED}\n"))
+        self.assertTrue((self.project / ".worktrees/worker_19").is_dir())
+        self.assertEqual((self.hermes()["cards"], self.gh_writes()), ({}, []))
+
+    def test_finish_completes_a_card_that_kanban_create_made(self):
+        """Such a card has a `dir` workspace and no branch. Its tree is gone already."""
+        self.permitted()
+        card = self.add_card(branch_name=None, assignee="if-worker")
+        self.assertEqual(self.ok("finish", "--issue", "19", "--card", card), {
+            "card": card, "issue": 19, "worktreeRemoved": True, "branchDeleted": False,
+            "remoteBranchDeleted": False, "status": None, "scratchRemoved": False})
+        self.assertEqual(self.hermes()["cards"][card]["task"]["status"], "done")
 
 
 if __name__ == "__main__":

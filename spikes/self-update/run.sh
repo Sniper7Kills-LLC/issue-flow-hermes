@@ -2,10 +2,11 @@
 # Show what `hermes plugins` does with an install that comes from Git (issue #120, contract 12.63).
 #
 # Usage: TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh [part ...]
-# Parts: small, folder, idle, widen, broken, adopt, repository. Without a part, all of them run.
+# Parts: small, folder, idle, widen, broken, adopt, repository, channels. Without a part, all of them run.
 # The part `repository` is the step before each promotion into main (contract 12.69). It exits with 1 when the
 # security scan of Hermes does not give `safe` for the commit that is checked out, and when a new commit does not
 # come into use in the temporary home.
+# The part `channels` shows the plugin for the Discord channels in the PM profile (contract 12.85 and 12.90).
 #
 # HERMES_HOME of the calling shell can be a live profile. So the script makes a new folder below TMPDIR,
 # puts HOME and HERMES_HOME into it, and refuses a folder below /home/hermes. Each command runs with an
@@ -251,7 +252,9 @@ part_repository() {
   title "repository: the first install"
   show hermes plugins install "file://$copy" --enable
   # Of its output, the end says enough. The file has all of it.
-  show bash "$checkout/install.sh" --all --create-profiles | tee "$spike/install.txt" | grep -E '^(\$|\[exit|issue-flow |install\.sh: )'
+  show bash "$checkout/install.sh" --all --create-profiles | tee "$spike/install.txt" | grep -E '^(\$|\[exit|issue-flow |install\.sh: )|issue-flow-channels'
+  # Hermes finds the plugin of the PM profile at the place where install.sh put it (contract 12.85).
+  show hermes -p if-pm plugins list --user --plain
   title "repository: a new commit that changes one line of five files, then the update check"
   # Each row: the file of the repository, and its place in the home.
   local files=(
@@ -283,11 +286,38 @@ part_repository() {
   fi
 }
 
+part_channels() {
+  title "channels: the plugin for the Discord channels, placed by install.sh of the commit that is checked out"
+  local source="$spike/channels-source"
+  boxed git clone -q --no-hardlinks "$root" "$source"
+  echo "commit $(git -C "$source" rev-parse HEAD)"
+  install() { # arguments of install.sh: print the lines on this plugin, the last line and the exit code
+    show bash "$source/install.sh" "$@" | grep -E '^(\$|\[exit|issue-flow |install\.sh: )|issue-flow-channels'
+  }
+  state() { show hermes -p if-pm plugins list --user --plain; }
+  install --all --create-profiles
+  state
+  title "channels: enabled"
+  show hermes -p if-pm plugins enable issue-flow-channels
+  state
+  printf '\n# The next version.\n' >> "$source/plugins/issue-flow-channels/__init__.py"
+  install --all
+  title "channels: disabled by the operator"
+  show hermes -p if-pm plugins disable issue-flow-channels
+  state
+  install --all
+  title "channels: --all --uninstall of the enabled plugin, and a later install"
+  show hermes -p if-pm plugins enable issue-flow-channels
+  install --all --uninstall
+  install --all
+  state
+}
+
 echo "folder: $spike"
 # Hermes prepares its Python packages for a new home, and downloads them. Only this call has a network.
 network=()
 title "preparation: the Python packages of Hermes for the new home"
 show hermes plugins list --user --plain
 network=(--unshare-net)
-[ $# -gt 0 ] || set -- small folder idle widen broken adopt repository
+[ $# -gt 0 ] || set -- small folder idle widen broken adopt repository channels
 for part in "$@"; do "part_$part"; done

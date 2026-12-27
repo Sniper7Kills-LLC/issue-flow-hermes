@@ -21,6 +21,8 @@ model from the tier through `.issue-flow.hermes.json`), sets `status:in-progress
 comments `worker launched: <card id>` on the issue. Keep the **card id** it prints: it is the
 worker's address for everything below, and it outlives this session. One card covers the
 whole life of the issue — rework, checkpoint and escalation are new runs of the same card.
+In a session of a card, each of them is a new card in the same worktree
+([headless-card.md](headless-card.md#send-a-worker-back)).
 See [worktrees.md](worktrees.md) for how the worktree is made and removed.
 Sequenced batch members (dependency chains) launch only after their predecessor
 sub-merges. The PM reads each card's events (SKILL.md, *Reading a worker notification*) —
@@ -146,7 +148,9 @@ published branch — and the same `--base` goes to `cards.py launch`, plus the p
 number, what the gate rejected, and **the same `crossCheck` URL the original brief
 carried**: a new card runs the First action exactly like a fresh launch and returns
 `blocked` without it. Passing the integration branch as `base` here would point the issue
-branch at it and orphan the PR's commits.
+branch at it and orphan the PR's commits. A session of a card always takes a new card, and `base`
+stays the one of the old brief ([headless-card.md](headless-card.md#send-a-worker-back)). There the
+worktree has the branch already, so nothing is re-pointed.
 
 The card keeps its worktree until the issue is `status:batched` or terminally parked —
 not only between rework rounds, but across checkpoints and the escalation too.

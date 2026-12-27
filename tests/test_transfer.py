@@ -1,4 +1,5 @@
-"""Tests for `projects.py transfer` (contract section 12.23).
+"""Tests for `projects.py transfer` (contract section 12.23), its state and `machine-projects` (section 12.91), and
+`remove` and `set` during a move (section 12.95).
 
 Two temporary Hermes homes stand for two machines: `here` runs the command, and the fake `ssh`
 (tests/fixtures/projects/ssh) runs the other half with the home `box`. Each home has its own copy of the state
@@ -6,26 +7,33 @@ of the fake `hermes`. The repositories are real, and their `origin` is a local b
 connection.
 """
 
+import contextlib
+import fcntl
+import io
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
+import sqlite3
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 try:
-    from tests.test_projects import CHANNEL, CHANNEL2, FIX, SCRIPT, Base, load_module
+    from tests.test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, load_module
 except ImportError:
-    from test_projects import CHANNEL, CHANNEL2, FIX, SCRIPT, Base, load_module
+    from test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, load_module
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
 HELD = {"kanban.review_dispatch": False}    # both machines keep a card in `review` (contract 12.44)
+IGNORES = {**HELD, "discord.ignored_channels": CHANNEL}      # after a machine gave the project away (contract 12.88)
 AGAIN = "; run the same command again to continue\n"
 UNSAVED = "source: no saved SSH machine 'laptop' on this host; its status cannot be read here"
 OPEN = ["t_a", "t_b", "t_c"]
@@ -48,6 +56,7 @@ class TransferBase(Base):
         (self.box.home / "profiles" / "if-pm").mkdir(parents=True)
         (self.box.home / "issue-flow").mkdir()
         shutil.copy(SCRIPT, self.box.home / "issue-flow" / "projects.py")
+        self.no_channel = False
         self.ssh_log = self.tmp / "ssh.log"
         remote_bin = self.tmp / "remote-bin"
         remote_bin.mkdir()
@@ -161,17 +170,25 @@ class TransferBase(Base):
             out[str(side.state)] = side.state.read_bytes() if side.state.exists() else None
         return out
 
+    def without_move(self, photo):
+        """The photo without the state and the lock of a move (contract 12.91). Each run writes both."""
+        own = (str(self.here.home / "issue-flow" / "transfers"), str(self.here.home / "issue-flow" / "transfer-"))
+        return {path: data for path, data in photo.items() if not path.startswith(own)}
+
     # -- the command --
 
     def transfer(self, *extra):
         return self.ok(*self.args, *extra)
 
     def refuses(self, text, *extra):
-        """The command exits 1 with exactly `text` and changes nothing on either side."""
-        before = self.photo()
+        """The command exits 1 with exactly `text` and changes nothing on either side.
+
+        A run without --dry-run writes the state of the move."""
+        kept = dict if "--dry-run" in extra else self.without_move
+        before = kept(self.photo())
         r = self.cli(*self.args, *extra)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: {text}\n"))
-        self.assertEqual(self.photo(), before)
+        self.assertEqual(kept(self.photo()), before)
 
     def created(self, **changes):
         return dict({"clone": True, "board": True, "channelPrompt": True, "repo": False, "route": True,
@@ -179,11 +196,18 @@ class TransferBase(Base):
 
     def expected(self, **changes):
         ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
-        return dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
-                     "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
-                     "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN},
-                     "gateway": {"source": GATEWAY, "target": GATEWAY},
-                     "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
+        out = dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
+                    "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
+                    "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN}, "replaces": [],
+                    "gateway": {"source": GATEWAY, "target": GATEWAY},
+                    "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
+        # No machine here has a token. So the target says that it did not describe the channel
+        # (12.84 and 12.88). The source says its warning about the owner after that.
+        if not self.no_channel:
+            warnings = out["warnings"]
+            place = next((n for n, text in enumerate(warnings) if text.startswith("source: no saved")), len(warnings))
+            out["warnings"] = [*warnings[:place], f"target: {NO_TOKEN}", *warnings[place:]]
+        return out
 
     def assert_moved(self, *others):
         """The whole end state of a transfer. A run after a failure must give the same one.
@@ -191,12 +215,12 @@ class TransferBase(Base):
         `others` are the branches that `origin` gets next to `issue/5-x`."""
         stored = {"slug": "widgets", "client": "acme", "board": "if-widgets",
                   "forge": {"type": "gitea", "owner": "acme", "repo": "widgets"},
-                  "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+                  "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}", "hermesProject": "p_fake"}
         local = {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}"}
-        # the source: the entry and the board stay, the three channel writes are gone
-        self.assertEqual(self.entry(self.source), dict(stored, path=str(self.repo), owner=self.name))
+        # the source: the entry and the board stay, the three channel writes are gone, and the channel is ignored (12.88)
+        self.assertEqual(self.entry(self.source), dict(stored, path=str(self.repo), owner=self.name, discordIgnored=True))
         self.assertEqual((self.source.home / "config.yaml").read_text(), "discord:\n  channel_prompts: {}\n")
-        self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), HELD)
+        self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), IGNORES)
         self.assertEqual(json.loads((self.repo / LOCAL).read_text()), dict(local, owner=self.name))
         self.assertFalse(self.board(self.source)["archived"])
         self.assertEqual(self.comments(self.source), {card: [moved(self.name)] for card in OPEN})
@@ -221,10 +245,10 @@ class TransferBase(Base):
     def board(self, side):
         return json.loads(side.state.read_text())["boards"]["if-widgets"]
 
-    def had_before(self, **changes):
+    def had_before(self, channel=CHANNEL, **changes):
         """The target had the project before, and gave it to the source."""
         self.on(self.target, "add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin),
-                "--discord-channel", CHANNEL)
+                "--discord-channel", channel)
         self.on(self.target, "set", "--slug", "widgets", "--owner", "elsewhere")
         if changes:
             self.set_entry(self.target, **changes)
@@ -236,16 +260,33 @@ class TransferTo(TransferBase):
         self.assertEqual(self.transfer(), self.expected())
         self.assert_moved()
 
+    def test_the_message_of_the_channel_goes_with_the_project(self):
+        """Contract 12.84: the target keeps `discordGuide`, so it posts no second message."""
+        guide = {"message": "500000000000000001", "topic": "a topic"}
+        for had_it in (False, True):
+            with self.subTest(had_it=had_it):
+                self.setUp()
+                if had_it:
+                    self.begin("to")
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "thebeast")
+                    self.had_before()
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "local")
+                else:
+                    self.begin("to")
+                self.set_entry(self.source, discordGuide=guide)
+                self.transfer()
+                self.assertEqual(guide, self.entry(self.target)["discordGuide"])
+
     def test_a_second_run_changes_nothing(self):
         self.begin("to")
         self.transfer()
-        before = self.photo()
+        before = self.without_move(self.photo())
         out = self.transfer()
         self.assertEqual(out, self.expected(
             pushed=[], commented=[], gateway={"source": None, "target": None},
             target={"path": str(self.copy), "board": "if-widgets", "created": {"clone": False, "board": False}}))
         self.assert_moved()
-        after = self.photo()
+        after = self.without_move(self.photo())
         fetched = str(self.copy / ".git" / "FETCH_HEAD")
         self.assertEqual({k: v for k, v in after.items() if k != fetched},
                          {k: v for k, v in before.items() if k != fetched})
@@ -277,7 +318,7 @@ class TransferTo(TransferBase):
 
     def test_an_old_entry_gets_the_channel_and_the_notify_target_of_the_source(self):
         self.begin("to")
-        self.had_before(discordChannel=CHANNEL2, notifyTarget=None, client="old")
+        self.had_before(CHANNEL2, notifyTarget=None, client="old")
         self.transfer()
         self.assert_moved()
 
@@ -310,6 +351,7 @@ class TransferTo(TransferBase):
     def test_a_project_without_a_channel_has_no_gateway_object(self):
         self.begin("to")
         self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+        self.no_channel = True
         self.assertEqual(self.transfer(), self.expected(
             gateway={"source": None, "target": None},
             target={"path": str(self.copy), "board": "if-widgets",
@@ -325,7 +367,8 @@ class TransferTo(TransferBase):
         self.begin("to")
         self.had_before()
         out = self.transfer("--dest", str(self.tmp / "chosen"))
-        self.assertEqual(out["warnings"], [f"target: the project is at {self.copy} already; --dest was not used"])
+        self.assertEqual(out["warnings"], [f"target: the project is at {self.copy} already; --dest was not used",
+                                           f"target: {NO_TOKEN}"])
         self.assertFalse((self.tmp / "chosen").exists())
         self.assert_moved()
 
@@ -355,6 +398,109 @@ class TransferTo(TransferBase):
             self.assertEqual(module.url_without_user(url), sent)
 
 
+EARLIER = ("target: 1 chat was in the channel of widgets before. It is not filed. When they belong to widgets, run: "
+           "projects.py discord file-chats --slug widgets")
+
+
+class ComesBack(TransferBase):
+    """Contract 12.88: the target had the project before."""
+
+    def begin_with_discord(self, way):
+        self.begin(way)
+        self.had_before()
+        self.discord = FakeDiscord()
+        self.addCleanup(self.discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+        # An entry from before there was a key `hermesProject`.
+        file = self.target.home / "issue-flow" / "projects.json"
+        data = json.loads(file.read_text())
+        del data["projects"][0]["hermesProject"]
+        file.write_text(json.dumps(data))
+        self.db = self.target.home / "profiles" / "if-pm" / "state.db"
+        with contextlib.closing(sqlite3.connect(str(self.db))) as con, con:
+            con.execute("CREATE TABLE sessions (id TEXT, source TEXT, chat_id TEXT, origin_json TEXT, project_id TEXT, "
+                        "started_at REAL)")
+            con.executemany("INSERT INTO sessions VALUES (?, 'discord', ?, NULL, ?, ?)",
+                            [("a", CHANNEL, None, 1), ("b", CHANNEL, "p_other", 2), ("c", CHANNEL2, None, 3)])
+
+    def filed(self):
+        with contextlib.closing(sqlite3.connect(str(self.db))) as con:
+            return dict(con.execute("SELECT id, project_id FROM sessions"))
+
+    def test_the_target_gets_the_key_files_the_chats_and_describes_the_channel(self):
+        for way in ("to", "from"):
+            with self.subTest(way=way):
+                self.setUp()
+                self.begin_with_discord(way)
+                out = self.transfer()
+                self.assertEqual([] if way == "to" else [UNSAVED], out["warnings"])
+                topic = "widgets (acme): the PM of this project answers here. Name the bot and write your question to start a thread."
+                guide = {"message": "500000000000000001", "topic": topic}
+                entry = self.entry(self.target)
+                self.assertEqual(("local", "p_fake", guide),
+                                 (entry["owner"], entry["hermesProject"], entry["discordGuide"]))
+                self.assertNotIn("discordIgnored", entry)
+                self.assertEqual({"a": "p_fake", "b": "p_other", "c": None}, self.filed())
+                channel = f"/channels/{CHANNEL}"
+                self.assertEqual([("GET", channel), ("PATCH", channel), ("POST", f"{channel}/messages"),
+                                  ("PUT", f"{channel}/messages/pins/{guide['message']}")],
+                                 [(method, path) for method, path, _ in self.discord.calls()])
+                self.assertEqual(topic, self.discord.topics[CHANNEL])
+
+    def test_each_failure_is_a_warning(self):
+        self.begin_with_discord("to")
+        self.edit_state(self.target, projects={}, fail=["project create"])
+        self.discord.script[("GET", f"/channels/{CHANNEL}")] = [(500, {}, {})]
+        self.assertEqual(["target: no Hermes project was made: boom",
+                          "target: the Hermes project of widgets was not found in the profile if-pm; its chats are not filed",
+                          "target: the topic of the channel of widgets was not set: 500"], self.transfer()["warnings"])
+        self.assertEqual("local", self.entry(self.target)["owner"])
+        self.assertNotIn("hermesProject", self.entry(self.target))
+        # The same command again completes it. It files no chat: the project is of this machine already.
+        self.edit_state(self.target, fail=[])
+        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual(("p_fake", None), (self.entry(self.target)["hermesProject"], self.filed()["a"]))
+
+    def test_a_chat_that_cannot_be_filed_is_a_warning(self):
+        self.begin_with_discord("to")
+        self.edit_state(self.target, chats={"a": "not_found"})
+        self.assertEqual(["target: 1 chat was not filed: not_found."], self.transfer()["warnings"])
+
+    def test_a_channel_that_is_new_on_the_target_gets_no_chat_filed(self):
+        """The chats there can be of another project, also when a run before this one added the entry."""
+        self.begin_with_discord("to")
+        self.set_entry(self.target, discordChannel=CHANNEL2)
+        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual({"a": None, "b": "p_other", "c": None}, self.filed())
+
+        self.setUp()
+        self.begin_with_discord("to")
+        file = self.target.home / "issue-flow" / "projects.json"
+        file.write_text(json.dumps({"version": 1, "projects": []}))
+        self.edit_state(self.source, fail=["comment t_b"])
+        self.fails(*self.args)
+        self.edit_state(self.source, fail=[])
+        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual({"a": None, "b": "p_other", "c": None}, self.filed())
+
+    def test_a_channel_that_the_operator_of_the_source_ignores_stays_in_the_list(self):
+        self.begin("to")
+        file = self.source.home / "fake-config.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "discord.ignored_channels": f"{CHANNEL},111"}))
+        entry = self.entry(self.source)
+        self.transfer()
+        self.assertEqual({**entry, "owner": "thebeast"}, self.entry(self.source))
+        self.assertEqual({**HELD, "discord.ignored_channels": f"{CHANNEL},111"}, json.loads(file.read_text()))
+
+    def test_a_target_with_another_channel_ignores_the_old_one_no_more(self):
+        self.begin("to")
+        self.had_before(CHANNEL2)
+        file = self.target.home / "fake-config.json"
+        self.assertEqual({**HELD, "discord.ignored_channels": CHANNEL2}, json.loads(file.read_text()))
+        self.transfer()
+        self.assert_moved()
+
+
 class TransferFrom(TransferBase):
     def test_moves_the_project_without_an_entry_here(self):
         self.begin("from")
@@ -373,7 +519,7 @@ class TransferFrom(TransferBase):
         self.args = self.args[:-2]
         self.name = os.uname().nodename.split(".")[0].lower()
         out = self.transfer()
-        self.assertEqual(out["warnings"], [UNSAVED.replace("laptop", self.name)])
+        self.assertEqual(out["warnings"], [f"target: {NO_TOKEN}", UNSAVED.replace("laptop", self.name)])
         self.assert_moved()
 
     def test_the_short_host_name(self):
@@ -387,7 +533,7 @@ class TransferFrom(TransferBase):
         out = self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
         self.assertEqual((out["pushed"], out["commented"], out["left"]["cards"]), ([], [], []))
         self.assertEqual((self.entry(self.here)["owner"], self.entry(self.box)["owner"]), ("local", "laptop"))
-        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), HELD)
+        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), IGNORES)
         self.assertEqual(json.loads((self.here.home / "fake-config.json").read_text())
                          ["discord.free_response_channels"], CHANNEL)
 
@@ -1051,7 +1197,8 @@ class LeftBehind(TransferBase):
         out = self.transfer()
         self.assertEqual(out["left"]["dirty"],
                          [{"worktree": str(self.repo), "files": [f"f{number:02}" for number in range(50)]}])
-        self.assertEqual(out["warnings"], [f"source: {self.repo} has 51 changed files; the list holds the first 50"])
+        self.assertEqual(out["warnings"], [f"source: {self.repo} has 51 changed files; the list holds the first 50",
+                                           f"target: {NO_TOKEN}"])
 
     def test_a_worktree_whose_folder_is_gone_is_left_out(self):
         self.begin("to")
@@ -1072,7 +1219,7 @@ class DryRun(TransferBase):
                 "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
                 "left": {"dirty": [{"worktree": str(self.repo), "files": ["notes.txt"]}], "detached": [],
                          "cards": OPEN},
-                "warnings": []})
+                "replaces": [], "warnings": []})
             self.assertEqual(self.photo(), before)
 
     def test_refuses_as_a_real_run_does(self):
@@ -1080,6 +1227,115 @@ class DryRun(TransferBase):
         self.commit()
         self.refuses("branch main is ahead of origin/main by 1 commit(s); a transfer never pushes the default branch",
                      "--dry-run")
+
+
+NEW = {"client": "acme", "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}      # what the source has
+
+
+class Replaces(TransferBase):
+    """Contract 12.95: the output names what `take` writes over in an entry of the target."""
+
+    def values(self, side):
+        return {field: self.entry(side)[field] for field in NEW}
+
+    def names(self, *replaces, new=NEW, **changes):
+        """The whole output of a dry run and then of a real run has these (field, old, new). The entry gets `new`."""
+        replaces = [{"field": field, "old": old, "new": value} for field, old, value in replaces]
+        ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
+        before = self.photo()
+        self.assertEqual(self.transfer("--dry-run"), {
+            "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
+            "left": {"dirty": [], "detached": [], "cards": OPEN}, "replaces": replaces, "warnings": []})
+        self.assertEqual(self.photo(), before)
+        out = self.transfer()
+        changes.setdefault("target", {"path": str(self.copy), "board": "if-widgets",
+                                      "created": {"clone": False, "board": False}})
+        self.assertEqual(out, self.expected(replaces=replaces, **changes))
+        stored = json.loads((self.here.home / "issue-flow" / "transfers" / "widgets.json").read_text())
+        self.assertEqual((stored["state"], stored["result"]), ("done", out))
+        self.assertEqual(self.values(self.target), new)
+
+    def test_three_fields_of_a_target_that_is_an_owner_too(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before(CHANNEL2, client="old", notifyTarget="telegram:9", owner="local")
+                self.names(("client", "old", "acme"), ("discordChannel", CHANNEL2, CHANNEL),
+                           ("notifyTarget", "telegram:9", f"discord:{CHANNEL}"))
+
+    def test_one_field(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before(client="old")
+                self.names(("client", "old", "acme"))
+
+    def test_equal_values(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before()
+                self.names()
+
+    def test_a_target_without_an_entry(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.names(target={"path": str(self.copy), "board": "if-widgets", "created": self.created()})
+
+    def test_no_value_on_the_target(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before()
+                self.on(self.target, "set", "--slug", "widgets", "--owner", "local")
+                self.on(self.target, "set", "--slug", "widgets", "--discord-channel", "none")
+                self.names(("discordChannel", None, CHANNEL), ("notifyTarget", None, f"discord:{CHANNEL}"))
+
+    def test_no_value_on_the_source(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before()
+                self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+                self.no_channel = True
+                # The channel leaves the list of the ignored ones on the target.
+                self.names(("discordChannel", CHANNEL, None), ("notifyTarget", f"discord:{CHANNEL}", None),
+                           new={"client": "acme", "discordChannel": None, "notifyTarget": None},
+                           gateway={"source": None, "target": GATEWAY})
+
+    def test_an_entry_that_is_kept(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.transfer()
+                self.on(self.target, "set", "--slug", "widgets", "--discord-channel", CHANNEL2, "--client", "globex")
+                entry = self.entry(self.target)
+                self.assertEqual(self.transfer("--dry-run")["replaces"], [])
+                self.assertEqual(self.transfer()["replaces"], [])
+                self.assertEqual(self.entry(self.target), entry)
+
+    def test_an_older_script_on_the_other_machine(self):
+        line = '"values": taken_values(entry)'       # one in the answer of each side
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                script = self.box.home / "issue-flow" / "projects.py"
+                text = script.read_text()
+                self.assertEqual(text.count(line), 2)
+                script.write_text(text.replace(line, '"other": None'))
+                self.had_before(CHANNEL2, client="old")
+                self.names()
+                self.assert_moved()
+
+    def test_no_output_names_another_project_of_the_target(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before(client="old")
+                file = self.target.home / "issue-flow" / "projects.json"
+                data = json.loads(file.read_text())
+                data["projects"].append(dict(data["projects"][0], slug="hidden-slug", client="hidden-client",
+                                             path="/hidden", board="if-hidden", discordChannel=CHANNEL2,
+                                             notifyTarget=f"discord:{CHANNEL2}"))
+                file.write_text(json.dumps(data))
+                for extra in (["--dry-run"], []):
+                    r = self.cli(*self.args, *extra)
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    self.assertEqual(json.loads(r.stdout)["replaces"], [{"field": "client", "old": "old", "new": "acme"}])
+                    self.assertNotIn("hidden", r.stdout)
+                    self.assertNotIn(CHANNEL2, r.stdout)
 
 
 class Usage(TransferBase):
@@ -1107,6 +1363,492 @@ class Usage(TransferBase):
         for text in ("{", "[1]"):
             self.assertEqual(self.fails("transfer-step", "inspect", "--request", text),
                              "projects.py: --request is not a JSON object\n")
+
+
+STOPPED = "the move stopped in this step; run it again to continue"
+MOVE_STEPS = [("inspect", "source"), ("inspect", "target"), ("push", "source"), ("take", "target"),
+              ("release", "source")]
+
+
+class MoveBase(TransferBase):
+    """The state of a move (contract 12.91)."""
+
+    def move_file(self, slug="widgets"):
+        return self.here.home / "issue-flow" / "transfers" / f"{slug}.json"
+
+    def moving(self):
+        """The whole state file without its two times, which are checked here."""
+        data = json.loads(self.move_file().read_text())
+        self.assertEqual(list(data), ["version", "slug", "from", "to", "state", "step", "side", "startedAt", "at",
+                                      "message", "result"])
+        times = data.pop("startedAt"), data.pop("at")
+        for text in times:
+            self.assertRegex(text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertLessEqual(*times)
+        return data
+
+    def state_of(self, step, side, state="running", message=None, result=None):
+        ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
+        return {"version": 1, "slug": "widgets", "from": ends[0], "to": ends[1], "state": state, "step": step,
+                "side": side, "message": message, "result": result}
+
+    def watched(self):
+        """Run the move in this process. Gives ([(step, the file before it)], exit code, stdout, stderr)."""
+        module, seen = load_module(), []
+        far = module.remote_step
+
+        def near(name, function):
+            def step(home, request):
+                seen.append((name, self.moving()))
+                return function(home, request)
+            return step
+
+        def remote(machine, name, request):
+            seen.append((name, self.moving()))
+            return far(machine, name, request)
+
+        steps = {name: near(name, function) for name, function in module.TRANSFER_STEPS.items()}
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.dict(module.TRANSFER_STEPS, steps), \
+                mock.patch.object(module, "remote_step", remote), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                module.main(["--hermes-home", str(self.home), *self.args])
+            except SystemExit as stop:
+                code = stop.code
+        return seen, code, out.getvalue(), err.getvalue()
+
+    def running(self, steps):
+        return [(step, self.state_of(step, side)) for step, side in steps]
+
+    def hook(self, name, text):
+        hook = self.origin / "hooks" / name
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\n" + text)
+        hook.chmod(0o755)
+        return hook
+
+    def begin_move(self):
+        """Start the move and wait until its step `push` hangs after the push. Gives the process."""
+        self.arrived, self.go = self.tmp / "arrived", self.tmp / "go"
+        self.arrived.unlink(missing_ok=True)
+        sleep = shutil.which("sleep")
+        self.blocker = self.hook("post-receive", f": > '{self.arrived}'\n"
+                                                 f"while [ ! -e '{self.go}' ]; do {sleep} 0.05; done\n")
+        child = subprocess.Popen([sys.executable, str(SCRIPT), "--hermes-home", str(self.home), *self.args],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env,
+                                 cwd=str(self.tmp), start_new_session=True)
+        self.addCleanup(self.end_move, child)
+        deadline = time.monotonic() + 60
+        while not self.arrived.exists():
+            self.assertIsNone(child.poll(), "the move ended before its step `push`")
+            self.assertLess(time.monotonic(), deadline, "the step `push` did not start")
+            time.sleep(0.02)
+        return child
+
+    def end_move(self, child):
+        """Kill the move with all of its children."""
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGKILL)
+        child.communicate()
+
+    def status(self):
+        """The output of `transfer-status`, which changes no file and makes no call."""
+        before, calls = self.photo(), self.ssh_log.read_bytes() if self.ssh_log.exists() else None
+        out = self.ok("transfer-status", "--slug", "widgets")
+        self.assertEqual(self.photo(), before)
+        self.assertEqual(self.ssh_log.read_bytes() if self.ssh_log.exists() else None, calls)
+        return out
+
+
+class MoveState(MoveBase):
+    def test_the_file_before_each_step_and_after_a_success(self):
+        for _ in self.both_ways():
+            seen, code, out, err = self.watched()
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(seen, self.running(MOVE_STEPS))
+            self.assertEqual(json.loads(out), self.expected())
+            self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=self.expected()))
+            self.assert_moved()
+
+    def fails_and_continues(self, number, fail, repair, text):
+        """The move fails in the step `number` of MOVE_STEPS with `text`. The next one goes to the end."""
+        for _ in self.both_ways():
+            with self.subTest(way=self.way):
+                fail()
+                seen, code, out, err = self.watched()
+                message = text()
+                self.assertEqual((code, out, err), (1, "", f"projects.py: {message}\n"))
+                self.assertEqual(seen, self.running(MOVE_STEPS[:number + 1]))
+                self.assertEqual(self.moving(), self.state_of(*MOVE_STEPS[number], "failed", message))
+                repair()
+                seen, code, out, err = self.watched()
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(seen, self.running(MOVE_STEPS))
+                self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=json.loads(out)))
+                self.assert_moved()
+
+    def test_a_refusal_of_the_source(self):
+        self.fails_and_continues(
+            0, lambda: self.set_entry(self.source, owner="x"), lambda: self.set_entry(self.source, owner="local"),
+            lambda: "project 'widgets' is not owned by the source machine; its owner there is 'x'")
+
+    def test_a_refusal_of_the_target(self):
+        self.fails_and_continues(
+            1, lambda: self.had_before(board="if-other"), lambda: self.set_entry(self.target, board="if-widgets"),
+            lambda: "project 'widgets' on the target is another project")
+
+    def test_a_failure_in_the_step_push(self):
+        self.fails_and_continues(
+            2, lambda: self.hook("pre-receive", "exit 1\n"), lambda: (self.origin / "hooks" / "pre-receive").unlink(),
+            lambda: "step push failed on the source machine: git push failed: ! [remote rejected] issue/5-x -> "
+                    "issue/5-x (pre-receive hook declined); run the same command again to continue")
+
+    def test_a_failure_in_the_step_take(self):
+        self.fails_and_continues(
+            3, lambda: self.edit_state(self.target, fail=["boards create"]),
+            lambda: self.edit_state(self.target, fail=[]),
+            lambda: f"step take failed on the target machine: {FIX / 'hermes'} kanban boards failed: boom; the clone "
+                    f"at {self.copy} was left in place; run the same command again to continue")
+
+    def test_a_failure_in_the_step_release(self):
+        self.fails_and_continues(
+            4, lambda: self.edit_state(self.source, fail=["comment t_b"]),
+            lambda: self.edit_state(self.source, fail=[]),
+            lambda: f"step release failed on the source machine: {FIX / 'hermes'} kanban --board failed: boom; "
+                    "run the same command again to continue")
+
+    def test_a_machine_that_does_not_answer(self):
+        for way, side in (("to", "target"), ("from", "source")):
+            self.setUp()
+            self.begin(way)
+            self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="Connection refused")
+            self.refuses("machine 'thebeast' gave no answer: Connection refused")
+            self.assertEqual(self.moving(), self.state_of(
+                "inspect", side, "failed", "machine 'thebeast' gave no answer: Connection refused"))
+
+    def test_the_message_holds_no_password_of_an_address(self):
+        for _ in self.both_ways():
+            self.git("config", "remote.origin.pushurl", "https://me:secret@git.invalid/a/b?access_token=secret",
+                     cwd=self.repo)
+            text = (f"the clone at {self.repo} pushes origin to another address than it reads: "
+                    "https://git.invalid/a/b; remove remote.origin.pushurl first")
+            self.refuses(text)
+            self.assertEqual(self.moving(), self.state_of("inspect", "source", "failed", text))
+
+    def test_a_dry_run_writes_no_file(self):
+        for _ in self.both_ways():
+            before = self.photo()
+            self.transfer("--dry-run")
+            self.assertEqual(self.photo(), before)
+            self.assertEqual([path for path in before if "transfer" in Path(path).relative_to(self.tmp).as_posix()], [])
+
+    def test_a_dry_run_keeps_the_state_of_the_last_move(self):
+        self.begin("to")
+        self.transfer()
+        before = self.move_file().read_bytes()
+        self.transfer("--dry-run")
+        self.assertEqual(self.move_file().read_bytes(), before)
+
+    def test_a_state_that_cannot_be_written_is_a_warning_and_the_move_goes_on(self):
+        for way in self.both_ways():
+            folder = self.move_file().parent
+            folder.write_text("a file is in the place of the folder")
+            here = "source" if way == "to" else "target"
+            expected = self.expected()
+            expected["warnings"].append(
+                f"{here}: the state of the move cannot be written to {self.move_file()}: File exists")
+            self.assertEqual(self.transfer(), expected)
+            self.assert_moved()
+            self.assertEqual(folder.read_text(), "a file is in the place of the folder")
+
+    def test_a_last_write_that_fails_is_a_warning_too(self):
+        self.begin("to")
+        module, out = load_module(), io.StringIO()
+        real = module.write_json_atomic
+
+        def write(path, data):
+            if path == self.move_file() and data["state"] == "done":
+                raise OSError(28, "No space left on device")
+            real(path, data)
+
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(module, "write_json_atomic", write), \
+                contextlib.redirect_stdout(out):
+            module.main(["--hermes-home", str(self.home), *self.args])
+        self.assertEqual(json.loads(out.getvalue())["warnings"], [*self.expected()["warnings"], (
+            f"source: the state of the move cannot be written to {self.move_file()}: No space left on device")])
+
+
+class OneMoveAtATime(MoveBase):
+    def test_a_second_move_of_the_project_is_refused_before_any_call(self):
+        for _ in self.both_ways():
+            first = self.begin_move()
+            calls, stored = self.ssh_log.read_bytes(), self.move_file().read_bytes()
+            self.assertEqual(self.fails(*self.args), "projects.py: a transfer of project 'widgets' runs already\n")
+            self.assertEqual((self.ssh_log.read_bytes(), self.move_file().read_bytes()), (calls, stored))
+            self.go.write_text("")
+            out, err = first.communicate(timeout=120)
+            self.assertEqual((first.returncode, err, json.loads(out)), (0, "", self.expected()))
+            self.assert_moved()
+
+    def test_a_second_move_is_refused_also_when_the_first_one_ends_a_moment_later(self):
+        for _ in self.both_ways():
+            first, ended = self.begin_move(), []
+            calls = self.ssh_log.read_bytes()
+
+            def end_first(seconds=None):
+                if not ended:
+                    self.go.write_text("")
+                    ended.append(first.communicate())
+
+            # A second move that waits lets the first one end. It must not wait.
+            with mock.patch.object(time, "sleep", end_first):
+                seen, code, out, err = self.watched()
+            self.assertEqual((seen, code, out, err),
+                             ([], 1, "", "projects.py: a transfer of project 'widgets' runs already\n"))
+            self.assertEqual((ended, self.ssh_log.read_bytes()), ([], calls))
+            end_first()
+            self.assertEqual((first.returncode, ended[0][1], json.loads(ended[0][0])), (0, "", self.expected()))
+            self.assert_moved()
+
+    def test_a_move_of_another_project_runs_at_the_same_time(self):
+        self.begin("to")
+        other = self.make_bare("acme", "gadgets")
+        self.on(self.here, "add", "--slug", "gadgets", "--client", "acme", "--clone", str(other))
+        first = self.begin_move()
+        out = self.ok("transfer", "--slug", "gadgets", "--to", "thebeast")
+        self.assertEqual((out["slug"], out["to"]), ("gadgets", "thebeast"))
+        self.assertIsNone(first.poll())
+        self.assertEqual(json.loads(self.move_file("gadgets").read_text())["state"], "done")
+        self.assertEqual(self.moving(), self.state_of("push", "source"))
+
+    def test_a_dry_run_is_possible_during_a_move(self):
+        self.begin("to")
+        self.begin_move()
+        self.assertIs(self.transfer("--dry-run")["dryRun"], True)
+
+    def test_a_reader_of_the_state_does_not_stop_a_move(self):
+        self.begin("to")
+        lock = self.here.home / "issue-flow" / "transfer-widgets.lock"
+        lock.write_text("")
+        module = load_module()
+        with open(lock) as handle:
+            fcntl.flock(handle, fcntl.LOCK_SH)
+            with mock.patch.object(module.time, "sleep", lambda seconds: fcntl.flock(handle, fcntl.LOCK_UN)), \
+                    module.transfer_lock(self.here.home, "widgets"):
+                pass
+
+
+RUNS = "projects.py: a transfer of project 'widgets' runs already\n"
+CHANGES = (["remove"], ["remove", "--archive-board"], ["set", "--owner", "local"], ["set", "--owner", "aibox"],
+           ["set", "--client", "globex"], ["set", "--discord-channel", CHANNEL2], ["set", "--discord-channel", "none"],
+           ["set", "--notify-target", "telegram:9"])
+
+
+class ChangesDuringAMove(MoveBase):
+    """Contract 12.95: `remove` and `set` look at the lock of a move."""
+
+    def lock(self):
+        return self.here.home / "issue-flow" / "transfer-widgets.lock"
+
+    def test_each_change_is_refused_and_the_move_goes_to_its_end(self):
+        for way in self.both_ways():
+            discord = FakeDiscord()
+            self.addCleanup(discord.stop)
+            token = {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": discord.url}
+            first = self.begin_move()
+            before, calls = self.photo(), self.calls()
+            for command, *options in CHANGES:
+                with self.subTest(way=way, command=command, options=options):
+                    r = self.cli(command, "--slug", "widgets", *options, env=token)
+                    self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", RUNS))
+                    self.assertEqual(self.photo(), before)
+                    self.assertEqual((self.calls(), discord.calls()), (calls, []))
+            self.go.write_text("")
+            out, err = first.communicate(timeout=120)
+            self.assertEqual((first.returncode, err, json.loads(out)), (0, "", self.expected()))
+            self.assert_moved()
+
+    def test_an_error_of_the_options_comes_first(self):
+        self.begin("to")
+        self.begin_move()
+        self.assertEqual(self.fails("set", "--slug", "widgets"),
+                         "projects.py: nothing to change: give --client, --discord-channel or --notify-target\n")
+        self.assertEqual(self.fails("set", "--slug", "widgets", "--owner", "aibox", "--client", "x"),
+                         "projects.py: give --owner without other options\n")
+
+    def test_another_project_is_changed_during_the_move(self):
+        self.begin("to")
+        other = self.make_bare("acme", "gadgets")
+        self.on(self.here, "add", "--slug", "gadgets", "--client", "acme", "--clone", str(other))
+        first = self.begin_move()
+        out = self.ok("set", "--slug", "gadgets", "--client", "globex")
+        self.assertEqual(out["project"]["client"], "globex")
+        self.assertEqual(self.ok("set", "--slug", "gadgets", "--owner", "local")["project"]["owner"], "local")
+        self.assertEqual(self.ok("remove", "--slug", "gadgets"), {"removed": "gadgets", "boardArchived": False})
+        self.assertIsNone(first.poll())
+
+    def test_a_reader_of_the_state_does_not_refuse_them(self):
+        self.begin("to")
+        self.lock().write_text("")
+        with open(self.lock()) as handle:
+            fcntl.flock(handle, fcntl.LOCK_SH)
+            self.assertEqual(self.ok("set", "--slug", "widgets", "--client", "globex")["project"]["client"], "globex")
+            self.assertEqual(self.ok("remove", "--slug", "widgets"), {"removed": "widgets", "boardArchived": False})
+
+    def test_the_lock_of_a_move_that_was_killed_does_not_refuse_them(self):
+        self.begin("to")
+        self.end_move(self.begin_move())
+        self.assertTrue(self.lock().exists())
+        self.assertEqual(self.ok("set", "--slug", "widgets", "--client", "globex")["project"]["client"], "globex")
+
+    def test_without_a_lock_file_there_is_no_move_and_the_look_makes_none(self):
+        self.begin("to")
+        self.ok("set", "--slug", "widgets", "--client", "globex")
+        self.assertFalse(self.lock().exists())
+        module, folder = load_module(), self.here.home / "issue-flow"
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        module.refuse_during_move(self.here.home, "widgets")
+        folder.chmod(0o700)
+        module.refuse_during_move(self.tmp / "no-home", "widgets")
+        self.assertEqual((self.lock().exists(), (self.tmp / "no-home").exists()), (False, False))
+
+    def test_the_step_take_uses_the_code_of_set_under_the_lock_of_its_own_move(self):
+        """`take` of a new entry removes the notify target that `add` took from the channel."""
+        self.begin("from")
+        self.on(self.source, "set", "--slug", "widgets", "--notify-target", "none")
+        seen, code, out, err = self.watched()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(seen, self.running(MOVE_STEPS))
+        self.assertEqual(json.loads(out), self.expected())
+        entry = self.entry(self.here)
+        self.assertEqual((entry["owner"], entry["discordChannel"], entry["notifyTarget"]), ("local", CHANNEL, None))
+        self.assertEqual(json.loads((self.copy / LOCAL).read_text()), {"board": "if-widgets"})
+
+
+class TransferStatus(MoveBase):
+    def test_none(self):
+        self.begin("to")
+        self.assertEqual(self.status(), {"slug": "widgets", "state": "none"})
+
+    def test_running_and_stopped_and_the_next_run(self):
+        for _ in self.both_ways():
+            child = self.begin_move()
+            running = self.status()
+            self.assertEqual(running, json.loads(self.move_file().read_text()))
+            self.assertEqual(self.moving(), self.state_of("push", "source"))
+            self.end_move(child)
+            self.assertEqual(self.status(), {**running, "state": "stopped", "message": STOPPED})
+            self.assertEqual(self.moving(), self.state_of("push", "source"))
+            self.blocker.unlink()
+            self.assertEqual(self.transfer(), self.expected(pushed=[]))
+            self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=self.expected(pushed=[])))
+            self.assert_moved()
+
+    def test_stopped_without_a_lock_file(self):
+        self.begin("to")
+        stored = {**self.state_of("take", "target"), "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z"}
+        self.move_file().parent.mkdir()
+        self.move_file().write_text(json.dumps(stored))
+        self.assertEqual(self.status(), {**stored, "state": "stopped", "message": STOPPED})
+
+    def test_a_move_that_ends_during_the_look_is_not_stopped(self):
+        self.begin("to")
+        self.transfer()
+        done = json.loads(self.move_file().read_text())
+        module = load_module()
+        with mock.patch.object(module, "read_move", side_effect=[{**done, "state": "running", "result": None}, done]):
+            self.assertEqual(module.cmd_transfer_status(self.home, SimpleNamespace(slug="widgets")), done)
+
+    def test_failed(self):
+        self.begin("to")
+        self.cards(self.source, t_a="ready")
+        text = "these cards are running or can start: t_a; wait for them or block them first"
+        self.refuses(text)
+        self.assertEqual(self.status(), json.loads(self.move_file().read_text()))
+        self.assertEqual(self.moving(), self.state_of("inspect", "source", "failed", text))
+
+    def test_done(self):
+        self.begin("to")
+        out = self.transfer()
+        self.assertEqual(self.status(), json.loads(self.move_file().read_text()))
+        self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=out))
+
+    def test_errors(self):
+        self.assertEqual(self.fails("transfer-status", "--slug", "../x")[:41], "projects.py: slug '../x' is not valid: us")
+        self.move_file().parent.mkdir()
+        self.move_file().write_text("[]")
+        self.assertEqual(self.fails("transfer-status", "--slug", "widgets"),
+                         f"projects.py: the state of the move {self.move_file()} is not a JSON object\n")
+
+
+class MachineProjects(TransferBase):
+    ENTRIES = [{"slug": "widgets", "client": "acme", "path": "/srv/hidden-path", "board": "if-hidden-board",
+                "forge": {"type": "github", "owner": "hidden-owner", "repo": "hidden-repo"}, "discordChannel": CHANNEL,
+                "notifyTarget": f"discord:{CHANNEL}", "addedAt": "2026-12-27T01:02:03Z", "owner": "local"},
+               {"slug": "gadgets", "client": "hidden-client", "path": "/srv/hidden-two", "owner": "hidden-machine"},
+               {"slug": "older", "client": "acme", "path": "/srv/hidden-three"}]
+    SHOWN = [{"slug": "widgets", "owned": True}, {"slug": "gadgets", "owned": False}, {"slug": "older", "owned": True}]
+
+    def there(self, text):
+        (self.box.home / "issue-flow" / "projects.json").write_text(text)
+
+    def asks(self, **expected):
+        """The whole output. Neither machine changes, and no `hermes` starts there."""
+        before, calls = self.photo(), self.box.log.read_bytes()
+        out = self.ok("machine-projects", "--machine", "thebeast")
+        self.assertEqual(out, {"machine": "thebeast", "ok": True, "projects": [], "error": None, **expected})
+        self.assertEqual((self.photo(), self.box.log.read_bytes()), (before, calls))
+
+    def setUp(self):
+        super().setUp()
+        self.box.log.touch()
+        self.there(json.dumps({"version": 1, "projects": self.ENTRIES, "clients": [{"slug": "hidden-client"}]}))
+
+    def test_the_owned_entries_and_one_of_another_owner(self):
+        self.asks(projects=self.SHOWN)
+
+    def test_no_other_field_leaves_the_other_machine(self):
+        module = load_module()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            answer = module.remote_json(module.load_machines(self.home)[0], module.REMOTE_PROJECTS, {})
+        self.assertEqual(answer, {"ok": True, "projects": self.SHOWN})
+        self.assertNotIn("hidden", self.cli("machine-projects", "--machine", "thebeast").stdout)
+
+    def test_an_empty_and_a_missing_registry(self):
+        self.there(json.dumps({"version": 1, "projects": [], "clients": []}))
+        self.asks()
+        (self.box.home / "issue-flow" / "projects.json").unlink()
+        self.asks()
+
+    def test_an_old_projects_py_there_does_not_matter(self):
+        script = self.box.home / "issue-flow" / "projects.py"
+        script.write_text("import sys\nsys.exit(\"projects.py: argument command: invalid choice: 'machine-projects'\")\n")
+        self.asks(projects=self.SHOWN)
+
+    def test_a_machine_that_does_not_answer(self):
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="ssh: connect to host 10.0.0.2 port 22: No route to host")
+        self.asks(ok=False, error="ssh: connect to host 10.0.0.2 port 22: No route to host")
+
+    def test_a_registry_that_cannot_be_read(self):
+        for text in ("{", "[]", '{"version": 2, "projects": []}', '{"version": 1, "projects": [{}]}'):
+            with self.subTest(text=text):
+                self.there(text)
+                self.asks(ok=False, error="the registry of the machine cannot be read")
+
+    def test_an_answer_of_another_shape(self):
+        for answer in ("hello", "{}", '{"ok": true, "projects": [{"slug": "a b", "owned": true}]}',
+                       '{"ok": true, "projects": [{"slug": "a", "owned": "yes"}]}', '{"ok": true, "projects": ["a"]}'):
+            with self.subTest(answer=answer):
+                self.env.update(FAKE_SSH_MODE="output", FAKE_SSH_STDOUT=answer)
+                self.asks(ok=False, error="the machine gave no answer that can be read")
+
+    def test_a_machine_that_is_not_saved(self):
+        for name in ("aibox", "local"):
+            self.assertEqual(self.fails("machine-projects", "--machine", name),
+                             f"projects.py: no saved SSH machine '{name}' on this host\n")
+        self.assertFalse(self.ssh_log.exists())
 
 
 if __name__ == "__main__":

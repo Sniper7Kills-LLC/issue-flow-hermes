@@ -22,7 +22,7 @@ except ImportError:
 
 # FAKE_INSTALL_MODE: ok (default), restart, silent, killed, or `<exit code> <text for stderr>`.
 # In that text, @LOOK@ is the path of the `--before-write` file.
-# FAKE_INSTALL_OPEN: lines that come directly before the last line on stdout.
+# FAKE_INSTALL_OPEN: lines that come directly before the last line on stdout, also when the run fails.
 # FAKE_INSTALL_SOURCE: the commit that applied.json gets, when it is not the one of the checkout.
 # FAKE_START_BEFORE and FAKE_START_AFTER: a state of the fake hermes that comes into place before or after the call of
 # the `--before-write` file.
@@ -36,7 +36,7 @@ echo call >> "$FAKE_INSTALL_LOG"
 mode=${FAKE_INSTALL_MODE:-ok}
 case $mode in
   [0-9]*) echo "a line before" >&2; text=${mode#* }; printf '%s\n' "${text//@LOOK@/$3}" >&2
-          echo "OPEN: a point of a run that did not end well"; exit "${mode%% *}";;
+          [ -z "${FAKE_INSTALL_OPEN:-}" ] || printf '%s\n' "$FAKE_INSTALL_OPEN"; exit "${mode%% *}";;
   silent) exit 7;;
   killed) kill -9 $$;;
 esac
@@ -171,10 +171,13 @@ class UpdateCommandBase(UpdateBase):
         self.assert_stored(state, message, since, checkout, points, before)
         self.no_folder_left()
 
-    def update_fails(self, message, since=None, checkout="", before=(), **env):
+    def update_fails(self, message, since=None, checkout="", before=(), points=(), **env):
+        """`update` exits with 1. The open points are in its last sentence and in `open`, and not in the stored message."""
+        count = "1 point needs" if len(points) == 1 else f"{len(points)} points need"
+        more = f". {count} a person: {'; '.join(points)}." if points else ""
         r = self.cli("update", env=env)
-        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: {message}\n"))
-        self.assert_stored("failed", message, since, self.commit if checkout == "" else checkout, before=before)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: {message}{more}\n"))
+        self.assert_stored("failed", message, since, self.commit if checkout == "" else checkout, points, before)
         self.no_folder_left()
 
 
@@ -507,6 +510,91 @@ class OpenPoints(UpdateCommandBase):
                                                        f"in {self.home}/.issue-flow-install.aB3xY9/x")
 
 
+class PointsOfAFailedRun(UpdateCommandBase):
+    """The lines `OPEN: ` of a run that failed (contract 12.90)."""
+
+    MOVED = ("the skill issue-flow-worker of if-worker was changed; the old folder is in "
+             "/x/profiles/if-worker/replaced-skills/issue-flow-worker-20261226T221530Z")
+    LAST = "the files are in place, but a call of hermes failed. Run it again. No restart is needed"
+
+    def fails(self, points, own, before=(), last=LAST):
+        self.update_fails(f"{self.new} is not completely in place: install.sh: {last}; run projects.py update again",
+                          points=points, before=before, FAKE_INSTALL_MODE=f"1 install.sh: {last}",
+                          FAKE_INSTALL_OPEN="\n".join(f"OPEN: {point}" for point in own))
+
+    def in_use(self, state, points, own=(), before=()):
+        sentence = {0: "", 1: " 1 point needs a person: ", 2: " 2 points need a person: "}[len(points)]
+        self.updates(state, f"{self.new} is in use." + (sentence + "; ".join(points) + "." if points else ""),
+                     applied=self.commit, points=points, before=before,
+                     FAKE_INSTALL_OPEN="\n".join(f"OPEN: {point}" for point in own))
+
+    def test_the_failed_run_and_the_next_good_one_name_the_folder(self):
+        self.apply(OLD)
+        self.fails([self.MOVED], [self.MOVED])
+        self.in_use("applied", [self.MOVED])
+        self.in_use("current", [self.MOVED])
+        self.apply(OLD)
+        self.in_use("applied", [])
+
+    def test_they_come_before_the_points_of_the_good_run_and_each_text_is_there_once(self):
+        self.fails([self.MOVED, GUARD], [self.MOVED, GUARD])
+        self.in_use("applied", [self.MOVED, GUARD], [GUARD])
+        self.apply(OLD)
+        self.fails([self.MOVED], [self.MOVED], before=[self.MOVED, GUARD])
+        self.in_use("applied", [self.MOVED, GUARD], [GUARD])
+
+    def test_they_stay_through_each_result_in_between(self):
+        self.ok("update", env={"FAKE_INSTALL_OPEN": "OPEN: older"})
+        self.apply(None)
+        self.fails([self.MOVED], [self.MOVED], before=["older"])
+        self.cards(one="t_1")
+        for _ in range(2):
+            self.updates("waiting", f"{self.new} is here and not in use yet: the card t_1 on the board if-one is running."
+                         + NEXT, points=[self.MOVED], before=["older"])
+        self.cards()
+        # A run that stops changes nothing, so it has no points of its own.
+        self.updates("stopped", f"{self.new} is here and not in use: why.", points=[self.MOVED], before=["older"],
+                     FAKE_INSTALL_MODE=f"3 {STOPPED}why", FAKE_INSTALL_OPEN=f"OPEN: {GUARD}")
+        self.fails([self.MOVED, GUARD], [GUARD, self.MOVED], before=["older"])
+        self.fails([self.MOVED, GUARD], [], before=["older"])
+        self.in_use("applied", [self.MOVED, GUARD])
+
+    def test_a_way_back_to_the_version_in_use_has_both_kinds(self):
+        """A run can fail after it moved a folder and before it writes applied.json."""
+        self.ok("update", env={"FAKE_INSTALL_OPEN": f"OPEN: {GUARD}"})
+        first = self.commit
+        self.git("commit", "-q", "--allow-empty", "-m", "two", cwd=self.checkout)
+        self.commit = self.git("rev-parse", "HEAD", cwd=self.checkout).strip()
+        self.new = f"issue-flow {self.commit[:7]}"
+        self.fails([self.MOVED], [self.MOVED], before=[GUARD])
+        self.git("checkout", "-q", first, cwd=self.checkout)
+        self.commit, self.new = first, f"issue-flow {first[:7]}"
+        self.in_use("current", [self.MOVED, GUARD])
+
+    def test_a_run_by_hand_and_an_uninstall_take_them_away(self):
+        stored = {"version": 1, "at": "2026-12-10T10:00:00Z", "state": "failed", "checkout": self.commit, "message": "x",
+                  "restartSince": None, "open": [self.MOVED]}
+        self.write("update.json", stored)
+        self.write("applied.json", {"version": 1, "commit": self.commit, "appliedAt": "2026-12-10T10:00:01Z", "souls": {}})
+        self.in_use("current", [])
+        waiting = f"{self.new} is here and not in use yet: the card t_1 on the board if-one is running." + NEXT
+        self.write("update.json", dict(stored, state="waiting", message=waiting))
+        self.write("applied.json", {"version": 1, "commit": OLD, "appliedAt": "2026-12-10T10:00:01Z", "souls": {}})
+        self.cards(one="t_1")
+        self.updates("waiting", waiting, applied=OLD)
+        self.write("update.json", stored)
+        self.write("applied.json", {"version": 1, "commit": None, "uninstalled": True})
+        self.updates("off", OFF)
+
+    def test_a_last_line_with_a_full_stop_has_none_in_the_sentence(self):
+        folder = "/x/profiles/if-worker/skills/issue-flow-worker"
+        line = (f"the skill folder {folder} cannot be moved: the right to write is missing; run: chmod u+w {folder}. "
+                "Nothing was changed")
+        self.apply(OLD)
+        self.update_fails(f"{self.new} is not completely in place: {line}; run projects.py update again",
+                          FAKE_INSTALL_MODE=f"1 {line}.")
+
+
 class Uninstalled(UpdateCommandBase):
     """`install.sh --uninstall` wrote `uninstalled` into applied.json (contract 12.71 and 12.72)."""
 
@@ -741,6 +829,15 @@ class UpdateTell(UpdateCommandBase):
         self.fails_and_tells(told=told, FAKE_INSTALL_MODE="1 install.sh: mv failed")
         self.assertEqual(self.stored()["message"], f"{self.new} is not completely in place: install.sh: mv failed; "
                                                    "run projects.py update again")
+
+    def test_the_points_of_a_failed_run_are_not_posted(self):
+        """Contract 12.90. The channel gets the fixed text, and the terminal and `open` have the folder."""
+        text = self.not_in_use(self.SOME)
+        r = self.cli("update", "--tell", env={"FAKE_INSTALL_MODE": "1 why", "FAKE_INSTALL_OPEN": f"OPEN: {GUARD}"})
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (1, "", f"projects.py: {self.stored()['message']}.{OpenPoints.ONE}\n"))
+        self.assertEqual(self.stored()["open"], [GUARD])
+        self.assertEqual(self.posted(), [(self.A, text), (self.B, text)])
 
     def test_a_stopped_and_then_a_failed_are_two_posts(self):
         stopped, failed = self.not_in_use(self.STAYS), self.not_in_use(self.SOME)
