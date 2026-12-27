@@ -36,7 +36,9 @@ back for a long time. An update never restarts the gateway.
    - The PM session is no child of the gateway.
    - You know which files of this skill change under the live session.
 2. Put the pause where work waits anyway. An example is the review of a promotion.
-3. Write the rules of the pause into a comment on the status issue. Its first line is `to the PM run:`.
+3. Propose the rules of the pause to the operator. After the yes, write them as
+   [an order to the PM run](operator-answers.md#an-order-to-the-pm-run). When no run is live, no pause is
+   needed: update the machine before the run starts again.
    These are the rules:
    - Launch no new card.
    - Stop no card.
@@ -95,11 +97,14 @@ has.
 5. "That was it" after a list of causes does not say which one. Before you file an issue, ask, or read
    the cause from the evidence.
 6. An easy mistake of a person that gives no message is a fault of the feature. File an issue with what
-   was seen. Name in it the inputs that must still be ignored. Tell the operator the way around the fault
-   until then.
+   was seen, after the search of
+   [Create a card only when none fits](operator-answers.md#create-a-card-only-when-none-fits). Name in it
+   the inputs that must still be ignored. Tell the operator the way around the fault until then.
 7. Before you ask the operator to run a command again, read its code. A second run must repeat no post.
-8. Report what was seen, with the times. Report apart from it what nobody has tried yet. Put both into
-   the hand-over to the PM run.
+8. Report what was seen, with the times. Report apart from it what nobody has tried yet. Write both on
+   the issue or the card of the feature, where a live run reads them. When no run is live, put them into
+   the hand-over, too
+   ([When that session is not live](operator-answers.md#when-that-session-is-not-live), point 4).
 
 ### Look in the channel yourself
 
@@ -165,14 +170,18 @@ Do this before you give the operator a command that writes to Discord.
    - It only reports a change that is not released.
    - Its issue names tags, commits and URLs. It never has the words of a person without write access
      ([collaboration.md](collaboration.md#whose-text-an-agent-reads)).
-4. Tell the PM run about the job. Otherwise the run makes a second issue.
+4. The PM run must know about the job. Otherwise the run makes a second issue. Ask the operator whether
+   the run gets this as [an order to the PM run](operator-answers.md#an-order-to-the-pm-run). When no
+   run is live, put it into the hand-over
+   ([When that session is not live](operator-answers.md#when-that-session-is-not-live), point 4).
 5. Recommend to wait for the release. Offer to take a change early only when a risk is open here now. An
    example is a security gap. Name the cost: the text can still change.
 6. After the yes, read the change of the upstream in full. Read each place here that it touches, too.
    Read an issue or a pull request of the upstream only with `trusted_text.py`. Its `--repo` then names
    the upstream.
-7. Write these points into the issue:
+7. Write these points into the issue. Search before you create it
+   ([Create a card only when none fits](operator-answers.md#create-a-card-only-when-none-fits)).
    - the exact commit of the upstream;
    - the differences that this project needs;
    - the tests of the upstream.
-8. Give the PM run a rule for the time until the change is in use.
+8. Write into the same issue what the PM run does until the change is in use.

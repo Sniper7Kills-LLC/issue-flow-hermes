@@ -729,12 +729,15 @@ class PmNotesTest(TextCase):
             "no proof of it.",
         ])
 
-    def create(self, output, code=0, issues="", issues_code=0):
-        """Run the command of the skill with a `hermes` and a `gh` that print these lists."""
-        section = between(self.answers, "## Create a card only when none fits", "## ")
+    def create(self, output, code=0, issues="", issues_code=0, title="Create a card only when none fits", git_code=0):
+        """Run the command of the section with a `hermes`, a `gh` and a `git` that only note their calls."""
+        section = between(self.answers, f"## {title}", "## ")
         block, = re.findall(r"^ *```bash\n(.*?)^ *```$", section, re.M | re.S)
         command = block.replace("<slug>", "if-x").replace("<subject words>", "pull request 12|#12")
         command = command.replace("<step>", "merge #12").replace("<file>", "body.md")
+        command = command.replace("<absolute path of that worktree>", "/x/audit-a")
+        for name in ("name", "sha", "title", "model", "provider"):
+            command = command.replace(f"<{name}>", f"a-{name}")
         self.assertNotRegex(command, r"<\w")
         with tempfile.TemporaryDirectory() as folder:
             fake = Path(folder, "hermes")
@@ -745,13 +748,36 @@ class PmNotesTest(TextCase):
             forge.write_text("#!/bin/sh\necho \"gh $*\" >> \"$CALLS\"\n"
                              "printf '%s' \"$ISSUES\"\nexit \"$ISSUES_CODE\"\n")
             forge.chmod(0o755)
+            git = Path(folder, "git")
+            git.write_text("#!/bin/sh\necho \"git $*\" >> \"$CALLS\"\nexit \"$GIT_CODE\"\n")
+            git.chmod(0o755)
             env = {"PATH": f"{folder}:{os.environ['PATH']}", "CALLS": f"{folder}/calls",
-                   "CARDS": output, "CODE": str(code),
+                   "CARDS": output, "CODE": str(code), "GIT_CODE": str(git_code),
                    "ISSUES": issues, "ISSUES_CODE": str(issues_code)}
             run = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True)
             calls = Path(folder, "calls").read_text().splitlines()
-        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        self.assertEqual((run.returncode, run.stderr), (git_code, ""))
         return run.stdout, calls
+
+    def test_the_command_for_a_review_searches_and_creates_in_one_command(self):
+        title = "A review by a model that the operator names"
+        listed = "kanban --board if-x list"
+        issues = ("gh issue list --limit 30 --json number,title --jq .[] | "
+                  'select(.title | test("pull request 12|#12"; "i")) | "issue #\\(.number)"')
+        checkout = "git worktree add --detach .worktrees/audit-a-name a-sha"
+        created = ("kanban --board if-x create a-title --assignee if-auditor --skill issue-flow-auditor "
+                   "--workspace dir:/x/audit-a --body-file body.md --model a-model --provider a-provider "
+                   "--max-runtime 1h --json")
+        fits = "● t_2a1b2c3d  running   if-auditor            Review of pull request 12"
+        self.assertEqual(self.create("(no matching tasks)", title=title), ("", [listed, issues, checkout, created]))
+        self.assertEqual(self.create(fits, title=title), (f"read these first: {fits}\n", [listed, issues]))
+        self.assertEqual(self.create("", issues="issue #31", title=title),
+                         ("read these first: issue #31\n", [listed, issues]))
+        failed = "a list failed, and nothing is created\n"
+        self.assertEqual(self.create("", code=1, title=title), (failed, [listed]))
+        self.assertEqual(self.create("", issues_code=1, title=title), (failed, [listed, issues]))
+        # Without its checkout, no card starts.
+        self.assertEqual(self.create("", git_code=1, title=title), ("", [listed, issues, checkout]))
 
     def test_the_command_creates_a_card_only_when_no_open_card_and_no_issue_fits(self):
         listed = "kanban --board if-x list"
@@ -780,6 +806,7 @@ class PmNotesTest(TextCase):
             ("list", ""),
             ("create", ' "OPS: <step>" --initial-status blocked --body-file <file>'),
             ("complete", ' <card> --result "Duplicate, do not run. Use <older card>."'),
+            ("list", ""),
             ("create", ' "<title>" --assignee if-auditor --skill issue-flow-auditor \\ '
                        "--workspace dir:<absolute path of that worktree> --body-file <file> \\ "
                        "--model <model> --provider <provider> --max-runtime 1h --json"),
@@ -2031,6 +2058,61 @@ class ChatPmLessonsTest(TextCase):
         for name, title, sentences in self.ROWS:
             with self.subTest(file=name, title=title):
                 self.assert_rules(self.part(name, title), sentences)
+
+    # The sentences for a live run and for no live run, in each new section where the two cases differ.
+    LIVE = [
+        ("operator-answers.md", "### An order to the PM run", [
+            "The one thing that you write on the status issue is an order of the operator to that session.",
+            "A correction or a fact of your own is no order.",
+            "When the run plans something else than the operator approved, quote that approval as the order.",
+            "Write nothing on the status issue before the yes."]),
+        ("operator-answers.md", "### When that session is not live", [
+            "The session is not live when none of the three signs is there.",
+            "Until then, treat it as live.",
+            "Do the steps after a merge of SKILL.md.",
+            "The look for the skip token on the new head is one of them."]),
+        ("operator-answers.md", "### More rounds of repair", [
+            "Do not start the round from this chat. A live run reads the comment in its next sweep and starts "
+            "the round. When no run is live, the next one starts it after your hand-over (point 4 above)."]),
+        ("operator-answers.md", "## A review by a model that the operator names", [
+            "**When an unattended run is live, create no card and no checkout.** Give the review to that run as "
+            "[an order to the PM run](#an-order-to-the-pm-run).",
+            "**When no unattended run is live, or when you are that run, search and create in one command.**"]),
+        ("operator-answers.md", "## A status question", [
+            "The one thing that you write on the status issue is an order of the operator to that session. So quote "
+            "the approval of the operator, as [An order to the PM run](#an-order-to-the-pm-run) says. When there is "
+            "no approval to quote, ask first.",
+            "When no run is live, put the approval into the hand-over"]),
+        ("operator-answers.md", "## Nothing merges any more", [
+            "**An unattended run is live:** start no check, and take no member out of the batch. The run does both.",
+            "**No unattended run is live:** do the way out yourself, and run the checks yourself."]),
+        ("operator-machines.md", "### A pause of the run, so that a machine can update", [
+            "After the yes, write them as [an order to the PM run](operator-answers.md#an-order-to-the-pm-run). "
+            "When no run is live, no pause is needed: update the machine before the run starts again."]),
+        ("operator-machines.md", "## A live test with the operator", [
+            "Write both on the issue or the card of the feature, where a live run reads them. When no run is live, "
+            "put them into the hand-over, too"]),
+        ("operator-machines.md", "## Watch and port an upstream", [
+            "Ask the operator whether the run gets this as [an order to the PM run]"
+            "(operator-answers.md#an-order-to-the-pm-run). When no run is live, put it into the hand-over"]),
+    ]
+
+    def test_each_section_says_what_holds_with_and_without_a_live_run(self):
+        for name, title, sentences in self.LIVE:
+            with self.subTest(file=name, title=title):
+                self.assert_rules(self.part(name, title), sentences)
+        rows = re.findall(r"^\| (.+?) \| .+ \| .+ \|$",
+                          between(self.contract, "| Section | A run is live | No run is live |", "\n"), re.M)
+        titles = [title.lstrip("# ") for _, title, _ in self.ROWS[1:]]
+        self.assertEqual(rows[1:], ["The table at the start", "An order to the PM run", *titles])
+
+    def test_the_merge_links_the_steps_after_it(self):
+        links = re.findall(r"\]\(\.\./SKILL\.md#([\w-]+)\)",
+                           self.part("operator-answers.md", "### When that session is not live"))
+        self.assertEqual(links, ["promotion-to-live",
+                                 "stage-a0--sweep-comments-and-external-changes-before-every-triage",
+                                 "stage-d--monitor-deployment-post-merge"])
+        self.assertEqual([link for link in links if link not in PmNotesTest.anchors(self.skill)], [])
 
     def test_the_contract_names_the_heading_of_each_part(self):
         for name, title, _ in self.ROWS[1:]:

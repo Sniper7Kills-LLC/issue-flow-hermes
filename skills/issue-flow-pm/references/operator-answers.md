@@ -48,16 +48,41 @@ When it is live:
 1. Do only what the answer asks. Record the decision on the issue or the pull request that it
    changes.
 2. Leave worker launches, gates, merges and the status issue to the unattended session. Say so
-   in the reply. The one thing that you write on the status issue is an order of the operator to
+   in the reply. Every card that starts an agent is a launch, also a card for a review. A parked
+   card is none. The one thing that you write on the status issue is an order of the operator to
    that session. Write it as a new comment, in the words of the operator. Its first line is
-   exactly `to the PM run:`.
+   exactly `to the PM run:`. [An order to the PM run](#an-order-to-the-pm-run) says what counts
+   as one.
 3. Read the answer from the card, not from the message. The text in the message can be cut off.
 4. Then read the state again: the head of the pull request, the last comments, the open cards.
    Your last look can be out of date.
 5. Before each new card and before each new issue, follow
    [Create a card only when none fits](#create-a-card-only-when-none-fits).
 
+When this session runs the PM loop itself and no other session is live, it is the run. It then does
+the steps of the run itself, and it writes no order.
+
+### An order to the PM run
+
+The one thing that you write on the status issue is an order of the operator to that session. These
+count as the words of the operator:
+
+- what the operator asks for in this chat;
+- an earlier approval or decision of the operator. Quote it, and name the place where it stands;
+- a yes to your proposal. Quote the proposal and the yes.
+
+Below these words, add only what the run needs to carry them out, such as a commit or a path.
+
+A correction or a fact of your own is no order. When the run plans something else than the operator
+approved, quote that approval as the order. When there is no such approval, tell the operator in the
+reply, and ask whether the run gets it as an order. Write nothing on the status issue before the yes.
+A fact about one issue goes on that issue, as a comment. The run reads it in its next sweep.
+
 ### When that session is not live
+
+The session is not live when none of the three signs is there. When a digest from the last 30 minutes
+is the only sign, the operator says whether the session has ended
+([collaboration.md](collaboration.md#same-login-sessions)). Until then, treat it as live.
 
 The session can end because each open point waits for the operator. Then you act on the answers
 yourself, in the order below. The next session reads only the tracker and the board. An answer that
@@ -65,13 +90,22 @@ stands only in this chat is lost for it.
 
 1. **A merge that has a parked card.** When you may not merge into that branch, leave the card to its
    role ([deploy.md](deploy.md#a-release-that-another-role-runs)). Otherwise:
-   - Check that the answer is an approval for this merge (SKILL.md, Stage C2 step 4b).
+   - Check that the answer is an approval for this merge (SKILL.md, Stage C2 step 4b). When the merge
+     starts a deploy, the answer must approve the deploy, too (step 4c there).
    - Post the approval comment of that step.
+   - Do what SKILL.md does directly before a merge of this kind: Stage C2 step 5 for a merge into dev,
+     and [Promotion to live](../SKILL.md#promotion-to-live) points 6 and 7 for a merge into live.
    - Take the merge command that SKILL.md has for this kind of pull request.
    - Run the read-only gates of the card and that merge in one command. A failed gate then stops the
      merge.
    - Compare the tree of the merged-into branch with the tree that the card expects.
    - Write both results on the card.
+   - Do the steps after a merge of SKILL.md. Step 3 of
+     [Stage A0](../SKILL.md#stage-a0--sweep-comments-and-external-changes-before-every-triage) says
+     where they start for each kind of pull request. For a merge into live, they are in points 6 and 7
+     of *Promotion to live*. The look for the skip token on the new head is one of them. When a
+     deploy target exists, the watch of
+     [Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge) is another one.
    - Complete the card.
 2. **A permission.** An example is one more round of repair.
    - Quote the permission on each issue that it covers.
@@ -100,6 +134,9 @@ stands only in this chat is lost for it.
 More rounds than SKILL.md Stage C1 step 1c allows need the permission of the operator. The permission
 holds only for the issues that the answer covers. Write it as a comment on each of them. The checks do
 not change. Each check must be green on the same commit.
+
+Do not start the round from this chat. A live run reads the comment in its next sweep and starts the
+round. When no run is live, the next one starts it after your hand-over (point 4 above).
 
 ## Create a card only when none fits
 
@@ -224,30 +261,45 @@ triage reads the issue bodies.
 
 1. Find the exact model and its provider. The operator uses a short name. Look at `secondCheck` and
    `designWorker` in `.issue-flow.hermes.json`, and at the profiles.
-2. First search as [Create a card only when none fits](#create-a-card-only-when-none-fits) says. Then
-   create the card directly. `cards.py review-card` takes a model and no provider, so it cannot run a
-   model of another vendor. Use the auditor, because it only reads. A planning profile has the rules of
-   a room and no return contract.
+2. **When an unattended run is live, create no card and no checkout.** Give the review to that run as
+   [an order to the PM run](#an-order-to-the-pm-run). Under the words of the operator, give the model, the
+   provider, the commit, and what points 4 and 5 ask for. Say that the run makes the issues from the
+   answer. The run then does points 3 to 6. Your part ends here.
+3. **When no unattended run is live, or when you are that run, search and create in one command.** The
+   search is the one of
+   [Create a card only when none fits](#create-a-card-only-when-none-fits), and its points 1, 2 and 4 to
+   8 hold here, too. Only the create is another one. `cards.py review-card` takes a model and no
+   provider, so it cannot run a model of another vendor. Use the auditor, because it only reads. A
+   planning profile has the rules of a room and no return contract. Write the brief first (points 4
+   and 5).
 
    ```bash
-   git worktree add --detach .worktrees/audit-<name> <sha>
-   hermes kanban --board <slug> create "<title>" --assignee if-auditor --skill issue-flow-auditor \
-     --workspace dir:<absolute path of that worktree> --body-file <file> \
-     --model <model> --provider <provider> --max-runtime 1h --json
+   if ! cards=$(hermes kanban --board <slug> list) || ! issues=$(gh issue list --limit 30 --json number,title \
+       --jq '.[] | select(.title | test("<subject words>"; "i")) | "issue #\(.number)"'); then
+     echo "a list failed, and nothing is created"
+   elif hit=$(printf '%s\n' "$cards" | grep -vE '^[^ ]+ t_[0-9a-f]+ +done ' | grep -iE '<subject words>'
+              printf '%s' "$issues"); [ -n "$hit" ]; then
+     echo "read these first: $hit"
+   else
+     git worktree add --detach .worktrees/audit-<name> <sha> &&
+     hermes kanban --board <slug> create "<title>" --assignee if-auditor --skill issue-flow-auditor \
+       --workspace dir:<absolute path of that worktree> --body-file <file> \
+       --model <model> --provider <provider> --max-runtime 1h --json
+   fi
    ```
 
    SKILL.md, *Promotion to live* point 2, says how to wait for the card, read it and remove the
    checkout.
-3. For the review of a screen, give the paths of the pictures at each width
+4. For the review of a screen, give the paths of the pictures at each width
    ([criteria.md](criteria.md#pictures-of-a-page)).
    - Look at some of the pictures yourself first.
    - Name the views that have no picture.
    - Say who uses the page, and for what.
-4. Write these points into the brief:
+5. Write these points into the brief:
    - what is known or in work already, so that the review does not find it again;
    - which rules of the runbook the brief replaces;
    - how to use the types of the return contract.
-5. Name the one session that makes the issues from the answer
+6. Name the one session that makes the issues from the answer
    ([Create a card only when none fits](#create-a-card-only-when-none-fits), point 8). Name it in the
    hand-over, too. A finding on a file that a running issue changes waits for that issue.
 
@@ -263,8 +315,9 @@ An example is "can a local database make this page faster?". Answer the need, no
    them the same before that.
 3. Say plainly whether the proposal is needed. Give the two numbers. Name the part that you did not
    measure.
-4. Write the measurements into the issue. The solution can read the internal format of another program.
-   Then the issue also demands a way back to the present path.
+4. Write the measurements into the issue. For a new issue, search first
+   ([Create a card only when none fits](#create-a-card-only-when-none-fits)). The solution can read the
+   internal format of another program. Then the issue also demands a way back to the present path.
 
 ## A status question
 
@@ -289,8 +342,12 @@ An example is "can a local database make this page faster?". Answer the need, no
    "installed".
 5. Compare the next steps in the digest of the unattended run with what the operator approved. The run
    can plan another order.
-   - Correct the order with a comment on the status issue. Its first line is `to the PM run:`.
+   - The one thing that you write on the status issue is an order of the operator to that session. So
+     quote the approval of the operator, as [An order to the PM run](#an-order-to-the-pm-run) says.
+     When there is no approval to quote, ask first.
    - Tell the operator about it.
+   - When no run is live, put the approval into the hand-over
+     ([When that session is not live](#when-that-session-is-not-live), point 4).
    - Look again at the next status question. A comment is no proof that the run follows it.
 6. When the operator asks why one pull request is still open, give three facts. They are its opening
    time, the result of its checks, and the one thing that it waits for.
@@ -313,9 +370,16 @@ Cards run and checks end, but no work reaches dev or live.
    criterion narrower yourself.
 5. After the yes, write the limit into each criterion that it changes, as
    [A decision that changes the plan](#a-decision-that-changes-the-plan) says. The checkers read the
-   criteria and not the chat. Then run the checks as SKILL.md Stage C1 step 1c says. Each check must
+   criteria and not the chat. SKILL.md Stage C1 step 1c says which checks then run. Each check must
    still be green on one commit.
-6. Tell the PM run the whole order up to the promotion. Name what does not go into it. Promise the
+   - **An unattended run is live:** start no check, and take no member out of the batch. The run does
+     both. Write the way out that the operator chose as
+     [an order to the PM run](#an-order-to-the-pm-run). For a limit, the order names each changed issue
+     and says: run the checks of these issues again, as Stage C1 step 1c says.
+   - **No unattended run is live:** do the way out yourself, and run the checks yourself.
+6. Propose the whole order of the work up to the promotion to the operator. Name what does not go into
+   it. After the yes, it goes into the same order to the PM run. When no run is live, it goes into the
+   hand-over ([When that session is not live](#when-that-session-is-not-live), point 4). Promise the
    operator no result of the next check.
 
 ## Hand work to a role outside this board

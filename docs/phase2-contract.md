@@ -13432,6 +13432,28 @@ on another machine never had them.
 three sections of `operator-machines.md`. Point 5 of "A chat session beside an unattended run" said "follow the next section".
 It now links "Create a card only when none fits", because the new parts stand between the two.
 
+**Live or not.** Each new section says what holds while an unattended run is live on the board, and what holds when none is.
+The present rules on that (`collaboration.md`, "Same-login sessions", and "A chat session beside an unattended run") win. A
+session that runs the PM loop itself is the run. "The order" is a comment of the subsection "An order to the PM run", which is
+new. "The hand-over" is point 4 of "When that session is not live". All sections are in `operator-answers.md` down to "Nothing
+merges any more", and in `operator-machines.md` after it.
+
+| Section | A run is live | No run is live |
+|---|---|---|
+| The table at the start | It only leads to a section | The same |
+| An order to the PM run | The chat writes on the status issue only an order of the operator. A correction of the chat is none: it quotes an approval, or it asks first | The section does not apply. The hand-over takes its place |
+| When that session is not live | The section does not apply. Merges and gates belong to the run | The chat merges, does the steps after a merge of `SKILL.md`, and hands over |
+| More rounds of repair | The chat writes the permission on each issue. The run starts the round | The chat writes the permission and hands over. The next run starts the round |
+| A review by a model that the operator names | The chat creates no card and no checkout. It gives the review as an order, and the run makes the card and the issues | The chat searches and creates in one command, and it makes the issues or names who does |
+| A technical solution that the operator proposes | The chat measures, answers, and writes the issue after a search | The same |
+| A status question | The chat reads. For another order of work, it quotes the approval as an order, or it asks first | The chat reads. The approval goes into the hand-over |
+| Nothing merges any more | The chat writes the limit into the criteria. The run runs the checks and changes the batch, by an order | The chat does the way out and runs the checks. The rest goes into the hand-over |
+| The state of an install | The chat reads, and writes the result on the card of the step | The same |
+| A pause of the run, so that a machine can update | The rules of the pause go to the run as an order, after a yes | No pause is needed |
+| A watch for a run that is stuck | The job only reads the board | The same |
+| A live test with the operator | The results go on the issue or the card of the feature | The same, and into the hand-over |
+| Watch and port an upstream | The run learns of the job by an order, after a yes. The rest stands in the issue | The job goes into the hand-over. The rest stands in the issue |
+
 **The rule on a lesson.** It stands at one place, in "Hard rules" of `SKILL.md`:
 
 > **No agent writes a lesson into an installed skill.** The next update takes such a text out of the live skill, and only a
@@ -13452,6 +13474,10 @@ It now links "Create a card only when none fits", because the new parts stand be
 | Pictures of a screen | Pictures at each width | The same, with a link to `criteria.md`, "Pictures of a page" (12.97) |
 | Two bots that answer each other | A reply always pings the other bot | Hermes needs a mention in the text by default. The text names the two settings to read |
 | The marker of an empty backlog | The file name of one project | The text says what the marker means |
+| The card for a review | A search, and then a create without a condition | One command does both, as "Create a card only when none fits" demands. While a run is live, the chat creates none (`collaboration.md`, "Same-login sessions") |
+| The checks after a limit | The chat runs them | A live run runs them, by an order |
+| A run that plans another order of work | A comment with a correction of the chat | Only an order of the operator goes on the status issue |
+| After a merge of the chat | The card is complete | First the steps after a merge of `SKILL.md`: the look for the skip token, and the watch of a deploy |
 
 **The two leftovers of 12.97.** Both are in `SKILL.md`:
 
@@ -13477,9 +13503,11 @@ It now links "Create a card only when none fits", because the new parts stand be
 - `ChatPmLessonsTest`: at least one whole sentence for each row of the first table, under its heading. This section names each
   heading. The table at the start of `operator-answers.md` leads to each section of both files. Each link between the two
   files and `SKILL.md` finds its heading. The names for Discord are in `projects.py`. The rule on a lesson and the sentences
-  of the two leftovers stand in their sections.
+  of the two leftovers stand in their sections. The table on a live run has one row for each new section, and each section
+  that differs has its sentence for both cases. The links from the merge to `SKILL.md` find their headings.
 - `PmNotesTest`: the ten sections of `operator-answers.md` have a link from a step. The new command for a card is on the list
-  of the checked ones. `operator-machines.md` has no card id, no issue number and no prefix of one project.
+  of the checked ones. Both commands that create a card run with a false `hermes`, `gh` and `git`, and create only when
+  nothing fits. `operator-machines.md` has no card id, no issue number and no prefix of one project.
 
 `python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
 
