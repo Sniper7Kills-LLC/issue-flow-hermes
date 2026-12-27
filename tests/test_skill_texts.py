@@ -1243,7 +1243,7 @@ class BatchGateTest(TextCase):
             "its pull request to the integration branch of that batch.",
             "push the old branch again (`git push <remote> <headRefOid of the batch "
             "PR>:refs/heads/<integration-branch>`), reopen the pull request (`gh pr reopen "
-            "<pr>`), change its base, and delete the branch.",
+            "<pr> 2> /dev/null`), change its base, and delete the branch.",
             "`references/forge.md` has no command that changes the base of a pull request. Do "
             "not invent one.",
             "Ask the operator to change the base of each one in the web page of Gitea "
@@ -2001,26 +2001,38 @@ class PlannerLayoutTest(TextCase):
 def snippets(text):
     """Return each piece of code of a Markdown text: the fenced blocks, and then the rest between backticks."""
     fence = re.compile(r"^ *```.*?\n(.*?)^ *```", re.M | re.S)
+    # A span can have two backticks at each end. It ends in its own paragraph.
+    span = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n\s*\n).)+?)(?<!`)\1(?!`)", re.S)
     # A row of a table writes `|` as `\|`.
-    return fence.findall(text) + [flat(code).replace("\\|", "|") for code in re.findall(r"`([^`]+)`", fence.sub("", text))]
+    return fence.findall(text) + [flat(code).replace("\\|", "|") for _, code in span.findall(fence.sub("\n\n", text))]
 
 
 # The fields of `gh ... --json` and the paths of an API that hold text of the tracker.
 TEXT_FIELDS = {"title", "body", "comments", "reviews", "latestReviews"}
 TEXT_PATH = re.compile(r"(?:issues|pulls)(?:/(?:<\w+>|\$?\w+)(?:/(?:comments|reviews|events|timeline))?)?(?:[?\"' ]|$)")
+# The MCP tools whose answer has a title or a body. An update of an issue returns the issue.
+MCP_READ = re.compile(r"\b(?:list_issues|search_issues|issue_read|list_pull_requests)\b"
+                      r"|\bpull_request_read\b(?!\(method: \"get_diff\"\))|\bissue_write\(method: \"update\"")
+# These writes print the title, and `tea` prints the body too: `tea` on stdout, `gh` on stderr.
+LOUD_WRITE = re.compile(r"tea (?:issues (?:create|edit|close|reopen)|pr (?:edit|close|reopen))\b"
+                        r"|gh (?:issue|pr) (?:close|reopen)\b")
 
 
 def text_reads(code):
     """Return the commands in `code` that print text of an issue or a pull request around trusted_text.py."""
-    found = []
     code = re.sub(r"\\\n\s*", " ", code)
-    for command in re.findall(r"\b(?:gh|tea) [^\n]*", code):
+    found = [code] if MCP_READ.search(code) else []
+    for command in re.findall(r"\b(?:gh|tea) [^\n]*", code.replace(" && ", "\n")):
         head, _, rest = command.partition(" | ")
         words = head.split()
         fields = re.search(r"--(?:json|fields) ([\w,-]+)", head)
         text = not fields or TEXT_FIELDS & set(fields[1].split(","))
         filtered = rest.startswith("jq ") and not re.search(r"\.(?:title|body)\b", rest)
-        if words[1] == "api":
+        if LOUD_WRITE.match(command):
+            quiet = r" > /dev/null$" if words[0] == "tea" else r" 2> /dev/null$"
+            # The last line of `tea issues create` is the URL.
+            bad = not re.search(quiet, command) and not (words[2] == "create" and rest == "tail -n 1")
+        elif words[1] == "api":
             bad = TEXT_PATH.search(head) and not re.search(r"-X |--method ", head) and not filtered
         elif words[0] == "gh":
             bad = words[1] in ("issue", "pr") and words[2:3] in (["view"], ["list"], ["status"]) and text
@@ -2040,7 +2052,10 @@ class TrustedTextTest(TextCase):
     COMMAND = ("python3 ${HERMES_SKILL_DIR}/scripts/trusted_text.py <n> --repo <owner>/<repo> "
                "--forge <github|gitea>")
     # These pieces of code name a command that the text forbids or explains. No text says to run them.
-    NAMED = {"gh issue view", "gh pr view", "gh pr view <branch>"}
+    NAMED = {"gh issue view", "gh pr view", "gh pr view <branch>", "tea issues edit", "tea issues close",
+             "tea issues create", "tea issues edit --add-assignees", "tea pr edit", "tea pr edit --draft", "tea pr close",
+             "tea pr reopen", "gh issue close", "gh pr close", "gh pr reopen", "issue_read", "pull_request_read",
+             "list_issues", "search_issues", "list_pull_requests", 'issue_write(method: "update")'}
 
     def test_the_pm_reads_with_one_command_only(self):
         skill = read("issue-flow-pm/SKILL.md")
@@ -2131,20 +2146,91 @@ class TrustedTextTest(TextCase):
                     self.assertEqual([c for c in text_reads(code) if code not in self.NAMED], [])
 
     def test_the_search_finds_each_kind_of_command(self):
+        self.assertEqual(snippets("a `` `x` `` b `y\nz`\n\nc ` d\n\n```bash\nrun\n```\n`e \\| f`"),
+                         ["run\n", " `x` ", "y z", "e | f"])
         for bad in ("gh issue view <n> --comments", "gh pr view <pr> --json state,reviews,mergeable", "gh issue view 5",
                     'gh issue list --state all --search "x"', "gh issue list --json number,title",
                     "gh pr list --state open \\\n  --json body", "tea comments <n>", "tea issues <n>", "tea pr 5",
                     "tea issues list --state all --output json", "tea api /repos/{owner}/{repo}/issues/<n>",
                     "gh api repos/o/r/issues/5/comments", 'tea api "/repos/{owner}/{repo}/pulls?state=open"',
-                    "x=$(gh issue list --limit 30)", "tea api /repos/{owner}/{repo}/issues/<n> | jq '{title}, .body'"):
+                    "x=$(gh issue list --limit 30)", "tea api /repos/{owner}/{repo}/issues/<n> | jq '{title}, .body'",
+                    'list_issues(state: "open")', 'issue_read(method: "get")', "search_issues",
+                    'pull_request_read(method: "get")', 'issue_write(method: "update", body)',
+                    "tea issues edit <n> --add-labels x", "tea issues close <n>", "tea issues create --title x",
+                    "tea pr edit <pr> --ready", "tea pr close <pr> > /dev/null && tea pr reopen <pr>",
+                    "gh issue close <n>", "gh issue close <n> > /dev/null", "gh pr reopen <pr>"):
             with self.subTest(bad=bad):
                 self.assertEqual(len(text_reads(bad)), 1)
-        for good in ("gh pr view <pr> --json state,reviewDecision,mergeable", "gh pr diff <pr>", "gh issue close <n>",
+        for good in ("gh pr view <pr> --json state,reviewDecision,mergeable", "gh pr diff <pr>",
+                     "gh issue close <n> 2> /dev/null", 'pull_request_read(method: "get_diff")',
+                     'issue_write(method: "add_labels")', "tea issues create --title x | tail -n 1",
+                     "tea pr close <pr> > /dev/null && tea pr reopen <pr> > /dev/null",
                      "tea api /repos/{owner}/{repo}/pulls/<pr> | jq '{number, state}'", "gh api user --jq .login",
                      "tea api -X POST /repos/{owner}/{repo}/issues/<n>/comments --data @<json>",
-                     "tea api /repos/{owner}/{repo}/pulls/<pr>.diff", "tea issues edit <n> --add-labels x"):
+                     "tea api /repos/{owner}/{repo}/pulls/<pr>.diff", "tea issues edit <n> --add-labels x > /dev/null"):
             with self.subTest(good=good):
                 self.assertEqual(text_reads(good), [])
+
+    def test_no_cell_of_forge_md_reads_a_list_or_an_issue_over_mcp(self):
+        rows = [row.strip("| ").split(" | ") for row in read("../references/forge.md").splitlines()
+                if row.startswith("| `forge.")]
+        none = "none, see [*Trusted text*](#trusted-text)"
+        self.assertEqual([row[0] for row in rows if row[-1] == none], [f"`forge.{name}`" for name in (
+            "issue.list", "issue.list.since", "pr.list.since", "issue.view", "issue.assign", "issue.edit.body",
+            "issue.close", "pr.view")])
+        self.assertEqual([row[0] for row in rows if MCP_READ.search(row[-1])], [])
+
+    def test_forge_md_says_which_writes_print_text(self):
+        self.assert_rules(between(read("../references/forge.md"), "### Trusted text", "#### Edit a body"), [
+            "**A write can print text, too.** `tea issues edit`, `tea issues close`, `tea pr edit`, `tea pr close` and "
+            "`tea pr reopen` print the title and the body on stdout. Always send their stdout to `/dev/null`.",
+            "`gh issue close`, `gh pr close` and `gh pr reopen` print the title on stderr. Always send their stderr to "
+            "`/dev/null`, and read the exit code.",
+            "**There is no MCP form of a read of text or of a list.**",
+            "Do not call them.",
+        ])
+
+    def test_triage_labels_only_an_accepted_issue(self):
+        triage = between(read("issue-flow-pm/SKILL.md"), "## Stage A —", "## ")
+        self.assert_rules(triage, [
+            "- **Untriaged and accepted** (no `status:` label, and `accepted: true` in that output): clear and actionable "
+            "→ `status:ready`. Unclear → `status:needs-feedback` + comment the specific questions.",
+        ])
+        self.assertNotIn("**Untriaged** (no status label)", triage)
+
+    def test_the_criteria_of_an_accepted_issue_are_quoted(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "Quote the criteria as the script prints them, also for the accepted issue of a person without write access: "
+            "they are the one exception to the rule on the words of such a person "
+            "([collaboration.md](references/collaboration.md#whose-text-an-agent-reads)).",
+            "With `accepted: false`, start no check. Remove the `status:` label, post no comment, and list the issue in the "
+            "digest, as for a `blocked` card. The card stays in `review`.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/collaboration.md"), [
+            "**One exception: the acceptance criteria of an accepted issue.** A person with write access accepted them. "
+            "Quote them in a brief, on a card and in a verdict, as `trusted_text.py` prints them.",
+        ])
+
+    def test_a_blocker_after_the_end_of_the_acceptance(self):
+        gate = between(read("issue-flow-pm/SKILL.md"), "### C1 —", "### C2 —")
+        self.assert_rules(gate, [
+            "**Second, did the acceptance of the issue end?** Read the issue with `trusted_text.py`. With "
+            "`accepted: false`, remove its `status:` label with `forge.py status-clear <n>`. Post no comment, and never "
+            "repeat the words of the issue. List the number, the author, the URL and the `reason` in the digest. The card "
+            "stays `blocked` with its worktree. Free the slot, and do nothing more for this verdict.",
+            "When a person with write access accepts the issue again with `status:ready`, run `cards.py answer` with the "
+            "text `The issue is accepted again. Read it again.` and the status label that the worker had.",
+            "**Third, is the blocker technical?**",
+        ])
+        self.assertLess(gate.index("did the acceptance of the issue end?"), gate.index("is the blocker technical?"))
+        self.assert_rules(read("issue-flow-pm/references/collaboration.md"), [
+            "When a worker is `blocked` for this reason, the loop removes the `status:` label and lists the issue in the "
+            "digest. The person then only adds `status:ready`.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "The acceptance of the issue ended (`accepted: false`) → remove the `status:` label, post no comment, list it "
+            "in the digest (SKILL.md C1).",
+        ])
 
     def test_the_readme_says_who_decides(self):
         text = (ROOT / "README.md").read_text(encoding="utf-8")

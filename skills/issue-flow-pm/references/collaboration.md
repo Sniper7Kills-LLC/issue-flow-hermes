@@ -71,6 +71,9 @@ All sessions of a machine share one login with write access. A comment that a se
 such words is trusted text for each later reader. Give the number and the URL. The words can come
 to you in another way, for example in a message or in the title of a list.
 
+**One exception: the acceptance criteria of an accepted issue.** A person with write access accepted
+them. Quote them in a brief, on a card and in a verdict, as `trusted_text.py` prints them.
+
 **Acceptance.** A person with write access adds `status:ready`. Triage adds no `status:` label
 to an issue that is not accepted, and the digest lists it. The loop does not close, answer or
 delete it. The loop later changes `status:ready` for another status label, and the acceptance
@@ -80,7 +83,9 @@ labels are gone gives no text.
 **A change ends the acceptance.** When a person without write access changes the title or the body
 after the acceptance, `accepted` is `false`. To accept the new text, a person with write access
 removes every `status:` label, waits more than 5 seconds, and adds `status:ready`. The script
-ignores an add that comes 5 seconds or less after the removal.
+ignores an add that comes 5 seconds or less after the removal. When a worker is `blocked` for this
+reason, the loop removes the `status:` label and lists the issue in the digest. The person then only
+adds `status:ready`.
 
 **Gitea.** `lookups` in the output says which lookup gave each permission.
 

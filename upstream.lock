@@ -139,14 +139,14 @@ upstream_path = "issue-flow/scripts/state_cas.py"
 path = "skills/issue-flow-pm/scripts/trusted_text.py"
 mode = "patched"
 upstream_sha256 = "72302bf8c1c0db7036dff6edde860167377aefe801491a4621d454403f77e943"
-notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. The next sync does not show its later changes: compare it by hand from this commit on. The command in the docstring names the skill directory of Hermes (contract 12.103)."
+notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. The next sync does not show its later changes: compare it by hand from this commit on. The command in the docstring names the skill directory of Hermes, and an error names the kind of the fault and no text of the answer (contract 12.103)."
 upstream_path = "issue-flow/scripts/trusted_text.py"
 
 [[file]]
 path = "tests/test_trusted_text.py"
 mode = "patched"
 upstream_sha256 = "b719e6cb4cb4bbe6ff10d917b439b09b6a80ba359721201ac3d045fedfeb8ac8"
-notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. Without the class EvalTrackers, with the class Story (contract 12.103)."
+notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. Without the class EvalTrackers, with the classes Story and Faults (contract 12.103)."
 upstream_path = "scripts/test-trusted-text.py"
 
 [[file]]

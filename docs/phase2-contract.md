@@ -12087,6 +12087,21 @@ The texts of `reason`:
 A failed lookup prints `trusted_text: no permission for <login>: <error>` on stderr. The limits, most of them on Gitea, are in
 `skills/issue-flow-pm/references/collaboration.md`, "Whose text an agent reads".
 
+**An error names the kind of the fault and holds no byte of the answer.** An agent reads the error, and the answer can hold the text of a stranger. So
+the script never repeats stdout or stderr of `gh` and `tea`. From stderr it takes the HTTP status only. The kinds:
+
+- `gh failed with HTTP <status>` or `tea failed with HTTP <status>`
+- `gh failed with exit code <n>` or `tea failed with exit code <n>`, when stderr names no HTTP status
+- `gh did not run, or it ran longer than 60 seconds`, and the same for `tea`
+- `the response is not JSON`
+- `the forge answered with an error`: the answer is an object with `message` or `errors`
+- `the answer has an unexpected form`: each other answer
+- `Only admins can query all permissions`: the fixed text of Gitea, without what comes after it
+- `no repository in the URL of the item`
+
+A prefix says what was read: `issue <n>: `, `<path>: `, `the edit history: ` or `the teams are not readable: `. An error can also name a login, or the host
+that answered. Both are in the normal output, too.
+
 **`forge.py`** takes the rule from `trusted_text.py`, so the rule is in one place.
 
 - `comments` prints the text of people with write access only, and the other items in `heldBack` (section 4).
@@ -12094,6 +12109,8 @@ A failed lookup prints `trusted_text: no permission for <login>: <error>` on std
   does not change a count, and does not stop an escalation.
 - `comment --once` compares with the comments of people with write access only. So a stranger cannot stop a trace of the loop.
 - `issue_title` gives no title that nobody accepted. The title of the card is then `#<n> <slug>`.
+- The error of a failed command has the last line of its stderr, and never its stdout. With no stderr, it is
+  `<command> failed: exit code <n>`.
 
 **Reads that stay inside a script.** These scripts read text of everyone and print none of it:
 
@@ -12108,12 +12125,22 @@ Its reader is the operator, so this section does not change it.
 
 - The PM, its subagents and the worker read a title, a body, a comment and a review only with the script. `references/forge.md` names it for
   `forge.issue.view`. The lists of issues and pull requests there give no title.
+- The list operations and `forge.issue.view` have no MCP form: the tools `list_issues`, `list_pull_requests`, `issue_read` and `pull_request_read`
+  give the text of everyone. The operations `forge.issue.assign`, `forge.issue.edit.body` and `forge.issue.close` have none either, because
+  `issue_write(method: "update")` answers with the title and the body. The diff of a pull request keeps its MCP form.
+- Some writes print text. `tea issues edit`, `tea issues close`, `tea pr edit`, `tea pr close` and `tea pr reopen` print the title and the body on stdout.
+  `gh issue close`, `gh pr close` and `gh pr reopen` print the title on stderr. Each text sends that stream to `/dev/null`.
+  `tea issues create` prints the text of the session itself, and `references/forge.md` takes the last line, the URL.
 - Triage gives an issue with `accepted: false` no `status:` label and no comment. The digest lists its number, author and URL. The PM never adds
-  `status:ready` to it, and does not open the URL of an item in `heldBack`.
+  `status:ready` to it, and does not open the URL of an item in `heldBack`. The rule for an issue with no label holds for an accepted issue only.
 - The PM reads the issue again before it claims it. With `accepted: false`, it does not launch a worker.
+- **The acceptance ends while a worker has the issue.** The worker returns `blocked`. The PM removes the `status:` label, posts no comment, and lists the
+  number, the author, the URL and the `reason` in the digest. The card stays `blocked`. A person with write access then adds `status:ready`, and the PM
+  sends `The issue is accepted again. Read it again.` to the card. When the PM sees it at the merge gate, it starts no check, and does the same.
 - The criteria in the brief of a checker come from the output of the script. The checker itself reads no issue and no pull request, as before.
 - All sessions of a machine share one login with write access. A comment with the words of a stranger becomes trusted text. So a session gives the
-  number and the URL, and never the words.
+  number and the URL, and never the words. The one exception: the acceptance criteria of an accepted issue, as the script prints them, in a brief, on a
+  card and in a verdict.
 - An edit of a body that the loop maintains reads the body with `--raw`. After exit 1, nothing is written back.
 
 `install.sh` copies the script into `scripts/` of the installed worker skill. The PM skill has it in its own `scripts/`. The other skills of the PM
@@ -12127,7 +12154,8 @@ name this commit.
 
 | Difference | Reason |
 |---|---|
-| The docstring of the script names `${HERMES_SKILL_DIR}`. The code of the script is the same | Upstream names `${CLAUDE_PLUGIN_ROOT}`, which Hermes does not have |
+| The docstring of the script names `${HERMES_SKILL_DIR}` | Upstream names `${CLAUDE_PLUGIN_ROOT}`, which Hermes does not have |
+| An error of the script names the kind of the fault only | Upstream puts the answer, or the stderr of `gh` and `tea`, into the error. A stranger can have written it, and the agent reads the error |
 | The worker skill has its own copy of the script, made by `install.sh` | Upstream passes `<pluginRoot>` in the brief. A Hermes brief has no such field, and a worker runs in another profile |
 | `forge.issue.view` is the script. There is no operation `forge.text.read` | The issue asks for it. One name less can be used in the wrong way |
 | `forge.py` uses the reader for `comments`, for `comment --once` and for the title of a card | Upstream has no `forge.py` and no cards |
@@ -12138,6 +12166,7 @@ name this commit.
 | No separate confirmation of `autonomous` on a public repository | Upstream added it in the same commit. The issue does not ask for it, and it changes no read |
 | `tests/test_trusted_text.py` has no class `EvalTrackers` | The class tests the trackers below `evals/` of upstream. This repository does not have them |
 | `tests/test_trusted_text.py` has the class `Story` | It shows the whole output for the life of one issue |
+| `tests/test_trusted_text.py` has the class `Faults` | It tests the errors, which differ from upstream |
 
 #### Tests
 
@@ -12147,12 +12176,14 @@ No test asks a real forge.
   - `Story`: the exact output for an issue of a person without write access: held back, accepted with `status:ready`, and held back again after a
     change of the body or the title. A failed lookup holds the title, the body and the comment back.
   - `Comments`: comments, reviews and line comments of people without write access are only in `heldBack`.
+  - `Faults`: the exact error for each kind of fault. Each answer there holds the words of a stranger, and no error has them.
 - `tests/test_forge.py` `TrustTest` and `GiteaTrustTest`: the exact output of `comments`, a failed lookup, `comment --once`, one lookup for each login,
-  and the title.
+  the title, and an error without the text of stdout.
 - `tests/test_cards.py`: a line of a stranger does not count for `checkpoint` and `escalate`, and the title of a stranger is not in the title of a card.
 - `tests/test_install.py`: the PM skill and the worker skill have the script, with the bytes of the source.
 - `tests/test_skill_texts.py` `TrustedTextTest`: the rules of the PM skill and the worker skill, the row of `forge.md`, and the README. One test takes
-  each piece of code of `skills/`, `references/` and `profiles/`, and finds no other command that prints text of the tracker.
+  each piece of code of `skills/`, `references/` and `profiles/`, and finds no other command, no MCP tool and no write that prints text of the tracker.
+  Others hold the MCP column of `forge.md`, the triage of an accepted issue, the quoted criteria, and the end of an acceptance during the work.
 
 ### 12.104 A guard refuses a direct read of tracker text
 
