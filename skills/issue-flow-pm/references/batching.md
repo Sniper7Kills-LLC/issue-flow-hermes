@@ -196,9 +196,10 @@ request has no gate. Everything else in the flow is unchanged.
    checks start (SKILL.md Stage C1 step 1c). Check two members that change the same file one
    after the other: a conflict after the checks costs the checks again.
    Before the merge, look at each other member that is handed in or in its checks. When it
-   describes or calls what comes in, merge after its verdict. Otherwise its text can be wrong on
-   the new integration branch, and its check did not see that. A member that changes the same
-   file and waits for this merge is the one exception.
+   describes or calls what comes in, merge after its criteria check has its verdict. Without the
+   wait, the integration branch changes under that check. After the merge, read whether the text of
+   the other member is still true. When it is not, send that back to its worker. A member that
+   changes the same file and waits for this merge is the one exception.
 3. `cards.py merge --issue <m> --card <id> --pr <pr> --check <card> [--check2 <card>] --title
    "<title>"`. It refuses unless the checks are green on the PR's head commit. It
    squash-merges with the subject `<title> (#<pr>)` and the body `[skip ci]`, completes the
@@ -314,7 +315,8 @@ Batch complete = every member `status:batched` or terminally parked.
    otherwise close each manually with a comment linking the batch PR. Close the `type:batch`
    tracking issue; an epic closes when its last child closes. The one exception is an epic with a
    criterion that only a real machine can show. It stays open with `status:blocked` and a comment
-   that lists the open steps. When Stage D uses the epic, set the label after Stage D ends. The
+   that lists the open steps. When Stage D uses the epic, set this label after the deploy is verified,
+   and never in place of `status:deploy-failed`. The
    batch PR has no `Closes` line for it. Close it when each step has its result on the issue.
    With no operator, park the steps as an operator step (SKILL.md, *Unattended run* point 4).
    Close with `forge.py close <n>
@@ -345,8 +347,8 @@ of the members are green. It runs once, when the batch is complete, before the b
    the fix. It needs no second audit. One that can wait goes through the filing gate.
 6. Write on the batch PR what the audit found and what became of each finding.
 
-Leave the audit out for a batch of one member, and for one whose members share no code. Then the
-batch PR has one line that names the reason.
+Leave the audit out for a batch of one member, and for one whose members share no code and do not
+call each other. Then the batch PR has one line that names the reason.
 
 The audit does not replace the batch review. The review reads the diff of the batch, with its text
 and its quality. The audit reads the code as it runs together.
