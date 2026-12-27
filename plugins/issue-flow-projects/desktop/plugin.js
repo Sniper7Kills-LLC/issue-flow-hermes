@@ -2131,7 +2131,7 @@ const fileKey = file => [file.state, file.step, file.startedAt, file.at, file.me
 //   posting   the request of this page that still waits for its answer
 //   unsure    that request was lost, so the move can have started or not; `misses` counts the answers without a change
 //   lost      the last request had no answer
-//   refused   the end comes from the answer to the request, and `fresh` the same for a success
+//   fresh     a success that came as the answer to the request. The file adds its time
 //   hidden    the operator closed the report
 // Each lookup by slug is a Map: a plain object already has a member `constructor`, and that is a valid slug.
 function useMoves(api, load, alive, registry) {
@@ -2205,9 +2205,11 @@ function useMoves(api, load, alive, registry) {
       return
     }
     if (before && key === before.key) return
-    if (before?.fresh) {
+    // The answer to the request was a success. The file adds the time, or it is `stopped` because its last write failed.
+    const same = file.from === before?.from && file.to === before?.to && file.step === 'release' && file.state !== 'failed'
+    if (before?.fresh && same) {
       const done = file.state === 'done'
-      save(slug, { ...before, key, fresh: false, at: done ? file.at : before.at })
+      save(slug, { ...before, key, fresh: !done, at: done ? file.at : undefined })
       if (done && before.hidden) api.closedMoves.set(slug, file.at)
       return
     }
@@ -2236,7 +2238,8 @@ function useMoves(api, load, alive, registry) {
     if (previous?.state === 'running') return
     const posting = {}
     setNotes(old => new Map([...old].filter(([s]) => s !== slug)))
-    save(slug, { slug, from, to, state: 'running', step: 'inspect', key: previous?.key, at: previous?.at, since: previous?.since, posting })
+    // No `at` here: it is the time of a file, and this run has none yet.
+    save(slug, { slug, from, to, state: 'running', step: 'inspect', key: previous?.key, since: previous?.since, posting })
     const mine = () => alive.current && latest.current.get(slug)?.posting === posting
     const body = to === 'local' ? { from } : { to }
     try {

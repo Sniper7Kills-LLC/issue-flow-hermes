@@ -3057,6 +3057,31 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.deepEqual(JSON.parse(store.get('closedMoves')), [['widgets', doneOut.at]])
   }
 
+  {
+    // A refusal wrote no file. To close it or to show it again changes nothing for the older result of the file.
+    const store = new Map([['closedMoves', JSON.stringify([['widgets', doneIn.at]])]])
+    const world = worldOf('local', doneIn, { lab: false })
+    const h = await open(world, { store })
+    await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm')
+    await settlePost(h, refusal("projects.py: no saved SSH machine 'lab' on this host")); await serve(h, world)
+    is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
+    await click(CLOSE); await click(SHOW)
+    assert.deepEqual(JSON.parse(store.get('closedMoves')), [['widgets', doneIn.at]])
+    await open(world, { store }); is([], [MOVE])
+  }
+  for (const late of [true, false]) {
+    // The status after a success could not be read. A later failure of another window is shown all the same.
+    const world = worldOf('lab', none, { lab: true })
+    const h = await start(world, BRING)
+    world.move = offline(); world.owner = 'local'; world.owns.lab = false; await settlePost(h, result('lab', 'local')); await serve(h, world)
+    is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [CLOSE])
+    // The last write of the state file failed, so the file says `stopped`. The page had the answer of the move and knows better.
+    if (late) { world.move = file(in_, 'release', 'stopped'); await refresh(h, world) }
+    is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [CLOSE])
+    world.move = file(out_, 'push', 'failed'); await refresh(h, world)
+    is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+  }
+
   // ---- points 3 and 8: the choice of an owner looks at that machine first ----
   for (const [gateway, notes] of [[{ restartNeeded: true }, [GATE(HERE)]], [undefined, []]]) {
     const world = worldOf('local', none, { lab: true })
