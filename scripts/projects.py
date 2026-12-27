@@ -4661,16 +4661,16 @@ def cmd_transfer(home, args):
     name = None if args.go_on and args.as_name is None else target_name(args)
 
     if args.dry_run:
-        if args.go_on:
-            take_stored_options(home, args, slug, ends)
-        return run_move(args, slug, source, target, ends, name or target_name(args), lambda step, side, key=None: None)
+        last_key = take_stored_options(home, args, slug, ends) if args.go_on else None
+        return run_move(args, slug, source, target, ends, name or target_name(args), last_key,
+                        lambda step, side, key=None: None)
     with transfer_lock(home, slug):
-        if args.go_on:      # with the lock, so that no other move changes the file now
-            take_stored_options(home, args, slug, ends)
+        # With the lock, so that no other move changes the file now.
+        last_key = take_stored_options(home, args, slug, ends) if args.go_on else None
         name = name or target_name(args)
-        record = MoveRecord(home, slug, ends, args)
+        record = MoveRecord(home, slug, ends, args, last_key)
         try:
-            out = run_move(args, slug, source, target, ends, name, record.enter)
+            out = run_move(args, slug, source, target, ends, name, last_key, record.enter)
         except ProjectsError as error:
             record.write(state="failed", message=str(error).replace("\n", " "))
             raise
@@ -4693,13 +4693,17 @@ def given_folder(text):
     return text if text.startswith(("/", "~")) else str(absolute(text))
 
 
-def run_move(args, slug, source, target, ends, name, enter):
+def run_move(args, slug, source, target, ends, name, last_key, enter):
     """Run the steps of a transfer and return its output.
 
+    `last_key` is the key of the run whose options `args` has, when only the source can compare it, or None.
     `enter(step, side)` is called before each step. The second call also has the key of the project on the source.
     """
     enter("inspect", "source")
     found = source("inspect", {"side": "source", "slug": slug, "target": name})
+    # Before `enter` stores the new key: a next --continue must not take the options of the other project either.
+    if last_key and is_key(found.get("key")) and found["key"] != last_key:
+        raise ProjectsError(f"the last move of {slug} was of another project; run it again without --continue")
     enter("inspect", "target", found.get("key"))
     checked = target("inspect", {"side": "target", "slug": slug, "origin": found["origin"],
                                  "board": found["project"]["board"], "given": found["given"]})
@@ -4795,11 +4799,11 @@ def refuse_during_move(home, slug):
 class MoveRecord:
     """The file that says which step of a move runs. A write that fails becomes a warning of the move."""
 
-    def __init__(self, home, slug, ends, args):
+    def __init__(self, home, slug, ends, args, last_key):
         self.home = home
         self.path = move_path(home, slug)
         self.problem = None
-        self.source_key = None
+        self.source_key = last_key      # until the source gives one, the options in `args` are of this project
         self.data = {"version": 1, "slug": slug, "from": ends[0], "to": ends[1], "state": "running",
                      "step": None, "side": None, "startedAt": now(), "at": None, "message": None, "result": None,
                      "key": None, "dest": args.dest, "as": args.as_name}
@@ -4854,19 +4858,21 @@ def take_stored_options(home, args, slug, ends):
     """Give `args` the stored --dest and --as of a move with the same ends that failed or stopped (contract 12.106).
 
     An option of the command line wins. The caller of a real move holds the lock, so `running` means `stopped` there.
+    Returns the stored key when the project has no key here. Then only the source can say whether it is the same project.
     """
     try:
         stored = (move_state if args.dry_run else read_move)(home, slug) or {}
     except ProjectsError:       # the move writes over a file that cannot be read
-        return
+        return None
     wanted = ("failed", "stopped") if args.dry_run else ("failed", "running")
     if (stored.get("state") not in wanted or (stored.get("from"), stored.get("to")) != ends
             or of_another_project(home, slug, stored)):
-        return
+        return None
     if args.dest is None and isinstance(stored.get("dest"), str):
         args.dest = stored["dest"]
     if args.as_name is None and isinstance(stored.get("as"), str):
         args.as_name = stored["as"]
+    return stored["key"] if is_key(stored.get("key")) and local_key(home, slug) is None else None
 
 
 def cmd_transfer_status(home, args):

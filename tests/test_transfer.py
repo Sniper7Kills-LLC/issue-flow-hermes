@@ -1801,11 +1801,11 @@ class LastMoveOfTheProject(MoveBase):
         self.assertEqual(self.status()["state"], "failed")
 
     def add_another(self):
-        """Another repository with the slug and the board of the project that was removed."""
+        """Another repository on the source with the slug and the board of the project that was removed."""
         other = self.make_bare("acme", "gadgets")
-        shutil.rmtree(self.here.src)
-        self.edit_state(self.here, boards={})
-        self.on(self.here, "add", "--slug", "widgets", "--client", "acme", "--clone", str(other))
+        shutil.rmtree(self.source.src)
+        self.edit_state(self.source, boards={})
+        self.on(self.source, "add", "--slug", "widgets", "--client", "acme", "--clone", str(other))
         return other
 
     def test_the_key_before_each_step(self):
@@ -1832,9 +1832,12 @@ class LastMoveOfTheProject(MoveBase):
         script.write_text(text.replace(line, ",\n"))
         self.hook("pre-receive", "exit 1\n")
         self.fails(*self.args)
-        self.assertIsNone(json.loads(self.move_file().read_text())["key"])
+        stored = json.loads(self.move_file().read_text())
+        self.assertIsNone(stored["key"])
         self.assertEqual(self.status()["state"], "failed")
         (self.origin / "hooks" / "pre-receive").unlink()
+        # `--continue` has nothing to compare then, also when the file has a key.
+        self.move_file().write_text(json.dumps({**stored, "key": "0" * 16}))
         self.assertEqual(self.transfer("--continue"), self.expected())
         self.assertEqual(json.loads(self.move_file().read_text())["key"], self.key())
 
@@ -1867,6 +1870,33 @@ class LastMoveOfTheProject(MoveBase):
         self.assertEqual((out["target"]["path"], self.entry(self.box)["path"]), (str(self.copy), str(self.copy)))
         stored = json.loads(self.move_file().read_text())
         self.assertEqual((stored["key"], stored["dest"]), (self.key(origin=other), None))
+
+    def test_continue_refuses_another_project_of_the_source_without_an_entry_here(self):
+        self.begin("from")
+        hook = self.hook("pre-receive", "exit 1\n")
+        chosen = str(self.tmp / "chosen")
+        self.fails(*self.args, "--dest", chosen)
+        hook.unlink()
+        self.on(self.source, "remove", "--slug", "widgets")
+        other = self.add_another()
+        self.assertIsNone(self.entry(self.here))
+        before = self.move_file().read_text()
+        message = "the last move of widgets was of another project; run it again without --continue"
+        self.assertEqual(self.fails(*self.args, "--continue", "--dry-run"), f"projects.py: {message}\n")
+        self.assertEqual(self.move_file().read_text(), before)
+        # A source that does not answer gives no key. The file then still has the key of its options.
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="no route")
+        self.fails(*self.args, "--continue")
+        del self.env["FAKE_SSH_MODE"], self.env["FAKE_SSH_STDERR"]
+        self.assertEqual(json.loads(self.move_file().read_text())["key"], self.key())
+        for _ in range(2):      # a refusal does not make the options count for the next run
+            self.assertEqual(self.fails(*self.args, "--continue"), f"projects.py: {message}\n")
+            self.assertEqual(json.loads(self.move_file().read_text())["key"], self.key())
+            self.assertEqual(self.moving(), self.state_of("inspect", "source", "failed", message, dest=chosen))
+        out = self.ok(*self.args)
+        self.assertEqual((out["target"]["path"], Path(chosen).exists()), (str(self.copy), False))
+        stored = json.loads(self.move_file().read_text())
+        self.assertEqual((stored["state"], stored["key"], stored["dest"]), ("done", self.key(origin=other), None))
 
     def test_remove_without_a_move_has_no_warning(self):
         self.begin("to")

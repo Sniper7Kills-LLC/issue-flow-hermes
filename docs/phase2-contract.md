@@ -12131,7 +12131,8 @@ review found one more order that it did not handle. These rules hold for all of 
    - When the read fails, the page sends no move. It says `The state of the last move is not known, so nothing was sent.` until the next
      `Refresh`, the next click on a control of the row, or a new end of a move.
    - When a move runs already, the page shows that move and sends nothing.
-   - When `Continue` finds another run than the one of its report, the page shows that run and sends nothing (12.106).
+   - When `Continue` finds another run than the one of its report, or another state than the one from before a refusal, the page shows it and
+     sends nothing (12.106).
    - When the row has another `key` than at the first click, the page sends nothing and says so (12.106).
    - Otherwise that state is the state from before the POST (point 1). If it is a new end, rule 3 holds for it, too.
    - During this read the page shows the step `inspect` as running, and no other control. It does not say yet that the page can be closed.
@@ -12278,7 +12279,7 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
   which answers are too old. Before, the page used them. So a row could say `No PM works on this project.` while a move ran.
   `The state of the last move is not known.` is there only after the failed read.
 - A row that waits for its transfer (12.50) stays as it is.
-- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92, with `"continue": true` (12.106).
+- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92. With a run in the report it adds `"continue": true` (12.106).
 - A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
   is not true then. The rows 7 and 9 say nothing about it until the move is done.
 - While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there. A new
@@ -12473,7 +12474,8 @@ The state file of 12.91 has three more keys, after `result`:
 ```
 
 - `key` is the key of the project in the registry here. A project that comes to this machine can have no entry here yet. Then it is the key that
-  the source gives in its answer to `inspect`. Before that answer, and with an older `projects.py` on the source, it is null.
+  the source gives in its answer to `inspect`. Before that answer, and with an older `projects.py` on the source, it is null. With `--continue` it
+  is the `key` of the older run until that answer.
 - `transfer-status` gives `{"slug": S, "state": "none"}` for a file whose `key` is another one than the key of the project here.
 - A file without a `key`, or with null, counts as before. So does each file when the slug has no entry here or its project has no key, because
   nothing can be compared.
@@ -12510,8 +12512,15 @@ report of that run and sends nothing. So `Continue` uses `dest` and `as` only of
 
 - A run that goes on is shown with its steps. A report that another window closed stays closed (12.96, rule 3), and the row has `The move stopped. Show it`.
 - When the state is `none` now, the project of the report was removed. The report goes away, and with it the sentence of row 6a.
-- A refusal that wrote no file has no `startedAt`. Its `Continue` sends the same move again, as before. When the page saw the run of the failed
-  request but could not read its end, the report has the `startedAt` of that run.
+- A refusal that wrote no file has no `startedAt`. The same holds for a failure whose file the page could not read, and for `The move did not start.`
+  Such a report has no run of its own. It keeps the state of the file from before its request: `state`, `step`, `startedAt`, `at` and `message`.
+  - When the read finds another state than that one, the page shows it and sends nothing. It can be the run of another window with its own
+    `--dest`. It can also be the run of the failed request, and the next `Continue` then repeats it.
+  - When the state is the same, the page sends the move without `"continue": true`. No stored option belongs to such a report. An older run in
+    the file can have a `--dest` that the operator did not choose for this move.
+  - This holds for a refused `Continue`, too. The `Continue` after it does not take the `--dest` and `--as` of the older run. To keep them, the operator
+    runs `transfer --continue` in a shell, or loads the page again and uses `Continue` in the report of the older run.
+- When the page saw the run of the failed request but could not read its end, the report has the `startedAt` of that run. It is then a report with a run.
 
 #### `transfer --continue`
 
@@ -12536,8 +12545,21 @@ object. A stored value that is null or no text is not taken.
 - The run stores the values that it uses. So a second `--continue` has them, too.
 - The command reads the file with the lock of 12.91, so no other move changes it in between. With `--dry-run` it takes no lock, and a move that runs
   gives no values.
-- `--continue` has no error text of its own. The errors of the options stay as they are.
+- `--continue` has no error text of its own for the options. Their errors stay as they are.
 - Without `--continue`, a second run takes no stored value, as before.
+
+**A project without a key here.** With `--from`, the project can have no entry here, so the command cannot compare the key of the file before it asks the
+source. When all of the conditions above are true and the file has a `key`, it compares that one with the `key` in the answer of the source to
+`inspect`. For another `key` it refuses, also with `--dry-run`, and no step after `inspect` runs:
+
+```
+the last move of <slug> was of another project; run it again without --continue
+```
+
+- The state file of the refused run keeps the `key`, `dest` and `as` of the older run. So a second `--continue` is refused, too. A run without
+  `--continue` writes over them.
+- The file also keeps that `key` when the source gives no answer.
+- A source with an older `projects.py` gives no `key`. Then nothing is compared, and the stored values count.
 
 **The route** `POST /projects/{slug}/transfer` takes `"continue": bool` in its body. True gives `--continue`, with and without `dryRun`. Another value than
 true or false is a 400, null too:
@@ -12546,7 +12568,7 @@ true or false is a 400, null too:
 continue is not valid: true or false
 ```
 
-**The page** sends `"continue": true` only from the control `Continue`. The preview and `Confirm` do not send it.
+**The page** sends `"continue": true` only from the control `Continue` of a report with a run. The preview and `Confirm` do not send it.
 
 #### An older version
 
@@ -12584,6 +12606,7 @@ No test opens a connection.
   the repository in the output, and a `key` of another form.
 - `LastMoveOfTheProject`: the `key` before each step in both directions, and an older script on the source. `remove` after a failed move, and
   then another repository with the same slug. A file that cannot be deleted. A file with another `key`, with null and with a wrong value.
+  `--continue` for another project of the source without an entry here: the refusal, the file after it, and the run without `--continue`.
 - `ContinueKeepsTheOptions`: a failure in `take` and in `push`, in both directions, that ends with the stored values. A second failure, a move that was
   killed, and a preview. Each other case changes nothing. The command line wins. A relative folder.
 - `StateOfAnOlderVersion`: a file of the version before, shown and continued in both directions.
@@ -12602,6 +12625,9 @@ No test opens a connection.
 | `` another project while a preview is open, or while its `Confirm` waits `` | the same for a move in both directions and for `It runs here` |
 | `` another project, and then `Continue` `` | the same for a report from a file and for a refusal |
 | `` `Continue` finds another run than the one on the screen `` | no POST, and the report of the other run. The next `Continue` sends that one |
+| `` a refusal, then a move of another window, and then `Continue` `` | the same for a report without a run |
+| `` a failure whose state could not be read, and then `Continue` `` | the same when the file has the run of the failed request |
+| `` an older run with its own options, then a refusal, and then `Continue` `` | the move without the field `continue`, also without an older run |
 | `` an older backend `` | the sentence once, no blame, and what ends it |
 
 The version of `issue-flow-projects` does not change: 12.91 raised it for this epic.

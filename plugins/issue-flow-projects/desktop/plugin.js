@@ -2278,7 +2278,7 @@ function useMoves(api, load, alive, registry) {
 
   // Start a move. The result is the text that says why nothing was sent, or ''.
   // `plan`: the preview, or the report whose `Continue` was clicked. `project`: the key of the row at the first click.
-  // `again`: the click was on `Continue`. The command then takes the options of the move that ended.
+  // `again`: the click was on `Continue`. The command then takes the options of the run in the report, when it has one.
   async function run(plan, project, again) {
     const { slug, from, to } = plan
     if (starts.get(slug) || states.get(slug)?.state === 'running') return ''
@@ -2288,9 +2288,12 @@ function useMoves(api, load, alive, registry) {
     if (isAnother(slug, project)) return ANOTHER_PROJECT
     if (file === undefined) return 'Nothing was sent.' // the top of the tab says why
     if (!file) return 'The state of the last move is not known, so nothing was sent.'
-    // Another window started a run after the one in this report, or its project was removed. The operator did not see that run.
-    if (again && plan.startedAt && file.startedAt !== plan.startedAt) return ''
-    if (file.state !== 'running' && states.get(slug)?.state !== 'running') send(slug, from, to, project, again)
+    // The report on the screen can have changed during the read. Then the operator did not see what it says now.
+    // A report without a run of its own keeps the state from before its request.
+    const now = states.get(slug), own = !!plan.startedAt
+    if (again && (own ? now?.startedAt !== plan.startedAt : now?.key !== plan.key)) return ''
+    // Without a run of its own, the options in the file are of another one.
+    if (file.state !== 'running' && now?.state !== 'running') send(slug, from, to, project, again && own)
     return ''
   }
 

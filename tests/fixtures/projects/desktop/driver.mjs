@@ -2555,7 +2555,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.deepEqual(posts(h), Array(5).fill(preview)) // the page reads the last move first
   await reply(h, path, none)
   assert.deepEqual(posts(h), [...Array(5).fill(preview), send])
-  const running = { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null }
+  const running = { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', startedAt: 'a start', message: null, result: null }
   const poll = async (host, status) => {
     assert.equal(host.polls.size, 1)
     const [fn] = host.polls
@@ -3060,7 +3060,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await poll(h, world)
     is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
     assert.ok(lines().includes('The move did not start.')); assert.equal(h.polls.size, 0)
-    await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).at(-1), [path, { to: 'lab', dryRun: false, continue: true }])
+    // The lost request has no run of its own, also when it was a `Continue` (contract 12.106).
+    await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).at(-1), [path, { to: 'lab', dryRun: false }])
   }
   {
     const world = worldOf('lab', file(in_, 'push', 'running'), { lab: true })
@@ -3168,7 +3169,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       for (let n = 0; n < 3; n++) await poll(h, world)
       is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE]); assert.ok(lines().includes('The move did not start.'))
       await click(CONTINUE); await serve(h, world)
-      assert.deepEqual(sent(h), [{ to: 'lab', dryRun: false }, { to: 'lab', dryRun: false, continue: true }])
+      assert.deepEqual(sent(h), [{ to: 'lab', dryRun: false }, { to: 'lab', dryRun: false }], 'the options in the file are of the other window')
     },
     'the read before `Confirm` fails': async () => {
       const world = worldOf('local', none, { lab: false })
@@ -3799,6 +3800,32 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         await click(CONTINUE); await serve(h, world); assert.equal(posts(h).length, before + (other ? 0 : 1))
       }
     },
+    'a refusal, then a move of another window, and then `Continue`': async () => {
+      const world = worldOf('local', none, { lab: false }), h = await start(world, MOVE)
+      await settlePost(h, refusal('projects.py: The own reason.')); await serve(h, world); is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
+      const before = posts(h)
+      world.move = HOLD; await twice(CONTINUE); world.move = file(out_, 'take', 'failed', { dest: '/srv/chosen', as: null }); await serve(h, world)
+      assert.deepEqual(posts(h), before, 'the operator did not see that run')
+      is([at('take', 'failed'), BACK, TAKE(HERE, 'lab')], [CONTINUE, CLOSE]); assert.ok(lines().includes('The whole reason.'))
+      await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).at(-1)[1], { to: 'lab', dryRun: false, continue: true })
+    },
+    'a failure whose state could not be read, and then `Continue`': async () => {
+      const world = worldOf('local', none, { lab: false }), h = await start(world, MOVE)
+      world.move = offline(); await settlePost(h, refusal('projects.py: step push failed on the source machine: x')); await serve(h, world)
+      is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+      const before = posts(h)
+      world.move = file(out_, 'take', 'failed', { dest: '/srv/chosen', as: null }); await click(CONTINUE); await serve(h, world)
+      assert.deepEqual(posts(h), before); is([at('take', 'failed'), BACK, TAKE(HERE, 'lab')], [CONTINUE, CLOSE])
+    },
+    'an older run with its own options, then a refusal, and then `Continue`': async () => {
+      for (const older of [file(out_, 'take', 'failed', { dest: '/srv/chosen', as: null }), none]) {
+        const world = worldOf('local', older, { lab: false }), h = await open(world)
+        if (older !== none) await click(CLOSE)
+        await confirmMove(h, world); await settlePost(h, refusal('projects.py: The own reason.')); await serve(h, world)
+        assert.ok(lines().includes('projects.py: The own reason.')); await click(CONTINUE); await serve(h, world)
+        assert.deepEqual(posts(h).map(p => p[1]), [{ to: 'lab', dryRun: true }, { to: 'lab', dryRun: false }, { to: 'lab', dryRun: false }])
+      }
+    },
     'an older backend': async () => {
       const text = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
       const count = () => pageText().split(text).length - 1
@@ -3838,9 +3865,12 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       assert.ok(pageText().includes('lab ' + QUIET))
     }
   }
+  // Each case mounts its own page, so one failure does not hide the next one.
+  const failures = []
   for (const [name, run] of Object.entries(identity)) {
-    try { await run() } catch (error) { error.message = name + ': ' + error.message; throw error }
+    try { await run() } catch (error) { failures.push(name + ': ' + error.stack) }
   }
+  assert.ok(!failures.length, failures.join('\n'))
   out.scenarios.identity = Object.keys(identity)
 }
 
