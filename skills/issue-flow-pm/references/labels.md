@@ -69,6 +69,8 @@ No priority label = normal priority.
                                           └──external blocker / open dependency──> status:blocked ──unblocked──> status:ready
 ```
 
+The result of a proof can lead to another label ([criteria.md](criteria.md#a-proof-that-cannot-run-here)).
+
 `status:deploying` and `status:deploy-failed` sit on the **tracking issue** (epic or
 `type:batch`) during Stage D, never on a member. `deploying` → `deploy-failed` on any
 non-verified terminal deployment; `deploy-failed` is cleared when the hotfix deploys and

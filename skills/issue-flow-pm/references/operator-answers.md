@@ -67,6 +67,10 @@ twice.
    the call of `gh`.
 4. Read each card and each issue that the search finds. When none of them fits, search again with
    narrower words.
+
+   An issue that holds only a proof does not take the place of its operator card. The card does not take
+   the place of that issue either ([criteria.md](criteria.md#a-proof-that-cannot-run-here)). When the
+   search finds only the other one of the two, create the missing one.
 5. Put each comment that names the new card behind the same condition.
 6. List again after the create. When there are two cards for one step, keep the older one.
    Withdraw yours at once, before you compare the texts:
@@ -130,12 +134,17 @@ triage reads the issue bodies.
    trigger now reaches customers. Then put a hold comment on that issue, and ask one question
    with a recommendation.
 2. Change the decision text in the issue body, and each acceptance criterion that the decision
-   makes wrong. Otherwise the check passes work that follows the old decision. SKILL.md Stage C1
-   step 1c says what a change after a verdict needs.
+   makes wrong. Otherwise the check passes work that follows the old decision. When you cannot
+   write the body, use a comment
+   ([criteria.md](criteria.md#when-the-body-cannot-be-written-back)). SKILL.md Stage C1 step 1c
+   says what a change after a verdict needs.
 3. Comment the decision, with the list of places that it changes, on the issue **and** on its
    open pull request. The sweep before the merge gate reads the pull request. An issue in flight
    also needs the card comment of
    [collaboration.md](collaboration.md#corrections-reach-work-in-flight).
+
+   With `accepted: false`, post no comment
+   ([collaboration.md](collaboration.md#an-answer-for-an-issue-that-is-not-accepted)).
 4. When the decision drops an issue, close it with
    `forge.py close <n> --reason not-planned --body-file <file>`. In the same step, correct the
    checklist and the exit criteria of the epic, and each `Depends on #<n>` line. Move work that

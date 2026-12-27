@@ -154,7 +154,7 @@ same card again:
 
 | | command | worktree | branch | context of the next run |
 |---|---|---|---|---|
-| rework | `cards.py rework` | the same | the same | empty, plus earlier attempts and the findings comment |
+| rework | `cards.py rework`. For a `blocked` card, `cards.py answer` ([issue-worker.md](issue-worker.md#rework-the-same-card-runs-again)) | the same | the same | empty, plus earlier attempts and the findings comment |
 | checkpoint | `cards.py checkpoint` | the same | the same | empty, plus earlier attempts and the `checkpoint <k>:` comment |
 | escalation | `cards.py escalate` | the same | the same | empty, on the `strong` model, plus the `escalation:` comment |
 | tier step | `cards.py step-up` | the same | the same | empty, on the `standard` model, plus the `tier step:` comment |
@@ -245,6 +245,8 @@ card. A fix worker on the integration branch is a card of its own, made by
 Stage C2 step 3).
 
 ### Suite runs
+
+At a batch gate, first run the quick tests ([batching.md](batching.md#the-quick-tests-come-first)).
 
 When the gate is a local suite run (no CI in the repo, or CI that did not run), make a
 detached worktree of the integration branch and let one `delegate_task` child run the suite

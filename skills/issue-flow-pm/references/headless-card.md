@@ -107,6 +107,8 @@ and the key `if-fix:<n>:<slug>`. Its comment is `fix worker launched: <card id>`
    that card is not `ready` or `running`, remove the tree with
    `git worktree remove -f -f .worktrees/check_<n>`.
 2. **Check the brief.** `headSha` is the full SHA of the same commit, and each criterion has a number.
+   First do the steps of [Before the checks of a member](criteria.md#before-the-checks-of-a-member). In a
+   card, no browser runs, so use the part "Without a browser" there.
 3. **Create the card** with `kanban_create`. The title is `check #<n> @<first 7 characters of the SHA>`.
    The assignee is `if-checker`, and `skills` is `["issue-flow-checker"]`. `workspace_kind` is `dir`,
    and `workspace_path` is the new tree. `model` is the one of `standard` or `strong`, never the one
@@ -147,7 +149,7 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
 5. **Create the card as for a launch, with a new key:** `if-issue:<n>:<k>`. `<k>` is 1 more than the
    number of comments `worker launched:` on the issue.
 6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, also set the
-   status label that the worker had. Then add a comment to the old card with `kanban_comment`:
+   status label that the worker had. For a rework after a new acceptance, set `status:in-review`. Then add a comment to the old card with `kanban_comment`:
    `replaced by <new card id>; do not run this card again`.
 
 For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is
@@ -160,13 +162,15 @@ The old card stays in `review` or `blocked`. Name it in the result.
 
 An auditor card and a scribe card drive no browser. So a card makes them: an auditor card for a
 promotion and for a project review, a scribe card for a project review. A card also makes the auditor
-card for [the audit of the parts](batching.md#the-audit-of-the-parts) of a batch.
+card for [the audit of the parts](batching.md#the-audit-of-the-parts) of a batch. It makes the one for
+[one kind of fault](criteria.md#the-second-return-an-audit-of-one-kind-of-fault), too.
 
 For the checkout and the brief, read one of these texts:
 
 - For the audit of the parts, read that section.
 - For a promotion, read SKILL.md, *Promotion to live*.
 - For a project review, read the `project-review` skill.
+- For the audit of one kind of fault, read its section.
 
 **Make a scribe card when the results that it reads are there.** These are the results of the
 explorer cards. After a later exploration, and for a re-run of the `project-review` skill, make a new
@@ -220,8 +224,9 @@ When the loop or the card needs a merge:
 3. Give the exact merge command to the operator, in a comment on the issue and in the summary of
    the card. It names the head that was tested (SKILL.md Stage C2 step 5). For a member on GitHub, it is
    `gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" --match-head-commit <sha>`.
-   Mark a draft as ready first. On Gitea, it is the squash form of
-   [forge.md](../../../references/forge.md).
+   On Gitea, it is
+   `tea pr merge <pr> --style squash --title "<title> (#<pr>)" --message "[skip ci]"`.
+   Mark a draft as ready first.
 4. Do not try the merge again, and do not try it another way.
 5. Go on with each issue that does not need this merge.
 

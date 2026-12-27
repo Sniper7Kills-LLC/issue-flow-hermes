@@ -3407,7 +3407,7 @@ class FollowUpTextTest(unittest.TestCase):
     def test_the_pm_skill_states_the_corrected_texts(self):
         self.assert_in(
             self.text("SKILL.md"),
-            "none of the two direct pushes that the Hard rules allow",
+            "none of the direct pushes that the Hard rules allow",
             "Wait for it with `cards.py wait --card <checker card>`",
             "The wait ends at the first card, so wait once more for the second card.",
             "when the card completes (`cards.py merge` for a member, `cards.py finish` for "

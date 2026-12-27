@@ -158,9 +158,9 @@ the correct behavior for a claim lock, but it will displace any pre-existing ass
 | `forge.pr.diff` | `gh pr diff <pr>` | `tea api /repos/{owner}/{repo}/pulls/<pr>.diff` | `pull_request_read(method: "get_diff")` |
 | `forge.pr.reviewer.add` | `gh pr edit <pr> --add-reviewer <user>` | `tea pr edit <pr> --add-reviewers <user> > /dev/null` | `pull_request_write(method: "add_reviewers")` |
 | `forge.pr.thread.resolve` | `gh api graphql` with the `resolveReviewThread` mutation | `tea pr resolve <comment-id>` | `pull_request_review_write(method: "resolve_thread")` |
-| `forge.pr.merge.squash` | `gh pr merge <pr> --squash --delete-branch` | `tea pr merge <pr> --style squash`, then `forge.branch.delete` | `pull_request_write(method: "merge", merge_style: "squash", delete_branch: true)` |
-| `forge.pr.merge.commit` | `gh pr merge <pr> --merge --delete-branch` | `tea pr merge <pr> --style merge`, then `forge.branch.delete` | `pull_request_write(method: "merge", merge_style: "merge", delete_branch: true)` |
-| `forge.branch.delete` | folded into `--delete-branch` | `tea pr clean <pr>`, or `git push <remote> --delete <branch>` | `delete_branch` |
+| `forge.pr.merge.squash` | `gh pr merge <pr> --squash` | `tea pr merge <pr> --style squash` | `pull_request_write(method: "merge", merge_style: "squash", delete_branch: false)` |
+| `forge.pr.merge.commit` | `gh pr merge <pr> --merge` | `tea pr merge <pr> --style merge` | `pull_request_write(method: "merge", merge_style: "merge", delete_branch: false)` |
+| `forge.branch.delete` | `git push <remote> --delete <branch>` | `tea pr clean <pr>`, or `git push <remote> --delete <branch>` | `delete_branch` |
 
 **Bodies go through a file** — PR bodies and comments (`forge.pr.create*`,
 `forge.issue.comment`). Write the text with the `Write` tool (a worker writes it in its own
@@ -180,6 +180,10 @@ cannot break it.
 
 **The merge rows are not for a batch member.** The PM merges a member only through
 `cards.py merge` (see *Never let a merge write its own commit message* below).
+
+**A merge deletes no branch.** The branch of a card is still checked out in its worktree. An
+integration branch can still be the base of an open pull request. Delete it later with
+`forge.branch.delete` (`issue-flow-pm`, Stage C2 steps 5 and 7).
 
 **Both merge rows are incomplete on purpose: always add the explicit message** (and check
 the branch afterwards) — see *Never let a merge write its own commit message* below. The
@@ -273,9 +277,12 @@ itself, and it deletes the member branch only after the merge is confirmed.
 
 | | CI-free result (a member into the integration branch) | CI-visible result (batch merge into dev) |
 |---|---|---|
-| GitHub | `cards.py merge` | `gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "" --delete-branch` |
-| Gitea | `cards.py merge` | `tea pr merge <pr> --style squash --title "<title> (#<pr>)" --message ""`, then `forge.branch.delete` |
-| Gitea MCP | none: `cards.py merge` needs the CLI | `pull_request_write(method: "merge", merge_style: "squash", title: "<title> (#<pr>)", message: "", delete_branch: true)` |
+| GitHub | `cards.py merge` | `gh pr merge <pr> --merge --subject "<title> (#<pr>)" --body "" --match-head-commit <sha>` |
+| Gitea | `cards.py merge` | `tea pr merge <pr> --style merge --title "<title> (#<pr>)" --message ""` |
+| Gitea MCP | none: `cards.py merge` needs the CLI | `pull_request_write(method: "merge", merge_style: "merge", title: "<title> (#<pr>)", message: "", delete_branch: false)` |
+
+A batch merges with a merge commit, because a squash loses the commit of each member. The squash form is
+for a standalone pull request, or for a project whose style demands it (`issue-flow-pm`, Stage C2 step 5).
 
 The pull request of a fix worker is not a member, and `cards.py merge` refuses it. Stage C2
 of the skill gives its merge call, with `[skip ci]` in the body.
@@ -720,7 +727,8 @@ The Gitea MCP's `pull_request_write` accepts two parameters with no `gh` equival
 both defeat gates this plugin exists to enforce:
 
 - **`force_merge: true`** merges with failing checks. The hard rule is *never merge with
-  red checks*. Do not pass it. A red check is a fix worker, never a flag.
+  red checks*. Do not pass it. A red check is a fix worker, never a flag. A red check whose CI never ran
+  has the local gate of `issue-flow-pm`, Stage C2 step 3, and no flag either.
 - **`merge_when_checks_succeed: true`** merges with no human at the gate. Under every
   `prAuthority` except `autonomous`, a human approving review is required, and this
   parameter removes the human. Do not pass it.
