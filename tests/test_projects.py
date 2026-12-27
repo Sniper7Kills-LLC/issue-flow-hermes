@@ -2057,6 +2057,11 @@ class BoardDisplayHere(Base):
         (folder / "board.json").write_text("{}")
         self.module = load_module()
 
+    def test_list_open_reads_the_file_without_a_process(self):
+        project, = self.ok("list", "--cards", "--open")["projects"]
+        self.assertEqual((project["cards"], project["openCards"]), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.calls(), [])
+
     def test_list_cards_and_show_start_no_hermes_process(self):
         listed = self.ok("list", "--parked")["projects"][0]
         self.assertEqual((listed["cards"], listed["parkedCards"]), (BOARD_COUNTS, [BOARD_SHOWN[2]]))
@@ -2130,6 +2135,18 @@ class OwnedElsewhereCards(RemoteBase):
         self.assertEqual((out["cards"], out["state"]["openCards"]), (None, None))
         self.assertEqual(self.boards_read(), [])
         self.assertEqual(self.ok("show", "--slug", "mine")["project"]["cards"], {"ready": 1})
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_list_open_adds_only_the_cards_of_this_machine(self):
+        self.fake_state(cards={"if-mine": [card(1, "blocked", 10, "WILL: Choose"), card(2, "running", 20)]})
+        expected = self.ok("list", "--cards")
+        for project in expected["projects"]:
+            self.assertNotIn("openCards", project)
+            project["openCards"] = None if project["slug"] == "widgets" else [
+                shown(2, "running", 20), shown(1, "blocked", 10, "WILL: Choose", "WILL")]
+        self.log.unlink()
+        self.assertEqual(self.ok("list", "--cards", "--open"), expected)
+        self.assertEqual(self.boards_read(), ["if-mine"])
         self.assertEqual(self.ssh_calls(), [])
 
     def test_list_parked_gives_the_parked_cards_of_the_projects_of_this_machine(self):

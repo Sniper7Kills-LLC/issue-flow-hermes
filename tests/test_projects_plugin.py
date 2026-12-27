@@ -1237,6 +1237,14 @@ class RpcTransport(PluginBase):
         if self.api.router is None:
             self.skipTest("fastapi is not installed: the routes are not built")
 
+    def test_open_requests_the_cards_with_the_counts(self):
+        with mock.patch.object(self.api, "projects_cli", return_value={"projects": []}) as cli:
+            for query, args in (("cards=true&open=true", ["list", "--cards", "--open"]),
+                                ("cards=true", ["list", "--cards"])):
+                self.assertEqual(self.api.dispatch("GET", "/projects?" + query, None), (200, {"projects": []}))
+                cli.assert_called_once_with(args, self.api.LIST_TIMEOUT)
+                cli.reset_mock()
+
     def test_dispatch_answers_like_the_http_route(self):
         try:
             from fastapi import FastAPI
@@ -1759,8 +1767,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.8.0")
-        self.assertIn('\nversion: "0.8.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.9.0")
+        self.assertIn('\nversion: "0.9.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest

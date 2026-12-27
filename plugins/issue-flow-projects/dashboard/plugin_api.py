@@ -434,12 +434,14 @@ def need_body(body):
 
 # ---- the routes' logic ---------------------------------------------------------------------
 
-def list_projects(cards=True, client=None):
+def list_projects(cards=True, client=None, include_open=False):
     args = ["list"]
     if client is not None:
         args += ["--client", need_name(client, "client")]
     if cards:
         args.append("--cards")
+        if include_open:
+            args.append("--open")
     return projects_cli(args, LIST_TIMEOUT)
 
 
@@ -1109,8 +1111,8 @@ else:
             raise HTTPException(status_code=error.status, detail=error.detail)
 
     @router.get("/projects")
-    def route_list(cards: bool = True, client: str = None):
-        return _call(list_projects, cards, client)
+    def route_list(cards: bool = True, client: str = None, open: bool = False):
+        return _call(list_projects, cards, client, open)
 
     @router.get("/clients")
     def route_clients():

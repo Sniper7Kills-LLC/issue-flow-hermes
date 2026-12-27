@@ -12709,7 +12709,7 @@ sections 12.21 and 12.42).
 to count the cards. `REMOTE_BOARD` did the same on the other machine. The board is a SQLite file already. Since the counts are fast, the page asks for
 the registry and the counts in one request (section 12.99).
 
-**What reads the file.** `list --cards`, `list --parked` and `show` for a board of this machine, and `remote-status` on the other machine
+**What reads the file.** `list --cards` (also with `--open`, 12.100), `list --parked` and `show` for a board of this machine, and `remote-status` on the other machine
 (`REMOTE_BOARD`, in the same one SSH call). The function is `board_file_rows`. `REMOTE_BOARD` holds its source, so both machines run the same code.
 
 **What keeps the command.** Each check that decides whether something may happen: `transfer` (`open_cards`) and `update` (`running_cards`, which
@@ -12977,7 +12977,57 @@ The plugin version is `0.8.0` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.100 The Projects page starts with what needs the operator
 
-Reserved for issue #214. Not built yet.
+Issue #214. The desktop app and the Webapp showed only counts for a board on this machine.
+The operator could not see which card needed an answer. On a phone the table put controls off the screen.
+The question about a move came after a long preview.
+
+**One read.** `GET /projects?cards=true&open=true` calls `list --cards --open`.
+For each project this adds `openCards` beside `cards`. It holds the objects of `cards` of `remote-status` (12.21), in the same order.
+The read for the counts gives both (12.98). When `cards` is null, `openCards` is null, also for a project on another machine.
+Without `open` the result stays the same. The number in `state.openCards` does not change.
+
+**Above all three tabs.** `Needs you (<n>)` lists each blocked `WILL:` card without its prefix, then `<project> on <machine>`.
+`OPS:` and `AIBOX:` stay in the project. An idea that waits for answers has `<idea>: <n> questions` or `<idea>: 1 question`, then `Idea`.
+Each line has `Answer` with the name `Answer: <title>` for a screen reader. It opens the idea or the project on its tab.
+For a card it puts the focus in the answer field. The field uses the draft of 12.99 and the route of 12.22 and 12.42.
+After an answer the line goes away without a reload.
+
+- All sources answered and the list is empty: `Nothing needs you.`
+- No answer yet: `Asking <machine>`.
+- Failed read: `<machine> did not answer. A question there can be missing here.` with `Retry`.
+- No saved owner: `This machine cannot read <machine>. A question there can be missing here.`
+
+`Running (<n>)` lists the title, `<project> on <machine>` and age of up to five cards in `running`, then `<n> more` for the rest.
+An empty list says `No card runs.` Here and below, `<machine>` is `this machine` or the name of the other machine.
+
+**Projects.** The tabs are `Projects`, `Ideas`, `Clients`. The page opens on `Projects` unless the registry has no project. Then it opens on `Ideas`.
+The head ends with `Refresh` and `Add project`. One line before them shows `Updating` once for all sources of 12.99.
+For failed reads it gives the names, the oldest time and one `Retry` for all.
+
+Each client has a heading `<client> (<n>)`. A line separates projects. Text and controls wrap even at 400 pixels.
+Each project has these parts in order, without empty parts:
+
+1. The name, `Runs on <machine>` and counts.
+2. The move and the owners (12.96, 12.106 and 12.109).
+3. `Waiting for you` with the parked cards and their answer fields, then cards that run or wait for review.
+4. The next step.
+5. `Repository`, `Folder`, `Board`, `Discord channel`, `Read at`.
+6. The PM digest.
+7. `Spec`, `Usage`, `Edit channel` and the move control of 12.96.
+8. `Manage`, closed at first, with `Remove` and its question (12.101).
+
+**Move.** The question and controls come first. The effect comes next:
+
+- `The PM on <machine> takes over. This machine then only shows the project.`
+- On return: `The PM of this machine takes over. <machine> then only shows the project.`
+- For files: `1 file that is not committed stays on the old machine.` or `<n> files that are not committed stay on the old machine.`
+- For `replaces`: `1 value on <machine> changes.` or `<n> values on <machine> change.`
+
+`What will happen` opens the whole preview. It starts open and closes for the question. A refusal stays open in full.
+After a failure or stop, the sentence of 12.96 and `Continue` come before the steps. `Message` opens the whole command message.
+
+**Tests.** `OwnedElsewhereCards` compares the whole list for both owners. `BoardDisplayHere` checks the file read without a process.
+`RpcTransport` checks the route with and without `open`.
 
 ### 12.101 The Projects page: the text of a remove, failed reads and the keyboard
 

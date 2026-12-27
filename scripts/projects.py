@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Registry of issue-flow projects: one clone, one Kanban board and one Discord channel each.
 
-    projects.py [--hermes-home DIR] list [--client C] [--cards] [--parked]
+    projects.py [--hermes-home DIR] list [--client C] [--cards [--open]] [--parked]
     projects.py [--hermes-home DIR] show --slug S
     projects.py [--hermes-home DIR] add --slug S --client C
                     (--path DIR | --clone URL [--dest DIR] | --create-repo [OWNER/]NAME [--visibility V]
@@ -1584,7 +1584,7 @@ def has_local_board(entry):
     return bool(entry.get("board")) and owner_of(entry) == "local"
 
 
-def with_cards(home, entries, parked=False):
+def with_cards(home, entries, parked=False, include_open=False):
     """The entries with `cards`, the counts by status. With `parked` also `parkedCards`, the blocked cards
     with a prefix, as `remote-status` shows them."""
     entries = [dict(e) for e in entries]
@@ -1593,6 +1593,8 @@ def with_cards(home, entries, parked=False):
                                 entries))
     for entry, (counts, cards) in zip(entries, results):
         entry["cards"] = counts
+        if include_open:
+            entry["openCards"] = cards
         if parked:
             entry["parkedCards"] = None if cards is None else [c for c in cards if c["parked"]]
     return entries
@@ -3911,8 +3913,9 @@ def with_state(entries):
 def cmd_list(home, args):
     entries = [dict(e, owner=owner_of(e), key=project_key(e)) for e in load_registry(home)["projects"]
                if not args.client or e.get("client") == args.client]
-    return {"projects": with_state(with_cards(home, entries, args.parked) if args.cards or args.parked
-                                   else entries)}
+    if args.cards or args.parked:
+        entries = with_cards(home, entries, args.parked, args.open)
+    return {"projects": with_state(entries)}
 
 
 def cmd_show(home, args):
@@ -8401,6 +8404,7 @@ def build_parser():
     p = command("list")
     p.add_argument("--client")
     p.add_argument("--cards", action="store_true")
+    p.add_argument("--open", action="store_true")
     p.add_argument("--parked", action="store_true")
     p = command("show")
     p.add_argument("--slug", required=True)
