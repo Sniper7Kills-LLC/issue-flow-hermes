@@ -2919,13 +2919,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       await report('10', worldOf('local', file(way, step, state), { lab: false, box: true }), [T2('box')], [[T2('box')], [MOVE, RUN_ON('box'), RUN_HERE]], [RUN_ON('box'), RUN_HERE])
     }
   }
-  for (const way of [out_, in_]) for (const [step, text] of [['inspect', INSPECT], ['push', way === out_ ? PUSH(HERE) : PUSH_IN]]) for (const silent of [null, HOLD]) {
+  const early = [[out_, 'inspect', INSPECT], [out_, 'push', PUSH(HERE)], [out_, 'take', TAKE(HERE, 'lab')], [in_, 'inspect', INSPECT], [in_, 'push', PUSH_IN]]
+  for (const [way, step, text] of early) for (const state of states) for (const silent of [null, HOLD]) {
     rows.push('6a')
     const world = worldOf('local', file(way, 'release', 'stopped'), { lab: silent })
     const h = await open(world)
     await click(CONTINUE); await serve(h, world)
-    world.move = file(way, step, 'failed'); await settlePost(h, refusal('projects.py: The whole reason.')); await serve(h, world)
-    is([at(step, 'failed'), BACK, text, TR], [CONTINUE, CLOSE], '6a')
+    world.move = file(way, step, state); await settlePost(h, state === 'failed' ? refusal('projects.py: The whole reason.') : offline()); await serve(h, world)
+    if (state === 'stopped') await poll(h, world)
+    is([at(step, state), BACK, text, TR], [CONTINUE, CLOSE], '6a ' + step)
     await click(CLOSE); is([TR], [SHOW, MOVE], '6a closed')
   }
   for (const [row, way, move, name, from] of [['11', in_, doneIn, HERE, 'lab'], ['20', out_, doneOut, 'lab', HERE]]) for (const owned of [true, false, null, HOLD]) {
@@ -3553,6 +3555,12 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await refresh(h, world); is([at('push', 'failed'), BACK, push, TR], [CONTINUE, CLOSE])
     // A list of machines that cannot be read again changes nothing.
     world.machines = offline(); await refresh(h, world); is([at('push', 'failed'), BACK, push, TR], [CONTINUE, CLOSE]); world.machines = machines
+    if (way === out_) {
+      await again('take', null, [TAKE(HERE, 'lab'), TR])
+      await again('take', true, [TAKE(HERE, 'lab'), T2('lab')])
+      await again('take', false, [TAKE(HERE, 'lab')]); await again('take', null, [TAKE(HERE, 'lab')])
+      await again('release', null, [TR])
+    }
     await again('inspect', true, [INSPECT, T2('lab')])
     await again('inspect', null, [INSPECT, TR])
     // After an answer that denies the owner, only a new stop in release brings the sentence back.

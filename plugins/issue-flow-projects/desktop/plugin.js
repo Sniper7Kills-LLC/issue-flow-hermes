@@ -2020,7 +2020,7 @@ function moveView({ slug, owner, move, hidden, released, answers, machines }) {
       if (hidden) say(TWO_OWNERS)
       return view
     }
-    if ((step === 'inspect' || step === 'push') && ended && released === other && !answers.has(other)) say(TWO_OWNERS)
+    if (ended && released === other && !answers.has(other)) say(TWO_OWNERS)
     twins(id => saved(id) ? { on: id, here: id } : {})
     if (!view.report && machines && machines.length) view.usual = 'Move to another machine'
     return view

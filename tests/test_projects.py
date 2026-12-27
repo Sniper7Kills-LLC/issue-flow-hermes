@@ -1321,6 +1321,24 @@ class Machines(RemoteBase):
         self.machines(named_local)
         self.assertEqual(self.ok("machines"), {"machines": []})
 
+    def test_lists_exactly_the_saved_machines_that_a_transfer_accepts(self):
+        # The page offers a move to each machine of this list (contract 12.96).
+        invalid = "projects.py: machine id {!r} is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{{0,63}}\n"
+        long_host = "h" * 65           # an entry without an id gets its host as the id
+        refused = {"_lab": invalid, "my box": invalid, long_host: invalid,
+                   "local": "projects.py: no saved SSH machine {!r} on this host\n"}
+        self.machines(*(dict(self.BOX, id=name) for name in refused if name != long_host),
+                      {"kind": "ssh", "host": long_host}, self.BOX)
+        self.assertEqual(self.ok("machines"), {"machines": [
+            {"id": "thebeast", "label": "The Beast", "host": "10.0.0.2"}]})
+        for name, text in refused.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.fails("transfer", "--slug", "widgets", "--to", name), text.format(name))
+        self.assertFalse(self.ssh_log.exists())
+        module = load_module()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(module.saved_machine(self.home, "thebeast")["host"], "10.0.0.2")
+
 
 class RemoteSsh(RemoteBase):
     OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10"]

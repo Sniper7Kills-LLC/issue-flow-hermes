@@ -2230,8 +2230,9 @@ another machine owns. The board of the same name on this machine is the old one.
 **`machines`.** It prints `{"machines": [{"id", "label", "host"}]}`: one object for each entry of
 `load_machines` (section 12.20). It never prints the user, the port, the key path or the path of
 `hermes`. An entry with a host or a user that starts with `-` or holds a space is left out. With no
-file, or a file that cannot be read, the list is empty. An entry with the id `local` is left out, too,
-because `local` is the name of this machine (section 12.96).
+file, or a file that cannot be read, the list is empty. An entry that `transfer` refuses by its id is left
+out, too: the id `local`, which is the name of this machine, and an id that `check_machine` refuses
+(section 12.96).
 
 **SSH.** One function, `remote_json(machine, script, request, timeout=None)`, runs a Python script on
 a saved machine and returns its JSON answer. The argument list is, in this order:
@@ -12231,7 +12232,7 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
 | 4 | running, the connection is lost | any | the last known steps and the sentence of point 1. No other control |
 | 5 | `inspect`, `push`, failed or stopped, each direction | does not count as owner, or is silent | the report. For `inspect`: `This run changed nothing.` For `push` out: the text of 12.92. For `push` in: `This run changed no owner. Some branches can be on GitHub already.` |
 | 6 | the same, or `take` out | counts as owner | the report, and T2 |
-| 6a | `inspect` or `push` failed after a stop in `release` that this page saw | silent | the report and TR, as in 12.92 |
+| 6a | `inspect`, `push` or `take` out, failed or stopped after a stop in `release` that this page saw | silent | the report and TR, as in 12.92 |
 | 7 | `take` in, failed or stopped | counts as owner, or is silent | the report with TR. No usual control |
 | 8 | `take` out, failed or stopped | does not count as owner, or is silent | the report with the text of 12.92 for `take` |
 | 9 | `release`, each direction, failed or stopped | counts as owner, or is silent | the report with TR. No usual control |
@@ -12285,9 +12286,11 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 
 `saved_machine` refuses `Continue` when the machine is not saved any more. The page still offers it (point 9), because the refusal says what to do.
 
-`saved_machine` also refuses a saved machine with the id `local`, because `local` is the name of this machine everywhere. So the command `machines`
-(12.21) leaves that id out, and the page offers no move to it. Before, the page offered `Move to another machine` for it, and each move ended with
-`no saved SSH machine 'local' on this host`.
+`transfer` refuses some saved machines by their id. `local` is the name of this machine everywhere. The registry cannot store an owner whose id
+`check_machine` refuses, for example `_lab` or `my box`. The function `transfer_machines` of `projects.py` leaves both kinds out. The command
+`machines` (12.21) and `saved_machine` both use it, so the page offers no machine that `saved_machine` refuses. Before, the page offered
+`Move to another machine` for such a machine, and each move ended with `no saved SSH machine 'local' on this host` or with
+`machine id '_lab' is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{0,63}`. The command `transfer` still gives these texts.
 
 #### Tests
 
@@ -12300,7 +12303,8 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 - **The age of an answer:** an answer `owned: false` from before a stop in `release`, held back until after it. The page saw the stop, or finds it
   after a reload during `take`. Then a `Continue` fails in `inspect`. In both directions, up to the next answer. Four old moves ask one machine
   one after the other.
-- **Row 6a:** what keeps TR and what ends it, also when the list of machines cannot be read again.
+- **Row 6a:** what keeps TR and what ends it, for `inspect`, `push` and `take` out, also when the list of machines cannot be read again. Before,
+  the row said nothing on two owners after a `Continue` that failed in `take` out.
 - **Point 1:** a lost POST with a move that goes on to its success; a lost POST before the move started, with a 410; a lost status request in a move
   that the page found; a refusal that is a failure at once.
 - **Point 2:** a reload after `Close`; a later `at`; a storage that fails, keeps no change or has a wrong value.
@@ -12340,7 +12344,9 @@ All cases for the rules:
   the list during a request; a request whose answer never comes while the file has the end.
 - **`Refresh` without the registry:** each saved machine is asked once, and its new answer is in the row.
 
-`tests/test_projects.py` `Machines` checks that `machines` leaves out a saved machine with the id `local`, beside another one and alone.
+`tests/test_projects.py` `Machines` checks that `machines` leaves out a saved machine with the id `local`, beside another one and alone. It also
+saves `_lab`, `my box`, `local`, a host of 65 characters without an id, and a good machine. `machines` gives only the good one, and `transfer`
+refuses each of the others with its whole text.
 
 The plugin version does not change: 12.91 raised it for this epic.
 
@@ -12443,7 +12449,8 @@ If this machine and another one count as owner, the row can have these texts and
 
 While the question on the owner or the preview is open, the first text stays above it. The other controls of a move are not there.
 
-After a failure or stop in `release`, a `Continue` can fail in an earlier step while the other machine does not answer.
+After a failure or stop in `release`, a `Continue` can fail in an earlier step (`inspect`, `push`, or `take` out) while the other machine does not
+answer.
 The row then keeps `Both machines count as owner now. Continue soon, so that only one PM works.`
 It goes away when a move succeeds, when the other machine answers, or when the registry names another machine as the owner.
 If the answer says that the other machine owns the project, the row shows the texts above instead.
