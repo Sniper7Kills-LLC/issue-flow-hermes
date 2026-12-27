@@ -1785,15 +1785,16 @@ class DashboardOwner(unittest.TestCase):
                      "discordChannel": None, "forge": {"type": "github", "owner": "acme", "repo": slug},
                      "cards": {"ready": 2}}, **more)
 
-    def show(self, *projects, versions=(None,), usage=None):
+    def show(self, *projects, versions=(None,), usage=None, machines=()):
         driver = ROOT / "tests" / "fixtures" / "projects" / "dashboard" / "driver.js"
         r = subprocess.run(["node", str(driver), str(DASH / "dist" / "index.js"), json.dumps(projects),
-                            json.dumps(versions), json.dumps(usage)], capture_output=True, text=True, timeout=60)
+                            json.dumps(versions), json.dumps(usage), json.dumps(machines)],
+                           capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         return json.loads(r.stdout)
 
     def shown(self, slug, name=None, counts="ready 2", actions="Edit channel Usage Remove", buttons=None):
-        return {"cells": [name or slug, f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
+        return {"cells": [name or slug + " Runs on this machine", f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
                 "buttons": self.BUTTONS if buttons is None else buttons}
 
     def test_a_project_of_another_owner_has_its_name_only(self):
@@ -1804,7 +1805,12 @@ class DashboardOwner(unittest.TestCase):
         ], "lines": [self.LINE]}])
         self.assertNotIn("Next step", out["text"])
 
-    def test_a_page_with_local_projects_only_is_as_before(self):
+    def test_a_saved_machine_adds_the_move_sentence_without_a_move_button(self):
+        out = self.show(self.row("widgets"), machines=[{"id": "thebeast", "label": "The Beast"}])
+        self.assertEqual(out["tables"], [{"rows": [self.shown("widgets")], "lines": [
+            self.LINE + " To move a project, open the Projects page of the desktop app or the Webapp."]}])
+
+    def test_local_projects_without_a_saved_machine_have_no_note(self):
         out = self.show(self.row("widgets", owner="local"), self.row("older", cards=None))
         self.assertEqual(out["tables"], [{"rows": [
             self.shown("widgets"), self.shown("older", counts="unavailable")], "lines": []}])
@@ -1837,7 +1843,7 @@ class DashboardOwner(unittest.TestCase):
         self.assertEqual(len(loads), len(VERSION_ANSWERS))
         for number, (load, answer, notices) in enumerate(zip(loads, VERSION_ANSWERS, VERSION_NOTICES, strict=True)):
             with self.subTest(answer):
-                self.assertEqual(load["asked"], ["/version", "/projects?cards=false", "/projects?cards=true"])
+                self.assertEqual(load["asked"], ["/version", "/machines", "/projects?cards=false", "/projects?cards=true"])
                 head, *shown, table = load["blocks"][:len(notices) + 2]
                 self.assertEqual((head["type"], table["type"]), ("Card", "Card"))
                 self.assertTrue(head["text"].startswith("Projects Refresh "), head)
@@ -1874,7 +1880,7 @@ class Bundle(unittest.TestCase):
         self.assertTrue(paths)
         self.assertIn('var API = "/api/plugins/issue-flow-projects";', self.js)
         for path in paths:
-            self.assertTrue(path.startswith("/projects") or path == "/version", path)
+            self.assertTrue(path.startswith("/projects") or path in ("/version", "/machines"), path)
 
     @unittest.skipUnless(shutil.which("node"), "node is not on PATH: the syntax check is skipped")
     def test_node_check(self):
@@ -1929,6 +1935,10 @@ class Bundle(unittest.TestCase):
         self.assertLessEqual(set(out["used"]["utils"]), SDK_UTILS)
         self.assertIn("SDK.fetchJSON(", self.js)
         self.assertIn("Card", out["used"]["components"])
+
+    def test_the_project_table_scrolls_inside_a_narrow_page(self):
+        self.assertTrue('className: "ifp-projects-scroll"' in self.js)
+        self.assertRegex(self.css, r"\.ifp-projects-scroll\s*\{[^}]*overflow-x: auto;")
 
     def test_style_uses_theme_variables_for_colours(self):
         self.assertIn("var(--color-border)", self.css)
@@ -2089,6 +2099,8 @@ class DesktopHalf(unittest.TestCase):
             seen.add((method, path))
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
                                 ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
+                                ("POST", "/projects/{}/transfer"), ("GET", "/projects/{}/transfer"),
+                                ("POST", "/projects/{}/owner"), ("GET", "/machines/{}/projects"),
                                 ("GET", "/projects/{}/remote"), ("GET", "/projects/{}/parked/{}"),
                                 ("POST", "/projects/{}/parked/{}/answer"),
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
@@ -2165,12 +2177,21 @@ class DesktopHalf(unittest.TestCase):
         self.check_idea_challenger()
         self.check_transport()
         self.check_version()
+        self.check_move_table()
         self.assertEqual(self.sc["ownership"], {
-            "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": 0},
-            "remote": {"buttons": ["Spec"], "next": False, "owner": 1},
+            "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": ["Runs on this machine"]},
+            "remote": {"buttons": ["Spec"], "next": False, "owner": ["Runs on thebeast"]},
         })
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
+
+    def check_move_table(self):
+        """Contract 12.96: the driver asserted each case of the table. This says that no row was left out, here and in the contract."""
+        rows = {str(n) for n in range(1, 23)} | {"6a"}
+        self.assertEqual(set(self.sc["moveTable"]), rows)
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        section = contract.split("\n### 12.96 ", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(set(re.findall(r"(?m)^\| (\d+a?) \|", section)), rows)
 
     def check_version(self):
         """Contract 12.68: the notices stand between the head of the panel and the list, the line at its foot."""
@@ -2830,7 +2851,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["projectsTabs"], [["Ideas", False], ["Projects", True], ["Clients", False]])
         self.assertEqual(t["clientsTabs"], [["Ideas", False], ["Projects", False], ["Clients", True]])
         self.assertEqual(t["panelsProjects"], [["ifp-panel-ideas", "none"], ["ifp-panel-projects", "flex"], ["ifp-panel-clients", "none"]])
-        self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (0, 0, 0), "a tab change starts no request")
+        self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (4, 0, 4),
+                         "Projects reads the saved machines and the last move of its three projects each time")
         self.assertEqual(t["toIdeas"], [["GET", "/ideas/one"], ["GET", "/ideas/two"]], "except the state reads of the Ideas tab, when it shows")
         self.assertEqual(t["readsWhileHidden"], 0, "no state read while the Ideas tab is not shown")
         self.assertEqual(t["readsAfterShown"], ["/ideas/one", "/ideas/two"])
@@ -3017,11 +3039,15 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(steps["mounted"]["calls"][0][:2], ["GET", "/clients/full"])
         self.assertEqual([c[1] for c in steps["mounted"]["calls"]], ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version"])
         self.assertIn("Loading the registry", steps["mounted"]["text"])
+        for label in ("mounted", "registry", "counts"):    # the sentence at the top of the tab (contract 12.98)
+            self.assertIn("Registry, boards and Discord channels of issue-flow. Cards by status come from each board.",
+                          steps[label]["text"])
+            self.assertNotIn("up to a minute", steps[label]["text"])
         for label in ("registry", "registry-later"):       # registry visible, counts still being read
             text = steps[label]["text"]
             self.assertEqual([c[1] for c in steps[label]["calls"]],
                              ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version", "/projects?cards=true", "/discord/channels",
-                              "/projects/widgets/pm-session", "/projects/gadgets/pm-session", "/projects/zed/pm-session"])
+                              "/machines", *(f"/projects/{slug}/{what}" for slug in ("widgets", "gadgets", "zed") for what in ("transfer", "pm-session"))])
             self.assertNotIn("Loading card counts", text, "the row text says it; the header does not repeat it")
             for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
                          "if-widgets", "123456789012345678"):
@@ -3268,8 +3294,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(n["lookupsBeforeRegistry"], 0, "after the registry, not with it")
         self.assertEqual(n["afterRegistry"], [["GET", "/projects?cards=false", None, 60000], ["GET", "/projects?cards=true", None, 200000],
                                               ["GET", "/discord/channels", None, 130000],
-                                              ["GET", "/projects/widgets/pm-session", None, 60000],
-                                              ["GET", "/projects/gadgets/pm-session", None, 60000]])
+                                              *(["GET", f"/projects/{slug}/{what}", None, ms] for slug in ("widgets", "gadgets")
+                                                for what, ms in (("transfer", 200000), ("pm-session", 60000)))])
         self.assertTrue(n["idsWhileLoading"])
         self.assertTrue(n["listDone"], "the list does not wait for the names")
         self.assertEqual(n["titled"], [["#widgets", "600000000000000002"]], "#name, the id as title")
