@@ -1004,7 +1004,7 @@ class PmRunRulesTest(TextCase):
 
     def test_40_an_epic_with_open_steps_on_a_real_machine_stays_open(self):
         self.assert_rules(between(self.gate, "6. **Close member issues.**", "7. "), [
-            "the epic closes when its last child does, except an epic that stays open (below).",
+            "The epic closes when its last child does, except an epic that stays open (below).",
             "**An epic with a criterion that only a real machine can show stays open.** Give it "
             "`status:blocked` and a comment that lists the open steps.",
             "When Stage D uses the epic, set this label after the deploy is verified. Never set it "
