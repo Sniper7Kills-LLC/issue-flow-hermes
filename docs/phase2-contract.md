@@ -2731,8 +2731,8 @@ the tab asks again, and what the row shows during a read and after a failed one.
   `GET /projects/{slug}/digest` (12.99). It opens in place with its text, `updatedAt` and a link with
   the label `Open issue`. If the digest cannot be read, the source line shows the error (12.100).
 
-If `ok` is false, the source line shows `<owner> did not answer: <error>`, or `Offline. Last checked <time>.`
-with the last answer. `Retry` repeats the failed requests (12.100).
+If `ok` is false, the title of the board name gives `<owner> did not answer: <error>`.
+The source line gives the oldest time of the kept answers. `Retry` repeats the failed requests (12.100).
 
 Open a parked card to ask `GET /projects/{slug}/parked/{card}` (12.22). The page shows
 the body and comments as plain text. Every kind has an answer box with the label `Your answer`
@@ -12832,13 +12832,12 @@ Section 12.101 adds two sources, the clients and the settings, and one answer th
 | 5 | there | the read failed | the answer, and `Offline. Last checked <time>.` with `Retry` |
 
 - Section 12.100 puts the states in one line before `Refresh`. It shows `Updating` once and one `Retry` for the failed sources.
-  The names precede the errors below, except where the error already names the source.
+  In rows 2 and 5, `No answer:` precedes the names instead of the errors or `Offline.` Each name has the error in its title.
 - `<time>` is the time of the last good answer of this source, in UTC, for example `2026-12-27T10:00:00Z`. For a board it is `fetchedAt`. In row 5 it
   takes the place of `Read at <time>`. For several failures the line shows the oldest time. The title gives the errors.
 - The errors of row 2:
   - The list: the reason. When only the counts cannot be read: `Card counts could not be read: <reason>`.
-  - The machines: `The list of machines could not be read.` It has no name before it, and the reason is its title. It stands in row 5, too, before `Offline.`
-  - The channel names: `Channel names: <reason>`.
+  - The machines and the channel names: the reason (12.100).
   - A board: `<owner> did not answer: <reason>`. An answer with `ok: false` is a failed read.
   - A digest: `PM digest: <reason>`, for example `PM digest: the forge is gitea`.
 - A repository without a digest gives an answer: `This repository has no PM digest.`
@@ -13014,9 +13013,10 @@ An empty list says `No card runs.` Here and below, `<machine>` is `this machine`
 The head ends with `Refresh` and `Add project`. One line before them shows `Updating` once for all sources of 12.99.
 For failed reads it gives the names and one `Retry` for all. The names are `Projects`, `Machines`, `Channel names`,
 `Board <project>` and `PM digest <project>` for an open digest. The first read shows `<name>: loading…`.
-The first failure shows `<name>: <reason>`. For machines it says `The list of machines could not be read.`
-For kept answers it lists the names and says `Offline. Last checked <time>.` once with the oldest time.
-The title gives the reasons. `Retry` asks only the failed sources.
+The line includes `Settings` on failure. It says `No answer: <name>, <name>.` Each name has its reason in its title.
+For kept answers it adds `Last checked <oldest time>.` Without a kept answer it gives no time.
+One `Retry` asks only the failed sources. The driver checks the titles, the time and the requests, including settings.
+The board failure, counts, backend errors, channel names and settings cases now check the reasons in the titles.
 
 Each client has a heading `<client> (<n>)`. A line separates projects. Text and controls wrap even at 400 pixels.
 Each project has these parts in order, without empty parts:
@@ -13108,7 +13108,7 @@ The page reads both when it opens, with `Refresh` and after a write, as before. 
 
 - **Clients.** The state stands in the Clients panel. `No client yet. …` is there only when a good read gave no client. During the first read the
   panel says `Clients: loading…`.
-- **Settings, Projects tab.** The state stands in the box of `Refresh`, and only after a failed read: `Settings: <reason>` and `Retry`.
+- **Settings, Projects tab.** After a failed read, `Settings` shares the source line and its `Retry` (12.100).
 - **Settings page.** It reads the settings each time it opens. While they load it says `Loading the settings…`. After a failed read it says
   `Settings: <reason>` with `Retry`, or `Offline. Last checked <time>.` with `Retry` after an older good read. `Retry` takes the place of
   `Try again`.

@@ -528,8 +528,8 @@ entry and its Discord binding: the repository, the clone and the Discord channel
 The page keeps the last answer of each read and shows it at once. It never empties a row to read it again:
 
 - **Updating** means that the answer on the page is the last one, and a new read runs.
-- **Offline. Last checked `<time>`.** means that the last read failed. The page shows the answer of that time. Point at the
-  text to see the reason. The line before **Refresh** names the failed sources and shows the oldest time.
+- **No answer:** names the sources that failed, including settings. Point at each name to see the reason.
+  If the page kept an answer, **Last checked** gives the oldest time of those answers.
   Its **Retry** reads only those sources again.
 - **Refresh** reads everything. A return to the tab reads only what is 30 seconds old or older.
 - **PM digest** on a project of another machine is closed. The page reads it from GitHub when you open it.

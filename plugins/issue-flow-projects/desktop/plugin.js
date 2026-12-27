@@ -3548,30 +3548,28 @@ function useRemoteSources(api, projects, withDigests) {
   return sources
 }
 
-function ProjectSources({ api, list, machines, channels }) {
+function ProjectSources({ api, list, machines, channels, settings }) {
   const remote = useRemoteSources(api, list.answer, true)
   const sources = [['Projects', list], ['Machines', machines], ['Channel names', channels],
-    ...remote.filter(([, source, digest]) => !digest || source.open)]
-  const failed = [], reasons = [], states = []
+    ['Settings', settings], ...remote.filter(([, source, digest]) => !digest || source.open)]
+  const failed = [], states = []
   let oldest = null, updating = false
   for (const [name, source] of sources) {
     if (source.run) {
-      if (source.at === null) states.push(span(S.quiet, name + ': loading…'))
-      else updating = true
+      if (source.at !== null) updating = true
+      else if (source !== settings) states.push(span(S.quiet, name + ': loading…'))
     } else if (source.error) {
-      failed.push(source)
-      if (source === machines) states.push(h('span', { title: source.error }, 'The list of machines could not be read.'))
-      else states.push(span(S.quiet, name + ':'))
-      if (source.at !== null) {
-        reasons.push(source.error)
-        if (!oldest || source.at < oldest.at) oldest = source
-      } else if (source !== machines) states.push(h(ErrorBox, { text: source.error }))
+      failed.push([name, source])
+      if (source.at !== null && (!oldest || source.at < oldest.at)) oldest = source
     }
   }
   return h('div', { id: 'ifp-sources', style: S.row }, ...states,
     updating ? span(S.quiet, 'Updating') : null,
-    oldest ? h('span', { title: reasons.join('\n') }, 'Offline. Last checked ' + oldest.time + '.') : null,
-    failed.length ? sbtn('Retry', () => failed.forEach(source => readSource(source))) : null)
+    failed.length ? h('span', { role: 'status', style: S.problem }, 'No answer: ',
+      ...failed.map(([name, source], i) => h('span', { key: name, title: source.error, tabIndex: 0 },
+        name + (i === failed.length - 1 ? '.' : ', ')))) : null,
+    oldest ? span(S.quiet, 'Last checked ' + oldest.time + '.') : null,
+    failed.length ? sbtn('Retry', () => failed.forEach(([, source]) => readSource(source))) : null)
 }
 
 function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves, answerCard, answerIdea }) {
@@ -3892,12 +3890,11 @@ function ProjectsPage({ api }) {
           S.row,
           span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.'),
           selected ? sbtn('Show all projects', () => setSelected('')) : null,
-          h(ProjectSources, { api, list, machines, channels }),
+          h(ProjectSources, { api, list, machines, channels, settings: settingsSource }),
           sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest(true) }, loading),
           btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))
         ),
-        moves.oldBackend && !saysOldBackend ? h(ErrorBox, { text: OLD_BACKEND }) : null,
-        settingsSource.error ? h(SourceState, { source: settingsSource, label: 'Settings' }) : null
+        moves.oldBackend || saysOldBackend ? h(ErrorBox, { text: OLD_BACKEND }) : null
       ),
       ...noticesOf(version).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
       added

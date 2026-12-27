@@ -3137,24 +3137,23 @@ class DesktopHalf(unittest.TestCase):
         fail = {s["label"]: s["text"] for s in self.sc["countsFail"]["steps"]}
         self.assertNotIn("unavailable", fail["before"])
         self.assertIn("unavailable", fail["after"])
-        self.assertIn("Card counts could not be read: projects.py did not finish in 180 seconds", fail["after"])
+        self.assertEqual(self.sc["countsFail"]["reasons"], ["Card counts could not be read: projects.py did not finish in 180 seconds"])
         self.assertIn("widgets", fail["after"], "the registry stays on screen")
 
     def check_errors(self):
         f = self.sc["failures"]
-        self.assertIn("projects.py is not installed at /h/issue-flow/projects.py; run install.sh --dashboard-plugin", f["http"]["text"])
-        self.assertNotIn('{"detail"', f["http"]["text"])
-        self.assertIn("Plugin not found", f["notMounted"]["text"])
+        self.assertEqual(f["http"]["reasons"], ["projects.py is not installed at /h/issue-flow/projects.py; run install.sh --dashboard-plugin"])
+        self.assertIn("Plugin not found", f["notMounted"]["reasons"][0])
         self.assertIn("plugins enable issue-flow-projects", f["notMounted"]["text"])
-        self.assertIn("Hermes API returned HTML", f["plain"]["text"])
-        self.assertIn("No answer within 60 seconds", f["aborted"]["text"])
-        self.assertIn("just a string", f["string"]["text"])
-        self.assertIn("desktop bridge unavailable", f["syncThrow"]["text"])
+        self.assertIn("Hermes API returned HTML", f["plain"]["reasons"][0])
+        self.assertIn("No answer within 60 seconds", f["aborted"]["reasons"][0])
+        self.assertEqual(f["string"]["reasons"], ["just a string"])
+        self.assertIn("desktop bridge unavailable", f["syncThrow"]["reasons"][0])
         for name, value in f.items():
             self.assertNotIn("loading…", value["text"], name)
         partial = self.sc["partial"]["text"]
         self.assertIn("Clients: clients are broken", partial)
-        self.assertIn("Settings: settings are broken", partial)
+        self.assertEqual(self.sc["partial"]["reasons"], ["settings are broken"])
         self.assertIn("widgets", partial, "a failing part leaves the others")
 
     def check_actions(self):
@@ -3380,7 +3379,8 @@ class DesktopHalf(unittest.TestCase):
         f = self.sc["channelNamesFail"]["text"]
         self.assertIn("600000000000000002", f)
         self.assertNotIn("#widgets", f)
-        self.assertIn("Channel names: DISCORD_BOT_TOKEN is not set Retry", f, "a failed read has its reason and a control (contract 12.99)")
+        self.assertIn("No answer: Channel names. Retry", f)
+        self.assertEqual(self.sc["channelNamesFail"]["reasons"], ["DISCORD_BOT_TOKEN is not set"])
         self.assertIn("no cards", f)
 
     def check_spec_control_and_view(self):
