@@ -1,4 +1,5 @@
-"""Tests for `projects.py transfer` (contract section 12.23), its state and `machine-projects` (section 12.91).
+"""Tests for `projects.py transfer` (contract section 12.23), its state and `machine-projects` (section 12.91), and
+`remove` and `set` during a move (section 12.95).
 
 Two temporary Hermes homes stand for two machines: `here` runs the command, and the fake `ssh`
 (tests/fixtures/projects/ssh) runs the other half with the home `box`. Each home has its own copy of the state
@@ -197,7 +198,7 @@ class TransferBase(Base):
         ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
         out = dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
                     "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
-                    "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN},
+                    "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN}, "replaces": [],
                     "gateway": {"source": GATEWAY, "target": GATEWAY},
                     "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
         # No machine here has a token. So the target says that it did not describe the channel
@@ -1218,7 +1219,7 @@ class DryRun(TransferBase):
                 "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
                 "left": {"dirty": [{"worktree": str(self.repo), "files": ["notes.txt"]}], "detached": [],
                          "cards": OPEN},
-                "warnings": []})
+                "replaces": [], "warnings": []})
             self.assertEqual(self.photo(), before)
 
     def test_refuses_as_a_real_run_does(self):
@@ -1226,6 +1227,115 @@ class DryRun(TransferBase):
         self.commit()
         self.refuses("branch main is ahead of origin/main by 1 commit(s); a transfer never pushes the default branch",
                      "--dry-run")
+
+
+NEW = {"client": "acme", "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}      # what the source has
+
+
+class Replaces(TransferBase):
+    """Contract 12.95: the output names what `take` writes over in an entry of the target."""
+
+    def values(self, side):
+        return {field: self.entry(side)[field] for field in NEW}
+
+    def names(self, *replaces, new=NEW, **changes):
+        """The whole output of a dry run and then of a real run has these (field, old, new). The entry gets `new`."""
+        replaces = [{"field": field, "old": old, "new": value} for field, old, value in replaces]
+        ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
+        before = self.photo()
+        self.assertEqual(self.transfer("--dry-run"), {
+            "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
+            "left": {"dirty": [], "detached": [], "cards": OPEN}, "replaces": replaces, "warnings": []})
+        self.assertEqual(self.photo(), before)
+        out = self.transfer()
+        changes.setdefault("target", {"path": str(self.copy), "board": "if-widgets",
+                                      "created": {"clone": False, "board": False}})
+        self.assertEqual(out, self.expected(replaces=replaces, **changes))
+        stored = json.loads((self.here.home / "issue-flow" / "transfers" / "widgets.json").read_text())
+        self.assertEqual((stored["state"], stored["result"]), ("done", out))
+        self.assertEqual(self.values(self.target), new)
+
+    def test_three_fields_of_a_target_that_is_an_owner_too(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before(CHANNEL2, client="old", notifyTarget="telegram:9", owner="local")
+                self.names(("client", "old", "acme"), ("discordChannel", CHANNEL2, CHANNEL),
+                           ("notifyTarget", "telegram:9", f"discord:{CHANNEL}"))
+
+    def test_one_field(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before(client="old")
+                self.names(("client", "old", "acme"))
+
+    def test_equal_values(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before()
+                self.names()
+
+    def test_a_target_without_an_entry(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.names(target={"path": str(self.copy), "board": "if-widgets", "created": self.created()})
+
+    def test_no_value_on_the_target(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before()
+                self.on(self.target, "set", "--slug", "widgets", "--owner", "local")
+                self.on(self.target, "set", "--slug", "widgets", "--discord-channel", "none")
+                self.names(("discordChannel", None, CHANNEL), ("notifyTarget", None, f"discord:{CHANNEL}"))
+
+    def test_no_value_on_the_source(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before()
+                self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+                self.no_channel = True
+                # The channel leaves the list of the ignored ones on the target.
+                self.names(("discordChannel", CHANNEL, None), ("notifyTarget", f"discord:{CHANNEL}", None),
+                           new={"client": "acme", "discordChannel": None, "notifyTarget": None},
+                           gateway={"source": None, "target": GATEWAY})
+
+    def test_an_entry_that_is_kept(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.transfer()
+                self.on(self.target, "set", "--slug", "widgets", "--discord-channel", CHANNEL2, "--client", "globex")
+                entry = self.entry(self.target)
+                self.assertEqual(self.transfer("--dry-run")["replaces"], [])
+                self.assertEqual(self.transfer()["replaces"], [])
+                self.assertEqual(self.entry(self.target), entry)
+
+    def test_an_older_script_on_the_other_machine(self):
+        line = '"values": taken_values(entry)'       # one in the answer of each side
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                script = self.box.home / "issue-flow" / "projects.py"
+                text = script.read_text()
+                self.assertEqual(text.count(line), 2)
+                script.write_text(text.replace(line, '"other": None'))
+                self.had_before(CHANNEL2, client="old")
+                self.names()
+                self.assert_moved()
+
+    def test_no_output_names_another_project_of_the_target(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.had_before(client="old")
+                file = self.target.home / "issue-flow" / "projects.json"
+                data = json.loads(file.read_text())
+                data["projects"].append(dict(data["projects"][0], slug="hidden-slug", client="hidden-client",
+                                             path="/hidden", board="if-hidden", discordChannel=CHANNEL2,
+                                             notifyTarget=f"discord:{CHANNEL2}"))
+                file.write_text(json.dumps(data))
+                for extra in (["--dry-run"], []):
+                    r = self.cli(*self.args, *extra)
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    self.assertEqual(json.loads(r.stdout)["replaces"], [{"field": "client", "old": "old", "new": "acme"}])
+                    self.assertNotIn("hidden", r.stdout)
+                    self.assertNotIn(CHANNEL2, r.stdout)
 
 
 class Usage(TransferBase):
@@ -1527,6 +1637,94 @@ class OneMoveAtATime(MoveBase):
             with mock.patch.object(module.time, "sleep", lambda seconds: fcntl.flock(handle, fcntl.LOCK_UN)), \
                     module.transfer_lock(self.here.home, "widgets"):
                 pass
+
+
+RUNS = "projects.py: a transfer of project 'widgets' runs already\n"
+CHANGES = (["remove"], ["remove", "--archive-board"], ["set", "--owner", "local"], ["set", "--owner", "aibox"],
+           ["set", "--client", "globex"], ["set", "--discord-channel", CHANNEL2], ["set", "--discord-channel", "none"],
+           ["set", "--notify-target", "telegram:9"])
+
+
+class ChangesDuringAMove(MoveBase):
+    """Contract 12.95: `remove` and `set` look at the lock of a move."""
+
+    def lock(self):
+        return self.here.home / "issue-flow" / "transfer-widgets.lock"
+
+    def test_each_change_is_refused_and_the_move_goes_to_its_end(self):
+        for way in self.both_ways():
+            discord = FakeDiscord()
+            self.addCleanup(discord.stop)
+            token = {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": discord.url}
+            first = self.begin_move()
+            before, calls = self.photo(), self.calls()
+            for command, *options in CHANGES:
+                with self.subTest(way=way, command=command, options=options):
+                    r = self.cli(command, "--slug", "widgets", *options, env=token)
+                    self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", RUNS))
+                    self.assertEqual(self.photo(), before)
+                    self.assertEqual((self.calls(), discord.calls()), (calls, []))
+            self.go.write_text("")
+            out, err = first.communicate(timeout=120)
+            self.assertEqual((first.returncode, err, json.loads(out)), (0, "", self.expected()))
+            self.assert_moved()
+
+    def test_an_error_of_the_options_comes_first(self):
+        self.begin("to")
+        self.begin_move()
+        self.assertEqual(self.fails("set", "--slug", "widgets"),
+                         "projects.py: nothing to change: give --client, --discord-channel or --notify-target\n")
+        self.assertEqual(self.fails("set", "--slug", "widgets", "--owner", "aibox", "--client", "x"),
+                         "projects.py: give --owner without other options\n")
+
+    def test_another_project_is_changed_during_the_move(self):
+        self.begin("to")
+        other = self.make_bare("acme", "gadgets")
+        self.on(self.here, "add", "--slug", "gadgets", "--client", "acme", "--clone", str(other))
+        first = self.begin_move()
+        out = self.ok("set", "--slug", "gadgets", "--client", "globex")
+        self.assertEqual(out["project"]["client"], "globex")
+        self.assertEqual(self.ok("set", "--slug", "gadgets", "--owner", "local")["project"]["owner"], "local")
+        self.assertEqual(self.ok("remove", "--slug", "gadgets"), {"removed": "gadgets", "boardArchived": False})
+        self.assertIsNone(first.poll())
+
+    def test_a_reader_of_the_state_does_not_refuse_them(self):
+        self.begin("to")
+        self.lock().write_text("")
+        with open(self.lock()) as handle:
+            fcntl.flock(handle, fcntl.LOCK_SH)
+            self.assertEqual(self.ok("set", "--slug", "widgets", "--client", "globex")["project"]["client"], "globex")
+            self.assertEqual(self.ok("remove", "--slug", "widgets"), {"removed": "widgets", "boardArchived": False})
+
+    def test_the_lock_of_a_move_that_was_killed_does_not_refuse_them(self):
+        self.begin("to")
+        self.end_move(self.begin_move())
+        self.assertTrue(self.lock().exists())
+        self.assertEqual(self.ok("set", "--slug", "widgets", "--client", "globex")["project"]["client"], "globex")
+
+    def test_without_a_lock_file_there_is_no_move_and_the_look_makes_none(self):
+        self.begin("to")
+        self.ok("set", "--slug", "widgets", "--client", "globex")
+        self.assertFalse(self.lock().exists())
+        module, folder = load_module(), self.here.home / "issue-flow"
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        module.refuse_during_move(self.here.home, "widgets")
+        folder.chmod(0o700)
+        module.refuse_during_move(self.tmp / "no-home", "widgets")
+        self.assertEqual((self.lock().exists(), (self.tmp / "no-home").exists()), (False, False))
+
+    def test_the_step_take_uses_the_code_of_set_under_the_lock_of_its_own_move(self):
+        """`take` of a new entry removes the notify target that `add` took from the channel."""
+        self.begin("from")
+        self.on(self.source, "set", "--slug", "widgets", "--notify-target", "none")
+        seen, code, out, err = self.watched()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(seen, self.running(MOVE_STEPS))
+        self.assertEqual(json.loads(out), self.expected())
+        entry = self.entry(self.here)
+        self.assertEqual((entry["owner"], entry["discordChannel"], entry["notifyTarget"]), ("local", CHANNEL, None))
+        self.assertEqual(json.loads((self.copy / LOCAL).read_text()), {"board": "if-widgets"})
 
 
 class TransferStatus(MoveBase):

@@ -2127,7 +2127,10 @@ commands write for a project of another owner, and are not refused:
 - `idea hand-off`: it pushes the new copy of the main plan to the forge (section 12.35).
 - `transfer`, and the internal command `transfer-step`: they move the project (section 12.23).
 
-The message of a refusal is:
+While a move of the project runs on this machine, `remove` and `set` are refused for every owner, also `set --owner`
+(section 12.95).
+
+The message of a refusal for the owner is:
 
 ```
 projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that machine
@@ -2142,7 +2145,7 @@ projects.py: project 'widgets' already exists and is owned by machine 'thebeast'
 **`set --slug S --owner M`.** This command is the only way to change the owner by hand. The route
 `POST /projects/{slug}/owner` runs it for another machine than `local` (section 12.91). `transfer`
 (section 12.23) uses the same steps on both machines. `set --owner` is
-allowed for every owner. It stands alone. With `--client`, `--discord-channel` or
+allowed for every owner, but not during a move (section 12.95). It stands alone. With `--client`, `--discord-channel` or
 `--notify-target` it exits 1:
 
 ```
@@ -2531,7 +2534,7 @@ the state of the move on the calling machine before each step (section 12.91).
 
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
-   the same way (section 12.84).
+   the same way (section 12.84). Both answers have `values`, for the list `replaces` (section 12.95).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
    `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
@@ -2568,6 +2571,7 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
  "target": {"path", "board", "created": {...}}, "commented": ["t_a"],
  "left": {"dirty": [{"worktree", "files": ["..."]}], "detached": [{"worktree", "commit"}],
           "cards": ["t_a"]},
+ "replaces": [{"field", "old", "new"}],
  "gateway": {"source": {...} or null, "target": {...} or null}, "warnings": [...]}
 ```
 
@@ -2579,12 +2583,14 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
   and each worktree. It holds at most 50 files for each one.
 - `detached` holds each worktree with a detached `HEAD` whose commit is on no branch of `origin`
   and on no branch that this command pushes.
+- `replaces` holds the values of the target that `take` writes over (section 12.95).
 - `gateway` holds the `gateway` object of `set` for each side. It is null when neither a route nor the list of the
   ignored channels changed (section 12.88).
 - Each text of `warnings` starts with `source: ` or `target: `.
 
 With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun": true, "pushed",
-"left", "warnings"}`. `pushed` holds the branches that a run would push.
+"left", "replaces", "warnings"}`. `pushed` holds the branches that a run would push. `replaces` holds the values that a run
+would write over (section 12.95).
 
 **Messages.** Each one is an error with exit 1. The refusals of step 1:
 
@@ -2677,6 +2683,7 @@ section 12.22 answers `kanban show` and `kanban comment`.
 - `DryRun`: the exact output and no write on either side.
 - `Usage`: each error of the options.
 - `MoveState`, `OneMoveAtATime`, `TransferStatus` and `MachineProjects`: section 12.91.
+- `Replaces` and `ChangesDuringAMove`: section 12.95.
 
 ### 12.24 The page: a project on another machine
 
@@ -11593,7 +11600,8 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 - `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `take` or `release`. `side` is `source` or `target`.
 - `from` and `to` are the ones of the output of 12.23. `startedAt` is the start of this run, and `at` is the time of this write.
 - `message` is the text of the error without `projects.py: `. It is null when there is no error.
-- `result` is the whole output of a move that is done. It is null before that. The step of such a move is `release`.
+- `result` is the whole output of a move that is done, with `replaces` (section 12.95). It is null before that. The step of such a move is
+  `release`.
 - A refusal of `inspect`, and a machine that does not answer, are `failed` with the step `inspect`. They change nothing else on either
   machine.
 - The next run writes the file again from its start.
@@ -11622,6 +11630,8 @@ projects.py: a transfer of project 'widgets' runs already
   try the move asks for a shared lock. It gets one beside a reader, and never beside another move. When a reader still holds the lock after that
   second, the move ends with the same text.
 - Moves of two projects run at the same time.
+- `remove` and `set` of the project look at the lock, and a move refuses them with the same text (section 12.95). For the move, this look is a
+  reader like `transfer-status`.
 - `--dry-run` takes no lock. It is possible during a move.
 - The lock is on one machine. It does not stop a move of the same project that the other machine calls.
 - After a move was killed, a step that already runs on the other machine goes on there until it ends. The lock does not cover it.
@@ -11732,6 +11742,7 @@ body: a JSON object is required
 | 404 | `no project with slug '<slug>' on the source machine` |
 
 - With `to`, the target is the other machine. With `from`, the source is.
+- The first line can come from `POST /projects/{slug}/owner`, `PATCH /projects/{slug}` and `DELETE /projects/{slug}`, too (section 12.95).
 - The reason in a line can hold any words. It does not change the status.
 - An error of `inspect` that is no refusal, for example a `git fetch` that fails, names no side. It has the status that its words give, and
   that is 500 when no other rule fits.
@@ -11911,7 +11922,84 @@ The fake `hermes` takes `-p default`. Without it, `config get` follows the file 
 
 ### 12.95 remove and set wait for a move, and the preview names what it writes over
 
-Reserved for issue #208. Not built yet.
+Issue #208. This section extends 12.20, 12.23 and 12.91.
+
+**Causes:**
+
+1. `remove` and `set` did not look at a move that runs. A `remove` in a second window or a shell took the entry away, and the step `release`
+   then failed. A `set --owner` or a `set --discord-channel` in that time changed what the move wrote next.
+2. `transfer` can write over the entry of the target. When both machines count as the owner, the step `take` writes the client, the
+   channel and the notify target of the source over the ones of the target. The preview (`--dry-run`) did not say so.
+
+#### `remove` and `set` during a move
+
+`remove --slug S`, and `set --slug S` with any option, look at the lock of 12.91 on this machine before they change anything. When a move of
+S holds the lock, they end at once with exit 1:
+
+```
+projects.py: a transfer of project 'widgets' runs already
+```
+
+- They change no file. They make no call of `hermes` and none to Discord.
+- This is only a look. The two commands do not hold the lock, and they do not wait for the end of the move. The operator runs the command again
+  after the move.
+- The look asks for a shared lock. So `transfer-status`, which can hold a shared lock for a moment, does not refuse them.
+- The look writes no file. Without a lock file there is no move. This is so for a home without the folder `issue-flow` and for a home that cannot
+  be written.
+- The lock of a move that was killed is free, so it refuses nothing.
+- A move of another project refuses nothing.
+- The wrong options of `set` have their own errors, and these come first.
+- The steps of the move are not refused. `take` uses the code of `add` and `set`, and it runs in the process that holds the lock. The look is in the
+  commands `remove` and `set`, and not in the code that `take` uses.
+
+`DELETE /projects/{slug}`, `PATCH /projects/{slug}` and `POST /projects/{slug}/owner` give 409 with the whole line, as a second move does.
+
+**Limits:**
+
+- The lock is on the machine that called the move. On the other machine nothing holds it, so `remove` and `set` are not refused there.
+- A move that starts after the look is not seen.
+
+#### `replaces`
+
+The output of `transfer`, with and without `--dry-run`, has `replaces`. It is a list with one object for each value that the target has now and that
+`take` will write over, or wrote over, with another value:
+
+```
+"replaces": [{"field": "client", "old": "old", "new": "acme"},
+             {"field": "discordChannel", "old": "223456789012345678", "new": "123456789012345678"},
+             {"field": "notifyTarget", "old": null, "new": "discord:123456789012345678"}]
+```
+
+- `field` is `client`, `discordChannel` or `notifyTarget`, in this order. `old` is the value on the target, and `new` is the one of the source.
+- `old` or `new` is null when there is no value.
+- The list is empty when the target has no entry, when the values are equal, and when `take` keeps the entry of the target. `take` keeps it after
+  an earlier complete transfer (section 12.23).
+- `result` in the state file (section 12.91) is the whole output, so it has the list too.
+- The values are the ones that `inspect` read. A second run after a failure names only what it writes itself. So its list is empty when the first
+  run has done the step `take`.
+- The list holds only values of the project that moves. No text and no output names a client or a channel of another project.
+
+The answer of `inspect` has `values` on each side: the three values of the entry there. A target without an entry gives no `values`. An older
+`projects.py` gives none either, on the target or on the source. Then the list is empty, and the move goes on as before. So an empty list from an
+older script does not say that nothing is written over.
+
+The Projects page does not show the list yet. The version of `issue-flow-projects` does not change.
+
+#### Tests
+
+No test opens a connection.
+
+- `tests/test_transfer.py` `ChangesDuringAMove`: during a move that runs, in both directions, the exact text and exit 1 of `remove`,
+  `remove --archive-board`, `set --owner`, `--client`, `--discord-channel` and `--notify-target`. Both homes are unchanged, there is no call of
+  `hermes` or Discord, and the move then ends well. Also: another project, a reader, a killed move, no lock file, a folder that cannot be written,
+  and the errors of the options.
+- The same class runs `transfer --from` in one process, with a new entry that has a channel and no notify target. So `take` uses the code of `set`
+  under the lock.
+- `Replaces`: the whole output of a dry run and of a real run, the state file and the values of the entry after it, in both directions. The cases are
+  three fields, one, none, no value on the target, no value on the source, no entry, an entry that is kept and an older script on the other machine.
+  One test has another project on the target, and no output names it.
+- `tests/test_projects_plugin.py` `MoveOverRpc`: the 409 of the three routes with the whole text, over HTTP and through `dispatch`, with the real
+  `projects.py`.
 
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
