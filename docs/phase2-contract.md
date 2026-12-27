@@ -10228,7 +10228,7 @@ file. It has no hidden character.
 
 | File | What it says now |
 |---|---|
-| `skills/issue-flow-pm/references/operator-answers.md` | New: the six sections of the table above |
+| `skills/issue-flow-pm/references/operator-answers.md` | New: the six sections of the table above. Section 12.107 adds four sections, and the file `operator-machines.md` |
 | `skills/issue-flow-pm/references/headless-card.md` | New: a PM session of a card |
 | `skills/issue-flow-pm/references/deploy.md` | "A release that another role runs", with the checks for CloudFormation |
 | `skills/issue-flow-pm/references/criteria.md` | Point 1: a fixture that the tool can read |
@@ -12791,7 +12791,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | Place | Before | After |
 |---|---|---|
 | S, Stage C2 step 8 | "8. **Keep the spec honest**", "append a dated line to `docs/specs/spec.md` § Changelog for every scope decision this batch involved" and "Commit it all with the batch." | Leftover 1. Step 8 is now "**Carry the late decisions over.**" |
-| S, Stage C2 step 8, the ADR | "a gate dispute resolved one way over another, an approach chosen against a considered alternative" and "What does **not** earn one: a routine implementation choice" | The same rule in shorter sentences, before the stack and step 1 |
+| S, Stage C2 step 8, the ADR | "a gate dispute resolved one way over another, an approach chosen against a considered alternative" and "What does **not** earn one: a routine implementation choice" | The same rule in shorter sentences, before the stack and step 1. Section 12.107 brings the sentence on one record for each batch back |
 | `spec-maintenance.md`, mechanism 1 | "At the batch gate, append to `docs/specs/spec.md` § Changelog:" and "Commit it with the batch." | Leftover 1 |
 | `spec-maintenance.md`, mechanism 3, and the table of the feature status | "(SKILL.md C2 step 8)" and "its last issue closes at a batch gate" | Leftover 1. "the batch at the gate closes its last issue" |
 | S, "Deploy failed" step 1 | "Comment the cause, the failing step, and the log excerpt." | Leftover 2 |
@@ -13401,4 +13401,84 @@ Reserved for issue #238. Not built yet.
 
 ### 12.107 The lessons of the chat PM come into the skill
 
-Reserved for issue #235. Not built yet.
+Issue #235. This section extends 12.71, 12.81, 12.82, 12.97 and 12.103. It is text of the PM skill only. No script and no
+plugin changes, and the plugin version does not change.
+
+**Readers:** each PM session, and everyone, because this repository is public; must not see: names of machines, people,
+customers, channels or projects of the owner. The new text has none of them.
+
+**Cause.** The PM that talks with the operator in a chat wrote its lessons into its installed skill. The next update kept a
+copy of that skill and put the version of the repository in its place (12.71, 12.82). So the chat PM lost its rules. The PM
+on another machine never had them.
+
+**Behaviour.** Each part of the old file has a place in the repository. All files are in `skills/issue-flow-pm/references/`.
+
+| Part of the old file | Where it is now |
+|---|---|
+| The list "One message of the operator can need more than one section" | `operator-answers.md`, the table at its start. It also names the older sections |
+| "When it is **not** live" | `operator-answers.md`, "When that session is not live", in "A chat session beside an unattended run" |
+| "More rounds of repair" | `operator-answers.md`, "More rounds of repair", in the same section |
+| A review by a model that the operator names | `operator-answers.md`, "A review by a model that the operator names" |
+| A technical solution that the operator proposes | `operator-answers.md`, "A technical solution that the operator proposes" |
+| A status question | `operator-answers.md`, "A status question" |
+| Nothing merges any more | `operator-answers.md`, "Nothing merges any more" |
+| The state of an install | `operator-machines.md`, "The state of an install" |
+| Its part on the pause | `operator-machines.md`, "A pause of the run, so that a machine can update" |
+| Its part on the watch | `operator-machines.md`, "A watch for a run that is stuck" |
+| A live test with the operator | `operator-machines.md`, "A live test with the operator" |
+| Watch and port an upstream | `operator-machines.md`, "Watch and port an upstream" |
+
+`operator-machines.md` is a new file. `SKILL.md` Stage A0 step 2 links the four new sections of `operator-answers.md` and the
+three sections of `operator-machines.md`.
+
+**The rule on a lesson.** It stands at one place, in "Hard rules" of `SKILL.md`:
+
+> **No agent writes a lesson into an installed skill.** The next update takes such a text out of the live skill, and only a
+> copy stays. When a lesson belongs into a skill, make an issue in the repository of issue-flow. When you cannot make one,
+> name the lesson in your result.
+
+**Where the old file and the repository differ, the repository wins.** These are the cases:
+
+| Case | Old file | Now |
+|---|---|---|
+| A mention of the role of the bot | An input that the code ignores | It counts as a mention since version 0.3.0 of the plugin (12.105). A mention of another role is ignored |
+| The text of an issue or a pull request, here and of an upstream | No command named | Only with `trusted_text.py` (12.103) |
+| The issue of the watch on an upstream | No limit on its words | It never has the words of a person without write access (12.103) |
+| A merge that the operator allowed | Gates and merge in one command | The same, with the merge command of `SKILL.md`. The answer must be an approval of Stage C2 step 4b. A PM that may not merge leaves the card to its role (12.81) |
+| A limit of what blocks | The rule goes into the issue body | It goes into each criterion that it changes, and the checks run as Stage C1 step 1c says. The limit is a decision of the operator. The cases in which the PM decides alone stay in step 1c |
+| A restart of the gateway by an update | The PM checks for it | An update never restarts the gateway (12.65) |
+| Who makes the issues from a review | One session | The same, with a link to point 8 of "Create a card only when none fits" (12.87) |
+| Pictures of a screen | Pictures at each width | The same, with a link to `criteria.md`, "Pictures of a page" (12.97) |
+| Two bots that answer each other | A reply always pings the other bot | Hermes needs a mention in the text by default. The text names the two settings to read |
+| The marker of an empty backlog | The file name of one project | The text says what the marker means |
+
+**The two leftovers of 12.97.** Both are in `SKILL.md`:
+
+| Place | Before | After |
+|---|---|---|
+| Stage C1 step 1b | "one entry per acceptance criterion in the issue body" and "(every criterion in the issue appears)" | "one entry for each criterion of the issue. A criterion that a comment `Criterion <n> now reads:` holds counts, too. A criterion that a comment moved away does not count." and "(each criterion that counts appears)" |
+| Stage C2, the part on decision records | The sentence was lost | "One record for each batch is a sign of churn and not the goal." |
+
+**How the commands and names were checked.**
+
+| Name in the new text | Source |
+|---|---|
+| `hermes kanban create` with `--assignee`, `--skill`, `--workspace dir:<path>`, `--model`, `--provider`, `--max-runtime`, `--json` | `hermes kanban create --help`. `cards.py review-card` has no `--provider` |
+| `hermes cron create` with `--no-agent --script` or `--monitor-script` | `hermes cron create --help` |
+| `discord_request`, `hermes_home`, `_HOME` | `scripts/projects.py` |
+| `discord.allow_bots`, `gateway.bot_loop_guard` | `plugins/platforms/discord/adapter.py` and `gateway/bot_loop_guard.py` of Hermes |
+| `mentions`, `mention_roles`, `message_reference`, `thread` | https://docs.discord.com/developers/resources/message, retrieved 2026-12-27 |
+| Manage Channels is bit 4, Pin Messages is bit 51, `tags.bot_id` of a role | https://docs.discord.com/developers/topics/permissions, retrieved 2026-12-27 |
+| `/guilds/<id>/threads/active` | https://docs.discord.com/developers/resources/guild, retrieved 2026-12-27 |
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- `ChatPmLessonsTest`: at least one whole sentence for each row of the first table, under its heading. This section names each
+  heading. The table at the start of `operator-answers.md` leads to each section of both files. Each link between the two
+  files and `SKILL.md` finds its heading. The names for Discord are in `projects.py`. The rule on a lesson and the sentences
+  of the two leftovers stand in their sections.
+- `PmNotesTest`: the ten sections of `operator-answers.md` have a link from a step. The new command for a card is on the list
+  of the checked ones. `operator-machines.md` has no card id, no issue number and no prefix of one project.
+
+`python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
+
