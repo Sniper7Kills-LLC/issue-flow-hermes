@@ -2481,6 +2481,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const lines = () => findAll('div', n => n.kids.length === 1 && typeof n.kids[0] === 'string').map(textOf)
   const line = text => assert.ok(lines().includes(text), text)
   const move = 'Move to another machine', bring = 'Bring to this machine'
+  const parent = child => findAll('div', n => n.kids.includes(child))[0]
+  const inRow = child => {
+    const style = parent(child).props.style
+    return style.display === 'flex' && (style.flexDirection || 'row') === 'row'
+  }
   const show = 'Show what will happen', again = 'Check again', ask = 'Move the project'
   const posts = h => summary(h).filter(c => c[0] === 'POST').map(c => c.slice(0, 3))
   const empty = { slug: 'widgets', from: 'local', to: 'lab', dryRun: true, pushed: [], warnings: [],
@@ -2491,8 +2496,12 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await row('desk')
   assert.ok(!hasButton(move) && !hasButton(bring))
   line('This machine cannot reach desk, so the move must start there.')
+  await row('lab')
+  const bringInRow = inRow(button(bring))
   const h = await row()
   await click(move)
+  assert.deepEqual({ bringInRow, machineInRow: inRow(parent(byId('ifp-move-widgets'))) },
+    { bringInRow: true, machineInRow: true })
   assert.equal(findAll('label', n => n.props.htmlFor === 'ifp-move-widgets').map(textOf).join(''), 'Machine')
   await type('ifp-move-widgets', 'lab')
   await click(show)

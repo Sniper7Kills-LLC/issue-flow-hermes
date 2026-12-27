@@ -2138,11 +2138,13 @@ function MovePanel({ project, api, machines, moves, active }) {
     if (!status.hidden) return h(MoveReport, { status, run: moves.run, close: () => moves.save(slug, { ...status, hidden: true }) })
     if (status.state !== 'done') return sbtn('The move stopped. Show it', () => moves.save(slug, { ...status, hidden: false }))
   }
-  if (phase === 'closed') return sbtn(remote ? 'Bring to this machine' : 'Move to another machine', () => reset('choose'))
+  if (phase === 'closed') return div(S.row,
+    sbtn(remote ? 'Bring to this machine' : 'Move to another machine', () => reset('choose')))
   const checking = phase === 'checking'
   return div(moveStyle,
-    !remote && machines.length > 1 && phase !== 'question' ? h(Choice, { id: 'ifp-move-' + slug, label: 'Machine', value: target,
-      disabled: checking, onChange: id => { pick(id); reset('choose') }, options: machines.map(m => ({ value: m.id, label: m.label })) }) : null,
+    !remote && machines.length > 1 && phase !== 'question' ? div(S.fields,
+      h(Choice, { id: 'ifp-move-' + slug, label: 'Machine', value: target, disabled: checking,
+        onChange: id => { pick(id); reset('choose') }, options: machines.map(m => ({ value: m.id, label: m.label })) })) : null,
     h(ErrorBox, { text: error }),
     answer ? h(MovePreview, { answer }) : null,
     phase === 'question' ? div(null,

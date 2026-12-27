@@ -11904,6 +11904,7 @@ If both machines own a project, the row shows the texts below. It omits them dur
 - `When it runs here, move it from <machine> to this machine: name <machine> first, then use Bring to this machine.`
 
 At 400 pixels and at full width, the tables scroll within the page if necessary. The panel wraps long text.
+The `Machine` field uses its row for width, not height. The `Bring to this machine` button fits its text.
 The page uses theme colors and labels each control. It treats replies as text, not HTML.
 
 **Tests.** In `tests/test_projects_plugin.py`, `DashboardOwner` checks the cells and lines with and without a saved machine.
