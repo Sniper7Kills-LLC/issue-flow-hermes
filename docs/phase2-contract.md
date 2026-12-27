@@ -67,7 +67,7 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
 | `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
-| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26; a run without an operator, section 12.28) |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26; a run without an operator, section 12.28; a trigger with an open member, section 12.87) |
 | `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim (now patched; the label `from:<slug>`, section 12.36) |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
@@ -11170,7 +11170,7 @@ The plugin version does not change.
 ### 12.87 The rules that the PM run of 2026-12-26 lacked
 
 Issue #180. This section extends 12.19, 12.28, 12.29, 12.30, 12.48, 12.60, 12.81 and 12.89. It is text of the PM skill
-only. No script and no plugin changes, and the plugin version does not change.
+and of `references/forge.md` only. No script and no plugin changes, and the plugin version does not change.
 
 **Cause.** The PM run of 2026-12-26 lost time in ways that the skill did not name:
 
@@ -11272,10 +11272,12 @@ the steps.
 | Merge of a member | `autonomous`, `batch-review` | The checks are green. The PM looks at the other members, and merges. Then it reads the head, and does the bookkeeping | S, Stage C1 steps 1c to 6 |
 | Merge of a member | `review-all` | The approval of a person comes first. Then the steps are the same | S, Stage C1 step 3 |
 | Merge of a member | `propose-only` | The PM looks at the other members, and requests the review. A person merges. Then the PM runs the merge command, which does only the missing steps | S, Stage C1 steps 3 and 4 |
+| Merge of a member | A person merged the pull request before the PM looked | The PM runs the merge command, which does only the missing steps. A batch pull request goes on at the head check. A standalone issue goes on where it closes | S, Stage A0 step 3 and Phase 0 step 12 |
 | Merge of a member | A session of a card | The operator merges. Then the PM reads the text of the other members again. It sets the label, does step 4b, and does the bookkeeping | `headless-card.md`, "A merge that Hermes refuses" |
 | Merge of a member | Standalone, per-issue mode | The pull request goes into dev. The PM looks for the hold on dev before the merge | S, Stage C1, "Standalone/hotfix" |
 | Trigger of CI | With CI, the batch pull request is not open | No trigger, also after the fix of an audit finding. Step 1 opens the pull request and pushes the trigger | S, Stage C2 steps 1 and 3 |
 | Trigger of CI | With CI, the batch pull request is open | While the batch has an open member, no trigger. When the batch is complete, one trigger, and again after each later push | S, Stage C1 step 4b and Stage C2 step 1 |
+| Trigger of CI | With CI, no run registered, and the commit has the skip token | When the batch is complete, one trigger. While it has an open member, no trigger | S, Stage C2 step 1. `batching.md`, batch gate checklist, point 2. `references/forge.md`, "Recovering from `no-run-registered`" |
 | Trigger of CI | A stack | The suite runs on the top branch. With CI, step 1 then starts CI for each batch. Without CI, the suite runs on each lower head, too | S, Stage C2, the stack |
 | Trigger of CI | Without CI | No trigger. A child runs the suite in a detached worktree, on the head that merges. When no child is left, the PM runs it there. After a fix with the same tree, its result carries over | S, Phase 0 step 7, Stage C2 steps 1 and 3, and "Hard rules". `worktrees.md`, "Suite runs" |
 | Trigger of CI | Standalone, per-issue mode | The pushes of the worker start CI. Without CI, the suite run of Stage C2 step 3 is on the head of the pull request | S, Stage C1, "Standalone/hotfix" |
@@ -11288,6 +11290,25 @@ the steps.
 | Closing of a tracking issue | A promotion with a deploy | Its `type:batch` issue closes when the deploy is verified | S, "Promotion to live" point 7 |
 | Closing of a tracking issue | No operator | The PM parks the open steps of an epic as an operator step | `batching.md`, "When a tracking issue closes" |
 | Closing of a tracking issue | A session of a card | The operator starts the verifier card. The issue stays open until its verdict. The open steps of an epic go into a comment and into the result | `headless-card.md`, "What Hermes permits in a card" points 6 and 7 |
+
+**Read for the walk.** The walk covers these parts, too. Each one got one read, sentence by sentence, for the five
+subjects:
+
+- in S:
+  - "Hard rules", each rule
+  - "Core invariants"
+  - "The batch model"
+  - Phase 0 step 12
+  - Stage A0 steps 3 and 3b
+  - Stage E, "Stop"
+- `references/forge.md`
+- in `skills/issue-flow-pm/references/`:
+  - `labels.md`
+  - `session-config.md`
+  - `issue-worker.md`
+  - `worktrees.md`
+
+Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 
 **Older sentences that changed.**
 
@@ -11357,12 +11378,29 @@ the steps.
 | S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |
 | `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
 | S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
+| S, "Hard rules", the rule on direct pushes, and `batching.md`, "Keeping sub-issue PRs CI-free" | "A member merges only through `cards.py merge`." and "Members still merge only through `cards.py merge`" | "You merge a member only through `cards.py merge`." Under `propose-only`, a person merges it, and the command does the rest |
+| `references/forge.md`, the merge rows and "Never let a merge write its own commit message" | "A member merges only through" and "A batch member merges only through `cards.py merge`" | The PM merges a member only through the command. The case `propose-only` follows |
+| S, "The batch model", the point on the sub-merge | "The PM **sub-merges** each finished member into the integration branch with `cards.py merge` (Stage C1)." | The same, and the case `propose-only` |
+| S, "The batch model", "Core invariants" point 4 and "Hard rules" | "Never open a CI-running PR per sub-issue." | The same, with the mode `per-issue` as the exception. "The batch model" also names the suite run without CI |
+| S, "Core invariants" point 1 and "Hard rules" | "Anything needing human input is labeled `status:needs-feedback`" | The same, and: "When a step names another label, such as `status:deploy-failed`, use that one." |
+| S, Stage C2 step 1, `no-run-registered` | "A hit is a suppressed commit: push one clean subject-only trigger and re-watch." | "When the batch is complete, push one clean subject-only trigger. Then watch the new SHA." While the batch has an open member, the PM pushes nothing |
+| `batching.md`, batch gate checklist, point 2, `no-run-registered` | "a token in the message → push one clean subject-only trigger and re-watch" | The same as in S. The two cases are a list, and `references/forge.md` has the details of a clean message |
+| `references/forge.md`, "Recovering from `no-run-registered`" | "Push one clean trigger" | The case of an open member comes first. "In each other case, push one clean trigger" |
+| `references/forge.md`, "Recovering from `no-run-registered`", the row `CONFLICTING` | "The push is the event, so the run starts on its own" | The same, and the case of a batch pull request. The merge of its fix has the skip token, so the PM pushes the trigger |
+| S, Stage A0 step 3 | "Your PR merged/closed by someone else → accept it and move on." | "Your PR closed by someone else → accept it and move on." After a merge by a person, the PM does the steps after the merge |
+| S, Phase 0 step 12, `status:awaiting-review` | "changes requested → route to a fix worker and re-request review" | A list of four cases. A member goes back to its own worker, and a batch pull request gets a fix worker. A merge by a person is a case, too |
+| S, Stage C1, after "Standalone/hotfix" | "Do it at once: Stage D uses the closed issue, and not the epic." This sentence is from an earlier commit of this change | "Do it at once. Here, step 6 does not wait for Stage D: its labels go on the closed issue, and not on the epic." |
+| `session-config.md`, "prAuthority — the merge gate" | "the PM labels the tracking issue `status:awaiting-review`" | The tracking issue has the label for a batch pull request. For each other pull request, its own issue has it, as in Stage C1 step 3 |
+| `session-config.md`, "prAuthority — the merge gate" | "The PM merges only on an actual **approving review**" | The point before it limits this one to a pull request that needs an approval |
 
 The sentences of 12.19, 12.28, 12.29, 12.30, 12.48, 12.60, 12.81 and 12.89 on these points name this section.
 
-**Changed files.** `upstream.lock` does not change, because each of these files has its entry already:
+**Changed files.** `upstream.lock` has an entry for each of these files already. Only the note of `references/forge.md`
+changes there:
 
 - `skills/issue-flow-pm/SKILL.md`
+- `references/forge.md`
+- `upstream.lock`
 - in `skills/issue-flow-pm/references/`:
   - `batching.md`
   - `collaboration.md`
@@ -11400,6 +11438,10 @@ file. Issue #180 lists the kinds of names that the text must not have, and it ha
 
   Without CI, three places of `SKILL.md` name the same runner of the suite. They are Phase 0 step 7, Stage C2 step 3 and
   the hard rule on an empty repository.
+
+  Three texts give a suppressed commit its trigger only in a complete batch. No text says that a member merges only
+  through the command: the PM merges it so, and a person merges under `propose-only`. The hard rule and the invariant
+  on CI name the mode `per-issue`.
 - `FailedCheckTest`: the three cases, and the verdict that stays. Some texts send a failed criterion back or escalate
   it. Each of them has the exception for a new check of the same commit. The re-check has its three cases in `SKILL.md`
   and in `issue-worker.md`. Neither text has the word "otherwise" directly before the escalation.

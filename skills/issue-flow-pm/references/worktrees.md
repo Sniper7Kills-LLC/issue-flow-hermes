@@ -185,6 +185,8 @@ So one command merges a member and tears it down:
 python3 ${HERMES_SKILL_DIR}/scripts/cards.py merge --issue <n> --card <id> --pr <pr> --check <card> --check2 <card> --title "<title>"
 ```
 
+Under `propose-only`, a person merges first. Then the same command does the rest.
+
 After the merge, `merge` does the steps of `finish`: it completes the card. When the tree is
 then gone, it deletes the local `issue/<n>-<slug>` branch and the remote one. A standalone
 issue uses `cards.py finish` after its own merge (`--keep-remote-branch` keeps the remote).

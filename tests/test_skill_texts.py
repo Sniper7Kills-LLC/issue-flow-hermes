@@ -1116,7 +1116,8 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.skill, "  **Standalone/hotfix (`ci: run`)",
                                   "  **Anything that goes back to the worker**"), [
             "**When this merge into dev closes the last open child of an epic, do C2 step 6 for the "
-            "epic.** Do it at once: Stage D uses the closed issue, and not the epic.",
+            "epic.** Do it at once. Here, step 6 does not wait for Stage D: its labels go on the "
+            "closed issue, and not on the epic.",
         ])
 
     def test_41_a_merge_waits_for_a_member_that_describes_what_comes_in(self):
@@ -1260,6 +1261,86 @@ class PmRunRulesTest(TextCase):
             "Before the merge, look at each other member",
             "The authority gate and the look for the hold on dev also come before point 7",
         ])
+
+    def test_41_a_suppressed_commit_gets_a_trigger_only_in_a_complete_batch(self):
+        wait = "push nothing: the trigger comes when the batch is complete."
+        self.assert_rules(between(self.gate, "   **On `no-run-registered`", "2. **Batch review"), [
+            "A hit is a suppressed commit. When the batch is complete, push one clean subject-only "
+            "trigger. Then watch the new SHA. While the batch has an open member (C1 step 4b), "
+            + wait,
+        ])
+        self.assert_rules(self.reference("batching.md",
+                                         "## Batch gate checklist (PM, per batch — Stage C2)"), [
+            "- **A token in the message.** When the batch is complete, push one clean subject-only "
+            "trigger. Then watch the new SHA. While the batch has an open member (SKILL.md Stage C1 "
+            "step 4b), " + wait,
+        ])
+        self.assert_rules((ROOT / "references/forge.md").read_text(encoding="utf-8"), [
+            "While the batch of an integration branch has an open member (`issue-flow-pm`, Stage C1 "
+            "step 4b), " + wait + " In each other case, push one clean trigger:",
+            "For a batch PR, the merge of the fix has the skip token, and no run starts. There, push "
+            "the trigger as `issue-flow-pm`, Stage C2 step 1, says.",
+        ])
+
+    def test_41_per_issue_mode_is_the_exception_to_one_run_for_each_batch(self):
+        self.assert_rules(between(self.skill, "## The batch model", "## Core invariants"), [
+            "With `prGranularity: per-issue`, each issue does so, and there is no batch. In a "
+            "repository without CI, the suite run of Stage C2 step 3 takes the place of each CI run.",
+        ])
+        self.assert_rules(between(self.skill, "4. **CI runs once per batch.**", "5. "), [
+            "The mode `per-issue` is the exception: there, each issue has its own PR into dev, with "
+            "CI.",
+        ])
+        self.assert_rules(between(self.skill, "# Hard rules", "- **Dependency chains"), [
+            "The mode `per-issue` is the exception (*Core invariants* point 4).",
+        ])
+
+    def test_41_a_merge_by_a_person_leads_to_the_steps_after_the_merge(self):
+        rest = "Under `propose-only`, a person merges it, and the command does the rest."
+        self.assert_rules(between(self.skill, "# Hard rules", "- Every state change"), [
+            "You merge a member only through `cards.py merge`. " + rest,
+        ])
+        self.assert_rules(between(self.skill, "## The batch model", "## Core invariants"), [
+            "Under `propose-only`, a person merges it first, and the command does the rest.",
+        ])
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
+            "- An approving review landed: resume at the merge it was waiting on. "
+            "- A person merged the PR: do the steps after the merge (Stage A0 step 3). "
+            "- A reviewer requested changes: a member goes back to its worker (Stage C1), and a "
+            "batch PR gets a fix worker. After the fix, request the review again. "
+            "- The PR still waits: carry it in the digest and leave it.",
+        ])
+        self.assert_rules(between(self.skill, "3. **Reconcile what changed", "3b. "), [
+            "When a person merged your PR, do the steps after the merge. For a member, run the "
+            "command of Stage C1 step 4: it does only the missing steps. For a batch PR, go on at "
+            "the head check of Stage C2 step 5. For a standalone PR, go on in Stage C1, "
+            "\"Standalone/hotfix\", where the issue closes.",
+        ])
+        self.assert_rules((ROOT / "references/forge.md").read_text(encoding="utf-8"), [
+            "The PM merges a member only through `cards.py merge`", rest,
+        ])
+        for name, rule in [
+            ("batching.md", "You still merge a member only through `cards.py merge`"),
+            ("labels.md", "Under `propose-only`, the wait ends when a person merges the PR."),
+            ("session-config.md", "Under `propose-only`, a person merges the PR."),
+            ("session-config.md", "For a batch PR, the label goes on the tracking issue. For each "
+                                  "other PR, it goes on the issue of that PR."),
+            ("issue-worker.md", "Under `propose-only`, a person merges the PR, and `cards.py merge` "
+                                "does only the missing steps."),
+            ("worktrees.md", "Under `propose-only`, a person merges first. Then the same command "
+                             "does the rest."),
+        ]:
+            with self.subTest(file=name):
+                self.assert_rules((self.REFERENCES / name).read_text(encoding="utf-8"), [rule])
+        for path in [*sorted(SKILLS.glob("issue-flow-pm/**/*.md")), ROOT / "references/forge.md"]:
+            with self.subTest(file=path.name):
+                self.assertNotRegex(flat(path.read_text(encoding="utf-8")),
+                                    r"(?i)members? (still )?merges? only through")
+
+    def test_40_a_step_can_name_another_label_than_needs_feedback(self):
+        rule = ("When a step names another label, such as `status:deploy-failed`, use that one.")
+        self.assert_rules(between(self.skill, "## Core invariants", "2. "), [rule])
+        self.assert_rules(between(self.skill, "# Hard rules", "- **Everything you author"), [rule])
 
     def test_40_a_failed_deploy_keeps_its_label(self):
         self.assert_rules(between(self.skill, "# Hard rules", "- Every state change"), [

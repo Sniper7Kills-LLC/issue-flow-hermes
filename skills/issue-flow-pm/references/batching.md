@@ -190,7 +190,7 @@ on:
 
 If the user declines any workflow change, keep the sub-PRs and accept the CI runs: the
 provider then runs CI for the pushes and the sub-merge of each member. Tell the user this
-cost once. Members still merge only through `cards.py merge`, because a merge without a pull
+cost once. You still merge a member only through `cards.py merge`, because a merge without a pull
 request has no gate. Everything else in the flow is unchanged.
 
 ## Sub-merge gate checklist (PM, per member — Stage C1)
@@ -289,16 +289,17 @@ Batch complete = every member `status:batched` or terminally parked.
    print `0` (the alternation covers `[no ci]`, which a bare `skip` match misses; the
    `|| true` absorbs `grep -c`'s exit 1 on a zero count, which is the *passing* case) —
    then poll `ci-watch` to a terminal verdict, anchored to the SHA you just pushed.
-   `no-run-registered` means the trigger did not take; it is never a pass. Grep the
-   commit to tell the two causes apart (`… | grep -niE '\[(skip[ -]?ci|ci skip|no ci|skip actions|actions skip)\]' || true`, the `|| true` keeping the no-token
-   branch reachable under `set -e`; fetch the SHA first, or `git log` exits 128 and the
-   empty pipe reads as a clean message): a token in the message → push one clean
-   subject-only trigger and re-watch; a clean message → re-poll the run list for that SHA
-   once after another 60–120 seconds (a slow self-hosted runner registering after the
-   60-second window is the usual cause), then read the PR — on GitHub a `CONFLICTING` PR,
-   a base changed after opening, or a conflict cleared from the base side registers no
-   run (resolve the conflict, or close and reopen; [forge.md](../../../references/forge.md))
-   — and only then call it a runner or workflow problem, which a re-push does not fix.
+
+   `no-run-registered` means the trigger did not take; it is never a pass. Fetch the SHA. Then grep
+   the commit as SKILL.md Stage C2 step 1 says. The result has two cases:
+
+   - **A token in the message.** When the batch is complete, push one clean subject-only trigger.
+     Then watch the new SHA. While the batch has an open member (SKILL.md Stage C1 step 4b), push
+     nothing: the trigger comes when the batch is complete.
+   - **A clean message.** Wait 60–120 seconds, and poll the run list for that SHA once more. A slow
+     self-hosted runner is the usual cause. When there is still no run, read the PR. A conflict or a
+     changed base can stop the run on GitHub. [forge.md](../../../references/forge.md) has the
+     repair. A runner or workflow problem is the last case, and a new push does not repair it.
 
    A later push replaces the head that the trigger started. The sub-merge of a late member also
    brings the token in again (sub-merge step 3), so no run starts. While the batch has an open

@@ -79,7 +79,8 @@ has no tracking issue: it closes at its merge, and carries these two labels itse
 `status:awaiting-review` sits on the **issue** when a sub-PR is held (`review-all` /
 `propose-only`) and on the **tracking issue** when a batch PR is held (`batch-review` and
 stricter). It is a waiting state, not a terminal one: a session may stop with issues in
-it, and Phase 0 recovery re-adopts them.
+it, and Phase 0 recovery re-adopts them. Under `propose-only`, the wait ends when a person merges
+the PR.
 
 Every transition gets a comment explaining it. Labels say *what* state; comments say *why*.
 

@@ -206,9 +206,11 @@ explicitly.
 Rules:
 
 - **Promotion to live is never autonomous**, whatever this is set to.
-- When approval is required, the PM labels the tracking issue `status:awaiting-review`,
-  requests review (`forge.pr.reviewer.add`, or comments naming the reviewers when no
-  reviewer can be set), notifies once, and **moves on to other work** — it never blocks.
+- When approval is required, the PM sets `status:awaiting-review`. For a batch PR, the label goes on
+  the tracking issue. For each other PR, it goes on the issue of that PR. Then the PM requests the
+  review with `forge.pr.reviewer.add`. When no reviewer can be set, a comment names the reviewers.
+  The PM notifies once and **moves on to other work**: it never blocks.
+- The next point is for a PR that needs an approval. Under `propose-only`, a person merges the PR.
 - The PM merges only on an actual **approving review** on the forge from a human other than
   itself, plus green checks and no unresolved threads. A thumbs-up reaction or a
   "looks good" comment is not an approval; a comment that says "approved, merge it" from
