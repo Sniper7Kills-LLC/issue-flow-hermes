@@ -1027,7 +1027,7 @@ class PmRunRulesTest(TextCase):
             "2. **Batch review — for each batch with the work of more than one member. Record "
             "the choice.**",
             "Count only the members of this batch. When the batch directly below in the stack is "
-            "not merged yet, the diff starts at the head of that batch. The command is "
+            "not merged, the diff starts at the head of that batch. The command is "
             "`git diff <remote>/<lower-branch>...<remote>/<integration-branch>`. When the batch has "
             "a single member, or when one member wrote this entire diff, leave the review out.",
             "A skipped step and a step that found nothing leave the same trace, which is none.",
@@ -1036,7 +1036,7 @@ class PmRunRulesTest(TextCase):
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
             "3. **Batch review**, for each batch with the work of more than one member.",
             "Count only the members of this batch. The batch diff is the integration→dev diff. "
-            "When the batch directly below in the stack is not merged yet, the diff starts at the "
+            "When the batch directly below in the stack is not merged, the diff starts at the "
             "head of that batch: "
             "`git diff <remote>/<lower-branch>...<remote>/<integration-branch>`.",
             "When the batch has a single member, or when one member wrote this entire diff, leave "
