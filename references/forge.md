@@ -487,7 +487,7 @@ the right remote or branch) before reading the count at all.
 
 A hit means the commit is **suppressed**, usually by a token folded in from a squash body
 rather than one anybody typed. While the batch of an integration branch has an open member
-(`issue-flow-pm`, Stage C1 step 4b), push nothing: the trigger comes when the batch is complete.
+(`issue-flow-pm`, Stage C1 step 4b), push nothing. The trigger comes when the batch is complete.
 
 In each other case, push one clean trigger: `git commit --allow-empty -m "<subject>"`, with one
 `-m` and no body. Before the push, check its message with the loose pre-push grep (SKILL.md stage C2

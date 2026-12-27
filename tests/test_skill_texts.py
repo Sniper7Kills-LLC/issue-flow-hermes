@@ -1116,8 +1116,8 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.skill, "  **Standalone/hotfix (`ci: run`)",
                                   "  **Anything that goes back to the worker**"), [
             "**When this merge into dev closes the last open child of an epic, do C2 step 6 for the "
-            "epic.** Do it at once. Here, step 6 does not wait for Stage D: its labels go on the "
-            "closed issue, and not on the epic.",
+            "epic.** Do it at once. Here, step 6 does not wait for Stage D. The labels of Stage D go "
+            "on the closed issue, and not on the epic.",
         ])
 
     def test_41_a_merge_waits_for_a_member_that_describes_what_comes_in(self):
@@ -1263,7 +1263,7 @@ class PmRunRulesTest(TextCase):
         ])
 
     def test_41_a_suppressed_commit_gets_a_trigger_only_in_a_complete_batch(self):
-        wait = "push nothing: the trigger comes when the batch is complete."
+        wait = "push nothing. The trigger comes when the batch is complete."
         self.assert_rules(between(self.gate, "   **On `no-run-registered`", "2. **Batch review"), [
             "A hit is a suppressed commit. When the batch is complete, push one clean subject-only "
             "trigger. Then watch the new SHA. While the batch has an open member (C1 step 4b), "
@@ -1306,12 +1306,13 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
             "- An approving review landed: resume at the merge it was waiting on. "
             "- A person merged the PR: do the steps after the merge (Stage A0 step 3). "
-            "- A reviewer requested changes: a member goes back to its worker (Stage C1), and a "
-            "batch PR gets a fix worker. After the fix, request the review again. "
+            "- A reviewer requested changes: a member goes back to its worker (Stage C1). A batch PR "
+            "gets a fix worker. After the fix, request the review again. "
             "- The PR still waits: carry it in the digest and leave it.",
         ])
         self.assert_rules(between(self.skill, "3. **Reconcile what changed", "3b. "), [
-            "When a person merged your PR, do the steps after the merge. For a member, run the "
+            "When someone else closed your PR, accept it. When a person merged it, do the steps after "
+            "the merge. For a member, run the "
             "command of Stage C1 step 4: it does only the missing steps. For a batch PR, go on at "
             "the head check of Stage C2 step 5. For a standalone PR, go on in Stage C1, "
             "\"Standalone/hotfix\", where the issue closes.",

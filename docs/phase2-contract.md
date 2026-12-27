@@ -67,7 +67,7 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
 | `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
-| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26; a run without an operator, section 12.28; a trigger with an open member, section 12.87) |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched: sections 12.26, 12.28 and 12.87) |
 | `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim (now patched; the label `from:<slug>`, section 12.36) |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
@@ -11378,7 +11378,7 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |
 | `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
 | S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
-| S, "Hard rules", the rule on direct pushes, and `batching.md`, "Keeping sub-issue PRs CI-free" | "A member merges only through `cards.py merge`." and "Members still merge only through `cards.py merge`" | "You merge a member only through `cards.py merge`." Under `propose-only`, a person merges it, and the command does the rest |
+| S, "Hard rules", the rule on direct pushes (the sentence is a rule of its own now), and `batching.md`, "Keeping sub-issue PRs CI-free" | "A member merges only through `cards.py merge`." and "Members still merge only through `cards.py merge`" | "You merge a member only through `cards.py merge`." Under `propose-only`, a person merges it, and the command does the rest |
 | `references/forge.md`, the merge rows and "Never let a merge write its own commit message" | "A member merges only through" and "A batch member merges only through `cards.py merge`" | The PM merges a member only through the command. The case `propose-only` follows |
 | S, "The batch model", the point on the sub-merge | "The PM **sub-merges** each finished member into the integration branch with `cards.py merge` (Stage C1)." | The same, and the case `propose-only` |
 | S, "The batch model", "Core invariants" point 4 and "Hard rules" | "Never open a CI-running PR per sub-issue." | The same, with the mode `per-issue` as the exception. "The batch model" also names the suite run without CI |
@@ -11387,9 +11387,9 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | `batching.md`, batch gate checklist, point 2, `no-run-registered` | "a token in the message → push one clean subject-only trigger and re-watch" | The same as in S. The two cases are a list, and `references/forge.md` has the details of a clean message |
 | `references/forge.md`, "Recovering from `no-run-registered`" | "Push one clean trigger" | The case of an open member comes first. "In each other case, push one clean trigger" |
 | `references/forge.md`, "Recovering from `no-run-registered`", the row `CONFLICTING` | "The push is the event, so the run starts on its own" | The same, and the case of a batch pull request. The merge of its fix has the skip token, so the PM pushes the trigger |
-| S, Stage A0 step 3 | "Your PR merged/closed by someone else → accept it and move on." | "Your PR closed by someone else → accept it and move on." After a merge by a person, the PM does the steps after the merge |
+| S, Stage A0 step 3 | "Your PR merged/closed by someone else → accept it and move on." | "When someone else closed your PR, accept it. When a person merged it, do the steps after the merge." The step for each kind of pull request follows |
 | S, Phase 0 step 12, `status:awaiting-review` | "changes requested → route to a fix worker and re-request review" | A list of four cases. A member goes back to its own worker, and a batch pull request gets a fix worker. A merge by a person is a case, too |
-| S, Stage C1, after "Standalone/hotfix" | "Do it at once: Stage D uses the closed issue, and not the epic." This sentence is from an earlier commit of this change | "Do it at once. Here, step 6 does not wait for Stage D: its labels go on the closed issue, and not on the epic." |
+| S, Stage C1, after "Standalone/hotfix" | "Do it at once: Stage D uses the closed issue, and not the epic." This sentence is from an earlier commit of this change | "Do it at once. Here, step 6 does not wait for Stage D. The labels of Stage D go on the closed issue, and not on the epic." |
 | `session-config.md`, "prAuthority — the merge gate" | "the PM labels the tracking issue `status:awaiting-review`" | The tracking issue has the label for a batch pull request. For each other pull request, its own issue has it, as in Stage C1 step 3 |
 | `session-config.md`, "prAuthority — the merge gate" | "The PM merges only on an actual **approving review**" | The point before it limits this one to a pull request that needs an approval |
 
@@ -11440,7 +11440,7 @@ file. Issue #180 lists the kinds of names that the text must not have, and it ha
   the hard rule on an empty repository.
 
   Three texts give a suppressed commit its trigger only in a complete batch. No text says that a member merges only
-  through the command: the PM merges it so, and a person merges under `propose-only`. The hard rule and the invariant
+  through the command. The PM merges it so, and a person merges under `propose-only`. The hard rule and the invariant
   on CI name the mode `per-issue`.
 - `FailedCheckTest`: the three cases, and the verdict that stays. Some texts send a failed criterion back or escalate
   it. Each of them has the exception for a new check of the same commit. The re-check has its three cases in `SKILL.md`
