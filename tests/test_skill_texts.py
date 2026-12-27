@@ -953,9 +953,9 @@ class PmRunRulesTest(TextCase):
             "the same commit, and no rework. So does one that the checker could not run.",
             "When another criterion of the same verdict truly fails, correct the text first. Then "
             "send back only the one that fails.",
-            "For a criterion that is `unmet` or `unclear` in either verdict, first look at *What a "
-            "failed check leads to*. When a new check of the same commit is not enough, the "
-            "criterion goes back to the worker in the rework round. Quote it with the `status` "
+            "For each `unmet` or `unclear` criterion of either verdict, first look at *What a "
+            "failed check leads to*. When a new check is not enough, the criterion goes back to "
+            "the worker in the rework round. Quote it with the `status` "
             "and `evidence` of each checker, and name the model of each.",
             "do not pick one. Unless a new check of the same commit is enough, the rework note "
             "states both. The worker then answers the stricter one with evidence. See *What a "
@@ -1145,13 +1145,13 @@ class PmRunRulesTest(TextCase):
     def test_41_a_repository_without_ci_gets_no_trigger(self):
         # Each order to push a trigger names the limit. Without CI, the suite run is the gate.
         self.assert_rules(between(self.skill, "  4b. ", "  5. "), [
-            "In a repository without CI, push no trigger commit, and go on with step 5. The suite "
-            "runs on the head that merges (C2 step 3). In a repository with CI, **if the batch PR "
-            "for this integration branch is already open,",
-            "**This was the last member**: in a repository with CI, push a fresh trigger commit now",
+            "In a repository without CI, push no trigger commit. The suite runs on the head that "
+            "merges (C2 step 3). The rest of this step is for a repository with CI only. Then, "
+            "**if the batch PR for this integration branch is already open,",
         ])
         self.assert_rules(self.gate, [
-            "In a repository with CI, push an empty commit **without** the skip token",
+            "In a repository with CI, push an empty commit **without** the skip token to make CI "
+            "run.",
             "When the repository has no CI workflow at all, push no trigger commit: nothing would "
             "start. Say so on the PR, and the local suite run of step 3 is then the gate. It runs "
             "on the head that merges.",
@@ -1161,12 +1161,13 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(self.reference(
             "batching.md", "## Sub-merge gate checklist (PM, per member — Stage C1)"), [
             "In a repository without CI, push no trigger commit (point 2 of the batch checklist). "
-            "In a repository with CI, **if the batch PR is already open**,",
+            "The rest of this point is for a repository with CI only. **If the batch PR is already "
+            "open**,",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
             "2. In a repository without CI, push no trigger commit. The suite runs on the head "
-            "that merges (SKILL.md Stage C2 step 3). In a repository with CI, trigger it:",
+            "that merges (SKILL.md Stage C2 step 3). In a repository with CI, trigger it.",
             "In a repository with CI, the re-trigger after the merge (point 2) re-runs it.",
         ])
 

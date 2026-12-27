@@ -236,7 +236,9 @@ request has no gate. Everything else in the flow is unchanged.
    ```
 
    `0` means a run just started. In a repository without CI, push no trigger commit (point 2 of
-   the batch checklist). In a repository with CI, **if the batch PR is already open**, the sub-merge
+   the batch checklist). The rest of this point is for a repository with CI only.
+
+   **If the batch PR is already open**, the sub-merge
    replaced the head the batch gate was watching: push a fresh subject-only trigger commit
    and re-anchor the watch **when this is the last member**, and otherwise leave the branch
    CI-free and let the gate (step 2 of the batch checklist) re-trigger once on the final
@@ -269,9 +271,9 @@ Batch complete = every member `status:batched` or terminally parked.
 2. In a repository without CI, push no trigger commit. The suite runs on the head that merges
    (SKILL.md Stage C2 step 3).
 
-   In a repository with CI, trigger it: the last commit likely carries `[skip ci]`, so push an
-   empty commit without it — `git commit --allow-empty -m "ci: run full suite for batch #<n>"` (in an
-   integration-branch worktree) and push. **One `-m`, subject only, no body:** both
+   In a repository with CI, trigger it. The last commit likely carries `[skip ci]`. So push an
+   empty commit without it, from a worktree of the integration branch:
+   `git commit --allow-empty -m "ci: run full suite for batch #<n>"`. **One `-m`, subject only, no body:** both
    providers match the token anywhere in the message, body included, so a body that
    *explains* the token suppresses the run just as well as one that uses it. Verify
    before pushing — `git log -1 --format='%s%n%b' | grep -ciE 'skip|no ci' || true` must
