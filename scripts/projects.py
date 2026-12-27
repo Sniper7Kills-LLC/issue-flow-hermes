@@ -106,6 +106,7 @@ name the chats that are there, because they can belong to another project (contr
 the channel works. `add` and `set --discord-channel` do the same. `set` to another channel or to none, and `remove`,
 unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`. What Discord
 refused then is in the list `discordLeft` of the registry, and the next `describe` tries it again (contract 12.88).
+A channel whose topic names another project is left alone, unless `describe` has `--force` (contract 12.93).
 
 A machine that gives a project away puts its channel into `discord.ignored_channels`, and the entry gets
 `discordIgnored`. Two machines can run the same bot, and else both would answer there (contract 12.88).

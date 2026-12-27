@@ -9812,6 +9812,11 @@ cut to 80 characters, and a space at its end is taken off. When nothing is left,
   of the message.
 - After the first answer, Hermes can give the thread the title of the conversation, as it does for its own threads
   (`gateway/run_topics.py:563`). It does so only while the thread still has the first name.
+- The first name is the start of the message, and Hermes writes it into a log when it renames the thread (12.93). The
+  line is `Renamed Discord thread <id> from '<first name>' to '<title>'` (`plugins/platforms/discord/adapter.py:4856`).
+  When a person has renamed the thread, the line `Discord semantic thread rename skipped …` has both names
+  (`adapter.py:4836`). Both lines are of the level `INFO`, and `gateway.log` gets them (read, Hermes 1.1.0, commit
+  `064c0c9df2`). Hermes does the same for its own threads, without the plugin too.
 
 #### When it does not work
 
@@ -10775,7 +10780,7 @@ It reads the topic and the message first, and writes only what differs.
 | What it finds | What it does |
 |---|---|
 | The new topic, stored or not | No write of the topic. It is stored as the one of the script |
-| A topic that is not empty, not the stored one, not one of `discordLeft` (12.88) and not the new one | The topic stays, without `--force`. The rest is done |
+| A topic that is not empty, not the stored one, not one of `discordLeft` (12.88) and not the new one | The topic stays, without `--force`. The rest is done. A topic of this script for another project stops the rest too, and a topic of this script for the same project is replaced (12.93) |
 | Another text in the message | It edits the message |
 | The message is gone (404) | It posts a new one |
 | The message is not pinned | It pins it |
@@ -10785,7 +10790,8 @@ A topic that is equal to the one of the script counts as its own, also when none
 between the write of the topic and the write of the entry. So the topic is stored, and it is emptied when the channel is
 left. A person who writes the same words has the same result.
 
-A topic that stays gives this warning, and no failure:
+A topic of a person that stays gives this warning, and no failure. Section 12.93 has the warning for a topic of another
+project:
 
 ```
 the topic of the channel of <slug> was written by a person and stays; --force replaces it
@@ -10796,8 +10802,10 @@ the topic of the channel of <slug> was written by a person and stays; --force re
 For one project, and for `--all` a list of it under `projects`:
 
 ```
-{"slug": "...", "topic": "written|unchanged|kept|failed", "message": "posted|edited|unchanged|failed", "pinned": true, "warnings": []}
+{"slug": "...", "topic": "written|unchanged|kept|failed", "message": "posted|edited|unchanged|kept|failed", "pinned": true, "warnings": []}
 ```
+
+`"message": "kept"` is only for a channel of another project (12.93).
 
 A step that did not work has `failed`, or `pinned: false`. A project of `--all` that stops before the first step has
 `failed` two times, `pinned: false` and the reason as its one warning. `--all` can also have `warnings` beside `projects`,
@@ -11219,6 +11227,7 @@ keeps it until Discord has done both parts. So a channel can have more than one:
 - `add`, `set --discord-channel`, `set --client` and `discord describe` for a project with this channel try it again. So
   does the way back of a project. First they unpin the old message. Then they set the topic: one that is equal to the
   one of a record counts as one of the script (12.84), and the new topic replaces it. Then the new message is posted.
+  When the topic names another project and no record has it, no new topic and no message are written (12.93).
   Discord allows few changes of a topic, so it is not emptied before.
 - `discord describe --all` first tries each record whose channel no described project has. It unpins the message and
   empties the topic. The other records are tried with their project.
@@ -11251,7 +11260,7 @@ registry lock:
 3. The channel is described (12.84).
 
 Without a channel, only the first step runs. Each failure is a warning with the text of its section, and the owner stays
-`local`. `set --owner local` for a project of this machine does the steps again, and so does a second run of a transfer.
+`local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for a project of this machine does the steps again, and so does a second run of a transfer.
 The second run files no chat: a run before it can have added the entry, and then the channel is new on this machine.
 
 #### The order of the settings
@@ -11754,7 +11763,87 @@ No test opens a connection.
 
 ### 12.93 A project that comes back writes nothing into the channel of another project
 
-Reserved for issue #203. Not built yet.
+Issue #203. It has the findings S1 and S2 of the review of #199, and it extends 12.79, 12.84 and 12.88.
+
+Each member of the Discord channel of a project reads the texts there. No member must see the name of another project or
+of another client.
+
+**Causes.**
+
+1. `set --owner local` by hand uses the channel of the old entry. The other machine can have given that channel to a
+   project of another client since then. This machine then posted and pinned `The PM of <slug> answers here` there. The
+   topic stayed, and the warning said that a person wrote it. `add`, `set --discord-channel` and `discord describe` use
+   the same function, so they did the same. A transfer does not have this gap, because it takes the channel from the
+   source.
+2. The name of a new thread is the start of the message, and a log line of Hermes has that name. Section 12.79 did not
+   say so.
+
+**Behaviour.** `write_guide` reads the topic first. The channel says that it belongs to another project when all of this
+is true:
+
+- The topic has the form of a topic of this script.
+- Its project is not `<slug>`.
+- It is not the topic of the entry and not a topic of `discordLeft` for this channel (12.88).
+- It is not the topic that this run would write.
+
+The form is the whole topic of one line:
+
+```
+<name>: the PM of this project answers here.
+<name> (<client>): the PM of this project answers here.
+```
+
+Each of the two can end with one of these sentences. The first one is of 12.88, and the second one is of 12.84 before it:
+
+```
+ Name the bot and write your question to start a thread.
+ Name the bot to start a thread.
+```
+
+- `<name>` has no space, as a slug has none. So `Our channel: the PM of this project answers here.` is a topic of a person.
+- `<name>` is compared as this script writes it (12.84). So `*` and `_` have a backslash before them.
+- A person who writes a topic of this form for another name has the same result as the script.
+- A topic that was cut at 1024 characters does not have the form. It counts as a topic of a person. A slug and a client
+  name of a registry that `projects.py` wrote are too short for a cut.
+
+Without `--force`, for such a channel:
+
+- No topic is written, no message is posted or edited, and nothing is pinned.
+- The output of the project has `"topic": "kept"`, `"message": "kept"` and `"pinned": false`.
+- It has this warning, and not the one on a person. It does not name the other project:
+
+```
+the channel of <slug> says that it belongs to another project; nothing was written there. Give <slug> another channel, or run: projects.py discord describe --slug <slug> --force
+```
+
+- The binding stays, and `discordGuide` of the entry stays as it was. `discord describe` ends with exit code 0.
+  `--all` goes on with the next project.
+- A message of `discordLeft` in this channel is still unpinned (12.88). This machine posted it, so it takes a name out of
+  the channel. Its record loses the topic, because another text is there now.
+
+With `--force`, the topic, the message and the pin are written as before.
+
+A topic of the form with the project `<slug>` counts as one of this script, also with another name of the client. The new
+topic replaces it, also when the entry does not have it. A topic without the form is a topic of a person: it stays with
+the warning of 12.84, and the message is posted. When the topic cannot be read, nothing changes against 12.84.
+
+**Limit.** An empty topic or a topic of a person does not say to whom the channel belongs. A bot without Manage Channels
+writes no topic, so its channels have no such sign.
+
+**Tests.** `tests/test_projects.py`, class `Guide`, with the fake Discord:
+
+- `set --owner local`, `add` and `set --discord-channel` on a channel with the topic of another project: no call that
+  writes, the whole output, the binding and the entry.
+- `discord describe` for each form: with and without a client, without the sentence on the mention, with each of the two
+  sentences, and a name with `*` and `_`. The only call is the read of the channel, and the message and the entry stay.
+- `--force` writes the topic, the message and the pin.
+- Each form of a topic with the same project is written as its own.
+- A topic of a person that ends with the words of the script.
+- `--all` goes on with the next project.
+- No output names the other project or its client.
+
+The tests of 12.88 for a next project of the channel cover a topic of `discordLeft`.
+The version of `issue-flow-projects` does not change.
 
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
