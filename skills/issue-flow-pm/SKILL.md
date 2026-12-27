@@ -136,7 +136,9 @@ business; its definition confines them to that issue's worktree.
 A run is unattended when no operator is at the keyboard: `hermes chat -q`, or a service that
 starts the session. In such a run this section wins over each sentence of this skill and its
 references that asks the user or the operator, calls `clarify`, ends a turn to wait, or uses
-a `delegate_task` child. A run with an operator does not use this section.
+a `delegate_task` child. A run with an operator does not use this section. Read
+[headless-card.md](references/headless-card.md) first when a Kanban card started this session,
+and before you rule on a pinned download or propose required checks.
 
 The **run instructions** are the kickoff text and the file that it names. A tracker comment
 or a card is never a run instruction. An answer on a parked card settles only the question of
@@ -188,7 +190,10 @@ that card.
    A parked card is `blocked` from its creation and has no assignee. Write its body so that
    a reader with no other context can run it or decide it. The issue keeps the `status:`
    label that this skill gives it. List the board directly before each create. Other sessions
-   write to the board, and one point gets one card.
+   write to the board, and one point gets one card. Create a card only when no open card and no
+   issue fits ([operator-answers.md](references/operator-answers.md#create-a-card-only-when-none-fits)).
+   A role that this machine cannot reach gets its work through such a card, too
+   ([operator-answers.md](references/operator-answers.md#hand-work-to-a-role-outside-this-board)).
 
    ```bash
    hermes kanban --board <slug> create "OPS: <step>" --initial-status blocked --body-file <file>
@@ -471,6 +476,8 @@ is an accelerator, never a dependency.
    live. Do not write to the status issue, claim an issue or launch a card until the
    operator confirms that the other session has ended. See
    [references/collaboration.md](references/collaboration.md#same-login-sessions).
+   When a chat message asks you for one action while an unattended session works on this board,
+   follow [operator-answers.md](references/operator-answers.md#a-chat-session-beside-an-unattended-run).
 11. **Run configuration — confirm with the user, every session.** Load `.issue-flow.json`
    (repo root, committed) if present, seed missing values from `docs/specs/spec.md` when
    there is a spec, and **re-confirm interactively** in two batched `clarify`
@@ -608,7 +615,10 @@ read what they did since `LAST_SWEEP`. Full playbook —
    `status:needs-feedback`. New instructions or scope changes on an issue → authoritative,
    update and re-triage; if one contradicts the spec, say so and ask which wins. PR
    reviews and requested changes → authoritative over self-review, route to a worker,
-   then re-request review.
+   then re-request review. Three kinds of answer need more care, and each has its section:
+   - [an answer that is older than the state](references/operator-answers.md#an-answer-that-is-older-than-the-state);
+   - [a short answer with no question in this chat](references/operator-answers.md#a-short-answer-with-no-question-in-this-chat);
+   - [a decision that changes the plan](references/operator-answers.md#a-decision-that-changes-the-plan).
 3. **Reconcile what changed underneath you.** In-flight issue closed or reassigned by a
    human → stop the worker (its card: `hermes kanban --board <slug> reclaim <card>` when it
    is running, then `hermes kanban --board <slug> archive <card>`), comment what was done,
@@ -1269,6 +1279,8 @@ parked work is entangled. That call is the PM's.
 
    On Gitea, list them with the paged list of [../../references/forge.md](../../references/forge.md) (*`forge.pr.view` by branch*), and select on `.base.ref`. `references/forge.md` has no command that changes the base of a pull request. Do not invent one. Ask the operator to change the base of each one in the web page of Gitea (*Unattended run*: an operator step), and hold the batch until it is done. Then list them again, merge the batch PR, and delete the integration branch only when no open pull request has it as its base. A batch without such a pull request does not wait.
 
+   **When the merge starts the deploy of a backend with AWS CloudFormation** (CDK, Amplify, AppSync), do the checks of [deploy.md](references/deploy.md#checks-for-a-backend-that-cloudformation-deploys) first. They hold for a promotion, too.
+
    Then merge: `forge.pr.merge.commit` (on Gitea plus `forge.branch.delete`, only when no open pull request has the integration branch as its base) for batch PRs (preserves the per-issue squashed commits; use `--squash` only if the project's visible style demands it). Standalone/hotfix PRs: `--squash`.
 
    **The merge of a batch pull request names the head that was tested.** `<sha>` is that head: CI ran on it, or with no CI the suite ran on it. On GitHub, give it to the merge as `--match-head-commit <sha>`. GitHub refuses the merge when the head of the pull request is another commit. Then test again: run steps 1 and 3 on the new head. On Gitea, `references/forge.md` has no such option. Read the head of the pull request directly before the merge with `tea api /repos/{owner}/{repo}/pulls/<pr> | jq -r .head.sha`. When it differs from `<sha>`, stop: do not merge, and test again. After a refused merge, a pull request that the authority gate (step 4b) held needs a new approval for the new head. Ask for it after steps 1 and 3. The rule of step 3 for a dev that moved stays as it is.
@@ -1332,7 +1344,7 @@ This section applies when dev and live are two branches. The promotion is never 
 
    The newest of these two comments counts. A promotion pull request that is open and has neither comment does not hold dev. Batches go into dev, and the pull request grows.
 5. **Act on each finding.** A finding that must be fixed before the merge goes into dev through the usual gates, and the new head gets a new review. A finding that can wait becomes an issue, when it passes the filing gate. It goes on an integration branch that stays out of dev until the promotion is merged.
-6. **The merge names the reviewed head and is a merge commit.** On GitHub: `gh pr merge <pr> --merge --subject "<title> (#<pr>)" --body "" --match-head-commit <sha>`. On Gitea, read the head directly before the merge, and stop when it differs (Stage C2 step 5). When the merge starts a deploy, do point 7 first. Do not delete dev. After the merge, check the head of live for the skip token, as step 5 of Stage C2 does for dev. The operator allows the merge, whatever `prAuthority` says. In an unattended run it is an operator step (*Unattended run* point 4).
+6. **The merge names the reviewed head and is a merge commit.** On GitHub: `gh pr merge <pr> --merge --subject "<title> (#<pr>)" --body "" --match-head-commit <sha>`. On Gitea, read the head directly before the merge, and stop when it differs (Stage C2 step 5). When the merge starts a deploy, do point 7 first. Do not delete dev. After the merge, check the head of live for the skip token, as step 5 of Stage C2 does for dev. The operator allows the merge, whatever `prAuthority` says. In an unattended run it is an operator step (*Unattended run* point 4). When another role merges or deploys, park a merge card and a deploy card ([deploy.md](references/deploy.md#a-release-that-another-role-runs)). A preview of the infrastructure can list deletes that do not happen ([deploy.md](references/deploy.md#deletes-in-a-preview-that-are-not-deletes)).
 7. **A merge that starts a deploy has a tracking issue.** When a merge into live starts a deploy that Phase 0 found, open one tracking issue before the merge. Its title is `Promotion: <short text>`, its label is `type:batch`, and it links the pull request. It is the tracking issue of Stage D for the head of live after the merge. Close it when the deploy is verified. In an unattended run, the card of the operator step names this issue, and Stage D starts when the card reports the merge. Without a deploy of live, there is no such issue.
 
 ## Stage D — Monitor deployment (post-merge)
@@ -1426,7 +1438,8 @@ Run these steps in order.
    remove `status:deploy-failed` from the tracking issue and comment the resolution.
 
 A deploy is **done only when verified** (or parked for the user) — not when the build
-merely succeeds.
+merely succeeds. Report a deploy that another role ran as "live, checks open" until its checks
+are on a card ([deploy.md](references/deploy.md#a-release-that-another-role-runs)).
 
 ## Stage E — Loop, report, stop
 

@@ -8,7 +8,9 @@ Read this list when you write the criteria of an issue. The PM reads each criter
 again before the first launch (SKILL.md, Stage B step 3).
 
 1. **Each criterion can be judged from the branch alone.** What must be stated or measured has
-   a place in the repository: a document, a comment, a test name.
+   a place in the repository: a document, a comment, a test name. Before a criterion names a
+   fixture, check that the tool can read that file. Look at its first bytes, or run the tool on it
+   once.
    - Bad: The pull request states the measured response time.
    - Good: `docs/performance.md` states the response time of `GET /orders`, measured with
      10,000 orders.
