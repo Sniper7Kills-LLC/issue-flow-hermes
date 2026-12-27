@@ -68,11 +68,16 @@ branch that a `delegate_task` child runs the suite in
 
 ## Reserve what the members share before the first launch
 
-Members can need the next number, a heading in a shared file, or the name of a migration. Before the
-first launch, give each member its own, also a member that starts later. Write it into the plan of
-the member and into the cross-check comment. The reservation needs no push. A heading that the PM
-pushes for a later member conflicts with the member that runs. A member that joins later gets the
-next free one.
+Members can need the same thing:
+
+- the next number
+- a heading in a shared file
+- the name of a migration
+
+Before the first launch, give each member its own, also a member that starts later. Write it into
+the plan of the member and into the cross-check comment. The reservation needs no push. A heading
+that the PM pushes for a later member conflicts with the member that runs. A member that joins
+later gets the next free one.
 
 ## The findings log — what one member learns, the batch keeps
 
@@ -276,9 +281,14 @@ Batch complete = every member `status:batched` or terminally parked.
    a late member's sub-merge writes a new head carrying the token (sub-merge step 3) and
    quietly suppresses the run again.
 3. **Batch review**, for each batch with more than one member. One subagent reviews the whole
-   integration→dev diff for cross-member integration problems: interface drift between members,
-   duplicate migrations, conflicting config. Only when the batch has a single member, or when one
-   member wrote the entire diff, leave it out. Then say so on the batch PR.
+   integration→dev diff for cross-member integration problems:
+
+   - interface drift between members
+   - duplicate migrations
+   - conflicting config
+
+   Only when the batch has a single member, or when one member wrote the entire diff, leave it out.
+   Then say so on the batch PR.
 
    Cheap — no CI involved. In an unattended run it has the first claim on the small budget for
    children (SKILL.md, *Unattended run* point 3).
@@ -342,10 +352,14 @@ of the members are green. When the batch is complete, it runs once, before the b
 2. Write the brief of the `issue-flow-auditor` runbook to a file:
    - `repo`: the path of that checkout.
    - `recentWork`: the members of the batch, with their criteria.
-   - `conventions`: `Report only faults between two parts. Read each path for a system in real use:
-     old data, changes by hand, a second run, a killed run.`
-   - Add to `conventions` what each of the four means in this project. A look with a fresh system
-     alone misses the worst faults.
+   - `conventions`: `Report only faults between two parts. Read each path for a system in real use.`
+     Then add what each of these four means in this project:
+     - old data
+     - changes by hand
+     - a second run
+     - a killed run
+
+   A look with a fresh system alone misses the worst faults.
 3. Launch the card:
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py review-card --role auditor --run <YYYY-MM-DD>-<slug> --brief-file <file> --tier standard`
    Then wait for it with `cards.py wait --card <id>`.

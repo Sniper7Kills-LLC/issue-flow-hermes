@@ -856,7 +856,7 @@ back in `notesForPM`.
    proposes an owner; it decides nothing. When an unattended run has no child left
    (*Unattended run* point 3), compare the plans yourself, and say so in the comment.
 
-   **Reserve what the members share before the first launch**: numbers, headings and migration names. Do it also for a member that starts later. Write each one into the plan of its member and into the comment of this step ([batching.md](references/batching.md#reserve-what-the-members-share-before-the-first-launch)).
+   **Before the first launch, reserve the numbers and the names that the members share.** A heading is such a name, and so is the name of a migration. Do it also for a member that starts later. Write each one into the plan of its member and into the comment of this step ([batching.md](references/batching.md#reserve-what-the-members-share-before-the-first-launch)).
 
    Then act on each pair, on the main thread:
    - **Same file, disjoint intent** → leave it. Worktrees isolate the edits, and the
@@ -1138,6 +1138,8 @@ reproduce that claim before anything else of this card. Then act on the `outcome
 
   **Standalone/hotfix (`ci: run`) has no sub-merge** — its PR targets dev and runs provider CI. Gate it like a batch PR into dev: the batch-PR column of `prAuthority` (under the default `batch-review`, a human approving review), CI green for the head SHA, threads resolved, criteria evidenced. `cards.py merge` refuses such a PR: it merges only into an `epic/` or `batch/` branch. Before the merge, look for the hold on dev (C2 step 5). Merge with `--squash`, without `--delete-branch`, because the card's worktree still has the branch checked out (C2 step 5's message-and-check rules apply). Then **close the issue**: `Closes #` auto-closes only when dev is the default branch — otherwise close it manually with a comment linking the PR — and clear its lingering status label either way. Clear it with `forge.py status-clear <n>`. Run `cards.py finish --issue <n> --card <id>` to complete the card; it deletes the branch once Hermes has removed the worktree. Then hand off to Stage D. Before the `--squash` merge, run the criteria check of step 1c on the PR head, with `base` set to dev. For an `unmet` or `unclear` criterion, first look whether a new check of the same commit is enough (step 1c). When it is not enough, the criterion goes back to the worker. The rework rounds and the escalation of step 1c hold here, too.
 
+  **When this merge into dev closes the last open child of an epic, look at the epic, too.** C2 step 6 says whether the epic closes or stays open.
+
   **Anything that goes back to the worker** (an unevidenced criterion, a missed practice, a review comment, a mechanical conflict) goes back to **the same card**. First post it on the forge (an issue comment, or a PR comment for review feedback): the tracker stays the source of truth. Then write the same findings (at most 2048 characters) to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py rework --issue <n> --card <id> --findings-file <file>`. It adds the findings as a card comment and queues the card again; a fresh run starts in the same worktree, on the same branch, with the same PR, and reads them. The card must be in `review` (exit 2 otherwise). Nothing is re-pointed. Launch a new card only when the issue has no open card (Phase 0 step 12), and then pass `--base <remote>/issue/<n>-<slug>`, never the integration branch: pointing a new branch at the integration branch would drop the PR's commits. The card keeps its worktree until the issue is `status:batched` or terminally parked, `checkpoint` included. See [references/issue-worker.md](references/issue-worker.md).
 
   **Escalation to the strong tier.** The worker runs on the tier its plan named. When it cannot finish its issue, the issue gets one attempt on the `strong` tier, on the same card and branch. There are two triggers, and no others:
@@ -1164,7 +1166,7 @@ ship the sub-merged members now if they stand alone (comment the decision on the
 tracking issue; move the parked members to a future batch), or hold the batch if the
 parked work is entangled. That call is the PM's.
 
-**When the members call each other or share code, audit the parts together, before step 1 and before a stack.** One auditor card reads the head of the integration branch ([batching.md](references/batching.md#the-audit-of-the-parts)). Its brief names the state of a system in real use. That is old data, changes by hand, a second run and a killed run. Before step 1, a fix worker repairs each finding that cannot wait.
+**When the members call each other or share code, audit the parts together, before step 1 and before a stack.** One auditor card reads the head of the integration branch ([batching.md](references/batching.md#the-audit-of-the-parts)). Its brief names the state of a system in real use. The reference lists the four parts of that state. Before step 1, a fix worker repairs each finding that cannot wait.
 
 When the batch has one member, leave the audit out. When the members share no code and do not call each other, leave it out, too. Say on the batch PR what the audit found, or why you left it out. The batch review of step 2 is another step: it reads the diff.
 

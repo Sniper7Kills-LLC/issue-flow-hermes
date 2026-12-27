@@ -11182,13 +11182,13 @@ files are in `skills/issue-flow-pm/references/`.
 | 34 | After each change of an issue, the PM reads all its criteria again. A criterion has the condition of the rule that it tests | S, Stage B step 3. `criteria.md`, "After a change of the issue" |
 | 38 | The PM reads each new comment of its status issue in full. It leaves none out by its first words. An order to a PM run has the first line `to the PM run:` | S, Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" and "Same-login sessions". `operator-answers.md`, "A chat session beside an unattended run", point 2 |
 | 39 | When the members call each other or share code, one audit of the parts together comes before the batch gate | S, Stage C2, before the stack and step 1. `batching.md`, "The audit of the parts" and "Batch gate checklist (PM, per batch — Stage C2)". For a PM in a card (12.89): `headless-card.md`, "Make an auditor card or a scribe card". For the promotion, 12.60 and 12.62 had an audit already |
-| 40 | An epic can have a criterion that only a real machine can show. Such an epic stays open, with `status:blocked` and a comment that lists the open steps | S, Stage C2 step 6 and Stage A step 2. `batching.md`, "Batch gate checklist (PM, per batch — Stage C2)", point 8 |
+| 40 | An epic can have a criterion that only a real machine can show. Such an epic stays open, with `status:blocked` and a comment that lists the open steps | S, Stage C2 step 6 and Stage A step 2. `batching.md`, "Batch gate checklist (PM, per batch — Stage C2)", point 8. Without batches, Stage C2 does not run. Then the step is in S, Stage C1, after "Standalone/hotfix". `session-config.md`, "prGranularity — batch vs per-issue", says so |
 | 41 | Before a merge, the PM looks at each member that waits for its checks or is in them. When one describes or calls what comes in, the merge comes after the verdict of its criteria check. Then the PM reads whether its text is still true | S, Stage C1 step 4. `batching.md`, "Sub-merge gate checklist (PM, per member — Stage C1)", point 2 |
 | 42 | The PM runs what a checker could not run, at the same commit. The brief names the file with the whole output. It also says who ran it. The verdict says so, too | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict" |
 | 43 | The PM compares a list of tests of the project with the test runner. It does so before the first gate and after each change of the list | S, Phase 0 step 7. `worktrees.md`, "Suite runs" |
-| 44 | The brief of the audit names the state of a system in real use. That is old data, changes by hand, a second run and a killed run | S, Stage C2, the paragraph of row 39. `batching.md`, "The audit of the parts", point 2 |
+| 44 | The brief of the audit names the state of a system in real use. "Exact texts" below lists the four parts of that state | S, Stage C2, the paragraph of row 39. `batching.md`, "The audit of the parts", point 2 |
 | 45 | A verdict shows that a criterion was not exact, and the behavior is right. The PM corrects the text. It writes the decision on the issue. Then it checks the same commit again. A verdict that met the stricter text stays | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict". The new check of the same commit was there already. For a PM in a card, 12.89 has it, too: `headless-card.md`, "Check a worker" |
-| 46 | Before the first launch, the PM reserves the numbers, headings and migration names that members share | S, Stage B step 4. `batching.md`, "Reserve what the members share before the first launch" |
+| 46 | Before the first launch, the PM reserves the numbers and the names that members share. A heading is such a name, and so is the name of a migration | S, Stage B step 4. `batching.md`, "Reserve what the members share before the first launch" |
 
 The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is about a script.
 
@@ -11200,7 +11200,11 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 - The line in a check brief, indented under its criterion:
   `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that the PM ran it.`
 - The start of `conventions` in the brief of an audit: `Report only faults between two parts. Read each path for a system
-  in real use: old data, changes by hand, a second run, a killed run.`
+  in real use.` Then the brief says what each of these four means in the project:
+  - old data
+  - changes by hand
+  - a second run
+  - a killed run
 
 **Beside 12.62 and 12.89.** No rule of this section says the opposite of a text there:
 
@@ -11236,7 +11240,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C1 step 1c, the re-check, and `issue-worker.md`, row `ready-to-merge` | "a **second rework round**, when *What a failed check leads to* below allows it", and "otherwise" the escalation | Three cases, one by one. A new check of the same commit is enough: the PM runs it. Then it does not escalate. It is not enough, and the rules allow a second rework round: that round starts. It is not enough, and the rules allow no second round: the PM escalates |
 | S, "Escalation to the strong tier", the strong verdict, and `issue-worker.md`, row *escalation* | "A failure of the strong attempt goes to `status:blocked` by the count above." | The same, but the PM first runs a new check of the same commit when that is enough |
 | `issue-worker.md`, row `ready-to-merge`, the standalone gate | "the same rework rounds, then escalation" | "the same cases after a failed check" |
-| `headless-card.md`, "Make an auditor card or a scribe card" | "The checkout and the brief are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill." | The same, and it also names "The audit of the parts" |
+| `headless-card.md`, "Make an auditor card or a scribe card" | "The checkout and the brief are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill." | A list of the three texts. "The audit of the parts" is the new one |
 | S, Stage C1 step 5, a merge that no check saw | "When a check has a finding, do not send the member back: its PR is closed." | "When a check has a finding, first look whether a new check of the same commit is enough (step 1c). Otherwise, do not send the member back: its PR is closed." |
 | S, Stage C1, "Standalone/hotfix" | "An `unmet` or `unclear` criterion goes back to the worker, with the rework rounds and the escalation of step 1c." | "For an `unmet` or `unclear` criterion, first look whether a new check of the same commit is enough (step 1c). When it is not enough, the criterion goes back to the worker. The rework rounds and the escalation of step 1c hold here, too." |
 | S, "Escalation to the strong tier", trigger 1, and `issue-worker.md`, row *escalation* | A failed re-check with no rework round left | The same, but not when a new check of the same commit is enough |
@@ -11253,18 +11257,31 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The command and its file are in three short sentences |
 | S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
 | `batching.md`, batch gate checklist, point 8 | "an epic closes when its last child closes" | The exception of row 40 follows |
+| `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
 | S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | The same, and: "On the status issue, skip none." |
 | `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
 | S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
 
 The sentences of 12.19, 12.28, 12.29, 12.30, 12.48, 12.60, 12.81 and 12.89 on these points name this section.
 
-**Changed files.** `SKILL.md` of the PM skill, its references `batching.md`, `collaboration.md`, `criteria.md`,
-`headless-card.md`, `issue-worker.md`, `operator-answers.md` and `worktrees.md`, `docs/pm-port-aliases.json`,
-`tests/test_skill_texts.py`, and this file. `upstream.lock` does not change: each of these files has its entry already.
+**Changed files.** `upstream.lock` does not change, because each of these files has its entry already:
+
+- `skills/issue-flow-pm/SKILL.md`
+- in `skills/issue-flow-pm/references/`:
+  - `batching.md`
+  - `collaboration.md`
+  - `criteria.md`
+  - `headless-card.md`
+  - `issue-worker.md`
+  - `operator-answers.md`
+  - `session-config.md`
+  - `worktrees.md`
+- `docs/pm-port-aliases.json`
+- `docs/phase2-contract.md`
+- `tests/test_skill_texts.py`
 
 **The words of 12.66.** The new text gives no order to change a file that tells agents how to work. It names no such
-file. It names no machine, person, customer, channel or project.
+file. Issue #180 lists the kinds of names that the text must not have, and it has none of them.
 
 **Tests.** `tests/test_skill_texts.py`:
 

@@ -986,8 +986,8 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(audit, [
             "**When the members call each other or share code, audit the parts together, before "
             "step 1 and before a stack.**",
-            "Its brief names the state of a system in real use. That is old data, changes by "
-            "hand, a second run and a killed run.",
+            "Its brief names the state of a system in real use. The reference lists the four "
+            "parts of that state.",
             "Before step 1, a fix worker repairs each finding that cannot wait.",
             "When the batch has one member, leave the audit out. When the members share no code "
             "and do not call each other, leave it out, too. Say on the batch PR what the audit "
@@ -996,8 +996,9 @@ class PmRunRulesTest(TextCase):
         self.assertLess(self.gate.index(audit), self.gate.index("\n1. Open **one PR"))
         self.assert_rules(self.reference("batching.md", "## The audit of the parts"), [
             "When the batch is complete, it runs once, before the batch PR is open.",
-            "`Report only faults between two parts. Read each path for a system in real use: old "
-            "data, changes by hand, a second run, a killed run.`",
+            "`Report only faults between two parts. Read each path for a system in real use.` "
+            "Then add what each of these four means in this project: "
+            "- old data - changes by hand - a second run - a killed run",
             "It needs no second audit.",
             "Then the batch PR has one line that names the reason.",
             "The audit does not replace the batch review.",
@@ -1007,6 +1008,10 @@ class PmRunRulesTest(TextCase):
                                          "## Make an auditor card or a scribe card"), [
             "A card also makes the auditor card for [the audit of the parts]"
             "(batching.md#the-audit-of-the-parts) of a batch.",
+            "For the checkout and the brief, read one of these texts: "
+            "- For the audit of the parts, read that section. "
+            "- For a promotion, read SKILL.md, *Promotion to live*. "
+            "- For a project review, read the `project-review` skill.",
         ])
 
     def test_the_audit_command_is_one_that_cards_py_accepts(self):
@@ -1055,6 +1060,20 @@ class PmRunRulesTest(TextCase):
             "stays open with `status:blocked` and a comment that lists the open steps.",
         ])
 
+    def test_40_without_a_batch_stage_c1_looks_at_the_epic(self):
+        self.assert_rules(self.reference("session-config.md",
+                                         "## prGranularity — batch vs per-issue"), [
+            "Epics still exist as trackers, and an epic still closes when its last child does. The "
+            "one exception is an epic with a criterion that only a real machine can show. Stage C2 "
+            "does not run here, so Stage C1 has the step for the epic. After the merge of the last "
+            "child, do what SKILL.md Stage C2 step 6 says about the epic.",
+        ])
+        self.assert_rules(between(self.skill, "  **Standalone/hotfix (`ci: run`)",
+                                  "  **Anything that goes back to the worker**"), [
+            "**When this merge into dev closes the last open child of an epic, look at the epic, "
+            "too.** C2 step 6 says whether the epic closes or stays open.",
+        ])
+
     def test_41_a_merge_waits_for_a_member_that_describes_what_comes_in(self):
         self.assert_rules(between(self.skill, "  4. Sweep for new comments on the PR", "  4b. "), [
             "Then look at each other member that waits for its checks or is in them. Does it describe "
@@ -1099,11 +1118,14 @@ class PmRunRulesTest(TextCase):
 
     def test_46_shared_names_are_reserved_before_the_first_launch(self):
         self.assert_rules(between(self.skill, "4. **Cross-check the batch's plans", "4b. "), [
-            "**Reserve what the members share before the first launch**: numbers, headings and "
-            "migration names. Do it also for a member that starts later.",
+            "**Before the first launch, reserve the numbers and the names that the members share.** "
+            "A heading is such a name, and so is the name of a migration. Do it also for a member "
+            "that starts later.",
         ])
         self.assert_rules(self.reference(
             "batching.md", "## Reserve what the members share before the first launch"), [
+            "Members can need the same thing: - the next number - a heading in a shared file - the "
+            "name of a migration",
             "Write it into the plan of the member and into the cross-check comment. The "
             "reservation needs no push.",
         ])

@@ -232,9 +232,14 @@ Rules:
 - `per-issue`: no integration branch. Every issue gets its own worker branch off dev, a
   **normal (non-draft) PR into dev with `ci: run`**, and its own CI run; the worker
   watches CI itself. Stage C1 becomes the only merge gate and Stage C2 is skipped;
-  conflicts are resolved per PR against dev rather than once per batch. Epics still
-  exist as trackers and still close when their children do. Say plainly at startup that
-  this multiplies CI usage by the number of issues — and that every one of those PRs
+  conflicts are resolved per PR against dev rather than once per batch.
+
+  Epics still exist as trackers, and an epic still closes when its last child does. The one
+  exception is an epic with a criterion that only a real machine can show. Stage C2 does not
+  run here, so Stage C1 has the step for the epic. After the merge of the last child, do what
+  SKILL.md Stage C2 step 6 says about the epic.
+
+  Say plainly at startup that this multiplies CI usage by the number of issues — and that every one of those PRs
   takes the **batch-PR column** of `prAuthority`, so under the default `batch-review`
   each needs a human approving review (pick `autonomous` for an unattended per-issue
   run).
