@@ -687,7 +687,7 @@ it opens that conversation with the answer prepared.
   the session whose `cwd` or `git_repo_root` is the project's folder with the latest
   activity. The choice never takes an archived or hidden session. It takes a session with
   `parent_session_id` set only when it continues its parent after a reset or a compression
-  (12.77). It never takes a run of a delegated agent. A missing database or table is `null`,
+  (12.77), or after `/branch` (12.86). It never takes a run of a delegated agent. A missing database or table is `null`,
   not an error.
   No write, no lock that could block the gateway (a busy database is retried for at most
   two seconds, then `null` with a `warning`).
@@ -9581,7 +9581,8 @@ off. So the page opened the ended chat.
 - These sessions never continue a parent:
   - a run of a delegated agent: `model_config` has `_delegate_from`, or `created_source` is `subagent`. A session with
     `_reset_from` or `_chat_adopted` belongs to a chat and is not such a run.
-  - a branch: `_branched_from` names the parent.
+  - a branch: `_branched_from` names the parent. A branch of a parent that ended with `session_switch` is the
+    exception (12.86).
   - a tool session: `source` is `tool`.
   - after a compression, a session whose `_reset_from` or `_delegate_from` names the parent.
 - A session is not chosen while the choice also has a session that continues it, directly or through other sessions.
@@ -9610,7 +9611,7 @@ Everything else of 11.8 stays. The database is opened read-only. The output of `
   - only one of the two marks is there.
   - the delegated run was compressed.
 - The choice does not take the child in these cases:
-  - it is a branch or a tool session.
+  - it is a branch or a tool session. 12.86 names the branch that the choice takes.
   - its parent is open, is missing, or ended for another reason.
 - A `model_config` that is not JSON does not stop the choice.
 - The channel does not choose a thread.
@@ -9996,10 +9997,9 @@ A third copy, `headless-card.md`, comes from another machine. It is about a PM s
   parked cards. `collaboration.md` would get too long with them.
 - `references/deploy.md` has the new section "A release that another role runs". It stands before the section on the
   deploy verifier.
-- The new file `skills/issue-flow-pm/references/headless-card.md` says how a PM session of a card works. Hermes lets a
-  card change only itself, so such a session does not run the PM loop. It does what its card asks and Hermes permits,
-  and it hands the rest over. A refused merge goes to the operator with its exact command. No text shows a way around a
-  refused command.
+- The new file `skills/issue-flow-pm/references/headless-card.md` says how a PM session of a card works. Such a session
+  runs the PM loop with the tool `kanban_create` (12.89, which replaces the first rule of this file). A refused merge
+  goes to the operator with its exact command. No text shows a way around a refused command.
 - `references/deploy.md` has the checks for a backend that CloudFormation deploys. They name AWS CDK, Amplify Gen 2 and
   AWS AppSync, and they hold for each project with one of these.
 - `SKILL.md` leads to each part at the step that needs it:
@@ -10017,7 +10017,7 @@ A third copy, `headless-card.md`, comes from another machine. It is about a PM s
 - The new text names no machine, person, customer, channel or project, and no id. `OPS:` is its only prefix, and it is
   an example. The project defines its prefixes.
 - Where a note and the repository differ, the repository wins. The rows 27, 32, 34, 47 and 54 are such cases, and the
-  rows 60 to 63, 68, 76, 78 and 82 of the third copy.
+  rows 68, 78 and 82 of the third copy. 12.89 took over the rows 60 to 63, 76 and 77, with corrections.
 
 **The rules of the three copies.** "Answers" is `references/operator-answers.md`, and "Release" is the section "A release
 that another role runs" of `references/deploy.md`. "Card" is `references/headless-card.md`. In the rows 58 to 99, a rule
@@ -10085,28 +10085,28 @@ that is not taken over has only its subject here, because some of these rules ar
 | 56 | Test gates against facts, and do not waive one | The same paragraph |
 | 57 | A preview can list deletes that do not happen | `references/deploy.md`, "Deletes in a preview that are not deletes" |
 | | **The third copy, `headless-card.md`** | |
-| 58 | In a card, the `hermes kanban` command cannot change the board | Card, "The board refuses the PM loop". Corrected: `list` is refused, too, and `show` works |
-| 59 | `cards.py` cannot create, rework or finish cards there, and the `kanban_*` tools change only the own card | The same section, points 1 to 3. Corrected: some of the tools take another card, too. Point 2 forbids to run the loop with them |
-| 60 | How the worker and checker cards of the loop are made in a card | Not taken over. It reaches a refused result another way. `SKILL.md` also gives each launch to `cards.py`. Card, "The board refuses the PM loop", point 2 forbids it |
-| 61 | The branch of a worker card that ignores its workspace path | Not taken over. It repairs a card of row 60. `cards.py launch` makes the worktree on the branch, and gives both to the card |
-| 62 | The card and the worktree of a rework | Not taken over. One issue has one card for its whole life (`references/worktrees.md`, "The rule"), and `cards.py rework` queues it again |
-| 63 | How to watch another card after the refused list of the cards | Not taken over. It reaches the refused `list` another way. `kanban_show` with an id reads one card |
+| 58 | In a card, the `hermes kanban` command cannot change the board | Card, "What Hermes permits in a card". Corrected: `list` is refused, too, and `show` works |
+| 59 | `cards.py` cannot create, rework or finish cards there, and the `kanban_*` tools change only the own card | The same section, points 1 to 3. Corrected: some of the tools take another card, too. `kanban_create` runs the loop (12.89) |
+| 60 | How the worker and checker cards of the loop are made in a card | Card, "Launch a worker" and "Check a worker" (12.89). The tool `kanban_create` is permitted in a card |
+| 61 | The branch of a worker card that ignores its workspace path | Card, "Launch a worker", points 4 and 5 (12.89). Corrected: the workspace is `dir`, so the card runs in the worktree that has the branch already |
+| 62 | The card and the worktree of a rework | Card, "Send a worker back" (12.89). Corrected: the new card takes the same worktree, and nothing is removed. Outside a card, `cards.py rework` queues the same card again |
+| 63 | How to watch another card after the refused list of the cards | Card, "What Hermes permits in a card", point 2, and "Wait for a card" (12.89). Corrected: `kanban_show` with an id reads one card. The database file is never read |
 | 64 | Attach the results with `kanban_complete(artifacts=...)` from the own workspace | Card, "The result of the card" |
 | 65 | `execute_code`, a heredoc into a script, `python3 -c` and `node -e` are refused | `SKILL.md` *Unattended run* point 2 had it already |
 | 66 | What the brief of each worker and checker says about row 65 and about a probe | Not taken over. The runbooks of the worker and of the checker have the refusals and the rules for a probe already |
 | 67 | What to do after a refused delete of a branch | Not taken over. `cards.py merge` and `cards.py finish` delete the branch of a card. For a refused delete, `SKILL.md` *Unattended run* point 2 holds |
 | 68 | The old worktree when a new run of a card moves to another one | Not taken over. It is not true for a card of `cards.py`: the path is on the card. `SKILL.md` Phase 0 step 12 has the clean-up of a worktree without a card |
-| 69 | How a card gets its model | Not taken over. `cards.py launch --tier` sets it |
+| 69 | How a card gets its model | Card, "Launch a worker", the table (12.89). Outside a card, `cards.py launch --tier` sets it |
 | 70 | How to confirm the model of a run | Not taken over. `usage.py` reports the model of each run (`SKILL.md` Stage E, "Usage report") |
-| 71 | Without an operator, `gh pr merge` and each other remote write are refused | Card, "A merge that the card asks for". Corrected: a comment, a label and a push to a branch other than `main` and `master` are permitted. The rule is for a session that no person started |
+| 71 | Without an operator, `gh pr merge` and each other remote write are refused | Card, "A merge that Hermes refuses". Corrected: a comment, a label and a push to a branch other than `main` and `master` are permitted. The rule is for a session that no person started |
 | 72 | Finish the gates, post the result, set `status:awaiting-review`, and give the exact command to the operator | The same section, points 1 to 3 |
 | 73 | Do not try the merge another way | The same section, point 4 |
 | 74 | Build a release artifact from the head of the pull request when the merge gives the same tree | The same section, its last paragraph. It compares the two trees, as `SKILL.md` Stage C2 does |
 | 75 | Name a pull request by its number in comments, block reasons and summaries | Card, "The result of the card". `references/worktrees.md` had it for comments |
-| 76 | How the worktree and the card of a checker are made. The note has this rule twice | Not taken over. `cards.py check` does both |
-| 77 | The clean-up of that worktree after the verdict | Not taken over. `cards.py check-verdict` does it |
+| 76 | How the worktree and the card of a checker are made. The note has this rule twice | Card, "Check a worker", points 1 to 4 (12.89). Outside a card, `cards.py check` does both |
+| 77 | The clean-up of that worktree after the verdict | Card, "Check a worker", point 5 (12.89). `cards.py check-verdict` does it in a card, too, because it only reads the board |
 | 78 | How a message is sent when the PM profile cannot post | Not taken over. It is the setup of one machine. `SKILL.md` Stage E sends with `hermes send`, and skips a failure |
-| 79 | Wait for the message id, and never send through another profile | Card, "The result of the card", the second half. A PM on a card waits for no other card |
+| 79 | Wait for the message id, and never send through another profile | Card, "The result of the card", the second half. A PM on a card makes no card for a message |
 | 80 | Report a message that nobody saw arrive as "not confirmed" | The same section |
 | 81 | Browser suites on a host where the install of a browser can hang | Not taken over. It is a fault of one machine |
 | 82 | The evidence when the checker did not run such a suite | Not taken over. A criterion that the checker cannot observe is `unclear`, and the PM never turns it into `met` (`SKILL.md` Stage C1 step 1c) |
@@ -10124,7 +10124,7 @@ that is not taken over has only its subject here, because some of these rules ar
 | 94 | The repair after AppSync deleted a key | Not taken over. No documentation of AWS was found for the repair of the note. The repair is an issue |
 | 95 | For a pinned download that is gone, look for the old file on a mirror, and compare it with the new source | Card, "Before a ruling or a proposal" |
 | 96 | Before a proposal of required checks, read the `needs` of the jobs, because a skipped job counts as passed | The same section |
-| 97 | Without an operator, a push to `main` and `rm -rf` are refused | Card, "A merge that the card asks for", for the push. `SKILL.md` *Unattended run* point 2 had the delete already |
+| 97 | Without an operator, a push to `main` and `rm -rf` are refused | Card, "A merge that Hermes refuses", for the push. `SKILL.md` *Unattended run* point 2 had the delete already |
 | 98 | What to do after a refused first push to an empty repository | Not taken over. It is a way around row 97. The branch model is a decision of the plan (`SKILL.md` Phase 0 step 5) |
 | 99 | What to do after a refused delete of the build output | Not taken over. It is an answer to a refusal, and `SKILL.md` *Unattended run* point 2 holds. `references/worktrees.md`, "Suite runs", has the rules for the tree of a suite run already |
 
@@ -10197,7 +10197,7 @@ file. It has no hidden character.
 - The command that creates a card runs with a fake `hermes` and a fake `gh`: nothing fits, only a `done` card fits, an open
   card fits, an issue fits, and one of the two lists fails. Only the first two cases create a card.
 - The commands in the new text are exactly the checked ones. `headless-card.md` has no command block, and each command
-  that it names is on a fixed list: refused, or permitted in a card.
+  that it names is on a fixed list: refused, for the operator, or permitted in a card (12.89).
 - The rows 58 to 99 show no way around a refused command. A row that is not taken over names the subject of the rule and
   no command, and each command in these rows is on a fixed list.
 - The new text has no card id, no issue number, no prefix other than `OPS:` and no hidden character.
@@ -10855,175 +10855,6 @@ again (<https://docs.discord.com/developers/resources/message>). The plugin vers
 `tests/test_transfer.py`: the target keeps `discordGuide`. Its machines have no token, so a target that adds the project
 has the warning `target: no Discord bot token: …`. Since 12.88, a target with an entry has it, too.
 
-### 12.88 The Discord channel of a project after a transfer, a change and a failure
-
-Issue #185. It has the seven findings of the audit of batch #151, and it extends 12.20, 12.23, 12.83 and 12.84. Paths
-without another name are files of Hermes 1.1.0, commit `064c0c9df2`. They were read, not run. `adapter.py` is
-`plugins/platforms/discord/adapter.py`.
-
-**Causes.**
-
-1. Two machines can run the same bot. After a transfer, both answered a mention in the channel. The old machine had no
-   route any more, so its default profile answered. It also went on in the threads that it knew.
-2. A channel can have belonged to another project. `add` and `set --discord-channel` filed the old chats of that project
-   under the new one.
-3. The entry lost `discordGuide` before the call to Discord. After a refusal nobody knew the old topic and message, and
-   the next project kept the topic of the old one, with the name of its client.
-4. A transfer to a machine with an entry, and `set --owner local`, wrote no `hermesProject`, filed no chat and did not
-   describe the channel. They did not say so.
-5. The case of the channel (12.84) read `DISCORD_FREE_RESPONSE_CHANNELS` before `config.yaml`. Hermes does the opposite.
-6. After `set --client` or `client set --name`, the topic had the old name.
-7. Hermes drops a message with nothing but the mention (`adapter.py:5608-5617`). The texts said only "name the bot".
-
-#### A channel that this machine gave away
-
-The owner becomes another machine by `set --owner <machine>` or by a transfer in either direction. This machine then puts
-the channel into `discord.ignored_channels` of its default profile, and the entry gets `"discordIgnored": true`.
-
-- A channel that is in the list already was put there by the operator. The entry gets no key, and the channel stays in
-  each case below.
-- `set --owner <machine>` for a project that has this owner adds what is missing. So it repairs a project that was given
-  away before this section.
-- The key is stored before the list is written. When the run ends in between, the entry still says who put the channel
-  there. When the write fails, `config.yaml` is put back and the key goes away again.
-- With the key, the channel leaves the list when the project comes back, when its channel is taken off or changed, and
-  when the entry is removed. The entry then loses the key. Without the key, the list is not touched.
-- A transfer does not take the key to the target. It is about the configuration of this machine.
-- The list keeps its form, as `discord.free_response_channels` does: a text with commas is written with
-  `hermes config set`, and a YAML list is edited as text. Each write is read back. The errors of that list name
-  `discord.ignored_channels` here. The other keys stay.
-- `gateway` is in the output of `set` and of a transfer when the list changed, with the same text as for a changed route.
-
-**What Hermes does with the list.** For each message in a server, `adapter.py:5468-5481` collects the id and the name of the
-channel, and for a thread also the ones of its parent channel (`adapter.py:4465-4490`). When one of them is in the list, the
-message is dropped. This comes before the look for a mention and before the threads that the bot knows
-(`adapter.py:5493-5500`). So a thread of the channel is ignored, too. A slash command gets the same look
-(`adapter_slash_auth.py:43-68`).
-
-**Limit.** For this list, a variable `DISCORD_IGNORED_CHANNELS` in the environment of the gateway wins over `config.yaml`
-(`adapter.py:4314-4322` and `4337-4339`). An operator who uses it puts the channel there by hand.
-
-#### Chats from before the binding
-
-`add`, and `set --discord-channel` with a channel that the project did not have, file no chat. When the channel or its
-threads have chats without a project, the output has a warning. The second one is for one chat:
-
-```
-<n> chats were in the channel of <slug> before. They are not filed. When they belong to <slug>, run: projects.py discord file-chats --slug <slug>
-1 chat was in the channel of <slug> before. It is not filed. When they belong to <slug>, run: projects.py discord file-chats --slug <slug>
-```
-
-- A chat in another project, and one that a person took out of each project, do not count.
-- A missing Hermes project and a plugin that is not enabled stay warnings with the texts of 12.83, because new chats are not
-  filed then. The gateway is not looked up. A `state.db` that cannot be read is a warning with its text of 12.83.
-- `set --discord-channel` with the channel that the project has files its chats, and so does `discord file-chats` (12.83).
-
-#### What could not be taken away
-
-`projects.json` has the list `discordLeft` beside `projects`. It gets one record each time a project leaves a channel, and
-keeps it until Discord has done both parts. So a channel can have more than one:
-
-```
-{"channel": "<id>", "message": "<id>", "topic": "<the topic that was written>"}
-```
-
-- `set --discord-channel` to none or to another channel, and `remove`, store the record together with the entry, before the
-  first call. A part that is done becomes `null`. A record without a part leaves the list, and an empty list leaves the
-  file. So a refusal, a missing token and a run that ends too early lose nothing.
-- The unpin is done after a success or a 404. The topic is done when it is empty, when a person has changed it, and after a
-  404.
-- `add`, `set --discord-channel`, `set --client` and `discord describe` for a project with this channel try it again. So
-  does the way back of a project. First they unpin the old message. Then they set the topic: one that is equal to the
-  one of a record counts as one of the script (12.84), and the new topic replaces it. Then the new message is posted.
-  Discord allows few changes of a topic, so it is not emptied before.
-- `discord describe --all` first tries each record whose channel no described project has. It unpins the message and
-  empties the topic. The other records are tried with their project.
-- A failure in the second try keeps the part in the list, and the rest goes on. The new message is posted, too.
-
-The first try has the warnings of 12.84. The second one has these, and none names the project that left the channel. The
-last two are only for a channel without a project. Else the failure of the topic has its text of 12.84:
-
-```
-an old message in the channel <id> was not unpinned: the bot needs the right Pin Messages
-an old message in the channel <id> was not unpinned: <status or class>
-an old topic of the channel <id> was not emptied: the bot needs the right Manage Channels
-an old topic of the channel <id> was not emptied: <status or class>
-```
-
-`discord describe` ends with exit code 1 after each of them, but not after the one about Manage Channels, as in 12.84. For a
-channel without a project, the warnings are in the key `warnings` beside `projects`. A missing token is there once.
-
-**Limit.** A project of another machine can have the channel now, with a topic of the same words. Then
-`discord describe --all` empties it, and `discord describe` on the other machine writes it again.
-
-#### A project that comes back
-
-A transfer to a machine that has an entry, and `set --owner local`, do these steps after the entry is written, outside of the
-registry lock:
-
-1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
-2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
-   project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
-3. The channel is described (12.84).
-
-Without a channel, only the first step runs. Each failure is a warning with the text of its section, and the owner stays
-`local`. `set --owner local` for a project of this machine does the steps again, and so does a second run of a transfer.
-The second run files no chat: a run before it can have added the entry, and then the channel is new on this machine.
-
-#### The order of the settings
-
-| Setting | Order | Source |
-|---|---|---|
-| `discord.free_response_channels` | `config.yaml`, then `DISCORD_FREE_RESPONSE_CHANNELS` when the key is not set | `adapter.py:4416-4418`, `_discord_free_response_channels` |
-| `discord.free_response_auto_thread` | `DISCORD_FREE_RESPONSE_AUTO_THREAD`, then `config.yaml` | `adapter.py:4239` and `4253-4255`, `_extra_or_env_flag` |
-
-An empty text or an empty list in `config.yaml` is a set key, and no channel is in it. A key without a value is not set.
-`hermes config get` prints the empty default of Hermes for a key that is not set (`hermes_cli/config_defaults.py:1477`). So
-for an empty answer, the script looks for the key in the file.
-
-#### The name of the client
-
-`set --client` for a project with a channel describes it (12.84). `client set --name` describes each project of this machine
-that has the client and a channel. It makes no call for a project of another machine or without a channel. Each failure is a
-warning, and the name is stored all the same. `client set` gets the key `warnings` only then, and the same text is there once.
-
-#### The texts
-
-The topic in the cases `thread` and `named`, then the `<mention>` of `thread`, then the one of `named`:
-
-```
-<project> (<client>): the PM of this project answers here. Name the bot and write your question to start a thread.
-**A side topic:** name the bot and write your question. It opens a thread with a conversation of its own. The thread does not know what was said here. In it you do not need to name the bot.
-**Name the bot and write your question.** It opens a thread with a conversation of its own. In it you do not need to name the bot.
-```
-
-`discord describe --all` brings them into the channels that are described already.
-
-#### README
-
-"Two machines" says that the machine that gave a project away ignores its channel, and that its gateway needs a restart.
-"Discord channels" has a sentence on the chats from before the binding.
-
-#### Tests
-
-`tests/test_projects.py`, with the fake `hermes`, the fake Discord and temporary homes:
-
-- `Ignored`: the list, the other keys and the whole entry after `set --owner`, a second one, the way back,
-  `set --discord-channel` to none, to another and to the same channel, and `remove`. A channel of the operator stays in each case.
-  A project that was given away before. A YAML list, a write that does not read back, and a run that ends in the middle.
-- `FileChats`: `add` and `set` with many, one and no chat from before, and the chats of the project's own channel. The key and the
-  chats after `set --owner local`, and each failure there.
-- `ComeBack`: the calls to Discord after `set --owner local`, and a failure.
-- `Guide`: the whole `discordLeft` after a 429, a 500 and a missing token, for `set --discord-channel none`, another channel
-  and `remove`. The next project of the channel empties it and leaves one pinned message. A part that failed, a second
-  failure, a topic of a person, and `--all`. The order for the list, and the names of the client.
-- `GuideTexts`: the whole texts.
-
-`tests/test_transfer.py`: the list and the entry of the source after each transfer. `ComesBack` has the key, the chats, the calls
-to Discord and each failure on a target with an entry, and a channel that is new there.
-
-The version of `issue-flow-projects` does not change.
-
 ### 12.85 install.sh brings the plugin for the Discord channels into the PM profile
 
 Issue #179, the second part of #149. The plugin is in sections 12.79 and 12.83. This section extends 12.65, 12.71 and 12.72.
@@ -11232,6 +11063,363 @@ the status of a plugin from one `config.yaml`.
 `ReadmeChannelsPluginTest`: the sentences, the commands in their order, and the row.
 
 The version of the plugin does not change.
+
+### 12.86 Open the chat of the channel on the Projects page after /branch
+
+Issue #160. This section overrides 12.77 where 12.77 says that a branch never continues its parent.
+
+**Cause.** The operator can use `/branch` in the channel of a project. When the branch stays in the channel, the chat
+changes to the branch. Hermes ends the session before with `session_switch`. `pm_session_continues` in
+`scripts/projects.py` left out every branch. So the page opened the session before the branch.
+
+**What Hermes 1.1.0 writes.** The paths are in the install of Hermes, at commit `064c0c9df2d1`. All columns are columns
+of `sessions`. The branch stays in the channel with `/branch --here`, and when Hermes cannot open a thread.
+
+| Case | Column of the row and value | Source |
+|---|---|---|
+| `/branch` in a channel: the choice to stay | no thread for `--here`, or when the thread cannot be opened | `gateway/slash_commands_session.py:1461-1464` and `:1538-1552`, `gateway/slash_commands_branch_thread.py:22-32` |
+| `/branch` in a channel: the branch | `parent_session_id` = the session before; `chat_id` of the channel; `source` = `discord` | `gateway/slash_commands_session.py:1481-1488` |
+| `/branch`: the branch | `model_config` has `_branched_from` = the parent | `persistence/sqlite/conversation/sessions.py:374-375` |
+| `/branch`: the branch | `cwd` and `git_repo_root` = the values of the parent, when the command gives none | `persistence/sqlite/conversation/_store/sessions.py:329-335` and `:407`, `persistence/sqlite/conversation/_store/worker_lifecycle.py:95-98` |
+| `/branch` in a channel: the session before | `end_reason` = `session_switch` | `gateway/slash_commands_session.py:1508`, `gateway/session.py:1611-1614`, `persistence/sqlite/conversation/_store/sessions.py:558-562` |
+| `/branch` with a new thread: the branch | `chat_id` = the thread; `parent_session_id` = the session of the channel | `gateway/slash_commands_branch_thread.py:59-61`, `gateway/slash_commands_session.py:1465` and `:1481-1488` |
+| `/branch` with a new thread: the session of the channel | no change; the channel stays on it | `gateway/slash_commands_session.py:1503-1505` |
+| `/branch` with a new thread: the thread | Hermes first makes an empty session with the `chat_id` of the thread, then ends it with `session_switch` | `gateway/slash_commands_session.py:1506-1508`, `gateway/session.py:1137-1152` and `:1611-1614` |
+| The way back, `/resume`: the branch | `end_reason` = `session_switch` | `gateway/slash_commands_session.py:1353-1355`, `gateway/session.py:1611-1614` |
+| The way back, `/resume`: the older session | `ended_at` and `end_reason` are empty again | `gateway/session.py:1619-1621`, `persistence/sqlite/conversation/_store/sessions.py:536-538` |
+| The way back, `/resume`: the lineage | no new session; the branch keeps `parent_session_id` and `_branched_from` | `persistence/sqlite/conversation/_store/sessions.py:525-535` |
+
+**Behaviour.**
+
+- A branch continues its parent when `_branched_from` names the parent and the `end_reason` of the parent is
+  `session_switch`. Then the branch is a candidate, and the parent is not chosen while the choice also has the branch.
+- A branch whose parent goes on is no candidate. A branch whose parent ended for another reason is no candidate.
+- The rules of 12.77 for a delegated run and a tool session hold for a branch, too.
+- A branch in a new thread has the `chat_id` of the thread. The channel does not choose it.
+- The same rule holds for the choice by folder.
+- After the way back with `/resume`, the older session goes on. So its branch is no candidate, and the page opens
+  the older session. The activity of the branch does not change this.
+
+**Limits.** The page shows what `state.db` says, so these two cases follow from the rule:
+
+- The operator makes a branch of a branch, then goes back two steps with `/resume`. The parent of the last branch stays
+  ended. So the last branch stays a candidate, and the latest activity decides (11.8). A new message in the chat makes
+  the older session the latest.
+- A branch in a thread is a candidate of the choice by folder after its parent ends with `session_switch`. This can
+  matter for a project without a channel.
+
+Everything else of 11.8 and 12.77 stays. The database is opened read-only. The output of `pm-session` and the route do
+not change.
+
+**Messages.** This section adds no text and changes no text.
+
+**Tests.** `tests/test_projects.py`, `PmSession`, with a temporary `state.db`. Each new case asserts the whole output of
+`pm-session`.
+
+- The branch in the channel is chosen, although its parent has the later activity.
+- The last branch of a branch is chosen.
+- A branch in a new thread is not chosen for the channel. This holds while its parent goes on, and after the channel
+  leaves the parent.
+- A branch whose parent goes on is not chosen.
+- The way back: first the branch is chosen. After `/resume`, the older session with the later activity is chosen.
+- A project without a channel gets the branch and the way back by its folder.
+
+The tests of 12.77 for a reset, a compression and a delegated run do not change what they assert. The test
+`test_a_child_that_does_not_continue_its_parent_is_left_out` has branches of a parent that ended with `branched`,
+`session_reset` or `compression`. None of them ended with `session_switch`, so this test does not change.
+
+The plugin version does not change.
+
+### 12.88 The Discord channel of a project after a transfer, a change and a failure
+
+Issue #185. It has the seven findings of the audit of batch #151, and it extends 12.20, 12.23, 12.83 and 12.84. Paths
+without another name are files of Hermes 1.1.0, commit `064c0c9df2`. They were read, not run. `adapter.py` is
+`plugins/platforms/discord/adapter.py`.
+
+**Causes.**
+
+1. Two machines can run the same bot. After a transfer, both answered a mention in the channel. The old machine had no
+   route any more, so its default profile answered. It also went on in the threads that it knew.
+2. A channel can have belonged to another project. `add` and `set --discord-channel` filed the old chats of that project
+   under the new one.
+3. The entry lost `discordGuide` before the call to Discord. After a refusal nobody knew the old topic and message, and
+   the next project kept the topic of the old one, with the name of its client.
+4. A transfer to a machine with an entry, and `set --owner local`, wrote no `hermesProject`, filed no chat and did not
+   describe the channel. They did not say so.
+5. The case of the channel (12.84) read `DISCORD_FREE_RESPONSE_CHANNELS` before `config.yaml`. Hermes does the opposite.
+6. After `set --client` or `client set --name`, the topic had the old name.
+7. Hermes drops a message with nothing but the mention (`adapter.py:5608-5617`). The texts said only "name the bot".
+
+#### A channel that this machine gave away
+
+The owner becomes another machine by `set --owner <machine>` or by a transfer in either direction. This machine then puts
+the channel into `discord.ignored_channels` of its default profile, and the entry gets `"discordIgnored": true`.
+
+- A channel that is in the list already was put there by the operator. The entry gets no key, and the channel stays in
+  each case below.
+- `set --owner <machine>` for a project that has this owner adds what is missing. So it repairs a project that was given
+  away before this section.
+- The key is stored before the list is written. When the run ends in between, the entry still says who put the channel
+  there. When the write fails, `config.yaml` is put back and the key goes away again.
+- With the key, the channel leaves the list when the project comes back, when its channel is taken off or changed, and
+  when the entry is removed. The entry then loses the key. Without the key, the list is not touched.
+- A transfer does not take the key to the target. It is about the configuration of this machine.
+- The list keeps its form, as `discord.free_response_channels` does: a text with commas is written with
+  `hermes config set`, and a YAML list is edited as text. Each write is read back. The errors of that list name
+  `discord.ignored_channels` here. The other keys stay.
+- `gateway` is in the output of `set` and of a transfer when the list changed, with the same text as for a changed route.
+
+**What Hermes does with the list.** For each message in a server, `adapter.py:5468-5481` collects the id and the name of the
+channel, and for a thread also the ones of its parent channel (`adapter.py:4465-4490`). When one of them is in the list, the
+message is dropped. This comes before the look for a mention and before the threads that the bot knows
+(`adapter.py:5493-5500`). So a thread of the channel is ignored, too. A slash command gets the same look
+(`adapter_slash_auth.py:43-68`).
+
+**Limit.** For this list, a variable `DISCORD_IGNORED_CHANNELS` in the environment of the gateway wins over `config.yaml`
+(`adapter.py:4314-4322` and `4337-4339`). An operator who uses it puts the channel there by hand.
+
+#### Chats from before the binding
+
+`add`, and `set --discord-channel` with a channel that the project did not have, file no chat. When the channel or its
+threads have chats without a project, the output has a warning. The second one is for one chat:
+
+```
+<n> chats were in the channel of <slug> before. They are not filed. When they belong to <slug>, run: projects.py discord file-chats --slug <slug>
+1 chat was in the channel of <slug> before. It is not filed. When they belong to <slug>, run: projects.py discord file-chats --slug <slug>
+```
+
+- A chat in another project, and one that a person took out of each project, do not count.
+- A missing Hermes project and a plugin that is not enabled stay warnings with the texts of 12.83, because new chats are not
+  filed then. The gateway is not looked up. A `state.db` that cannot be read is a warning with its text of 12.83.
+- `set --discord-channel` with the channel that the project has files its chats, and so does `discord file-chats` (12.83).
+
+#### What could not be taken away
+
+`projects.json` has the list `discordLeft` beside `projects`. It gets one record each time a project leaves a channel, and
+keeps it until Discord has done both parts. So a channel can have more than one:
+
+```
+{"channel": "<id>", "message": "<id>", "topic": "<the topic that was written>"}
+```
+
+- `set --discord-channel` to none or to another channel, and `remove`, store the record together with the entry, before the
+  first call. A part that is done becomes `null`. A record without a part leaves the list, and an empty list leaves the
+  file. So a refusal, a missing token and a run that ends too early lose nothing.
+- The unpin is done after a success or a 404. The topic is done when it is empty, when a person has changed it, and after a
+  404.
+- `add`, `set --discord-channel`, `set --client` and `discord describe` for a project with this channel try it again. So
+  does the way back of a project. First they unpin the old message. Then they set the topic: one that is equal to the
+  one of a record counts as one of the script (12.84), and the new topic replaces it. Then the new message is posted.
+  Discord allows few changes of a topic, so it is not emptied before.
+- `discord describe --all` first tries each record whose channel no described project has. It unpins the message and
+  empties the topic. The other records are tried with their project.
+- A failure in the second try keeps the part in the list, and the rest goes on. The new message is posted, too.
+
+The first try has the warnings of 12.84. The second one has these, and none names the project that left the channel. The
+last two are only for a channel without a project. Else the failure of the topic has its text of 12.84:
+
+```
+an old message in the channel <id> was not unpinned: the bot needs the right Pin Messages
+an old message in the channel <id> was not unpinned: <status or class>
+an old topic of the channel <id> was not emptied: the bot needs the right Manage Channels
+an old topic of the channel <id> was not emptied: <status or class>
+```
+
+`discord describe` ends with exit code 1 after each of them, but not after the one about Manage Channels, as in 12.84. For a
+channel without a project, the warnings are in the key `warnings` beside `projects`. A missing token is there once.
+
+**Limit.** A project of another machine can have the channel now, with a topic of the same words. Then
+`discord describe --all` empties it, and `discord describe` on the other machine writes it again.
+
+#### A project that comes back
+
+A transfer to a machine that has an entry, and `set --owner local`, do these steps after the entry is written, outside of the
+registry lock:
+
+1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
+2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
+   project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
+3. The channel is described (12.84).
+
+Without a channel, only the first step runs. Each failure is a warning with the text of its section, and the owner stays
+`local`. `set --owner local` for a project of this machine does the steps again, and so does a second run of a transfer.
+The second run files no chat: a run before it can have added the entry, and then the channel is new on this machine.
+
+#### The order of the settings
+
+| Setting | Order | Source |
+|---|---|---|
+| `discord.free_response_channels` | `config.yaml`, then `DISCORD_FREE_RESPONSE_CHANNELS` when the key is not set | `adapter.py:4416-4418`, `_discord_free_response_channels` |
+| `discord.free_response_auto_thread` | `DISCORD_FREE_RESPONSE_AUTO_THREAD`, then `config.yaml` | `adapter.py:4239` and `4253-4255`, `_extra_or_env_flag` |
+
+An empty text or an empty list in `config.yaml` is a set key, and no channel is in it. A key without a value is not set.
+`hermes config get` prints the empty default of Hermes for a key that is not set (`hermes_cli/config_defaults.py:1477`). So
+for an empty answer, the script looks for the key in the file.
+
+#### The name of the client
+
+`set --client` for a project with a channel describes it (12.84). `client set --name` describes each project of this machine
+that has the client and a channel. It makes no call for a project of another machine or without a channel. Each failure is a
+warning, and the name is stored all the same. `client set` gets the key `warnings` only then, and the same text is there once.
+
+#### The texts
+
+The topic in the cases `thread` and `named`, then the `<mention>` of `thread`, then the one of `named`:
+
+```
+<project> (<client>): the PM of this project answers here. Name the bot and write your question to start a thread.
+**A side topic:** name the bot and write your question. It opens a thread with a conversation of its own. The thread does not know what was said here. In it you do not need to name the bot.
+**Name the bot and write your question.** It opens a thread with a conversation of its own. In it you do not need to name the bot.
+```
+
+`discord describe --all` brings them into the channels that are described already.
+
+#### README
+
+"Two machines" says that the machine that gave a project away ignores its channel, and that its gateway needs a restart.
+"Discord channels" has a sentence on the chats from before the binding.
+
+#### Tests
+
+`tests/test_projects.py`, with the fake `hermes`, the fake Discord and temporary homes:
+
+- `Ignored`: the list, the other keys and the whole entry after `set --owner`, a second one, the way back,
+  `set --discord-channel` to none, to another and to the same channel, and `remove`. A channel of the operator stays in each case.
+  A project that was given away before. A YAML list, a write that does not read back, and a run that ends in the middle.
+- `FileChats`: `add` and `set` with many, one and no chat from before, and the chats of the project's own channel. The key and the
+  chats after `set --owner local`, and each failure there.
+- `ComeBack`: the calls to Discord after `set --owner local`, and a failure.
+- `Guide`: the whole `discordLeft` after a 429, a 500 and a missing token, for `set --discord-channel none`, another channel
+  and `remove`. The next project of the channel empties it and leaves one pinned message. A part that failed, a second
+  failure, a topic of a person, and `--all`. The order for the list, and the names of the client.
+- `GuideTexts`: the whole texts.
+
+`tests/test_transfer.py`: the list and the entry of the source after each transfer. `ComesBack` has the key, the chats, the calls
+to Discord and each failure on a target with an entry, and a channel that is new there.
+
+The version of `issue-flow-projects` does not change.
+
+### 12.89 A PM that runs in a card may run the loop
+
+Issue #186, finding R1 of the review of #158. This section replaces the rule of 12.81 that forbids the loop in a card.
+It amends the rows 58 to 63, 69, 71, 76, 77, 79 and 97 there. It is text of the PM skill only. No script and no plugin
+changes, and the plugin version does not change.
+
+**Cause.** 12.81 said that a PM in a card launches, checks and reworks no other card, also not with the tool
+`kanban_create`. Its reason was wrong: "It reaches a refused result another way". Hermes refuses the `hermes kanban`
+command in the terminal of a card. It gives the card the tool `kanban_create`, and its own instructions tell an
+orchestrator in a card to use it. On some installs, all PM work runs in cards. There, a PM card stopped and handed its
+work to a session that does not exist.
+
+**Behaviour.** The text is `skills/issue-flow-pm/references/headless-card.md`:
+
+- **Which way holds where.** A session that no card started uses `cards.py`, as before. A session of a card uses
+  `kanban_create`. There, the file wins over each sentence of the skill that gives a step to `cards.py`, keeps one card
+  for an issue, or demands a confirmed configuration. `SKILL.md` *Unattended run* says both.
+- **No other session is needed.** The PM card goes on with the loop itself. It parks only two steps of the loop: the
+  merge, which Hermes refuses, and a card that drives a browser (next point). When only work that needs a merge, a
+  browser card or an answer is left, it pauses with `kanban_request_review`. The operator starts it again with
+  `hermes kanban reopen-review`. A pause with `kanban_block` works only once: at the second block of the same kind,
+  Hermes moves the card to `triage`.
+- **The browser cards, the auditor card and the scribe card.** Only a verifier card and an explorer card stay parked.
+  Only one browser card may run, and Hermes refuses the list that shows it. The operator gets the exact command and the
+  brief. An auditor card and a scribe card drive no browser, and `cards.py review-card` reads the list only for an
+  explorer card. So the PM card makes both with `kanban_create`. The file has their parameters.
+- **When a scribe card is made.** The PM card makes it when the results of the explorer cards are there. After a later
+  exploration or for a re-run, it makes a new one, with the next round in the title and in the key. The tree and the
+  branch are the ones of `cards.py review-card`, and the card gets the tree as `dir`.
+- **The configuration.** *Unattended run* point 1 launches nothing without a confirmed configuration, and a card is no
+  run instruction. So no PM card could launch. In a card, the committed configuration now holds as it is, and the
+  result names it. Without a committed one, the PM card launches nothing.
+- **The exceptions stand at the rules.** Some sentences keep one card for an issue or demand a confirmed configuration,
+  and do not name `cards.py`. Each of them now has the exception for a session of a card, with a link to the file. They
+  are in `SKILL.md` (*Unattended run* point 1, Phase 0 steps 11 and 12, the checkpoint, the escalation, the invariants)
+  and in `worktrees.md`, `parallelism.md`, `batching.md`, `issue-worker.md` and `session-config.md`.
+- **The branch.** `worktree.py create` makes the tree from the named base. The card gets it as a `dir` workspace.
+- **The rework.** Each further run of an issue is a new card in the same tree, with its own key. The old card gets the
+  comment `replaced by <new card id>; do not run this card again`.
+- **The tree of the checker.** It is a detached tree at the head of the pull request, also as `dir`.
+  `cards.py check-verdict` reads the verdict and removes the tree.
+- **The trace.** The title, the keys, the label and the comments are the ones of `cards.py`. So a later session finds
+  the card (`SKILL.md` Phase 0 step 12).
+- **To watch a card,** the PM uses `kanban_show` with its id. It never reads the database file of the board. `SKILL.md`
+  reads the list of the cards in some steps, and Hermes refuses that list in a card. There, the comments
+  `worker launched: <card id>` on the issues, with `kanban_show`, replace it.
+- **What stays outside a card:** `cards.py wait`, `cards.py merge` and each other command of `cards.py` that needs more
+  of the board than `show`. A verifier card and an explorer card stay outside, too.
+
+**What replaces each command of `cards.py` in a card:**
+
+| Command | In a card |
+|---|---|
+| `launch`, `launch --fix`, `launch --design` | "Launch a worker" |
+| `check`, `check --second` | "Check a worker", points 1 to 4 |
+| `check-verdict`, `verify-verdict`, `block-reason` | The same command. It uses only `show` |
+| `rework`, `checkpoint`, `escalate`, `step-up`, `answer` | "Send a worker back" |
+| `requeue` | Nothing. A new card has no comment with a full URL |
+| `wait` | "Wait for a card" |
+| `merge` | "A merge that Hermes refuses" |
+| `finish` | The label and the branches: the PM card. The worker card: the operator, with `cards.py finish` |
+| `review-card --role auditor`, `review-card --role scribe` | "Make an auditor card or a scribe card". They drive no browser |
+| `verify`, `review-card --role explorer` | Parked for the operator. Only one browser card may run, and Hermes refuses the list that shows it |
+| `sweep` | Nothing. It needs the list of the cards |
+
+**How each tool and option was checked.** The source is Hermes 1.1.0, commit `064c0c9df2`:
+
+| Fact | Source |
+|---|---|
+| A card may use `kanban_create`, `kanban_show`, `kanban_comment`, `kanban_block`, `kanban_request_review`, `kanban_complete` and `kanban_heartbeat`. `kanban_list` and `kanban_unblock` are hidden there | `tools/kanban_tools.py:83-103`, `:318-325` |
+| Hermes tells an orchestrator in a card to use `kanban_create` | `agent/prompt_builder.py:351-355` |
+| The parameters of `kanban_create`: `title`, `assignee`, `skills`, `body`, `workspace_kind`, `workspace_path`, `model`, `provider`, `idempotency_key`, `parents`. None is for the branch, and an unknown one is refused | `tools/kanban_tools_schemas.py:396-532`, `tools/kanban_tools.py:132-168` |
+| With `worktree`, a card without a branch gets `wt/<card id>`. A tree on another branch is not used, and Hermes makes one from `HEAD` | `hermes_cli/kanban_db_workspace.py:697-713`, `:723-792` |
+| With `dir`, the card runs in the named path, and Hermes never removes it | `hermes_cli/kanban_db_workspace.py:795-838`, `:359-383` |
+| A key gives back the card that has it, when that card is not archived. The new body is dropped | `hermes_cli/kanban_db.py:1183-1192` |
+| A card with a parent that is not `done` is `todo` | `hermes_cli/kanban_db_graph.py:25-51` |
+| The other tools refuse another card, but for `kanban_show` and `kanban_comment` | `tools/kanban_tools.py:262-280`, `:693-727`, `:988-1012` |
+| `kanban_show` gives the status, the comments, and the runs with `summary` and `metadata` | `tools/kanban_tools.py:437-446`, `:707-727` |
+| `kanban_request_review` moves the own card to `review`, and `reopen-review` makes it `ready` again. Neither counts as a block | `tools/kanban_tools.py:913-955`, `hermes_cli/kanban_db.py:3208-3240`, `:3550-3582`; `hermes kanban reopen-review --help` |
+| The second block of the same kind moves a card to `triage` | `hermes_cli/kanban_db.py:117`, `:3165-3192` |
+| The dispatcher sets `HERMES_KANBAN_BOARD`. The terminal of a card has it | `hermes_cli/kanban_db_dispatch.py:2600`; `printenv` in a card |
+| `hermes kanban show` works in the terminal of a card, and `cards.py block-reason` reads the board there | Both were run in a card |
+| A terminal call in the foreground can take 600 seconds | `tools/terminal_tool.py:83` |
+| A card without a sign of life for one hour counts as stuck | `hermes_cli/kanban_db_dispatch.py:714-715` |
+| Refused by default: `gh pr merge`. Not refused: a push to another branch, and its delete | `approval/detection/remote_vcs.py`, `REMOTE_WRITE_PATTERNS` |
+| The options of the merge command | `pr_merge_squash` in `skills/issue-flow-pm/scripts/forge.py` runs the same ones |
+| `forge.py comment <n> --body-file <file> --once`, `forge.py status-set <n> <label>` | `--help` of each |
+| `worktree.py create` and `remove` with their options | The source of `skills/issue-flow-pm/scripts/worktree.py` |
+| `git worktree list` and `git worktree remove -f -f <tree>` | `-h` of each. `cards.py` runs the same remove |
+| The title, the key, the assignee, the skill and the workspace of an auditor card and of a scribe card, and the tree and the branch of a scribe card. An explorer card and a verifier card need the list, an auditor card and a scribe card do not | `cmd_review_card`, `cmd_verify` and `check_no_browser_card` in `cards.py` |
+| `cards.py finish` completes a card without a branch. `cards.py merge` refuses it | `finish_card` and `cmd_merge` in `cards.py`, and `tests/test_cards.py` |
+
+`kanban_create` was read and not run, because a probe in a card would write to the live board.
+
+**Limits.**
+
+- The old cards of a rework stay in `review` or `blocked` until a session outside a card completes or archives them.
+- `cards.py merge` refuses a worker card that `kanban_create` made. The operator merges with the command of the text.
+- The PM card counts the workers itself. Nothing refuses one card too many.
+
+**The security scan.** The scan of 12.66 gave `high dump_all_env` for point 5 of "What Hermes permits in a card" in
+`headless-card.md`, and that was a false finding, because the line read one variable only. The old words were "Compare
+`printenv HERMES_KANBAN_BOARD` with `board`". The new words are "Compare the variable `HERMES_KANBAN_BOARD` with
+`board`", and the command `echo "$HERMES_KANBAN_BOARD"` prints it. The owner's rule of 12.66 permits this change,
+because the new words are plain and true and hide nothing.
+
+**Messages.** No script gets a new message. The new fixed texts are the comment on a replaced card, above, and this
+sentence in the brief of a further run: `This is not a first run. Continue the branch and its pull request.`
+
+**Tests.**
+
+- `tests/test_skill_texts.py`, class `PmInACardTest`: whole sentences of each rule, the whole tables of the parameters
+  of a worker card and of an auditor card and a scribe card, and the whole table of the runs. The keys, titles and
+  comments are the ones in `cards.py`. The table above parks only the browser cards. No file of the skill has a sentence
+  that forbids the loop in a card. Each rule that keeps one card or demands a confirmed configuration has its exception
+  and its link.
+- The same file, class `PmNotesTest`: the fixed list of the commands in the text, and the amended rows of 12.81.
+- `tests/test_cards.py`, class `PmInACardTest`, with a fake board that permits only `show`: the three permitted commands
+  work, and `launch` makes a worktree and no card. `finish` completes a card without a branch.
+
+Not run live at the time of writing: a whole loop in a card with this text.
 
 ### 12.90 The open points of a failed run, and a skill folder that cannot be moved
 
