@@ -294,7 +294,7 @@ const askSettings = call => call('GET', '/settings', undefined, QUICK_MS).then(
 async function askList(call, kept) {
   let error
   try {
-    return { answer: projectsIn(await call('GET', '/projects?cards=true', undefined, LIST_MS)) }
+    return { answer: projectsIn(await call('GET', '/projects?cards=true&open=true', undefined, LIST_MS)) }
   } catch (err) {
     error = 'Card counts could not be read: ' + messageOf(err, LIST_MS)
   }
@@ -2713,9 +2713,7 @@ function useLastMove(slug, moves, api, active, stamp) {
   useEffect(() => active && open ? api.delay(() => moves.read(slug), 3000) : undefined, [active, slug, move])
 }
 
-const showsMove = (view, notes) => !!(view.report || view.reopen || view.usual || view.says.length || (notes && notes.length))
-
-function MoveBlock({ project, api, moves, view, style }) {
+function ProjectBody({ project, api, moves, view, content }) {
   const { slug, owner } = project
   const [open, setOpen] = useState(null) // { kind: 'move' | 'take' | 'name', machine, project }: `project` is the key of the row at the click
   // Kept above the rows: the owner of the row can change before the text is there.
@@ -2734,7 +2732,7 @@ function MoveBlock({ project, api, moves, view, style }) {
     : open.kind === 'name' ? (view.says.some(s => s.on === open.machine) ? open : null)
       : open.kind === 'move' ? (view.usual ? open : null) : open
   const focus = useQuestionFocus(shown ? shown.kind + ':' + shown.machine : '')
-  return h('div', { ref: focus.row, tabIndex: -1, style },
+  return h('div', { ref: focus.row, tabIndex: -1, style: { ...S.panel, gap: '8px' } },
     view.report && !shown ? h(MoveReport, { report: view.report, move, repeat, close: () => { setNotice(''); moves.hide(slug, true) } }) : null,
     ...view.says.map(({ text, on, here }) => h('div', { key: text, style: on || here ? moveStyle : plainStyle },
       div(on || here ? S.title : null, text),
@@ -2743,6 +2741,7 @@ function MoveBlock({ project, api, moves, view, style }) {
         here ? sbtn('It runs here', () => start('take', here), false, 'take:' + here) : null) : null)),
     ...(moves.notes.get(slug) || []).map((text, i) => h('div', { key: 'note' + i, style: plainStyle }, text)),
     notice ? h('div', { role: 'status', style: plainStyle }, notice) : null,
+    content,
     // The key: a sentence that comes or goes above the question must not start its form again.
     shown ? h('div', { key: 'question:' + shown.kind + ':' + shown.machine, ref: focus.question, tabIndex: -1 }, shown.kind === 'name'
       ? h(OwnerQuestion, { key: 'name:' + shown.machine, slug, project: shown.project, machine: shown.machine, moves, close: stop })
@@ -2818,16 +2817,10 @@ function MoveForm({ slug, project, source, take, machines, api, moves, run, clos
         sbtn('Close', () => close(), checking)))
 }
 
-function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onChanged, moves, active, stamp, drafts }) {
-  useLastMove(project.slug, moves, api, active, stamp)
-  const view = moves.viewOf(project)
-  const moving = !!view.report && view.report.kind === 'running'
-  // Hidden, not taken away: a move of another window must not remove what the operator typed.
-  const unlessMoving = moving ? { display: 'none' } : null
-  const gone = goneDrafts(drafts, project)
+function LocalProject(props) {
+  const { project, channelNames, api, pmProfile, fresh, onChanged, drafts } = props
   const { call } = api
   const p = project
-  const forge = p.forge || {}
   const spec = formOf(p, 'spec'), place = placeOf(p)
   // '', 'channel' or 'remove'. An open form is one of `drafts`, so it is still there when the row comes back.
   const mode = ['channel', 'remove'].find(kind => drafts.get(formOf(p, kind))) || ''
@@ -2835,7 +2828,6 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   const keep = change => drafts.keep(formOf(p, mode), change)
   const clicked = useRef(false) // the operator opened the form of this row (contract 12.101)
   const focus = useQuestionFocus(mode)
-  useWantedRow(api, p.slug, focus.row)
   function setMode(next) {
     clicked.current = !!next
     setError('')
@@ -2920,50 +2912,27 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   } else {
     actions = div(
       S.row,
-      sbtn('Edit channel', () => setMode('channel'), working, 'channel'),
-      sbtn('Usage', showUsage, working),
       p.state && p.state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null,
+      sbtn('Usage', showUsage, working),
+      sbtn('Edit channel', () => setMode('channel'), working, 'channel'),
       dbtn('Remove', () => setMode('remove'), working, 'remove')
     )
   }
 
-  return [
-    h(
-      'tr',
-      { key: p.slug, ref: focus.row, tabIndex: -1, 'data-ifp-row': p.slug },
-      h('td', { style: S.td }, div(S.row, span(S.title, p.slug), span(S.chip, 'Runs on this machine'))),
-      h('td', { style: S.td }, div(null, forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : '-'), div(S.mono, show(p.path))),
-      h('td', { style: { ...S.td, ...S.mono } }, show(p.board)),
-      h('td', { style: S.td }, h(CardCounts, { cards: p.cards, loading })),
-      h('td', { style: { ...S.td, ...S.mono } }, p.discordChannel && channelNames && channelNames[p.discordChannel]
-        ? h('span', { style: { ...S.mono, wordBreak: 'normal' }, title: p.discordChannel }, '#' + channelNames[p.discordChannel])
-        : h('span', { title: p.discordChannel || undefined }, show(p.discordChannel))),
-      h(
-        'td',
-        { style: S.td },
-        h('div', { ref: mode === 'remove' ? focus.question : null, tabIndex: -1, style: unlessMoving }, actions),
-        busy === 'usage' ? span(S.quiet, 'Loading usage. This can take up to a minute.') : null,
-        note ? span(S.quiet, note) : null,
-        h(ErrorBox, { text: error })
-      )
-    ),
-    showsMove(view, moves.notes.get(p.slug)) ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(MoveBlock, { project, api, moves, view, style: S.group }))) : null,
-    gone.length ? h('tr', { key: p.slug + ':gone', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 },
-      ...gone.map(draft => h(GoneCard, { key: draftKey(draft), draft, close: () => drafts.close(draft) })))) : null,
-    nextStepKind(p) === 'configured'
-      ? null
-      : h('tr', { key: p.slug + ':next', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
-    specOpen
-      ? h('tr', { key: p.slug + ':spec', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { key: p.key || '', project: p, api, pmProfile, session, drafts, onReloadSession: () => {
+  return h(ProjectRow, { ...props, row: focus.row,
+    next: nextStepKind(p) === 'configured' ? null : h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }),
+    controls: div(null,
+      h('div', { ref: mode === 'remove' ? focus.question : null, tabIndex: -1 }, actions),
+      busy === 'usage' ? span(S.quiet, 'Loading usage. This can take up to a minute.') : null,
+      note ? span(S.quiet, note) : null,
+      h(ErrorBox, { text: error }),
+      specOpen ? h(SpecView, { key: p.key || '', project: p, api, pmProfile, session, drafts, onReloadSession: () => {
         if (wantsPm) loadPm()
         // The state of the plan comes with the list, and it decides on "Approve the spec" (contract 12.52).
         if (p.state && p.state.planning) onChanged()
-      }, onClose: () => { drafts.close(spec); setSpecOpen(false) } })))
-      : null,
-    usage
-      ? h('tr', { key: p.slug + ':usage', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) })))
-      : null
-  ]
+      }, onClose: () => { drafts.close(spec); setSpecOpen(false) } }) : null,
+      usage ? h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) }) : null)
+  })
 }
 
 function cardAge(card) {
@@ -3031,7 +3000,7 @@ const canBeGone = draft => !draft.sending && !!(draft.text || draft.card.id !== 
 
 // The drafts of this project whose card is not in its row any more. `board` is its last good answer, if it has one.
 function goneDrafts(drafts, project, board) {
-  const isThere = draft => draft.owner === (project.owner || 'local') && (!board || board.cards.some(c => c.parked && c.id === draft.card.id))
+  const isThere = draft => draft.owner === (project.owner || 'local') && (FORMS.has(draft.card.id) || !board || board.cards.some(c => c.parked && c.id === draft.card.id))
   return drafts.all().filter(draft => isOf(draft, project) && canBeGone(draft) && !isThere(draft))
 }
 
@@ -3058,7 +3027,7 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
   const { slug } = project
   const projectId = encodeURIComponent(slug), cardId = encodeURIComponent(card.id)
   const id = 'ifp-answer-' + slug + '-' + card.id
-  const form = { slug, project: project.key, owner: project.owner, card }
+  const form = { slug, project: project.key, owner: project.owner || 'local', card }
   const { text = '', detail, sending, error: refusal } = drafts.get(form) || {}
   const busy = loading || !!sending
   const count = Array.from(text).length
@@ -3110,9 +3079,12 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
     h(ErrorBox, { text: error || refusal }))
 }
 
-function RemotePanel({ project, api, active, stamp, moves, drafts }) {
-  const { slug, owner, state, forge } = project
-  useLastMove(slug, moves, api, active, stamp)
+function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, next, controls, channelNames, loading }) {
+  const remoteRow = useRef(null)
+  const row = localRow || remoteRow
+  const { slug, owner, state, forge, discordChannel } = project
+  const remote = owner && owner !== 'local'
+  const machine = remote ? owner : 'this machine'
   const view = moves.viewOf(project)
   const moving = !!view.report && view.report.kind === 'running'
   const board = useSource(api, boardKey(project), () => askBoard(api, slug, owner))
@@ -3120,17 +3092,18 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
   const [digestOpen, setDigestOpen] = useState(false)
   const [specOpen, setSpecOpen] = useState(false)
   const place = placeOf(project), sent = drafts.answered.get(place)
-  const row = useRef(null)
   useWantedRow(api, slug, row)
   useVisits(active, stamp, forced => {
-    visitSource(board, forced)
+    if (remote) visitSource(board, forced)
     if (digestOpen) visitSource(digest, forced)
   }, project.key)
 
-  const readBoardAgain = () => api.sources.changed(boardKey(project))
+  const readBoardAgain = () => api.sources.changed(remote ? boardKey(project) : 'list')
   function onSent(id) {
     drafts.answered.set(place, true)
-    api.sources.edit(boardKey(project), old => ({ ...old, cards: old.cards.filter(card => card.id !== id) }))
+    const without = cards => cards.filter(card => card.id !== id)
+    if (remote) api.sources.edit(boardKey(project), old => ({ ...old, cards: without(old.cards) }))
+    else api.sources.edit('list', old => old.map(p => placeOf(p) === place && p.openCards ? { ...p, openCards: without(p.openCards) } : p))
     readBoardAgain()
   }
   // The browser reports each change of `open`, also the one that this page made.
@@ -3139,53 +3112,57 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
     setDigestOpen(open)
     if (open) readSource(digest)
   }
-  const report = board.answer
+  const report = remote ? board.answer : project.openCards && { cards: project.openCards }
   const parked = report ? report.cards.filter(card => card.parked) : []
   const note = digest.answer
 
-  return h('div', { ref: row, tabIndex: -1, 'data-ifp-row': slug, style: { ...S.box, overflowWrap: 'anywhere', minWidth: 0 } },
-    div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + owner),
-      !moving && state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
-    div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
-      span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
-    showsMove(view, moves.notes.get(slug)) ? h(MoveBlock, { project, api, moves, view, style: { ...S.panel, gap: '8px' } }) : null,
-    // Hidden during a move, not taken away: what the operator typed stays.
-    div(moving ? { display: 'none' } : S.group,
-      sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
+  const detail = (label, value, title) => value ? div(S.row, span(S.quiet, label),
+    h('span', { title, style: { ...S.mono, wordBreak: 'normal' } }, value)) : null
+  const channel = !remote && channelNames?.[discordChannel]
+  // Keep the forms mounted during a move so that the operator keeps each draft.
+  const content = h('div', { key: 'content', style: moving ? { display: 'none' } : { ...S.panel, gap: '8px' } },
+      sent ? h('div', { role: 'status' }, 'Answer sent to ' + machine + '.') : null,
       parked.length ? span(S.title, 'Waiting for you') : null,
       ...parked.map(card => h(ParkedCard, { key: placeOf(project) + card.id, card, project, api, drafts, onSend: () => drafts.answered.drop(place), onSent, onRefused: readBoardAgain })),
       ...goneDrafts(drafts, project, report).map(draft =>
         h(GoneCard, { key: 'gone:' + draftKey(draft), draft, owner, close: () => drafts.close(draft) })),
-      report ? div(S.row, h(CardCounts, { cards: report.counts })) : null,
       ...(report ? report.cards.filter(card => !card.parked) : []).map(card =>
         h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
-      h(SourceState, { source: board }),
-      report && report.fetchedAt && (board.run || !board.error) ? span(S.quiet, 'Read at ' + report.fetchedAt) : null,
-      h('details', { key: 'digest', open: digestOpen, onToggle: e => toggleDigest(e.currentTarget.open) },
+      remote ? h('div', { 'data-ifp-board': slug }, h(SourceState, { source: board })) : null,
+      next,
+      div({ ...S.row, columnGap: '20px' },
+        detail('Repository', forge?.owner && forge.type + ' ' + forge.owner + '/' + forge.repo),
+        detail('Folder', project.path), detail('Board', project.board),
+        detail('Discord channel', channel ? '#' + channel : discordChannel, discordChannel || undefined),
+        remote && (board.run || !board.error) ? detail('Read at', report?.fetchedAt) : null),
+      remote ? h('details', { key: 'digest', open: digestOpen, onToggle: e => toggleDigest(e.currentTarget.open) },
         h('summary', { style: { ...S.title, cursor: 'pointer' } }, 'PM digest'),
         digestOpen && note ? div(S.row, span(S.quiet, note.updatedAt), /^https?:\/\//i.test(note.url)
           ? h('a', { href: note.url, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--ui-accent)' } }, 'Open issue') : null) : null,
         digestOpen && note ? div(S.text, note.text) : null,
         digestOpen && note === null ? span(S.quiet, 'This repository has no PM digest.') : null,
-        digestOpen ? h(SourceState, { source: digest }) : null),
-      specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null))
+        digestOpen ? h(SourceState, { source: digest }) : null) : null,
+      controls,
+      remote && state?.spec ? div(S.row, sbtn('Spec', () => setSpecOpen(true), specOpen)) : null,
+      specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null)
+  return h('div', { ref: row, tabIndex: -1, 'data-ifp-row': slug,
+    style: { ...S.panel, overflowWrap: 'anywhere', minWidth: 0, gap: '8px', padding: '12px 0', borderBottom: S.line.borderBottom } },
+    div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + machine),
+      remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
+    h(ProjectBody, { project, api, moves, view, content }))
 }
 
-function ClientTable({ client, projects, loading, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp, moves, drafts }) {
-  const local = projects.filter(p => !p.owner || p.owner === 'local')
-  const remote = projects.filter(p => p.owner && p.owner !== 'local')
-  return div(
-    S.box,
-    span(S.title, client + ' (' + projects.length + ')'),
-    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp, moves, drafts })),
-    // The key: a project that comes to this list or leaves it must not make a new table, with new empty forms.
-    local.length ? h('div', { key: 'local', style: { overflowX: 'auto' } }, h(
-      'table',
-      { style: S.table },
-      h('thead', null, h('tr', null, ...['Project', 'Repository', 'Board', 'Cards by status', 'Discord channel', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
-      h('tbody', null, ...local.map(p => h(ProjectRow, { key: p.slug, project: p, loading, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged, moves, active, stamp, drafts })))
-    )) : null
-  )
+function Project(props) {
+  const { project, moves, api, active, stamp } = props
+  useLastMove(project.slug, moves, api, active, stamp)
+  return h(project.owner && project.owner !== 'local' ? ProjectRow : LocalProject, props)
+}
+
+function ClientProjects({ client, projects, freshSlug, ...props }) {
+  return div({ overflowWrap: 'anywhere' },
+    h('h3', { style: { ...S.title, margin: 0 } }, client + ' (' + projects.length + ')'),
+    ...projects.map(project => h(Project,
+      { ...props, key: project.slug + ':' + (project.owner || 'local'), project, fresh: project.slug === freshSlug })))
 }
 
 // ---- clients ---------------------------------------------------------------------------------
@@ -3753,7 +3730,7 @@ function ProjectsPage({ api }) {
       ...(projects ? drafts.all().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>
         h('div', { key: 'gone:' + draftKey(draft), style: S.box }, span(S.quiet, draft.slug),
           h(GoneCard, { draft, another: projects.some(p => p.slug === draft.slug), close: () => drafts.close(draft) }))),
-      ...names.map(client => h(ClientTable, { key: client, client, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
+      ...names.map(client => h(ClientProjects, { key: client, client, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
         active: tab === 'projects', stamp: refreshes, moves, drafts, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
       ...moves.answers.filter(r => !r.ok && !r.unasked).map(r => h('div', { key: r.machine, style: S.quiet },
         `${r.machine} did not answer, so the page cannot say whether it has the same projects.`)),
