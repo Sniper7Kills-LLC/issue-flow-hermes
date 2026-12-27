@@ -381,7 +381,9 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. With `--discord-channel`, the topic and the message of the channel follow (section 12.84). With `--client`, they do so too (section 12.88). | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
-| `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). | the object of section 12.23 |
+| `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). Without `--dry-run`, write the state of the move before each step (section 12.91). | the object of section 12.23 |
+| `transfer-status --slug S` | Print the state of the last move of the project, and change nothing (section 12.91). | the object of section 12.91 |
+| `machine-projects --machine M` | Read the slugs in the registry of a saved SSH machine, and which of them that machine owns (section 12.91). | the object of section 12.91 |
 | `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Unpin the message of the channel and empty its topic (section 12.84). What fails there stays in `discordLeft` of the registry (section 12.88). Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
 
@@ -2137,7 +2139,8 @@ projects.py: project 'widgets' is owned by machine 'thebeast'; change it on that
 projects.py: project 'widgets' already exists and is owned by machine 'thebeast'
 ```
 
-**`set --slug S --owner M`.** This command is the only way to change the owner by hand. `transfer`
+**`set --slug S --owner M`.** This command is the only way to change the owner by hand. The route
+`POST /projects/{slug}/owner` runs it for another machine than `local` (section 12.91). `transfer`
 (section 12.23) uses the same steps on both machines. `set --owner` is
 allowed for every owner. It stands alone. With `--client`, `--discord-channel` or
 `--notify-target` it exits 1:
@@ -2506,9 +2509,10 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
   refusal can name many cards. So the text names all ids for up to 1000 cards (section 12.47).
 - An `http` or `https` URL loses its user part before it goes to the other machine.
 
-**Steps**, in this order. Each one is safe to run again.
+**Steps**, in this order. Each one is safe to run again. Without `--dry-run`, the command holds a lock for the project and writes
+the state of the move on the calling machine before each step (section 12.91).
 
-1. **`inspect`**, on the source and then on the target. It writes nothing. It asks `origin` for its
+1. **`inspect`**, on the source and then on the target. It writes nothing but that state. It asks `origin` for its
    branches, and it downloads their commits into the object store of the clone. No ref and no file
    changes. It refuses in these cases, checked in this order:
    - The source does not own the project. A project that the source gave to this target already is
@@ -2606,6 +2610,7 @@ projects.py: give exactly one of --to and --from
 projects.py: --as goes with --from
 projects.py: no saved SSH machine 'x' on this host
 projects.py: the name 'local' means the machine itself; give another name with --as
+projects.py: a transfer of project 'widgets' runs already
 projects.py: no project with slug 'widgets' on the source machine
 projects.py: origin of <path> names no default branch
 projects.py: machine 'M' gave no answer: <reason of section 12.21>
@@ -2619,7 +2624,7 @@ projects.py: step take failed on the target machine: <reason>; run the same comm
 projects.py: step release failed on the source machine: <reason>; run the same command again to continue
 ```
 
-The warnings of this section, next to those of `add` and `set`:
+The warnings of this section, next to those of `add` and `set` and the one of section 12.91:
 
 ```
 source: <worktree> has 51 changed files; the list holds the first 50
@@ -2671,6 +2676,7 @@ section 12.22 answers `kanban show` and `kanban comment`.
 - `LeftBehind`: modified and untracked files, ignored files, the limit of 50, a detached commit.
 - `DryRun`: the exact output and no write on either side.
 - `Usage`: each error of the options.
+- `MoveState`, `OneMoveAtATime`, `TransferStatus` and `MachineProjects`: section 12.91.
 
 ### 12.24 The page: a project on another machine
 
@@ -3949,6 +3955,9 @@ inventory-web: step take failed on the target machine: <reason>; 1 of 3 reposito
 ```
 
 The list `left` of the transfer is not part of the output.
+
+Each transfer of a hand-off writes the state of the move and holds the lock of the project (section 12.91). When another
+move of the project runs, the reason is `a transfer of project 'inventory-web' runs already`.
 
 #### An amended plan for a project on another machine
 
@@ -8638,7 +8647,7 @@ Both halves show, beside what 12.68 has:
   state, `off` too, when `restart` is true, because it is true then.
 
 An `update.json` without `open` shows no such notice. The page never shows `openBefore`. The plugin version is `0.6.1` in `plugin.yaml` and
-`dashboard/manifest.json`.
+`dashboard/manifest.json` (12.91 raises it to `0.7.0`).
 
 #### Tests
 
@@ -11551,4 +11560,194 @@ No plugin changes, so no version changes.
 
 ### 12.91 The commands and routes to move a project from the page
 
-Reserved for issue #200. Not built yet.
+Issue #200, the first part of #192. The page itself is section 12.92. This section extends 12.20, 12.23, 12.35 and the routes of the plugin.
+
+**Causes:**
+
+1. `transfer` had no route. So the operator could move a project only on the command line.
+2. A move can take many minutes, and nobody could see which step runs. When the page was closed during a move, the result was lost.
+3. Two runs for the same project could run at the same time.
+4. Two machines can each have an entry for one project, and both can count as the owner. Nothing said so.
+
+#### The state of a move
+
+`transfer` without `--dry-run` writes this file on the calling machine:
+
+```
+<Hermes home>/issue-flow/transfers/<slug>.json
+
+{"version": 1, "slug": "widgets", "from": "local", "to": "thebeast", "state": "running",
+ "step": "push", "side": "source", "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z",
+ "message": null, "result": null}
+```
+
+- The move writes the file before each step and at its end, with a temporary file and a rename. `inspect` runs on both sides, so it
+  has two writes: first with the side `source`, then with the side `target`.
+- `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `take` or `release`. `side` is `source` or `target`.
+- `from` and `to` are the ones of the output of 12.23. `startedAt` is the start of this run, and `at` is the time of this write.
+- `message` is the text of the error without `projects.py: `. It is null when there is no error.
+- `result` is the whole output of a move that is done. It is null before that. The step of such a move is `release`.
+- A refusal of `inspect`, and a machine that does not answer, are `failed` with the step `inspect`. They change nothing else on either
+  machine.
+- The next run writes the file again from its start.
+- `--dry-run` writes no file. An error before the first step, such as a machine that is not saved, writes none either.
+- The hand-off (section 12.35) uses the same function. So it writes the file for each project that it sends.
+- The texts are the ones that the command prints, so an address in them has no password and no token (sections 12.44, 12.59 and 12.64).
+
+A file that cannot be written does not stop the move. The output then has this warning once, as the last one. Its first word is the
+side of the calling machine. A move that fails prints only its error.
+
+```
+source: the state of the move cannot be written to <path>: <reason of the system>
+```
+
+#### One move at a time for a project
+
+`transfer` without `--dry-run` holds a lock for the slug on the calling machine, from before its first step to its end. The lock file is
+`<Hermes home>/issue-flow/transfer-<slug>.lock`. The system frees the lock when the process ends, also when it is killed. A second move of the
+project ends at once with exit 1. It makes no call to the other machine and does not write the state:
+
+```
+projects.py: a transfer of project 'widgets' runs already
+```
+
+- `transfer-status` can hold the lock for a moment, as a shared lock. Only for such a reader the move waits, for one second at most. After a failed
+  try the move asks for a shared lock. It gets one beside a reader, and never beside another move. When a reader still holds the lock after that
+  second, the move ends with the same text.
+- Moves of two projects run at the same time.
+- `--dry-run` takes no lock. It is possible during a move.
+- The lock is on one machine. It does not stop a move of the same project that the other machine calls.
+- After a move was killed, a step that already runs on the other machine goes on there until it ends. The lock does not cover it.
+
+#### `transfer-status --slug S`
+
+It prints the object of the file. Without a file it prints:
+
+```
+{"slug": "widgets", "state": "none"}
+```
+
+When the file says `running` and nobody holds the lock, the process was killed or ended without an answer. Then the output has
+`"state": "stopped"` and this `message`. The other keys are the ones of the file, so `step` is the one that ran:
+
+```
+the move stopped in this step; run it again to continue
+```
+
+- The command changes no file and makes no call to another machine.
+- Before it says `stopped`, it reads the file again with the lock. So a move that ends at that moment is `done` or `failed`.
+- It does not look at the registry. So a slug without a project gives `none`.
+- After a last write that failed, a complete move reads as `stopped`. Another run changes nothing and writes the file.
+
+A state file that is no JSON object is exit 1:
+
+```
+projects.py: the state of the move <path> is not a JSON object
+```
+
+#### `machine-projects --machine M`
+
+It asks a saved SSH machine for its registry and prints:
+
+```
+{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true}], "error": null}
+```
+
+- `owned` is true when the entry there has no owner or the owner `local`. The order is the one of the registry there.
+- It runs a script with `remote_json` (section 12.21). The script reads `projects.json` there and gives only the two values of each entry.
+  So no path, no channel and no client leaves that machine.
+- It starts no `hermes` there and writes nothing on either machine.
+- The script does not use the `projects.py` there. So an old one gives the same answer.
+- Without a registry there, the list is empty.
+
+A machine that cannot be read is not a failure of the command. The exit is 0, `ok` is false and `projects` is empty. `error` is the reason of
+section 12.21. For a registry that is no valid file of version 1, it is this text:
+
+```
+the registry of the machine cannot be read
+```
+
+A machine that is not saved is exit 1: `projects.py: no saved SSH machine 'x' on this host`.
+
+#### The routes
+
+Each route works over HTTP and through `dispatch` (section 12.15).
+
+| Route | Command | Time limit |
+|---|---|---|
+| `POST /projects/{slug}/transfer`, body `{"to": M}` or `{"from": M}`, and `"dryRun": bool` | `transfer --slug S --to M` or `--from M`, with `--dry-run` | 2000 seconds for a dry run, 5400 for a move |
+| `GET /projects/{slug}/transfer` | `transfer-status --slug S` | 120 seconds |
+| `GET /machines/{machine}/projects` | `machine-projects --machine M` | 120 seconds |
+| `POST /projects/{slug}/owner`, body `{"owner": M}` | `set --slug S --owner M` | 600 seconds |
+
+- Only `"dryRun": false` moves the project. A body without `dryRun` is a dry run, so a wrong call moves nothing.
+- `--dest` and `--as` have no field. The defaults of 12.23 hold.
+- One call of the other machine ends after 900 seconds. The limit of a move is longer than the two reads of `inspect` and the three other steps.
+- When the page goes away, the move goes on. `GET /projects/{slug}/transfer` gives its state and its result.
+
+**Status 400**, before any process starts:
+
+```
+give exactly one of to and from
+unknown field '<key>'
+dryRun is not valid: true or false
+to '<value>' is not valid
+from '<value>' is not valid
+owner '<value>' is not valid
+owner 'local' is not valid: name another machine
+slug '<value>' is not valid
+machine '<value>' is not valid
+the request body must be a JSON object
+```
+
+The first text is for a body with both keys and for one with none. `dryRun` with any value that is not true or false is a 400, null too. A key
+that is missing or null has the value `None`.
+
+`dispatch` takes a name as it stands in the path, and HTTP decodes it first. So for `/machines/a%20b/projects` the value is `a%20b` through
+`dispatch` and `a b` over HTTP. A valid name has no character that needs this.
+
+The last text is the one of the route functions. A body that is no JSON object, or no body, does not reach them through the two ways of a call. Its
+status there is 422, as in every other route of this plugin. Over HTTP the detail is the one of the framework. Through `dispatch` it is:
+
+```
+body: a JSON object is required
+```
+
+**The status of a line of the script.** The detail is the whole line.
+
+| Status | Lines |
+|---|---|
+| 409 | `a transfer of project '<slug>' runs already`, and the refusals of step 1 in 12.23, also `origin of <path> names no default branch` |
+| 502 | `machine '<id>' gave no answer: ...`, and `the projects.py on machine '<id>' is too old ...` as in 12.35 |
+| 502 | `step <step> failed on the <side> machine: ...` when that side is the other machine |
+| 500 | `step <step> failed on the <side> machine: ...` when that side is this machine |
+| 503 | `no saved SSH machine '<id>' on this host` |
+| 404 | `no project with slug '<slug>' on the source machine` |
+
+- With `to`, the target is the other machine. With `from`, the source is.
+- The reason in a line can hold any words. It does not change the status.
+- An error of `inspect` that is no refusal, for example a `git fetch` that fails, names no side. It has the status that its words give, and
+  that is 500 when no other rule fits.
+
+The plugin version is `0.7.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the version covers 12.92 too.
+
+#### README
+
+"Two machines" has one sentence for `transfer-status` and one for `machine-projects`.
+
+#### Tests
+
+No test opens a connection.
+
+- `tests/test_transfer.py` `MoveState`: the whole file before each step and at the end, in both directions; a failure forced in each step and for each
+  side of `inspect`, then a run that goes to the end; a machine that does not answer; an address with a password; no file for a dry run; a file that
+  cannot be written.
+- `OneMoveAtATime`: the refusal during a move that runs, with no call and the same file; the refusal also when the first move ends a moment later;
+  another project; a dry run; a reader that holds the lock.
+- `TransferStatus`: the whole output for `none`, `running`, `stopped`, `failed` and `done`, with no write. A killed move and the next run. A move that ends
+  during the look.
+- `MachineProjects`: the whole output for each kind of entry, an empty and a missing registry, an old `projects.py`, a machine that does not answer and an
+  answer of another shape. The answer that leaves the other machine has no other field.
+- `tests/test_projects_plugin.py` `MoveRoutes`: for each route the argument list and the time limit, each 400 and each status, over HTTP and through
+  `dispatch`; a body that is no JSON object. `MoveOverRpc`: a move goes on after the page went away. `RouterLayer`: the list of the routes. `Manifest`: the version.
+- `tests/test_handoff.py` `OtherMachine`: the state of each transfer of a hand-off.

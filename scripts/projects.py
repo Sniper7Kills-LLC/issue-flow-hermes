@@ -13,6 +13,8 @@
     projects.py [--hermes-home DIR] set --slug S --owner local|MACHINE
     projects.py [--hermes-home DIR] transfer --slug S (--to MACHINE | --from MACHINE) [--dest DIR]
                                         [--as NAME] [--dry-run]
+    projects.py [--hermes-home DIR] transfer-status --slug S
+    projects.py [--hermes-home DIR] machine-projects --machine MACHINE
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
     projects.py [--hermes-home DIR] machines
@@ -58,6 +60,9 @@ another owner refuses each write to its entry, its clone and its channel. These 
 
 `transfer` (contract 12.23) moves a project to or from a saved SSH machine. It runs the other half there as
 the internal command `transfer-step` of the installed projects.py. A second run continues after a failure.
+Before each step and at its end, a move writes its state to `<hermes home>/issue-flow/transfers/<slug>.json` (contract
+12.91). `transfer-status` prints that state. `machine-projects` prints the slugs in the registry of a saved SSH
+machine, and which of them that machine owns. Both only read.
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
 over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`.
@@ -4444,7 +4449,24 @@ def cmd_transfer(home, args):
     else:
         source, target, ends, name = here, there, ("local", other), check_machine(other)
 
+    if args.dry_run:
+        return run_move(args, slug, source, target, ends, name, lambda step, side: None)
+    with transfer_lock(home, slug):
+        record = MoveRecord(home, slug, ends)
+        try:
+            out = run_move(args, slug, source, target, ends, name, record.enter)
+        except ProjectsError as error:
+            record.write(state="failed", message=str(error).replace("\n", " "))
+            raise
+        record.finish(out, "source" if args.source is None else "target")
+        return out
+
+
+def run_move(args, slug, source, target, ends, name, enter):
+    """Run the steps of a transfer and return its output. `enter(step, side)` is called before each step."""
+    enter("inspect", "source")
     found = source("inspect", {"side": "source", "slug": slug, "target": name})
+    enter("inspect", "target")
     checked = target("inspect", {"side": "target", "slug": slug, "origin": found["origin"],
                                  "board": found["project"]["board"], "given": found["given"]})
     out = {"slug": slug, "from": ends[0], "to": ends[1]}
@@ -4453,6 +4475,7 @@ def cmd_transfer(home, args):
         return {**out, "dryRun": True, "pushed": found["push"], "left": found["left"], "warnings": warnings}
 
     def do(step, side, where, request):
+        enter(step, where)
         try:
             return side(step, {"slug": slug, **request})
         except (ProjectsError, OSError) as error:
@@ -4468,6 +4491,150 @@ def cmd_transfer(home, args):
     return {**out, "pushed": pushed["pushed"], "target": taken["target"], "commented": released["commented"],
             "left": found["left"], "gateway": {"source": released["gateway"], "target": taken["gateway"]},
             "warnings": warnings}
+
+
+# ---- the state of a move, for the Projects page (contract 12.91) -----------------------------
+
+MOVE_STOPPED = "the move stopped in this step; run it again to continue"
+MOVE_LOCK_TRIES = 20         # one second in all: `transfer-status` holds the lock for a moment when it looks
+
+
+def move_path(home, slug):
+    return home / "issue-flow" / "transfers" / f"{slug}.json"
+
+
+def move_lock_path(home, slug):
+    # Not in `transfers/`: when that folder cannot be written, the lock must still hold.
+    return home / "issue-flow" / f"transfer-{slug}.lock"
+
+
+@contextmanager
+def transfer_lock(home, slug):
+    """Refuse a second move of the project while one runs. The lock ends with the process, also a killed one."""
+    path = move_lock_path(home, slug)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        for tries_left in reversed(range(MOVE_LOCK_TRIES)):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                pass
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)      # works beside a reader, never beside a move
+            except BlockingIOError:
+                tries_left = 0
+            if not tries_left:
+                raise ProjectsError(f"a transfer of project {slug!r} runs already")
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
+
+
+class MoveRecord:
+    """The file that says which step of a move runs. A write that fails becomes a warning of the move."""
+
+    def __init__(self, home, slug, ends):
+        self.path = move_path(home, slug)
+        self.problem = None
+        self.data = {"version": 1, "slug": slug, "from": ends[0], "to": ends[1], "state": "running",
+                     "step": None, "side": None, "startedAt": now(), "at": None, "message": None, "result": None}
+
+    def write(self, **changes):
+        self.data.update(changes, at=now())
+        try:
+            write_json_atomic(self.path, self.data)
+        except OSError as error:
+            self.problem = f"the state of the move cannot be written to {self.path}: {error.strerror}"
+
+    def enter(self, step, side):
+        self.write(step=step, side=side)
+
+    def finish(self, out, here):
+        """Store the output of the move. `here` is the side of this machine, for the warning."""
+        noted = self.problem
+        if noted:
+            out["warnings"].append(f"{here}: {noted}")
+        self.write(state="done", result=out)
+        if self.problem and not noted:
+            out["warnings"].append(f"{here}: {self.problem}")
+
+
+def read_move(home, slug):
+    """The stored state of the last move of the project, or None without a file."""
+    path = move_path(home, slug)
+    return read_json_object(path, "the state of the move") if path.exists() else None
+
+
+def cmd_transfer_status(home, args):
+    slug = check_name(args.slug, "slug")
+    stored = read_move(home, slug)
+    if stored is None:
+        return {"slug": slug, "state": "none"}
+    if stored.get("state") != "running":
+        return stored
+    stopped = {"state": "stopped", "message": MOVE_STOPPED}
+    try:
+        fd = os.open(str(move_lock_path(home, slug)), os.O_RDONLY)
+    except FileNotFoundError:
+        return {**stored, **stopped}
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)      # shared: two readers do not see each other as a move
+        except BlockingIOError:
+            return stored
+        # The move can have ended between the two looks. With the lock held here, no other one writes the file.
+        stored = read_move(home, slug) or stored
+        return {**stored, **stopped} if stored.get("state") == "running" else stored
+    finally:
+        os.close(fd)
+
+
+# Runs on the other machine. It only reads, and only the slug and the owner of an entry leave that machine. It reads
+# the file itself, so the version of projects.py there does not matter.
+REMOTE_PROJECTS = r'''
+import json, os
+home = os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
+path = os.path.join(home, "issue-flow", "projects.json")
+try:
+    projects = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        if data["version"] != 1:
+            raise ValueError
+        projects = [{"slug": entry["slug"], "owned": (entry.get("owner") or "local") == "local"}
+                    for entry in data["projects"]]
+    print(json.dumps({"ok": True, "projects": projects}))
+except Exception:
+    print(json.dumps({"ok": False}))
+'''
+
+
+def machine_projects(machine):
+    """[{"slug", "owned"}] of the registry of a saved machine. Raises RemoteError."""
+    answer = remote_json(machine, REMOTE_PROJECTS, {})
+    if answer.get("ok") is False:
+        raise RemoteError("the registry of the machine cannot be read")
+    rows = answer.get("projects")
+    if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and isinstance(row.get("slug"), str) and NAME.match(row["slug"])
+            and isinstance(row.get("owned"), bool) for row in rows):
+        raise RemoteError(NO_ANSWER)
+    return [{"slug": row["slug"], "owned": row["owned"]} for row in rows]
+
+
+def cmd_machine_projects(home, args):
+    machine = saved_machine(home, args.machine)
+    out = {"machine": machine["id"], "ok": True, "projects": [], "error": None}
+    try:
+        out["projects"] = machine_projects(machine)
+    except RemoteError as error:
+        out.update(ok=False, error=str(error))
+    return out
 
 
 def cmd_remove(home, args):
@@ -7876,6 +8043,10 @@ def build_parser():
     p = command("transfer-step")
     p.add_argument("step", choices=TRANSFER_STEPS)
     p.add_argument("--request", required=True)
+    p = command("transfer-status")
+    p.add_argument("--slug", required=True)
+    p = command("machine-projects")
+    p.add_argument("--machine", required=True)
     p = command("remove")
     p.add_argument("--slug", required=True)
     p.add_argument("--archive-board", action="store_true")
@@ -8030,6 +8201,7 @@ def build_parser():
 COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("show", None): cmd_show, ("add", None): cmd_add, ("set", None): cmd_set,
             ("remove", None): cmd_remove, ("channel-prompt", None): cmd_channel_prompt,
             ("transfer", None): cmd_transfer, ("transfer-step", None): cmd_transfer_step,
+            ("transfer-status", None): cmd_transfer_status, ("machine-projects", None): cmd_machine_projects,
             ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
             ("parked", "show"): cmd_parked_show, ("parked", "answer"): cmd_parked_answer,
             ("request", None): cmd_request,

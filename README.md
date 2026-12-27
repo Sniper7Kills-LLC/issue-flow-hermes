@@ -764,7 +764,9 @@ Before the first transfer, do these steps in this order.
    `remote-status` refuses a project of this machine. When the other machine owns no project yet, leave
    it out: the `--dry-run` tests the connection too. After the transfer it shows `widgets`. After a
    failure, run the same `transfer` command again. The output lists under `left` what stays behind:
-   files without a commit and open cards.
+   files without a commit and open cards. `python3 $P transfer-status --slug widgets` shows the step of a transfer
+   that runs, or how the last one ended. `python3 $P machine-projects --machine thebeast` lists the projects in
+   the registry of the other machine and says which of them it owns.
 
 6. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
    Until then, both machines can answer in the Discord channel. The machine that gave the project away then ignores this
