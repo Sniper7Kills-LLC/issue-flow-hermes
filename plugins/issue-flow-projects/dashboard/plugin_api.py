@@ -20,7 +20,7 @@ Two more (contract 12.22): GET /projects/{slug}/parked/{card} maps to `parked sh
 
 Four more (contract 12.91): POST /projects/{slug}/transfer (body {"to": id} or {"from": id}, "dryRun", "continue" and
 "run") maps to `transfer`, with --dry-run unless the body says `"dryRun": false`, with --continue for `"continue": true`,
-and with --run for a "run" beside it (contract 12.106); GET /projects/{slug}/transfer maps to `transfer-status`;
+and with --run for the "run" that must stand beside it (contract 12.106); GET /projects/{slug}/transfer maps to `transfer-status`;
 GET /machines/{machine}/projects maps to `machine-projects`; POST /projects/{slug}/owner (body {"owner": id}) maps to
 `set --owner`.
 
@@ -978,12 +978,13 @@ def transfer_project(slug, body):
         raise PluginError(400, "give exactly one of to and from")
     if "run" in body and not go_on:
         raise PluginError(400, "run goes with continue")
+    if go_on and "run" not in body:
+        # Without it, the command could take the options of a run that the operator did not see.
+        raise PluginError(400, "continue needs run")
     way = "to" if "to" in body else "from"
     args = ["transfer", "--slug", slug, f"--{way}", need_name(body[way], way, MACHINE)]
     if go_on:
-        args.append("--continue")
-    if "run" in body:
-        args += ["--run", need_name(body["run"], "run", RUN)]
+        args += ["--continue", "--run", need_name(body["run"], "run", RUN)]
     if dry_run:
         return projects_cli([*args, "--dry-run"], TRANSFER_LOOK_TIMEOUT)
     try:

@@ -1517,10 +1517,6 @@ class MoveRoutes(PluginBase):
                 ("POST", "/projects/widgets/transfer", {"from": "thebeast", "dryRun": False},
                  [*move, "--from", "thebeast"], 5400),
                 # Contract 12.106.
-                ("POST", "/projects/widgets/transfer", {"from": "thebeast", "dryRun": False, "continue": True},
-                 [*move, "--from", "thebeast", "--continue"], 5400),
-                ("POST", "/projects/widgets/transfer", {"to": "thebeast", "continue": True},
-                 [*move, "--to", "thebeast", "--continue", "--dry-run"], 2000),
                 ("POST", "/projects/widgets/transfer", {"to": "thebeast", "dryRun": False, "continue": False},
                  [*move, "--to", "thebeast"], 5400),
                 ("POST", "/projects/widgets/transfer",
@@ -1564,6 +1560,8 @@ class MoveRoutes(PluginBase):
                   for value in (None, 7, "", "9f86d081884c7d6", "9f86d081884c7d650", "9F86D081884C7D65", "9f86d081884c7d65\n", "--dry-run")),
                 *(("/projects/widgets/transfer", {"to": "a", "dryRun": False, "run": "9f86d081884c7d65", **more},
                    "run goes with continue") for more in ({}, {"continue": False})),
+                *(("/projects/widgets/transfer", {**way, "continue": True, **more}, "continue needs run")
+                  for way in ({"to": "a"}, {"from": "a"}) for more in ({}, {"dryRun": True}, {"dryRun": False})),
                 ("/projects/Bad/owner", {"owner": "thebeast"}, "slug 'Bad' is not valid"),
                 ("/projects/widgets/owner", {}, "owner None is not valid"),
                 ("/projects/widgets/owner", {"owner": "local"}, "owner 'local' is not valid: name another machine"),

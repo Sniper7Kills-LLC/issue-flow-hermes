@@ -12023,6 +12023,7 @@ dryRun is not valid: true or false
 continue is not valid: true or false
 run '<value>' is not valid
 run goes with continue
+continue needs run
 to '<value>' is not valid
 from '<value>' is not valid
 owner '<value>' is not valid
@@ -12582,7 +12583,7 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
   which answers are too old. Before, the page used them. So a row could say `No PM works on this project.` while a move ran.
   `The state of the last move is not known.` is there only after the failed read.
 - A row that waits for its transfer (12.50) stays as it is.
-- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92. With a run in the report it adds `"continue": true` and its `run` (12.106).
+- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92. With a `run` in the report it adds `"continue": true` and that `run` (12.106).
 - A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
   is not true then. The rows 7 and 9 say nothing about it until the move is done.
 - While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there. A new
@@ -12812,8 +12813,9 @@ the preview closes, and the row says `This is another project now, so nothing ch
 A `key` that comes or goes counts as another one. Two projects without a `key` cannot be told apart. The page knows a new `key` only after it has
 read the registry again, for example after `Refresh`.
 
-**The run.** `Continue` belongs to the run of the report, by its `run`. For a state file without `run`, from an older version, the page takes
-`startedAt` in its place. When the read before the move finds another run, the page shows the report of that run and sends nothing.
+**The run.** `Continue` belongs to the run of the report, by its `run`. For a state file without `run`, from an older version, the page compares
+the state of the file instead: `state`, `step`, `startedAt`, `at` and `message`. When the read before the move finds another run, the page shows the
+report of that run and sends nothing.
 So `Continue` uses `dest` and `as` only of a run that the operator sees.
 
 **The command has the last word.** Another window can start a run after each read of the page, also when the page compares twice. So `Continue` sends
@@ -12824,13 +12826,16 @@ refuses. After this refusal the page reads the state and shows the other move:
 projects.py: another move of <slug> ran in the meantime, so nothing was moved
 ```
 
-When that read fails, the row shows the refusal at `inspect`, and the next `Continue` finds the other run and sends nothing. For a report without
-`run`, from an older version, the page sends none, and only the comparison on the page holds.
+When that read fails, the row shows the refusal at `inspect`, and the next `Continue` finds the other run and sends nothing.
+
+**No `run`, no `continue`.** `Continue` of a report without `run` sends neither field, as the page did before this section. A state file of an older
+version has no `dest` and no `as`, so nothing is lost. When another window starts a run after the read, the POST takes no option of that run.
 
 - A run that goes on is shown with its steps. A report that another window closed stays closed (12.96, rule 3), and the row has `The move stopped. Show it`.
 - When the state is `none` now, the project of the report was removed. The report goes away, and with it the sentence of row 6a.
-- The report of a `Continue` that was refused or lost keeps the run that this `Continue` belongs to. So it is a report with a run,
+- The report of a `Continue` that was refused or lost keeps the `run` that this `Continue` belongs to. So it is a report with a run,
   and the next `Continue` sends `"continue": true` and the same `run` again. When another window started another run, that `Continue` sends nothing, as above.
+  Without a `run` it is as the report of a refused `Confirm`.
 - A refusal of `Confirm` that wrote no file has no run. The same holds for a failure of `Confirm` whose file the page could not read, and for
   `The move did not start.` after a `Confirm`.
   Such a report keeps the state of the file from before its request: `state`, `step`, `run`, `at` and `message`.
@@ -12907,21 +12912,23 @@ true or false is a 400, null too:
 continue is not valid: true or false
 ```
 
-Beside `"continue": true` it takes `"run"`, the 16 hexadecimal characters in lower case, and gives `--run`. Another value is a 400, null too. So is a
-`run` without `"continue": true`. The refusal of another run is a 409 with the whole line:
+Beside `"continue": true` it needs `"run"`, the 16 hexadecimal characters in lower case, and gives `--run`. So the page can never take a stored option
+without the comparison. Another value is a 400, null too. So is each of the two fields without the other one, with and without `dryRun`.
+The refusal of another run is a 409 with the whole line. In a shell, `--continue` works without `--run`.
 
 ```
 run '<value>' is not valid
 run goes with continue
+continue needs run
 ```
 
-**The page** sends `"continue": true` only from the control `Continue` of a report with a run, and beside it the `run` of that report. The preview and
+**The page** sends `"continue": true` only from the control `Continue` of a report with a `run`, and beside it that `run`. The preview and
 `Confirm` send neither.
 
 #### An older version
 
-- A state file of the version before this section has no `key`, no `dest`, no `as` and no `run`. It is shown and continued as before.
-  Two of its runs that start in the same second count as one. `Continue` sends no `run` for it, so the command does not compare.
+- A state file of the version before this section has no `key`, no `dest`, no `as` and no `run`. It is shown and continued as before:
+  `Continue` sends neither `continue` nor `run` for it.
 - The requests of a move to the other machine do not change. The answer of `inspect` of the source has one more key, `key`, and an older version
   does not read it.
 
@@ -12985,7 +12992,7 @@ No test opens a connection.
 | `` a refused `Continue`, then a move of another window, and then `Continue` `` | no POST, and the report of the other run |
 | `` two runs that started in the same second, and then `Continue` `` | the same, also after a refusal. Only `run` tells the two apart |
 | `` a poll brings a run while the request waits, then a refusal, and then `Continue` `` | the same for `Confirm` and for `Continue` |
-| `` a state file without `run`, and then `Continue` `` | the field `continue` for the same `startedAt`, and no POST for another run |
+| `` a state file without `run`, and then `Continue` `` | neither field, also after a refusal, after a lost request and with a newer run in between. No POST for another run |
 | `` another window starts a run after the read of `Continue` `` | the POST has the `run` of the report. After the refusal the page shows the other run, also when `Refresh` reads beside `Continue` |
 | `` an older backend `` | the sentence once, no blame, and what ends it |
 

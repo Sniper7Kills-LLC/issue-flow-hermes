@@ -2130,10 +2130,9 @@ function stepOf(refusal, last) {
 }
 
 const START_READS = 3 // so many answers in a row with the state from before a lost request mean that the move did not start
-// Which run of `transfer` a state file is of (contract 12.106). An older version wrote no `run`, and `startedAt` has whole seconds only.
-const runOf = file => file?.run ?? file?.startedAt
-// Two states of the file are the same state of one run when this is equal.
-const fileKey = file => [file.state, file.step, runOf(file), file.at, file.message].join('|')
+// Two states of the file are the same state of one run when this is equal. An older version wrote no `run`, and `startedAt`
+// has whole seconds only (contract 12.106).
+const fileKey = file => [file.state, file.step, file.run ?? file.startedAt, file.at, file.message].join('|')
 // The page asks for the state every three seconds: a move that runs, and a success whose time is not known yet.
 const isOpen = move => !!move && (move.state === 'running' || (move.state === 'done' && !move.at))
 
@@ -2169,7 +2168,7 @@ function useBySlug() {
 //   misses    that request was lost, so the move can have started or not. This counts the answers without a change
 //   lost      the last request had no answer
 //   project   the key of the project of a request of this page, until the state is from the file
-// `run` and `startedAt` are of the file. Until the state is from the file, they are of the run that a `Continue` belongs to, and a `Confirm` has none.
+// `run` is of the file. Until the state is from the file, it is the run that a `Continue` belongs to, and a `Confirm` has none.
 // An end without `at` is the answer to a request, and the page has not found it in the file. The file always wins:
 // each other end that it has takes the place of that answer.
 function useMoves(api, load, alive, registry) {
@@ -2293,25 +2292,25 @@ function useMoves(api, load, alive, registry) {
     if (!file) return 'The state of the last move is not known, so nothing was sent.'
     // The report on the screen can have changed during the read. Then the operator did not see what it says now, and the
     // command would refuse the POST. The newest state counts, not `file`: `send` takes its key from there.
-    // A report without a run of its own keeps the state from before its request.
-    const now = states.get(slug), own = runOf(plan)
-    if (again && (own ? runOf(now) !== own : now?.key !== plan.key)) return ''
-    // Without a run of its own, the options in the file are of another one.
-    if (file.state !== 'running' && now?.state !== 'running') send(slug, from, to, project, again && own ? { run: plan.run, startedAt: plan.startedAt } : undefined)
+    // A report without `run` is of an older version or of a refusal. Its `key` is the state that it stands on.
+    const now = states.get(slug)
+    if (again && (plan.run ? now?.run !== plan.run : now?.key !== plan.key)) return ''
+    if (file.state !== 'running' && now?.state !== 'running') send(slug, from, to, project, again ? plan.run : undefined)
     return ''
   }
 
-  // `ofRun`: the run that a `Continue` belongs to. A refused or lost `Continue` keeps it in its report,
-  // so the next `Continue` belongs to the same run. projects.py compares `run` when it has the lock, because another
-  // window can start a run after each read of the page.
+  // `ofRun`: the `run` that a `Continue` belongs to. A refused or lost `Continue` keeps it in its report,
+  // so the next `Continue` belongs to the same run. projects.py compares it when it has the lock, because another
+  // window can start a run after each read of the page. Without it the page asks for no stored options, because they
+  // can be of another run.
   async function send(slug, from, to, project, ofRun) {
     const before = states.get(slug)
     const posting = {}
     setNotes(old => new Map([...old].filter(([s]) => s !== slug)))
     closed.set(slug, false)
-    states.set(slug, { slug, from, to, state: 'running', step: 'inspect', key: before?.key, ...ofRun, since: before?.since, posting, project })
+    states.set(slug, { slug, from, to, state: 'running', step: 'inspect', key: before?.key, run: ofRun, since: before?.since, posting, project })
     const mine = () => alive.current && states.get(slug)?.posting === posting
-    const body = { ...(to === 'local' ? { from } : { to }), dryRun: false, ...(ofRun ? { continue: true } : {}), ...(ofRun?.run ? { run: ofRun.run } : {}) }
+    const body = { ...(to === 'local' ? { from } : { to }), dryRun: false, ...(ofRun ? { continue: true, run: ofRun } : {}) }
     try {
       const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', body, 5420000)
       if (!mine()) return
@@ -2329,7 +2328,7 @@ function useMoves(api, load, alive, registry) {
         return
       }
       // A poll can have brought the run of another window during the request. This report is not of that run.
-      end(slug, { slug, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, key: now.key, ...ofRun, project }, true)
+      end(slug, { slug, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, key: now.key, run: ofRun, project }, true)
     }
     read(slug, true) // the answer has no time, but the file has
   }

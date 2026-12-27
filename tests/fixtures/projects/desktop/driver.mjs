@@ -2608,7 +2608,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const previous = posts(loadedMove)
     await twice('Continue')
     await reply(loadedMove, path, last)
-    assert.deepEqual(posts(loadedMove), [...previous, ['POST', path, { to: 'lab', dryRun: false, continue: true }]])
+    assert.deepEqual(posts(loadedMove), [...previous, ['POST', path, { to: 'lab', dryRun: false }]])
     await refuse(loadedMove, failed.message)
     last = written({ ...failed, step })
     await reply(loadedMove, path, last)
@@ -3877,18 +3877,26 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       }
     },
     'a state file without `run`, and then `Continue`': async () => {
-      const first = withoutRun(file(out_, 'take', 'failed')), again = { to: 'lab', dryRun: false, continue: true }
+      const first = withoutRun(file(out_, 'take', 'failed')), plain = { to: 'lab', dryRun: false }
       const world = worldOf('local', first, { lab: false }), h = await open(world)
-      for (const count of [1, 2]) {
-        await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).map(p => p[1]), Array(count).fill(again))
-        await settlePost(h, refusal('projects.py: The own reason.')); await serve(h, world)
+      for (const [count, answer] of [refusal('projects.py: The own reason.'), offline(), refusal('projects.py: The own reason.')].entries()) {
+        await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).map(p => p[1]), Array(count + 1).fill(plain))
+        await settlePost(h, answer); await serve(h, world)
+        if (h.polls.size) for (let n = 0; n < 3; n++) await poll(h, world)
+        is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
       }
-      // Another run of the older version, and one of this version in the same second.
-      for (const next of [withoutRun(file(out_, 'push', 'failed')), file(out_, 'push', 'failed', { startedAt: first.startedAt })]) {
+      // Another run of the older version, also one that ended in the same second, and one of this version in the same second.
+      for (const next of [withoutRun(file(out_, 'push', 'failed')), { ...first, startedAt: time() }, file(out_, 'push', 'failed', { startedAt: first.startedAt })]) {
         const other = worldOf('local', first, { lab: false }), o = await open(other)
         other.move = next; await click(CONTINUE); await serve(o, other)
-        assert.deepEqual(posts(o), []); is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+        assert.deepEqual(posts(o), []); is([at(next.step, 'failed'), BACK, next.step === 'push' ? PUSH(HERE) : TAKE(HERE, 'lab')], [CONTINUE, CLOSE])
       }
+      // Another window starts a run with its own options after the read of `Continue`. The POST has no field that takes them.
+      const late = worldOf('local', first, { lab: false }), l = await open(late)
+      await click(CONTINUE); await serve(l, late)
+      late.move = file(out_, 'push', 'failed', { dest: '/srv/chosen', as: null }); await poll(l, late)
+      assert.deepEqual(posts(l).map(p => p[1]), [plain])
+      await click(CONTINUE); await serve(l, late); assert.deepEqual(posts(l).map(p => p[1]), [plain, { ...plain, continue: true, run: late.move.run }], 'the operator sees that run now')
     },
     'another window starts a run after the read of `Continue`': async () => {
       const late = refusal('projects.py: another move of widgets ran in the meantime, so nothing was moved')
