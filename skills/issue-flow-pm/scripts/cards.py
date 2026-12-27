@@ -623,10 +623,15 @@ def cmd_rework(ctx, args):
     data = ctx.show(args.card)
     task = data["task"]
     model, provider = task.get("model_override"), task.get("provider_override")
+    branch = task.get("branch_name") or ""
+    if (branch.startswith(("issue/", "fix/"))
+            and not branch.startswith((f"issue/{args.issue}-", f"fix/{args.issue}-"))):
+        fail("rework", f"card {args.card} has the branch {branch}, "
+                       f"not a branch of issue #{args.issue}")
     k, limit, resumed = 0, 0, False
     allowed = ("review", "blocked")
     if not args.conflict:
-        rounds = round_comments(ctx, args.issue, task.get("branch_name") or "")
+        rounds = round_comments(ctx, args.issue, branch)
         resumed = bool(rounds) and is_open_round(data, rounds[-1], len(rounds))
         k = len(rounds) + (not resumed)
         if resumed and k > 2:
@@ -704,8 +709,6 @@ def other_provider_round(ctx, args, task, k, limit, findings, resumed):
     # A rerun must not make a second card, also when the first one is archived by now.
     made = next((c for c in look(ctx, "rework").values()
                  if mark in (c.get("body") or "").splitlines()), None) if resumed else None
-    if made and made["status"] in READY_STATUSES:
-        refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"))
     if made:
         card, path = made["id"], made.get("workspace_path")
     else:
@@ -726,6 +729,8 @@ def other_provider_round(ctx, args, task, k, limit, findings, resumed):
             ctx.kanban("archive", "archive", args.card)
         # Hermes removes the tree of an archived card when its work is on the remote.
         path, _ = ctx.ensure_worktree(name, branch, ref, args.remote)
+        # An older local branch can be there. It has no commit of its own (`refuse_unpushed`).
+        run("rework", ["git", "-C", str(path), "merge", "-q", "--ff-only", ref])
         seconds = task.get("max_runtime_seconds")
         with tempfile.TemporaryDirectory(prefix="cards-") as tmp:
             body = Path(tmp) / "brief.md"
@@ -735,6 +740,9 @@ def other_provider_round(ctx, args, task, k, limit, findings, resumed):
                 "issue-flow-worker", f"{key}:round{k}", model, branch=branch, provider=provider,
                 max_runtime=str(seconds) if seconds else None)
     forge_call(forge.comment, ctx.project, args.issue, f"{trace}{card}", once=True)
+    # The trace comes first: a rerun can find a new card that has ended its run already.
+    if made and made["status"] in READY_STATUSES:
+        refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"))
     return {"card": card, "issue": args.issue, "requeued": True, "round": k, "of": limit,
             "model": model, "provider": provider, "previousCard": args.card, "branch": branch,
             "pr": pr["number"], "worktree": path}
@@ -763,9 +771,16 @@ def cmd_checkpoint(ctx, args):
     return {"card": args.card, "issue": args.issue, "k": k}
 
 
+def branch_line(task):
+    """Return the line that lets the rounds of a fix worker count for its own branch."""
+    branch = task.get("branch_name") or ""
+    return f"\n\nbranch: {branch}" if branch.startswith("fix/") else ""
+
+
 def cmd_escalate(ctx, args):
     data = ctx.show(args.card)
     provider = data["task"].get("provider_override")
+    trace = f"escalated: {args.reason}" + branch_line(data["task"])
     rounds = round_comments(ctx, args.issue, data["task"].get("branch_name") or "")
     done = forge_call(forge.comments, ctx.project, args.issue, ESCALATED_PREFIXES)
     text = card_note("escalation", f"escalation: {args.reason}", args.findings_file)
@@ -774,7 +789,7 @@ def cmd_escalate(ctx, args):
     # `reopen-review` and `unblock` add a comment. Any other escalation comment means the issue
     # had its one escalation.
     notes = data.get("comments") or []
-    resumed = (len(done) == 1 and done[0]["body"].strip() == f"escalated: {args.reason}"
+    resumed = (len(done) == 1 and done[0]["body"].strip() == trace.strip()
                and (not any((c.get("body") or "").startswith("escalation: ") for c in notes)
                     or (notes[-1].get("body") or "").strip() == text.strip()))
     if done and not resumed:
@@ -789,7 +804,7 @@ def cmd_escalate(ctx, args):
         refuse_round(ctx, "escalation", args.issue, len(rounds), provider)
     model = args.model or ctx.model_for("strong", None)
     check_worker_limit(ctx, args.card)
-    forge_call(forge.comment, ctx.project, args.issue, f"escalated: {args.reason}", once=True)
+    forge_call(forge.comment, ctx.project, args.issue, trace, once=True)
     ctx.kanban("set-model", "set-model", args.card, model)
     ctx.card_comment(args.card, text, data.get("comments"))
     requeue(ctx, args.card, status, "escalated")
@@ -805,7 +820,7 @@ def cmd_step_up(ctx, args):
     if status == "blocked":
         require_profile(ctx, data, args.card, "tier step")
     text = card_note("tier step", f"tier step: {args.reason}", args.findings_file)
-    note = f"worker moved to the standard tier: {args.reason}"
+    note = f"worker moved to the standard tier: {args.reason}" + branch_line(data["task"])
     model = data["task"].get("model_override")
     # Resume rule: a rerun after a failure part-way finds the card already on the standard
     # model, this call's own issue comment, and a card that is not requeued yet: either no
@@ -1046,8 +1061,8 @@ def require_texts(ctx, pr, remote):
         ctx.git("merge", "fetch", "-q", remote, f"refs/heads/{pr['branch']}")
     named = text_paths(ctx, base)
     # Without renames, a script that becomes a text still shows as a deleted script.
-    fields = ctx.git("merge", "diff", "--raw", "-z", "--no-renames",
-                     f"{base}...{pr['headSha']}").split("\0")
+    fields = ctx.git("merge", "diff", "--raw", "-z", "--no-renames", "--no-relative",
+                     "--ignore-submodules=none", f"{base}...{pr['headSha']}").split("\0")
     for info, name in zip(fields[::2], fields[1::2]):
         # A link, a submodule and an executable file have another mode, whatever their name is.
         plain = set(info.lstrip(":").split()[:2]) <= {"000000", "100644"}

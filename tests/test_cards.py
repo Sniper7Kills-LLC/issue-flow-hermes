@@ -3817,6 +3817,14 @@ class RoundTest(RoundCase):
             ["comment", card, "Criterion 2 is unmet: the demo stops."],
             ["reopen-review", card, "--reason", "repair round 2 of 3"]])
 
+    def test_a_card_of_another_issue_is_refused(self):
+        for branch in ("issue/21-x", "issue/190-x", "fix/21-ci"):
+            for extra in ((), ("--conflict",)):
+                with self.subTest(branch=branch, extra=extra):
+                    card = self.card(branch_name=branch)
+                    self.assert_refused(self.argv(card, *extra), (
+                        f"rework: card {card} has the branch {branch}, not a branch of issue #19"))
+
     def test_a_card_without_a_model_names_the_model_of_the_profile(self):
         self.ok(*self.argv(self.card(model=None)))
         self.assertEqual(self.first_lines(), ["repair round 1 of 3: the model of the profile"])
@@ -3979,6 +3987,24 @@ class OtherProviderRoundTest(RoundCase):
         self.ok(*self.argv(self.card()))
         self.assertEqual(git(self.tree, "rev-parse", "HEAD"), self.head)
 
+    def test_an_older_local_branch_gets_the_commits_of_the_remote_branch(self):
+        new = self.commit("c.txt")
+        git(self.tree, "push", "-q", "origin", BRANCH)
+        git(self.tree, "reset", "-q", "--hard", self.head)
+        self.ok(*self.argv(self.card()))
+        self.assertEqual(git(self.tree, "rev-parse", "HEAD"), new)
+        self.assertEqual(git(self.tree, "branch", "--show-current"), BRANCH)
+
+    def test_a_late_rerun_writes_the_missing_trace_and_then_refuses(self):
+        old = self.card()
+        new = self.ok(*self.argv(old))["card"]
+        self.comments(*self.traces()[:3])
+        self.set_task(new, status="review")
+        self.assert_fails(self.cli(*self.argv(old)), (
+            "rework: #19 has had 3 of 3 repair rounds; set status:needs-feedback and ask the "
+            "operator"), 3)
+        self.assertEqual(self.traces()[-1], f"worker launched: {new}")
+
     def test_a_fix_worker_keeps_its_names(self):
         git(self.project, "worktree", "remove", str(self.tree))
         self.tree = self.project / ".worktrees" / "fix_19_ci"
@@ -4104,6 +4130,19 @@ class RoundOfOtherCommandsTest(RoundCase):
         self.ok(*self.escalate(card))
         self.assertEqual(self.next_round(card)["round"], 3)
 
+    def test_each_of_them_counts_for_the_branch_of_a_fix_worker(self):
+        card = self.card("m-light", status="blocked", branch_name="fix/19-ci")
+        self.ok(*self.step_up(card))
+        self.set_task(card, status="blocked")
+        self.ok(*self.escalate(card))
+        self.assertEqual(self.traces(), [
+            "worker moved to the standard tier: too weak\n\nbranch: fix/19-ci",
+            "escalated: too hard\n\nbranch: fix/19-ci"])
+        self.set_gh(**{**self.gh(), "prs": {}})
+        self.set_task(card, status="review")
+        self.assert_refused(self.argv(card),
+                            "rework: branch fix/19-ci has no open pull request")
+
     def test_both_are_refused_after_the_last_round(self):
         self.settings(designWorker=None)
         self.used(2)
@@ -4201,6 +4240,15 @@ class OneCheckTest(MemberCase):
         git(self.writer, "add", "link.md")
         self.push_head()
         self.refused("link.md")
+
+    def test_refuses_a_submodule_that_the_settings_of_git_hide(self):
+        git(self.writer, "checkout", "-q", "--detach", "origin/main")
+        (self.writer / "a.md").write_text("text\n")
+        git(self.writer, "add", "a.md")
+        git(self.writer, "update-index", "--add", "--cacheinfo", f"160000,{self.head},lib")
+        self.push_head()
+        git(self.project, "config", "diff.ignoreSubmodules", "all")
+        self.refused("lib")
 
     def test_refuses_a_script_that_becomes_a_text(self):
         self.base_file("tool.sh", "echo a\n" * 20)

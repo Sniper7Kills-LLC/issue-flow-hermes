@@ -13542,10 +13542,10 @@ branch: <branch>
   `worker moved to the standard tier: `. Each is one round. Only the comments of people with write access count (12.103).
 - A card without a model shows as `the model of the profile`.
 - The issue of a fix worker is the tracking issue, which has the rounds of other workers, too. So for a branch `fix/...`, only
-  the comments with the line `branch: <its branch>` count.
+  the comments with the line `branch: <its branch>` count. `escalate` and `step-up` write that line for a fix worker, too.
 - The lines `card:` and `branch:` let a rerun tell its own round from the next one. After a failure part-way, the same command
   goes on with the same round. It posts no second comment and makes no second card. A round is open until its card has the
-  comment of its new start.
+  comment of its new start. So after a failure, the PM runs the same command again, and no other one.
 
 **Output** of a round: `{"card", "issue", "requeued": true, "round", "of", "model", "provider"}`. Round 3 adds
 `"previousCard"`, `"branch"`, `"pr"` and `"worktree"`, and `card` is the new card. The reason of the new start is
@@ -13567,7 +13567,7 @@ branch: <branch>
 3. The worktree is on the branch. It has no change that is not committed, and the branch has no commit that is not on the
    remote. The worker limit holds (12.49).
 4. Post the comment of the round. Archive the old card. Hermes then removes its worktree.
-5. Make the worktree again from the head of the remote branch, or use the one that is still there.
+5. Make the worktree again on the branch, or use the one that is still there. Then bring it to the head of the remote branch.
 6. Create the card for `if-worker` with the model and the provider of the round, and with the title and the time limit of the
    old card. The key is `if-issue:<N>:round3`, or `if-fix:<N>:<slug>:round3`.
 7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes.
@@ -13614,6 +13614,7 @@ Exit 1:
 cards.py: escalation: the card t_w runs on openai-codex; escalate sets a model of the main provider
 cards.py: rework: rework needs designWorker with model and provider in .issue-flow.hermes.json
 cards.py: rework: card t_w has the branch none, not the branch of a worker
+cards.py: rework: card t_w has the branch issue/13-y, not a branch of issue #12
 cards.py: rework: branch issue/12-x has no open pull request
 cards.py: rework: the new brief has 8193 characters; the limit is 8192; shorten the findings or the body of card t_w
 cards.py: rework: the worktree <path> is on no branch, not on issue/12-x
