@@ -12301,13 +12301,13 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 
 Each of the five rules has a driver case in the object `orders`. The name of the first case for each rule:
 
-| Rule | Driver case |
+| Driver case | Rule |
 |---|---|
-| 1 | `another window failed with another target, and the POST is lost` |
-| 2 | `Close while a read runs` |
-| 3 | `another window closed an end that this page has not seen` |
-| 4 | `Refresh replaces the request of Confirm to a machine that it is about to name` |
-| 5 | `a success has Close when its time is known` |
+| `another window failed with another target, and the POST is lost` | 1 |
+| `Close while a read runs` | 2 |
+| `another window closed an end that this page has not seen` | 3 |
+| `Refresh replaces the request of Confirm to a machine that it is about to name` | 4 |
+| `a success has Close when its time is known` | 5 |
 
 All cases for the rules:
 
