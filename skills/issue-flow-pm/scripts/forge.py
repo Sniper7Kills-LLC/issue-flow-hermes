@@ -10,6 +10,10 @@
     python3 forge.py [--project DIR] close <n> [--reason completed|not-planned]
                                      [--body TEXT | --body-file PATH]
 
+`comments` prints the comments of people with write access. Of each other comment it prints
+the author, the kind and the URL, under `heldBack` (contract 12.103). `trusted_text.py` in
+this directory says who has write access.
+
 `cards.py` also imports the functions for pull requests (`pr_view`, `pr_of_branch`,
 `pr_ready`, `pr_merge_squash`). They have no command here.
 
@@ -28,6 +32,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import trusted_text
 
 GITEA_REPO = "/repos/{owner}/{repo}"
 GITHUB_PR_FIELDS = "number,state,isDraft,headRefName,headRefOid,baseRefName,mergeCommit"
@@ -89,7 +95,11 @@ def detect_forge(project):
 
 
 def read_issue(project, n):
-    """Return (labels: list[str], comments: list[{author, body, createdAt}]), oldest first."""
+    """Return (labels: list[str], comments: list[{author, body, createdAt, url}]), oldest first.
+
+    The comments of everyone are in it. Only `by_trust` may take them, so that no text of a
+    person without write access gets out of this script.
+    """
     return read_issue_full(project, n)[:2]
 
 
@@ -101,7 +111,7 @@ def read_issue_full(project, n):
             data = json.loads(out)
             labels = [item["name"] for item in data.get("labels", [])]
             comments = [{"author": (c.get("author") or {}).get("login"), "body": c.get("body", ""),
-                         "createdAt": c.get("createdAt")} for c in data.get("comments", [])]
+                         "createdAt": c.get("createdAt"), "url": c.get("url")} for c in data.get("comments", [])]
             closed = str(data.get("state", "")).upper() == "CLOSED"
         except (ValueError, KeyError, AttributeError, TypeError) as error:
             raise ForgeError(f"unexpected gh output for issue {n}: {error}")
@@ -111,7 +121,7 @@ def read_issue_full(project, n):
             raw = json.loads(run([tea_bin(), "api", f"{GITEA_REPO}/issues/{n}/comments"], project))
             labels = [item["name"] for item in issue.get("labels") or []]
             comments = [{"author": (c.get("user") or {}).get("login"), "body": c.get("body", ""),
-                         "createdAt": c.get("created_at")} for c in raw or []]
+                         "createdAt": c.get("created_at"), "url": c.get("html_url")} for c in raw or []]
             closed = str(issue.get("state", "")).lower() == "closed"
         except (ValueError, KeyError, AttributeError, TypeError) as error:
             raise ForgeError(f"unexpected tea output for issue {n}: {error}")
@@ -119,15 +129,45 @@ def read_issue_full(project, n):
     return labels, comments, closed
 
 
-def issue_title(project, n):
-    """Return the title of issue `n`, or "" when the forge gives none. Failure: ForgeError."""
-    if detect_forge(project) == "github":
-        argv = [gh_bin(), "issue", "view", str(n), "--json", "title"]
-    else:
-        argv = [tea_bin(), "api", f"{GITEA_REPO}/issues/{n}"]
+def text_reader(project):
+    """Return the reader of `trusted_text.py` for the repository of `project`.
+
+    It runs in the project directory and with the executables of this script.
+    """
+    kind = detect_forge(project)
+    programs = {"gh": gh_bin(), "tea": tea_bin()}
+
+    def run_here(args):
+        try:
+            done = subprocess.run([programs.get(args[0], args[0]), *args[1:]], cwd=str(project),
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        except (OSError, subprocess.SubprocessError) as error:
+            return 127, "", str(error)
+        return done.returncode, done.stdout, done.stderr
+
     try:
-        return (json.loads(run(argv, project)).get("title") or "").strip()
-    except (ValueError, AttributeError, TypeError) as error:
+        host, hosts = trusted_text.github_host(run=run_here) if kind == "github" else (None, ())
+    except trusted_text.ReadError as error:
+        raise ForgeError(str(error))
+    return trusted_text.Reader(kind, host=host, run=run_here, hosts=hosts)
+
+
+def issue_title(project, n):
+    """Return the title of issue `n`, or "" when there is none that an agent may read.
+
+    The rule is the one of `trusted_text.py`: a person with write access wrote or accepted it.
+    Failure: ForgeError.
+    """
+    reader = text_reader(project)
+    try:
+        item = reader.item(n)
+        title = item.get("title") or ""
+        if not reader.can_write(trusted_text.login_of(item)):
+            names = [label["name"] for label in item.get("labels") or []]
+            accepted = reader.acceptance(n, item.get("html_url", ""), names)[0]
+            title = trusted_text.clean(title) if accepted else ""
+        return title.strip()
+    except (trusted_text.ReadError, KeyError, AttributeError, TypeError) as error:
         raise ForgeError(f"unexpected forge output for issue {n}: {error}")
 
 
@@ -135,11 +175,31 @@ def labels(project, n):
     return read_issue(project, n)[0]
 
 
-def comments(project, n, prefixes=()):
+def by_trust(project, found):
+    """Split comments of `read_issue` into those of people with write access and the rest.
+
+    The rest has no text. Each author costs one permission lookup, and no comment costs none.
+    """
+    reader = text_reader(project) if found else None
+    trusted, held = [], []
+    for c in found:
+        if reader.can_write(c["author"]):
+            trusted.append({key: c[key] for key in ("author", "body", "createdAt")})
+        else:
+            held.append({"author": c["author"], "kind": "comment", "url": c["url"]})
+    return trusted, held
+
+
+def comments_and_held_back(project, n, prefixes=()):
     found = read_issue(project, n)[1]
     if prefixes:
         found = [c for c in found if c["body"].startswith(tuple(prefixes))]
-    return found
+    return by_trust(project, found)
+
+
+def comments(project, n, prefixes=()):
+    """Return the comments of people with write access, as [{author, body, createdAt}]."""
+    return comments_and_held_back(project, n, prefixes)[0]
 
 
 def edit_labels(project, n, add, remove):
@@ -182,8 +242,11 @@ def status_clear(project, n):
 
 
 def comment(project, n, body, once=False):
-    if once and any(c["body"].strip() == body.strip() for c in comments(project, n)):
-        return {"issue": n, "posted": False}
+    if once:
+        # Only a person with write access can post the trace first. A stranger must not hide it.
+        same = [c for c in read_issue(project, n)[1] if c["body"].strip() == body.strip()]
+        if by_trust(project, same)[0]:
+            return {"issue": n, "posted": False}
     with tempfile.TemporaryDirectory(prefix="forge-") as tmp:
         if detect_forge(project) == "github":
             path = Path(tmp) / "body.md"
@@ -349,7 +412,8 @@ def main(argv=None):
             else:
                 out = comment(project, args.issue, body, once=args.once)
         elif args.command == "comments":
-            out = {"issue": args.issue, "comments": comments(project, args.issue, args.prefix)}
+            found, held = comments_and_held_back(project, args.issue, args.prefix)
+            out = {"issue": args.issue, "comments": found, "heldBack": held}
         elif args.command == "labels":
             out = {"issue": args.issue, "labels": labels(project, args.issue)}
         else:

@@ -586,11 +586,26 @@ class CheckpointTest(CardsTest):
         self.assertEqual(out["k"], 1)
         self.assertEqual(len(self.gh()["comments"]), 1)
 
+    def test_a_line_of_a_stranger_does_not_count(self):
+        card = self.add_card()
+        self.set_gh(labels=[], permissions={"out": "read"}, comments=[
+            {"author": "out", "body": f"checkpoint {k}: x, replacement spawned",
+             "createdAt": f"2026-01-01T00:00:0{k}Z"} for k in (1, 2, 3)])
+        out = self.ok("checkpoint", "--issue", "19", "--card", card, "--remaining", "x")
+        self.assertEqual(out, {"card": card, "issue": 19, "k": 1})
+
 
 class EscalateTest(CardsTest):
     def escalate(self, card, *extra):
         return self.cli("escalate", "--issue", "19", "--card", card, "--reason", "too hard",
                         *extra)
+
+    def test_a_line_of_a_stranger_is_no_escalation(self):
+        card = self.add_card()
+        self.set_gh(labels=[], permissions={"out": "read"}, comments=[
+            {"author": "out", "body": "escalated: by a stranger", "createdAt": "2026-01-01T00:00:00Z"}])
+        self.assertEqual(self.ok("escalate", "--issue", "19", "--card", card, "--reason", "too hard"),
+                         {"card": card, "issue": 19, "model": "m-strong", "requeued": True})
 
     def test_exits_3_when_already_escalated_either_form(self):
         for body in ("escalated: earlier reason", "escalated to Opus: earlier reason"):
@@ -2582,10 +2597,14 @@ class TitleTest(GuardCase):
 
     def test_takes_the_slug_when_the_title_cannot_be_read(self):
         self.set_gh(labels=[], comments=[], title="Refuse a brief",
-                    fail_on="--json title")
-        self.env["ISSUE_FLOW_GH_BIN"] = str(FAKE_GH)
+                    fail_on="{repo}/issues/19")
         result = self.launch()
         self.assertEqual(self.hermes_writes()[0][1], "#19 demo", result.stderr)
+
+    def test_takes_the_slug_for_the_title_of_a_stranger(self):
+        self.set_gh(labels=[], comments=[], title="Refuse a brief", author="out",
+                    permissions={"out": "read"})
+        self.assertEqual(self.title(), "#19 demo")
 
     def test_the_title_flag_wins(self):
         self.set_gh(labels=[], comments=[], title="Refuse a brief")

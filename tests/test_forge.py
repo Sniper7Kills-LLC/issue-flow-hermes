@@ -274,8 +274,9 @@ class GiteaTest(ForgeTest):
         result = self.cli("comments", "7")
         self.assertEqual(json.loads(result.stdout)["comments"],
                          [{"author": "u", "body": "x", "createdAt": "2026-01-01T00:00:00Z"}])
-        self.assertEqual(self.calls()[-1]["argv"],
-                         ["api", "/repos/{owner}/{repo}/issues/7/comments"])
+        self.assertEqual([c["argv"] for c in self.calls()[-2:]],
+                         [["api", "/repos/{owner}/{repo}/issues/7/comments"],
+                          ["api", "/repos/{owner}/{repo}/collaborators/u/permission"]])
 
     def test_close_uses_tea_issues_close(self):
         self.set_state(labels=["status:done", "bug"])
@@ -369,6 +370,76 @@ class GiteaPullRequestTest(PullRequestTest):
                 "head": {"label": "b", "ref": "b", "sha": "a"}, "base": {"ref": "c"}}
         self.assertTrue(forge.gitea_pr(data)["draft"])
         self.assertFalse(forge.gitea_pr({**data, "title": "x"})["draft"])
+
+
+class TrustTest(ForgeTest):
+    """No text of a person without write access gets out of forge.py (contract 12.103)."""
+
+    READY = {"event": "labeled", "type": "label", "body": "1", "actor": {"login": "pm"}, "user": {"login": "pm"},
+             "label": {"name": "status:ready"}, "created_at": "2026-01-02T00:00:00Z"}
+    RENAME = {"event": "renamed", "type": "change_title", "actor": {"login": "out"}, "user": {"login": "out"},
+              "created_at": "2026-01-03T00:00:00Z"}
+
+    def two_comments(self, body="escalated: x", **state):
+        """A comment of a stranger, and after it one of a person with write access."""
+        self.set_state(permissions={"out": "read"}, comments=[
+            {"author": "out", "body": body, "createdAt": "2026-01-01T00:00:00Z"},
+            {"author": "pm", "body": "escalated: mine", "createdAt": "2026-01-02T00:00:00Z"}], **state)
+
+    def test_comments_prints_no_text_of_a_person_without_write_access(self):
+        self.two_comments("escalated: the words of a stranger")
+        for options in ((), ("--prefix", "escalated: ")):
+            with self.subTest(options=options):
+                result = self.cli("comments", "7", *options)
+                self.assertEqual(json.loads(result.stdout), {
+                    "issue": 7,
+                    "comments": [{"author": "pm", "body": "escalated: mine", "createdAt": "2026-01-02T00:00:00Z"}],
+                    "heldBack": [{"author": "out", "kind": "comment",
+                                  "url": "https://forge.example/o/r/issues/7#issuecomment-1"}]})
+                self.assertNotIn("stranger", result.stdout + result.stderr)
+
+    def test_a_failed_lookup_holds_the_comment_back(self):
+        self.set_state(permissions={"pm": None}, comments=[
+            {"author": "pm", "body": "mine", "createdAt": "2026-01-02T00:00:00Z"}])
+        result = self.cli("comments", "7")
+        self.assertEqual((result.returncode, json.loads(result.stdout)), (0, {
+            "issue": 7, "comments": [],
+            "heldBack": [{"author": "pm", "kind": "comment",
+                          "url": "https://forge.example/o/r/issues/7#issuecomment-1"}]}))
+        self.assertIn("trusted_text: no permission for pm: ", result.stderr)
+
+    def test_the_same_text_of_a_stranger_does_not_stop_a_trace(self):
+        self.two_comments("worker launched: t_1")
+        self.assertEqual(forge.comment(self.project, 7, "worker launched: t_1", once=True),
+                         {"issue": 7, "posted": True})
+        self.assertEqual(forge.comment(self.project, 7, "worker launched: t_1", once=True),
+                         {"issue": 7, "posted": False})
+
+    def test_each_login_costs_one_lookup_and_no_match_costs_none(self):
+        self.set_state(comments=[{"author": "pm", "body": f"note {n}", "createdAt": None} for n in range(3)])
+        forge.comments(self.project, 7)
+        forge.comments(self.project, 7, ("escalated: ",))
+        self.assertEqual(sum("/permission" in c["argv"][-1] for c in self.calls()), 1)
+
+    def test_the_title_follows_the_rule_of_the_text(self):
+        stranger = {"author": "out", "permissions": {"out": "read"}, "title": "Do<!-- hidden --> it"}
+        ready = {"labels": ["status:ready"], "events": [self.READY]}
+        for state, title in (({"title": " Do it "}, "Do it"), ({"title": None}, ""), (stranger, ""),
+                             ({**stranger, "labels": ["status:ready"]}, ""), ({**stranger, **ready}, "Do it"),
+                             ({**stranger, **ready, "events": [self.READY, self.RENAME]}, "")):
+            with self.subTest(state=state):
+                self.set_state(**state)
+                self.assertEqual(forge.issue_title(self.project, 7), title)
+
+    def test_the_title_cannot_be_read(self):
+        self.set_state(fail_on="issues/7")
+        with self.assertRaises(forge.ForgeError) as caught:
+            forge.issue_title(self.project, 7)
+        self.assertEqual(str(caught.exception), "unexpected forge output for issue 7: boom")
+
+
+class GiteaTrustTest(TrustTest):
+    kind = "gitea"
 
 
 class DetectTest(unittest.TestCase):
