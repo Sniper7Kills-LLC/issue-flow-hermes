@@ -15,7 +15,8 @@ item has an author, a kind and a URL, and no text.
     HTML comments and no invisible characters.
 
 Every failed lookup counts as no write access. Exit 1 and no output: the issue
-or its comments are not readable, or the answer can come from a wrong server.
+or its comments are not readable, or the answer can come from a wrong server. An error
+names the kind of the fault, and no text of the answer.
 
 With `--raw`, the output is the body only, with no cleaning, to edit it and write it back.
 It comes out only when the author and each editor have write access. If not, exit 1 and no
@@ -48,6 +49,7 @@ MAX_PAGES = 100
 # The two Gitea messages that select the second permission lookup.
 REFUSAL = "Only admins can query all permissions"
 NO_ORGANIZATION = "repo is not owned by an organization"
+UNEXPECTED = "the answer has an unexpected form"
 # One status change can record the removal and the new label in two different seconds.
 SWAP = timedelta(seconds=5)
 # Characters that show nothing and that are not in the Unicode categories Cc and Cf.
@@ -170,6 +172,16 @@ def when(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
+def fault(answer):
+    """Return the kind of an answer that is not usable, and no byte of it.
+
+    The answer can hold the words of a person without write access, and an agent reads the error.
+    """
+    if isinstance(answer, dict) and ("message" in answer or "errors" in answer):
+        return "the forge answered with an error"
+    return UNEXPECTED
+
+
 def login_of(record, key="user"):
     return ((record or {}).get(key) or {}).get("login")
 
@@ -189,14 +201,20 @@ class Reader:
         return self.output(command + list(args))
 
     def output(self, command):
-        """Return the JSON that one command prints."""
+        """Return the JSON that one command prints.
+
+        An error has the HTTP status or the exit code only. Both stdout and stderr can hold an answer.
+        """
         code, out, err = self.run(command)
+        if code == 127:
+            raise ReadError(f"{command[0]} did not run, or it ran longer than 60 seconds")
         if code != 0:
-            raise ReadError(err.strip() or out.strip() or f"exit {code}")
+            status = re.search(r"\bHTTP ([1-5]\d\d)\b", err)
+            raise ReadError(f"{command[0]} failed with " + (f"HTTP {status[1]}" if status else f"exit code {code}"))
         try:
             return json.loads(out)
         except ValueError:
-            raise ReadError(f"the response is not JSON: {out[:200]!r}")
+            raise ReadError("the response is not JSON")
 
     def check_login(self):
         """Gitea: raise ReadError when `tea` can ask a server that is not the server of the checkout.
@@ -231,7 +249,7 @@ class Reader:
             if batch is None and self.forge == "gitea":
                 batch = []  # The Gitea timeline sends `null` for an empty page.
             if not isinstance(batch, list):
-                raise ReadError(f"{tail}: {batch}")
+                raise ReadError(f"{tail}: {fault(batch)}")
             batch = [row for row in batch if row is not None]
             new = [row for row in batch if json.dumps(row, sort_keys=True) not in seen]
             if not new:
@@ -253,9 +271,10 @@ class Reader:
                     self.lookups[login] = "permission endpoint"
                 else:
                     text = str(answer.get("message", answer) if isinstance(answer, dict) else answer)
-                    writers = self.assignees() if self.forge == "gitea" and text.startswith(REFUSAL) else None
+                    refused = text.startswith(REFUSAL)
+                    writers = self.assignees() if self.forge == "gitea" and refused else None
                     if writers is None:
-                        raise ReadError(text)
+                        raise ReadError(REFUSAL if refused else fault(answer))
                     self.permissions[login] = "write" if login.lower() in writers else None
                     self.lookups[login] = "assignees list"
             except ReadError as error:
@@ -360,14 +379,14 @@ class Reader:
             return []
         match = re.search(r"//[^/]+/([^/]+)/([^/]+)/", url)
         if not match:
-            raise ReadError(f"no repository in {url!r}")
+            raise ReadError("no repository in the URL of the item")
         found, cursor = [], []
         for _ in range(MAX_PAGES):
             answer = self.call("graphql", "-f", f"query={EDITS_QUERY}", "-f", f"owner={match[1]}",
                                "-f", f"name={match[2]}", "-F", f"number={number}", *cursor)
             try:
                 if answer.get("errors"):
-                    raise ReadError(str(answer["errors"]))
+                    raise ReadError(fault(answer))
                 item = answer["data"]["repository"]["issueOrPullRequest"]
                 edits = item["userContentEdits"]
                 found += [(when(edit["editedAt"]), login_of(edit, "editor")) for edit in edits["nodes"]]
@@ -379,7 +398,7 @@ class Reader:
                     raise ReadError("more than 100 edits")
                 cursor = ["-f", f"after={edits['pageInfo']['endCursor']}"]
             except (AttributeError, KeyError, TypeError, ValueError):
-                raise ReadError(f"unexpected edit history: {answer}")
+                raise ReadError(f"the edit history: {fault(answer)}")
         raise ReadError(f"more than {MAX_PAGES} pages of edits")
 
     def acceptance(self, number, url, labels):
@@ -395,8 +414,10 @@ class Reader:
                 return False, f"no person with write access added {ACCEPT_LABEL}"
             changes = self.body_edits(number, url)
             changes += [(time, actor) for time, actor, label, _ in history if label is None]
-        except (AttributeError, ReadError, KeyError, TypeError, ValueError) as error:
+        except ReadError as error:
             return False, f"the history is not readable: {error}"
+        except (AttributeError, KeyError, TypeError, ValueError):  # A ValueError repeats the bad value.
+            return False, f"the history is not readable: {UNEXPECTED}"
         if any(time >= since and not self.can_write(who) for time, who in changes):
             return False, f"edited after {ACCEPT_LABEL} by a person without write access"
         return True, f"a person with write access added {ACCEPT_LABEL}"
@@ -422,7 +443,7 @@ class Reader:
         """Return the record of an issue or a pull request, from a permitted server."""
         item = self.call(self.path(f"issues/{number}"))
         if not isinstance(item, dict) or "body" not in item:
-            raise ReadError(f"issue {number}: {item}")
+            raise ReadError(f"issue {number}: {fault(item)}")
         url = item.get("html_url", "")
         answered = host_name(urlsplit(url).hostname or "")
         if self.hosts and answered not in self.hosts:
@@ -440,7 +461,7 @@ class Reader:
             return any(team["units_map"].get(unit) in WRITE["gitea"]
                        and team["units_map"].get("repo.code") not in WRITE["gitea"] for team in teams)
         except (AttributeError, KeyError, TypeError):
-            raise ReadError(f"the teams are not readable: {teams}")
+            raise ReadError(f"the teams are not readable: {fault(teams)}")
 
     def raw(self, number):
         """Return the body with no cleaning, when only people with write access wrote it."""

@@ -50,8 +50,10 @@ def run(argv, cwd):
     except OSError as error:
         raise ForgeError(f"cannot run {argv[0]}: {error}")
     if result.returncode != 0:
-        detail = (result.stderr.strip() or result.stdout.strip()).splitlines()
-        raise ForgeError(f"{' '.join(argv[:3])} failed: {detail[-1] if detail else 'no output'}")
+        # stdout is not in the error, because it can hold an answer with the text of a stranger.
+        detail = result.stderr.strip().splitlines()
+        raise ForgeError(f"{' '.join(argv[:3])} failed: "
+                         f"{detail[-1] if detail else f'exit code {result.returncode}'}")
     return result.stdout
 
 

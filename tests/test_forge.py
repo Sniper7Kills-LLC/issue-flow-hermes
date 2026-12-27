@@ -435,7 +435,17 @@ class TrustTest(ForgeTest):
         self.set_state(fail_on="issues/7")
         with self.assertRaises(forge.ForgeError) as caught:
             forge.issue_title(self.project, 7)
-        self.assertEqual(str(caught.exception), "unexpected forge output for issue 7: boom")
+        program = "gh" if self.kind == "github" else "tea"
+        self.assertEqual(str(caught.exception),
+                         f"unexpected forge output for issue 7: {program} failed with exit code 1")
+
+    def test_an_error_has_no_text_of_stdout(self):
+        program = self.project / "answers"
+        program.write_text("#!/bin/sh\necho 'the words of a stranger'\nexit 3\n")
+        program.chmod(0o755)
+        with self.assertRaises(forge.ForgeError) as caught:
+            forge.run([str(program), "issue", "view"], self.project)
+        self.assertEqual(str(caught.exception), f"{program} issue view failed: exit code 3")
 
 
 class GiteaTrustTest(TrustTest):
