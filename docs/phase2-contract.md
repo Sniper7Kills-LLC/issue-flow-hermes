@@ -12109,9 +12109,33 @@ drops the older answers for that row and asks again. Until the next answer, a ma
 
 - The page asks the other machine of the move first. It also asks the other saved machines, because their older answers do not count either.
 - Such requests to one machine wait for each other. So a page with many old moves has at most one of them open for each machine.
-- An end that the operator closed before this page was loaded is not new. It drops no answer.
 - A refusal that wrote no state file ran nothing. The page drops the older answers after it, too, because it cannot know that yet.
-- When the page does not know the state from before a request, it reads the state first and sends the move after that.
+
+**Four rules for the order of events.** Before, the page had one exception for each order of a request, a read, a click and another window. Each
+review found one more order that it did not handle. These rules hold for all of them:
+
+1. **Read before each move.** `Confirm` and `Continue` read the state of the last move first, each time. Before, the page read it only when it
+   knew none. So it could show the failure of another window as its own, and `Continue` then sent the target of the other window.
+   - When the read fails, the page sends no move. It says `The state of the last move is not known, so nothing was sent.` until the next
+     `Refresh`, the next click on a control of the row, or a new end of a move.
+   - When a move runs already, the page shows that move and sends nothing.
+   - Otherwise that state is the state from before the POST (point 1). If it is a new end, rule 3 holds for it, too.
+   - During this read the page shows the step `inspect` as running, and no other control. It does not say yet that the page can be closed.
+2. **`Close` belongs to one report.** It changes only whether that report is open. A read that runs at that moment still counts. Before,
+   `Close` dropped that read, and the row did not show what it had found.
+   - An answer to an older read does not count after the answer to a newer one, or after the answer to the move.
+   - All windows share the storage of point 2. A read of the state also reads there whether the report is closed.
+3. **Each end that the page sees for the first time is new,** also one that another window closed. Its report stays closed, but the older
+   answers of the machines do not count. Before, such an end dropped no answer, and an old answer could hide that both machines count as owner.
+   - The answer to a move has no `at`. When the page then finds the end in the file, it is a new end. So the page asks the machines twice.
+   - The report of a refusal that the operator closed before that stays closed. The page knows the file by its message.
+4. **A success has `Close` only when its `at` is known.** Until then the page asks for the state every three seconds. Before, `Close` was
+   there without `at`, the page could not store it, and a reload showed the result again.
+   - The last write of the state file can fail after a success. The file then says `stopped` in `release`. The page keeps the success, and
+     `Close` stores the `at` of that file. The line `Finished at <at>.` is not there, because that is not the time of the end.
+   - When no write of the file worked, the page never finds the `at`. The report then stays without `Close` until a reload.
+
+A row says what the last read of this page says. An event of another window is there after the next read.
 
 #### Causes and behaviour
 
@@ -12129,7 +12153,7 @@ drops the older answers for that row and asks again. Until the next answer, a ma
    - Now a stored `done` with a result is shown until `Close`, with the line `Finished at <at>.` `<at>` is the text of the state file.
    - The page stores the `at` of each report that the operator closed, with the storage of the plugin SDK (`ctx.storage`, key `closedMoves`,
      a list of `[slug, at]`). So a reload does not show the report again. A later move has another `at`, and it is shown.
-   - When the storage fails, the page remembers it until the page is closed. `Show it` takes the entry away.
+   - When the storage does not take a change, the page remembers it until the page is closed. `Show it` takes the entry away.
    - A closed failure is closed after a reload, too: the row then has `The move stopped. Show it`.
 3. **`It runs on <M>` and the gateway.** Before, the page dropped the `gateway` of `set --owner`. Now, when it is there, the row also says
    `Restart the gateway of this machine.`
@@ -12252,11 +12276,17 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 - **Row 6a:** what keeps TR and what ends it, also when the list of machines cannot be read again.
 - **Point 1:** a lost POST with a move that goes on to its success; a lost POST before the move started, with a 410; a lost status request in a move
   that the page found; a refusal that is a failure at once.
-- **Point 2:** a reload after `Close`; a later `at`; `Close` before the time is known; a storage that fails or has a wrong value.
+- **Point 2:** a reload after `Close`; a later `at`; a storage that fails, keeps no change or has a wrong value.
 - **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the two cases.
 - **Point 4:** the dry run, the refusal, the question, `Cancel` and one move with `from`. `replaces` in both directions, three fields and null.
 - **Points 5, 6, 7 and 9:** the texts on the page for each case above.
-- **Orders of events:** `Close` before the page has read the state file; a request from a page that did not know the state before it; another window
+- **Rule 1:** another window failed with another target and the POST is lost; the read before `Confirm` and before `Continue` fails; the read finds
+  a move that runs; a double click during the read, and a page that is left during it; a closed report and then a move that does not start.
+- **Rule 2:** `Close` while a read runs that finds a new end, and one that finds the same end; an older read that answers last.
+- **Rule 3:** an end that another window closed, first seen after a slow read, after a failed read and after a read without a move; a report
+  that another window closes and opens again.
+- **Rule 4:** a success whose time comes after a failed read, and then a reload after `Close`; a success whose last write of the file failed.
+- **Orders of events:** `Close` before the page has read the file of a refusal; a request from a page that did not know the state before it; another window
   that ends a move while a preview is open, or closes the report; a registry that is older than the state or cannot be read; a machine that leaves
   the list during a request; a request whose answer never comes while the file has the end.
 
