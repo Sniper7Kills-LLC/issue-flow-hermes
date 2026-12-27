@@ -2546,6 +2546,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await poll(h, running); steps()
   await click('Clients'); assert.equal(h.polls.size, 0)
   const loadedMove = await row('local', machines, running)
+  const lab = '/machines/lab/projects', box = '/machines/box/projects'
+  const owned = { machine: 'lab', ok: true, projects: [{ slug: 'widgets', owned: true }], error: null }
+  const both = 'lab has this project, too, and both count as owner. Two PMs can work on it.'
+  await reply(loadedMove, lab, owned)
+  assert.ok(!lines().includes(both))
   steps()
   const stopped = { ...running, step: 'release', state: 'stopped', message: 'the move stopped in this step; run it again to continue' }
   await poll(loadedMove, stopped)
@@ -2554,6 +2559,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   line('Both machines count as owner now. Continue soon, so that only one PM works.')
   line('There is no way back from here. To undo a finished move, move the project again.')
   await click('Close'); assert.equal(loadedMove.polls.size, 0)
+  assert.ok(!lines().includes(both))
   await click('The move stopped. Show it'); line(stopped.message)
   const failed = { ...running, state: 'failed', message: 'A step failed. Here is the full reason.' }
   for (const [step, text] of [['inspect', 'This run changed nothing.'],
@@ -2564,6 +2570,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.deepEqual(posts(loadedMove), [...previous, send])
     await fail(loadedMove, path, new Error('409: ' + JSON.stringify({ detail: failed.message })))
     await reply(loadedMove, path, { ...failed, step })
+    if (step === 'inspect') line(both)
     line(text); line(failed.message); assert.equal(loadedMove.polls.size, 0)
   }
   const result = { ...empty, dryRun: false, warnings: [warning], gateway: { source: {}, target: {} } }
@@ -2592,6 +2599,38 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.equal(closing.polls.size, 1)
   root = null; render()
   assert.equal(closing.polls.size, 0)
+  const dual = await row()
+  const reads = () => summary(dual).filter(c => [box, lab].includes(c[1])).map(c => c.slice(0, 2))
+  const pair = [['GET', box], ['GET', lab]]
+  assert.deepEqual(reads(), pair)
+  await reply(dual, lab, { ...owned, projects: [{ slug: 'widgets', owned: false }, { slug: 'other', owned: true }] })
+  assert.ok(!lines().includes(both))
+  await click('Clients'); await click('Projects'); await reply(dual, '/machines', { machines })
+  assert.deepEqual(reads(), [...pair, ...pair])
+  await click('Refresh', 0)
+  await reply(dual, '/projects?cards=false', { projects: [w('widgets', 'acme')] })
+  await reply(dual, '/machines', { machines })
+  assert.deepEqual(reads(), [...pair, ...pair, ...pair])
+  await reply(dual, lab, owned); await reply(dual, box, owned); await reply(dual, box, owned)
+  assert.ok(!lines().includes(both))
+  await reply(dual, lab, owned)
+  await reply(dual, box, { machine: 'box', ok: false, projects: [], error: 'Private diagnostic.' })
+  line('box did not answer, so the page cannot say whether it has the same projects.')
+  assert.ok(!pageText().includes('Private diagnostic.') && !hasButton('It runs on box'))
+  line(both)
+  line('When it runs here, move it from lab to this machine: name lab first, then use Bring to this machine.')
+  await click('It runs on lab')
+  line('Name lab as the owner of widgets? This machine then only shows it.')
+  await click('Cancel'); assert.deepEqual(posts(dual), [])
+  await click('It runs on lab'); await twice('Confirm')
+  const ownerPath = '/projects/widgets/owner'
+  assert.deepEqual(posts(dual), [['POST', ownerPath, { owner: 'lab' }]])
+  const remote = w('widgets', 'acme', { owner: 'lab' })
+  await reply(dual, ownerPath, { project: remote, warnings: [warning] })
+  await reply(dual, '/projects?cards=false', { projects: [remote] })
+  line(warning)
+  assert.ok(!lines().includes(both) && hasButton(bring))
+  assert.ok(findAll('span').map(textOf).includes('Runs on lab'))
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

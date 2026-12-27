@@ -2043,7 +2043,46 @@ function useMoves(api, load, alive) {
       read(slug, () => true, { ...last, state: 'failed', message: messageOf(e, 5420000) })
     }
   }
-  return { states, save, read, run }
+  const [reports, setReports] = useState([])
+  const [warnings, setWarnings] = useState({})
+  async function nameOwner(slug, owner) {
+    const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/owner', { owner }, 620000)
+    if (!alive.current) return
+    setWarnings(old => ({ ...old, [slug]: result.warnings || [] }))
+    load()
+  }
+  return { states, save, read, run, reports, setReports, warnings, nameOwner }
+}
+
+function LocalMove({ project, api, machines, moves, active }) {
+  const { slug } = project
+  const [choice, choose] = useState('')
+  const [error, setError] = useState('')
+  const pending = useRef(false)
+  const status = moves.states[slug]
+  const covered = status?.state === 'running' || (status?.step === 'release' && ['failed', 'stopped'].includes(status.state))
+  const owners = covered ? [] : moves.reports.filter(r => r.ok && r.projects.some(p => p.slug === slug && p.owned))
+  async function confirm() {
+    if (pending.current) return
+    pending.current = true
+    setError('')
+    try {
+      await moves.nameOwner(slug, choice)
+    } catch (e) {
+      pending.current = false
+      setError(messageOf(e, 620000))
+    }
+  }
+  if (owners.some(r => r.machine === choice)) return div(moveStyle,
+    div(S.title, `Name ${choice} as the owner of ${slug}? This machine then only shows it.`),
+    h(ErrorBox, { text: error }),
+    div(S.row, btn('Confirm', confirm, pending.current), sbtn('Cancel', () => choose(''), pending.current)))
+  return div(S.group,
+    h(MovePanel, { project, api, machines, moves, active }),
+    owners.map(({ machine }) => h('div', { key: machine, style: moveStyle },
+      div(S.title, `${machine} has this project, too, and both count as owner. Two PMs can work on it.`),
+      sbtn(`It runs on ${machine}`, () => { setError(''); choose(machine) }),
+      div(S.quiet, `When it runs here, move it from ${machine} to this machine: name ${machine} first, then use Bring to this machine.`))))
 }
 
 function MovePanel({ project, api, machines, moves, active }) {
@@ -2088,7 +2127,8 @@ function MovePanel({ project, api, machines, moves, active }) {
       setAnswer, e => setError(messageOf(e, 2020000))
     ).then(() => { pending.current = false; setPhase('preview') })
   }
-  if (status && status.state && status.state !== 'none') {
+  // After a change of owner, a failed outgoing move must not block the return trip.
+  if (status?.state === 'done' || status?.state === 'running' || (status?.from && status.from === (owner || 'local'))) {
     if (!status.hidden) return h(MoveReport, { status, run: moves.run, close: () => moves.save(slug, { ...status, hidden: true }) })
     if (status.state !== 'done') return sbtn('The move stopped. Show it', () => moves.save(slug, { ...status, hidden: false }))
   }
@@ -2217,7 +2257,7 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
         h(ErrorBox, { text: error })
       )
     ),
-    machines.length ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(MovePanel, { project, api, machines, moves, active }))) : null,
+    machines.length ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(LocalMove, { project, api, machines, moves, active }))) : null,
     moving || nextStepKind(p) === 'configured'
       ? null
       : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
@@ -2338,6 +2378,7 @@ function RemotePanel({ project, api, active, stamp, machines, moves }) {
       !moving && state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
     div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
       span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
+    ...(moves.warnings[slug] || []).map((text, i) => h('div', { key: i }, text)),
     machines ? h(MovePanel, { project, api, machines, moves, active }) : null,
     moving ? null : div(S.group,
     sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
@@ -2772,8 +2813,18 @@ function ProjectsPage({ api }) {
   useEffect(() => {
     if (tab !== 'projects' || !registryStamp) return
     let current = true
+    moves.setReports([])
     api.call('GET', '/machines', undefined, LIST_MS).then(
-      data => { if (current) setMachines(data.machines) },
+      data => {
+        if (!current) return
+        const saved = data.machines || []
+        setMachines(saved)
+        for (const { id } of saved) {
+          api.call('GET', '/machines/' + encodeURIComponent(id) + '/projects', undefined, LIST_MS)
+            .catch(() => ({ machine: id, ok: false }))
+            .then(report => { if (current) moves.setReports(old => [...old, report]) })
+        }
+      },
       () => { if (current) setMachines(null) })
     return () => { current = false }
   }, [tab, registryStamp])
@@ -2889,6 +2940,8 @@ function ProjectsPage({ api }) {
         : null,
       ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile,
         active: tab === 'projects', stamp: registryStamp, machines, moves, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
+      ...moves.reports.filter(r => !r.ok).map(r => h('div', { key: r.machine, style: S.quiet },
+        `${r.machine} did not answer, so the page cannot say whether it has the same projects.`)),
       footOf(version) ? span(S.quiet, footOf(version)) : null
     ),
     panel(
