@@ -1317,9 +1317,9 @@ class PmRunRulesTest(TextCase):
             "step 4b.",
         ])
         self.assert_rules(self.reference("headless-card.md", "## A merge that Hermes refuses"), [
-            "1. Read the pull request. Go on only when it is merged at the tested head. When the "
-            "text of another member is no longer true after this merge, send that member back "
-            "(SKILL.md Stage C1 step 4).",
+            "1. Read the pull request. Go on only when it is merged at the tested head. When this "
+            "merge makes the text of another member untrue, send that member back (SKILL.md Stage "
+            "C1 step 4).",
             "4. Run `forge.py status-set <n> status:batched`. Then do SKILL.md Stage C1 step 4b. "
             "After it, do the bookkeeping of step 6.",
         ])

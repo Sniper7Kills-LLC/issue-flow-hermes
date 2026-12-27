@@ -11345,7 +11345,7 @@ the steps.
 | `headless-card.md`, "Check a worker" | "To check the same commit again, put `:2` at the end of the key." | The same, and: "For each later check of that commit, use the next number." |
 | S, Stage C2 step 4b | "Only `autonomous` lets you merge a batch PR yourself." | "Only `autonomous` lets you merge a batch PR without one. Under `propose-only`, a person merges it." |
 | `batching.md`, both checklists | No word on the authority gate | Both name it before the merge. Under `propose-only`, the look at the other members comes before the request for the review, as in S |
-| `headless-card.md`, "A merge that Hermes refuses", point 1 after the merge | "Go on only when it is merged at the tested head." | The same, and: "When the text of another member is no longer true after this merge, send that member back (SKILL.md Stage C1 step 4)." |
+| `headless-card.md`, "A merge that Hermes refuses", point 1 after the merge | "Go on only when it is merged at the tested head." | The same, and: "When this merge makes the text of another member untrue, send that member back (SKILL.md Stage C1 step 4)." |
 | S, Stage C2, the stack and step 5 | "with no CI the suite ran on it" | "with no CI the suite ran on it or on the same tree (step 3)" |
 | S, Stage D, `no-deployment-observed` | "Re-run C2 step 5's merged-head token check first" | The status command comes first, as in `deploy.md`. A newer deployment gets no recovery commit. The steps are a list |
 | S, Phase 0 step 7 | "**the PM runs the project's full suite itself on the integration branch before merging any batch**" | A child runs the full suite in a detached worktree of the integration branch. "When no child is left, run the suite there yourself." |
