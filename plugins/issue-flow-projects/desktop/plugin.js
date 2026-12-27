@@ -2293,18 +2293,20 @@ function useMoves(api, load, alive, registry) {
     const now = states.get(slug), own = !!plan.startedAt
     if (again && (own ? now?.startedAt !== plan.startedAt : now?.key !== plan.key)) return ''
     // Without a run of its own, the options in the file are of another one.
-    if (file.state !== 'running' && now?.state !== 'running') send(slug, from, to, project, again && own)
+    if (file.state !== 'running' && now?.state !== 'running') send(slug, from, to, project, again ? plan.startedAt : undefined)
     return ''
   }
 
-  async function send(slug, from, to, project, again) {
+  // `runStart`: the `startedAt` of the run that a `Continue` belongs to. A refused or lost `Continue` keeps it in its report,
+  // so the next `Continue` belongs to the same run.
+  async function send(slug, from, to, project, runStart) {
     const before = states.get(slug)
     const posting = {}
     setNotes(old => new Map([...old].filter(([s]) => s !== slug)))
     closed.set(slug, false)
-    states.set(slug, { slug, from, to, state: 'running', step: 'inspect', key: before?.key, since: before?.since, posting, project })
+    states.set(slug, { slug, from, to, state: 'running', step: 'inspect', key: before?.key, startedAt: runStart, since: before?.since, posting, project })
     const mine = () => alive.current && states.get(slug)?.posting === posting
-    const body = { ...(to === 'local' ? { from } : { to }), dryRun: false, ...(again ? { continue: true } : {}) }
+    const body = { ...(to === 'local' ? { from } : { to }), dryRun: false, ...(runStart ? { continue: true } : {}) }
     try {
       const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', body, 5420000)
       if (!mine()) return

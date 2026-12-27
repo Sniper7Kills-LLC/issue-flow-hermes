@@ -12813,14 +12813,15 @@ report of that run and sends nothing. So `Continue` uses `dest` and `as` only of
 
 - A run that goes on is shown with its steps. A report that another window closed stays closed (12.96, rule 3), and the row has `The move stopped. Show it`.
 - When the state is `none` now, the project of the report was removed. The report goes away, and with it the sentence of row 6a.
-- A refusal that wrote no file has no `startedAt`. The same holds for a failure whose file the page could not read, and for `The move did not start.`
+- The report of a `Continue` that was refused or lost keeps the `startedAt` of the run that this `Continue` belongs to. So it is a report with a run,
+  and the next `Continue` sends `"continue": true` again. When another window started another run, that `Continue` sends nothing, as above.
+- A refusal of `Confirm` that wrote no file has no `startedAt`. The same holds for a failure of `Confirm` whose file the page could not read, and for
+  `The move did not start.` after a `Confirm`.
   Such a report has no run of its own. It keeps the state of the file from before its request: `state`, `step`, `startedAt`, `at` and `message`.
   - When the read finds another state than that one, the page shows it and sends nothing. It can be the run of another window with its own
     `--dest`. It can also be the run of the failed request, and the next `Continue` then repeats it.
   - When the state is the same, the page sends the move without `"continue": true`. No stored option belongs to such a report. An older run in
     the file can have a `--dest` that the operator did not choose for this move.
-  - This holds for a refused `Continue`, too. The `Continue` after it does not take the `--dest` and `--as` of the older run. To keep them, the operator
-    runs `transfer --continue` in a shell, or loads the page again and uses `Continue` in the report of the older run.
 - When the page saw the run of the failed request but could not read its end, the report has the `startedAt` of that run. It is then a report with a run.
 
 #### `transfer --continue`
@@ -12929,6 +12930,9 @@ No test opens a connection.
 | `` a refusal, then a move of another window, and then `Continue` `` | the same for a report without a run |
 | `` a failure whose state could not be read, and then `Continue` `` | the same when the file has the run of the failed request |
 | `` an older run with its own options, then a refusal, and then `Continue` `` | the move without the field `continue`, also without an older run |
+| `` a refused `Continue`, and then `Continue` `` | the field `continue` again, each time |
+| `` a lost `Continue`, and then `Continue` `` | the same after a restart of the gateway |
+| `` a refused `Continue`, then a move of another window, and then `Continue` `` | no POST, and the report of the other run |
 | `` an older backend `` | the sentence once, no blame, and what ends it |
 
 The version of `issue-flow-projects` does not change: 12.91 raised it for this epic.

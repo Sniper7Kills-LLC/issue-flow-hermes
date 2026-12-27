@@ -3060,8 +3060,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await poll(h, world)
     is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
     assert.ok(lines().includes('The move did not start.')); assert.equal(h.polls.size, 0)
-    // The lost request has no run of its own, also when it was a `Continue` (contract 12.106).
-    await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).at(-1), [path, { to: 'lab', dryRun: false }])
+    // A lost `Continue` keeps the run that it belongs to. A lost `Confirm` has none (contract 12.106).
+    await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).at(-1), [path, { to: 'lab', dryRun: false, ...(before === none ? {} : { continue: true }) }])
   }
   {
     const world = worldOf('lab', file(in_, 'push', 'running'), { lab: true })
@@ -3825,6 +3825,34 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         assert.ok(lines().includes('projects.py: The own reason.')); await click(CONTINUE); await serve(h, world)
         assert.deepEqual(posts(h).map(p => p[1]), [{ to: 'lab', dryRun: true }, { to: 'lab', dryRun: false }, { to: 'lab', dryRun: false }])
       }
+    },
+    'a refused `Continue`, and then `Continue`': async () => {
+      const world = worldOf('local', file(out_, 'take', 'failed', { dest: '/srv/chosen', as: null }), { lab: false }), h = await open(world)
+      const again = { to: 'lab', dryRun: false, continue: true }
+      for (const count of [1, 2, 3]) {
+        await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).map(p => p[1]), Array(count).fill(again))
+        await settlePost(h, refusal('projects.py: The own reason.')); await serve(h, world)
+        is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE]); assert.ok(lines().includes('projects.py: The own reason.'))
+      }
+    },
+    'a lost `Continue`, and then `Continue`': async () => {
+      const world = worldOf('local', file(out_, 'take', 'failed', { dest: '/srv/chosen', as: null }), { lab: false }), h = await open(world)
+      const again = { to: 'lab', dryRun: false, continue: true }
+      for (const count of [1, 2, 3]) {
+        await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).map(p => p[1]), Array(count).fill(again))
+        await settlePost(h, offline()); for (let n = 0; n < 3; n++) await poll(h, world)
+        is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE]); assert.ok(lines().includes('The move did not start.'))
+      }
+    },
+    'a refused `Continue`, then a move of another window, and then `Continue`': async () => {
+      const world = worldOf('local', file(out_, 'take', 'failed', { dest: '/srv/chosen', as: null }), { lab: false }), h = await open(world)
+      await click(CONTINUE); await serve(h, world); await settlePost(h, refusal('projects.py: The own reason.')); await serve(h, world)
+      await click(CONTINUE); await serve(h, world); await settlePost(h, refusal('projects.py: The own reason.')); await serve(h, world)
+      const before = posts(h)
+      assert.deepEqual(before.map(p => p[1]), Array(2).fill({ to: 'lab', dryRun: false, continue: true }))
+      world.move = HOLD; await twice(CONTINUE); world.move = file(out_, 'push', 'failed', { dest: '/srv/other', as: null }); await serve(h, world)
+      assert.deepEqual(posts(h), before, 'the operator did not see that run')
+      is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE]); assert.ok(lines().includes('The whole reason.'))
     },
     'an older backend': async () => {
       const text = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
