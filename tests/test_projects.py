@@ -3359,6 +3359,59 @@ class PmSession(Base):
                                      last_activity_at=200.0))
                 self.assertEqual(self.session(), self.chosen("s2", 200.0, "tui"))
 
+    # ---- /branch (contract 12.86). The rows have the values that Hermes 1.1.0 writes.
+
+    def branch(self, sid, at, parent, **more):
+        return self.chat(sid, at, parent_session_id=parent, model_config={"_branched_from": parent}, **more)
+
+    def test_the_branch_in_the_channel_is_chosen(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("p", 900.0, end_reason="session_switch"), self.branch("b", 200.0, "p"))
+        self.assertEqual(self.session(), self.chosen("b", 200.0))
+
+    def test_the_branch_of_a_branch_is_chosen(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("p", 900.0, end_reason="session_switch"),
+                        self.branch("b", 800.0, "p", end_reason="session_switch"),
+                        self.branch("c", 200.0, "b"))
+        self.assertEqual(self.session(), self.chosen("c", 200.0))
+
+    def test_a_branch_in_a_new_thread_is_not_chosen_for_the_channel(self):
+        self.project(self.CHAN)
+        # Hermes gives the thread a chat of its own and ends it at once, then points the thread at the branch.
+        self.lineage_db(self.chat("p", 100.0),
+                        dict(id="empty", chat_id=self.OTHER, last_activity_at=800.0, end_reason="session_switch"),
+                        dict(self.branch("b", 900.0, "p"), chat_id=self.OTHER))
+        self.assertEqual(self.session(), self.chosen("p", 100.0))
+
+    def test_a_branch_whose_parent_goes_on_is_not_chosen(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("p", 100.0), self.branch("b", 900.0, "p"))
+        self.assertEqual(self.session(), self.chosen("p", 100.0))
+
+    def test_the_way_back_opens_the_older_session_again(self):
+        self.project(self.CHAN)
+        self.lineage_db(self.chat("p", 900.0, end_reason="session_switch"), self.branch("b", 200.0, "p"))
+        self.assertEqual(self.session(), self.chosen("b", 200.0))
+        # /resume reopens the older session and ends the branch with session_switch.
+        self.lineage_db(self.chat("p", 900.0), self.branch("b", 200.0, "p", end_reason="session_switch"))
+        self.assertEqual(self.session(), self.chosen("p", 900.0))
+
+    def test_the_branch_is_chosen_by_the_folder_for_a_project_without_channel(self):
+        path = self.project()["path"]
+        self.lineage_db(self.chat("p", 900.0, cwd=path, end_reason="session_switch"),
+                        self.branch("b", 200.0, "p", cwd=path))
+        self.assertEqual(self.session(), self.chosen("b", 200.0))
+
+    def test_the_way_back_opens_the_older_session_again_for_a_project_without_channel(self):
+        path = self.project()["path"]
+        self.lineage_db(self.chat("p", 900.0, cwd=path, end_reason="session_switch"),
+                        self.branch("b", 200.0, "p", cwd=path))
+        self.assertEqual(self.session(), self.chosen("b", 200.0))
+        self.lineage_db(self.chat("p", 900.0, cwd=path),
+                        self.branch("b", 200.0, "p", cwd=path, end_reason="session_switch"))
+        self.assertEqual(self.session(), self.chosen("p", 900.0))
+
     def test_a_model_config_that_is_not_json_does_not_stop_the_choice(self):
         self.project(self.CHAN)
         self.lineage_db(self.chat("p", 100.0, end_reason="session_reset"),
