@@ -1581,7 +1581,7 @@ class ReadmeChangedSkillTest(TextCase):
         cls.installer = (ROOT / "install.sh").read_text(encoding="utf-8")
         cls.table = between(cls.readme, "### 4. What is never done by itself\n", "### ")
 
-    def test_point_4_has_the_two_rows(self):
+    def test_point_4_has_the_rows(self):
         rows = self.table.splitlines()
         for row in (
                 "| You, an agent or Hermes changed a skill of issue-flow in a profile | The new version comes into use, without "
@@ -1595,12 +1595,23 @@ class ReadmeChangedSkillTest(TextCase):
                 "moves it again. Delete the old folder when you do not need it, because no run does that |",
                 "| You switched a toolset on or off for one of the 14 profiles | Each update sets the toolsets of the role again. "
                 "When issue-flow sets this toolset for the role, your change is set back, and no point says so | Make a profile of "
-                "your own with another name, and switch the toolset there. No update changes that profile |"):
+                "your own with another name, and switch the toolset there. No update changes that profile |",
+                # Contract 12.90.
+                "| Somebody took the right to write from a skill folder that a new version replaces, or from the folder "
+                "`skills/` above it | The update fails before its first change, and the notice on the page says: `the skill "
+                "folder <path> cannot be moved: the right to write is missing; run: chmod u+w <path>. Nothing was changed`. When "
+                "there is more than one such folder, the notice names the last one, and `install.sh` prints one line for each | "
+                "Run the command of the notice. The next look brings the new version into use |",
+                "| An update failed after it moved a changed skill | The notice names the old folder as a point that needs a "
+                "person. The next update that ends well names it once more | Run `python3 ~/.hermes/issue-flow/projects.py "
+                "update` again, or wait for the next look. Then compare the folders as in the row on a changed skill |"):
             with self.subTest(row=row[:60]):
                 self.assertEqual(rows.count(row), 1)
 
-    def test_the_two_messages_are_the_ones_of_the_code(self):
+    def test_the_messages_are_the_ones_of_the_code(self):
         self.assertIn("OPEN: the skill $skill of $p was changed; the old folder is in $KEEP", self.installer)
+        self.assertIn('echo "the skill folder $path cannot be moved: the right to write is missing; run: chmod u+w $path. '
+                      'Nothing was changed."', self.installer)
         self.assertIn('echo "OPEN: it is not known which skills were changed before this run; the old folders are in '
                       '$HERMES_ROOT/profiles/*/replaced-skills/"', self.installer)
 
@@ -1637,8 +1648,15 @@ class ReadmeChannelsPluginTest(TextCase):
             "- Each new chat of the channel and of its threads is filed under the Hermes project of that project.",
             "Without the plugin, a mention stays in the conversation of the channel, and no chat is filed. `install.sh` puts "
             "the plugin into the PM profile and keeps it current. It does not enable it.",
-            "When you want to uninstall issue-flow, disable the plugin before that: Hermes disables only a plugin that is there.",
+            "Before an uninstall, disable the plugin only when a later install must find it off. After the uninstall the command "
+            "fails, because Hermes disables only a plugin that is there.",
         ])
+
+    def test_no_text_tells_the_operator_to_disable_a_plugin_that_is_gone(self):
+        """Contract 12.90. The old line of an uninstall is in no file."""
+        old = "take the plugin " + "out of the enabled list"
+        for path in (ROOT / "install.sh", ROOT / "README.md", *sorted((ROOT / "tests").rglob("*.py"))):
+            self.assertNotIn(old, path.read_text(encoding="utf-8"), path)
 
     def test_the_commands_stand_in_their_order(self):
         self.assertEqual(re.findall(r"^```bash\n(.*?)^```$", self.section, re.M | re.S), [

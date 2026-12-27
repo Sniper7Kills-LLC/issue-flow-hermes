@@ -82,7 +82,8 @@
 #   -h, --help
 #
 # No run deletes a skill that you or an agent changed. The new version comes into use, and the old folder goes to
-# <profile>/replaced-skills/<skill>-<time>/. A line names it. No run removes anything there.
+# <profile>/replaced-skills/<skill>-<time>/. A line names it. No run removes anything there. When a folder that must go
+# away has no right to write, the run ends with exit 1 before its first write. One line for each such folder names it.
 #
 # One run at a time: each run but a dry run takes a lock. When another run is at work, it stops with exit 3
 # and changes nothing.

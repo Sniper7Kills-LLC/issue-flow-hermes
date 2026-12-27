@@ -154,21 +154,21 @@ class RunGuard(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("bwrap"), "bwrap is not on PATH")
     def test_channels_uses_the_installer_of_the_checkout(self):
-        """Contract 12.85. The fake has no list of plugins, so the plugin is never enabled here."""
+        """Contract 12.85 and 12.90. The fake has no list of plugins, so the plugin is never enabled here."""
         result = self.run_script(self.outside(), "channels")
         self.assertEqual((0, ""), (result.returncode, result.stderr))
         lines = result.stdout.splitlines()
         self.assertIn("commit " + self.git(ROOT, "rev-parse", "HEAD").strip(), lines)
         self.assertIn("if-pm: installed plugin issue-flow-channels -> "
                       "<spike>/hermes/profiles/if-pm/plugins/issue-flow-channels", lines)
-        self.assertEqual(3, lines.count("OPEN: the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no "
+        self.assertEqual(4, lines.count("OPEN: the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no "
                                         "thread and no chat is filed; run: hermes -p if-pm plugins enable issue-flow-channels"))
         self.assertIn("if-pm: remove plugin issue-flow-channels", lines)
         calls = [line.split("args=")[1].split(" HOME=")[0] for line in lines if line.startswith("fake hermes: ")]
         look = "-p if-pm plugins list --user --plain"
         self.assertEqual([look, "-p if-pm plugins enable issue-flow-channels", look,
                           "-p if-pm plugins disable issue-flow-channels", look,
-                          "-p if-pm plugins enable issue-flow-channels", "-p if-pm plugins disable issue-flow-channels"],
+                          "-p if-pm plugins enable issue-flow-channels", look],
                          calls[-7:])
 
     @unittest.skipUnless(shutil.which("bwrap"), "bwrap is not on PATH")
