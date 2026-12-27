@@ -1481,6 +1481,26 @@ class OneMoveAtATime(MoveBase):
             self.assertEqual((first.returncode, err, json.loads(out)), (0, "", self.expected()))
             self.assert_moved()
 
+    def test_a_second_move_is_refused_also_when_the_first_one_ends_a_moment_later(self):
+        for _ in self.both_ways():
+            first, ended = self.begin_move(), []
+            calls = self.ssh_log.read_bytes()
+
+            def end_first(seconds=None):
+                if not ended:
+                    self.go.write_text("")
+                    ended.append(first.communicate())
+
+            # A second move that waits lets the first one end. It must not wait.
+            with mock.patch.object(time, "sleep", end_first):
+                seen, code, out, err = self.watched()
+            self.assertEqual((seen, code, out, err),
+                             ([], 1, "", "projects.py: a transfer of project 'widgets' runs already\n"))
+            self.assertEqual((ended, self.ssh_log.read_bytes()), ([], calls))
+            end_first()
+            self.assertEqual((first.returncode, ended[0][1], json.loads(ended[0][0])), (0, "", self.expected()))
+            self.assert_moved()
+
     def test_a_move_of_another_project_runs_at_the_same_time(self):
         self.begin("to")
         other = self.make_bare("acme", "gadgets")

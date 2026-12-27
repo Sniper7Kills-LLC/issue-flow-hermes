@@ -4520,9 +4520,15 @@ def transfer_lock(home, slug):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if not tries_left:
-                    raise ProjectsError(f"a transfer of project {slug!r} runs already")
-                time.sleep(0.05)
+                pass
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)      # works beside a reader, never beside a move
+            except BlockingIOError:
+                tries_left = 0
+            if not tries_left:
+                raise ProjectsError(f"a transfer of project {slug!r} runs already")
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            time.sleep(0.05)
         yield
     finally:
         os.close(fd)

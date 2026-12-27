@@ -11605,13 +11605,15 @@ source: the state of the move cannot be written to <path>: <reason of the system
 
 `transfer` without `--dry-run` holds a lock for the slug on the calling machine, from before its first step to its end. The lock file is
 `<Hermes home>/issue-flow/transfer-<slug>.lock`. The system frees the lock when the process ends, also when it is killed. A second move of the
-project waits for one second at most. Then it ends with exit 1. It makes no call to the other machine and does not write the state:
+project ends at once with exit 1. It makes no call to the other machine and does not write the state:
 
 ```
 projects.py: a transfer of project 'widgets' runs already
 ```
 
-- The second is for `transfer-status`, which can hold the lock for a moment.
+- `transfer-status` can hold the lock for a moment, as a shared lock. Only for such a reader the move waits, for one second at most. After a failed
+  try the move asks for a shared lock. It gets one beside a reader, and never beside another move. When a reader still holds the lock after that
+  second, the move ends with the same text.
 - Moves of two projects run at the same time.
 - `--dry-run` takes no lock. It is possible during a move.
 - The lock is on one machine. It does not stop a move of the same project that the other machine calls.
@@ -11636,6 +11638,12 @@ the move stopped in this step; run it again to continue
 - Before it says `stopped`, it reads the file again with the lock. So a move that ends at that moment is `done` or `failed`.
 - It does not look at the registry. So a slug without a project gives `none`.
 - After a last write that failed, a complete move reads as `stopped`. Another run changes nothing and writes the file.
+
+A state file that is no JSON object is exit 1:
+
+```
+projects.py: the state of the move <path> is not a JSON object
+```
 
 #### `machine-projects --machine M`
 
@@ -11689,10 +11697,21 @@ owner '<value>' is not valid
 owner 'local' is not valid: name another machine
 slug '<value>' is not valid
 machine '<value>' is not valid
+the request body must be a JSON object
 ```
 
 The first text is for a body with both keys and for one with none. `dryRun` with any value that is not true or false is a 400, null too. A key
 that is missing or null has the value `None`.
+
+`dispatch` takes a name as it stands in the path, and HTTP decodes it first. So for `/machines/a%20b/projects` the value is `a%20b` through
+`dispatch` and `a b` over HTTP. A valid name has no character that needs this.
+
+The last text is the one of the route functions. A body that is no JSON object, or no body, does not reach them through the two ways of a call. Its
+status there is 422, as in every other route of this plugin. Over HTTP the detail is the one of the framework. Through `dispatch` it is:
+
+```
+body: a JSON object is required
+```
 
 **The status of a line of the script.** The detail is the whole line.
 
@@ -11723,11 +11742,12 @@ No test opens a connection.
 - `tests/test_transfer.py` `MoveState`: the whole file before each step and at the end, in both directions; a failure forced in each step and for each
   side of `inspect`, then a run that goes to the end; a machine that does not answer; an address with a password; no file for a dry run; a file that
   cannot be written.
-- `OneMoveAtATime`: the refusal during a move that runs, with no call and the same file; another project; a dry run; a reader that holds the lock.
+- `OneMoveAtATime`: the refusal during a move that runs, with no call and the same file; the refusal also when the first move ends a moment later;
+  another project; a dry run; a reader that holds the lock.
 - `TransferStatus`: the whole output for `none`, `running`, `stopped`, `failed` and `done`, with no write. A killed move and the next run. A move that ends
   during the look.
 - `MachineProjects`: the whole output for each kind of entry, an empty and a missing registry, an old `projects.py`, a machine that does not answer and an
   answer of another shape. The answer that leaves the other machine has no other field.
 - `tests/test_projects_plugin.py` `MoveRoutes`: for each route the argument list and the time limit, each 400 and each status, over HTTP and through
-  `dispatch`. `MoveOverRpc`: a move goes on after the page went away. `RouterLayer`: the list of the routes. `Manifest`: the version.
+  `dispatch`; a body that is no JSON object. `MoveOverRpc`: a move goes on after the page went away. `RouterLayer`: the list of the routes. `Manifest`: the version.
 - `tests/test_handoff.py` `OtherMachine`: the state of each transfer of a hand-off.

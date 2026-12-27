@@ -1552,11 +1552,22 @@ class MoveRoutes(PluginBase):
             with self.subTest(path=path, body=body):
                 self.assertEqual(self.both("POST", path, body), [(400, {"detail": detail})] * 2)
         self.assertEqual(self.both("GET", "/projects/Bad/transfer"), [(400, {"detail": "slug 'Bad' is not valid"})] * 2)
-        self.assertEqual(self.both("GET", "/machines/a%20b/projects")[1], (400, {"detail": "machine 'a b' is not valid"}))
-        self.assertEqual(self.error(self.api.machine_projects, "a b").detail, "machine 'a b' is not valid")
-        for function in (self.api.transfer_project, self.api.set_project_owner):
-            err = self.error(function, "widgets", None)
-            self.assertEqual((err.status, err.detail), (400, "the request body must be a JSON object"))
+        self.assertEqual(self.both("GET", "/machines/-x/projects"), [(400, {"detail": "machine '-x' is not valid"})] * 2)
+        # `dispatch` takes a name as it stands in the path. HTTP decodes it first.
+        self.assertEqual(self.both("GET", "/machines/a%20b/projects"), [
+            (400, {"detail": "machine 'a%20b' is not valid"}), (400, {"detail": "machine 'a b' is not valid"})])
+        self.assertEqual(self.runs, [])
+
+    def test_a_body_that_is_no_json_object(self):
+        for path, function in (("/projects/widgets/transfer", self.api.transfer_project),
+                               ("/projects/widgets/owner", self.api.set_project_owner)):
+            for body in (None, [], "to", 7):
+                with self.subTest(path=path, body=body):
+                    err = self.error(function, "widgets", body)
+                    self.assertEqual((err.status, err.detail), (400, "the request body must be a JSON object"))
+                    called, over_http = self.both("POST", path, body)
+                    self.assertEqual(called, (422, {"detail": "body: a JSON object is required"}))
+                    self.assertEqual((over_http[0], over_http[1]["detail"][0]["loc"]), (422, ["body"]))
         self.assertEqual(self.runs, [])
 
     def check(self, body, message, status):
