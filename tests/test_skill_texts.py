@@ -1050,7 +1050,7 @@ class PmRunRulesTest(TextCase):
     def test_40_an_epic_with_open_steps_on_a_real_machine_stays_open(self):
         self.assert_rules(between(self.gate, "6. **Close member issues.**", "7. "), [
             "When the tracking issue is a `type:batch` issue, close it. When the last child of an "
-            "epic is closed and no criterion waits for a real machine (below), close the epic. "
+            "epic is closed and no criterion waits for a real machine, close the epic. "
             "Before that, it stays open.",
             "**An epic with a criterion that only a real machine can show stays open.** When Stage "
             "D uses the epic, first wait until Stage D has verified the deploy. An epic with "
