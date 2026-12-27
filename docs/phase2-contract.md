@@ -4817,8 +4817,8 @@ Not in this section: who answers in the channel of a project (its PM), shared ch
 version change of `issue-flow-projects`.
 
 "Lint, type check and tests pass" in the issue means that the test modules of this repository pass. The
-repository has no lint and no type check. The class `tests.test_projects.RealHermesConfig` needs the config of
-a real `hermes` and cannot pass on every machine.
+repository has no lint and no type check. The class `tests.test_projects.RealHermesConfig` needs a real `hermes` on
+the `PATH`. Section 12.108 says how it runs without an install of Hermes.
 
 Tests:
 
@@ -11887,7 +11887,7 @@ one have the whole line, and the one after them does not.
 `tests/test_skill_texts.py`: the rows and the sentence of the README, and the old line is not in `install.sh`, the README and the tests.
 `tests/test_self_update_spike.py`: the calls of the part `channels`.
 
-`tests.test_projects.RealHermesConfig` needs the config of a real `hermes`. It is left out on a machine where it cannot run.
+`tests.test_projects.RealHermesConfig` needs a real `hermes` on the `PATH`. Since 12.108 it needs no install of Hermes.
 
 No plugin changes, so no version changes.
 
@@ -13397,7 +13397,73 @@ Reserved for issue #228. Not built yet.
 
 ### 12.108 The test class with the real Hermes leaves nothing behind
 
-Reserved for issue #238. Not built yet.
+Issue #238. The change is in the class `RealHermesConfig` of `tests/test_projects.py`. `scripts/projects.py` does not
+change. No plugin changes, so no version changes.
+
+**Cause.** Each test of the class uses a new, empty Hermes home. The installed Hermes installs the default plugins into
+such a home in a process of its own (`hermes_cli/default_plugins.py`, `step_install_default_plugins` and
+`spawn_install`; read at commit `4f19896848`). That gave two faults:
+
+- The process still writes into the home while the test deletes it. The delete fails with "Directory not empty", and
+  the folder stays in the temporary directory.
+- Hermes adds its own keys `plugins` and `_default_plugins_installed` at the end of `config.yaml`. The test on comments
+  and other channels wanted `# trailer` as the last line, so it failed.
+
+**Cause of the fault with a launcher.** The `hermes` on the `PATH` of a normal shell is a launcher. It runs a Python
+that has no packages. It takes the environment that is recorded in `installs/<key>/facts.json` of the Hermes home
+(`pm/environments.py`, `install_state_dir`, `runtime_facts_path` and `activate_dependencies`). A new home has no record.
+So with the switch of point 1 each call failed with "no dependency environment is committed for this install".
+
+`HERMES_INSTALL_STATE_DIR` (`named_install_state_dir`) does not help. With it, Hermes reads no record at all, and the
+launcher has no packages.
+
+A temporary directory below `~/.hermes` hides this fault. Hermes then takes `~/.hermes` as the root of the new home.
+
+**Behaviour.**
+
+The class finds a `hermes` that runs in a new home, in `hermes_for_a_new_home`. It uses that file for each call, also
+for the calls of `projects.py`. No path is fixed.
+
+- When the `hermes` on the `PATH` belongs to a Python environment (`pyvenv.cfg`), the class takes it.
+- Else it asks the launcher for its source folder (`hermes --print-runtime-command`).
+- It then takes the `hermes` of the environment that is recorded for that folder (`pm/environments.py`,
+  `owning_home_root` and `committed_venv_under`). It reads the record and writes nothing there.
+- That `hermes` runs the copy of the source from which the environment was built. It can be older than the source
+  folder until `hermes` has updated the environment.
+- When the launcher names no source folder, each test of the class fails with: "The `hermes` at <path> does not name its
+  source folder. This class needs the launcher of an installed Hermes."
+- When no environment is recorded, each test fails with: "No Python environment is recorded for the Hermes source
+  <folder>. Run `hermes pm repair`."
+- The class is skipped only when no `hermes` is on the `PATH`, as before.
+- The class sets `PYTHONDONTWRITEBYTECODE=1`, so Python writes no bytecode into the installed environment.
+
+The other points:
+
+1. The class sets `HERMES_DISABLE_LAZY_INSTALLS=1` for each test. Each call of `hermes`, also a call of `projects.py`,
+   gets it. The variable is read in `pm/install.py` (`lazy_installs_allowed`, line 202), in
+   `hermes_cli/default_plugins.py` (`fetch_policy`, line 299) and in `hermes_cli/venv_sync.py` (line 701). With it,
+   Hermes fetches nothing and starts no install. So the test does not wait for a process.
+2. The class does not use the setting `security.allow_lazy_installs` of `config.yaml`. Some tests write the whole file,
+   and then the setting is gone.
+3. The class still runs the real `hermes config`.
+4. The test on comments and other channels compares the start of `config.yaml` with the whole text that it wrote before
+   the changes, from `# my notes` to `# trailer`. Text after `# trailer` does not count.
+5. The class makes one folder for each test, `projects-real-hermes-*`. Its cleanup is registered in the next line, so
+   it also runs after a failed test. The cleanup hides no error.
+
+The class needs no download. It runs on a machine where the download of Hermes fails.
+
+**Tests.** `tests/test_projects.py`, class `RealHermesConfig`.
+
+- `test_hermes_installs_nothing_in_the_home`: the variable is `1`, one `config set` works, and the home has no
+  `plugins` folder, no file `cache/default-plugins.*` and no key `_default_plugins_installed`. It fails on the code
+  before the change, at its first line, before it calls `hermes`.
+- `test_the_hermes_of_the_class_belongs_to_a_python_environment`: it fails with a launcher first on the `PATH` when the
+  class takes the `hermes` of the `PATH`.
+- `test_a_hermes_that_names_no_source_folder_fails_the_class` and
+  `test_a_source_folder_without_an_environment_fails_the_class`: the two messages, with a false `hermes`.
+- `test_other_keys_comments_and_other_channels_survive`: it fails with a copy of `projects.py` that drops the line
+  `# trailer`. It also fails with a copy that drops the key of the channel `222`.
 
 ### 12.107 The lessons of the chat PM come into the skill
 
