@@ -11846,6 +11846,10 @@ writes no topic, so its channels have no such sign.
 The tests of 12.88 for a next project of the channel cover a topic of `discordLeft`.
 The version of `issue-flow-projects` does not change.
 
+### 12.94 An uninstall names a command that fails and a list that does not have the plugin
+
+Reserved for issue #206. Not built yet.
+
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
 Reserved for issue #202. Not built yet.
