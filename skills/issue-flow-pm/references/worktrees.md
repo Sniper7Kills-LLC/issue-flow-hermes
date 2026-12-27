@@ -185,6 +185,8 @@ So one command merges a member and tears it down:
 python3 ${HERMES_SKILL_DIR}/scripts/cards.py merge --issue <n> --card <id> --pr <pr> --check <card> --check2 <card> --title "<title>"
 ```
 
+Under `propose-only`, a person merges first. Then the same command does the rest.
+
 After the merge, `merge` does the steps of `finish`: it completes the card. When the tree is
 then gone, it deletes the local `issue/<n>-<slug>` branch and the remote one. A standalone
 issue uses `cards.py finish` after its own merge (`--keep-remote-branch` keeps the remote).
@@ -258,6 +260,12 @@ python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task suite_
 Tell the child the full path of the tree, that it may write only inside it and in a scratch
 directory of its own, and that it must change no tracked file and push nothing. In an
 unattended run with no child left, run the suite yourself (SKILL.md, *Unattended run* point 3).
+
+**A project can run its tests through a list of its own.** An example is a script that names the
+test classes. In such a project, compare the number of tests that ran with the number of the test
+runner. Do it before the first gate, and after each change of the list. A list can leave out a
+class that inherits its tests, and the run is still green. When the numbers differ, repair the
+list or name each test that it leaves out on purpose.
 
 For a fix PR, give `--detach` the fix PR's head SHA. With no CI, when dev has commits that
 the integration head lacks (SKILL.md Stage C2 step 3), test the merge result: after the
