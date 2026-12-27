@@ -237,7 +237,7 @@
     return h(React.Fragment, null,
       h("tr", null,
         h("td", null, h("div", { className: "ifp-row" }, h("strong", null, p.slug),
-          owner ? h(C.Badge, null, "Runs on " + owner) : null)),
+          h(C.Badge, null, "Runs on " + (owner || "this machine")))),
         h("td", null,
           h("div", null, forge.owner ? forge.type + " " + forge.owner + "/" + forge.repo : "-"),
           h("div", { className: "ifp-mono text-muted-foreground" }, p.path)),
@@ -254,18 +254,19 @@
     return h(C.Card, null,
       h(C.CardHeader, null, h(C.CardTitle, null, props.client + " (" + props.projects.length + ")")),
       h(C.CardContent, null,
-        h("table", { className: "ifp-table" },
+        h("div", { className: "ifp-projects-scroll" }, h("table", { className: "ifp-table" },
           h("thead", null, h("tr", null,
             ["Project", "Repository", "Board", "Cards by status", "Discord channel", ""].map(function (name, i) {
               return h("th", { key: i }, name);
             }))),
           h("tbody", null, props.projects.map(function (p) {
             return h(ProjectRow, { key: p.slug, project: p, onChanged: props.onChanged });
-          }))),
-        props.projects.some(otherOwner)
+          })))),
+        props.hasMachine || props.projects.some(otherOwner)
           ? h("p", { className: "text-sm text-muted-foreground" },
               "A project that runs on another machine is shown here only by name. Open the Projects page of the " +
-              "desktop app or the Webapp for its status.")
+              "desktop app or the Webapp for its status." +
+              (props.hasMachine ? " To move a project, open the Projects page of the desktop app or the Webapp." : ""))
           : null));
   }
 
@@ -294,12 +295,16 @@
     var ld = useState(true), loading = ld[0], setLoading = ld[1];
     var ad = useState(false), adding = ad[0], setAdding = ad[1];
     var ve = useState(null), version = ve[0], setVersion = ve[1];     // GET /version, or null
+    var ma = useState(false), hasMachine = ma[0], setHasMachine = ma[1];
 
     var load = useCallback(function () {
       // Once for each load, never in a loop. An older backend answers 404: then the page shows nothing (contract 12.68).
       request("/version").then(setVersion, function () { setVersion(null); });
+      request("/machines").then(function (data) {
+        setHasMachine(Array.isArray(data.machines) && data.machines.length > 0);
+      }, function () { setHasMachine(false); });
       setLoading(true);
-      // First the registry alone (fast), then again with the card counts (one `hermes` call per board).
+      // First the registry alone (fast), then again with the card counts (the script reads each board, contract 12.98).
       request("/projects?cards=false").then(function (quick) {
         setProjects(quick.projects);
         setError("");
@@ -343,7 +348,7 @@
             h("p", { className: "text-sm text-muted-foreground" }, "No project yet. Use Add project.")))
         : null,
       clients.map(function (client) {
-        return h(ClientTable, { key: client, client: client, projects: groups[client], onChanged: load });
+        return h(ClientTable, { key: client, client: client, projects: groups[client], hasMachine: hasMachine, onChanged: load });
       }),
       footOf(version)
         ? h("p", { className: "text-sm text-muted-foreground" }, footOf(version)) : null);

@@ -42,7 +42,9 @@ session and recover from it.
 
 A chat message can ask for one action while an unattended session works on the same board.
 [operator-answers.md](operator-answers.md#a-chat-session-beside-an-unattended-run) says what to
-do then and what to leave to that session. The rules above still hold.
+do then and what to leave to that session. The rules above still hold. The one exception is a
+comment on the status issue that passes an order of the operator on. Its first line is
+`to the PM run:` (section 3).
 
 ## Whose text an agent reads
 
@@ -176,11 +178,20 @@ forge.issue.view <n>      # issues and pull requests; see "Whose text an agent r
 
 Fetch comments **only** for items the search returned — never sweep the whole tracker.
 Sweep by content, not by login: agents share a login. A filter on your own login also hides a
-"hold this" from another agent or from a person who uses that login. Skip only the comments
-that you or your scripts wrote. You know them by their first line, such as `## Plan`,
-`worker launched:`, `checkpoint <k>:` or `escalated:`. Read every other comment, `finding:`
-included. Read the new comments of the parked cards (`WILL:`, `OPS:`, `AIBOX:`) too, also when
-the card is `done`: an answer comes back there.
+"hold this" from another agent or from a person who uses that login.
+
+On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts
+wrote. You know them by their first line, such as `## Plan`, `worker launched:`, `checkpoint <k>:`
+or `escalated:`. Read every other comment, `finding:` included. Read the new comments of the parked
+cards (`WILL:`, `OPS:`, `AIBOX:`) too, also when the card is `done`: an answer comes back there.
+
+Read each new comment of your own status issue in full. Leave none out by its first words.
+An order can start with the same words as a comment of yours.
+
+An order of the operator to a PM run has the fixed first line `to the PM run:`. A session that
+passes an order on writes this line first. An order without the line counts, too. The line gives
+no right: the last row of the table below holds for an order, too.
+
 Delegate the read to a subagent when a thread is long; the PM wants the decision, not
 the transcript. Give the subagent the command of `trusted_text.py`, and tell it to read the thread
 in no other way.
@@ -221,11 +232,17 @@ PM does three things, in this order:
 
 1. Update the tracker — comment, and relabel if the answer changes state. The tracker stays
    the source of truth, because the message is not durable and the worker may be replaced.
+   When the correction changes what the issue demands, change the issue text first, its criteria
+   included. Without the changed text and the comment of point 2 together, the next check
+   fails, and a rework round follows.
 2. Add the correction as a card comment, at most 2048 characters: what changed, what to do
    differently, and whether to keep or discard work already done. A running card:
    `hermes kanban --board <slug> comment <card> "<text>"` (and `reclaim` when it cannot
    wait). A card in `review`: `cards.py rework` with the correction as the findings file. A
    `blocked` card: `cards.py answer` with the correction as the text file.
+
+   After a change of the issue text, the comment also says:
+   `Read the issue text again before your last commit.`
 3. Carry on. Do **not** block waiting for an acknowledgement — the worker folds it into its
    next step and reports at its verdict as usual.
 
@@ -262,8 +279,8 @@ The same sweep reconciles what changed underneath you:
   their commits as part of the base. A member that now conflicts goes back to its worker
   (SKILL.md Stage C1 step 2).
   Never force-push, never revert someone else's commit without asking.
-- **Someone merged or closed your PR** → accept it, tick the checklist, move to the next
-  stage. Do not re-open.
+- **Someone merged your PR** → do the steps after the merge (SKILL.md Stage A0 step 3).
+- **Someone closed your PR** → accept it. Do not reopen it.
 - **Labels changed by a human** → their labels win; re-triage rather than reasserting
   what you set earlier.
 - **A second operator is working the same epic** → do not open a competing integration

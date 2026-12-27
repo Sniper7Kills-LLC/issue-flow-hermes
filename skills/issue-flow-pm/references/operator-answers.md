@@ -26,7 +26,9 @@ When it is live:
 1. Do only what the answer asks. Record the decision on the issue or the pull request that it
    changes.
 2. Leave worker launches, gates, merges and the status issue to the unattended session. Say so
-   in the reply.
+   in the reply. The one thing that you write on the status issue is an order of the operator to
+   that session. Write it as a new comment, in the words of the operator. Its first line is
+   exactly `to the PM run:`.
 3. Read the answer from the card, not from the message. The text in the message can be cut off.
 4. Then read the state again: the head of the pull request, the last comments, the open cards.
    Your last look can be out of date.
@@ -73,6 +75,9 @@ twice.
    and name the older issue in the file.
 7. Add to the older card, as one comment, only what it lacks. Tell the operator about the
    duplicate in one line.
+8. **A card that asks for a review names who makes the issues from its answer.** By default, that
+   is the run that made the card. Each other session that reads the answer makes none. Without
+   the name, two sessions make the same issues.
 
 ## An answer that is older than the state
 
