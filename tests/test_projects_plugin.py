@@ -3017,6 +3017,10 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(steps["mounted"]["calls"][0][:2], ["GET", "/clients/full"])
         self.assertEqual([c[1] for c in steps["mounted"]["calls"]], ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version"])
         self.assertIn("Loading the registry", steps["mounted"]["text"])
+        for label in ("mounted", "registry", "counts"):    # the sentence at the top of the tab (contract 12.98)
+            self.assertIn("Registry, boards and Discord channels of issue-flow. Cards by status come from each board.",
+                          steps[label]["text"])
+            self.assertNotIn("up to a minute", steps[label]["text"])
         for label in ("registry", "registry-later"):       # registry visible, counts still being read
             text = steps[label]["text"]
             self.assertEqual([c[1] for c in steps[label]["calls"]],

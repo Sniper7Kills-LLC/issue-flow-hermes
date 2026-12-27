@@ -2685,7 +2685,7 @@ function ProjectsPage({ api }) {
           sbtn(loading ? 'Loading' : 'Refresh', load, loading),
           selected ? sbtn('Show all projects', () => setSelected('')) : null,
           btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding)),
-          span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board and can take up to a minute.')
+          span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.')
         ),
         loading && projects === null ? span(S.quiet, 'Loading the registry…') : null,
         h(ErrorBox, { text: error }),
