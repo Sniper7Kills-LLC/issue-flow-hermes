@@ -3383,6 +3383,10 @@ class PmSession(Base):
                         dict(id="empty", chat_id=self.OTHER, last_activity_at=800.0, end_reason="session_switch"),
                         dict(self.branch("b", 900.0, "p"), chat_id=self.OTHER))
         self.assertEqual(self.session(), self.chosen("p", 100.0))
+        # The chat of the channel leaves "p" later. The branch still belongs to the thread.
+        self.lineage_db(self.chat("p", 100.0, end_reason="session_switch"),
+                        dict(self.branch("b", 900.0, "p"), chat_id=self.OTHER))
+        self.assertEqual(self.session(), self.chosen("p", 100.0))
 
     def test_a_branch_whose_parent_goes_on_is_not_chosen(self):
         self.project(self.CHAN)
