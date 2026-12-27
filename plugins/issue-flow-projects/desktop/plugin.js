@@ -3511,7 +3511,7 @@ function WorkSummary({ api, list, machines, ideas, ideasError, oldBackend, answe
     again()
     return () => boards.forEach(board => board.draws.delete(again))
   }, [projects])
-  const questions = [], waiting = new Set(), failed = new Map(), missing = new Set()
+  const questions = [], running = [], waiting = new Set(), failed = new Map(), missing = new Set()
   function check(machine, source) {
     if (source.error.includes(OLD_BACKEND)) return
     if (source.error && !source.run) {
@@ -3540,6 +3540,7 @@ function WorkSummary({ api, list, machines, ideas, ideasError, oldBackend, answe
       cards = board.answer?.cards
     }
     for (const card of cards || []) {
+      if (card.status === 'running') running.push({ card, where })
       if (card.parked !== 'WILL' || card.status !== 'blocked') continue
       const title = card.title.replace(/^WILL:\s*/, '')
       const key = placeOf(project) + '\n' + card.id
@@ -3552,13 +3553,19 @@ function WorkSummary({ api, list, machines, ideas, ideasError, oldBackend, answe
   }
   const empty = !questions.length && !waiting.size && !failed.size && !missing.size && !ideasError && !list.error &&
     ideas?.every(idea => api.ideaQuestions.get(idea.slug) !== undefined)
-  return h('div', { id: 'ifp-needs', style: S.box },
+  const needs = h('div', { id: 'ifp-needs', style: S.box },
     span(S.title, 'Needs you (' + questions.length + ')'), ...questions,
     empty ? span(S.quiet, 'Nothing needs you.') : null,
     ...[...waiting].map(name => h('span', { key: 'ask:' + name, style: S.quiet }, 'Asking ' + name)),
     ...[...failed].map(([name, sources]) => h('div', { key: 'fail:' + name, style: S.row },
       span(S.problem, name + ' did not answer. A question there can be missing here.'), sbtn('Retry', () => sources.forEach(s => readSource(s))))),
     ...[...missing].map(name => h('span', { key: 'missing:' + name, style: S.problem }, 'This machine cannot read ' + name + '. A question there can be missing here.')))
+  return div(S.group, needs, h('div', { id: 'ifp-running', style: S.box },
+    span(S.title, 'Running (' + running.length + ')'),
+    !running.length ? span(S.quiet, 'No card runs.') : null,
+    ...running.slice(0, 5).map(({ card, where }) => h('div', { key: where + ':' + card.id, style: S.row },
+      span(S.title, card.title), span(S.quiet, where), span(S.quiet, cardAge(card)))),
+    running.length > 5 ? span(S.quiet, (running.length - 5) + ' more') : null))
 }
 
 function ProjectsPage({ api }) {

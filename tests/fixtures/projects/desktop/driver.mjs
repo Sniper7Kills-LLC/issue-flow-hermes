@@ -2462,7 +2462,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await reply(h, '/projects?cards=true&open=true', { projects })
   }
   await refresh()
-  assert.ok(pageText().includes('Waiting for you') && pageText().indexOf('Waiting for you') < pageText().indexOf('Build'))
+  const projectText = textOf(findAll('div', n => n.props['data-ifp-row'] === 'gadgets')[0])
+  assert.ok(projectText.includes('Waiting for you') && projectText.indexOf('Waiting for you') < projectText.indexOf('Build'))
   for (const card of cards) {
     const show = '/projects/gadgets/parked/' + card.id
     const open = button(card.title).props.onClick
@@ -4143,6 +4144,16 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(needs(), 'Needs you (0) this machine did not answer. A question there can be missing here. Retry')
     await open([], { '/ideas': { ideas: [idea('road', 'acme')] } })
     assert.equal(needs(), 'Needs you (0)')
+  }
+
+  // Running counts both machines but shows only the first five cards.
+  {
+    const running = () => flat(textOf(byId('ifp-running')))
+    assert.equal(running(), 'Running (0) No card runs.')
+    const run = title => ({ id: title, title, status: 'running', startedAt: time / 1000 - 120 })
+    await open([], { [LIST]: { projects: [{ ...local(1), openCards: [run('Build')] }, remote] },
+      [BOARD]: { ...answerOf(BOARD, 1, {}), cards: [card, ...['A', 'B', 'C', 'D', 'E'].map(run)] } })
+    assert.equal(running(), 'Running (6) Build widgets on this machine 2 min A gadgets on lab 2 min B gadgets on lab 2 min C gadgets on lab 2 min D gadgets on lab 2 min 1 more')
   }
 
   // 12.100: both owners have the same order. An empty part has no label.
