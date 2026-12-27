@@ -32,6 +32,14 @@
 # FAKE_TOOLS_FAIL set: `tools disable|enable` exits 1 without changing anything.
 set -euo pipefail
 printf 'HERMES_HOME=%s %s\n' "${HERMES_HOME:-}" "$*" >> "${FAKE_LOG:?FAKE_LOG not set}"
+# As the real CLI: -p names the profile. Without it, a HERMES_HOME that is the root can follow `hermes profile use`,
+# which writes the file active_profile (contract 12.94).
+if [ "${1:-}" = -p ]; then
+  [ "${2:-}" = default ] || { echo "fake hermes: unsupported: $*" >&2; exit 64; }
+  shift 2
+elif [ "${1:-} ${2:-}" = "config get" ] && [ -f "${HERMES_HOME:-}/active_profile" ]; then
+  HERMES_HOME="$HERMES_HOME/profiles/$(cat "$HERMES_HOME/active_profile")"
+fi
 case "${1:-} ${2:-}" in
   "profile create")
     [ -z "${FAKE_CREATE_FAIL:-}" ] || { echo "fake hermes: create failed" >&2; exit 1; }
