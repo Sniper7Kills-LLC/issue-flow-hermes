@@ -2462,6 +2462,70 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
 }
 
+// Contract 12.92. The driver answers each request separately, including a move that outlives the page.
+{
+  const { default: assert } = await import('node:assert/strict')
+  const path = '/projects/widgets/transfer'
+  const machines = [{ id: 'box', label: 'Box' }, { id: 'lab', label: 'Lab' }]
+  const row = async (owner = 'local', saved = machines) => {
+    const h = await loaded([w('widgets', 'acme', { owner })])
+    await reply(h, '/machines', { machines: saved })
+    return h
+  }
+  const lines = () => findAll('div', n => n.kids.length === 1 && typeof n.kids[0] === 'string').map(textOf)
+  const line = text => assert.ok(lines().includes(text), text)
+  const move = 'Move to another machine', bring = 'Bring to this machine'
+  const show = 'Show what will happen', again = 'Check again', ask = 'Move the project'
+  const posts = h => summary(h).filter(c => c[0] === 'POST').map(c => c.slice(0, 3))
+  const empty = { slug: 'widgets', from: 'local', to: 'lab', dryRun: true, pushed: [], warnings: [],
+    left: { dirty: [], detached: [], cards: [] } }
+  const note = 'The new machine gets a new board. A file such as .env is not copied.'
+  await row('local', [])
+  assert.ok(!hasButton(move) && !hasButton(bring))
+  await row('desk')
+  assert.ok(!hasButton(move) && !hasButton(bring))
+  line('This machine cannot reach desk, so the move must start there.')
+  const h = await row()
+  await click(move)
+  assert.equal(findAll('label', n => n.props.htmlFor === 'ifp-move-widgets').map(textOf).join(''), 'Machine')
+  await type('ifp-move-widgets', 'lab')
+  await click(show)
+  const preview = ['POST', path, { to: 'lab', dryRun: true }]
+  assert.deepEqual(posts(h), [preview])
+  const refusal = 'Two branches differ. Check both machines.'
+  await fail(h, path, new Error('409: ' + JSON.stringify({ detail: refusal })))
+  line(refusal)
+  assert.ok(!hasButton(ask))
+  await click(again)
+  const warning = '<img src=x> stays here.'
+  await reply(h, path, { ...empty, pushed: ['one', 'two'], warnings: [warning], left: { cards: ['a', 'b'],
+    dirty: [{ worktree: '/a', files: ['x', 'y'] }, { worktree: '/b', files: ['z'] }], detached: [{ worktree: '/c', commit: 'abc' }] } })
+  const full = ['widgets moves from this machine to lab.', 'Branches that will be pushed: one, two',
+    'Cards that stay on the old board: a, b', 'They get a comment. The work goes on from the issues.',
+    'Files that are not committed. They stay on the old machine:', '/a: x, y', '/b: z',
+    'Commits on no branch. They stay on the old machine:', '/c: abc', warning, note]
+  full.forEach(line)
+  assert.equal(findAll('img').length, 0)
+  await click(again)
+  await reply(h, path, empty)
+  ;[full[0], 'No branch has to be pushed.', note].forEach(line)
+  assert.deepEqual(lines().filter(t => full.includes(t)), [full[0], note])
+  await click(ask)
+  line('Move widgets to lab? The PM there takes over.')
+  const before = h.calls.length
+  await click('Cancel')
+  assert.equal(h.calls.length, before)
+  assert.deepEqual(posts(h), [preview, preview, preview])
+  await click(ask)
+  const twice = async label => {
+    const send = button(label).props.onClick
+    send(); send(); render(); await settle()
+  }
+  await twice('Confirm')
+  const send = ['POST', path, { to: 'lab', dryRun: false }]
+  assert.deepEqual(posts(h), [preview, preview, preview, send])
+}
+
 out.hostTouched = [...globalThis.__hostTouched].sort()
 out.ctxTouched = [...globalThis.__ctxTouched].sort()
 console.log(JSON.stringify(out))

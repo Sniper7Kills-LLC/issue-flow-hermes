@@ -1952,7 +1952,77 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
   )
 }
 
-function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, onChanged }) {
+const machineName = id => id === 'local' ? 'this machine' : id
+const moveStyle = { ...S.box, minWidth: 0, maxWidth: 'min(65ch, 75vw)', overflowWrap: 'anywhere' }
+
+function MovePreview({ answer }) {
+  const { slug, from, to, pushed, left, warnings } = answer
+  return div(S.group,
+    div(S.title, `${slug} moves from ${machineName(from)} to ${machineName(to)}.`),
+    div(null, pushed.length ? 'Branches that will be pushed: ' + pushed.join(', ') : 'No branch has to be pushed.'),
+    left.cards.length ? div(null, div(null, 'Cards that stay on the old board: ' + left.cards.join(', ')),
+      div(null, 'They get a comment. The work goes on from the issues.')) : null,
+    left.dirty.length ? div(null, 'Files that are not committed. They stay on the old machine:') : null,
+    ...left.dirty.map(d => div(S.mono, d.worktree + ': ' + d.files.join(', '))),
+    left.detached.length ? div(null, 'Commits on no branch. They stay on the old machine:') : null,
+    ...left.detached.map(d => div(S.mono, d.worktree + ': ' + d.commit)),
+    ...warnings.map(w => div(null, w)),
+    div(S.quiet, 'The new machine gets a new board. A file such as .env is not copied.'))
+}
+
+function MovePanel({ project, api, machines, onChanged }) {
+  const { slug, owner } = project
+  const remote = owner && owner !== 'local'
+  const [picked, pick] = useState('')
+  const [phase, setPhase] = useState('closed')
+  const [answer, setAnswer] = useState(null)
+  const [error, setError] = useState('')
+  const pending = useRef(false)
+  if (remote && !machines.some(m => m.id === owner)) {
+    return div(S.quiet, `This machine cannot reach ${owner}, so the move must start there.`)
+  }
+  if (!machines.length) return null
+  const target = machines.some(m => m.id === picked) ? picked : machines[0].id
+  function reset(next) {
+    setAnswer(null)
+    setError('')
+    setPhase(next)
+  }
+  function preview() {
+    if (pending.current) return
+    pending.current = true
+    reset('checking')
+    const body = remote ? { from: owner } : { to: target }
+    api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', { ...body, dryRun: true }, 2020000).then(
+      setAnswer, e => setError(messageOf(e, 2020000))
+    ).then(() => { pending.current = false; setPhase('preview') })
+  }
+  function run(plan) {
+    if (pending.current) return
+    pending.current = true
+    reset('running')
+    const body = plan.to === 'local' ? { from: plan.from } : { to: plan.to }
+    api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', { ...body, dryRun: false }, 5420000).then(
+      () => { pending.current = false; reset('closed'); onChanged() },
+      e => { pending.current = false; setError(messageOf(e, 5420000)); setPhase('preview') })
+  }
+  if (phase === 'running') return div(moveStyle, 'This can take minutes. You can close this page; the move goes on.')
+  if (phase === 'closed') return sbtn(remote ? 'Bring to this machine' : 'Move to another machine', () => reset('choose'))
+  const checking = phase === 'checking'
+  return div(moveStyle,
+    !remote && machines.length > 1 && phase !== 'question' ? h(Choice, { id: 'ifp-move-' + slug, label: 'Machine', value: target,
+      disabled: checking, onChange: id => { pick(id); reset('choose') }, options: machines.map(m => ({ value: m.id, label: m.label })) }) : null,
+    h(ErrorBox, { text: error }),
+    answer ? h(MovePreview, { answer }) : null,
+    phase === 'question' ? div(null,
+      div(S.title, `Move ${slug} to ${machineName(answer.to)}? The PM there takes over.`),
+      div(S.row, btn('Confirm', () => run(answer)), sbtn('Cancel', () => setPhase('preview')))) :
+      div(S.row, answer ? btn('Move the project', () => setPhase('question')) : null,
+        sbtn(checking ? 'Checking' : phase === 'preview' ? 'Check again' : 'Show what will happen', preview, checking),
+        sbtn('Close', () => reset('closed'), checking)))
+}
+
+function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, onChanged, machines }) {
   const { call } = api
   const p = project
   const forge = p.forge || {}
@@ -2061,6 +2131,7 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
         h(ErrorBox, { text: error })
       )
     ),
+    machines.length ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(MovePanel, { project, api, machines, onChanged }))) : null,
     nextStepKind(p) === 'configured'
       ? null
       : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
@@ -2137,7 +2208,7 @@ function ParkedCard({ card, slug, api, onSend, onSent }) {
     h(ErrorBox, { text: error }))
 }
 
-function RemotePanel({ project, api, active, stamp }) {
+function RemotePanel({ project, api, active, stamp, machines, onChanged }) {
   const [specOpen, setSpecOpen] = useState(false)
   const { slug, owner, state, forge } = project
   const [report, setReport] = useState(null)
@@ -2180,6 +2251,7 @@ function RemotePanel({ project, api, active, stamp }) {
       state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
     div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
       span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
+    machines ? h(MovePanel, { project, api, machines, onChanged }) : null,
     sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
     parked.length ? span(S.title, 'Waiting for you') : null,
     ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, api, onSend: () => setSent(false), onSent })),
@@ -2198,18 +2270,18 @@ function RemotePanel({ project, api, active, stamp }) {
     specOpen ? h(SpecView, { project, api, onClose: () => setSpecOpen(false) }) : null)
 }
 
-function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp }) {
+function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp, machines }) {
   const local = projects.filter(p => !p.owner || p.owner === 'local')
   const remote = projects.filter(p => p.owner && p.owner !== 'local')
   return div(
     S.box,
     span(S.title, client + ' (' + projects.length + ')'),
-    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp })),
+    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp, machines, onChanged })),
     local.length ? div({ overflowX: 'auto' }, h(
       'table',
       { style: S.table },
       h('thead', null, h('tr', null, ...['Project', 'Repository', 'Board', 'Cards by status', 'Discord channel', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
-      h('tbody', null, ...local.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged })))
+      h('tbody', null, ...local.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged, machines: machines || [] })))
     )) : null
   )
 }
@@ -2607,6 +2679,15 @@ function ProjectsPage({ api }) {
     return () => { alive.current = false }
   }, [load])
 
+  const [machines, setMachines] = useState(null)
+  useEffect(() => {
+    if (tab !== 'projects' || !registryStamp) return
+    let current = true
+    api.call('GET', '/machines', undefined, LIST_MS).then(
+      data => { if (current) setMachines(data.machines) },
+      () => { if (current) setMachines(null) })
+    return () => { current = false }
+  }, [tab, registryStamp])
   const groups = {}
   ;(projects || []).forEach(p => {
     if (selected && p.slug !== selected) return
@@ -2718,7 +2799,7 @@ function ProjectsPage({ api }) {
           : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
       ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile,
-        active: tab === 'projects', stamp: registryStamp, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
+        active: tab === 'projects', stamp: registryStamp, machines, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
       footOf(version) ? span(S.quiet, footOf(version)) : null
     ),
     panel(

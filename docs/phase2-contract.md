@@ -11879,7 +11879,7 @@ It shows the state of each step in words. It marks the failed step and shows the
 
 | Step | Label | After a failure or stop |
 |---|---|---|
-| `inspect` | `Check both machines` | `Nothing was changed. The project runs on <from>.` |
+| `inspect` | `Check both machines` | `This run changed nothing.` |
 | `push` | `Push the branches` | `The project still runs on <from>. Some branches can be on GitHub already.` |
 | `take` | `Set up on the new machine` | `The project still runs on <from>. <to> can have a part of it.` |
 | `release` | `Hand over` | `Both machines count as owner now. Continue soon, so that only one PM works.` |

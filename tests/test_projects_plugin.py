@@ -2051,6 +2051,7 @@ class DesktopHalf(unittest.TestCase):
             seen.add((method, path))
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
                                 ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
+                                ("POST", "/projects/{}/transfer"),
                                 ("GET", "/projects/{}/remote"), ("GET", "/projects/{}/parked/{}"),
                                 ("POST", "/projects/{}/parked/{}/answer"),
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
@@ -2792,7 +2793,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["projectsTabs"], [["Ideas", False], ["Projects", True], ["Clients", False]])
         self.assertEqual(t["clientsTabs"], [["Ideas", False], ["Projects", False], ["Clients", True]])
         self.assertEqual(t["panelsProjects"], [["ifp-panel-ideas", "none"], ["ifp-panel-projects", "flex"], ["ifp-panel-clients", "none"]])
-        self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (0, 0, 0), "a tab change starts no request")
+        self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (1, 0, 1), "Projects reads the saved machines each time")
         self.assertEqual(t["toIdeas"], [["GET", "/ideas/one"], ["GET", "/ideas/two"]], "except the state reads of the Ideas tab, when it shows")
         self.assertEqual(t["readsWhileHidden"], 0, "no state read while the Ideas tab is not shown")
         self.assertEqual(t["readsAfterShown"], ["/ideas/one", "/ideas/two"])
@@ -2983,7 +2984,7 @@ class DesktopHalf(unittest.TestCase):
             text = steps[label]["text"]
             self.assertEqual([c[1] for c in steps[label]["calls"]],
                              ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version", "/projects?cards=true", "/discord/channels",
-                              "/projects/widgets/pm-session", "/projects/gadgets/pm-session", "/projects/zed/pm-session"])
+                              "/machines", "/projects/widgets/pm-session", "/projects/gadgets/pm-session", "/projects/zed/pm-session"])
             self.assertNotIn("Loading card counts", text, "the row text says it; the header does not repeat it")
             for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
                          "if-widgets", "123456789012345678"):
