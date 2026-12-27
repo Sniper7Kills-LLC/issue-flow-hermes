@@ -1172,8 +1172,9 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.skill, "  4b. ", "  5. "), [
             "- **The batch has an open member**: push **no** trigger commit yet. An open member is "
             "neither `status:batched` nor parked with `status:blocked` or `status:needs-feedback`.",
-            "- **The batch is complete with this merge**: push a fresh trigger commit now. Give it "
-            "a subject only, and no body. Before the push, verify it with the check in C2 step 1. "
+            "- **The batch is complete with this merge**: first run the quick tests (C2, before "
+            "step 1). Then push a fresh trigger commit. Give it a subject only, and no body. "
+            "Before the push, verify it with the check in C2 step 1. "
             "After the push, re-anchor the CI watch to the new head SHA.",
         ])
         self.assert_rules(self.reference(
@@ -1489,6 +1490,245 @@ class PmRunRulesTest(TextCase):
         self.assertEqual(list(dict.fromkeys(rows)),
                          ["Review of a batch", "Second check", "Merge of a member", "Trigger of CI",
                           "Closing of a tracking issue"])
+
+
+class PmRunRules2Test(TextCase):
+    """The rules that the PM run of 2026-12-27 lacked (12.97)."""
+
+    PM = SKILLS / "issue-flow-pm"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.worker = read("issue-flow-worker/SKILL.md")
+        cls.forge = (ROOT / "references/forge.md").read_text(encoding="utf-8")
+        cls.check = between(cls.skill, "  1c. **Independent criteria check.**", "  2. ")
+        cls.gate = between(cls.skill, "### C2", "### Promotion to live")
+        cls.contract = between((ROOT / "docs/phase2-contract.md").read_text(encoding="utf-8"),
+                               "### 12.97 ", "### ")
+
+    def reference(self, name, title):
+        """Return one section of a reference, up to the next heading of its level or above."""
+        text = (self.PM / "references" / name).read_text(encoding="utf-8")
+        level = len(title) - len(title.lstrip("#"))
+        rest = between(text + "\n# ", f"{title}\n", "# ")
+        return re.split(rf"\n#{{1,{level}}} ", rest)[0]
+
+    def assert_gone(self, text, sentences):
+        text = flat(text)
+        for sentence in sentences:
+            with self.subTest(old=sentence):
+                self.assertNotIn(sentence, text)
+
+    def test_rule_1_a_check_of_the_whole_package_runs_before_the_criteria_checks(self):
+        self.assert_rules(self.check, [
+            "**Then run each scan or other check of the whole package that this member can change, "
+            "at this head.**",
+            "A result that is worse than at the base goes back to the worker, before a criteria "
+            "check starts.",
+        ])
+        self.assert_rules(self.reference("criteria.md", "### A check of the whole package"), [
+            "Run it before the criteria checks of that member.",
+            "**Without the check.** When the repository has no such check, go on with the criteria "
+            "checks.",
+            "Then name it under \"not run\" on the pull request into dev.",
+        ])
+
+    def test_rule_2_the_quick_tests_run_before_a_suite(self):
+        self.assert_rules(self.gate, [
+            "**The quick tests run first, on the merged tree.** Before a full suite or CI starts, "
+            "run the tests that take seconds.",
+            "Run the quick tests on the top branch. Run the suite once, on the top branch.",
+        ])
+        self.assert_rules(self.reference("batching.md", "## The quick tests come first"), [
+            "When one is red, start no suite and push no trigger.",
+            "When the project has no test that takes seconds, start with the suite.",
+        ])
+
+    def test_rule_3_the_checkers_get_pictures_of_the_page(self):
+        self.assert_rules(self.check, [
+            "**When the main work of the member is how a screen looks, give the checkers pictures "
+            "of the page.**",
+        ])
+        self.assert_rules(self.reference("criteria.md", "### Pictures of a page"), [
+            "Make one picture for each width that a criterion names.",
+            "`The PM made this picture of <page> at <sha>, <width> pixels wide: <absolute path>. "
+            "Look at it.`",
+            "**Without a browser.** Write this line on the pull request of the member: "
+            "`Not seen: <page> at <width> pixels.`",
+        ])
+
+    def test_rule_4_a_thing_with_states_has_a_table_before_the_launch(self):
+        self.assert_rules(self.skill, [
+            "**A thing with states needs a table of all its states in the issue before the "
+            "launch.** One row is the state \"the answer is not there\"",
+        ])
+        self.assert_rules(self.reference("criteria.md", "## An issue about a thing with states"), [
+            "Each action has a row for its failure, and a row for a failure after that failure.",
+        ])
+
+    def test_rule_5_an_audit_of_one_kind_runs_at_the_second_return(self):
+        self.assert_rules(self.check, [
+            "**A member comes back for the second time, with a new gap of the same kind.** Then an "
+            "audit of that kind runs before the next repair.",
+        ])
+        self.assert_rules(self.reference(
+            "criteria.md", "### The second time: an audit of one kind of fault"), [
+            "`Report only faults of this kind: <kind>. Report each place.`",
+            "**Without an auditor card,** read the code for that kind of fault yourself.",
+        ])
+        self.assert_rules(self.reference(
+            "headless-card.md", "## Make an auditor card or a scribe card"), [
+            "For the audit of one kind of fault, read its section.",
+        ])
+
+    def test_rule_6_a_proof_that_nobody_here_can_run_has_a_next_step(self):
+        self.assert_rules(self.check, [
+            "Do not merge the member on that criterion.",
+            "Never move a criterion on security or on data that can be lost: the member waits",
+        ])
+        self.assert_rules(self.reference("criteria.md", "## A proof that cannot run here"), [
+            "Do not merge the member on it.",
+            "Write the other proof into the criterion.",
+            "Never move such a criterion away.",
+            "Create an issue that holds only this criterion, with `status:blocked`.",
+            "Name the step under \"not run\" on the batch pull request.",
+        ])
+
+    def test_rule_7_a_criterion_on_many_texts_has_an_end(self):
+        self.assert_rules(self.skill, [
+            "**A criterion on many texts needs an end.** It names the cases of a table, or a rule "
+            "that a script can count ([criteria.md](references/criteria.md) point 10).",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/criteria.md"), [
+            "10. **A criterion on many texts names the cases of a table, or a rule that a script "
+            "can count.**",
+        ])
+
+    def test_rule_8_the_third_return_looks_for_a_second_issue(self):
+        self.assert_rules(self.check, [
+            "**A member comes back for the third time.** Before you escalate or set "
+            "`status:blocked`, look for a second issue that it needs.",
+        ])
+        self.assert_rules(self.reference(
+            "criteria.md", "### The third time: a second issue that it needs"), [
+            "Create one new issue with the criteria of both.",
+        ])
+
+    def test_each_link_to_a_part_of_a_reference_has_a_target(self):
+        for path in [self.PM / "SKILL.md", *sorted((self.PM / "references").glob("*.md"))]:
+            text = path.read_text(encoding="utf-8")
+            for name, anchor in re.findall(r"\]\(((?:references/)?[\w-]+\.md)?#([\w-]+)\)", text):
+                target = path.parent / name if name else path
+                with self.subTest(file=path.name, link=f"{name}#{anchor}"):
+                    titles = re.findall(r"^#{1,6} (.+)$", target.read_text(encoding="utf-8"), re.M)
+                    self.assertIn(anchor, [re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+                                           for title in titles])
+
+    def test_leftover_1_the_spec_is_written_before_the_trigger(self):
+        text = flat(self.gate)
+        self.assertLess(text.index("**Keep the spec honest, before the stack and before step 1**"),
+                        text.index("**The quick tests run first, on the merged tree.**"))
+        self.assert_rules(self.gate, [
+            "Commit all of this to the integration branch, with `[skip ci]` in the message. Push it "
+            "before step 1.",
+            "8. **Carry the late decisions over.**",
+        ])
+        self.assert_gone(self.gate, ["Commit it all with the batch."])
+        self.assert_gone(read("issue-flow-pm/references/spec-maintenance.md"),
+                         ["Commit it with the batch.", "at the batch gate (SKILL.md C2 step 8)"])
+
+    def test_leftovers_2_and_6_a_failed_deploy_has_one_order_of_steps(self):
+        self.assert_rules(self.skill, [
+            "Comment the verdict of the watch or of the verifier.",
+            "Then comment these three on the tracking issue.",
+            "No hotfix issue, and a comment `needs human input:` → open no hotfix issue. Name the "
+            "deploy in the digest.",
+        ])
+        self.assert_gone(self.skill, ["Comment the cause, the failing step, and the log excerpt.",
+                                      "never opened → open it now"])
+
+    def test_leftover_3_the_worker_card_ends_with_its_merge(self):
+        self.assert_rules(self.gate, [
+            "When its pull request is merged, run `cards.py finish` on it."])
+        self.assert_gone(self.skill, ["on it when its issue is `status:batched`"])
+
+    def test_leftover_4_a_red_base_goes_to_the_fix_worker(self):
+        self.assert_rules(self.gate, [
+            "Do the same when dev has this failure without the batch. Say so on the batch PR.",
+            "When no change of code can repair the failure, set `status:blocked` on the tracking "
+            "issue."])
+        batching = read("issue-flow-pm/references/batching.md")
+        self.assert_rules(batching, [
+            "A failure that dev has without the batch, too, goes to the same fix worker."])
+        self.assert_gone(batching, ["CI red for pre-existing/base reasons"])
+
+    def test_leftover_5_the_hard_rule_names_the_three_direct_pushes(self):
+        self.assert_rules(self.skill, [
+            "Three narrow direct pushes are part of this loop",
+            "the documentation and spec writes on the integration branch, before CI or the suite "
+            "tests it"])
+        self.assert_gone(self.skill, ["Two narrow direct pushes", "two direct pushes"])
+
+    def test_leftover_7_a_ci_that_never_ran_has_an_exception(self):
+        self.assert_rules(self.skill, [
+            "The one exception is a check that is red, and whose CI never ran. There, the local gate "
+            "of Stage C2 step 3 counts."])
+
+    def test_leftover_8_the_merge_of_a_batch_is_a_merge_commit(self):
+        self.assert_rules(self.forge, [
+            "`gh pr merge <pr> --merge --subject \"<title> (#<pr>)\" --body \"\" "
+            "--match-head-commit <sha>`",
+            "**A merge deletes no branch.**"])
+        self.assertNotRegex(self.forge, r"gh pr merge[^|\n]*--delete-branch")
+        self.assert_gone(self.forge, ["delete_branch: true"])
+
+    def test_leftover_9_a_worker_without_ci_can_finish(self):
+        self.assert_rules(self.worker, [
+            "Run the full local suite, as for `ci: skip`. Report it in `localChecks`. A green suite "
+            "is enough for `ready-to-merge`.",
+            "In a repository with no CI, the full local suite takes its place."])
+
+    def test_leftover_10_an_answer_for_an_issue_that_is_not_accepted(self):
+        self.assert_rules(self.reference(
+            "collaboration.md", "### An answer for an issue that is not accepted"), [
+            "With `accepted: false`, post no comment there. Keep the answer in your block of the "
+            "`flow:status` issue."])
+        self.assert_rules(self.skill, [
+            "**Answered** → first read `accepted` of the issue. When it is `false`, post no comment"])
+
+    def test_leftover_11_only_the_threads_of_the_script_count(self):
+        self.assert_rules(self.worker, [
+            "**Address every PR thread that `trusted_text.py` gives for your PR**",
+            "A thread of a review bot is in `heldBack`. Do not answer it, and do not count it in "
+            "`openThreads`."])
+        self.assert_gone(self.worker, ["yours, humans', bots', CI annotations"])
+        self.assert_rules(self.skill, [
+            "Only the threads that `trusted_text.py` prints count, and not the items in `heldBack`."])
+
+    def test_leftover_12_a_changed_criterion_can_stand_in_a_comment(self):
+        self.assert_rules(self.reference("criteria.md", "## When the body cannot be written back"), [
+            "The first line is `Criterion <n> now reads:`.",
+            "The newest comment on a number holds for the worker and for each check brief."])
+        self.assert_rules(self.worker, [
+            "The newest such comment replaces criterion `<n>` of the body, or adds it."])
+        self.assert_rules(self.check, [
+            "A comment `Criterion <n> now reads:` replaces the criterion with that number"])
+
+    def test_leftover_13_a_rework_after_a_new_acceptance_sets_the_label(self):
+        self.assert_rules(self.check, [
+            "`cards.py rework` sets no label, so run `forge.py status-set <n> status:in-review` "
+            "directly after it."])
+        self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
+            "For a rework after a new acceptance, set `status:in-review`."])
+
+    def test_the_contract_has_one_row_for_each_rule_and_each_leftover(self):
+        rules = between(self.contract, "**Behaviour.**", "**Exact texts.**")
+        leftovers = between(self.contract, "**The leftovers of the checks", "**Older sentences")
+        for text, columns, count in [(rules, 4, 8), (leftovers, 4, 13)]:
+            rows = re.findall(r"^\| (\d+) " + r"\| [^|]+ " * (columns - 1) + r"\|$", text, re.M)
+            with self.subTest(count=count):
+                self.assertEqual([int(number) for number in rows], list(range(1, count + 1)))
 
 
 class PmInACardTest(TextCase):

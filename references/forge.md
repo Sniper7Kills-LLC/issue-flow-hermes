@@ -281,9 +281,8 @@ itself, and it deletes the member branch only after the merge is confirmed.
 | Gitea | `cards.py merge` | `tea pr merge <pr> --style merge --title "<title> (#<pr>)" --message ""` |
 | Gitea MCP | none: `cards.py merge` needs the CLI | `pull_request_write(method: "merge", merge_style: "merge", title: "<title> (#<pr>)", message: "", delete_branch: false)` |
 
-A batch merges with a merge commit, because a squash loses the commit of each member. Use the squash
-form only for a standalone pull request, or when the style of the project demands it
-(`issue-flow-pm`, Stage C2 step 5).
+A batch merges with a merge commit, because a squash loses the commit of each member. The squash form is
+for a standalone pull request, or for a project whose style demands it (`issue-flow-pm`, Stage C2 step 5).
 
 The pull request of a fix worker is not a member, and `cards.py merge` refuses it. Stage C2
 of the skill gives its merge call, with `[skip ci]` in the body.

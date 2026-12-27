@@ -12677,8 +12677,8 @@ The plugin version does not change: 12.91 raised it for this epic.
 Issue #211. This section extends 12.29, 12.30, 12.48, 12.60, 12.87, 12.89 and 12.103. It is text of the PM skill, of the
 worker skill and of `references/forge.md` only. No script and no plugin changes, and the plugin version does not change.
 
-**Readers:** each PM session on each machine, and everyone, because this repository is public; must not see: names of
-machines, people, customers, channels or projects of the owner. The new text has none of them.
+**Readers:** each PM session, and everyone, because this repository is public; must not see: names of machines, people,
+customers, channels or projects of the owner. The new text has none of them.
 
 **Cause.** The PM run of 2026-12-27 lost time in ways that the skill did not name:
 
@@ -12739,7 +12739,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 |---|---|---|---|
 | 1 | Stage C2 step 8 committed "with the batch" after the merge | S, Stage C2, before the stack, and step 8. `batching.md`, batch gate checklist. `spec-maintenance.md` | "**Keep the spec honest, before the stack and before step 1**". The commit goes to the integration branch before step 1. A later decision goes into the next batch |
 | 2 | "Deploy failed" step 1 commented a cause that step 2 finds | S, "Deploy failed" steps 1 and 2 | Step 1: "Comment the verdict of the watch or of the verifier." Step 2 reads the logs: "Then comment these three on the tracking issue." |
-| 3 | Stage C2 step 7 looked for a label that step 6 removed | S, Stage C2 step 7 | "run `cards.py finish` on it when its pull request is merged" |
+| 3 | Stage C2 step 7 looked for a label that step 6 removed | S, Stage C2 step 7 | "When its pull request is merged, run `cards.py finish` on it." |
 | 4 | `batching.md` point 4 and Stage C2 step 3 differed on a base that is red without the change | S, Stage C2 step 3. `batching.md`, batch gate checklist, point 4 | The fix worker repairs a failure that dev has, too. The tracking issue gets `status:blocked` only when no change of code can repair the failure |
 | 5 | The filing gate and the hard rule differed on a documentation commit to the integration branch | S, "Hard rules", the rule on direct pushes, and Stage C2 step 4 | "Three narrow direct pushes are part of this loop". One is "the documentation and spec writes on the integration branch, before CI or the suite tests it" |
 | 6 | Phase 0 step 12 opened a hotfix for each failed deploy | S, Phase 0 step 12 | With a comment `needs human input:`, the PM opens no hotfix issue. Without one, it does "Deploy failed" steps 2 and 3 |
@@ -12772,7 +12772,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | `issue-worker.md`, the brief and the schema | "watch provider CI" and "(required when ci: skip)" | Leftover 9 |
 | S, Stage A step 4 | "**Answered** → record the answer as an issue comment" | Leftover 10 |
 | `collaboration.md`, the table of comments | "Record the answer as your own comment" | The same, after the look at `accepted` |
-| S, Stage C1, `needs-feedback` | "record it on the issue first" | "record it on the issue first, as Stage A step 4 says" |
+| S, Stage C1, `needs-feedback` | "record it on the issue first" | The same, and: "With `accepted: false`, do none of this. Stage A step 4 says what to do then." |
 | Worker, runbook step 4 | "**Address every PR thread** — yours, humans', bots', CI annotations." | Leftover 11 |
 | S, Stage C1 step 1 | "all PR threads resolved" | The same, and which threads count |
 | S, the introduction | "(You change a criterion only in the issue body itself: Stage B step 3 and Stage C1 step 1c.)" | The same, and the comment of leftover 12 |
@@ -12798,7 +12798,7 @@ file.
 - `RunRulesTest`: the rule on `docs/specs/program/` stands in the new part of Stage C2.
 - `PmRunRulesTest`: the trigger of a complete batch comes after the quick tests.
 
-`tests/test_cards.py` `PmTexts` has the new form of the sentence on the direct pushes.
+`tests/test_cards.py` `FollowUpTextTest` has the new form of the sentence on the direct pushes.
 
 `python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
 
@@ -13055,6 +13055,9 @@ Its reader is the operator, so this section does not change it.
   number and the URL, and never the words. The one exception is the acceptance criteria of an accepted issue, as the script prints them. They can stand in
   a brief, on a card and in a verdict.
 - An edit of a body that the loop maintains reads the body with `--raw`. After exit 1, nothing is written back.
+  A changed criterion then goes into a comment (12.97, leftover 12).
+- Section 12.97 also says where an answer goes for an issue that is not accepted (leftover 10). It says which threads of
+  a pull request count, too (leftover 11).
 
 `install.sh` copies the script into `scripts/` of the installed worker skill. The PM skill has it in its own `scripts/`. The other skills of the PM
 profile call it at `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/`. Without the source file, `install.sh` stops with `missing trusted_text.py`.

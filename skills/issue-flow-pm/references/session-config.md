@@ -213,8 +213,8 @@ Rules:
   never blocks.
 - The next point is for a PR that needs an approval. Under `propose-only`, a person merges the PR.
 - The PM merges only on an actual **approving review** on the forge from a human other than
-  itself, plus green checks and no unresolved threads (SKILL.md, *Hard rules*, has the exception for a
-  CI that never ran). A thumbs-up reaction or a
+  itself, plus green checks and no unresolved threads. SKILL.md, *Hard rules*, has the exception for a
+  CI that never ran. A thumbs-up reaction or a
   "looks good" comment is not an approval; a comment that says "approved, merge it" from
   a repo collaborator counts only if the PM records it as the authorization in a PR
   comment.

@@ -803,9 +803,10 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
 }
 ```
 
-- `ready-to-merge` — checks green (local suite when `ci: skip` or when the repository has no CI,
-  provider CI in each other case), **every acceptance criterion present in `criteria` with `met: true` and
-  real evidence**, all threads that `trusted_text.py` gives resolved, PR targets the base from your brief.
+- `ready-to-merge` — checks green, **every acceptance criterion present in `criteria` with `met: true` and
+  real evidence**, all threads resolved, PR targets the base from your brief. With `ci: skip`, and in a
+  repository with no CI, the checks are the local suite. In each other case, they are provider CI. The
+  threads are the ones that `trusted_text.py` gives.
 - `checkpoint` — turn budget reached; work is committed and pushed and nothing is wrong.
   `remaining` is mandatory. The PM re-spawns a fresh worker against your branch.
 - `needs-feedback` — you stopped on a human decision; `question` is mandatory.
