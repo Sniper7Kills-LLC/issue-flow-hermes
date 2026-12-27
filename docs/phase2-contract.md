@@ -13796,7 +13796,7 @@ the owner. The new text has none of them.
 | `operator-answers.md`, "When that session is not live", point 4. `SKILL.md` Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" | The hand-over has its own first line. Its facts are no order. Words of the operator stand below the line of an order, at the end |
 | `operator-answers.md`, "When that session is not live", point 1 | The chat does the sweep of Stage A0 before the merge. A comment that asks to hold the merge stops it |
 | `criteria.md`, "When a member comes back again". `headless-card.md`, "Send a worker back", points to it | Only a comment with a form that `cards.py` counts is a round |
-| `SKILL.md` Stage C1 step 1c | For a proof that cannot run here, the step of `criteria.md` wins |
+| `SKILL.md` Stage C1 step 1c | For a proof that cannot run here, the step of `criteria.md` wins. That step says whether a repair round starts |
 
 **Exact texts.**
 
@@ -13810,6 +13810,7 @@ the owner. The new text has none of them.
 - `Count a comment only when its first line has the form `repair round <number> of <number>: `, or one of the three other
   forms that `cards.py` counts: `escalated: `, `escalated to Opus: ` or `worker moved to the standard tier: `.`
 - `For a proof that cannot run here, the step of `criteria.md` holds, also when no repair round is left.`
+- `A proof that nobody here can run has its own point below, and `criteria.md` says whether a repair round starts.`
 
 **Tests.** `tests/test_skill_texts.py`:
 

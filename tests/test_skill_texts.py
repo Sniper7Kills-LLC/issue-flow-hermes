@@ -2678,6 +2678,8 @@ class OneNextStepTest(TextCase):
         self.assert_rules(read("issue-flow-pm/SKILL.md"), [
             "For a proof that cannot run here, the step of `criteria.md` holds, also when no repair round is "
             "left.",
+            "A proof that nobody here can run has its own point below, and `criteria.md` says whether a repair "
+            "round starts.",
         ])
 
 
