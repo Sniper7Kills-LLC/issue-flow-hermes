@@ -42,8 +42,9 @@ refused command.
 3. **`kanban_comment` adds a comment to another card.** No tool of a card starts, completes or
    archives another card.
 4. **`forge.py` and `worktree.py` use no board.** They work as in each other session.
-5. **The new cards go to the board of this card.** Compare `printenv HERMES_KANBAN_BOARD` with `board`
-   in `.issue-flow.hermes.local.json`. When they differ, create nothing, and say so in the result.
+5. **The new cards go to the board of this card.** Compare the variable `HERMES_KANBAN_BOARD` with
+   `board` in `.issue-flow.hermes.local.json`. The command `echo "$HERMES_KANBAN_BOARD"` prints it.
+   When they differ, create nothing, and say so in the result.
 6. **Put a question on its issue** with `status:needs-feedback`, and go on with the other issues. A
    session of a card cannot park a second card, because `kanban_create` always needs an assignee.
 7. **Park each card that drives a browser: a verifier card and an explorer card.** Only one browser
