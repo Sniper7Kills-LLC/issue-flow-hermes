@@ -223,11 +223,17 @@ async function loaded(projects = REGISTRY, clients = CLIENTS, settings = SETTING
   const h = makeCtx(); mountRoot(h)
   await reply(h, '/clients/full', { clients })
   await reply(h, '/settings', { settings, file: {} })
-  await reply(h, '/projects?cards=false', { projects })
   await reply(h, '/projects?cards=true', { projects: projects.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
   if (channels) await reply(h, '/discord/channels', channels) // the page's own lookup of the channel names
+  // The page asks for the machines at once. The cases of the Projects tab answer that themselves.
+  if (startTab !== 'projects') await reply(h, '/machines', { machines: [] })
   return h
 }
+// The clock of the page. A case moves it, so no case waits.
+const realNow = Date.now
+let ahead = 0
+Date.now = () => realNow() + ahead
+const later = (ms = 31000) => { ahead += ms }
 
 // register: one page, one nav entry, one settings page, only listed ctx members
 {
@@ -245,7 +251,7 @@ async function loaded(projects = REGISTRY, clients = CLIENTS, settings = SETTING
   }
 }
 
-// loading: the registry first, counts "loading" until the counts request has ended
+// loading: one request for the registry with its counts, beside the machines and the channel names (contract 12.99)
 {
   const h = makeCtx(); mountRoot(h)
   const s = { steps: [] }
@@ -253,20 +259,18 @@ async function loaded(projects = REGISTRY, clients = CLIENTS, settings = SETTING
   snap('mounted')
   await reply(h, '/clients/full', { clients: CLIENTS })
   await reply(h, '/settings', { settings: SETTINGS, file: {} })
-  await reply(h, '/projects?cards=false', { projects: REGISTRY }); snap('registry')
-  await settle(); snap('registry-later')
   await reply(h, '/projects?cards=true', { projects: [
     { ...REGISTRY[0], cards: { todo: 2, done: 1 } }, { ...REGISTRY[1], cards: {} }, { ...REGISTRY[2], cards: null }] }); snap('counts')
   out.scenarios.loading = s
 }
 
-// the counts request fails: the registry stays, the error is text, counts are unavailable only now
+// the request with the counts fails: the registry is read without them, the error is text, counts are unavailable only then
 {
   const h = makeCtx(); mountRoot(h)
   const s = { steps: [] }
-  const snap = label => s.steps.push({ label, text: pageText() })
-  await reply(h, '/projects?cards=false', { projects: REGISTRY })
-  snap('before'); await fail(h, '/projects?cards=true', new Error('504: {"detail":"projects.py did not finish in 180 seconds"}')); snap('after')
+  const snap = label => s.steps.push({ label, text: pageText(), calls: h.calls.filter(c => c.path.startsWith('/projects?')).map(c => c.path) })
+  await fail(h, '/projects?cards=true', new Error('504: {"detail":"projects.py did not finish in 180 seconds"}'))
+  snap('before'); await reply(h, '/projects?cards=false', { projects: REGISTRY }); snap('after')
   out.scenarios.countsFail = s
 }
 
@@ -281,7 +285,8 @@ const failures = {
 out.scenarios.failures = {}
 for (const [name, error] of Object.entries(failures)) {
   const h = makeCtx(); mountRoot(h)
-  await fail(h, '/projects?cards=false', error)
+  await reply(h, '/machines', { machines: [] }); await reply(h, '/discord/channels', CHANNELS)
+  await fail(h, '/projects?cards=true', error); await fail(h, '/projects?cards=false', error)
   out.scenarios.failures[name] = { text: pageText(), calls: h.calls.length }
 }
 {
@@ -292,7 +297,7 @@ for (const [name, error] of Object.entries(failures)) {
   const h = makeCtx(); mountRoot(h)
   await fail(h, '/clients/full', new Error('500: {"detail":"clients are broken"}'))
   await fail(h, '/settings', new Error('500: {"detail":"settings are broken"}'))
-  await reply(h, '/projects?cards=false', { projects: REGISTRY })
+  await reply(h, '/projects?cards=true', { projects: REGISTRY })
   const projectsText = pageText(); await click('Clients')
   out.scenarios.partial = { text: projectsText + ' ' + pageText() }
 }
@@ -455,7 +460,7 @@ async function openForm(h) { await click('Add project', 0) }
   const h = makeCtx(); mountRoot(h)
   await reply(h, '/clients/full', { clients: CLIENTS })
   await fail(h, '/settings', new Error('500: {"detail":"settings are broken"}'))
-  await reply(h, '/projects?cards=false', { projects: [] })
+  await reply(h, '/projects?cards=true', { projects: [] })
   await click('Add project', 0)
   await type('ifp-client', 'acme'); await type('ifp-slug', 'abc')
   const m = h.calls.length
@@ -467,7 +472,7 @@ async function openForm(h) { await click('Add project', 0) }
   const h = makeCtx(); mountRoot(h)
   await reply(h, '/clients/full', { clients: [] })
   await reply(h, '/settings', { settings: SETTINGS, file: {} })
-  await reply(h, '/projects?cards=false', { projects: [] }); await reply(h, '/projects?cards=true', { projects: [] })
+  await reply(h, '/projects?cards=true', { projects: [] })
   const projectsText = pageText(); await click('Clients')
   out.scenarios.empty = { text: projectsText, clientsText: pageText() }
 }
@@ -483,8 +488,11 @@ async function openForm(h) { await click('Add project', 0) }
   ]
   const h = makeCtx(); mountRoot(h)
   await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} })
+  await fail(h, '/projects?cards=true', new Error('No counts.'))
   await reply(h, '/projects?cards=false', { projects: states })
-  const s = { loadingCounts: pageText() }
+  const s = {}
+  await click('Refresh')
+  s.loadingCounts = pageText()
   await reply(h, '/projects?cards=true', { projects: states.map(p => ({ ...p, cards: {}, state: p.state ? { ...p.state, openCards: p.state.configured ? 4 : 0 } : undefined })) })
   s.all = pageText()
   await click('Copy the text', 0); s.clip1 = [...h.clipboard]
@@ -501,7 +509,6 @@ async function openForm(h) { await click('Add project', 0) }
   // no channel: the command; the copy control can fail; the chat control can fail
   const h = makeCtx('pending', { clipboardFails: true }); mountRoot(h)
   await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
-  await reply(h, '/projects?cards=false', { projects: [w('solo', 'acme', { path: '/src/acme/solo' })] })
   await reply(h, '/projects?cards=true', { projects: [w('solo', 'acme', { path: '/src/acme/solo' })] })
   const s = { text: pageText() }
   await click('Copy the command', 0); s.clip = [...h.clipboard]; s.copyFailed = pageText().includes('Could not copy')
@@ -520,7 +527,6 @@ async function openForm(h) { await click('Add project', 0) }
   await click('Add project', 0)
   const fresh = w('brand', 'acme')
   await reply(h, '/projects', { project: fresh, created: { repo: true } })
-  await reply(h, '/projects?cards=false', { projects: [...REGISTRY, fresh] })
   await reply(h, '/projects?cards=true', { projects: [...REGISTRY, fresh].map(p => ({ ...p, cards: {} })) })
   s.text = pageText()
   s.nextStepPanels = (s.text.match(/Next step/g) || []).length
@@ -595,7 +601,7 @@ async function openForm(h) { await click('Add project', 0) }
   out.scenarios.clients = s
 }
 
-// the Discord channel names: one lookup per page, after the registry, never blocking; ids stay when it fails
+// the Discord channel names: a lookup beside the registry, on the first load and on Refresh; neither waits for the other
 {
   const named = [
     w('widgets', 'acme', { discordChannel: '600000000000000002' }),
@@ -604,10 +610,9 @@ async function openForm(h) { await click('Add project', 0) }
   const h = makeCtx(); mountRoot(h); const s = {}
   await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
   s.lookupsBeforeRegistry = h.calls.filter(c => c.path === '/discord/channels').length
-  await reply(h, '/projects?cards=false', { projects: named })
+  await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })   // the list does not wait for the names
   s.afterRegistry = summary(h).filter(c => c[1] === '/discord/channels' || c[1].startsWith('/projects'))
   s.idsWhileLoading = pageText().includes('600000000000000002') && !pageText().includes('#widgets')
-  await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })   // the list does not wait for the names
   s.listDone = pageText().includes('no cards') && !pageText().includes('#widgets')
   await reply(h, '/discord/channels', CHANNELS)
   s.titled = findAll('span', x => x.props.title === '600000000000000002').map(x => [textOf(x).trim(), x.props.title])
@@ -615,7 +620,7 @@ async function openForm(h) { await click('Add project', 0) }
   s.text = pageText()
   s.lookups = h.calls.filter(c => c.path === '/discord/channels').length
   await click('Refresh', 0)
-  await reply(h, '/projects?cards=false', { projects: named }); await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })
+  await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })
   s.lookupsAfterRefresh = h.calls.filter(c => c.path === '/discord/channels').length
   s.stillNamed = pageText().includes('#widgets')
   out.scenarios.channelNames = s
@@ -623,7 +628,6 @@ async function openForm(h) { await click('Add project', 0) }
 {
   const h = makeCtx(); mountRoot(h); const s = {}
   const named = [w('widgets', 'acme', { discordChannel: '600000000000000002' })]
-  await reply(h, '/projects?cards=false', { projects: named })
   await fail(h, '/discord/channels', new Error('503: {"detail":"DISCORD_BOT_TOKEN is not set"}'))
   await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })
   s.text = pageText()
@@ -848,7 +852,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   r = await openSpec({ ...SPEC, comments: [{ ...SPEC.comments[0] }, { ...SPEC.comments[0], id: 'c-dddddddddd' }, { ...SPEC.comments[1], status: 'open', id: 'c-eeeeeeeeee' }], open: 3 })
   s.three = pageText(); await clickLast('Copy the text'); s.threeClip = r.h.clipboard.slice()
   const failing = makeCtx('pending', { clipboardFails: true }); mountRoot(failing)
-  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: SETTINGS, file: {} }], ['/projects?cards=false', { projects: REGISTRY }], ['/projects?cards=true', { projects: REGISTRY }], ['/discord/channels', CHANNELS]]) await reply(failing, path, value)
+  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: SETTINGS, file: {} }], ['/projects?cards=true', { projects: REGISTRY }], ['/discord/channels', CHANNELS]]) await reply(failing, path, value)
   await click('Spec', 0); await reply(failing, showPath, SPEC); await reply(failing, pagePath('spec.html'), { path: 'spec.html', html: '<p>x</p>', warnings: [] })
   await clickLast('Copy the text'); s.copyFailed = pageText().includes('Could not copy. Select the text and copy it by hand.')
   r = await openSpec({ ...SPEC, commentsError: 'review-comments.md is not UTF-8 text; it is not rewritten', comments: [], open: 0 })
@@ -856,10 +860,10 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   // where to give the text
   const withChannel = [{ ...REGISTRY[1], discordChannel: '123456789012345678' }]
   const hc = makeCtx(); mountRoot(hc)
-  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=false', { projects: withChannel }], ['/projects?cards=true', { projects: withChannel }], ['/discord/channels', CHANNELS]]) await reply(hc, path, value)
+  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=true', { projects: withChannel }], ['/discord/channels', CHANNELS]]) await reply(hc, path, value)
   await click('Spec', 0); await reply(hc, showPath, SPEC); s.whereChannel = pageText().includes('Give it to the PM in the Discord channel of this project.')
   const hp = makeCtx(); mountRoot(hp)
-  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=false', { projects: [REGISTRY[1]] }], ['/projects?cards=true', { projects: [REGISTRY[1]] }], ['/discord/channels', CHANNELS]]) await reply(hp, path, value)
+  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=true', { projects: [REGISTRY[1]] }], ['/discord/channels', CHANNELS]]) await reply(hp, path, value)
   await click('Spec', 0); await reply(hp, showPath, SPEC); s.whereChat = pageText().includes('Give it to the PM in a chat: cd /src/gadgets && hermes -p boss')
   out.scenarios.specNotices = s
 }
@@ -917,7 +921,6 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     const projects = REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, ...gadgets } : p)
     const h = makeCtx('pending', ctxOpts); mountRoot(h)
     await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
-    await reply(h, '/projects?cards=false', { projects })
     await reply(h, '/projects?cards=true', { projects: projects.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
     await reply(h, '/discord/channels', CHANNELS)
     for (const slug of ['widgets', 'gadgets', 'zed']) {
@@ -942,7 +945,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     const projects = [w('plan', 'acme'), w('hasspec', 'acme', { state: { exists: true, configured: false, spec: true, openCards: null, specStatus: 'draft' } }),
       w('done', 'acme', { state: { exists: true, configured: true, spec: false, openCards: null } }), w('gone', 'acme', { state: { exists: false, configured: false, spec: false, openCards: null } }),
       w('legacy', 'acme', { state: undefined }), w('zed', 'zeta', { state: { exists: true, configured: true, spec: true, openCards: null } })]
-    await reply(h, '/projects?cards=false', { projects })
+    await reply(h, '/projects?cards=true', { projects })
     s.asked = h.calls.filter(c => c.path.endsWith('/pm-session')).map(c => [c.options.method, c.path, c.options.body === undefined ? null : c.options.body])
   }
 
@@ -1011,7 +1014,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     const before = count('Approve the spec')
     await clickLast('Reload')
     await reply(h, showPath, none)
-    await reply(h, '/projects?cards=false', { projects: REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, state: at('review', 'approval') } : p) })
+    await reply(h, '/projects?cards=true', { projects: REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, state: at('review', 'approval') } : p) })
     await reply(h, '/projects/gadgets/pm-session', { session: null })
     s.ready.reload = [before, count('Approve the spec')]
   }
@@ -1681,7 +1684,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   for (const slug of made.projects) {
     const h = await viewLoaded(made, entry(made, finished))
     await click('Show project ' + slug)
-    await reply(h, '/projects?cards=false', { projects: REGISTRY })
+    await reply(h, '/projects?cards=true', { projects: REGISTRY })
     const panel = flat(byId('ifp-panel-projects'))
     hand.links.push([byId('ifp-tab-projects').props['aria-selected'], made.projects.filter(p => panel.includes(p))])
     await click('Show all projects')
@@ -2320,7 +2323,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     log.rpc = true; log.requests = []
     const h = makeCtx(); startTab = 'projects'; mountRoot(h)
     const bodies = {
-      '/clients/full': { clients: CLIENTS }, '/settings': { settings: SETTINGS, file: {} }, '/projects?cards=false': { projects: REGISTRY },
+      '/clients/full': { clients: CLIENTS }, '/settings': { settings: SETTINGS, file: {} }, '/machines': { machines: [] },
       '/projects?cards=true': { projects: REGISTRY }, '/discord/channels': CHANNELS, '/ideas': { ideas: [] }
     }
     for (let round = 0; round < 12; round++) {
@@ -2347,55 +2350,55 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   rows.remote = controls()
 
   const { default: assert } = await import('node:assert/strict')
-  const path = '/projects/gadgets/remote'
+  const path = '/projects/gadgets/remote?digest=false', digestPath = '/projects/gadgets/digest'
   const projects = [REGISTRY[0], remote]
   startTab = 'ideas'
   const h = await loaded(projects)
-  const reads = () => summary(h).filter(c => c[1].endsWith('/remote')).map(c => c.slice(0, 3))
+  const reads = (where = path) => summary(h).filter(c => c[1] === where).map(c => c.slice(0, 3))
   assert.deepEqual(reads(), [])
   await click('Projects')
   assert.deepEqual(reads(), [['GET', path, null]])
   assert.ok(pageText().includes('widgets') && hasButton('Edit channel'))
-  assert.equal(findAll('span', n => textOf(n) === 'loading').length, 1)
+  assert.equal(findAll('span', n => textOf(n) === 'loading…').length, 1)
   const failed = { ok: false, error: 'offline', cards: [], counts: null, fetchedAt: '2026-12-25T12:00:00Z' }
   const html = '<img src=x onerror=...>'
   const digest = { text: 'Digest ' + html, url: 'https://github.com/acme/gadgets/issues/8', updatedAt: '2026-12-25T10:00:00Z' }
-  function checkDigest() {
-    const details = findAll('details')[0]
-    assert.ok(details && !details.props.open)
-    assert.equal(textOf(details), 'PM digest ' + digest.updatedAt + ' Open issue ' + digest.text)
-    assert.equal(findAll('a')[0].props.href, digest.url)
-    assert.equal(findAll('img').length, 0)
-  }
-  await reply(h, path, { ...failed, digest })
-  checkDigest()
+  const toggle = async open => { findAll('details')[0].props.onToggle({ currentTarget: { open } }); render(); await settle() }
+  await reply(h, path, failed)
   assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'thebeast did not answer: offline')
-  const retry = button('Try again').props.onClick
+  const retry = button('Retry').props.onClick
   retry(); retry(); render()
   assert.deepEqual(reads(), [['GET', path, null], ['GET', path, null]])
   const now = Date.now
   Date.now = () => 10000000
-  const status = { ok: true, digest, fetchedAt: failed.fetchedAt, counts: { running: 1, review: 1, blocked: 1 }, cards: [
+  const status = { ok: true, digest: null, digestError: null, fetchedAt: failed.fetchedAt, counts: { running: 1, review: 1, blocked: 1 }, cards: [
     { id: 't_aaaa', title: 'Build', status: 'running', startedAt: 9880, createdAt: 9000 },
     { id: 't_bbbb', title: 'Check', status: 'review', startedAt: null, createdAt: 6400 },
     { id: 't_cccc', title: 'Wait', status: 'blocked', createdAt: null }
   ] }
   await reply(h, path, status)
-  checkDigest()
+  // The board is there, and nothing has asked for the digest. Only opening it does (contract 12.99).
+  assert.deepEqual([findAll('details')[0].props.open, textOf(findAll('details')[0]), reads(digestPath)], [false, 'PM digest', []])
+  await toggle(true); await toggle(true)
+  assert.deepEqual([textOf(findAll('details')[0]), reads(digestPath)], ['PM digest loading…', [['GET', digestPath, null]]])
+  assert.ok(pageText().includes('Build running'))
+  await reply(h, digestPath, { slug: 'gadgets', digest })
+  assert.equal(textOf(findAll('details')[0]), 'PM digest ' + digest.updatedAt + ' Open issue ' + digest.text)
+  assert.equal(findAll('a')[0].props.href, digest.url)
+  assert.equal(findAll('img').length, 0)
+  await toggle(false)
   for (const line of ['blocked 1 review 1 running 1', 'Build running · 2 min', 'Check review · 1 h', 'Wait blocked · age unknown', 'Read at ' + status.fetchedAt]) {
     assert.ok(pageText().includes(line), line)
   }
   Date.now = now
 
   const cards = ['OPS', 'WILL', 'AIBOX'].map((parked, i) => ({ id: 't_123' + i, parked, status: 'blocked', title: parked + ': Choose ' + html }))
-  const board = { ...status, cards: [...status.cards, ...cards], counts: { ...status.counts, blocked: 4 } }
+  let board = { ...status, cards: [...status.cards, ...cards], counts: { ...status.counts, blocked: 4 } }
   async function refresh() {
     await click('Refresh')
-    assert.ok(!pending(h, path))
-    await reply(h, '/projects?cards=false', { projects })
-    assert.ok(pending(h, path))
-    await reply(h, '/projects?cards=true', { projects })
+    assert.ok(pending(h, path) && !pending(h, digestPath), 'no source waits for another one, and a closed digest is not read')
     await reply(h, path, board)
+    await reply(h, '/projects?cards=true', { projects })
   }
   await refresh()
   assert.ok(pageText().includes('Waiting for you') && pageText().indexOf('Waiting for you') < pageText().indexOf('Build'))
@@ -2436,6 +2439,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await reply(h, show + '/answer', { card: card.id, status: 'done' })
     assert.ok(!pageText().includes(card.title))
     assert.equal(textOf(findAll('div', n => n.props.role === 'status')[0]), 'Answer sent to thebeast.')
+    assert.ok(!pageText().includes('This card is not open any more.'))
+    // The answer changed the board, so the page reads it again.
+    board = { ...board, cards: board.cards.filter(c => c.id !== card.id) }
+    await reply(h, path, board)
+    assert.equal(textOf(findAll('div', n => n.props.role === 'status')[0]), 'Answer sent to thebeast.')
   }
   assert.ok(!pageText().includes('Waiting for you'))
   await click('Spec')
@@ -2465,7 +2473,6 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   for (const answer of JSON.parse(process.argv[3])) {
     const from = loads.length ? h.calls.length : 0
     if (loads.length) await click('Refresh')
-    await reply(h, '/projects?cards=false', { projects: [REGISTRY[2]] })
     await reply(h, '/projects?cards=true', { projects: [{ ...REGISTRY[2], cards: {} }] })
     const blocks = () => byId('ifp-panel-projects').kids.map(n => ({ tag: n.tag, props: n.props, text: textOf(n).replace(/\s+/g, ' ').trim() }))
     const before = blocks()
@@ -2580,7 +2587,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const answer = async (host, where, value) => { while (pending(host, where)) await reply(host, where, value) }
   const reload = async (host, owner, report) => {
     await answer(host, lab, report)
-    await answer(host, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner })] })
+    await answer(host, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner })] })
     await answer(host, '/machines', { machines })
     await answer(host, lab, report)
   }
@@ -2619,7 +2626,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const result = { ...empty, dryRun: false, warnings: [warning], gateway: { source: {}, target: {} } }
   const success = async (host, from, to, owner) => {
     assert.equal(host.polls.size, 0)
-    await reply(host, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner })] })
+    await reply(host, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner })] })
     assert.ok(findAll('span').map(textOf).includes('Runs on ' + to))
     const messages = [`widgets runs on ${to} now.`, warning, `Restart the gateway of ${from}.`, `Restart the gateway of ${to}.`]
     assert.deepEqual(lines().filter(t => messages.includes(t)), messages)
@@ -2653,13 +2660,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.deepEqual(reads(), pair)
   await reply(dual, lab, { ...owned, projects: [{ slug: 'widgets', owned: false }, { slug: 'other', owned: true }] })
   assert.ok(!lines().includes(both))
-  await click('Clients'); await click('Projects'); await reply(dual, '/machines', { machines })
-  assert.deepEqual(reads(), [...pair, ...pair])
+  // A return to the tab: the answer of lab is old, and the request to box still runs (12.99).
+  await click('Clients'); later(); await click('Projects'); await reply(dual, '/machines', { machines })
+  await reply(dual, '/projects?cards=true', { projects: [w('widgets', 'acme')] })
+  assert.deepEqual(reads(), [...pair, pair[1]])
   await click('Refresh', 0)
-  await reply(dual, '/projects?cards=false', { projects: [w('widgets', 'acme')] })
+  await reply(dual, '/projects?cards=true', { projects: [w('widgets', 'acme')] })
   await reply(dual, '/machines', { machines })
-  assert.deepEqual(reads(), [...pair, ...pair, ...pair])
-  await reply(dual, lab, owned); await reply(dual, box, owned); await reply(dual, box, owned)
+  assert.deepEqual(reads(), [...pair, pair[1], ...pair])
+  await reply(dual, lab, owned); await reply(dual, box, owned)
   assert.ok(!lines().includes(both))
   await reply(dual, lab, owned)
   await reply(dual, box, { machine: 'box', ok: false, projects: [], error: 'Private diagnostic.' })
@@ -2681,7 +2690,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.deepEqual(posts(dual), [['POST', ownerPath, { owner: 'lab' }]])
   const remote = w('widgets', 'acme', { owner: 'lab' })
   await reply(dual, ownerPath, { project: remote, warnings: [warning] })
-  await reply(dual, '/projects?cards=false', { projects: [remote] })
+  await reply(dual, '/projects?cards=true', { projects: [remote] })
   line(warning)
   assert.ok(!lines().includes(both) && hasButton(bring))
   assert.ok(findAll('span').map(textOf).includes('Runs on lab'))
@@ -2700,14 +2709,14 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   refused(busy)
   await reload(behind, 'local', owned)
   refused(busy); line(both)
-  await click('Clients'); await click('Projects'); await reply(behind, path, old)
+  await click('Clients'); later(); await click('Projects'); await reply(behind, path, old)
   refused(busy)
   await click('Continue'); await reply(behind, path, old); await refuse(behind, unsaved)
   refused(unsaved)
   await answer(behind, path, old)
   refused(unsaved)
   await reload(behind, 'local', owned)
-  await click('Close'); await click('Clients'); await click('Projects'); await reply(behind, path, old)
+  await click('Close'); await click('Clients'); later(); await click('Projects'); await reply(behind, path, old)
   assert.ok(!lines().includes(unsaved) && !hasButton('Continue'))
   await click('The move stopped. Show it'); refused(unsaved)
   await click('Continue'); await reply(behind, path, old); await refuse(behind, failed.message)
@@ -2719,7 +2728,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click(move); await click(show); await reply(first, path, empty)
     await click(ask); await click('Confirm'); await reply(first, path, file); await refuse(first, unsaved); await reply(first, path, file)
     refused(unsaved)
-    await click('Clients'); await click('Projects'); await reply(first, path, file)
+    await click('Clients'); later(); await click('Projects'); await reply(first, path, file)
     refused(unsaved)
   }
   const choice = written(failed)
@@ -2753,7 +2762,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         await reply(named, where, { slug, state: 'none' })
         line('Check both machines: running')
         await reply(named, where, { ...result, slug, from: owner, to: other, warnings })
-        await reply(named, '/projects?cards=false', { projects: [w(slug, slug, { owner: other })] })
+        await reply(named, '/projects?cards=true', { projects: [w(slug, slug, { owner: other })] })
         assert.ok(findAll('span').map(textOf).includes('Runs on ' + to))
         const report = [`${slug} runs on ${to} now.`, ...warnings, `Restart the gateway of ${from}.`, `Restart the gateway of ${to}.`]
         assert.deepEqual(lines().filter(t => [...report, warning].includes(t)), report)
@@ -2767,7 +2776,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await answer(twin, lab, { ...owned, projects: [{ slug, owned: true }] })
     const shown = w(slug, slug, { owner: 'lab' })
     await reply(twin, '/projects/' + slug + '/owner', { project: shown, warnings: [warning] })
-    await reply(twin, '/projects?cards=false', { projects: [shown] })
+    await reply(twin, '/projects?cards=true', { projects: [shown] })
     line(warning); assert.ok(hasButton(bring))
   }
 }
@@ -2779,6 +2788,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const machines = [{ id: 'lab', label: 'Lab' }, { id: 'box', label: 'Box' }]
   const HOLD = Symbol('no answer yet')
   const offline = () => new Error('Hermes gateway unavailable')
+  const noList = async h => { for (const cards of ['true', 'false']) await fail(h, '/projects?cards=' + cards, offline()) }
   const refusal = detail => new Error('409: ' + JSON.stringify({ detail }))
   const none = { slug: 'widgets', state: 'none' }
   const result = (from, to, more = {}) => ({ slug: 'widgets', from, to, dryRun: false, pushed: [], warnings: ['One warning.'],
@@ -2798,7 +2808,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     if (where.startsWith('/projects?')) return { projects }
     if (where === '/machines') return world.machines instanceof Error || world.machines === HOLD ? world.machines : { machines: world.machines }
     if (where === path) return world.move
-    if (where === '/projects/widgets/remote') return { ok: true, cards: [], counts: {}, fetchedAt: null }
+    if (where.startsWith('/projects/widgets/remote')) return { ok: true, cards: [], counts: {}, fetchedAt: null }
     const asked = /^\/machines\/(.*)\/projects$/.exec(where)
     if (!asked) return { clients: CLIENTS, settings: SETTINGS, ideas: [], ...CHANNELS, session: null }
     const owned = world.owns[asked[1]]
@@ -3003,11 +3013,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // Two projects ask one machine. The answer to the first end is older than the second end, so it counts for the first one only.
     const h = makeCtx(); mountRoot(h)
     const pair = { projects: ['one', 'two'].map(slug => w(slug, slug)) }
-    await reply(h, '/projects?cards=false', pair); await reply(h, '/machines', { machines: [machines[0]] })
+    await reply(h, '/projects?cards=true', pair); await reply(h, '/machines', { machines: [machines[0]] })
     const says = owned => ({ machine: 'lab', ok: true, projects: ['one', 'two'].map(slug => ({ slug, owned })), error: null })
     const lab = () => h.calls.filter(c => c.path === '/machines/lab/projects')
     await reply(h, '/projects/one/transfer', { ...file(out_, 'release', 'stopped'), slug: 'one' })
-    while (pending(h, '/projects?cards=false')) await reply(h, '/projects?cards=false', pair)
+    while (pending(h, '/projects?cards=true')) await reply(h, '/projects?cards=true', pair)
     const failed = { ...file(out_, 'release', 'stopped'), slug: 'two' }
     // The row of `two` reads its state only now. Its end is new, and the request for `one` runs.
     const asked = lab().length
@@ -3271,7 +3281,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const h = await open(world)
       const reads = () => h.calls.filter(c => c.path === path && c.options.method === 'GET' && !c.done)
       world.move = HOLD
-      for (let n = 0; n < 2; n++) { await click('Clients'); await click('Projects'); await serve(h, world) }
+      for (let n = 0; n < 2; n++) await refresh(h, world) // a return to the tab starts no second read (12.99)
       const [first, second] = reads()
       second.resolve(file(out_, 'push', 'failed')); await settle(); first.resolve(none); await settle()
       is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
@@ -3333,7 +3343,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const world = worldOf('lab', none, { lab: null, box: false })
       const h = await open(world); await click('Refresh')
       world.move = file(in_, 'release', 'stopped'); await reply(h, path, world.move)
-      await reply(h, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner: 'lab' })] })
+      await reply(h, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner: 'lab' })] })
       world.owner = 'local'; await serve(h, world)
       is([at('release', 'stopped'), BACK, TR], [CONTINUE, CLOSE])
       await click(CONTINUE); await serve(h, world)
@@ -3424,7 +3434,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const store = new Map(), world = worldOf('local', none, { lab: false })
     const h = await open(world, { store }); await click('Ideas')
     world.move = doneOut; world.owner = 'lab'; world.owns.lab = true; store.set('closedMoves', JSON.stringify([['widgets', doneOut.at]]))
-    await click('Projects'); await serve(h, world); is([], [BRING])
+    later(); await click('Projects'); await serve(h, world); is([], [BRING])
   }
   {
     // The text on a choice that changed nothing goes away with the next Refresh.
@@ -3446,7 +3456,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await open(world); is([T2('box')], [MOVE, RUN_ON('box'), RUN_HERE])
     await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm'); await serve(h, world)
     world.move = file(out_, 'push', 'failed'); await settlePost(h, refusal('projects.py: step push failed on the source machine: x'))
-    await fail(h, '/projects?cards=false', offline()); await serve(h, world)
+    await noList(h); await serve(h, world)
     is([at('push', 'failed'), BACK, PUSH(HERE), T2('box')], [CONTINUE, CLOSE, RUN_ON('box'), RUN_HERE])
   }
   {
@@ -3454,7 +3464,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const world = worldOf('local', none, { lab: false, box: false })
     const h = await open(world); is([], [MOVE])
     world.owns.lab = true; const before = h.calls.length
-    await click('Refresh'); await fail(h, '/projects?cards=false', offline()); await serve(h, world)
+    await click('Refresh'); await noList(h); await serve(h, world)
     const asked = h.calls.slice(before).map(c => c.path)
     for (const id of ['lab', 'box']) assert.equal(asked.filter(p => p === `/machines/${id}/projects`).length, 1, id + ' is asked once')
     is([T2('lab')], [MOVE, ...both], 'the registry cannot be read')
@@ -3593,7 +3603,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const slugs = ['one', 'two', 'three', 'four']
     const h = makeCtx(); mountRoot(h)
     const world = worldOf('local', none)
-    const first = h.calls.find(c => c.path === '/projects?cards=false')
+    const first = h.calls.find(c => c.path === '/projects?cards=true')
     first.resolve({ projects: slugs.map(slug => w(slug, 'acme')) }); await settle()
     await reply(h, '/machines', { machines })
     for (const slug of slugs) await reply(h, `/projects/${slug}/transfer`, { ...file(in_, 'release', 'done'), slug })
@@ -3626,9 +3636,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // The same, but the page reads an old registry while the state is new already. It reads the registry once more after that.
     const world = worldOf('local', none, { lab: true })
     const h = await open(world); await click('Refresh')
-    await reply(h, path, doneOut); assert.ok(pending(h, '/projects?cards=false'))
-    await reply(h, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner: 'local' })] })
-    assert.ok(pending(h, '/projects?cards=false'))
+    await reply(h, path, doneOut); assert.ok(pending(h, '/projects?cards=true'))
+    await reply(h, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner: 'local' })] })
+    assert.ok(pending(h, '/projects?cards=true'))
     world.move = doneOut; world.owner = 'lab'; await serve(h, world)
     is(['widgets runs on lab now.', `Finished at ${doneOut.at}.`, GATE(HERE), GATE('lab')], [CLOSE])
   }
