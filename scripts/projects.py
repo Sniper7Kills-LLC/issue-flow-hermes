@@ -1914,12 +1914,12 @@ def unbind_channel(home, slug, channel, keep_route=False, ignore=None):
     old = read_config_text(config)
     done = {"route": False, "channelPrompt": False, "freeResponse": False}
     try:
-        if ignore is not None and free_change(home, channel, ignore, IGNORED_LIST):
-            done["ignored"] = True
         if not keep_route:
             done["route"] = route_change(home, route_name(slug), None)
         done["channelPrompt"] = prompt_remove(home, channel)
         done["freeResponse"] = free_change(home, channel, False)
+        if ignore is not None and free_change(home, channel, ignore, IGNORED_LIST):
+            done["ignored"] = True
     except ProjectsError as error:
         put_back(config, old)
         raise ProjectsError(put_back_text(error))
@@ -3876,11 +3876,18 @@ def change_owner(home, settings, data, entry, owner):
         change = bind_channel(home, settings, entry, guild)
     elif channel:
         # The bot of this machine can be the one of the owner, and without a route it answers with the default profile.
-        if not entry.get("discordIgnored") and channel not in free_ids(free_read(home, IGNORED_LIST), IGNORED_LIST):
-            # Before the list: after a failure in between, the entry must still say who put the channel there.
+        noted = not entry.get("discordIgnored") and channel not in free_ids(free_read(home, IGNORED_LIST), IGNORED_LIST)
+        if noted:
+            # Before the list: when the run ends in between, the entry must still say who put the channel there.
             entry["discordIgnored"] = True
             write_json_atomic(registry_path(home), data)
-        change = unbind_channel(home, entry["slug"], channel, ignore=True if entry.get("discordIgnored") else None)
+        try:
+            change = unbind_channel(home, entry["slug"], channel, ignore=True if entry.get("discordIgnored") else None)
+        except ProjectsError:
+            if noted:                           # config.yaml was put back
+                del entry["discordIgnored"]
+                write_json_atomic(registry_path(home), data)
+            raise
     if clone:
         write_local_file(path, entry["board"], entry.get("notifyTarget"), owner)
         ensure_excluded(path)
