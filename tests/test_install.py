@@ -4907,9 +4907,9 @@ class TrackerReadGuardBase(RecordBase):
         return [self.guard_entry(PM)] * (role == PM) + [self.read_entry(role)]
 
     def write(self, role, hooks):
-        self.config(role).write_text("model: m\nhooks:\n  pre_tool_call: %s\n" % json.dumps(hooks))
-        if role == PM:
-            self.set_plugins(enabled=[CHANNELS])
+        # The fake writes a changed list as the last lines, so the list stands there from the start.
+        plugins = "plugins.enabled: %s\n" % json.dumps([CHANNELS]) if role == PM else ""
+        self.config(role).write_text("model: m\n%shooks:\n  pre_tool_call: %s\n" % (plugins, json.dumps(hooks)))
 
     def without(self, role):
         """The profile as a version before this guard left it."""
