@@ -86,6 +86,8 @@ policy refuses the check, or it cannot run here, go on, too. Then write `Not run
 on the tracking issue. The batch pull request gets it when it opens (SKILL.md, Stage C2 step 1). Without
 a batch, write the line on the pull request of the issue.
 
+When the batch pull request is open already, write the line into its body, too.
+
 When a criterion demands the check, use
 [A proof that cannot run here](#a-proof-that-cannot-run-here).
 
@@ -177,8 +179,8 @@ The proof is an operator step with an issue of its own. Work in this order:
   `Write the result here. It belongs to issue #<m>.`
 - Take the criterion out of the member. Its issue names the new one.
 - Write `Not run: <step>, see #<m>.` in a comment on the tracking issue. The batch pull request gets it
-  when it opens (SKILL.md, Stage C2 step 1). Without a batch, write the line on the pull request of the
-  issue.
+  when it opens (SKILL.md, Stage C2 step 1). When the batch pull request is open already, write the line
+  into its body, too. Without a batch, write the line on the pull request of the issue.
 - Archive the card of each old check. Then check the rest of the member again at the same commit.
 - With two checks, run both again. `cards.py merge` refuses two checks with a different number of
   criteria. So no old verdict stays here.

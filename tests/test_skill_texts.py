@@ -1862,6 +1862,28 @@ class PmRunRules2Test(TextCase):
             "place of CI.",
             "The *Hard rules* of the PM skill have the one exception, for a CI that never ran."])
 
+    def test_leftover_7_findings_can_go_back_to_a_blocked_card(self):
+        # `cards.py rework` needs `review`, and a card whose CI never ran is `blocked`.
+        back = between(self.skill, "  **Anything that goes back to the worker**",
+                       "  **Escalation to the strong tier.**")
+        self.assert_rules(back, [
+            "The card must be in `review` (exit 2 otherwise). When the card is `blocked`, send the "
+            "findings with `cards.py answer` and `--status status:in-review`.",
+        ])
+        row = next(line for line in self.contract.splitlines() if line.startswith("| 7 | \"Never merge"))
+        self.assertIn("When the card is `blocked`, send the findings with `cards.py answer` and "
+                      "`--status status:in-review`.", row)
+
+    def test_a_late_member_writes_its_line_into_an_open_batch_pull_request(self):
+        sentence = "When the batch pull request is open already, write the line into its body, too."
+        for title in ("### A check of the whole package", "## A proof that cannot run here"):
+            with self.subTest(title=title):
+                self.assert_rules(self.reference("criteria.md", title), [sentence])
+        rules = between(self.contract, "**Behaviour.**", "**Exact texts.**")
+        for start in ("| 1 | ", "| 6 | "):
+            with self.subTest(row=start):
+                self.assertIn(sentence, next(line for line in rules.splitlines() if line.startswith(start)))
+
     def test_the_other_files_follow_the_leftovers_1_and_6(self):
         self.assert_rules(read("spec-to-issues/SKILL.md"), [
             "The PM moves a feature to `built` at the gate of the batch that closes its last issue."])
