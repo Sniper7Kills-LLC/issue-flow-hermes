@@ -41,6 +41,11 @@
     return value === null || value === undefined || value === "" ? "-" : String(value);
   }
 
+  // A copy without a prototype: a name from outside, such as `constructor`, finds no inherited member (contract 12.102).
+  function named(values) {
+    return Object.assign(Object.create(null), values);
+  }
+
   function Field(props) {
     return h("div", { className: "ifp-field" },
       h(C.Label, { htmlFor: props.id }, props.label),
@@ -125,12 +130,12 @@
   }
 
   function CardCounts(props) {
-    var cards = props.cards;
     // The board of a project on another machine is not read here.
     if (props.owner) return h("span", { className: "text-muted-foreground" }, "on " + props.owner);
-    if (cards === null || cards === undefined) {
+    if (props.cards === null || props.cards === undefined) {
       return h("span", { className: "text-muted-foreground" }, "unavailable");
     }
+    var cards = named(props.cards);
     var names = Object.keys(cards).sort();
     if (!names.length) return h("span", { className: "text-muted-foreground" }, "no cards");
     return h("div", { className: "ifp-badges" }, names.map(function (name) {
@@ -141,7 +146,8 @@
   function UsagePanel(props) {
     var report = props.report;
     var total = report.total || {};
-    var roles = Object.keys(report.byRole || {}).sort();
+    var byRole = named(report.byRole);
+    var roles = Object.keys(byRole).sort();
     function money(value) { return "$" + Number(value || 0).toFixed(2); }
     return h("div", { className: "ifp-panel" },
       h("div", { className: "ifp-row" },
@@ -157,7 +163,7 @@
             return h("th", { key: name }, name);
           }))),
         h("tbody", null, roles.map(function (role) {
-          var row = report.byRole[role];
+          var row = byRole[role];
           return h("tr", { key: role },
             h("td", null, role), h("td", null, row.runs), h("td", null, row.requests),
             h("td", null, row.inputTokens), h("td", null, row.outputTokens), h("td", null, money(row.costUsd)));
@@ -314,7 +320,7 @@
 
     useEffect(function () { load(); }, [load]);
 
-    var groups = {};
+    var groups = named();
     (projects || []).forEach(function (p) {
       (groups[p.client] = groups[p.client] || []).push(p);
     });
