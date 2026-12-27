@@ -520,6 +520,12 @@ channel already, enable the plugin, start the gateway, and run
 that you moved to another project stays there. The project list of the classic side bar does not show Discord chats, filed
 or not.
 
+A project channel says how it works. `add` and `set --discord-channel` set the channel topic, which names the project, its
+client and the PM. They also post and pin one message that says how to start a side topic or a new conversation, and where
+the issues are. For this the bot needs **Manage Channels** and **Pin Messages** in the channel. A topic that a person wrote
+stays. After a change of a Discord setting, or after you enable the plugin `issue-flow-channels`, run
+`python3 ~/.hermes/issue-flow/projects.py discord describe --all` to bring the topics and messages up to date.
+
 #### What to do after a project is added
 
 ![A project row with its next step](docs/images/projects-next-step.png)

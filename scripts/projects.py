@@ -27,6 +27,7 @@
                     [--discord-category ID] [--data-dir DIR] | set --slug S ... | remove --slug S
     projects.py [--hermes-home DIR] discord channels | create-channel --name N
                     [--category ID | --client C] [--topic T] | file-chats --slug S
+                    | describe (--slug S | --all) [--force]
     projects.py [--hermes-home DIR] github owners
     projects.py [--hermes-home DIR] spec show --slug S | page --slug S --path P
                     | comment --slug S --page P [--section ID] --text T [--author A]
@@ -94,6 +95,10 @@ opened read-only (`mode=ro`, one SELECT, a busy file is retried for 2 seconds): 
 `discord file-chats` (contract 12.83) files the chats of a project's channel and of its threads under its Hermes
 project. It reads the same database read-only. The gateway writes, through a command of the plugin issue-flow-channels.
 `add` and `set --discord-channel` do the same for the chats that are there.
+
+`discord describe` (contract 12.84) sets the topic of a project's channel, and posts and pins one message that says how
+the channel works. `add` and `set --discord-channel` do the same. `set` to another channel or to none, and `remove`,
+unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`.
 
 The Discord token is the environment variable DISCORD_BOT_TOKEN of this process, else the line
 DISCORD_BOT_TOKEN= of `<hermes home>/.env` (the file the gateway takes it from; a gateway that serves
@@ -1215,15 +1220,20 @@ def channel_chats(home, settings, channel):
             if channel in (str(place or ""), str(parent(origin) or ""))]
 
 
-def need_filing(home, settings):
-    """Refuse when the PM profile cannot file a chat now. Both calls only read, and neither starts a gateway."""
+def channels_plugin_enabled(home, settings):
+    """Whether the plugin issue-flow-channels is enabled in the PM profile. The call only reads."""
     env = config_env(pm_profile_home(home, settings))
     listed = run([hermes_bin(), "plugins", "list", "--json", "--user"], env=env).stdout
     try:
-        enabled = any(p["name"] == CHANNELS_PLUGIN and p["status"] == "enabled" for p in json.loads(listed))
+        return any(p["name"] == CHANNELS_PLUGIN and p["status"] == "enabled" for p in json.loads(listed))
     except (ValueError, KeyError, TypeError):
-        enabled = False                     # without any plugin, Hermes prints a sentence
-    if not enabled:
+        return False                        # without any plugin, Hermes prints a sentence
+
+
+def need_filing(home, settings):
+    """Refuse when the PM profile cannot file a chat now. Both calls only read, and neither starts a gateway."""
+    env = config_env(pm_profile_home(home, settings))
+    if not channels_plugin_enabled(home, settings):
         raise ProjectsError(f"the plugin {CHANNELS_PLUGIN} is not enabled in the profile {settings['pmProfile']}")
     # `run` gives it no input, so it names the gateway of the profile and ends.
     if run([hermes_bin(), "gateway", "tickets", "--serve"], env=env, check=False).returncode != 0:
@@ -1916,10 +1926,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _HOME = None  # the Hermes home of this run, set in main(); where the token's fallback file is
 
 
-def discord_token(required=True):
-    """The bot token: the environment variable, else the DISCORD_BOT_TOKEN line of <home>/.env."""
-    token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
-    if not token and _HOME is not None:
+def env_value(name):
+    """A variable of the gateway: of this process, else its line in <home>/.env; an empty text when neither has it."""
+    found = os.environ.get(name, "").strip()
+    if not found and _HOME is not None:
         try:
             lines = (Path(_HOME) / ".env").read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
@@ -1928,11 +1938,17 @@ def discord_token(required=True):
             line = line.strip()
             if line.startswith("export "):
                 line = line[7:].lstrip()
-            if line.startswith("DISCORD_BOT_TOKEN="):
+            if line.startswith(f"{name}="):
                 value = line.split("=", 1)[1].strip()
                 if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
                     value = value[1:-1]
-                token = value.strip()
+                found = value.strip()
+    return found
+
+
+def discord_token(required=True):
+    """The bot token: the environment variable, else the DISCORD_BOT_TOKEN line of <home>/.env."""
+    token = env_value("DISCORD_BOT_TOKEN")
     if not token and required:
         raise ProjectsError("no Discord bot token: DISCORD_BOT_TOKEN is not in the environment of this process "
                             "and not in the .env file of the Hermes home")
@@ -1947,9 +1963,18 @@ def _discord_message(body):
     return str(message)[:200] if message else "no details"
 
 
-def discord_request(method, path, payload=None):
+class DiscordRefused(ProjectsError):
+    """A call of a step that did not work. `status` is the HTTP status, or the class of the error."""
+
+    def __init__(self, status):
+        super().__init__(f"Discord refused the call: {status}")
+        self.status = status
+
+
+def discord_request(method, path, payload=None, step=False):
     """One Discord REST call; the JSON answer. A 429 is retried once after the wait Discord names
-    (at most RATE_LIMIT_WAIT_MAX seconds). The token appears in the request header only."""
+    (at most RATE_LIMIT_WAIT_MAX seconds). With `step`, nothing is waited for or retried, and a failure
+    is a DiscordRefused without any text of the answer. The token appears in the request header only."""
     token = discord_token()
     base = (os.environ.get("ISSUE_FLOW_DISCORD_API") or DISCORD_API).rstrip("/")
     opener = urllib.request.build_opener(_NoRedirect)
@@ -1967,6 +1992,8 @@ def discord_request(method, path, payload=None):
                 return json.loads(response.read().decode("utf-8") or "null")
         except urllib.error.HTTPError as error:
             status = error.code
+            if step:
+                raise DiscordRefused(status)
             body = error.read().decode("utf-8", "replace")
             if status == 429:
                 try:
@@ -1988,7 +2015,9 @@ def discord_request(method, path, payload=None):
                          "Send Messages there")
                 fail("the bot lacks the Manage Channels permission in this server")
             fail(f"Discord answered HTTP {status}: {_discord_message(body)}")
-        except (urllib.error.URLError, OSError, ValueError) as error:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
+            if step:
+                raise DiscordRefused(type(error).__name__)
             fail(f"cannot reach Discord: {getattr(error, 'reason', error)}")
 
 
@@ -2092,6 +2121,298 @@ def cmd_discord_create_channel(home, args):
         if json.dumps(data["clients"], sort_keys=True) != before:
             write_json_atomic(registry_path(home), data)
     return {"channel": out["channel"], "created": out["created"]}
+
+
+# ---- the topic and the pinned message of a project channel (contract 12.84) -----------------
+
+GUIDE_TOPIC_MAX = 1024
+GUIDE_MESSAGE_MAX = 2000
+GUIDE_HEAD = "**How this channel works**"
+GUIDE_MENTIONS = {
+    "thread": "**A side topic:** name the bot. It opens a thread with a conversation of its own. The thread does not "
+              "know what was said here. In it you do not need to name the bot.",
+    "plain": "**A side topic:** open a thread yourself. It is a conversation of its own and does not know what was "
+             "said here.",
+    "each": "**Each message** opens a thread with a conversation of its own.",
+    "named": "**Name the bot,** and it opens a thread with a conversation of its own. In it you do not need to name "
+             "the bot.",
+}
+GUIDE_STAYS = "the topic of the channel of {} was written by a person and stays; --force replaces it"
+
+
+def guide_name(text):
+    """The name of a project or a client as one line that Discord reads as plain text."""
+    text = re.sub(r"([\\`*_~|\[\]>])", r"\\\1", " ".join(str(text).split()))
+    # A zero-width space ends `@everyone`, `<@1>`, `<#1>` and `<:name:1>`. A backslash does not end each of them.
+    return text.replace("<", "<\u200b").replace("@", "@\u200b")
+
+
+def discord_length(text):
+    """The length in UTF-16 code units. It is never below the count of characters, so no limit is passed."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def discord_cut(text, limit):
+    """The start of the text in at most `limit` UTF-16 code units, with no half character."""
+    return text.encode("utf-16-le")[:2 * limit].decode("utf-16-le", "ignore")
+
+
+def guide_texts(project, client, case, address):
+    """(topic, message) of the channel in the case `thread`, `plain`, `each` or `named`."""
+    name = guide_name(project)
+    head = f"{name} ({guide_name(client)})" if client else name
+    topic = f"{head}: the PM of this project answers here."
+    if case in ("thread", "named"):
+        topic += " Name the bot to start a thread."
+    if discord_length(topic) > GUIDE_TOPIC_MAX:
+        cut = discord_cut(topic, GUIDE_TOPIC_MAX + 1)
+        topic = (cut.rsplit(" ", 1)[0] if " " in cut else discord_cut(cut, GUIDE_TOPIC_MAX)).rstrip("\\")
+    message = guide_message_text(name, case, address)
+    if discord_length(message) > GUIDE_MESSAGE_MAX:     # the line about the work goes first
+        message = guide_message_text(name, case, None)
+        over = discord_length(message) - GUIDE_MESSAGE_MAX
+        if over > 0:
+            name = discord_cut(name, discord_length(name) - over).rstrip("\\")
+            message = guide_message_text(name, case, None)
+    return topic, message
+
+
+def guide_message_text(name, case, address):
+    """The message with this name of the project, at any length."""
+    first = (f"The PM of {name} answers here when you name the bot." if case == "named" else
+             f"The PM of {name} answers each message here. You do not need to name the bot.")
+    lines = [GUIDE_HEAD, "", first, "- " + GUIDE_MENTIONS[case],
+             "- **A reply** stays in this conversation.",
+             "- **A new start:** send `/new`. The new conversation does not know the old one. A pause or a restart "
+             "ends nothing.",
+             "- **The unattended run** of this project is another conversation. It reads the issues and the board. "
+             "A decision from here reaches it when the PM has written it on the issue."]
+    if address:
+        lines.append(f"- **The work** is here: {address}")
+    return "\n".join(lines)
+
+
+def issues_address(entry):
+    """The web address of the issues of the project, or None. It never has the user part of a URL."""
+    forge = entry.get("forge") or {}
+    owner, repo = forge.get("owner"), forge.get("repo")
+    if not owner or not repo:
+        return None
+    path = Path(str(entry.get("path")))
+    try:
+        host = (json.loads((path / ".issue-flow.json").read_text(encoding="utf-8")).get("forge") or {}).get("host")
+    except (OSError, ValueError, AttributeError):
+        host = None
+    url = (origin_url(path) if path.is_dir() else None) or ""
+    if not host and re.match(r"^https?://", url, re.I):
+        host = url                              # the web address of the forge, with its port
+    if not host and forge.get("type") == "github":
+        host = "github.com"                     # the host of an SSH address can be an alias of this machine
+    if not host and "." in remote_host(url):
+        host = remote_host(url)                 # a name without a dot is an alias or a name of the local network
+    host = str(host or "")
+    parts = urlsplit(host if "://" in host else "https://" + host)
+    if not parts.hostname:
+        return None
+    scheme = "http" if parts.scheme.lower() == "http" else "https"
+    return f"{scheme}://{parts.netloc.rpartition('@')[2]}/{owner}/{repo}/issues"
+
+
+def guide_case(home, settings, channel):
+    """The case of the channel, from the settings in force. The environment of the gateway wins over config.yaml."""
+    listed = env_value("DISCORD_FREE_RESPONSE_CHANNELS") or free_read(home)
+    if channel not in free_ids(listed):
+        return "named"
+    each = env_value("DISCORD_FREE_RESPONSE_AUTO_THREAD") or config_get_json(home, "discord.free_response_auto_thread")[1]
+    if str(each).strip().lower() in ("true", "1", "yes", "on"):
+        return "each"
+    return "thread" if channels_plugin_enabled(home, settings) else "plain"
+
+
+@contextmanager
+def guide_lock(home):
+    """One run at a time reads, writes and stores a topic and a message, so a channel never gets two messages.
+
+    Take it before the registry lock, never inside it.
+    """
+    directory = registry_path(home).parent
+    directory.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(directory / "discord-guide.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def write_guide(channel, slug, topic, message, stored, force, keep):
+    """Bring the topic, the message and the pin of one channel up to date, each step on its own.
+
+    `keep` stores a `discordGuide`. It is called right after a post, so a run that ends in the next step loses no id.
+
+    Returns (output, the failures that give exit code 1, the new value of `discordGuide` or None).
+    """
+    out = {"slug": slug, "topic": "unchanged", "message": "unchanged", "pinned": False, "warnings": []}
+    failed = []
+    stored_topic, message_id = stored.get("topic"), stored.get("message")
+    new_topic = stored_topic
+
+    def refused(text, error, right=None, fails=True):
+        text = f"{text}: the bot needs the right {right}" if right and error.status == 403 else f"{text}: {error.status}"
+        out["warnings"].append(text)
+        if fails:
+            failed.append(text)
+
+    where = f"/channels/{channel}"
+    step = None
+    try:
+        current = discord_request("GET", where, step=True).get("topic") or ""
+        if current == topic:
+            new_topic = topic       # ours, also without a stored one: a run can stop between the write and the entry
+        elif current and current != stored_topic and not force:
+            out["topic"] = "kept"
+            out["warnings"].append(GUIDE_STAYS.format(slug))
+        else:
+            step = "PATCH"
+            discord_request("PATCH", where, {"topic": topic}, step=True)
+            out["topic"], new_topic = "written", topic
+    except DiscordRefused as error:
+        out["topic"] = "failed"
+        # A bot without Manage Channels is a normal setup: that one warning is no failure of the command.
+        right = step == "PATCH" and error.status == 403
+        refused(f"the topic of the channel of {slug} was not set", error,
+                "Manage Channels" if right else None, fails=not right)
+
+    body = {"content": message, "allowed_mentions": {"parse": []}}
+    found, unknown = None, False
+    try:
+        if message_id:
+            try:
+                found = discord_request("GET", f"{where}/messages/{message_id}", step=True)
+            except DiscordRefused as error:
+                if error.status != 404:
+                    unknown = True      # it can be there, so no second one is posted
+                    raise
+                message_id = None
+        if found is None:
+            message_id = str(discord_request("POST", f"{where}/messages", body, step=True)["id"])
+            out["message"] = "posted"
+            keep({"message": message_id, "topic": new_topic})
+        elif found.get("content") != message:
+            discord_request("PATCH", f"{where}/messages/{message_id}", body, step=True)
+            out["message"] = "edited"
+    except DiscordRefused as error:
+        out["message"] = "failed"
+        refused(f"the message of {slug} was not posted", error)
+
+    if message_id:
+        try:
+            if unknown or not (found or {}).get("pinned"):
+                discord_request("PUT", f"{where}/messages/pins/{message_id}", step=True)
+            out["pinned"] = True
+        except DiscordRefused as error:
+            refused(f"the message of {slug} was not pinned", error, "Pin Messages")
+
+    guide = {"message": message_id, "topic": new_topic} if message_id or new_topic else None
+    return out, failed, guide
+
+
+def describe_project(home, slug, force=False):
+    """`discord describe` for one project: (output, the failures that give exit code 1, the entry)."""
+    settings = load_settings(home)[1]
+    with guide_lock(home):
+        data = load_registry(home)
+        entry = find(data, slug)
+        need_owner(entry)
+        channel = entry.get("discordChannel")
+        if not channel:
+            raise ProjectsError(f"{slug} has no Discord channel")
+        need_pm_profile(home, settings)
+        discord_token()                         # before any call
+        client = next((c.get("name") for c in data["clients"] if c.get("slug") == entry.get("client")), None)
+        topic, message = guide_texts(entry["slug"], client or entry.get("client"),
+                                     guide_case(home, settings, channel), issues_address(entry))
+        def keep(guide):
+            with registry_lock(home):
+                data = load_registry(home)
+                entry = find(data, slug)
+                if entry.get("discordChannel") == channel and entry.get("discordGuide") != guide:
+                    if guide:
+                        entry["discordGuide"] = guide
+                    else:
+                        del entry["discordGuide"]
+                    write_json_atomic(registry_path(home), data)
+                return entry
+
+        out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force, keep)
+        entry = keep(guide)
+    return out, failed, entry
+
+
+def cmd_discord_describe(home, args):
+    if not args.all:
+        out, failed, _ = describe_project(home, args.slug, args.force)
+        if failed:
+            raise PartialFailure("; ".join(failed), out)
+        return out
+    rows, failed = [], []
+    for entry in load_registry(home)["projects"]:
+        if not entry.get("discordChannel") or owner_of(entry) != "local":
+            continue
+        slug = entry["slug"]
+        try:
+            row, errors, _ = describe_project(home, slug, args.force)
+        except ProjectsError as error:
+            row = {"slug": slug, "topic": "failed", "message": "failed", "pinned": False, "warnings": [str(error)]}
+            errors = [f"{slug}: {error}"]
+        rows.append(row)
+        failed += errors
+    if failed:
+        raise PartialFailure("; ".join(failed), {"projects": rows})
+    return {"projects": rows}
+
+
+def describe_bound(home, out):
+    """Describe the channel after `add` or `set` bound it. What stops that is a warning in `out`."""
+    try:
+        row, _, out["project"] = describe_project(home, out["project"]["slug"])
+        warnings = row["warnings"]
+    except ProjectsError as error:
+        warnings = [str(error)]
+    if warnings:
+        out["warnings"] = [*out.get("warnings", []), *warnings]
+    return out
+
+
+def retire_guide(channel, slug, guide):
+    """Unpin the message of a channel that the project leaves, and empty the topic that is still ours.
+
+    Returns the warnings. The message stays in the channel. The caller holds the guide lock.
+    """
+    warnings = []
+
+    def refused(text, error, right):
+        if error.status != 404:                 # what is gone needs nothing
+            warnings.append(f"{text}: the bot needs the right {right}" if error.status == 403
+                            else f"{text}: {error.status}")
+
+    if not channel or not guide:
+        return warnings
+    try:
+        if guide.get("message"):
+            try:
+                discord_request("DELETE", f"/channels/{channel}/messages/pins/{guide['message']}", step=True)
+            except DiscordRefused as error:
+                refused(f"the message of {slug} was not unpinned", error, "Pin Messages")
+        if guide.get("topic"):
+            try:
+                if discord_request("GET", f"/channels/{channel}", step=True).get("topic") == guide["topic"]:
+                    discord_request("PATCH", f"/channels/{channel}", {"topic": ""}, step=True)
+            except DiscordRefused as error:
+                refused(f"the topic of the channel of {slug} was not emptied", error, "Manage Channels")
+    except ProjectsError as error:              # no token
+        warnings.append(str(error))
+    return warnings
 
 
 # ---- clients --------------------------------------------------------------------------------
@@ -3216,8 +3537,10 @@ def cmd_add(home, args):
         try:
             if args.clone or url:
                 created["clone"] = clone_repository(args.clone or url, path)
+            guide = getattr(args, "guide", None)    # only a transfer: the message that the channel has already
             result = finish_add(home, data, settings, slug, client, path, board, channel, notify, created,
-                                args.discord_name or slug if args.discord_create else None)
+                                args.discord_name or slug if args.discord_create else None,
+                                {"discordGuide": guide} if guide else None)
         except ProjectsError as error:
             if url:
                 raise ProjectsError(f"{error}; the GitHub repository {owner}/{name} was created and is left as it is"
@@ -3227,8 +3550,10 @@ def cmd_add(home, args):
                 raise ProjectsError(f"{error}; the clone at {path} was left in place, "
                                     "run the same command again to continue")
             raise
-    # Without the lock: each chat is one call of Hermes.
-    return file_bound_chats(home, settings, result) if result["project"]["discordChannel"] else result
+    # Without the lock: each chat is one call of Hermes, and the channel is some calls of Discord.
+    if not result["project"]["discordChannel"]:
+        return result
+    return describe_bound(home, file_bound_chats(home, settings, result))
 
 
 def refuse_used_folder(path):
@@ -3326,52 +3651,57 @@ def cmd_set(home, args):
         raise ProjectsError("nothing to change: give --client, --discord-channel or --notify-target")
     settings = load_settings(home)[1]
     warnings, changes = [], []
-    with registry_lock(home):
-        data = load_registry(home)
-        entry = find(data, args.slug)
-        if args.owner is not None:
-            return change_owner(home, settings, data, entry, args.owner)
-        need_owner(entry)
-        new = dict(entry)
-        if args.client is not None:
-            new["client"] = check_name(args.client, "client")
-            ensure_client(data, new["client"])
-        old_channel = entry.get("discordChannel")
-        channel = old_channel
-        if args.discord_channel is not None:
-            channel = None if args.discord_channel == "none" else check_channel(args.discord_channel)
-            new["discordChannel"] = channel
-            for other in data["projects"]:
-                if channel and other is not entry and other.get("discordChannel") == channel:
-                    raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
-        if args.notify_target is not None:
-            new["notifyTarget"] = None if args.notify_target == "none" else check_notify(args.notify_target)
-        elif channel != old_channel and entry.get("notifyTarget") in (None, f"discord:{old_channel}"):
-            new["notifyTarget"] = f"discord:{channel}" if channel else None   # followed the channel
-        if channel:
-            need_pm_profile(home, settings)
-        if not is_git_repo(Path(new["path"])):
-            raise ProjectsError(f"{new['path']} is not a git repository; the local settings file cannot be updated")
-        write_local_file(Path(new["path"]), new["board"], new.get("notifyTarget"))
-        ensure_excluded(Path(new["path"]))
-        if channel:
-            guild, warning = route_guild(settings)
-            warnings += [warning] if warning else []
-            changes.append(bind_channel(home, settings, new, guild))
-        if old_channel and old_channel != channel:   # the route is one entry for the project: kept when rebound
-            unbind_channel(home, new["slug"], old_channel, keep_route=bool(channel))
-        if args.discord_channel is not None and channel and not new.get("hermesProject"):
-            project = hermes_project_id(home, settings, new["slug"], new["path"])
-            new.update({"hermesProject": project} if project else {})
-        entry.clear()
-        entry.update(new)
-        write_json_atomic(registry_path(home), data)
+    with guide_lock(home):
+        with registry_lock(home):
+            data = load_registry(home)
+            entry = find(data, args.slug)
+            if args.owner is not None:
+                return change_owner(home, settings, data, entry, args.owner)
+            need_owner(entry)
+            new = dict(entry)
+            if args.client is not None:
+                new["client"] = check_name(args.client, "client")
+                ensure_client(data, new["client"])
+            old_channel = entry.get("discordChannel")
+            channel = old_channel
+            if args.discord_channel is not None:
+                channel = None if args.discord_channel == "none" else check_channel(args.discord_channel)
+                new["discordChannel"] = channel
+                for other in data["projects"]:
+                    if channel and other is not entry and other.get("discordChannel") == channel:
+                        raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
+            old_guide = new.pop("discordGuide", None) if channel != old_channel else None
+            if args.notify_target is not None:
+                new["notifyTarget"] = None if args.notify_target == "none" else check_notify(args.notify_target)
+            elif channel != old_channel and entry.get("notifyTarget") in (None, f"discord:{old_channel}"):
+                new["notifyTarget"] = f"discord:{channel}" if channel else None   # followed the channel
+            if channel:
+                need_pm_profile(home, settings)
+            if not is_git_repo(Path(new["path"])):
+                raise ProjectsError(f"{new['path']} is not a git repository; the local settings file cannot be updated")
+            write_local_file(Path(new["path"]), new["board"], new.get("notifyTarget"))
+            ensure_excluded(Path(new["path"]))
+            if channel:
+                guild, warning = route_guild(settings)
+                warnings += [warning] if warning else []
+                changes.append(bind_channel(home, settings, new, guild))
+            if old_channel and old_channel != channel:   # the route is one entry for the project: kept when rebound
+                unbind_channel(home, new["slug"], old_channel, keep_route=bool(channel))
+            if args.discord_channel is not None and channel and not new.get("hermesProject"):
+                project = hermes_project_id(home, settings, new["slug"], new["path"])
+                new.update({"hermesProject": project} if project else {})
+            entry.clear()
+            entry.update(new)
+            write_json_atomic(registry_path(home), data)
+        warnings += retire_guide(old_channel, new["slug"], old_guide)
     out = {"project": new}
     if gateway_note(*changes):
         out["gateway"] = gateway_note(*changes)
     if warnings:
         out["warnings"] = warnings
-    return file_bound_chats(home, settings, out) if args.discord_channel is not None and channel else out
+    if args.discord_channel is not None and channel:
+        return describe_bound(home, file_bound_chats(home, settings, out))
+    return out
 
 
 # ---- a move between two machines (contract 12.23) --------------------------------------------
@@ -3606,6 +3936,8 @@ def refuse_startable(home, cards):
 
 
 HAND_OFF_KEYS = ("idea", "component")     # what a hand-off adds to an entry; a transfer keeps them
+# A transfer keeps these too. `discordGuide` names the message that is in the channel already, so no second one is posted.
+TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide")
 
 
 def inspect_source(home, request):
@@ -3625,7 +3957,7 @@ def inspect_source(home, request):
     dirty, detached, warnings = left_in_worktrees(path, on_origin)
     return {"origin": url_without_user(origin_url(path)), "given": owner == target, "push": push,
             "project": {**{key: entry.get(key) for key in ("client", "board", "discordChannel", "notifyTarget")},
-                        **{key: entry[key] for key in HAND_OFF_KEYS if key in entry}},
+                        **{key: entry[key] for key in TRANSFER_KEYS if key in entry}},
             "left": {"dirty": dirty, "detached": detached, "cards": [c["id"] for c in cards]}, "warnings": warnings}
 
 
@@ -3691,7 +4023,9 @@ def step_take(home, request):
                 f"--board={project['board']}"]
         argv += [f"{option}={value}" for option, value in
                  (("--dest", dest), ("--discord-channel", channel), ("--notify-target", notify)) if value]
-        out = cmd_add(home, build_parser().parse_args(argv))
+        parsed = build_parser().parse_args(argv)
+        parsed.guide = project.get("discordGuide")
+        out = cmd_add(home, parsed)
         if not out["created"]["clone"]:     # a clone of an earlier run lacks what the source pushed since
             git_text(out["project"]["path"], "fetch", "--quiet", "origin")
         if channel and not notify:          # `add` takes the channel as the notify target when none is given
@@ -3723,10 +4057,12 @@ def step_take(home, request):
         old_channel, change = entry.get("discordChannel"), {}
         if old_channel and old_channel != channel:
             change = unbind_channel(home, slug, old_channel, keep_route=bool(channel))
+        if old_channel != channel:
+            entry.pop("discordGuide", None)     # it names a message of the other channel
         ensure_client(data, check_name(project["client"], "client"))
         entry.update(client=project["client"], discordChannel=check_channel(channel) if channel else None,
                      notifyTarget=check_notify(notify) if notify else None,
-                     **{key: project[key] for key in HAND_OFF_KEYS if key in project})
+                     **{key: project[key] for key in TRANSFER_KEYS if key in project})
         out = change_owner(home, load_settings(home)[1], data, entry, "local")
     if gateway_note(change):
         out["gateway"] = gateway_note(change)
@@ -3852,20 +4188,25 @@ def cmd_transfer(home, args):
 
 def cmd_remove(home, args):
     archived = False
-    with registry_lock(home):
-        data = load_registry(home)
-        entry = find(data, args.slug)
-        need_owner(entry)
-        if entry.get("discordChannel"):      # a removed route also needs a gateway restart; the output keeps its shape
-            unbind_channel(home, entry["slug"], entry["discordChannel"])
-        if args.archive_board and entry.get("board"):
-            meta = list_boards(home).get(entry["board"])
-            if meta is not None and not meta.get("archived"):
-                run([hermes_bin(), "kanban", "boards", "rm", entry["board"]], env=kanban_env(home))
-                archived = True
-        data["projects"] = [e for e in data["projects"] if e is not entry]
-        write_json_atomic(registry_path(home), data)
-    return {"removed": args.slug, "boardArchived": archived}
+    with guide_lock(home):
+        with registry_lock(home):
+            data = load_registry(home)
+            entry = find(data, args.slug)
+            need_owner(entry)
+            if entry.get("discordChannel"):  # a removed route also needs a gateway restart; the output keeps its shape
+                unbind_channel(home, entry["slug"], entry["discordChannel"])
+            if args.archive_board and entry.get("board"):
+                meta = list_boards(home).get(entry["board"])
+                if meta is not None and not meta.get("archived"):
+                    run([hermes_bin(), "kanban", "boards", "rm", entry["board"]], env=kanban_env(home))
+                    archived = True
+            data["projects"] = [e for e in data["projects"] if e is not entry]
+            write_json_atomic(registry_path(home), data)
+        warnings = retire_guide(entry.get("discordChannel"), entry["slug"], entry.get("discordGuide"))
+    out = {"removed": args.slug, "boardArchived": archived}
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 # ---- ideas and planning rooms (contract 12) --------------------------------------------------
@@ -7288,6 +7629,11 @@ def build_parser():
     p.add_argument("--topic")
     p = command("file-chats", g)
     p.add_argument("--slug", required=True)
+    p = command("describe", g)
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--slug")
+    which.add_argument("--all", action="store_true")
+    p.add_argument("--force", action="store_true")
 
     g = group("github")
     command("owners", g)
@@ -7398,6 +7744,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("client", "set"): cmd_client_set, ("client", "remove"): cmd_client_remove,
             ("discord", "channels"): cmd_discord_channels, ("discord", "create-channel"): cmd_discord_create_channel,
             ("discord", "file-chats"): cmd_discord_file_chats,
+            ("discord", "describe"): cmd_discord_describe,
             ("github", "owners"): cmd_github_owners, ("spec", "show"): cmd_spec_show,
             ("spec", "page"): cmd_spec_page, ("spec", "comment"): cmd_spec_comment,
             ("spec", "comment-remove"): cmd_spec_comment_remove,
