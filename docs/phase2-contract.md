@@ -9691,7 +9691,9 @@ work to a session that does not exist.
   `kanban_create`. There, the file wins over each sentence of the skill that gives a step to `cards.py`. `SKILL.md`
   *Unattended run* says both.
 - **No other session is needed.** The PM card goes on with the loop itself, and parks only what Hermes refuses: the
-  merge. When only work that needs the merge is left, it ends its run with `kanban_block`. The unblock starts it again.
+  merge. When only work that needs a merge or an answer is left, it pauses with `kanban_request_review`. The operator
+  starts it again with `hermes kanban reopen-review`. A pause with `kanban_block` works only once: at the second block
+  of the same kind, Hermes moves the card to `triage`.
 - **The configuration.** *Unattended run* point 1 launches nothing without a confirmed configuration, and a card is no
   run instruction. So no PM card could launch. In a card, the saved configuration now holds as it is, and the result
   names it. Without a saved one, the PM card launches nothing.
@@ -9725,7 +9727,7 @@ work to a session that does not exist.
 
 | Fact | Source |
 |---|---|
-| A card may use `kanban_create`, `kanban_show`, `kanban_comment`, `kanban_block`, `kanban_complete` and `kanban_heartbeat`. `kanban_list` and `kanban_unblock` are hidden there | `tools/kanban_tools.py:83-103`, `:318-325` |
+| A card may use `kanban_create`, `kanban_show`, `kanban_comment`, `kanban_block`, `kanban_request_review`, `kanban_complete` and `kanban_heartbeat`. `kanban_list` and `kanban_unblock` are hidden there | `tools/kanban_tools.py:83-103`, `:318-325` |
 | Hermes tells an orchestrator in a card to use `kanban_create` | `agent/prompt_builder.py:351-355` |
 | The parameters of `kanban_create`: `title`, `assignee`, `skills`, `body`, `workspace_kind`, `workspace_path`, `model`, `provider`, `idempotency_key`, `parents`. None is for the branch, and an unknown one is refused | `tools/kanban_tools_schemas.py:396-532`, `tools/kanban_tools.py:132-168` |
 | With `worktree`, a card without a branch gets `wt/<card id>`. A tree on another branch is not used, and Hermes makes one from `HEAD` | `hermes_cli/kanban_db_workspace.py:697-713`, `:723-792` |
@@ -9734,7 +9736,8 @@ work to a session that does not exist.
 | A card with a parent that is not `done` is `todo` | `hermes_cli/kanban_db_graph.py:25-51` |
 | The other tools refuse another card, but for `kanban_show` and `kanban_comment` | `tools/kanban_tools.py:262-280`, `:693-727`, `:988-1012` |
 | `kanban_show` gives the status, the comments, and the runs with `summary` and `metadata` | `tools/kanban_tools.py:437-446`, `:707-727` |
-| `needs_input` is a `kind` of `kanban_block`, and an unblock makes the card `ready` | `hermes_cli/kanban_constants.py:15`, `hermes_cli/kanban_db.py:3506-3536` |
+| `kanban_request_review` moves the own card to `review`, and `reopen-review` makes it `ready` again. Neither counts as a block | `tools/kanban_tools.py:913-955`, `hermes_cli/kanban_db.py:3208-3240`, `:3550-3582`; `hermes kanban reopen-review --help` |
+| The second block of the same kind moves a card to `triage` | `hermes_cli/kanban_db.py:117`, `:3165-3192` |
 | The dispatcher sets `HERMES_KANBAN_BOARD`. The terminal of a card has it | `hermes_cli/kanban_db_dispatch.py:2600`; `printenv` in a card |
 | `hermes kanban show` works in the terminal of a card, and `cards.py block-reason` reads the board there | Both were run in a card |
 | A terminal call in the foreground can take 600 seconds | `tools/terminal_tool.py:83` |
@@ -9743,6 +9746,7 @@ work to a session that does not exist.
 | The options of the merge command | `pr_merge_squash` in `skills/issue-flow-pm/scripts/forge.py` runs the same ones |
 | `forge.py comment <n> --body-file <file> --once`, `forge.py status-set <n> <label>` | `--help` of each |
 | `worktree.py create` and `remove` with their options | The source of `skills/issue-flow-pm/scripts/worktree.py` |
+| `git worktree list` and `git worktree remove -f -f <tree>` | `-h` of each. `cards.py` runs the same remove |
 | `cards.py finish` completes a card without a branch. `cards.py merge` refuses it | `finish_card` and `cmd_merge` in `cards.py`, and `tests/test_cards.py` |
 
 `kanban_create` was read and not run, because a probe in a card would write to the live board.

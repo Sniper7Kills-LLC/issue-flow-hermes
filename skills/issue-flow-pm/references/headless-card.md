@@ -37,11 +37,12 @@ refused command.
 4. **`forge.py` and `worktree.py` use no board.** They work as in each other session.
 5. **The new cards go to the board of this card.** Compare `printenv HERMES_KANBAN_BOARD` with `board`
    in `.issue-flow.hermes.local.json`. When they differ, create nothing, and say so in the result.
-6. **Put a question into the reason of `kanban_block`,** and on its issue with
-   `status:needs-feedback`. A session of a card cannot park a second card, because `kanban_create`
-   always needs an assignee.
+6. **Put a question on its issue** with `status:needs-feedback`, and go on with the other issues. A
+   session of a card cannot park a second card, because `kanban_create` always needs an assignee.
 7. **Do not make a verifier card or a review card.** Only one browser card may run, and a card cannot
    list the board. Name the card that is needed in the result.
+8. **Work in the main checkout of the project.** It is the first path of `git worktree list`. Run each
+   command below there, not in the workspace of this card.
 
 ## Launch a worker
 
@@ -74,7 +75,10 @@ No script checks these steps for you. Do them in this order.
    **Always use `dir`, never `worktree`.** `kanban_create` has no parameter for the branch. With
    `worktree`, Hermes makes another tree on another branch, from the `HEAD` of the main checkout.
    **Leave out `parents`.** A card whose parent is this card starts only after this card is done.
-6. **Write the trace on the forge.** Run `forge.py status-set <n> status:in-progress`. Then post
+6. **Read the `status` in the answer of `kanban_create`.** The key can give back an old card. When it is
+   `review` or `blocked`, go on with that card. When it is `done`, no worker starts: create the card
+   again, with `:<k>` at the end of the key (see "Send a worker back").
+7. **Write the trace on the forge.** Run `forge.py status-set <n> status:in-progress`. Then post
    `worker launched: <card id>` with `forge.py comment <n> --body-file <file> --once`. A later session
    finds the card by this comment.
 
@@ -87,7 +91,9 @@ and the key `if-fix:<n>:<slug>`. Its comment is `fix worker launched: <card id>`
 
 1. **Make the tree of the checker at the head of the pull request:**
    `worktree.py create --project . --task check_<n> --detach <head SHA>`. Never give the checker the
-   tree of the worker.
+   tree of the worker. When an old tree of a check is there, look at its card with `kanban_show`. When
+   that card is not `ready` or `running`, remove the tree with
+   `git worktree remove -f -f .worktrees/check_<n>`.
 2. **Check the brief.** `headSha` is the full SHA of the same commit, and each criterion has a number.
 3. **Create the card** with `kanban_create`. The title is `check #<n> @<first 7 characters of the SHA>`.
    The assignee is `if-checker`, and `skills` is `["issue-flow-checker"]`. `workspace_kind` is `dir`,
@@ -132,13 +138,17 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    status label that the worker had. Then add a comment to the old card with `kanban_comment`:
    `replaced by <new card id>; do not run this card again`.
 
+For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is
+`fix worker launched: <new card id>`. `<k>` is 1 more than the number of the earlier cards of this fix.
+Its tree and its branch are the ones of its launch.
+
 The old card stays in `review` or `blocked`. Name it in the result.
 
 ## Wait for a card
 
 1. Run `sleep 500` in the foreground, with a terminal timeout of 600 seconds.
 2. Then call `kanban_show` with the id of each open card.
-3. Do this again until a worker card is `review` or `blocked`, or a check card is `done` or `blocked`.
+3. Do this again until one of the cards is `review`, `blocked`, `done` or `archived`.
 4. Call `kanban_heartbeat` at least once an hour.
 
 The verdict of a worker card in `review` is the `metadata` of its last run. For a `blocked` card,
@@ -162,9 +172,11 @@ When the loop or the card needs a merge:
 4. Do not try the merge again, and do not try it another way.
 5. Go on with each issue that does not need this merge.
 
-When only work that needs the merge is left, end the run with `kanban_block`. Its `kind` is
-`needs_input`, and its reason has the merge commands. The operator merges and unblocks this card.
-Then this card starts again.
+When only work that needs a merge or an answer is left, pause this card with
+`kanban_request_review`. Its summary has the merge commands and the open questions. The operator does
+the steps, and then starts this card again with
+`hermes kanban --board <slug> reopen-review <card id>`. Do not pause with `kanban_block`. At the
+second block of the same kind, Hermes moves the card to `triage`, and an unblock does not start it.
 
 After the merge of a member, these steps are yours:
 
@@ -175,6 +187,8 @@ After the merge of a member, these steps are yours:
 5. Name each worker card of the issue in the result. The operator completes it outside a card with
    `cards.py finish --issue <n> --card <card id>`. `cards.py merge` refuses such a card, because it
    has no branch.
+
+After the merge of a fix worker, use its tree and its branch in points 2 and 3. Leave out point 4.
 
 A release artifact that is made before the merge comes from the head of the pull request. Build it
 only when the merge gives the same tree: `git merge-tree --write-tree <remote>/<dev> <head>` prints

@@ -785,9 +785,11 @@ class PmNotesTest(TextCase):
             'gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" '
             "--match-head-commit <sha>",
             "cards.py finish --issue <n> --card <card id>",
+            "hermes kanban --board <slug> reopen-review <card id>",
             # Permitted in a card.
             "hermes kanban show", "kanban_show", "kanban_comment", "kanban_block", "kanban_create",
-            "kanban_heartbeat", "kanban_complete(artifacts=[...])",
+            "kanban_heartbeat", "kanban_request_review", "kanban_complete(artifacts=[...])",
+            "git worktree list", "git worktree remove -f -f .worktrees/check_<n>",
             "cards.py check-verdict", "cards.py verify-verdict", "cards.py block-reason",
             "cards.py check-verdict --issue <n> --card <card id>",
             "cards.py block-reason --card <card id>",
@@ -885,8 +887,11 @@ class PmInACardTest(TextCase):
 
     def test_the_text_says_what_hermes_permits(self):
         section = self.section("What Hermes permits in a card")
-        self.assertEqual(re.findall(r"^(\d)\. ", section, re.M), list("1234567"))
+        self.assertEqual(re.findall(r"^(\d)\. ", section, re.M), list("12345678"))
         self.assert_rules(section, [
+            "**Put a question on its issue** with `status:needs-feedback`, and go on with the other "
+            "issues.",
+            "Run each command below there, not in the workspace of this card.",
             "In the terminal of a card, Hermes refuses each `hermes kanban` command that writes to "
             "the board.",
             "`hermes kanban list` is refused, too, because it also makes cards ready.",
@@ -909,7 +914,8 @@ class PmInACardTest(TextCase):
             ("3", "Check the brief."),
             ("4", "Make the worktree from the right base:"),
             ("5", "Create the card"),
-            ("6", "Write the trace on the forge."),
+            ("6", "Read the `status` in the answer of `kanban_create`."),
+            ("7", "Write the trace on the forge."),
         ])
         self.assertEqual(re.findall(r"^ +\| `(\w+)` \| (.+) \|$", section, re.M), [
             ("title", "`#<n> <title of the issue>`"),
@@ -936,6 +942,8 @@ class PmInACardTest(TextCase):
     def test_a_check_has_its_own_tree(self):
         self.assert_rules(self.section("Check a worker"), [
             "Never give the checker the tree of the worker.",
+            "When that card is not `ready` or `running`, remove the tree with "
+            "`git worktree remove -f -f .worktrees/check_<n>`.",
             "`headSha` is the full SHA of the same commit, and each criterion has a number.",
             "The title is `check #<n> @<first 7 characters of the SHA>`. The assignee is "
             "`if-checker`, and `skills` is `[\"issue-flow-checker\"]`. `workspace_kind` is `dir`, and "
@@ -956,6 +964,8 @@ class PmInACardTest(TextCase):
             "**Keep the worktree and the branch.** Remove nothing, and do not reset the branch.",
             "`<k>` is 1 more than the number of comments `worker launched:` on the issue.",
             "`replaced by <new card id>; do not run this card again`",
+            "For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is "
+            "`fix worker launched: <new card id>`.",
         ])
         self.assertEqual(re.findall(r"^ +\| ([A-Z][a-z ]+) \| (.+) \| (.+) \|$", section, re.M)[1:], [
             ("Rework", "the findings", "the same"),
@@ -992,12 +1002,15 @@ class PmInACardTest(TextCase):
         self.assert_rules(self.section("Wait for a card"), [
             "Run `sleep 500` in the foreground, with a terminal timeout of 600 seconds.",
             "Then call `kanban_show` with the id of each open card.",
+            "Do this again until one of the cards is `review`, `blocked`, `done` or `archived`.",
             "Call `kanban_heartbeat` at least once an hour.",
         ])
         self.assert_rules(self.section("A merge that Hermes refuses"), [
             "Go on with each issue that does not need this merge.",
-            "When only work that needs the merge is left, end the run with `kanban_block`.",
-            "The operator merges and unblocks this card. Then this card starts again.",
+            "When only work that needs a merge or an answer is left, pause this card with "
+            "`kanban_request_review`.",
+            "Do not pause with `kanban_block`. At the second block of the same kind, Hermes moves the "
+            "card to `triage`, and an unblock does not start it.",
             "Go on only when it is merged at the tested head.",
             "`cards.py merge` refuses such a card, because it has no branch.",
         ])
