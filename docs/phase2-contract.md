@@ -11272,7 +11272,7 @@ the steps.
 | Merge of a member | `autonomous`, `batch-review` | The checks are green. The PM looks at the other members, and merges. Then it reads the head, and does the bookkeeping | S, Stage C1 steps 1c to 6 |
 | Merge of a member | `review-all` | The approval of a person comes first. Then the steps are the same | S, Stage C1 step 3 |
 | Merge of a member | `propose-only` | The PM looks at the other members, and requests the review. A person merges. Then the PM runs the merge command, which does only the missing steps | S, Stage C1 steps 3 and 4 |
-| Merge of a member | A session of a card | The operator merges. Then the PM sets the label, does step 4b, and does the bookkeeping | `headless-card.md`, "A merge that Hermes refuses" |
+| Merge of a member | A session of a card | The operator merges. Then the PM reads the text of the other members again. It sets the label, does step 4b, and does the bookkeeping | `headless-card.md`, "A merge that Hermes refuses" |
 | Merge of a member | Standalone, per-issue mode | The pull request goes into dev. The PM looks for the hold on dev before the merge | S, Stage C1, "Standalone/hotfix" |
 | Trigger of CI | With CI, the batch pull request is not open | No trigger, also after the fix of an audit finding. Step 1 opens the pull request and pushes the trigger | S, Stage C2 steps 1 and 3 |
 | Trigger of CI | With CI, the batch pull request is open | While the batch has an open member, no trigger. When the batch is complete, one trigger, and again after each later push | S, Stage C1 step 4b and Stage C2 step 1 |
@@ -11344,7 +11344,8 @@ the steps.
 | `headless-card.md`, "What Hermes permits in a card", point 6 | A question goes on its issue. No word on an operator step | "Put an operator step into a comment on its issue and into the result. The issue keeps the label that SKILL.md gives it." |
 | `headless-card.md`, "Check a worker" | "To check the same commit again, put `:2` at the end of the key." | The same, and: "For each later check of that commit, use the next number." |
 | S, Stage C2 step 4b | "Only `autonomous` lets you merge a batch PR yourself." | "Only `autonomous` lets you merge a batch PR without one. Under `propose-only`, a person merges it." |
-| `batching.md`, both checklists | No word on the authority gate | Both name it before the merge |
+| `batching.md`, both checklists | No word on the authority gate | Both name it before the merge. Under `propose-only`, the look at the other members comes before the request for the review, as in S |
+| `headless-card.md`, "A merge that Hermes refuses", point 1 after the merge | "Go on only when it is merged at the tested head." | The same, and: "When the text of another member is no longer true after this merge, send that member back (SKILL.md Stage C1 step 4)." |
 | S, Stage C2, the stack and step 5 | "with no CI the suite ran on it" | "with no CI the suite ran on it or on the same tree (step 3)" |
 | S, Stage D, `no-deployment-observed` | "Re-run C2 step 5's merged-head token check first" | The status command comes first, as in `deploy.md`. A newer deployment gets no recovery commit. The steps are a list |
 | S, Phase 0 step 7 | "**the PM runs the project's full suite itself on the integration branch before merging any batch**" | A child runs the full suite in a detached worktree of the integration branch. "When no child is left, run the suite there yourself." |

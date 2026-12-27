@@ -1256,7 +1256,8 @@ class PmRunRulesTest(TextCase):
         ])
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
             "Under `review-all`, the approval of a person comes before the merge. Under "
-            "`propose-only`, a person merges.",
+            "`propose-only`, a person merges. There, do the look below before you request the review. "
+            "Before the merge, look at each other member",
             "The authority gate and the look for the hold on dev also come before point 7",
         ])
 
@@ -1266,6 +1267,10 @@ class PmRunRulesTest(TextCase):
             "on) or a comment that asks for human input.",
         ])
         self.assertNotIn("needs-feedback routing", read("issue-flow-pm/references/deploy.md"))
+        self.assert_rules(self.reference("batching.md", "## When a tracking issue closes"), [
+            "Use the table after the verdict `verified`. When the fix of a failed deploy has that "
+            "verdict, use the table then, too.",
+        ])
 
     def test_41_a_newer_deployment_gets_no_recovery_commit(self):
         self.assert_rules(between(self.skill, "- **`no-deployment-observed`**", "- **"), [
@@ -1312,6 +1317,9 @@ class PmRunRulesTest(TextCase):
             "step 4b.",
         ])
         self.assert_rules(self.reference("headless-card.md", "## A merge that Hermes refuses"), [
+            "1. Read the pull request. Go on only when it is merged at the tested head. When the "
+            "text of another member is no longer true after this merge, send that member back "
+            "(SKILL.md Stage C1 step 4).",
             "4. Run `forge.py status-set <n> status:batched`. Then do SKILL.md Stage C1 step 4b. "
             "After it, do the bookkeeping of step 6.",
         ])

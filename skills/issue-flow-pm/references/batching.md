@@ -204,7 +204,8 @@ request has no gate. Everything else in the flow is unchanged.
    after the other: a conflict after the checks costs the checks again.
 
    Then comes the authority gate (SKILL.md Stage C1 step 3). Under `review-all`, the approval of a
-   person comes before the merge. Under `propose-only`, a person merges.
+   person comes before the merge. Under `propose-only`, a person merges. There, do the look below
+   before you request the review.
 
    Before the merge, look at each other member that waits for its checks or is in them. When it
    describes or calls what comes in, take the first of these cases that fits:
@@ -372,8 +373,8 @@ The tracking issue is a `type:batch` issue or an epic. This section says when it
 one stays open.
 
 - When Stage D watches the deploy of this merge, leave the tracking issue open, with its label.
-  Stage D sets its own label there. Use the table after the verdict `verified`. After a failed
-  deploy, use it when the fix has that verdict.
+  Stage D sets its own label there. Use the table after the verdict `verified`. When the
+  fix of a failed deploy has that verdict, use the table then, too.
 - When Stage D does not run for this merge, use the table at once.
 
 `forge.py close` removes each `status:` label. A tracking issue that closes before Stage D would lose

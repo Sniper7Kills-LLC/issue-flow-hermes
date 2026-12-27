@@ -233,7 +233,8 @@ second block of the same kind, Hermes moves the card to `triage`, and an unblock
 
 After the merge of a member, these steps are yours:
 
-1. Read the pull request. Go on only when it is merged at the tested head.
+1. Read the pull request. Go on only when it is merged at the tested head. When the text of another
+   member is no longer true after this merge, send that member back (SKILL.md Stage C1 step 4).
 2. Run `worktree.py remove --project . --task worker_<n> --merged`. It also deletes the local branch.
 3. Delete the remote branch with `git push <remote> --delete issue/<n>-<slug>`.
 4. Run `forge.py status-set <n> status:batched`. Then do SKILL.md Stage C1 step 4b. After it, do the
