@@ -18,8 +18,9 @@ that another machine owns, read over SSH, and its PM digest).
 Two more (contract 12.22): GET /projects/{slug}/parked/{card} maps to `parked show`; POST
 /projects/{slug}/parked/{card}/answer (body {"text": "..."}) maps to `parked answer`.
 
-Four more (contract 12.91): POST /projects/{slug}/transfer (body {"to": id} or {"from": id}, and "dryRun") maps to
-`transfer`, with --dry-run unless the body says `"dryRun": false`; GET /projects/{slug}/transfer maps to `transfer-status`;
+Four more (contract 12.91): POST /projects/{slug}/transfer (body {"to": id} or {"from": id}, "dryRun" and "continue") maps to
+`transfer`, with --dry-run unless the body says `"dryRun": false`, and with --continue for `"continue": true` (contract
+12.106); GET /projects/{slug}/transfer maps to `transfer-status`;
 GET /machines/{machine}/projects maps to `machine-projects`; POST /projects/{slug}/owner (body {"owner": id}) maps to
 `set --owner`.
 
@@ -963,15 +964,20 @@ def need_fields(body, *names):
 
 
 def transfer_project(slug, body):
-    """POST /projects/{slug}/transfer, body {"to": id} or {"from": id}, and "dryRun". Only `"dryRun": false` moves."""
-    slug, body = need_name(slug, "slug"), need_fields(body, "to", "from", "dryRun")
-    dry_run = body.get("dryRun", True)
-    if not isinstance(dry_run, bool):
-        raise PluginError(400, "dryRun is not valid: true or false")
+    """POST /projects/{slug}/transfer, body {"to": id} or {"from": id}, "dryRun" and "continue" (contract 12.106).
+
+    Only `"dryRun": false` moves."""
+    slug, body = need_name(slug, "slug"), need_fields(body, "to", "from", "dryRun", "continue")
+    dry_run, go_on = body.get("dryRun", True), body.get("continue", False)
+    for name, value in (("dryRun", dry_run), ("continue", go_on)):
+        if not isinstance(value, bool):
+            raise PluginError(400, f"{name} is not valid: true or false")
     if ("to" in body) == ("from" in body):
         raise PluginError(400, "give exactly one of to and from")
     way = "to" if "to" in body else "from"
     args = ["transfer", "--slug", slug, f"--{way}", need_name(body[way], way, MACHINE)]
+    if go_on:
+        args.append("--continue")
     if dry_run:
         return projects_cli([*args, "--dry-run"], TRANSFER_LOOK_TIMEOUT)
     try:

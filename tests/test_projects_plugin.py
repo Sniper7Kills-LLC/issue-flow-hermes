@@ -25,11 +25,11 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, \
+    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, key_of, \
         RemoteBase
     from tests.test_transfer import TransferBase
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
-    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase
+    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase, key_of
     from test_transfer import TransferBase
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1516,6 +1516,13 @@ class MoveRoutes(PluginBase):
                  [*move, "--to", "thebeast"], 5400),
                 ("POST", "/projects/widgets/transfer", {"from": "thebeast", "dryRun": False},
                  [*move, "--from", "thebeast"], 5400),
+                # Contract 12.106.
+                ("POST", "/projects/widgets/transfer", {"from": "thebeast", "dryRun": False, "continue": True},
+                 [*move, "--from", "thebeast", "--continue"], 5400),
+                ("POST", "/projects/widgets/transfer", {"to": "thebeast", "continue": True},
+                 [*move, "--to", "thebeast", "--continue", "--dry-run"], 2000),
+                ("POST", "/projects/widgets/transfer", {"to": "thebeast", "dryRun": False, "continue": False},
+                 [*move, "--to", "thebeast"], 5400),
                 ("GET", "/projects/widgets/transfer", None, ["transfer-status", "--slug", "widgets"], 120),
                 ("GET", "/machines/thebeast/projects", None, ["machine-projects", "--machine", "thebeast"], 120),
                 ("POST", "/projects/widgets/owner", {"owner": "thebeast"},
@@ -1545,6 +1552,8 @@ class MoveRoutes(PluginBase):
                 ("/projects/widgets/transfer", {"to": None}, "to None is not valid"),
                 ("/projects/widgets/transfer", {"from": "-oProxyCommand=x"}, "from '-oProxyCommand=x' is not valid"),
                 *(("/projects/widgets/transfer", {"to": "a", "dryRun": value}, dry) for value in (None, 0, "false", [])),
+                *(("/projects/widgets/transfer", {"to": "a", "dryRun": False, "continue": value},
+                   "continue is not valid: true or false") for value in (None, 1, "true", [])),
                 ("/projects/Bad/owner", {"owner": "thebeast"}, "slug 'Bad' is not valid"),
                 ("/projects/widgets/owner", {}, "owner None is not valid"),
                 ("/projects/widgets/owner", {"owner": "local"}, "owner 'local' is not valid: name another machine"),
@@ -1651,6 +1660,20 @@ class MoveOverRpc(PluginBase, TransferBase):
         self.assertEqual((state["state"], state["result"]), ("done", self.expected()))
         self.assert_moved()
 
+    def test_continue_on_the_page_keeps_the_options_of_a_move_from_a_shell(self):
+        """Contract 12.106."""
+        self.begin("from")
+        self.copy = self.tmp / "chosen"
+        self.edit_state(self.target, fail=["boards create"])
+        self.fails(*self.args, "--dest", str(self.copy))
+        self.edit_state(self.target, fail=[])
+        status, state = self.api.dispatch("GET", "/projects/widgets/transfer")
+        self.assertEqual((status, state["state"], state["dest"], state["as"]), (200, "failed", str(self.copy), "laptop"))
+        status, out = self.api.dispatch("POST", "/projects/widgets/transfer",
+                                        {"from": "thebeast", "dryRun": False, "continue": True})
+        self.assertEqual((status, out["target"]["path"]), (200, str(self.copy)))
+        self.assert_moved()
+
     def test_the_owner_route_names_the_other_machine(self):
         self.begin("to")
         status, body = self.api.dispatch("POST", "/projects/widgets/owner", {"owner": "thebeast"})
@@ -1677,7 +1700,8 @@ class MoveOverRpc(PluginBase, TransferBase):
     def test_the_projects_of_the_other_machine(self):
         self.begin("from")
         self.assertEqual(self.api.dispatch("GET", "/machines/thebeast/projects"), (200, {
-            "machine": "thebeast", "ok": True, "projects": [{"slug": "widgets", "owned": True}], "error": None}))
+            "machine": "thebeast", "ok": True, "error": None, "projects": [
+                {"slug": "widgets", "owned": True, "key": key_of("gitea", "", str(self.origin.parent), "widgets", "if-widgets")}]}))
 
 
 class Manifest(unittest.TestCase):
@@ -2192,6 +2216,9 @@ class DesktopHalf(unittest.TestCase):
         contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
         section = contract.split("\n### 12.96 ", 1)[1].split("\n### ", 1)[0]
         self.assertEqual(set(re.findall(r"(?m)^\| (\d+a?) \|", section)), rows)
+        # Contract 12.106 has the cases on the identity of a project. Each name is in its section.
+        section = contract.split("\n### 12.106 ", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc["identity"])
 
     def check_version(self):
         """Contract 12.68: the notices stand between the head of the panel and the list, the line at its foot."""

@@ -2110,7 +2110,8 @@ this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,
 - A write of the owner removes the `sendTo` key of a hand-off (section 12.35).
 - `add` writes `"owner": "local"`. It removes an `owner` key that the local file of the clone
   still has. `set` of a project that `local` owns does the same.
-- `list` and `show` always print `owner`, also for an entry without the key.
+- `list` and `show` always print `owner`, also for an entry without the key. `list` also prints `key`, the identity of the
+  project (section 12.106). No registry stores it.
 - A read command never writes the registry.
 
 **Refusal.** For a project whose owner is not `local`, these commands write nothing and exit 1:
@@ -2490,7 +2491,7 @@ Decisions (architect and PM, 2026-12-25):
   still know the other side, so there is no `--to local`.
 
 ```
-projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--dry-run]
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue] [--dry-run]
 ```
 
 - `--to M` sends a project that is here. `--from M` fetches one that is there. With `--from` the
@@ -2499,6 +2500,7 @@ projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--dr
   target that has an entry keeps its folder, and `warnings` says so.
 - `--as` is the name that the source stores for this machine. It goes with `--from` only. The
   default is the short host name in lower case.
+- `--continue` takes the `--dest` and `--as` of a run that failed or stopped (section 12.106).
 
 **The other half.** The local half and the other half are the same functions. The other half runs
 over SSH, with the argument list of section 12.21 and this last argument:
@@ -2537,7 +2539,8 @@ the state of the move on the calling machine before each step (section 12.91).
 
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
-   the same way (section 12.84). Both answers have `values`, for the list `replaces` (section 12.95).
+   the same way (section 12.84). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
+   source has `key`, for the state file (section 12.106).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
    `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
@@ -2659,7 +2662,7 @@ target: the project is at <path> already; --dest was not used
   or a folder that is not empty stops the step `take`. Section 12.44 has the texts for the board.
 - A target that has a clone gets `git fetch` only. Its checkout can be old until somebody pulls.
 - For a target with an entry and without its clone, "another project" is judged by the owner and the name
-  of the repository. The registry holds no host (ruling in #11).
+  of the repository. The registry holds no host (ruling in #11). Such an entry has no `key` (section 12.106).
 - A `pre-push` hook of the repository runs in the step `push`. A hook that fails stops the step.
 - An idea and its planning room do not move.
 - The settings of the client (name, GitHub owner, Discord category, data folder) do not move.
@@ -11251,6 +11254,7 @@ an old topic of the channel <id> was not emptied: <status or class>
 
 `discord describe` ends with exit code 1 after each of them, but not after the one about Manage Channels, as in 12.84. For a
 channel without a project, the warnings are in the key `warnings` beside `projects`. A missing token is there once.
+`remove` has one more warning after these, on the state of the last move (12.106).
 
 **Limit.** A project of another machine can have the channel now, with a topic of the same words. Then
 `discord describe --all` empties it, and `discord describe` on the other machine writes it again.
@@ -11595,9 +11599,10 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 
 {"version": 1, "slug": "widgets", "from": "local", "to": "thebeast", "state": "running",
  "step": "push", "side": "source", "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z",
- "message": null, "result": null}
+ "message": null, "result": null, "key": "3871802dcb404b62", "dest": null, "as": null}
 ```
 
+- `key`, `dest` and `as` are of section 12.106. `remove` deletes the file.
 - The move writes the file before each step and at its end, with a temporary file and a rename. `inspect` runs on both sides, so it
   has two writes: first with the side `source`, then with the side `target`.
 - `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `take` or `release`. `side` is `source` or `target`.
@@ -11656,7 +11661,8 @@ the move stopped in this step; run it again to continue
 
 - The command changes no file and makes no call to another machine.
 - Before it says `stopped`, it reads the file again with the lock. So a move that ends at that moment is `done` or `failed`.
-- It does not look at the registry. So a slug without a project gives `none`.
+- It looks at the registry only for the key of the project: a file with the key of another project gives `none`, too (section 12.106). A slug
+  without a project and without a file gives `none`.
 - After a last write that failed, a complete move reads as `stopped`. Another run changes nothing and writes the file.
 
 A state file that is no JSON object is exit 1:
@@ -11670,12 +11676,13 @@ projects.py: the state of the move <path> is not a JSON object
 It asks a saved SSH machine for its registry and prints:
 
 ```
-{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true}], "error": null}
+{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true, "key": "3871802dcb404b62"}], "error": null}
 ```
 
 - `owned` is true when the entry there has no owner or the owner `local`. The order is the one of the registry there.
-- It runs a script with `remote_json` (section 12.21). The script reads `projects.json` there and gives only the two values of each entry.
-  So no path, no channel and no client leaves that machine.
+- `key` is the identity of the project, or null (section 12.106).
+- It runs a script with `remote_json` (section 12.21). The script reads `projects.json` there and gives only the three values of each entry.
+  So no path, no channel, no client and no address of a repository leaves that machine. For the key it runs `git` in each clone.
 - It starts no `hermes` there and writes nothing on either machine.
 - The script does not use the `projects.py` there. So an old one gives the same answer.
 - Without a registry there, the list is empty.
@@ -11695,13 +11702,13 @@ Each route works over HTTP and through `dispatch` (section 12.15).
 
 | Route | Command | Time limit |
 |---|---|---|
-| `POST /projects/{slug}/transfer`, body `{"to": M}` or `{"from": M}`, and `"dryRun": bool` | `transfer --slug S --to M` or `--from M`, with `--dry-run` | 2000 seconds for a dry run, 5400 for a move |
+| `POST /projects/{slug}/transfer`, body `{"to": M}` or `{"from": M}`, `"dryRun": bool` and `"continue": bool` | `transfer --slug S --to M` or `--from M`, with `--continue` (section 12.106) and `--dry-run` | 2000 seconds for a dry run, 5400 for a move |
 | `GET /projects/{slug}/transfer` | `transfer-status --slug S` | 120 seconds |
 | `GET /machines/{machine}/projects` | `machine-projects --machine M` | 120 seconds |
 | `POST /projects/{slug}/owner`, body `{"owner": M}` | `set --slug S --owner M` | 600 seconds |
 
 - Only `"dryRun": false` moves the project. A body without `dryRun` is a dry run, so a wrong call moves nothing.
-- `--dest` and `--as` have no field. The defaults of 12.23 hold.
+- `--dest` and `--as` have no field. The defaults of 12.23 hold. With `"continue": true` the stored values of the last move hold (section 12.106).
 - One call of the other machine ends after 900 seconds. The limit of a move is longer than the two reads of `inspect` and the three other steps.
 - When the page goes away, the move goes on. `GET /projects/{slug}/transfer` gives its state and its result.
   Section 12.96 says how the page uses them: after a lost connection, on `Refresh`, and for a move that ended while the page was closed.
@@ -11712,6 +11719,7 @@ Each route works over HTTP and through `dispatch` (section 12.15).
 give exactly one of to and from
 unknown field '<key>'
 dryRun is not valid: true or false
+continue is not valid: true or false
 to '<value>' is not valid
 from '<value>' is not valid
 owner '<value>' is not valid
@@ -11945,6 +11953,7 @@ projects.py: a transfer of project 'widgets' runs already
 ```
 
 - They change no file. They make no call of `hermes` and none to Discord.
+- Without a move that runs, `remove` also deletes the state file of the last move (section 12.106).
 - This is only a look. The two commands do not hold the lock, and they do not wait for the end of the move. The operator runs the command again
   after the move.
 - The look asks for a shared lock. So `transfer-status`, which can hold a shared lock for a moment, does not refuse them.
@@ -12103,7 +12112,8 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
 Issue #202, its second part (from #209). It extends 12.91, 12.92 and 12.95. Where it differs from 12.92, this section holds.
 
 `<M>` is a saved SSH machine, and `<N>` is another one. A machine "counts as owner" when `GET /machines/{machine}/projects` says
-`owned: true` for the project. "The other machine of a move" is the one of `from` and `to` that is not `local`.
+`owned: true` for the project with the same `key`. Section 12.106 says what another `key` and a missing one mean, and what the page says for an
+older backend. "The other machine of a move" is the one of `from` and `to` that is not `local`.
 
 **The age of an answer.** An answer counts for a row only when the page asked for it after it first saw the last end of a move of that
 project. An end is the `at` of a state `failed`, `stopped` or `done`. When the page sees an end for the first time, also after a reload, it
@@ -12188,14 +12198,14 @@ the table says. A return to the tab reads the moves and the machines, but not th
 6. **`Refresh` and the state of a move.** Before, `Refresh` did not read it. A move of another window stayed unseen, and an old success stayed.
    A first read that failed was silent.
    - Now `Refresh` reads the state for each row, too. The requests run beside each other. A move that runs is read by its timer.
-   - A read that fails for a row with no known state gives `The state of the last move is not known.` The controls stay, because the lock of
+   - A read that fails for a row with no known state gives `The state of the last move is not known.` A 404 of an older backend does not (12.106). The controls stay, because the lock of
      12.91 refuses a second move. A known state stays.
    - `Refresh` also asks the saved machines again when the registry cannot be read. Before, it did not. The rows then keep the owner that they had,
      and the new answers count for them.
 7. **The answers on the owners.** Before, only a row of this machine used them. A row of `<M>` offered `Bring to this machine` also when `<M>` did
    not count as owner. Now both kinds of row use them. An answer of the other machine wins over a sentence of the page.
 8. **Two people who each name the other machine.** Before, the project was then without an owner. Now `Confirm` of `It runs on <M>` asks
-   `GET /machines/{machine}/projects` of that machine first. In these two cases the page sends no POST:
+   `GET /machines/{machine}/projects` of that machine first. The answer counts only for the same `key` (12.106). In these two cases the page sends no POST:
    - It does not count as owner: `<M> does not count as owner now, so nothing changed here.`
    - It does not answer: `<M> did not answer, so nothing changed here.`
 9. **The rows and the list of machines.** Before, a first `GET /machines` that failed took away the steps, the report and the text on two owners.
@@ -12265,7 +12275,7 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
   which answers are too old. Before, the page used them. So a row could say `No PM works on this project.` while a move ran.
   `The state of the last move is not known.` is there only after the failed read.
 - A row that waits for its transfer (12.50) stays as it is.
-- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92.
+- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92, with `"continue": true` (12.106).
 - A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
   is not true then. The rows 7 and 9 say nothing about it until the move is done.
 - While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there. A new
@@ -12379,7 +12389,186 @@ The page looks up no project, model or channel by its name. It shows the slug an
 
 ### 12.106 A project has an identity, and Continue keeps the options of a move
 
-Reserved for issue #228. Not built yet.
+Issue #228. It has four findings of the last audit of #192. It extends 12.20, 12.23, 12.88, 12.91, 12.95 and 12.96. Where it differs from
+them, this section holds. `<M>` is a saved SSH machine.
+
+The operator reads the page, and the other saved machine gets the calls over SSH. No text and no output gives a token, a password of an address,
+or the repository of a project that only the other machine has.
+
+**Causes:**
+
+1. Two machines can use one slug for two projects. `machine-projects` gave only `slug` and `owned`, so the page took them for one project with
+   two owners. `It runs on <M>` then gave the project here away, and no PM worked on it.
+2. `remove` left the state file of the last move. A new project with the same slug showed the old report, and `Continue` moved the new project
+   without a preview.
+3. A move that started in a shell can have `--dest` and `--as`. `Continue` on the page did not send them. So the move was refused, or it made a
+   second clone in the default folder.
+4. After an update and before the restart of the gateway, the older backend answers 404 for the new routes. The page then said that a machine
+   did not answer, and that the state of the last move is not known. Nobody had asked for them.
+
+#### The key of a project
+
+The function `project_key(entry)` of `projects.py` gives the identity. It is the first 16 characters of the SHA-256, in hexadecimal, of these five
+values. They are in lower case, in UTF-8, with one line break between them and none at the end:
+
+1. The forge type of the entry: `github` or `gitea`.
+2. The host.
+3. The owner.
+4. The repository.
+5. The board.
+
+- The registry holds no host (12.23). So the host, the owner and the repository come from the `origin` of the clone. The function runs
+  `git remote get-url origin` there. It makes no connection.
+- The address is read as `inspect` reads it for the target (`same_url`). The user, the password, the port, a `/` at the end and `.git` do not
+  count. HTTPS and SSH are equal. The owner is the whole path before the name of the repository.
+- A local path and a `file:` address have no host. The host is then an empty text, and the owner is the whole text before the name.
+- So two addresses that `inspect` takes for one repository always have one key. On a host other than `github.com`, `inspect` compares the path with
+  case, and the key does not. There `inspect` can refuse a move between two machines with equal keys. It never takes two keys for one project,
+  unless the two entries have another forge type.
+- The key is null when the clone, its `origin`, the forge type or the board is missing.
+- The key is computed for each output. The registry does not store it.
+
+`list` gives `key` for each project. `machine-projects` gives it beside `slug` and `owned`:
+
+```
+{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true, "key": "3871802dcb404b62"}], "error": null}
+```
+
+- The script that runs on the other machine holds the source of `project_key`. So both machines run the same code, also with an older
+  `projects.py` there. It runs `git` there, once for each project.
+- Only the key leaves the other machine, not the address. A `key` that is no text of this form is an answer that cannot be read (12.21).
+- `show` has no `key`. `set --owner <M>` stays as it is and does not look at a key.
+
+**The page** compares the `key` of its row with the `key` of the answer for the slug. "Counts as owner" in 12.96 means this now:
+
+| The answer of the machine for the slug | It is |
+|---|---|
+| no entry | no: the machine does not have the project |
+| an entry with another `key` | no, as without an entry |
+| an entry with the same `key` | what `owned` says |
+| an entry without a `key`, or the row here has none | no answer: the machine is silent for the row |
+
+- So for another project with the same slug on `<M>`, a row of this machine is row 1, and a row of `<M>` is row 16.
+- `Confirm` of `It runs on <M>` uses the same table (12.96, point 8). For another `key` it says
+  `<M> does not count as owner now, so nothing changed here.` Without a `key` it says `<M> did not answer, so nothing changed here.` It sends no POST
+  in both cases.
+- The line below the table on a machine that did not answer is not there for a missing `key`, because the machine did answer.
+
+#### The state file is of one project
+
+The state file of 12.91 has three more keys, after `result`:
+
+```
+"key": "3871802dcb404b62", "dest": "/srv/widgets", "as": "laptop"
+```
+
+- `key` is the key of the project in the registry here. A project that comes to this machine can have no entry here yet. Then it is the key that
+  the source gives in its answer to `inspect`. Before that answer, and with an older `projects.py` on the source, it is null.
+- `transfer-status` gives `{"slug": S, "state": "none"}` for a file whose `key` is another one than the key of the project here.
+- A file without a `key`, or with null, counts as before. So does each file when the slug has no entry here or its project has no key, because
+  nothing can be compared.
+
+`remove` deletes the state file directly after the entry is gone. A missing file is no warning. When the file cannot be deleted, the command ends
+as usual with exit 0, and `warnings` has this text as the last one:
+
+```
+the state of the last move could not be deleted: <reason>
+```
+
+`<reason>` is the reason of the system, for example `Permission denied`. The file has a `key`, so a new project with another repository does not
+show it.
+
+The page can still show a report whose file is gone, until its next read. `Continue` reads the state first (12.96, rule 1). When a report from a
+file is on the page and the state is `none` now, `Continue` sends nothing. The report goes away, and with it the sentence of row 6a.
+
+#### `transfer --continue`
+
+```
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue] [--dry-run]
+```
+
+`dest` and `as` of the state file are the values of `--dest` and `--as` as they were given, or null. There is one exception. With `--from`, a relative
+`--dest` is a folder of this machine, and `Continue` runs in another folder than the shell. So it is stored with its whole path.
+
+With `--continue`, the command takes the stored `dest` when `--dest` is missing, and the stored `as` when `--as` is missing. It does so only when all of
+this is true:
+
+- The last move failed, or it stopped.
+- It had the same `from` and the same `to`.
+- The state file is not of another project, as `transfer-status` decides it.
+
+In each other case `--continue` changes nothing. This holds for another target, for a `done`, without a file, and for a file that is no JSON
+object. A stored value that is null or no text is not taken.
+
+- `--dest` and `--as` on the command line win, each for itself.
+- The run stores the values that it uses. So a second `--continue` has them, too.
+- The command reads the file with the lock of 12.91, so no other move changes it in between. With `--dry-run` it takes no lock, and a move that runs
+  gives no values.
+- `--continue` has no error text of its own. The errors of the options stay as they are.
+- Without `--continue`, a second run takes no stored value, as before.
+
+**The route** `POST /projects/{slug}/transfer` takes `"continue": bool` in its body. True gives `--continue`, with and without `dryRun`. Another value than
+true or false is a 400, null too:
+
+```
+continue is not valid: true or false
+```
+
+**The page** sends `"continue": true` only from the control `Continue`. The preview and `Confirm` do not send it.
+
+#### An older version
+
+- A state file of the version before this section has no `key`, no `dest` and no `as`. It is shown and continued as before.
+- The requests of a move to the other machine do not change. The answer of `inspect` of the source has one more key, `key`, and an older version
+  does not read it.
+
+#### An older backend
+
+A 404 for `GET /machines/{machine}/projects` or `GET /projects/{slug}/transfer` means an older backend when its detail does not start with
+`projects.py: `. A 404 without a detail counts, too. The page then says this once, at the top of the Projects tab. It is the sentence that the page has
+for an older backend already:
+
+```
+The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.
+```
+
+- When the error at the top has the sentence already, for example because the registry gave a 404 as well, it is not there twice.
+- No row says that the state of the last move is not known. The line below the table does not name a machine. Each machine is silent for each row.
+- `Confirm` or `Continue` of a move then sends no move and says `Nothing was sent.` `Confirm` of `It runs on <M>` says `Nothing changed here.`
+- A move that the page saw run stays `running`. The page asks again every three seconds.
+- The sentence goes away with the next other answer to one of the two requests. A lost connection is no answer.
+
+#### README
+
+"Two machines" names `--continue`, `--dest` and `--as` for a run after a failure.
+
+#### Tests
+
+No test opens a connection.
+
+- `tests/test_projects.py` `ProjectKey`: the same key for each form of one address and for another case of letters. Another key for another
+  repository, owner, board, host and forge. The key and `same_url` agree for each pair of addresses. An entry without a key. The whole output of `list`.
+- `tests/test_transfer.py` `MachineProjects`: the whole output with and without a clone, the same slug for one repository and for two, no word of
+  the repository in the output, and a `key` of another form.
+- `LastMoveOfTheProject`: the `key` before each step in both directions, and an older script on the source. `remove` after a failed move, and
+  then another repository with the same slug. A file that cannot be deleted. A file with another `key`, with null and with a wrong value.
+- `ContinueKeepsTheOptions`: a failure in `take` and in `push`, in both directions, that ends with the stored values. A second failure, a move that was
+  killed, and a preview. Each other case changes nothing. The command line wins. A relative folder.
+- `StateOfAnOlderVersion`: a file of the version before, shown and continued in both directions.
+- `tests/test_projects_plugin.py` `MoveRoutes`: the argument lists and each 400 for `continue`. `MoveOverRpc`: a move with `--dest` and `--as` from a shell,
+  and then `continue` through the route with the real `projects.py`.
+- `DesktopHalf`: these cases of the object `identity` in `tests/fixtures/projects/desktop/driver.mjs`. The test compares the names with this table.
+
+| Driver case | It shows |
+|---|---|
+| `` another project with the same slug on <M> `` | the rows 1, 10 and 16 |
+| `` an answer without a key, and a row without one `` | the rows of a silent machine |
+| `` `Confirm` of `It runs on <M>` looks at the key `` | no POST and both texts |
+| `` only `Continue` sends the field `continue` `` | the bodies of the preview, of `Confirm` and of `Continue` |
+| `` `Continue` of a report whose project was removed `` | no POST, and nothing of the old report |
+| `` an older backend `` | the sentence once, no blame, and what ends it |
+
+The version of `issue-flow-projects` does not change: 12.91 raised it for this epic.
 
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
