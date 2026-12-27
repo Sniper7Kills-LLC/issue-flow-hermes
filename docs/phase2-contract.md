@@ -12549,6 +12549,12 @@ project is still there. During a move of the project, the page hides them and do
 shows its title, `This card is not open any more.`, the text and `Close`. The text can be selected and not changed. It stays until `Close`. A card is
 gone when it does not wait any more, when its project has another owner, and when its project is not in the registry.
 
+- A typed comment on the spec stays in the same way when its project gets another owner. The title is `Comment on the spec of <slug>`, and the sentence is
+  `This project runs on <owner>. Add comments there.` For a project that is not in the registry it is `This project is not in the registry any more.`
+- The other forms of a row of this machine (the channel, the question on a remove) close when the project gets another owner. That row has no such
+  action (12.24).
+- A row, a notice or a client that comes or goes does not empty a form beside it. An open client form keeps its text when the numbers of the client change.
+
 #### What does not use a kept answer
 
 - **The owners and the moves.** The answers of `GET /machines/{machine}/projects` and the state of a move keep the rules of 12.96. A page that opens again
@@ -12604,6 +12610,8 @@ The oversight plugin calls `remote-status` without the option, so it gets the di
   - No call 29 seconds after the answers, and each call after 31 seconds. Each source has its own time. A move that runs.
   - A typed answer, a half-filled form and an open question after new answers, a failed read, a return to the tab and a move. A card that is gone in each
     of the three ways.
+  - A typed spec comment, the add form and a client form, when a project moves, a notice goes away or a client gets a project. An open Spec view of
+    another machine, when that machine gets a card.
   - The answer to a card and the choice of an owner directly after an answer. A read from before a write that answers last.
   - A page that opens again, a lost connection, another host and another profile.
 - The block of 12.24 in the driver: the board is there before the digest, and only opening the digest reads it. `check_loading`: the calls of the first load.
