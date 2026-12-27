@@ -12737,7 +12737,7 @@ refuses the command to the PM, too. "Card" is the parked card `OPS: <step>`.
 | 3. Each other criterion: park the step | The card comes first, so no issue can take its place | The same | There is no card. The issue comes first, and the step is a comment on it |
 | 3. Create the issue with `status:blocked` | The issue, then its number as a comment on the card | The same | The issue only |
 | 3. Take the criterion out. Write `Not run:` | On the tracking issue. The batch pull request gets the line when it opens. One that is open already gets it now | The same | The same |
-| 3. Check the rest again | Archive the old cards, then each check again | The same | A new key for each check. No card can be archived |
+| 3. Check the rest again | Archive the old cards. Then run each check again. | The same | A new key for each check. No card can be archived |
 | 3. The result comes back | It shows the demand: close the issue. It shows a fault: `status:ready` | The same | The same |
 
 The walk found these places, and each one is changed:

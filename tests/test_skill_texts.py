@@ -1823,6 +1823,15 @@ class PmRunRules2Test(TextCase):
             "The newest such comment replaces criterion `<n>` of the body, or adds it."])
         self.assert_rules(self.check, [
             "A comment `Criterion <n> now reads:` replaces the criterion with that number"])
+        self.assert_rules(self.reference("operator-answers.md", "## A decision that changes the plan"), [
+            "Change the decision text in the issue body, and each acceptance criterion that the "
+            "decision makes wrong. Otherwise the check passes work that follows the old decision. "
+            "When you cannot write the body, use a comment "
+            "([criteria.md](criteria.md#when-the-body-cannot-be-written-back))."])
+
+    def test_the_walk_of_rule_6_archives_the_old_cards_and_then_checks_again(self):
+        self.assert_rules(self.contract, [
+            "| 3. Check the rest again | Archive the old cards. Then run each check again. |"])
 
     def test_leftover_13_a_rework_after_a_new_acceptance_sets_the_label(self):
         self.assert_rules(self.check, [

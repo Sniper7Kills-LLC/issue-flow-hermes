@@ -134,10 +134,10 @@ triage reads the issue bodies.
    trigger now reaches customers. Then put a hold comment on that issue, and ask one question
    with a recommendation.
 2. Change the decision text in the issue body, and each acceptance criterion that the decision
-   makes wrong. When you cannot write the body, use a comment
-   ([criteria.md](criteria.md#when-the-body-cannot-be-written-back)). Otherwise the check passes
-   work that follows the old decision. SKILL.md Stage C1 step 1c says what a change after a verdict
-   needs.
+   makes wrong. Otherwise the check passes work that follows the old decision. When you cannot
+   write the body, use a comment
+   ([criteria.md](criteria.md#when-the-body-cannot-be-written-back)). SKILL.md Stage C1 step 1c
+   says what a change after a verdict needs.
 3. Comment the decision, with the list of places that it changes, on the issue **and** on its
    open pull request. The sweep before the merge gate reads the pull request. An issue in flight
    also needs the card comment of
