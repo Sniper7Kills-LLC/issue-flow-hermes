@@ -70,9 +70,11 @@ The standard is [`../../references/ste.md`](../../references/ste.md); a planned 
 also carries it at `.claude/rules/ste.md`, and its `docs/specs/spec.md` `## Terms` table
 is the vocabulary to write from. What you **never** rewrite: a worker's verdict text, a
 human's comment, log excerpts, error messages, acceptance criteria quoted from an issue.
-Quote those verbatim — they are evidence. (You change a criterion only in the issue body
-itself: Stage B step 3 and Stage C1 step 1c. For a body that you cannot write back, use a comment:
-[criteria.md](references/criteria.md#when-the-body-cannot-be-written-back).)
+Quote those verbatim — they are evidence.
+
+You change a criterion only in the issue body itself (Stage B step 3 and Stage C1 step 1c). The one
+exception is a body that you cannot write back
+([criteria.md](references/criteria.md#when-the-body-cannot-be-written-back)).
 
 Upstream of this skill: `project-planner` writes a reviewed project spec, and
 `spec-to-issues` turns an approved spec into epics + sub-issues shaped for this loop.
@@ -759,7 +761,7 @@ epic** · **a question the maintainer must rule** (filed `status:needs-feedback`
 Everything else — a falsified sentence, a moved citation, a stale count, a missing term,
 prose drift, a record that describes a past state — is **repaired by the change set that
 found it**, and no issue is filed: the worker's own PR mid-issue; a documentation commit on
-the integration branch at a **sub-merge** gate, pushed before the batch PR's CI trigger;
+the integration branch at a **sub-merge** gate or in C2 before step 1, pushed before CI or the suite tests it;
 otherwise the next batch, recorded in your `flow:status` block until it takes it. **A repair
 stays inside what the change that found it already touched** — a gate reading is never a
 licence for a repo-wide prose sweep onto an integration branch, which would land inside the
@@ -1095,12 +1097,12 @@ reproduce that claim before anything else of this card. Then act on the `outcome
      - In the third case the code already follows the rule, so it is no product question. Write the condition of the rule into the criterion ([criteria.md](references/criteria.md#after-a-verdict)).
      - **The checker could not run something.** Run it yourself at the same commit. Write the whole output to a file. The next check brief names the file. It also says that you ran it. The verdict says so, too ([criteria.md](references/criteria.md#after-a-verdict)).
        - Before the new check, archive the card of the old check. Until then, `cards.py check` returns the old card.
-       - **You cannot run it either, because the policy refuses it or nothing here can run it.** Do not merge the member on that criterion. Look for another proof of the same demand that can run here. Write it into the criterion. Without one, the proof is an operator step, and the criterion moves into an issue of its own with `status:blocked`. Never move a criterion on security or on data that can be lost: the member waits ([criteria.md](references/criteria.md#a-proof-that-cannot-run-here)).
+       - **When you cannot run it either, do not merge the member on that criterion:** [criteria.md](references/criteria.md#a-proof-that-cannot-run-here) has the next step.
      - **A rework round holds the criteria that failed, and nothing else.** Add no new criterion to it. A side note of a checker becomes its own issue when it passes the filing gate, or a pending repair.
      - **A second rework round is allowed, once for each issue,** when one small named gap is left and the repair is clear. It is also allowed when only one checker names the gap. It comes before the escalation. Both checks must be green on the new head. A card that started on `strong` gets it, too. Its forge comment says that it is the second rework round, so that a later session can count. An issue that was escalated gets none.
      - **When a rework finds another path of the same rule,** the next findings ask for one place that covers all paths.
-     - **A member comes back for the second time, with a new gap of the same kind.** Then an audit of that kind runs before the next repair. Its findings on the failed criterion go to the worker. [criteria.md](references/criteria.md#when-a-member-comes-back-again) has the steps, and what to do without an auditor card.
-     - **A member comes back for the third time.** Before you escalate or set `status:blocked`, look for a second issue that it needs. When the two cannot pass without each other, make one member of them ([criteria.md](references/criteria.md#when-a-member-comes-back-again)).
+     - **At the second return with a new gap of the same kind, audit that kind before the next repair** ([criteria.md](references/criteria.md#when-a-member-comes-back-again)).
+     - **At the third return, look for a second issue that the member needs, before you escalate or set `status:blocked`** ([criteria.md](references/criteria.md#when-a-member-comes-back-again)).
      - **A red base:** the fix of the base merges first. It does not wait for a member that calls what the fix changes (step 4). Then each waiting member merges the new base. Its checks run at its new head. A member that is in its checks does the same.
      - **Questions for the check brief, when they fit.** Write the question as an indented line under the criterion that it concerns. The checker then answers it in the evidence of that criterion.
        - A decision rests on a read directly before a write: is the read consistent, and is there a condition in the write?
@@ -1174,7 +1176,7 @@ reproduce that claim before anything else of this card. Then act on the `outcome
 
   **Anything that goes back to the worker** (an unevidenced criterion, a missed practice, a review comment, a mechanical conflict) goes back to **the same card**. First post it on the forge (an issue comment, or a PR comment for review feedback): the tracker stays the source of truth. Then write the same findings (at most 2048 characters) to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py rework --issue <n> --card <id> --findings-file <file>`. It adds the findings as a card comment and queues the card again; a fresh run starts in the same worktree, on the same branch, with the same PR, and reads them. The card must be in `review` (exit 2 otherwise). Nothing is re-pointed. Launch a new card only when the issue has no open card (Phase 0 step 12), and then pass `--base <remote>/issue/<n>-<slug>`, never the integration branch: pointing a new branch at the integration branch would drop the PR's commits. The card keeps its worktree until the issue is `status:batched` or terminally parked, `checkpoint` included. See [references/issue-worker.md](references/issue-worker.md).
 
-  **Escalation to the strong tier.** The worker runs on the tier its plan named. When it cannot finish its issue, the issue gets one attempt on the `strong` tier, on the same card and branch. There are two triggers, and no others. Before each one, do what step 1c says about the second and the third time:
+  **Escalation to the strong tier.** The worker runs on the tier its plan named. When it cannot finish its issue, the issue gets one attempt on the `strong` tier, on the same card and branch. There are two triggers, and no others. Before each one, do what step 1c says about the second and the third return:
   1. **The re-check fails.** The criteria check (step 1c, or the standalone gate) found an `unmet` or `unclear` criterion, the worker had its rework round, the re-check on the new head still finds one, and the second rework round of step 1c is used or not allowed. When a new check of the same commit is enough (step 1c), do not escalate. Do not escalate for a proof that nobody here can run either.
   2. **The worker returns `blocked` for a technical reason** (the `blocked` bullet above).
 
@@ -1724,7 +1726,7 @@ business.
 - **A deploy is done only when browser-verified** (or parked for the user) — a green build alone never counts as deployed.
 - **One browser-driving agent at a time.** The browser MCP (Playwright / Chrome DevTools) is a single shared session across all subagents — concurrent drivers stomp each other's tabs. Never have two browser users in flight at once (deploy-verifier, a worker's PR-preview check, a project-review ux-explorer); serialize them.
 - Never force-push shared branches; **feature work** never lands by direct push to live/dev or to an integration branch — everything lands via PR (sub-PRs into the integration branch, one batch PR into dev).
-- Three narrow direct pushes are part of this loop and stay allowed. The first is the empty subject-only CI trigger/recovery commits (C1 4b, C2 steps 1 and 5). The second is the documentation and spec writes on the integration branch, before CI or the suite tests it (C2, before step 1). The third is the committed run configuration (Phase 0 step 11). Nothing else. While dev is on hold, none of them goes to dev, except as *Promotion to live* point 4 says.
+- Three narrow direct pushes are part of this loop and stay allowed. The first is the empty subject-only CI trigger/recovery commits (C1 4b, C2 steps 1 and 5). The second is the documentation and spec writes on the integration branch, before CI or the suite tests it (at a sub-merge gate, and in C2 before step 1). The third is the committed run configuration (Phase 0 step 11). Nothing else. While dev is on hold, none of them goes to dev, except as *Promotion to live* point 4 says.
 - You merge a member only through `cards.py merge`. Under `propose-only`, a person merges it, and the command does the rest. Never merge with red checks or unresolved threads. The one exception is a check that is red, and whose CI never ran. There, the local gate of Stage C2 step 3 counts.
 - **Epics with no sub-issues are decomposed, not implemented.** Generate the sub-issues first; park anything ambiguous as `status:needs-feedback`.
 - **A merge isn't done until the deploy is confirmed** when a deploy target exists. A failed deploy keeps `status:deploy-failed`. It spins up a hotfix issue (standalone, CI on) or a comment that asks for human input. It is never ignored.

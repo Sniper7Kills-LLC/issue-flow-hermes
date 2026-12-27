@@ -585,7 +585,7 @@ This section runs on every run of the card, continuation runs included. The brie
    reason.
 
 4. **Address every PR thread that `trusted_text.py` gives for your PR** — yours and those of people with
-   write access. A thread of a review bot is in `heldBack`. Do not answer it, and do not count it in
+   write access. A thread of a review bot is in `heldBack`. Do not answer it. Do not count it in
    `openThreads`. The script gives no CI annotation: read a CI failure in its log (step 5). A human
    reviewer's request is authoritative over your self-review.
    - **PR-preview check (if a preview exists).** If the platform builds a preview
@@ -681,8 +681,8 @@ This section runs on every run of the card, continuation runs included. The brie
      (`gh pr view <pr> --json statusCheckRollup --jq '.statusCheckRollup | length'`,
      run as a plain call and read). Right after a push, `0` often means the run has not registered yet:
      wait and re-read before you act. Neither is a failure to fix in code. Follow *Recovering from `no-run-registered`* in
-     forge.md; if it ends at "runner or workflow file", return `blocked` naming that —
-     substituting a local gate is the PM's call. On failure, read failing logs
+     forge.md; if it ends at "runner or workflow file", return `blocked` naming that.
+     The PM then goes on with a local gate, and that is not your call. On failure, read failing logs
      (`forge.run.log`; fan out a `delegate_task` child per job if many, within your number of children), fix in the worktree,
      push, re-watch. CI red for reasons unrelated to your change (broken on base too,
      flaky infra) → return `blocked` naming it.

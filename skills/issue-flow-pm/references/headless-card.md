@@ -163,7 +163,7 @@ The old card stays in `review` or `blocked`. Name it in the result.
 An auditor card and a scribe card drive no browser. So a card makes them: an auditor card for a
 promotion and for a project review, a scribe card for a project review. A card also makes the auditor
 card for [the audit of the parts](batching.md#the-audit-of-the-parts) of a batch. It makes the one for
-[one kind of fault](criteria.md#the-second-time-an-audit-of-one-kind-of-fault), too.
+[one kind of fault](criteria.md#the-second-return-an-audit-of-one-kind-of-fault), too.
 
 For the checkout and the brief, read one of these texts:
 
@@ -224,8 +224,9 @@ When the loop or the card needs a merge:
 3. Give the exact merge command to the operator, in a comment on the issue and in the summary of
    the card. It names the head that was tested (SKILL.md Stage C2 step 5). For a member on GitHub, it is
    `gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" --match-head-commit <sha>`.
-   Mark a draft as ready first. On Gitea, it is the squash form of
-   [forge.md](../../../references/forge.md).
+   On Gitea, it is
+   `tea pr merge <pr> --style squash --title "<title> (#<pr>)" --message "[skip ci]"`.
+   Mark a draft as ready first.
 4. Do not try the merge again, and do not try it another way.
 5. Go on with each issue that does not need this merge.
 

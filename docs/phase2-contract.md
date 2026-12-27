@@ -3269,8 +3269,8 @@ form changes, and the demand stays. Another demand is a product question.
      for it?
 
 So a failed check leads to these steps, in this order. Before each step, the PM asks whether a new check of the same
-commit is enough (12.87). When it is enough, the PM runs that check. Then it takes none of the steps. When the member comes
-back for the second or the third time, section 12.97 has one more step before the next one:
+commit is enough (12.87). When it is enough, the PM runs that check. Then it takes none of the steps. At the second and
+the third return of a member, section 12.97 can have one more step before the next one:
 
 | State | Next step |
 |---|---|
@@ -12707,10 +12707,10 @@ are in `skills/issue-flow-pm/references/`.
 | 2 | At a batch gate, the tests that take seconds run first, on the merged tree | S, Stage C2, before the stack and step 1, and Stage C1 step 4b. `batching.md`, "The quick tests come first". `worktrees.md`, "Suite runs" | The suite runs first |
 | 3 | For a member whose main work is how a screen looks, the PM gives the checkers pictures of the page. They show the head that the checkers read, at the widths of the criterion | S, Stage C1 step 1c. `criteria.md`, "Pictures of a page" | The pull request has the line `Not seen: <page> at <width> pixels.` |
 | 4 | An issue about a thing with states has the table of all its states before the launch. One row is the state "the answer is not there" | S, Stage B step 3. `criteria.md`, "An issue about a thing with states" | No tool is needed |
-| 5 | A member comes back for the second time with a new gap of the same kind. Then an audit of that kind runs before the next repair | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again". For a PM in a card: `headless-card.md`, "Make an auditor card or a scribe card" | The PM reads the code for that kind of fault itself |
-| 6 | Nobody here can run the proof of a criterion. The member does not merge on it. The PM looks for another proof of the same demand. Without one, the criterion moves into an issue of its own. A criterion on security or on data that can be lost never moves | S, Stage C1 step 1c and "Unattended run" point 2. `criteria.md`, "A proof that cannot run here" | This rule is the case without the tool |
+| 5 | The second return of a member has a new gap of the same kind. Then an audit of that kind runs before the next repair | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again". For a PM in a card: `headless-card.md`, "Make an auditor card or a scribe card" | The PM reads the code for that kind of fault itself |
+| 6 | Nobody here can run the proof of a criterion. The member does not merge on it. The PM looks for another proof of the same demand. When no other proof can come in, the criterion moves into an issue of its own. No other proof can come in when none exists, or when no round is left. A criterion on security or on data that can be lost never moves | S, Stage C1 step 1c and "Unattended run" point 2. `criteria.md`, "A proof that cannot run here" | This rule is the case without the tool |
 | 7 | A criterion on many texts names the cases of a table, or a rule that a script can count | S, Stage B step 3. `criteria.md`, point 10 | No tool is needed |
-| 8 | A member comes back for the third time. Then the PM looks for a second issue that it needs, and makes one member of the two | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again" | No tool is needed |
+| 8 | At the third return of a member, the PM looks for a second issue that it needs, and makes one member of the two | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again" | No tool is needed |
 
 **Exact texts.**
 
@@ -12727,10 +12727,11 @@ are in `skills/issue-flow-pm/references/`.
   bad result, the rule for a red base of 12.29 holds.
 - A fix pull request has no criteria check. The PM runs the check of the package before its merge.
 - The audit of rule 5 is not the audit of the parts of 12.87. That one looks between the members, this one at one member.
-  The failed check decides the next step, and the audit does not. When no repair follows, there is no audit.
-- A member comes back when step 1b or a failed check sends it back. A new check of the same commit does not count.
+  Stage C1 decides the next step, and the audit does not. When no repair follows, there is no audit.
+- Rules 5 and 8 count returns. Step 1b sends a verdict back, or a check of step 1c fails: each of these is a return. A
+  failed check is none when a new check of the same commit is enough. A conflict and a bad scan are none either.
 - Another proof of rule 6 does nothing that the policy refused. When the branch does not have that proof, the criterion
-  goes back in a rework round.
+  goes back in a rework round. When no round is left, the criterion waits or moves, as without another proof.
 - The issue of rule 6 and the joined issue of rule 8 hold demands that are accepted already. The filing gate does not bind
   them, and they do not count as `filed`.
 - After a criterion moved away under rule 6, each check of the member runs again. `cards.py merge` refuses a check with
@@ -12747,9 +12748,9 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | 2 | "Deploy failed" step 1 commented a cause that step 2 finds | S, "Deploy failed" steps 1 and 2 | Step 1: "Comment the verdict of the watch or of the verifier." Step 2 reads the logs: "Then comment these three on the tracking issue." |
 | 3 | Stage C2 step 7 looked for a label that step 6 removed | S, Stage C2 step 7 | "When its pull request is merged, run `cards.py finish` on it." |
 | 4 | `batching.md` point 4 and Stage C2 step 3 differed on a base that is red without the change | S, Stage C2 step 3. `batching.md`, batch gate checklist, point 4 | The fix worker repairs a failure that dev has, too. The tracking issue gets `status:blocked` only when no change of code can repair the failure |
-| 5 | The filing gate and the hard rule differed on a documentation commit to the integration branch | S, "Hard rules", the rule on direct pushes, and Stage C2 step 4 | "Three narrow direct pushes are part of this loop". One is "the documentation and spec writes on the integration branch, before CI or the suite tests it" |
+| 5 | The filing gate and the hard rule differed on a documentation commit to the integration branch | S, "The filing gate", "Hard rules", the rule on direct pushes, and Stage C2 step 4 | "Three narrow direct pushes are part of this loop". One is "the documentation and spec writes on the integration branch, before CI or the suite tests it (at a sub-merge gate, and in C2 before step 1)". The filing gate names the same two moments |
 | 6 | Phase 0 step 12 opened a hotfix for each failed deploy | S, Phase 0 step 12 | With a comment `needs human input:`, the PM opens no hotfix issue. Without one, it does "Deploy failed" steps 2 and 3 |
-| 7 | "Never merge with red checks" had no exception for a CI that never ran | S, "Hard rules", and Stage C1, "Standalone/hotfix". `session-config.md`, "prAuthority — the merge gate". `references/forge.md`, "Safety" | "The one exception is a check that is red, and whose CI never ran. There, the local gate of Stage C2 step 3 counts." |
+| 7 | "Never merge with red checks" had no exception for a CI that never ran | S, "Hard rules", and Stage C1, `blocked` and "Standalone/hotfix". `issue-worker.md`, the row `blocked`. `session-config.md`, "prAuthority — the merge gate". `references/forge.md`, "Safety". Worker, runbook step 5 | "The one exception is a check that is red, and whose CI never ran. There, the local gate of Stage C2 step 3 counts." The worker returns `blocked` for such a CI, and the PM goes on with "Standalone/hotfix" |
 | 8 | `references/forge.md` showed `--squash --delete-branch` for the merge of a batch | `references/forge.md`, the merge rows and "Never let a merge write its own commit message". S, Stage C2 step 7 | `--merge` with `--match-head-commit <sha>`. "**A merge deletes no branch.**" |
 | 9 | Without CI, a member with `ci: run` had no way to finish | Worker, runbook step 5, the text on `ci: run` and the return contract. `issue-worker.md`. `session-config.md`, "prGranularity — batch vs per-issue" | "Run the full local suite, as for `ci: skip`." "A green suite is enough for `ready-to-merge`." |
 | 10 | Triage writes no comment on an issue that nobody accepts any more, and Stage A step 4 recorded an answer there | S, Stage A step 4 and Stage C1, `needs-feedback`. `collaboration.md`, "An answer for an issue that is not accepted" | "With `accepted: false`, post no comment there. Keep the answer in your block of the `flow:status` issue." |
@@ -12761,38 +12762,47 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 
 | Place | Before | After |
 |---|---|---|
-| S, Stage C2 step 8 | "8. **Keep the spec honest**" and "Commit it all with the batch." | Leftover 1. Step 8 is now "**Carry the late decisions over.**" |
-| `spec-maintenance.md`, mechanisms 1 and 3, and the table of the feature status | "Commit it with the batch.", "(SKILL.md C2 step 8)" and "its last issue closes at a batch gate" | Leftover 1. "the batch at the gate closes its last issue" |
+| S, Stage C2 step 8 | "8. **Keep the spec honest**", "append a dated line to `docs/specs/spec.md` § Changelog for every scope decision this batch involved" and "Commit it all with the batch." | Leftover 1. Step 8 is now "**Carry the late decisions over.**" |
+| S, Stage C2 step 8, the ADR | "a gate dispute resolved one way over another, an approach chosen against a considered alternative" and "What does **not** earn one: a routine implementation choice" | The same rule in shorter sentences, before the stack and step 1 |
+| `spec-maintenance.md`, mechanisms 1 and 3, and the table of the feature status | "At the batch gate, append to `docs/specs/spec.md` § Changelog:", "Commit it with the batch.", "(SKILL.md C2 step 8)" and "its last issue closes at a batch gate" | Leftover 1. "the batch at the gate closes its last issue" |
 | S, "Deploy failed" step 1 | "Comment the cause, the failing step, and the log excerpt." | Leftover 2 |
 | S, Stage C2 step 7 | "run `cards.py finish` on it when its issue is `status:batched`" | Leftover 3 |
 | `batching.md`, batch gate checklist, point 4 | "CI red for pre-existing/base reasons → `blocked`." | Leftover 4 |
 | S, "Hard rules", the rule on direct pushes | "Two narrow direct pushes", with "the committed run-configuration/spec-bookkeeping writes (Phase 0 step 11, C2 step 8)" | Leftover 5 |
-| S, Stage C2 step 4 | "none of the two direct pushes" | "none of the direct pushes" |
-| S, Phase 0 step 12 | "never opened → open it now" | Leftover 6 |
+| S, "The filing gate" | "a documentation commit on the integration branch at a **sub-merge** gate, pushed before the batch PR's CI trigger" | "a documentation commit on the integration branch at a **sub-merge** gate or in C2 before step 1, pushed before CI or the suite tests it" |
+| S, Stage C2 step 4 | "none of the two direct pushes that the Hard rules allow" | "none of the direct pushes that the Hard rules allow" |
+| S, Stage C2 step 3 | "Its brief also names `branch: fix/<tracking issue>-ci-fix`" | "The brief of the fix worker also names" the same. Leftover 4 stands before it |
+| S, Phase 0 step 12 | "open and unworked → schedule it; never opened → open it now; merged and deployed green → clear the label and comment" | The same without "never opened → open it now". Leftover 6 has that case |
 | S, "Hard rules" | "Never merge with red checks or unresolved threads." | The same, with the exception of leftover 7 |
 | `references/forge.md`, "Safety" | "A red check is a fix worker, never a flag." | The same, and a sentence on a CI that never ran |
-| `references/forge.md`, the merge rows | "`--squash --delete-branch`", "`--merge --delete-branch`" and "folded into `--delete-branch`" | Leftover 8 |
+| `references/forge.md`, the merge rows for GitHub | "`gh pr merge <pr> --squash --delete-branch`", "`gh pr merge <pr> --merge --delete-branch`" and "folded into `--delete-branch`" | The same without `--delete-branch`. `forge.branch.delete` is `git push <remote> --delete <branch>` |
+| `references/forge.md`, the merge rows for Gitea | "`tea pr merge <pr> --style squash`, then `forge.branch.delete`" and "`tea pr merge <pr> --style merge`, then `forge.branch.delete`" | The same without "then `forge.branch.delete`" |
+| `references/forge.md`, the merge rows for the Gitea MCP | `merge_style: "squash", delete_branch: true)` and `merge_style: "merge", delete_branch: true)` | `delete_branch: false` |
+| `references/forge.md`, the merge of a batch | "`gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "" --delete-branch`" and "`tea pr merge <pr> --style squash --title "<title> (#<pr>)" --message ""`, then `forge.branch.delete`" | Leftover 8 |
 | S, Stage C2 step 7 | "The merge did it already if `--delete-branch`." | "The merge did it already when the repository deletes merged branches." |
 | Worker, the text on `ci: run` | "and you watch provider CI." | The same, and: "In a repository with no CI, the full local suite takes its place." |
-| Worker, the return contract | "provider CI when `ci: run`", "required when ci: skip" and "all threads resolved" | Leftovers 9 and 11 |
+| Worker, the return contract | "checks green (local suite when `ci: skip`, provider CI when `ci: run`)", "required when ci: skip" and "all threads resolved" | Leftovers 9 and 11 |
 | `issue-worker.md`, the brief and the schema | "watch provider CI" and "(required when ci: skip)" | Leftover 9 |
 | S, Stage A step 4 | "**Answered** → record the answer as an issue comment" | Leftover 10 |
 | `collaboration.md`, the table of comments | "Record the answer as your own comment" | The same, after the look at `accepted` |
 | S, Stage C1, `needs-feedback` | "record it on the issue first" | The same, and: "With `accepted: false`, do none of this. Stage A step 4 says what to do then." |
 | Worker, runbook step 4 | "**Address every PR thread** — yours, humans', bots', CI annotations." | Leftover 11 |
 | S, Stage C1 step 1 | "all PR threads resolved" | The same, and which threads count |
-| S, the introduction | "(You change a criterion only in the issue body itself: Stage B step 3 and Stage C1 step 1c.)" | The same, and the comment of leftover 12 |
+| S, the introduction | "(You change a criterion only in the issue body itself: Stage B step 3 and Stage C1 step 1c.)" | The same in a paragraph of its own, and the comment of leftover 12 |
+| Worker, runbook step 5 | "return `blocked` naming that — substituting a local gate is the PM's call." | "The PM then goes on with a local gate, and that is not your call." |
+| `issue-worker.md`, the row `blocked` | "Any other blocker (a permission refusal, a missing env file, a red base, an external service)" | Before it: "A standalone PR whose CI never ran is not blocked: go on with "Standalone/hotfix" (SKILL.md C1)." |
+| `headless-card.md`, "A merge that Hermes refuses" | "On Gitea, it is the squash form of [forge.md]" | The command itself, `tea pr merge` with `--style squash` and the message `[skip ci]` |
 | `criteria.md`, "After a verdict" | "Correct the text of the criterion in the issue body." | The same, and the link to the comment of leftover 12 |
 | `criteria.md`, "After a verdict" | "The criterion then stays `unclear`." | The same, and the link to the steps of rule 6 |
 | `collaboration.md`, the exception for acceptance criteria | "Quote them in a brief, on a card and in a verdict" | The same, and a changed criterion in a comment or in the issue that takes it over |
 | S, Stage C1 step 1c, a new acceptance | "send the card back with `cards.py rework`, because the text changed." | The same, and leftover 13 |
-| S, Stage C1 step 4b | "push a fresh trigger commit now." | "first run the quick tests (C2, before step 1). Then push a fresh trigger commit." |
+| S, Stage C1 step 4b | "**The batch is complete with this merge**: push a fresh trigger commit now." | "first run the quick tests (C2, before step 1). Then push a fresh trigger commit." |
 | `batching.md`, sub-merge gate checklist, point 3b | "push a fresh subject-only trigger commit." | "first run [the quick tests](#the-quick-tests-come-first). Then push a fresh subject-only trigger commit." |
 | S, Stage C1 step 1c, "What a failed check leads to" | "So does one that the checker could not run." | The same, and: "When you cannot run it either, the point on that case below holds." |
 | S, Stage C1 step 1c and "Escalation to the strong tier" | A criterion that stays `unclear` was escalated | "Do not escalate for a proof that nobody here can run either." |
 | S, Stage A step 3 | Each resolved blocker gave `status:ready` | The same, and: "A member that waited for the result of a proof gets `status:in-review` instead" |
 | S, Stage C1, `blocked` | A CI that never ran gave `status:blocked`, as an external service | "A standalone pull request whose CI never ran is not blocked: go on with "Standalone/hotfix" below." |
-| S, "Hard rules", the rule on the spec. `skills/spec-to-issues/SKILL.md` | "features advance to `status: built` as they close" and "when its last issue closes" | "at the gate of the batch that closes its last issue" |
+| S, "Hard rules", the rule on the spec. `skills/spec-to-issues/SKILL.md` | "features advance to `status: built` as they close" and "The PM moves a feature to `built` when its last issue closes." | "at the gate of the batch that closes its last issue" |
 | `deploy.md`, "Recovery note" | Each deploy without a success comment and without an open hotfix was classified again | The same, but not a deploy with a comment `needs human input:` |
 | `skills/project-review/SKILL.md`, Phase 4 step 3 and the hard rules | "CI green, threads resolved → merge" and "never merge red" | The same, and the exception of leftover 7 |
 | S, Stage C2, the stack | "Run the suite once, on the top branch." | Before it: "Run the quick tests on the top branch." |

@@ -419,7 +419,7 @@ An example is a heading that is gone because its member is parked.
 - When dev has commits that the head does not have, merge dev into that worktree. Push nothing from it.
   A conflict there is the conflict of SKILL.md Stage C2 step 4: do that step first.
 - Run the quick tests there yourself. They need no child, because their output is short.
-- When one is red, start no suite and push no trigger. A fix worker repairs it (SKILL.md Stage C2 step 3).
+- When one is red, start no suite. Push no trigger either. A fix worker repairs it (SKILL.md Stage C2 step 3).
 - Before the first trigger, no batch PR is open. A comment that such a step puts on the batch PR then
   goes on the tracking issue.
 - Run them again on each new head, before its suite or its trigger. After a fix before the first

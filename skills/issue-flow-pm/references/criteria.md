@@ -150,20 +150,20 @@ Do not merge the member on it. Take the first of these three steps that fits.
 **1. Another proof of the same demand can run here.** An example is a test with a local server in
 place of a call to the live service. The other proof does nothing that the policy refused.
 
+- When the branch does not have that proof and no round is left, go on with step 2 or 3.
 - Write the other proof into the criterion.
 - When the branch has that proof already, check the same commit again.
-- When the branch does not have it, send the criterion back in a rework round. Without a round that is
-  left, go on with step 2 or 3.
+- When the branch does not have it, send the criterion back in a rework round.
 
-**2. There is no other proof, and the criterion is on security or on data that can be lost.** Never
-move such a criterion away. The member waits:
+**2. No other proof can come in: none exists, or no round is left.** The criterion is on security or on
+data that can be lost. Never move such a criterion away. The member waits:
 
 - Park the proof as an operator step (SKILL.md, *Unattended run* point 4).
 - Set `status:blocked` on the member, with a comment that names the step. Free the slot.
 - When the result is there, set `status:in-review`. Then check again, with the result in the brief.
 
-**3. There is no other proof, and the criterion is on something else.** The proof is an operator step
-with an issue of its own:
+**3. No other proof can come in: none exists, or no round is left.** The criterion is on something else.
+The proof is an operator step with an issue of its own:
 
 - Create an issue that holds only this criterion, with `status:blocked`. In the batch of an epic, link
   it to the epic.
@@ -181,12 +181,13 @@ issue. When the result shows a fault, set `status:ready`.
 
 ## When a member comes back again
 
-Count how often step 1b or a failed check of SKILL.md Stage C1 sends the member back. The findings on
-its issue show the number. A new check of the same commit does not count.
+Count the returns of the member. Step 1b sends a verdict back, or a check of step 1c fails: each of these
+is a return (SKILL.md, Stage C1). A failed check is none when a new check of the same commit is enough. A
+conflict and a bad scan are none either. The findings on the issue show the number.
 
-### The second time: an audit of one kind of fault
+### The second return: an audit of one kind of fault
 
-The second failed check can have a new gap of the same kind as the first. An example is one more state
+The second return can have a new gap of the same kind as the first one. An example is one more state
 without a text. Then an audit of that kind runs before the next repair:
 
 - Make a checkout at the head of the member:
@@ -201,13 +202,13 @@ without a text. Then an audit of that kind runs before the next repair:
 - Put each finding that breaks the failed criterion into the findings for the worker.
 - Put each other finding through the filing gate.
 
-The failed check decides which step comes next: a rework round, the `standard` tier or the escalation.
+SKILL.md Stage C1 decides which step comes next: a rework round, the `standard` tier or the escalation.
 The audit does not change that. When no repair follows, run no audit. This audit looks at one member,
 and the audit of the parts looks between the members.
 
 **Without an auditor card,** read the code for that kind of fault yourself. Then write the same list.
 
-### The third time: a second issue that it needs
+### The third return: a second issue that it needs
 
 Look again for point 8 of the list above. Read the other open issues of the batch, and each issue that
 the failed criterion touches. Can this issue pass only after a change of the other one, and the other

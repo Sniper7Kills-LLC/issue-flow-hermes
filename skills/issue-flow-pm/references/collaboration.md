@@ -82,7 +82,7 @@ criterion can also stand in a comment on the issue, or in the issue that takes i
 
 Read `accepted` before you write an answer or a decision on an issue. With `accepted: false`, post no
 comment there. Keep the answer in your block of the `flow:status` issue. List the issue in the digest,
-with the `reason`. When the issue is accepted again, post the answer there and apply it.
+with the `reason`. When the issue is accepted again, post the answer there. Then apply it.
 
 This section wins over each sentence that records an answer or a decision on an issue.
 

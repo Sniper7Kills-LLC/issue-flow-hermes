@@ -1543,7 +1543,7 @@ class PmRunRules2Test(TextCase):
             "Run the quick tests on the top branch. Run the suite once, on the top branch.",
         ])
         self.assert_rules(self.reference("batching.md", "## The quick tests come first"), [
-            "When one is red, start no suite and push no trigger.",
+            "When one is red, start no suite. Push no trigger either.",
             "When the project has no test that takes seconds, start with the suite.",
         ])
 
@@ -1571,11 +1571,16 @@ class PmRunRules2Test(TextCase):
 
     def test_rule_5_an_audit_of_one_kind_runs_at_the_second_return(self):
         self.assert_rules(self.check, [
-            "**A member comes back for the second time, with a new gap of the same kind.** Then an "
-            "audit of that kind runs before the next repair.",
+            "**At the second return with a new gap of the same kind, audit that kind before the next "
+            "repair** ([criteria.md](references/criteria.md#when-a-member-comes-back-again)).",
+        ])
+        self.assert_rules(self.reference("criteria.md", "## When a member comes back again"), [
+            "Step 1b sends a verdict back, or a check of step 1c fails: each of these is a return "
+            "(SKILL.md, Stage C1).",
+            "A failed check is none when a new check of the same commit is enough.",
         ])
         self.assert_rules(self.reference(
-            "criteria.md", "### The second time: an audit of one kind of fault"), [
+            "criteria.md", "### The second return: an audit of one kind of fault"), [
             "`Report only faults of this kind: <kind>. Report each place.`",
             "**Without an auditor card,** read the code for that kind of fault yourself.",
         ])
@@ -1586,16 +1591,22 @@ class PmRunRules2Test(TextCase):
 
     def test_rule_6_a_proof_that_nobody_here_can_run_has_a_next_step(self):
         self.assert_rules(self.check, [
-            "Do not merge the member on that criterion.",
-            "Never move a criterion on security or on data that can be lost: the member waits",
+            "**When you cannot run it either, do not merge the member on that criterion:** "
+            "[criteria.md](references/criteria.md#a-proof-that-cannot-run-here) has the next step.",
         ])
-        self.assert_rules(self.reference("criteria.md", "## A proof that cannot run here"), [
+        steps = self.reference("criteria.md", "## A proof that cannot run here")
+        self.assert_rules(steps, [
             "Do not merge the member on it.",
+            "When the branch does not have that proof and no round is left, go on with step 2 or 3.",
             "Write the other proof into the criterion.",
-            "Never move such a criterion away.",
+            "**2. No other proof can come in: none exists, or no round is left.** The criterion is on "
+            "security or on data that can be lost. Never move such a criterion away.",
+            "**3. No other proof can come in: none exists, or no round is left.** The criterion is on "
+            "something else.",
             "Create an issue that holds only this criterion, with `status:blocked`.",
             "Name the step under \"not run\" on the batch pull request.",
         ])
+        self.assert_gone(steps, ["There is no other proof"])
 
     def test_rule_7_a_criterion_on_many_texts_has_an_end(self):
         self.assert_rules(self.skill, [
@@ -1609,11 +1620,12 @@ class PmRunRules2Test(TextCase):
 
     def test_rule_8_the_third_return_looks_for_a_second_issue(self):
         self.assert_rules(self.check, [
-            "**A member comes back for the third time.** Before you escalate or set "
-            "`status:blocked`, look for a second issue that it needs.",
+            "**At the third return, look for a second issue that the member needs, before you escalate "
+            "or set `status:blocked`** "
+            "([criteria.md](references/criteria.md#when-a-member-comes-back-again)).",
         ])
         self.assert_rules(self.reference(
-            "criteria.md", "### The third time: a second issue that it needs"), [
+            "criteria.md", "### The third return: a second issue that it needs"), [
             "Create one new issue with the criteria of both.",
         ])
 
@@ -1677,8 +1689,11 @@ class PmRunRules2Test(TextCase):
         self.assert_rules(self.skill, [
             "Three narrow direct pushes are part of this loop",
             "the documentation and spec writes on the integration branch, before CI or the suite "
-            "tests it"])
-        self.assert_gone(self.skill, ["Two narrow direct pushes", "two direct pushes"])
+            "tests it (at a sub-merge gate, and in C2 before step 1)",
+            "a documentation commit on the integration branch at a **sub-merge** gate or in C2 before "
+            "step 1, pushed before CI or the suite tests it"])
+        self.assert_gone(self.skill, ["Two narrow direct pushes", "two direct pushes",
+                                      "pushed before the batch PR's CI trigger"])
 
     def test_leftover_7_a_ci_that_never_ran_has_an_exception(self):
         self.assert_rules(self.skill, [
@@ -1691,6 +1706,10 @@ class PmRunRules2Test(TextCase):
             "--match-head-commit <sha>`",
             "**A merge deletes no branch.**"])
         self.assertNotRegex(self.forge, r"gh pr merge[^|\n]*--delete-branch")
+        # The table has no squash form any more, so the text for a card gives it itself.
+        self.assert_rules(self.reference("headless-card.md", "## A merge that Hermes refuses"), [
+            "On Gitea, it is `tea pr merge <pr> --style squash --title \"<title> (#<pr>)\" "
+            "--message \"[skip ci]\"`. Mark a draft as ready first."])
         self.assert_gone(self.forge, ["delete_branch: true"])
 
     def test_leftover_9_a_worker_without_ci_can_finish(self):
@@ -1710,7 +1729,7 @@ class PmRunRules2Test(TextCase):
     def test_leftover_11_only_the_threads_of_the_script_count(self):
         self.assert_rules(self.worker, [
             "**Address every PR thread that `trusted_text.py` gives for your PR**",
-            "A thread of a review bot is in `heldBack`. Do not answer it, and do not count it in "
+            "A thread of a review bot is in `heldBack`. Do not answer it. Do not count it in "
             "`openThreads`."])
         self.assert_gone(self.worker, ["yours, humans', bots', CI annotations"])
         self.assert_rules(self.skill, [
@@ -1752,6 +1771,12 @@ class PmRunRules2Test(TextCase):
         self.assert_rules(self.skill, [
             "A standalone pull request whose CI never ran is not blocked: go on with "
             "\"Standalone/hotfix\" below."])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "A standalone PR whose CI never ran is not blocked: go on with \"Standalone/hotfix\" "
+            "(SKILL.md C1). Any other blocker"])
+        self.assert_rules(self.worker, [
+            "return `blocked` naming that. The PM then goes on with a local gate, and that is not "
+            "your call."])
         self.assert_rules(read("project-review/SKILL.md"), [
             "Without CI, and when CI never ran, the local gate of Stage C2 step 3 there takes the "
             "place of CI.",
