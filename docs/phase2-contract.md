@@ -12036,6 +12036,18 @@ The page looks up no project, model or channel by its name. It shows the slug an
   usage report and uses the button `Usage`. This test also passes on the code before the change: it keeps the two lookups that had no fault.
 - The older cases of the class pass without a change.
 
+### 12.97 The rules that the PM run of 2026-12-27 lacked
+
+Reserved for issue #211. Not built yet.
+
+### 12.103 Agents read only tracker text of a person with write access
+
+Reserved for issue #220. Not built yet.
+
+### 12.104 A guard refuses a direct read of tracker text
+
+Reserved for issue #221. Not built yet.
+
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
 Reserved for issue #202. Not built yet.
