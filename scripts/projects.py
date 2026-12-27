@@ -4400,7 +4400,7 @@ def left_in_worktrees(path, on_origin):
         # git shows a worktree inside another one as an untracked folder.
         files = [name for name in files if os.path.join(folder, name).rstrip("/") not in folders]
         if files:
-            dirty.append({"worktree": folder, "files": files[:LEFT_FILES]})
+            dirty.append({"worktree": folder, "count": len(files), "files": files[:LEFT_FILES]})
         if len(files) > LEFT_FILES:
             warnings.append(f"{folder} has {len(files)} changed files; the list holds the first {LEFT_FILES}")
         if "detached" in tree and int(git_text(path, "rev-list", "--count", tree["HEAD"], "--not", *on_origin)):

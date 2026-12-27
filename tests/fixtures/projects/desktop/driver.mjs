@@ -3622,6 +3622,19 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Move the project')
     assert.ok(pageText().includes('This machine then only shows the project. 1 value on lab changes. What will happen'))
   }
+  {
+    const effects = []
+    for (const extra of [{ count: 51 }, {}]) {
+      const h = await open(worldOf('local')); await click(MOVE); await click('Show what will happen')
+      const dirty = [{ worktree: '/a', files: Array.from({ length: 50 }, (_, i) => `f${i}`), ...extra },
+        { worktree: '/b', files: ['draft'] }]
+      await settlePost(h, { ...preview, left: { ...preview.left, dirty } })
+      await click('Move the project')
+      effects.push(lines().find(line => line.endsWith('files that are not committed stay on the old machine.')))
+    }
+    assert.deepEqual(effects, ['52 files that are not committed stay on the old machine.',
+      'At least 51 files that are not committed stay on the old machine.'])
+  }
 
   // ---- point 5: a return trip that stops late in `take`, seen by the page that started it ----
   // The registry gives the row of this machine. The report stays when the kind of the row changes.

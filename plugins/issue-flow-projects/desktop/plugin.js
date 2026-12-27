@@ -2339,7 +2339,10 @@ function moveView({ slug, owner, move, hidden, released, answers, machines }) {
 const REPLACED = new Map([['client', 'client'], ['discordChannel', 'Discord channel'], ['notifyTarget', 'notify target']])
 
 function MoveEffect({ answer }) {
-  const files = answer.left.dirty.reduce((n, tree) => n + tree.files.length, 0)
+  const { dirty } = answer.left
+  const files = dirty.reduce((n, tree) => n + (tree.count ?? tree.files.length), 0)
+  // Older machines list at most LEFT_FILES names without a count.
+  const lowerBound = dirty.some(tree => tree.count == null && tree.files.length === 50)
   const values = answer.replaces?.length
   const target = machineName(answer.to)
   return div(S.group,
@@ -2347,7 +2350,7 @@ function MoveEffect({ answer }) {
       ? `The PM of this machine takes over. ${answer.from} then only shows the project.`
       : `The PM on ${target} takes over. This machine then only shows the project.`),
     files ? div(null, files === 1 ? '1 file that is not committed stays on the old machine.'
-      : `${files} files that are not committed stay on the old machine.`) : null,
+      : `${lowerBound ? 'At least ' : ''}${files} files that are not committed stay on the old machine.`) : null,
     values ? div(null, values === 1 ? `1 value on ${target} changes.` : `${values} values on ${target} change.`) : null)
 }
 

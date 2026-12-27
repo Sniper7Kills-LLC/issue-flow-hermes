@@ -2587,7 +2587,7 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 ```
 {"slug", "from", "to", "pushed": ["issue/5-x"],
  "target": {"path", "board", "created": {...}}, "commented": ["t_a"],
- "left": {"dirty": [{"worktree", "files": ["..."]}], "detached": [{"worktree", "commit"}],
+ "left": {"dirty": [{"worktree", "count": 1, "files": ["..."]}], "detached": [{"worktree", "commit"}],
           "cards": ["t_a"]},
  "replaces": [{"field", "old", "new"}],
  "gateway": {"source": {...} or null, "target": {...} or null}, "warnings": [...]}
@@ -13033,12 +13033,16 @@ Each project has these parts in order, without empty parts:
 - `The PM on <machine> takes over. This machine then only shows the project.`
 - On return: `The PM of this machine takes over. <machine> then only shows the project.`
 - For files: `1 file that is not committed stays on the old machine.` or `<n> files that are not committed stay on the old machine.`
+  `transfer` gives the full number in `left.dirty[].count` for each worktree. `files` holds at most 50 names.
+  The page adds the counts. For an older machine without `count`, it adds the number of names instead.
+  If any such list has 50 names, it says `At least <n> files that are not committed stay on the old machine.`
 - For `replaces`: `1 value on <machine> changes.` or `<n> values on <machine> change.`
 
 `What will happen` opens the whole preview. It starts open and closes for the question. A refusal stays open in full.
 After a failure or stop, the sentence of 12.96 and `Continue` come before the steps. `Message` opens the whole command message.
 
 **Tests.** `OwnedElsewhereCards` compares the whole list for both owners. `BoardDisplayHere` checks the file read without a process.
+`LeftBehind` checks 51 files and 50 names. `DryRun` checks the count in both directions. The driver adds two worktrees with and without a count.
 `RpcTransport` checks the route with and without `open`.
 `DesktopHalf.test_stub_sdk_run` runs `tests/fixtures/projects/desktop/driver.mjs`. It checks both owners and an idea together.
 It opens each question, checks focus, sends one local answer and checks the list again. It keeps `OPS:` and `AIBOX:` in the project.
