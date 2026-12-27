@@ -1109,6 +1109,40 @@ class PmRunRulesTest(TextCase):
                 self.assertNotRegex(read(f"issue-flow-pm/{name}"),
                                     r"(?i)one exception is a member|is the one exception")
 
+    def test_41_a_late_member_gets_no_trigger_while_another_one_is_in_flight(self):
+        # Stage C1 step 4b has this rule. The batch gate must not demand a trigger for each push.
+        self.assert_rules(between(self.skill, "  4b. ", "  5. "), [
+            "do **not** push a trigger commit yet.",
+        ])
+        self.assert_rules(between(self.gate, "   **The trigger holds only until the next push.**",
+                                  "   **On `no-run-registered`"), [
+            "While a member is still in flight, push no new trigger (C1 step 4b).",
+            "**Push one after the last member, and again after each later push.**",
+        ])
+        self.assert_rules(self.gate, [
+            "Then re-trigger as step 1 says. The re-trigger commit gets the same subject-only "
+            "message and the same one-line check.",
+        ])
+        self.assert_rules(self.reference("batching.md",
+                                         "## Batch gate checklist (PM, per batch — Stage C2)"), [
+            "While a member is still in flight, push no new trigger (sub-merge step 3b).",
+            "**Push one after the last member, and again after each later push.**",
+        ])
+        for name in ("SKILL.md", "references/batching.md"):
+            with self.subTest(file=name):
+                self.assertNotIn("after every later push", flat(read(f"issue-flow-pm/{name}")))
+
+    def test_42_the_old_check_card_is_archived_before_a_new_check(self):
+        self.assert_rules(between(self.skill, "     - **The checker could not run something.**",
+                                  "     - **A rework round holds"), [
+            "Archive the card of the old check before the new check. Until then, `cards.py check` "
+            "returns the old card.",
+        ])
+        self.assert_rules(self.reference("criteria.md", "## After a verdict"), [
+            "**Before a new check of the same commit, archive the card of the old check.** Until "
+            "then, `cards.py check` returns the old card.",
+        ])
+
     def test_42_the_pm_runs_what_a_checker_could_not_run(self):
         self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**",
                                   "  2. **Conflict vs the integration branch**"), [

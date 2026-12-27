@@ -11235,6 +11235,10 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 - Row 42 gives no right to a refused command. When the policy refuses the command to the PM, too, the criterion stays
   `unclear`.
   The runbook of the checker does not change, because the line in the brief tells it what to write.
+- Before a new check of the same commit, the PM archives the card of the old check. Until then, `cards.py check` returns
+  the old card. Rows 42 and 45 both need this step. In a card, a new key replaces it (12.89).
+- After a late merge, the PM pushes no new trigger while a member is still in flight. It pushes one after the last
+  member, and again after each later push. Stage C1 step 4b had this rule already, and the batch gate now says the same.
 - The reservation of row 46 stands in the plans and in the cross-check comment. It adds no direct push to the hard rule.
 
 **Older sentences that changed.**
@@ -11265,6 +11269,9 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." |
 | S, Stage C1 step 1c, "A red base", and point 6 of the list in 12.29 | "the fix of the base merges first. Then the members merge the new base before their checks." | The fix merges first. It does not wait for a member that calls what the fix changes. Each waiting member then merges the new base. Its checks run at its new head. A member that is in its checks does the same |
 | S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
+| S, Stage C2 step 1 | "So the trigger is not a one-time step at the top of C2: **re-run it after every later push to the integration branch**" | "While a member is still in flight, push no new trigger (C1 step 4b). **Push one after the last member, and again after each later push.**" |
+| `batching.md`, batch gate checklist, point 2 | "**Repeat this step after every later push to the integration branch**" | "While a member is still in flight, push no new trigger (sub-merge step 3b). **Push one after the last member, and again after each later push.**" |
+| S, Stage C2 step 3, after the merge of a fix | "Then re-trigger — the re-trigger commit gets the same subject-only message and the same one-line check as step 1." | "Then re-trigger as step 1 says. The re-trigger commit gets the same subject-only message and the same one-line check." Point 4 of the checklist in `batching.md` names its point 2 |
 | S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The command and its file are in three short sentences |
 | S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
 | `batching.md`, batch gate checklist, point 8 | "an epic closes when its last child closes" | The exception of row 40 follows |
@@ -11300,12 +11307,13 @@ file. Issue #180 lists the kinds of names that the text must not have, and it ha
   Its command is the one of the promotion, which `PromotionTest` reads with the parser of `cards.py`. No text of the PM
   skill calls the batch review optional. Each new link has a target. This section has one row for each finding.
 
-  Both lists of the merges that do not wait have the same two cases. No text says that there is only one.
+  Both lists of the merges that do not wait have the same two cases. No text says that there is only one. Both texts of
+  the batch gate push no new trigger while a member is in flight. Two texts tell the PM to archive the old check card.
 - `FailedCheckTest`: the three cases, and the verdict that stays. Some texts send a failed criterion back or escalate
   it. Each of them has the exception for a new check of the same commit. The re-check has its three cases in `SKILL.md`
   and in `issue-worker.md`. Neither text has the word "otherwise" directly before the escalation.
 
-`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a PM session with these texts.
+`python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
 
 ### 12.88 The Discord channel of a project after a transfer, a change and a failure
 

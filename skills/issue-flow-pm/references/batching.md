@@ -282,9 +282,12 @@ Batch complete = every member `status:batched` or terminally parked.
    60-second window is the usual cause), then read the PR — on GitHub a `CONFLICTING` PR,
    a base changed after opening, or a conflict cleared from the base side registers no
    run (resolve the conflict, or close and reopen; [forge.md](../../../references/forge.md))
-   — and only then call it a runner or workflow problem, which a re-push does not fix. **Repeat this step after every later push to the integration branch** —
-   a late member's sub-merge writes a new head carrying the token (sub-merge step 3) and
-   quietly suppresses the run again.
+   — and only then call it a runner or workflow problem, which a re-push does not fix.
+
+   A later push replaces the head that the trigger started. The sub-merge of a late member also
+   brings the token in again (sub-merge step 3), so no run starts. While a member is still in
+   flight, push no new trigger (sub-merge step 3b). **Push one after the last member, and again
+   after each later push.**
 3. **Batch review**, for each batch with more than one member. One subagent reviews the whole
    integration→dev diff for cross-member integration problems:
 
@@ -301,7 +304,7 @@ Batch complete = every member `status:batched` or terminally parked.
    issue with `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3). It opens a
    PR from `fix/<tracking issue>-<slug>` into the integration branch, which the PM gates
    and squash-merges; interim commits may `[skip ci]`; the re-trigger after the merge
-   re-runs CI. CI red for pre-existing/base reasons → `blocked`. With no CI, the fix PR's
+   (point 2) re-runs CI. CI red for pre-existing/base reasons → `blocked`. With no CI, the fix PR's
    independent check is a suite run at its head; no checker card.
 5. Conflict vs dev (another batch landed first) → resolve once here; semantic → park.
    A mechanical conflict goes to a fix worker, never to the PM's hands: `cards.py launch

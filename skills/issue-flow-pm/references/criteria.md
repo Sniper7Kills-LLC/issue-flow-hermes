@@ -84,6 +84,9 @@ nothing to repair.
   the PM ran it.`
 - Add no opinion and no claim of the worker. The checker reads the output and gives the status.
 
+**Before a new check of the same commit, archive the card of the old check.** Until then,
+`cards.py check` returns the old card.
+
 ## When a criterion breaks a point
 
 When a criterion breaks a point, change its form, and keep what it demands. When the repair
