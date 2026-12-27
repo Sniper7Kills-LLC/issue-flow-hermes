@@ -728,6 +728,13 @@ class FinishTest(CardsTest):
         self.assertEqual(self.hermes_writes(), [["complete", self.card, "--summary", "merged ok"]])
         self.assertEqual(self.hermes()["cards"][self.card]["task"]["status"], "done")
 
+    def test_status_ready_is_refused_for_an_issue_that_nobody_accepted(self):
+        self.set_gh(labels=["status:in-review"], comments=[], author="out", permissions={"out": "read"})
+        result = self.finish("--status", "status:ready")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (
+            1, "", "cards.py: forge: issue 19 is not accepted: a person with write access adds status:ready\n"))
+        self.assertEqual(self.gh()["labels"], ["status:in-review"])
+
     def test_a_branch_that_is_not_a_member_branch_is_never_deleted(self):
         self.remove_tree()
         state = self.hermes()

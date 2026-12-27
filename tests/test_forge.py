@@ -439,6 +439,59 @@ class TrustTest(ForgeTest):
         self.assertEqual(str(caught.exception),
                          f"unexpected forge output for issue 7: {program} failed with exit code 1")
 
+    STRANGER = {"author": "out", "permissions": {"out": "read"}}
+    REFUSED = "forge.py: issue 7 is not accepted: a person with write access adds status:ready\n"
+
+    def label_event(self, name, added, at):
+        """The label change by `pm` in the forms of both forges."""
+        return {**self.READY, "event": "labeled" if added else "unlabeled", "body": "1" if added else "",
+                "label": {"name": name}, "created_at": at}
+
+    def test_status_ready_is_refused_for_an_issue_that_nobody_accepted(self):
+        by_stranger = {**self.READY, "actor": {"login": "out"}, "user": {"login": "out"}}
+        for labels, events in (([], []), (["bug", "status:blocked"], []), (["status:ready"], [by_stranger]),
+                               (["status:needs-feedback"], [self.READY, self.RENAME])):
+            with self.subTest(labels=labels, events=events):
+                self.set_state(labels=labels, events=events, **self.STRANGER)
+                result = self.cli("status-set", "7", "status:ready")
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", self.REFUSED))
+                self.assertEqual((self.writes(), self.state()["labels"]), ([], labels))
+
+    def test_an_accepted_issue_that_was_blocked_gets_status_ready_again(self):
+        at = "2026-01-03T00:00:00Z"
+        self.set_state(labels=["bug", "status:blocked"], **self.STRANGER, events=[
+            self.READY, self.label_event("status:blocked", True, at), self.label_event("status:ready", False, at)])
+        result = self.cli("status-set", "7", "status:ready")
+        self.assertEqual((result.returncode, json.loads(result.stdout or "null"), result.stderr), (0, {
+            "issue": 7, "status": "status:ready", "removed": ["status:blocked"], "changed": True}, ""))
+        self.assertEqual(self.state()["labels"], ["bug", "status:ready"])
+
+    def test_status_ready_needs_no_acceptance_for_a_person_with_write_access(self):
+        self.set_state(labels=["status:blocked"])
+        self.assertEqual(forge.status_set(self.project, 7, "status:ready"), {
+            "issue": 7, "status": "status:ready", "removed": ["status:blocked"], "changed": True})
+
+    def test_status_ready_is_refused_after_a_failed_lookup(self):
+        program = "gh" if self.kind == "github" else "tea"
+        history = "issues/7/events" if self.kind == "github" else "issues/7/timeline"
+        unreadable = f"forge.py: unexpected forge output for issue 7: {program} failed with exit code 1\n"
+        for state, error in (({"permissions": {"pm": None}}, self.REFUSED),
+                             ({**self.STRANGER, "events": [self.READY], "fail_on": history}, self.REFUSED),
+                             ({"fail_on": "api"}, unreadable)):
+            with self.subTest(state=state):
+                self.set_state(labels=["status:blocked"], **state)
+                result = self.cli("status-set", "7", "status:ready")
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                # A failed lookup of a permission puts its own line before the refusal.
+                self.assertEqual(result.stderr.splitlines(True)[-1], error)
+                self.assertEqual((self.writes(), self.state()["labels"]), ([], ["status:blocked"]))
+
+    def test_another_status_label_needs_no_look_at_the_acceptance(self):
+        self.set_state(**self.STRANGER)
+        forge.status_set(self.project, 7, "status:blocked")
+        self.assertEqual(self.state()["labels"], ["status:blocked"])
+        self.assertEqual([c for c in self.calls() if "/permission" in c["argv"][-1]], [])
+
     def test_an_error_has_no_text_of_stdout(self):
         program = self.project / "answers"
         program.write_text("#!/bin/sh\necho 'the words of a stranger'\nexit 3\n")

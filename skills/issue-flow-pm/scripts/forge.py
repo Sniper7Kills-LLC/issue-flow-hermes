@@ -14,6 +14,9 @@
 the author, the kind and the URL, under `heldBack` (contract 12.103). `trusted_text.py` in
 this directory says who has write access.
 
+`status-set <n> status:ready` changes nothing and exits 1 when the author has no write access
+and nobody accepted the issue. Each other status label needs no acceptance.
+
 `cards.py` also imports the functions for pull requests (`pr_view`, `pr_of_branch`,
 `pr_ready`, `pr_merge_squash`). They have no command here.
 
@@ -154,23 +157,29 @@ def text_reader(project):
     return trusted_text.Reader(kind, host=host, run=run_here, hosts=hosts)
 
 
-def issue_title(project, n):
-    """Return the title of issue `n`, or "" when there is none that an agent may read.
+def read_acceptance(project, n):
+    """Return (title, accepted) of issue `n`. The title is "" when nobody accepted it.
 
     The rule is the one of `trusted_text.py`: a person with write access wrote or accepted it.
-    Failure: ForgeError.
+    A failed lookup of a permission or of the history counts as not accepted. When the issue
+    is not readable: ForgeError.
     """
     reader = text_reader(project)
     try:
         item = reader.item(n)
         title = item.get("title") or ""
-        if not reader.can_write(trusted_text.login_of(item)):
-            names = [label["name"] for label in item.get("labels") or []]
-            accepted = reader.acceptance(n, item.get("html_url", ""), names)[0]
-            title = trusted_text.clean(title) if accepted else ""
-        return title.strip()
+        if reader.can_write(trusted_text.login_of(item)):
+            return title.strip(), True
+        names = [label["name"] for label in item.get("labels") or []]
+        accepted = reader.acceptance(n, item.get("html_url", ""), names)[0]
+        return trusted_text.clean(title).strip() if accepted else "", accepted
     except (trusted_text.ReadError, KeyError, AttributeError, TypeError) as error:
         raise ForgeError(f"unexpected forge output for issue {n}: {error}")
+
+
+def issue_title(project, n):
+    """Return the title of issue `n`, or "" when there is none that an agent may read."""
+    return read_acceptance(project, n)[0]
 
 
 def labels(project, n):
@@ -221,6 +230,9 @@ def edit_labels(project, n, add, remove):
 def status_set(project, n, label):
     if not label.startswith("status:") or label == "status:":
         raise ForgeError(f"refusing {label!r}: a status label starts with 'status:'")
+    # The login of the loop has write access, so this label from it accepts the text of a stranger.
+    if label == trusted_text.ACCEPT_LABEL and not read_acceptance(project, n)[1]:
+        raise ForgeError(f"issue {n} is not accepted: a person with write access adds {label}")
     current = [name for name in labels(project, n) if name.startswith("status:")]
     stale = [name for name in current if name != label]
     changed = current != [label]

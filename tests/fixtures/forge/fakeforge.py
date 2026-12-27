@@ -54,6 +54,8 @@ def option(argv, name):
 def rest(state, path):
     """Return the answer of a GET that trusted_text.py makes, or None for another path."""
     path, _, query = path.strip("/").partition("?")
+    if path == "user":  # Gitea: the login of the token, which writes nothing in these tests.
+        return {"login": "token"}
     parts = path.split("/")[3:]  # without repos/{owner}/{repo}
     if parts[:1] == ["collaborators"]:
         permission = state.get("permissions", {}).get(parts[1], "write")
