@@ -738,6 +738,11 @@ class FreshInstall(InstallBase):
         watcher = self.installed("if-worker") / "scripts" / "gitea-ci-watch.sh"
         self.assertEqual(watcher.read_bytes(), (self.repo / "skills/issue-flow-pm/scripts/gitea-ci-watch.sh").read_bytes())
         self.assertTrue(os.access(watcher, os.X_OK))
+        # the PM and the worker read tracker text with one script (contract 12.103)
+        for role in ("if-pm", "if-worker"):
+            self.assertEqual((self.installed(role) / "scripts" / "trusted_text.py").read_bytes(),
+                             (self.repo / "skills/issue-flow-pm/scripts/trusted_text.py").read_bytes(), role)
+        self.assertEqual(sorted(p.name for p in watcher.parent.iterdir()), ["gitea-ci-watch.sh", "trusted_text.py"])
         for role in ("if-checker", "if-verifier", "if-auditor", "if-explorer", "if-scribe"):
             self.assertFalse((self.installed(role) / "scripts").exists(), role)
         # the guard: the four read-only roles only
@@ -2724,6 +2729,7 @@ class OneRunBase(InstallBase):
         if name == "issue-flow-worker":
             script = self.repo / "skills" / "issue-flow-pm" / "scripts" / "gitea-ci-watch.sh"
             files["scripts/gitea-ci-watch.sh"] = ("exec", script.read_bytes())
+            files["scripts/trusted_text.py"] = ("file", (script.parent / "trusted_text.py").read_bytes())
         return files
 
     def source_sums(self, skills=None):

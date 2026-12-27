@@ -465,6 +465,26 @@ You answer its questions in the chat, or in a comment on the issue. The PM reads
 issues and comments at the start of a session, after each worker result and before every
 merge. Nothing wakes it between sessions yet.
 
+### Whose text the agents read
+
+Everyone can open an issue or write a comment on a public repository. An agent that reads such a text can
+follow what it says. So the PM and the workers read the tracker only through one script, `trusted_text.py`.
+
+A person with write access to the repository decides which text an agent reads:
+
+- The agents read each issue, comment and review of a person with write access.
+- They do not read the text of another person. The script gives them only the author, the kind and the URL.
+  The digest of the PM lists each such issue. It gets no label and no comment from the PM.
+- To accept the issue of another person, read it and add the label `status:ready`. Read the source of the
+  text, because the page can hide a part of it.
+- When its author changes the title or the body after that, the acceptance ends. To accept the new text,
+  remove every `status:` label, wait more than 5 seconds, and add `status:ready` again.
+- A comment of another person is never accepted. When it matters, write what you want in a comment of your own.
+
+A Gitea server gives no history of the changes of a body, so the script cannot see such a change there. The
+other limits are in
+[collaboration.md](skills/issue-flow-pm/references/collaboration.md#whose-text-an-agent-reads).
+
 ### The Projects page
 
 The Projects page registers repositories as projects, groups them by client, and connects
@@ -838,6 +858,7 @@ Each command checks what already exists and is safe to run again after a failure
 |---|---|
 | `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `wait` blocks until a named card or a parked card needs the PM. `sweep` removes the scratch directories of finished cards |
 | `forge.py` | Status label swaps that leave exactly one `status:` label, comments, sub-issue links |
+| `trusted_text.py` | The text of one issue or pull request that a person with write access wrote or accepted ([whose text the agents read](#whose-text-the-agents-read)) |
 | `worktree.py` | Create and remove the worktree of a card |
 | `preflight.py` | A digest of the repository and tracker state for the start of a session |
 | `usage.py` | Tokens and estimated cost for each card run, by role and by model |

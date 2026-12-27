@@ -94,8 +94,9 @@ interface it is creating or changing; a non-obvious setup/test prerequisite; a
 constraint discovered the hard way. What does not: progress updates, anything already
 in the plan, and anything specific to its own issue — those belong on its own issue.
 
-**Workers read.** Every worker reads the tracking issue's `finding:` comments as its
-first research action, before it plans its edits, and again on a rework or replacement
+**Workers read.** A worker reads the log with `trusted_text.py`. Every worker reads the tracking
+issue's `finding:` comments as its first research action, before it plans its edits, and again on a
+rework or replacement
 spawn — a checkpoint replacement inherits none of the original's context, so the log is
 how the batch's knowledge outlives it.
 

@@ -27,7 +27,8 @@ elif argv[:2] == ["pr", "merge"]:
 elif argv[:2] == ["issue", "view"]:
     print(json.dumps({"labels": [{"name": x} for x in state["labels"]],
                       "comments": [{"author": {"login": c["author"]}, "body": c["body"],
-                                    "createdAt": c["createdAt"]} for c in state["comments"]],
+                                    "createdAt": c["createdAt"], "url": f.comment_url(state, c)}
+                                   for c in state["comments"]],
                       "state": state.get("state", "open").upper(),
                       "title": state.get("title")}))
 elif argv[:2] == ["issue", "close"]:
@@ -43,5 +44,12 @@ elif argv[0] == "api" and "-q" in argv:
     print(5000 + int(argv[1].rsplit("/", 1)[1]))
 elif argv[0] == "api" and "-X" in argv:
     print("{}")
+elif argv[:2] == ["api", "graphql"]:
+    print(json.dumps(f.edit_history(state)))
+elif argv[0] == "api" and f.rest(state, argv[1]) is not None:
+    answer = f.rest(state, argv[1])
+    print(json.dumps(answer))
+    if "message" in answer:  # `gh api` exits 1 on an API error, and `tea api` exits 0.
+        print("gh: Not Found (HTTP 404)", file=sys.stderr); sys.exit(1)
 else:
     print("fake gh: unsupported " + " ".join(argv), file=sys.stderr); sys.exit(2)

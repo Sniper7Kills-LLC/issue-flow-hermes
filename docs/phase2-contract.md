@@ -17,7 +17,8 @@ profiles/<role>/SOUL.md                if-pm, if-worker, if-checker
 skills/issue-flow-pm/SKILL.md
 skills/issue-flow-pm/references/
 skills/issue-flow-pm/scripts/          forge.py, cards.py, worktree.py, state_cas.py,
-                                       verify_ci_ran.py, verify_claim.py, gitea-ci-watch.sh
+                                       verify_ci_ran.py, verify_claim.py, gitea-ci-watch.sh,
+                                       trusted_text.py (12.103)
 skills/issue-flow-worker/SKILL.md
 skills/issue-flow-checker/SKILL.md
 ```
@@ -118,10 +119,10 @@ Commands for both forges, per `references/forge.md`:
 
 | Command | Behaviour | stdout JSON |
 |---|---|---|
-| `status-set <n> <status:label>` | Read the issue's labels. Refuse a label that does not start with `status:`. Add the new label and remove every other `status:` label in one CLI call (`gh issue edit <n> --add-label X --remove-label A,B` / `tea issues edit <n> --add-labels X --remove-labels A,B`). When the issue already carries only the new label, make no write. Read the labels back. Exit 1 unless exactly one `status:` label remains and it is the new one. | `{"issue", "status", "removed": [...], "changed": bool}` |
+| `status-set <n> <status:label>` | Read the issue's labels. Refuse a label that does not start with `status:`. Refuse `status:ready` for an issue that nobody accepted (12.103). Add the new label and remove every other `status:` label in one CLI call (`gh issue edit <n> --add-label X --remove-label A,B` / `tea issues edit <n> --add-labels X --remove-labels A,B`). When the issue already carries only the new label, make no write. Read the labels back. Exit 1 unless exactly one `status:` label remains and it is the new one. | `{"issue", "status", "removed": [...], "changed": bool}` |
 | `status-clear <n>` | Remove every `status:` label; read back; exit 1 if one remains. | `{"issue", "removed": [...]}` |
-| `comment <n> (--body TEXT \| --body-file PATH)` | Post one issue comment. GitHub: `gh issue comment <n> --body-file`. Gitea: `tea api -X POST /repos/{owner}/{repo}/issues/<n>/comments --data @<json file>`. With `--once`, post nothing when a comment with exactly the same body (after `strip()`) exists. | `{"issue", "posted": bool}` |
-| `comments <n> [--prefix P]...` | List the issue's comments, oldest first, optionally only those whose body starts with one of the prefixes. | `{"issue", "comments": [{"author", "body", "createdAt"}]}` |
+| `comment <n> (--body TEXT \| --body-file PATH)` | Post one issue comment. GitHub: `gh issue comment <n> --body-file`. Gitea: `tea api -X POST /repos/{owner}/{repo}/issues/<n>/comments --data @<json file>`. With `--once`, post nothing when a comment with exactly the same body (after `strip()`) by a person with write access exists (12.103). | `{"issue", "posted": bool}` |
+| `comments <n> [--prefix P]...` | List the comments of people with write access, oldest first, optionally only those whose body starts with one of the prefixes. Of each other comment that matches, give only the author, the kind and the URL (12.103). | `{"issue", "comments": [{"author", "body", "createdAt"}], "heldBack": [{"author", "kind", "url"}]}` |
 | `labels <n>` | The issue's label names. | `{"issue", "labels": [...]}` |
 | `sublink <parent> <child>` | GitHub only: link `child` as a sub-issue of `parent` with the two `gh api` calls the Codex port uses (find them in `~/src/issue-flow-codex`). Gitea: exit 1, "not supported". | `{"parent", "child", "linked": bool}` |
 
@@ -131,9 +132,10 @@ Module functions with the same names in snake case (`status_set(project, n, labe
 pull requests have no command: `pr_view`, `pr_of_branch`, `pr_ready`, `pr_merge_squash`
 (12.26).
 
-Reading on GitHub: `gh issue view <n> --json labels,comments`. Reading on Gitea:
+Reading on GitHub: `gh issue view <n> --json labels,comments,state`. Reading on Gitea:
 `tea api /repos/{owner}/{repo}/issues/<n>` and
-`tea api /repos/{owner}/{repo}/issues/<n>/comments`.
+`tea api /repos/{owner}/{repo}/issues/<n>/comments`. The text of these reads stays in the
+script. `trusted_text.py` decides which of it a function gives out (12.103).
 
 ## 5. `skills/issue-flow-pm/scripts/cards.py`
 
@@ -2981,7 +2983,8 @@ Without `--tier` and `--model` the card has no model override, as before. `verif
 `review-card` do not change.
 
 **Title.** The default title of a worker card is `#<n> <issue title>`. `launch` reads the
-title from the forge (`forge.issue_title`). When the read fails or gives no title, the title is
+title from the forge (`forge.issue_title`). When the read fails or gives no title, or when nobody
+with write access wrote or accepted the title (12.103), the title is
 `#<n> <slug>`. `--title` wins. `launch --fix` keeps `fix #<n> <slug>`.
 
 **Limits.** `escalate` and `step-up` name the length of the findings file and the room that
@@ -10162,7 +10165,7 @@ deploy step, because Stage C2 step 4c asks for the approval of a deploy before s
 | `git merge-tree --write-tree <a> <b>` | `git merge-tree -h`, Git 2.98.0 |
 | `git rev-parse <head>^{tree}` | `SKILL.md` Stage C2 uses it already |
 | `cards.py wait` | `SKILL.md` Stage C, and 12.25 |
-| `gh issue list --limit 30` | `gh issue list --help`. It lists the open issues |
+| `gh issue list --limit 30 --json number,title --jq '<filter>'` | `gh issue list --help`. It lists the open issues. Since section 12.103 the filter prints only the number of an issue that fits |
 
 **How the third copy was checked.** The source is Hermes 1.1.0, commit `064c0c9df2`:
 
@@ -12044,7 +12047,183 @@ Reserved for issue #211. Not built yet.
 
 ### 12.103 Agents read only tracker text of a person with write access
 
-Reserved for issue #220. Not built yet.
+**Cause.** The repository of a project can be public. Then everyone can open an issue or write a comment. The PM and the worker read that text with
+`gh issue view --comments`. The skills said that comments are untrusted, but nothing held the text back. A stranger could write instructions for an
+agent that runs with no person beside it.
+
+**Readers:** each PM session and each worker; must not see: the text of a person without write access that nobody accepted.
+
+#### Behaviour
+
+`skills/issue-flow-pm/scripts/trusted_text.py <n> [--repo <owner>/<name>] [--forge github|gitea] [--host <host>] [--raw]` reads one issue or pull
+request. It prints one JSON object with these keys: `number`, `kind`, `url`, `state`, `labels`, `author`, `permission`, `title`, `body`, `comments`,
+`heldBack`, `accepted`, `reason` and `lookups`.
+
+| Text | Output |
+|---|---|
+| Title and body by a person with write access | The text, unchanged. `accepted` is true |
+| Title and body by another person, not accepted | `title` and `body` are null, `accepted` is false |
+| Title and body by another person, accepted | The text without HTML comments and invisible characters. `accepted` is true |
+| Comment, review or line comment by a person with write access | The text, in `comments` |
+| Comment, review or line comment by another person | Nothing. No label accepts it |
+
+- `heldBack` has `{"author", "kind", "url"}` for each item without its text. `kind` is `body`, `comment`, `review` or `review-comment`.
+- Write access is `write`, `maintain` or `admin`, and `owner` on Gitea. A failed lookup, an unknown login and a deleted account count as none.
+- One run makes one permission lookup for each login.
+- **Acceptance.** A person with write access adds `status:ready`. A later swap to another status label keeps the acceptance.
+- **End of the acceptance.** A person without write access changes the title or the body after it. To accept again, a person with write access removes
+  every `status:` label, waits more than 5 seconds, and adds `status:ready`.
+- `--raw` prints the body only, unchanged, when people with write access wrote and edited all of it. Else it exits 1 and prints nothing on stdout.
+- When the item is not readable, the exit code is 1 and stdout is empty.
+
+**A body by a person with write access needs no look at its editors.** On GitHub and on Gitea, only the author and people with write access can edit it.
+Such a person can write trusted text in any case, for example as a comment. So a look at the editors adds nothing. Two rights break this rule, and
+the script does not see them:
+
+- **GitHub:** the role Moderate of an organization. It lets a person edit each issue and each comment on an issue, without write access
+  ([the roles](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/repository-roles-for-an-organization),
+  read on 2026-12-27).
+- **Gitea:** a team that can write to the issues or the pull requests, and not to the code
+  ([source](https://github.com/go-gitea/gitea/blob/v1.25.3/routers/api/v1/repo/issue.go)).
+
+An administrator gives both rights. `collaboration.md` says to give them only to a person whose text an agent may read. `--raw` looks
+at the editors on GitHub, and at the teams on Gitea, because the loop writes that body back with its own login.
+
+The texts of `reason`:
+
+- `the author has write access`
+- `a person with write access added status:ready`
+- `the author has no write access, and the item has no status label`
+- `no person with write access added status:ready`
+- `Gitea gives no complete label history for a pull request`
+- `edited after status:ready by a person without write access`
+- `the history is not readable: <error>`
+
+A failed lookup prints `trusted_text: no permission for <login>: <error>` on stderr. The limits, most of them on Gitea, are in
+`skills/issue-flow-pm/references/collaboration.md`, "Whose text an agent reads".
+
+**An error names the kind of the fault and holds no byte of the answer.** An agent reads the error, and the answer can hold the text of a stranger. So
+the script never repeats stdout or stderr of `gh` and `tea`. From stderr it takes the HTTP status only. The kinds:
+
+- `gh failed with HTTP <status>` or `tea failed with HTTP <status>`
+- `gh failed with exit code <n>` or `tea failed with exit code <n>`, when stderr names no HTTP status
+- `gh did not run, or it ran longer than 60 seconds`, and the same for `tea`
+- `the response is not JSON`
+- `the forge answered with an error`: the answer is an object with `message` or `errors`
+- `the answer has an unexpected form`: each other answer
+- `Only admins can query all permissions`: the fixed text of Gitea, without what comes after it
+- `no repository in the URL of the item`
+
+A prefix says what was read: `issue <n>: `, `<path>: `, `the edit history: ` or `the teams are not readable: `. An error can also name a login, or the host
+that answered. Both are in the normal output, too.
+
+**`forge.py`** takes the rule from `trusted_text.py`, so the rule is in one place.
+
+- `comments` prints the text of people with write access only, and the other items in `heldBack` (section 4).
+- `cards.py` finds the lines `checkpoint <k>:`, `escalated:` and `worker moved to the standard tier:` with the same function. So a line of a stranger
+  does not change a count, and does not stop an escalation.
+- `comment --once` compares with the comments of people with write access only. So a stranger cannot stop a trace of the loop.
+- `issue_title` gives no title that nobody accepted. The title of the card is then `#<n> <slug>`.
+- **`status-set <n> status:ready` looks at the acceptance first.** The login of the loop has write access, so this label from it accepts the text of a
+  stranger. When the author has no write access and nobody accepted the issue, the command changes nothing. It exits 1 with
+  `forge.py: issue <n> is not accepted: a person with write access adds status:ready`.
+  - An issue whose acceptance ended after a change is refused, too. So is an issue that already has the label from a person without write access.
+  - An accepted issue that was `status:blocked` or had another status label in between is still accepted, and passes.
+  - A failed lookup of a permission or of the history refuses with the same text. When the issue is not readable, the text is
+    `forge.py: unexpected forge output for issue <n>: <error>`.
+  - Each other status label needs no acceptance, because it accepts nothing.
+- **`cards.py` sets its labels with the same function.** Only `finish --status status:ready` can meet the refusal. It exits 1 with
+  `cards.py: forge: issue <n> is not accepted: a person with write access adds status:ready`. The card is complete by then, and the label stays. No text
+  tells the PM to give `finish` this label. `launch` sets `status:in-progress`, `merge` sets `status:batched`, and `answer` takes `status:in-progress` or
+  `status:in-review` only.
+- The error of a failed command has the last line of its stderr, and never its stdout. With no stderr, it is
+  `<command> failed: exit code <n>`.
+
+**Reads that stay inside a script.** These scripts read text of everyone and print none of it:
+
+- `forge.py` for `labels`, `status-set`, `status-clear` and `close`: they print labels and states.
+- `preflight.py`: its digest has the numbers, the labels and the branches of issues and pull requests, and no title.
+- `projects.py request` compares the titles of the open issues, and prints a number and a URL (12.42).
+
+`projects.py` also shows the block of the issue with the label `flow:status` (12.21). Only a person with access to the labels can add that label.
+Its reader is the operator, so this section does not change it.
+
+**The skills.**
+
+- The PM, its subagents and the worker read a title, a body, a comment and a review only with the script. `references/forge.md` names it for
+  `forge.issue.view`. The lists of issues and pull requests there give no title.
+- The list operations and `forge.issue.view` have no MCP form: the tools `list_issues`, `list_pull_requests`, `issue_read` and `pull_request_read`
+  give the text of everyone.
+- The operations `forge.issue.assign`, `forge.issue.edit.body`, `forge.issue.close` and `forge.pr.ready` have no MCP form either.
+  They need `issue_write(method: "update")` or `pull_request_write(method: "update")`, and both answer with the title and the body. Each other MCP write
+  stays: it answers with the text of the session itself, with label names or with a fixed message. The diff of a pull request stays, too.
+- `forge.issue.view` gives no assignee and no time of a comment. A claim needs both. `forge.issue.assignees` gives the assignees and the labels, and
+  `forge.py comments <n>` gives the time.
+- Some writes print text. `tea issues edit`, `tea issues close`, `tea pr edit`, `tea pr close` and `tea pr reopen` print the title and the body on stdout.
+  `gh issue close`, `gh pr close` and `gh pr reopen` print the title on stderr. Each text sends that stream to `/dev/null`.
+  `tea issues create` prints the text of the session itself, and `references/forge.md` takes the last line, the URL.
+- Triage gives an issue with `accepted: false` no `status:` label and no comment. The digest lists its number, author and URL. The PM never adds
+  `status:ready` to it, and does not open the URL of an item in `heldBack`. The rule for an issue with no label holds for an accepted issue only.
+- The PM reads the issue again before it claims it. With `accepted: false`, it does not launch a worker.
+- A blocker that is gone and an answer to a parked question lead to `forge.py status-set <n> status:ready`. After its refusal, the PM changes no label and
+  posts no comment. It lists the issue in the digest with the `reason`.
+- **The acceptance ends while a worker has the issue.** The worker returns `blocked`. The PM removes the `status:` label and posts no comment. It lists
+  the number, the author, the URL and the `reason` in the digest. The card stays `blocked`.
+  - A person with write access then adds `status:ready`. The PM sends `The issue is accepted again. Read it again.` to the card with `cards.py answer`.
+  - When the PM sees the end of the acceptance at the merge gate, it starts no check. The label, the comment and the digest are the same. The card stays in
+    `review`, so the PM sends it back with `cards.py rework` after the new acceptance.
+- The criteria in the brief of a checker come from the output of the script. The checker itself reads no issue and no pull request, as before.
+- All sessions of a machine share one login with write access. A comment with the words of a stranger becomes trusted text. So a session gives the
+  number and the URL, and never the words. The one exception is the acceptance criteria of an accepted issue, as the script prints them. They can stand in
+  a brief, on a card and in a verdict.
+- An edit of a body that the loop maintains reads the body with `--raw`. After exit 1, nothing is written back.
+
+`install.sh` copies the script into `scripts/` of the installed worker skill. The PM skill has it in its own `scripts/`. The other skills of the PM
+profile call it at `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/`. Without the source file, `install.sh` stops with `missing trusted_text.py`.
+
+#### Differences from upstream
+
+The source is https://github.com/Sniper7Kills-LLC/claude-plugins, branch `dev` at `8da94551918790936e29a15285e2923c335c092d`: the commits 4d3c439,
+273ce98 (its part of the script) and c47a59c. It was not released. So the header of `upstream.lock` keeps its release, and the notes of the two entries
+name this commit.
+
+| Difference | Reason |
+|---|---|
+| The docstring of the script names `${HERMES_SKILL_DIR}` | Upstream names `${CLAUDE_PLUGIN_ROOT}`, which Hermes does not have |
+| An error of the script names the kind of the fault only | Upstream puts the answer, or the stderr of `gh` and `tea`, into the error. A stranger can have written it, and the agent reads the error |
+| The worker skill has its own copy of the script, made by `install.sh` | Upstream passes `<pluginRoot>` in the brief. A Hermes brief has no such field, and a worker runs in another profile |
+| `forge.issue.view` is the script. There is no operation `forge.text.read` | The issue asks for it. One name less can be used in the wrong way |
+| `forge.py` uses the reader for `comments`, for `comment --once`, for `status-set <n> status:ready` and for the title of a card | Upstream has no `forge.py` and no cards |
+| The list operations ask for no title, and a search prints numbers only | A title is text of its author. The issue counts it as such |
+| `operator-answers.md` prints the number of an issue that fits, not its line | The same |
+| `project-review` and `project-inherit` name the script, too | They read issues in the PM profile |
+| The guard on direct reads is not here | It is section 12.104 (#221) |
+| No separate confirmation of `autonomous` on a public repository | Upstream added it in the same commit. The issue does not ask for it, and it changes no read |
+| `tests/test_trusted_text.py` has no class `EvalTrackers` | The class tests the trackers below `evals/` of upstream. This repository does not have them |
+| `tests/test_trusted_text.py` has the class `Story` | It shows the whole output for the life of one issue |
+| `tests/test_trusted_text.py` has the class `Faults` | It tests the errors, which differ from upstream |
+
+#### Tests
+
+No test asks a real forge.
+
+- `tests/test_trusted_text.py`: the tests of upstream without `EvalTrackers`, with a fake `gh` and `tea`.
+  - `Story`: the exact output for an issue of a person without write access. It is held back, then accepted with `status:ready`. After a change of the
+    body or the title it is held back again. A failed lookup holds the title, the body and the comment back.
+  - `Comments`: comments, reviews and line comments of people without write access are only in `heldBack`.
+  - `Faults`: the exact error for each kind of fault. Each answer there holds the words of a stranger, and no error has them.
+- `tests/test_forge.py` `TrustTest` and `GiteaTrustTest`, for both forges:
+  - The exact output of `comments`, a failed lookup, `comment --once`, one lookup for each login, and the title.
+  - An error without the text of stdout.
+  - `status-set <n> status:ready`: the refusals, the failed lookups, an accepted issue that was blocked, and a person with write access.
+- `tests/test_cards.py`: a line of a stranger does not count for `checkpoint` and `escalate`. The title of a stranger is not in the title of a card.
+  `finish --status status:ready` gives the refusal.
+- `tests/test_install.py`: the PM skill and the worker skill have the script, with the bytes of the source.
+- `tests/test_skill_texts.py` `TrustedTextTest`: the rules of the PM skill and the worker skill, the row of `forge.md`, and the README.
+  - One test takes each piece of code of `skills/`, `references/` and `profiles/`. It finds no other command and no write that prints text of the tracker.
+  - An MCP call can stand in a text only when a list in the tests names it with the reason.
+  - Others hold the MCP column of `forge.md`, the triage of an accepted issue and the quoted criteria. They also hold the refusal of `status:ready`, the
+    commands for a claim, and the end of an acceptance during the work.
 
 ### 12.104 A guard refuses a direct read of tracker text
 

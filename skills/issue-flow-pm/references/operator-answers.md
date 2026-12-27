@@ -46,18 +46,23 @@ twice.
    or none.
 
    ```bash
-   if ! cards=$(hermes kanban --board <slug> list) || ! issues=$(gh issue list --limit 30); then
+   if ! cards=$(hermes kanban --board <slug> list) || ! issues=$(gh issue list --limit 30 --json number,title \
+       --jq '.[] | select(.title | test("<subject words>"; "i")) | "issue #\(.number)"'); then
      echo "a list failed, and nothing is created"
-   elif hit=$(printf '%s\n' "$cards" "$issues" | grep -vE '^[^ ]+ t_[0-9a-f]+ +done ' | grep -iE '<subject words>'); then
+   elif hit=$(printf '%s\n' "$cards" | grep -vE '^[^ ]+ t_[0-9a-f]+ +done ' | grep -iE '<subject words>'
+              printf '%s' "$issues"); [ -n "$hit" ]; then
      echo "read these first: $hit"
    else
      hermes kanban --board <slug> create "OPS: <step>" --initial-status blocked --body-file <file>
    fi
    ```
 
+   The search prints the number of an issue and not its title, because everyone can write a title.
+   Read the issue with `trusted_text.py`.
    For a new issue, only the last command is another one: `forge.issue.create` of
-   [forge.md](../../../references/forge.md). On Gitea, take `forge.issue.list` of that file in
-   place of `gh issue list`.
+   [forge.md](../../../references/forge.md). On Gitea, take
+   `tea issues list --state open --keyword "<one word>" --output simple --fields index` in place of
+   the call of `gh`.
 4. Read each card and each issue that the search finds. When none of them fits, search again with
    narrower words.
 5. Put each comment that names the new card behind the same condition.

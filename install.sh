@@ -251,6 +251,7 @@ check_sources() {
     [ -f "$REPO/references/$f" ] || die "missing $REPO/references/$f"
   done
   [ -f "$REPO/skills/issue-flow-pm/scripts/gitea-ci-watch.sh" ] || die "missing gitea-ci-watch.sh"
+  [ -f "$REPO/skills/issue-flow-pm/scripts/trusted_text.py" ] || die "missing trusted_text.py"
   # project-inherit runs this one from the project-planner skill beside it (contract 12.37).
   [ -f "$REPO/skills/project-planner/scripts/plan-state.py" ] || die "missing plan-state.py"
   [ -f "$REPO/hooks/$GUARD_NAME" ] || die "missing $REPO/hooks/$GUARD_NAME"
@@ -738,6 +739,8 @@ PY
     mkdir -p "$dest/scripts"
     cp "$REPO/skills/issue-flow-pm/scripts/gitea-ci-watch.sh" "$dest/scripts/gitea-ci-watch.sh"
     chmod +x "$dest/scripts/gitea-ci-watch.sh"
+    # The one way to read tracker text (contract 12.103).
+    cp "$REPO/skills/issue-flow-pm/scripts/trusted_text.py" "$dest/scripts/trusted_text.py"
   fi
 }
 

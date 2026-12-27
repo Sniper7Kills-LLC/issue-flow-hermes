@@ -120,15 +120,20 @@ say that the project runs on that machine, and stop.
    a sign-in does not count as a full review.
 4. **Scope — what shipped recently.** The review focuses on recent issue-flow output,
    plus a first-run pass:
-   - Find the last review marker: `forge.issue.list` filtered on `project-review run`
-     and bodies containing `<!-- project-review:`. Recent = closed issues / merged batch
+   - Find the last review marker: search the issues for `project-review run`
+     and for `project-review:` in the body. Print the numbers only
+     ([forge.md](../../references/forge.md#trusted-text), "The list operations give no title"). Read
+     each hit with
+     `python3 ${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/trusted_text.py <n> --repo <owner>/<repo> --forge <github|gitea>`.
+     It is the only way to read the text of an issue or a pull request in this skill. Only a body with
+     `<!-- project-review:` counts. Recent = closed issues / merged batch
      PRs since then (else since the user-given range, else ~the last 30 days).
      Skip each run whose summary issue starts with `Not a full review:`, and the markers
      of its findings.
    - `forge.issue.list` with `state: closed` + merged `Epic/Batch` PRs → group into
      **user-facing flows** (auth, core object CRUD, settings, etc.). Pull each issue's
-     **acceptance criteria** — they become explorer `expectations` and auditor
-     `recentWork`.
+     **acceptance criteria** with `trusted_text.py` — they become explorer `expectations` and auditor
+     `recentWork`. An issue with `accepted: false` gives no criteria: name its number in the digest.
    - Always add one **"first-run user"** flow (land cold, figure the app out, reach the
      core action) even if nothing recent maps to it.
    - Cap at `MAX_FLOWS` (default 6; user-tunable) — prefer flows touching the most
@@ -204,8 +209,9 @@ Sub-agents **report**; only the PM files. On all verdicts collected:
 
 1. **Merge findings** from every explorer, the auditor, and the Phase 1 E2E failures.
 2. **Dedup** — within the run (two explorers hitting the same broken API → one issue
-   listing both flows) and against the tracker (`forge.issue.list` filtered on
-   `<title keywords>`, plus bodies carrying `<!-- project-review:` from prior runs).
+   listing both flows) and against the tracker. In the tracker, search for `<title keywords>`,
+   and for bodies with `project-review:` from prior runs. Print the numbers only, and read each
+   hit with `trusted_text.py`.
    Update/comment an existing issue instead of double-filing.
 3. **Apply the filing gate** — [../../references/finding-policy.md](../../references/finding-policy.md).
    A finding earns an issue in five cases and never otherwise: **behavior**, **a
