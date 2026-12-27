@@ -10076,8 +10076,11 @@ The PM of <project> answers here when you name the bot.
 - `<project>` is the slug. `<client>` is the `name` of the client. Without a client, ` (<client>)` is left out.
 - A name is written so that Discord does not read it as markup or as a mention. A backslash goes before
   `` \ ` * _ ~ | [ ] > ``. A zero-width space goes after each `<` and `@`. A line break becomes a space.
-- A topic of more than 1024 characters is cut at a word. The message stays below 2000 characters: it has the slug and the
-  address, and no other text of a person.
+- Discord has a limit of 1024 characters for a topic and of 2000 for a message. The script counts UTF-16 code units.
+  That count is never below the count of characters, so it is the stricter one. A cut never keeps half a character.
+- A longer topic is cut at a word.
+- A longer message first loses the line about the work. When it is still too long, `<project>` in it is cut to the
+  length that fits. The slug and the address have no limit of their own.
 - The address is `<forge>/<owner>/<repo>/issues`. The forge is the first of these: `forge.host` of `.issue-flow.json`, the
   web address of an `http(s)` remote `origin`, `https://github.com` for GitHub, the host of an SSH remote when it has a dot.
   A name without a dot is an alias or a name of the local network, so no text gets it. A user or a token in an address is
@@ -10118,12 +10121,16 @@ It reads the topic and the message first, and writes only what differs.
 
 | What it finds | What it does |
 |---|---|
-| The same topic | Nothing |
+| The new topic, stored or not | No write of the topic. It is stored as the one of the script |
 | A topic that is not empty, not the stored one and not the new one | The topic stays, without `--force`. The rest is done |
 | Another text in the message | It edits the message |
 | The message is gone (404) | It posts a new one |
 | The message is not pinned | It pins it |
 | The message cannot be read (another error) | No new message is posted. The pin is tried |
+
+A topic that is equal to the one of the script counts as its own, also when none is stored. The reason: a run can stop
+between the write of the topic and the write of the entry. So the topic is stored, and it is emptied when the channel is
+left. A person who writes the same words has the same result.
 
 A topic that stays gives this warning, and no failure:
 
@@ -10190,10 +10197,13 @@ again (<https://docs.discord.com/developers/resources/message>). The plugin vers
 `tests/test_projects.py`, with the fake Discord on 127.0.0.1. No test sends anything to Discord.
 
 - `GuideTexts`: the whole topic and message of each case, with and without a client. Names with markup and mentions. The
-  limits, the cut at a word and the address.
+  limits, the cut at a word and the address. A repository name of 2000 characters, a slug of 2000 characters, a message of
+  exactly 2000 and the count of UTF-16 code units.
 - `Guide`: each call of a new binding with its whole body, and the whole entry. Each case from the settings. A second run,
-  a gone message, a message that is not pinned, a failed pin, the topic of a person. Each warning, a 429, a Discord that
-  does not answer, a missing token and the exit codes. `set`, `remove`, the refusals and `--all`.
+  a gone message, a message that is not pinned, a failed pin, the topic of a person. A topic that is equal to the one of
+  the script and is not stored: no call that writes, the entry, and the emptied topic after
+  `set --discord-channel none`. Each warning, a 429, a Discord that does not answer, a missing token and the exit codes.
+  `set`, `remove`, the refusals and `--all`.
 - `FileChats` has no token. Its bindings have the warning on the token after the warnings of 12.83.
 
 `tests/test_transfer.py`: the target keeps `discordGuide`. Its machines have no token, so a target that adds the project

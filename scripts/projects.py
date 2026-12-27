@@ -2126,6 +2126,7 @@ def cmd_discord_create_channel(home, args):
 # ---- the topic and the pinned message of a project channel (contract 12.84) -----------------
 
 GUIDE_TOPIC_MAX = 1024
+GUIDE_MESSAGE_MAX = 2000
 GUIDE_HEAD = "**How this channel works**"
 GUIDE_MENTIONS = {
     "thread": "**A side topic:** name the bot. It opens a thread with a conversation of its own. The thread does not "
@@ -2146,6 +2147,16 @@ def guide_name(text):
     return text.replace("<", "<\u200b").replace("@", "@\u200b")
 
 
+def discord_length(text):
+    """The length in UTF-16 code units. It is never below the count of characters, so no limit is passed."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def discord_cut(text, limit):
+    """The start of the text in at most `limit` UTF-16 code units, with no half character."""
+    return text.encode("utf-16-le")[:2 * limit].decode("utf-16-le", "ignore")
+
+
 def guide_texts(project, client, case, address):
     """(topic, message) of the channel in the case `thread`, `plain`, `each` or `named`."""
     name = guide_name(project)
@@ -2153,9 +2164,21 @@ def guide_texts(project, client, case, address):
     topic = f"{head}: the PM of this project answers here."
     if case in ("thread", "named"):
         topic += " Name the bot to start a thread."
-    if len(topic) > GUIDE_TOPIC_MAX:
-        cut = topic[:GUIDE_TOPIC_MAX + 1]
-        topic = (cut.rsplit(" ", 1)[0] if " " in cut else cut[:GUIDE_TOPIC_MAX]).rstrip("\\")
+    if discord_length(topic) > GUIDE_TOPIC_MAX:
+        cut = discord_cut(topic, GUIDE_TOPIC_MAX + 1)
+        topic = (cut.rsplit(" ", 1)[0] if " " in cut else discord_cut(cut, GUIDE_TOPIC_MAX)).rstrip("\\")
+    message = guide_message_text(name, case, address)
+    if discord_length(message) > GUIDE_MESSAGE_MAX:     # the line about the work goes first
+        message = guide_message_text(name, case, None)
+        over = discord_length(message) - GUIDE_MESSAGE_MAX
+        if over > 0:
+            name = discord_cut(name, discord_length(name) - over).rstrip("\\")
+            message = guide_message_text(name, case, None)
+    return topic, message
+
+
+def guide_message_text(name, case, address):
+    """The message with this name of the project, at any length."""
     first = (f"The PM of {name} answers here when you name the bot." if case == "named" else
              f"The PM of {name} answers each message here. You do not need to name the bot.")
     lines = [GUIDE_HEAD, "", first, "- " + GUIDE_MENTIONS[case],
@@ -2166,7 +2189,7 @@ def guide_texts(project, client, case, address):
              "A decision from here reaches it when the PM has written it on the issue."]
     if address:
         lines.append(f"- **The work** is here: {address}")
-    return topic, "\n".join(lines)
+    return "\n".join(lines)
 
 
 def issues_address(entry):
@@ -2245,7 +2268,7 @@ def write_guide(channel, slug, topic, message, stored, force, keep):
     try:
         current = discord_request("GET", where, step=True).get("topic") or ""
         if current == topic:
-            new_topic = topic
+            new_topic = topic       # ours, also without a stored one: a run can stop between the write and the entry
         elif current and current != stored_topic and not force:
             out["topic"] = "kept"
             out["warnings"].append(GUIDE_STAYS.format(slug))

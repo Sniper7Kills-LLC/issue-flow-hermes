@@ -2905,6 +2905,35 @@ class GuideTexts(unittest.TestCase):
         self.assertEqual(topic, whole[:1023])      # 1023: the last whole word ends there
         self.assertEqual(topic[-5:], " word")
 
+    def test_a_repository_name_of_2000_characters_leaves_out_the_line_about_the_work(self):
+        address = "https://github.com/acme/" + "r" * 2000 + "/issues"
+        for case, topic in self.TOPICS.items():
+            with self.subTest(case=case):
+                self.assertEqual((topic.format("widgets"), guide_message(case, address=None)),
+                                 self.module.guide_texts("widgets", None, case, address))
+
+    def test_the_line_about_the_work_stays_up_to_exactly_2000_characters(self):
+        room = 2000 - len(guide_message("thread", address="x")) + 1
+        for address, kept in (("a" * room, "a" * room), ("a" * (room + 1), None)):
+            with self.subTest(length=len(address)):
+                self.assertEqual(guide_message("thread", address=kept),
+                                 self.module.guide_texts("widgets", None, "thread", address)[1])
+
+    def test_a_slug_of_2000_characters_is_cut_in_both_texts(self):
+        for case in self.TOPICS:
+            with self.subTest(case=case):
+                name = "s" * (2000 - len(guide_message(case, project="", address=None)))
+                self.assertEqual(("s" * 1024, guide_message(case, project=name, address=None)),
+                                 self.module.guide_texts("s" * 2000, None, case, ISSUES))
+
+    def test_the_limits_count_utf_16_code_units(self):
+        # An emoji is one character and two units. A cut never keeps half of it.
+        topic = self.module.guide_texts("widgets", "\U0001F642 " * 600, "plain", ISSUES)[0]
+        self.assertEqual("widgets (" + "\U0001F642 " * 337 + "\U0001F642", topic)
+        room = 2000 - len(guide_message("thread", project="", address=None))
+        self.assertEqual(guide_message("thread", project="\U0001F642" * (room // 2), address=None),
+                         self.module.guide_texts("\U0001F642" * 2000, None, "thread", ISSUES)[1])
+
     def test_the_address_of_the_issues(self):
         tmp = Path(tempfile.mkdtemp(prefix="guide-"))
         self.addCleanup(shutil.rmtree, tmp)
@@ -3094,6 +3123,19 @@ class Guide(DiscordBase):
         out = self.bind()
         self.assertEqual([self.PERSON], out["warnings"])
         self.assertEqual({"message": self.ID, "topic": None}, self.guide())
+
+    def test_a_topic_equal_to_ours_counts_as_ours_without_a_stored_one(self):
+        # A run that stops between the write of the topic and the entry leaves this state.
+        self.bound()
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["discordGuide"]["topic"] = None
+        self.registry.write_text(json.dumps(data))
+        self.assertEqual(self.result(), self.describe())
+        self.assertEqual([], self.writes())
+        self.assertEqual({"message": self.ID, "topic": self.TOPIC}, self.guide())
+        self.ok("set", "--slug", "widgets", "--discord-channel", "none")
+        self.assertEqual("", self.discord.topics[CHANNEL])
+        self.assertIsNone(self.guide())
 
     # -- Discord refuses --
     def test_each_refusal_is_a_warning_and_the_binding_stays(self):
