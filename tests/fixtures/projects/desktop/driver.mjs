@@ -57,8 +57,66 @@ function expand(node, path, index) {
   const { children, ...props } = node.props
   // As React: one child and a list with one child are the same place, so a list that shrinks to one row keeps it.
   const kids = Array.isArray(children) ? children : [children]
-  return { tag: node.type, props, kids: kids.map((kid, i) => expand(kid, here, i)).flat(Infinity).filter(kid => kid !== null) }
+  return { tag: node.type, props, path: here, kids: kids.map((kid, i) => expand(kid, here, i)).flat(Infinity).filter(kid => kid !== null) }
 }
+// ---- the focus (contract 12.101): an element for each host node, as much of the DOM as the page uses -------------
+// `rt.focus` is the place of the element with the focus, or null. As in a browser, the focus is lost when its element goes away
+// or gets disabled, and `focus()` on a disabled element or on one that cannot take the focus does nothing.
+const CONTROL_TAGS = ['input', 'select', 'textarea', 'button', 'Button']
+let nodes = new Map() // place -> the node of the newest drawing
+const elements = new Map() // place -> its element, the same object in each drawing
+let attached = [] // the object refs that the last drawing set
+const canFocus = n => !n.props.disabled && (CONTROL_TAGS.includes(n.tag) || n.props.tabIndex !== undefined)
+// One part of a selector: `tag`, `tag:not([disabled])` or `[attribute="value"]`.
+function matches(node, part) {
+  const attribute = /^\[([a-z-]+)="(.*)"\]$/.exec(part)
+  if (attribute) return String(node.props[attribute[1]]) === attribute[2]
+  const [, tag, enabled] = /^([a-z]+)(:not\(\[disabled\]\))?$/.exec(part)
+  return node.tag.toLowerCase() === tag && !(enabled && node.props.disabled)
+}
+function elementAt(path) {
+  if (!elements.has(path)) {
+    elements.set(path, {
+      // As a DOM element: a control says whether it is disabled, and another element has no such property.
+      get disabled() { const n = nodes.get(path); return n && CONTROL_TAGS.includes(n.tag) ? !!n.props.disabled : undefined },
+      // As the DOM: the element with the focus, or the body; and whether `other` is in this element.
+      get ownerDocument() { const body = elementAt(''); return { body, activeElement: rt.focus ? elementAt(rt.focus) : body } },
+      contains: other => { let found = false; const n = nodes.get(path); const visit = x => { if (x && typeof x === 'object') { if (elements.get(x.path) === other) found = true; x.kids.forEach(visit) } }; visit(n); return found },
+      focus: () => { const n = nodes.get(path); if (n && canFocus(n)) rt.focus = path },
+      querySelector: selector => {
+        const parts = selector.split(', ')
+        const find = n => {
+          for (const kid of n.kids) {
+            if (!kid || typeof kid !== 'object') continue
+            if (parts.some(part => matches(kid, part))) return elementAt(kid.path)
+            const inner = find(kid)
+            if (inner) return inner
+          }
+          return null
+        }
+        const n = nodes.get(path)
+        return n ? find(n) : null
+      }
+    })
+  }
+  return elements.get(path)
+}
+function attach() {
+  nodes = new Map()
+  const all = []
+  const visit = n => {
+    if (Array.isArray(n)) return n.forEach(visit)
+    if (!n || typeof n !== 'object') return
+    nodes.set(n.path, n)
+    if (n.props.ref && typeof n.props.ref === 'object') all.push(n)
+    n.kids.forEach(visit)
+  }
+  visit(tree)
+  attached.forEach(ref => { ref.current = null })
+  attached = all.map(n => { n.props.ref.current = elementAt(n.path); return n.props.ref })
+  if (rt.focus && !(nodes.has(rt.focus) && canFocus(nodes.get(rt.focus)))) rt.focus = null
+}
+const focused = () => (rt.focus ? nodes.get(rt.focus) : null)
 let root = null
 let tree = null
 function render() {
@@ -66,6 +124,7 @@ function render() {
     rt.dirty = false
     rt.seen = new Set()
     tree = expand(root, '', 0)
+    attach()
     // a component that is no longer in the tree is unmounted: its effects are cleaned up and its state is gone
     for (const [key, s] of [...rt.store]) if (!rt.seen.has(key)) { if (s.cleanup) s.cleanup(); rt.store.delete(key) }
     const run = rt.effects.splice(0)
@@ -564,7 +623,7 @@ async function openForm(h) { await click('Add project', 0) }
   const h = makeCtx(); mountRoot(h, 'settings')
   await fail(h, '/settings', new Error('503: {"detail":"projects.py is not installed at /h/issue-flow/projects.py"}'))
   const s = { text: pageText(), saveDisabled: buttonDisabled('Save settings') }
-  await click('Try again'); s.retry = summary(h)
+  await click('Retry'); s.retry = summary(h)
   out.scenarios.settingsFail = s
 }
 
@@ -582,7 +641,7 @@ async function openForm(h) { await click('Add project', 0) }
   s.saveButtonsEditing = findButtons(x => textOf(x).trim() === 'Save client').length
   s.saveDisabledAtFirst = buttonDisabled('Save client', 0)
   await type('ifp-c-name-acme', 'Acme Inc'); await type('ifp-c-owner-acme', ''); await type('ifp-c-dir-acme', '/data/acme')
-  await click('Save client', 0); s.patch = summary(h, n)
+  await click('Save client', 0); await reply(h, '/clients/full', { clients: CLIENTS }); s.patch = summary(h, n)
   s.busy = buttonDisabled('Save client', 0)
   await fail(h, '/clients/acme', new Error('400: {"detail":"name is not valid"}')); s.error = pageText(); s.stillEditing = has('ifp-c-name-acme')
   await click('Edit', 0)   // the next client: empty
@@ -1164,7 +1223,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Plan an idea with the team')
     s.noCallOnOpen = h.calls.length - n
     s.order = ['ifp-idea-mode-interview', 'ifp-idea-client', 'ifp-idea-name', 'ifp-idea-slug', 'ifp-idea-role-pm', 'ifp-idea-text'].map(has)
-    const ids = []; walk(tree, x => { if (x.props && typeof x.props.id === 'string' && x.props.id.startsWith('ifp-idea-')) ids.push(x.props.id) })
+    const ids = []; walk(tree, x => { if (x.props && typeof x.props.id === 'string' && x.props.id.startsWith('ifp-idea-') && x.tag !== 'span') ids.push(x.props.id) })
     s.ids = ids
     s.modes = ['interview', 'team'].map(k => [byId('ifp-idea-mode-' + k).props.type, byId('ifp-idea-mode-' + k).props.name, byId('ifp-idea-mode-' + k).props.checked])
     s.interviewView = { label: pageText().includes('First words (optional)'), submit: hasButton('Create and open the idea'), noStart: !hasButton('Start planning'), hint: pageText().includes('One agent asks you about the idea and you answer at length. Best for a large idea.'), noDescribe: !pageText().includes('Describe your idea') }
@@ -4497,6 +4556,309 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     }
   }
   Date.now = clock
+}
+
+// Contract 12.101: the question before a remove, failed reads, the keyboard, the age of a card, the client form and the board
+// of another owner.
+{
+  const { default: assert } = await import('node:assert/strict')
+  const flat = node => textOf(node).replace(/\s+/g, ' ').trim()
+  const lost = new Error('It broke.')
+  const writes = h => h.calls.filter(c => c.options.method !== 'GET').map(c => [c.options.method, c.path, c.options.body])
+  const box = () => findAll('input', x => x.props.type === 'checkbox')[0]
+  const tickBox = async checked => { box().props.onChange({ target: { checked } }); render(); await settle() }
+  const inFocus = () => focused() && [focused().tag, flat(focused()) || focused().props.id || focused().props.type]
+  const alerts = () => findAll('div', n => n.props.role === 'alert').map(flat)
+
+  // ---- the question before a remove ----
+  {
+    startTab = 'projects'
+    const h = await loaded()
+    const question = () => findAll('span', n => textOf(n).startsWith('Remove ')).map(textOf)
+    const START = 'Remove widgets from the registry and unbind its channel? ', ROUTE = ' The route of the channel is dropped after the gateway is restarted.'
+    await click('Remove', 0)
+    assert.deepEqual(question(), [START + 'The clone and the board stay.' + ROUTE])
+    await tickBox(true); assert.deepEqual(question(), [START + 'The clone stays. The board is archived.' + ROUTE])
+    await tickBox(false); assert.deepEqual(question(), [START + 'The clone and the board stay.' + ROUTE])
+    await click('Cancel'); await click('Remove', 1)
+    assert.deepEqual(question(), ['Remove gadgets from the registry and unbind its channel? The clone and the board stay.'])
+    await tickBox(true); assert.deepEqual(question(), ['Remove gadgets from the registry and unbind its channel? The clone stays. The board is archived.'])
+    assert.deepEqual(writes(h), [])
+  }
+
+  // ---- the clients: `No client yet` only after a good read, and `Retry` ----
+  {
+    startTab = 'clients'
+    const h = makeCtx(); mountRoot(h)
+    const said = () => pageText().includes('No client yet')
+    const gets = () => h.calls.filter(c => c.path === '/clients/full').length
+    assert.ok(pageText().includes('Clients: loading…') && !said())
+    await fail(h, '/clients/full', lost)
+    assert.ok(!said()); assert.deepEqual(alerts(), ['It broke.']); assert.ok(pageText().includes('Clients: It broke. Retry'))
+    await click('Retry'); assert.equal(gets(), 2); assert.ok(!said())
+    await reply(h, '/clients/full', { clients: [] })
+    assert.ok(said() && !hasButton('Retry'))
+    // After a good read, a failed one keeps the answer and says that it is old.
+    await click('Projects'); await reply(h, '/projects?cards=true', { projects: [] }); await click('Refresh')
+    await fail(h, '/clients/full', lost); await click('Clients')
+    assert.ok(said() && /Clients: Offline\. Last checked \S+Z\. Retry/.test(pageText()))
+  }
+
+  // ---- the settings of the Projects tab have `Retry`, too ----
+  {
+    startTab = 'projects'
+    const h = makeCtx(); mountRoot(h)
+    await fail(h, '/settings', lost)
+    assert.ok(pageText().includes('Settings: It broke. Retry'))
+    await click('Retry'); await reply(h, '/settings', { settings: SETTINGS }); assert.ok(!pageText().includes('Settings:') && !hasButton('Retry'))
+  }
+
+  // ---- the settings page judges no field before it has the settings ----
+  {
+    startTab = 'projects'
+    const h = makeCtx(); mountRoot(h, 'settings')
+    const marked = () => findAll('input', x => x.props['aria-invalid']).map(x => x.props.id)
+    const problems = ['Give a directory.', 'Profile name: lowercase letters', 'Prefix: lowercase letters']
+    const none = note => { assert.deepEqual(problems.filter(p => pageText().includes(p)), [], note); assert.deepEqual(marked(), [], note); assert.ok(buttonDisabled('Save settings'), note) }
+    await settle(); assert.ok(pageText().includes('Loading the settings…')); none('while they load')
+    await fail(h, '/settings', lost); none('after a failed read'); assert.ok(pageText().includes('Settings: It broke. Retry'))
+    await click('Retry'); none('while the second read runs')
+    await reply(h, '/settings', { settings: { ...SETTINGS, dataDir: '' } })
+    assert.ok(pageText().includes('Give a directory.')); assert.deepEqual(marked(), ['ifs-dataDir'])
+    // The hint and the problem are linked to the field.
+    const linked = id => { const p = byId(id).props; return [p['aria-describedby'], p['aria-invalid'], flat(byId(p['aria-describedby']))] }
+    assert.deepEqual(linked('ifs-dataDir'), ['ifs-dataDir-note', true, 'Give a directory.'])
+    assert.deepEqual(linked('ifs-pmProfile'), ['ifs-pmProfile-note', undefined, 'Project channels are routed to this profile.'])
+    await type('ifs-dataDir', '/data')
+    assert.deepEqual(linked('ifs-dataDir'), ['ifs-dataDir-note', undefined, 'Clones go to <directory>/<client>/<project>. ~ is the home folder of the host.'])
+    assert.equal(byId('ifs-visibility').props['aria-describedby'], undefined, 'a field without hint and error has no link')
+  }
+
+  // ---- hint and error of other forms ----
+  {
+    startTab = 'projects'
+    const h = await loaded(); await click('Add project', 0)
+    await type('ifp-slug', 'Bad Slug')
+    assert.deepEqual([byId('ifp-slug').props['aria-describedby'], byId('ifp-slug').props['aria-invalid'], flat(byId('ifp-slug-note'))],
+      ['ifp-slug-note', true, 'Slug: lowercase letters, digits and -, at most 41 characters.'])
+    await click('Cancel'); await click('Edit channel', 0); await fail(h, '/discord/channels', lost)
+    const input = () => findAll('input', x => x.props.placeholder === 'channel id')[0]
+    assert.equal(input().props['aria-invalid'], undefined)
+    input().props.onChange({ target: { value: '12' } }); render(); await click('Use this id')
+    assert.deepEqual([input().props['aria-invalid'], flat(byId(input().props['aria-describedby']))], [true, 'Discord channel id: 17 to 20 digits.'])
+    await click('Cancel'); await click('Clients'); await click('Add client'); await type('ifp-nc-owner', '-'); await click('Save new client')
+    assert.deepEqual([byId('ifp-nc-slug').props['aria-invalid'], flat(byId(byId('ifp-nc-slug').props['aria-describedby']))],
+      [true, 'Slug: lowercase letters, digits and -, at most 41 characters.'])
+    await type('ifp-nc-slug', 'new')
+    assert.deepEqual([byId('ifp-nc-slug').props['aria-invalid'], byId('ifp-nc-owner').props['aria-invalid'], flat(byId('ifp-nc-owner-note'))],
+      [undefined, true, 'GitHub owner: a user or organisation name.'])
+    await click('Ideas'); await reply(h, '/ideas', { ideas: [] }); await click('Plan an idea with the team')
+    assert.equal(flat(byId(byId('ifp-idea-mode-team').props['aria-describedby'])), 'The team starts from the text below.')
+    assert.ok(flat(byId(byId('ifp-idea-role-pm').props['aria-describedby'])).startsWith('Leads the room'))
+    await choose('ifp-idea-mode-team'); await click('Start planning')
+    const text = byId('ifp-idea-text').props
+    assert.equal(text['aria-invalid'], true)
+    assert.deepEqual(text['aria-describedby'].split(' ').map(id => flat(byId(id))), ['Describe the idea: the team starts from this text.', '0 / 8000 characters'])
+  }
+
+  // ---- the tabs: one tab stop and the arrow keys ----
+  {
+    startTab = 'projects'
+    const h = await loaded()
+    const stops = () => findAll('button', x => x.props.role === 'tab').map(x => x.props.tabIndex)
+    const selected = () => findAll('button', x => x.props.role === 'tab' && x.props['aria-selected']).map(flat)
+    let prevented = 0
+    const key = async (name, more = {}) => {
+      const tab = findAll('button', x => x.props.role === 'tab' && x.props.tabIndex === 0)[0]
+      tab.props.onKeyDown({ key: name, preventDefault: () => { prevented++ }, ...more }); render(); await settle()
+    }
+    assert.deepEqual(stops(), [-1, 0, -1])
+    for (const [name, label, at] of [['ArrowRight', 'Clients', 2], ['ArrowRight', 'Ideas', 0], ['ArrowLeft', 'Clients', 2], ['ArrowLeft', 'Projects', 1],
+      ['Home', 'Ideas', 0], ['End', 'Clients', 2]]) {
+      await key(name)
+      assert.deepEqual([selected(), stops(), inFocus()], [[label], [0, 1, 2].map(i => (i === at ? 0 : -1)), ['button', label]], name)
+      const panel = byId('ifp-panel-' + label.toLowerCase()).props
+      assert.deepEqual([panel.role, panel['aria-labelledby']], ['tabpanel', 'ifp-tab-' + label.toLowerCase()])
+    }
+    const before = prevented
+    await key('Enter'); await key('ArrowLeft', { altKey: true })
+    assert.deepEqual([selected(), prevented], [['Clients'], before])
+  }
+
+  // ---- the focus goes to the question and back ----
+  {
+    startTab = 'projects'
+    const h = await loaded()
+    await click('Remove', 0); assert.deepEqual(inFocus(), ['input', 'checkbox'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Remove'])
+    assert.equal(findAll('tr', r => r.props['data-ifp-row'] === 'widgets').length, 1)
+    await click('Edit channel', 0)
+    assert.equal(focused().tag, 'div', 'while the channels load, the form itself has the focus')
+    await reply(h, '/discord/channels', CHANNELS); assert.equal(focused().tag, 'select', 'the first control of the form')
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Edit channel'])
+    await click('Edit channel', 0); await reply(h, '/discord/channels', CHANNELS)
+    await click('Unbind the channel'); await reply(h, '/projects/widgets', { project: REGISTRY[0] }); assert.deepEqual(inFocus(), ['button', 'Edit channel'], 'a sent answer')
+    // An answer that comes while the operator is somewhere else leaves the focus there.
+    await click('Edit channel', 0); await reply(h, '/discord/channels', CHANNELS)
+    await click('Unbind the channel')
+    elementAt(findAll('button', x => x.props.id === 'ifp-tab-projects')[0].path).focus()
+    await reply(h, '/projects/widgets', { project: REGISTRY[0] }); assert.deepEqual(inFocus(), ['button', 'Projects'])
+    // A remove takes the row away, so the focus goes to the tab of the page.
+    await click('Remove', 0); await click('Confirm remove'); await reply(h, '/projects/widgets', { removed: 'widgets' })
+    assert.deepEqual(inFocus(), ['button', 'Projects'])
+    await click('Clients'); await click('Edit', 0); assert.deepEqual(inFocus(), ['input', 'ifp-c-name-acme'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Edit'])
+    await click('Remove client', 0); assert.deepEqual(inFocus(), ['button', 'Confirm remove client'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Remove client'])
+    await click('Remove client', 0); await click('Confirm remove client'); await reply(h, '/clients/empty', {})
+    assert.deepEqual(inFocus(), ['button', 'Clients'])
+  }
+  {
+    // An idea: the two questions of its view, and the one that the list opens.
+    startTab = 'ideas'
+    const i = { slug: 'inv', client: 'acme', name: 'Inventory', path: '/data/inv', room: 'r', members: ['if-pm'], status: 'planning', projects: [], createdAt: '2026-12-05T20:00:00Z' }
+    const process = { stage: 'clarifications', round: 1, waitingOn: 'you', action: 'plan', openQuestions: 1, blockingOpen: 0, queueProblem: null }
+    const state = { idea: i, state: { folder: { exists: true, spec: false, specStatus: null, repositories: null }, room: null }, process }
+    const h = await loaded(); await reply(h, '/ideas', { ideas: [i] }); await reply(h, '/ideas/inv', state)
+    await click('Remove'); await reply(h, '/ideas/inv', state)
+    assert.deepEqual(inFocus(), ['input', 'checkbox'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Remove idea'])
+    await click('Restart the room'); assert.deepEqual(inFocus(), ['button', 'Confirm restart'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Restart the room'])
+    await click('Write the plan now'); assert.deepEqual(inFocus(), ['Button', 'Yes, write the plan now'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['Button', 'Write the plan now'])
+    // The answer takes the control away for the time of the next read: the focus stays on this part of the view.
+    await click('Write the plan now'); await click('Yes, write the plan now'); await reply(h, '/ideas/inv/plan', {})
+    assert.ok(focused() && focused().props['data-ifp-row'] === 'process')
+    await reply(h, '/ideas/inv', state)
+    await click('Remove idea'); await click('Confirm remove idea'); await reply(h, '/ideas/inv?disband=true', {})
+    assert.deepEqual(inFocus(), ['button', 'Ideas'])
+  }
+  {
+    // The hand-off of an approved idea.
+    startTab = 'ideas'
+    const i = { slug: 'stock', client: 'acme', name: 'Stock', path: '/data/stock', room: 'r', members: ['if-pm'], status: 'approved', projects: [], createdAt: '2026-12-05T20:00:00Z' }
+    const state = { idea: i, state: { folder: { exists: true, spec: true, specStatus: 'approved', repositories: 1 }, room: null },
+      process: { stage: 'approved', round: 1, waitingOn: 'you', action: 'hand-off', openQuestions: 0, blockingOpen: 0, queueProblem: null } }
+    const h = await loaded(); await reply(h, '/ideas', { ideas: [i] }); await reply(h, '/ideas/stock', state)
+    await click('Open'); await reply(h, '/ideas/stock', state)
+    await click('Show what will be made')
+    await reply(h, '/ideas/stock/hand-off', { clients: [], repositories: [{ repository: 'acme/tool', client: 'acme', visibility: 'private', state: 'create', reason: null }] })
+    await click('Create the projects (1)'); assert.deepEqual(inFocus(), ['Button', 'Confirm'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['Button', 'Create the projects (1)'])
+  }
+  {
+    // The questions of a move and of the owner.
+    startTab = 'projects'
+    const gadgets = { ...REGISTRY[1], owner: 'local' }
+    const h = await loaded([REGISTRY[0], gadgets])
+    await reply(h, '/machines', { machines: [{ id: 'lab', label: 'Lab' }] })
+    const file = async () => { for (const slug of ['widgets', 'gadgets']) if (pending(h, `/projects/${slug}/transfer`)) await reply(h, `/projects/${slug}/transfer`, { slug, state: 'none' }) }
+    await file()
+    await reply(h, '/machines/lab/projects', { machine: 'lab', ok: true, projects: [{ slug: 'gadgets', owned: true, key: 'key-gadgets' }] })
+    await click('It runs on lab'); assert.deepEqual(inFocus(), ['Button', 'Confirm'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'It runs on lab'])
+    await click('Move to another machine', 0); assert.deepEqual(inFocus(), ['button', 'Show what will happen'])
+    await click('Show what will happen')
+    await reply(h, '/projects/widgets/transfer', { slug: 'widgets', from: 'local', to: 'lab', dryRun: true, pushed: [], warnings: [], left: { dirty: [], detached: [], cards: [] } })
+    await click('Move the project'); assert.deepEqual(inFocus(), ['Button', 'Confirm'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['Button', 'Move the project'])
+    await click('Close'); assert.deepEqual(inFocus(), ['button', 'Move to another machine'])
+    // The owner changes, so another kind of row takes the place of this one. The focus goes to that row.
+    await click('It runs on lab'); await click('Confirm')
+    await reply(h, '/machines/lab/projects', { machine: 'lab', ok: true, projects: [{ slug: 'gadgets', owned: true, key: 'key-gadgets' }] })
+    await reply(h, '/projects/gadgets/owner', { project: { ...gadgets, owner: 'lab' } })
+    assert.ok(focused() && focused().props['data-ifp-row'] === 'gadgets' && textOf(focused()).includes('Runs on lab'))
+  }
+
+  // ---- a date that is no number ----
+  {
+    startTab = 'projects'
+    const h = await loaded([{ ...REGISTRY[1], owner: 'lab' }])
+    const card = (id, more) => ({ id, title: id, parked: null, status: 'running', createdAt: null, ...more })
+    await reply(h, '/projects/gadgets/remote?digest=false', { slug: 'gadgets', owner: 'lab', ok: true, error: null, fetchedAt: '2026-12-27T10:00:00Z', counts: {},
+      cards: [card('t_text', { startedAt: '2026-12-27T09:00:00Z' }), card('t_word', { createdAt: 'yesterday' }), card('t_none', {})] })
+    assert.deepEqual(findAll('span', n => textOf(n).startsWith('running · ')).map(textOf), Array(3).fill('running · age unknown'))
+  }
+
+  // ---- the client form sends only what the operator changed ----
+  {
+    startTab = 'clients'
+    const h = await loaded()
+    const now = more => ({ clients: [{ ...CLIENTS[0], ...more }, ...CLIENTS.slice(1)] })
+    const save = async more => { await click('Save client'); await reply(h, '/clients/full', now(more)) }
+    const notes = () => findAll('div', n => n.props.role === 'status').map(flat)
+    await click('Edit', 0); assert.ok(buttonDisabled('Save client'))
+    await type('ifp-c-name-acme', 'Acme Inc')
+    await save({ githubOwner: 'other-org' })
+    assert.deepEqual(writes(h), [['PATCH', '/clients/acme', { name: 'Acme Inc' }]], 'the field of the other window is not written over')
+    await reply(h, '/clients/acme', {}); await reply(h, '/clients/full', now({ name: 'Acme Inc', githubOwner: 'other-org' }))
+    await click('Edit', 0); await type('ifp-c-name-acme', 'Acme Ltd'); await type('ifp-c-owner-acme', '')
+    await save({ name: 'Acme GmbH', githubOwner: 'new-org' })
+    assert.equal(writes(h).length, 1, 'nothing is sent')
+    assert.deepEqual(notes(), ['Another window changed name to Acme GmbH.', 'Another window changed GitHub owner to new-org.'])
+    await save({ name: 'Acme GmbH', githubOwner: 'new-org' })
+    assert.deepEqual(writes(h)[1], ['PATCH', '/clients/acme', { name: 'Acme Ltd', githubOwner: null }])
+    await reply(h, '/clients/acme', {}); await reply(h, '/clients/full', now({ name: 'Acme Corp' }))
+    // After the sentence, the operator can write the value of before over the new one.
+    await click('Edit', 0); await type('ifp-c-name-acme', 'Mine'); await save({ name: 'Theirs' })
+    await type('ifp-c-name-acme', 'Acme Corp'); await save({ name: 'Theirs' })
+    assert.deepEqual(writes(h)[2], ['PATCH', '/clients/acme', { name: 'Acme Corp' }])
+    await reply(h, '/clients/acme', {}); await reply(h, '/clients/full', now({ dataDir: '/old' }))
+    // A field that the other window emptied, and a second change before the second `Save`.
+    await click('Edit', 0); await type('ifp-c-dir-acme', '/mine')
+    await save({ dataDir: null }); assert.deepEqual(notes(), ['Another window changed data directory to no value.'])
+    await save({ dataDir: '/third' }); assert.deepEqual(notes(), ['Another window changed data directory to /third.'])
+    await click('Save client'); await fail(h, '/clients/full', lost)
+    assert.equal(writes(h).length, 3, 'without the value of now, nothing is sent'); assert.deepEqual(alerts(), ['It broke.'])
+    await click('Cancel'); assert.deepEqual(notes(), [])
+  }
+
+  // ---- only a value that the page showed counts as seen ----
+  {
+    startTab = 'clients'
+    const h = await loaded()
+    const now = more => ({ clients: [{ ...CLIENTS[0], ...more }, ...CLIENTS.slice(1)] })
+    const save = async more => { await click('Save client'); await reply(h, '/clients/full', now(more)) }
+    const notes = () => findAll('div', n => n.props.role === 'status').map(flat)
+    // The other window changes a field that the operator edits only after the first sentence.
+    await click('Edit', 0); await type('ifp-c-name-acme', 'Mine')
+    await save({ name: 'Theirs', githubOwner: 'their-org' })
+    assert.deepEqual(notes(), ['Another window changed name to Theirs.'])
+    await type('ifp-c-owner-acme', 'my-org')
+    await save({ name: 'Theirs', githubOwner: 'their-org' })
+    assert.deepEqual(writes(h), [], 'the owner of the other window was never named, so nothing is sent')
+    assert.deepEqual(notes(), ['Another window changed GitHub owner to their-org.'])
+    await save({ name: 'Theirs', githubOwner: 'their-org' })
+    assert.deepEqual(writes(h), [['PATCH', '/clients/acme', { name: 'Mine', githubOwner: 'my-org' }]])
+    await reply(h, '/clients/acme', {}); await reply(h, '/clients/full', now({ name: 'Before' }))
+    // The same field changes again after its sentence, and then goes back to the value at the click on `Edit`.
+    await click('Edit', 0); await type('ifp-c-name-acme', 'Mine')
+    await save({ name: 'Theirs' }); assert.deepEqual(notes(), ['Another window changed name to Theirs.'])
+    await save({ name: 'Third' }); assert.deepEqual(notes(), ['Another window changed name to Third.'])
+    await save({ name: 'Before' }); assert.deepEqual(notes(), ['Another window changed name to Before.'])
+    assert.equal(writes(h).length, 1, 'nothing is sent')
+    await save({ name: 'Before' })
+    assert.deepEqual(writes(h)[1], ['PATCH', '/clients/acme', { name: 'Mine' }])
+  }
+
+  // ---- the board of another owner ----
+  {
+    startTab = 'projects'
+    const remote = { ...REGISTRY[1], owner: 'lab' }
+    const h = await loaded([remote])
+    const lists = () => h.calls.filter(c => c.path === '/projects?cards=true').length
+    const BOARD = '/projects/gadgets/remote?digest=false'
+    const before = lists()
+    await reply(h, BOARD, { slug: 'gadgets', owner: 'box', ok: true, error: null, fetchedAt: '2026-12-27T10:00:00Z', counts: { blocked: 7 },
+      cards: [{ id: 't_1', title: 'Card of box', parked: null, status: 'blocked' }] })
+    assert.ok(!pageText().includes('Card of box') && !pageText().includes('blocked 7') && !pageText().includes('did not answer'))
+    assert.equal(lists(), before + 1, 'the projects are read again')
+    await reply(h, '/projects?cards=true', { projects: [{ ...remote, owner: 'box' }] })
+    assert.ok(pageText().includes('Runs on box'))
+    await reply(h, BOARD, { slug: 'gadgets', owner: 'box', ok: true, error: null, fetchedAt: '2026-12-27T10:00:00Z', counts: { blocked: 7 }, cards: [] })
+    assert.ok(pageText().includes('blocked 7'))
+  }
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

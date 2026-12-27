@@ -3334,7 +3334,9 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(c["inputsAfter"])
         self.assertEqual(c["saveButtonsEditing"], 1)
         self.assertTrue(c["saveDisabledAtFirst"], "no control without an effect")
-        self.assertEqual(c["patch"], [["PATCH", "/clients/acme", {"name": "Acme Inc", "githubOwner": None, "discordCategory": None,
+        # Contract 12.101: the page reads the client first, and sends only the fields that the operator changed.
+        self.assertEqual(c["patch"], [["GET", "/clients/full", None, 60000],
+                                      ["PATCH", "/clients/acme", {"name": "Acme Inc", "githubOwner": None,
                                                                   "dataDir": "/data/acme"}, 60000]])
         self.assertTrue(c["busy"])
         self.assertIn("name is not valid", c["error"])
