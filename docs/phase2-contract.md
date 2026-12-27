@@ -11200,7 +11200,8 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 - The line in a check brief, indented under its criterion:
   `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that the PM ran it.`
 - The start of `conventions` in the brief of an audit: `Report only faults between two parts. Read each path for a system
-  in real use.` Then the brief says what each of these four means in the project:
+  in real use.`
+- The four parts of that state are in the brief, too. It says what each one means in the project:
   - old data
   - changes by hand
   - a second run

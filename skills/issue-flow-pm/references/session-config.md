@@ -239,10 +239,10 @@ Rules:
   run here, so Stage C1 has the step for the epic. After the merge of the last child, do what
   SKILL.md Stage C2 step 6 says about the epic.
 
-  Say plainly at startup that this multiplies CI usage by the number of issues — and that every one of those PRs
-  takes the **batch-PR column** of `prAuthority`, so under the default `batch-review`
-  each needs a human approving review (pick `autonomous` for an unattended per-issue
-  run).
+  Say plainly at startup that this multiplies CI usage by the number of issues — and that
+  every one of those PRs takes the **batch-PR column** of `prAuthority`, so under the default
+  `batch-review` each needs a human approving review (pick `autonomous` for an unattended
+  per-issue run).
 
 Hotfixes are `per-issue` regardless of this setting.
 
