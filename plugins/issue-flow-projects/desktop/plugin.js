@@ -103,11 +103,12 @@ function btn(label, onClick, disabled) {
 }
 
 // Secondary and destructive actions: plain buttons (the reference gives Button no variant prop).
-function plainButton(style, label, onClick, disabled) {
-  return h('button', { type: 'button', style: { ...style, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1 }, disabled: !!disabled, onClick }, label)
+// `opens`: the name of the question that this control opens (contract 12.101).
+function plainButton(style, label, onClick, disabled, opens) {
+  return h('button', { type: 'button', style: { ...style, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1 }, disabled: !!disabled, onClick, 'data-ifp-opens': opens }, label)
 }
-const sbtn = (label, onClick, disabled) => plainButton(S.plain, label, onClick, disabled)
-const dbtn = (label, onClick, disabled) => plainButton(S.danger, label, onClick, disabled)
+const sbtn = (label, onClick, disabled, opens) => plainButton(S.plain, label, onClick, disabled, opens)
+const dbtn = (label, onClick, disabled, opens) => plainButton(S.danger, label, onClick, disabled, opens)
 
 const Group = (title, ...kids) => div(S.group, span(S.title, title), ...kids)
 
@@ -184,6 +185,7 @@ const redraw = source => source.draws.forEach(draw => draw())
 
 // Start a read. A read that runs already is not started a second time. `again`: a write made that one too old, so this one takes
 // its place.
+// `skip`: the read gave nothing that the source can keep, for example the board of another owner (contract 12.101).
 async function readSource(source, again) {
   if (source.run && !again) return
   const run = source.run = {}
@@ -192,6 +194,7 @@ async function readSource(source, again) {
   if (source.run !== run) return
   source.run = null
   source.ended++
+  if (got.skip) return redraw(source)
   source.error = got.error || ''
   if (got.answer !== undefined) {
     source.answer = got.answer
@@ -280,6 +283,13 @@ function SourceState({ source, label, failed }) {
 
 const projectsIn = data => (Array.isArray(data && data.projects) ? data.projects : [])
 
+// The clients and the settings are sources, too (contract 12.101).
+const askClients = call => call('GET', '/clients/full', undefined, QUICK_MS).then(
+  data => ({ answer: Array.isArray(data && data.clients) ? data.clients : [] }), err => ({ error: messageOf(err, QUICK_MS) }))
+
+const askSettings = call => call('GET', '/settings', undefined, QUICK_MS).then(
+  data => ({ answer: (data && data.settings) || {} }), err => ({ error: messageOf(err, QUICK_MS) }))
+
 // The registry with the card counts. Without the counts, a project keeps the last ones that the page knows.
 async function askList(call, kept) {
   let error
@@ -305,13 +315,64 @@ const askChannels = call => call('GET', '/discord/channels', undefined, LOOKUP_M
 
 // The answers belong to one project, not to its slug: another project can get the slug, and then the `key` differs (contract 12.106).
 const boardKey = ({ slug, owner, key }) => ['board:' + slug, owner, key || ''].join('\n')
-const askBoard = (call, slug, owner) => call('GET', '/projects/' + encodeURIComponent(slug) + '/remote?digest=false', undefined, QUICK_MS).then(
-  board => (board.ok ? { answer: board, time: board.fetchedAt } : { error: owner + ' did not answer: ' + board.error }),
+const askBoard = (api, slug, owner) => api.call('GET', '/projects/' + encodeURIComponent(slug) + '/remote?digest=false', undefined, QUICK_MS).then(
+  board => {
+    // The registry names another owner now. The row is old, so the page reads the projects again (contract 12.101).
+    if (typeof board.owner === 'string' && board.owner !== owner) {
+      api.sources.changed('list')
+      return { skip: true }
+    }
+    return board.ok ? { answer: board, time: board.fetchedAt } : { error: owner + ' did not answer: ' + board.error }
+  },
   err => ({ error: owner + ' did not answer: ' + messageOf(err, QUICK_MS) }))
 
 // `answer` is null when the repository has no digest.
 const askDigest = (call, slug) => call('GET', '/projects/' + encodeURIComponent(slug) + '/digest', undefined, QUICK_MS).then(
   data => ({ answer: data.digest }), err => ({ error: 'PM digest: ' + messageOf(err, QUICK_MS).replace(/^projects\.py: (no digest: )?/, '') }))
+
+// ---- the focus of a question (contract 12.101) -----------------------------------------------
+
+const CONTROLS = 'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])'
+
+// The kit's `Button` that opens the question `name`. The mark is on an element around it, because the reference gives
+// `Button` no props. A plain button takes the mark itself (`sbtn`, `dbtn`).
+const opens = (name, control) => h('span', { 'data-ifp-opens': name }, control)
+
+// `open` names the question that shows, or is ''. A question that opens gets the focus on its first control. When it closes,
+// the control that opened it gets the focus back, or `row` when that control is gone. Attach `row` and `question` as refs; each
+// of the two elements has `tabIndex: -1`. `was`: what was open before the first drawing. `leave(to)`: `to` gets the focus
+// instead, because the answer takes the row away.
+function useQuestionFocus(open, was = open) {
+  const row = useRef(null), question = useRef(null)
+  const before = useRef(was), away = useRef(null)
+  useEffect(() => {
+    const closed = before.current
+    if (closed === open) return
+    before.current = open
+    const to = away.current
+    away.current = null
+    if (open) {
+      const node = question.current
+      if (node) (node.querySelector(CONTROLS) || node).focus()
+    } else if (to) to()
+    else if (row.current) {
+      const opener = row.current.querySelector('[data-ifp-opens="' + closed + '"]')
+      // A marked plain button, or the button inside a marked element. A button that is not ready cannot take the focus.
+      const control = opener && (opener.querySelector(CONTROLS) || (opener.disabled === false && opener))
+      ;(control || row.current).focus()
+    }
+  }, [open])
+  return { row, question, leave: to => { away.current = to } }
+}
+
+// The row of a project that takes the place of another kind of row gets the focus when a sent answer asked for that.
+function useWantedRow(api, slug, row) {
+  useEffect(() => {
+    if (api.wanted !== slug) return
+    api.wanted = null
+    if (row.current) row.current.focus()
+  }, [])
+}
 
 // ---- the rules of the add form and of the next step (plain functions) -----------------------
 
@@ -585,7 +646,7 @@ function QuestionsForm({ idea, api, locked, onSent }) {
     return div(
       { display: 'flex', flexDirection: 'column', gap: '4px', padding: '6px 0', borderTop: '1px solid var(--ui-stroke-secondary)' },
       div(S.row, span(S.title, q.id), span(null, q.text), q.blocking ? span(S.chip, 'needed for the plan') : null),
-      q.why ? span(S.quiet, q.why) : null,
+      q.why ? h('span', { id: base + '-why', style: S.quiet }, q.why) : null,
       h(
         'fieldset',
         { style: { border: 0, margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '2px' }, disabled },
@@ -600,8 +661,9 @@ function QuestionsForm({ idea, api, locked, onSent }) {
         )
       ),
       h('label', { htmlFor: base + '-text', style: S.quiet }, 'Your own answer or a comment'),
-      h('textarea', { id: base + '-text', style: { ...S.input, width: '100%', minHeight: '40px' }, value: a.text, disabled, onChange: e => setAnswer(q.id, { text: e.target.value }) }),
-      tooLong.includes(q.id) ? span(S.problem, 'At most ' + ANSWER_MAX + ' characters.') : null,
+      h('textarea', { id: base + '-text', style: { ...S.input, width: '100%', minHeight: '40px' }, value: a.text, disabled, onChange: e => setAnswer(q.id, { text: e.target.value }),
+        'aria-describedby': [q.why && base + '-why', tooLong.includes(q.id) && base + '-problem'].filter(Boolean).join(' ') || undefined, 'aria-invalid': tooLong.includes(q.id) || undefined }),
+      tooLong.includes(q.id) ? h('span', { id: base + '-problem', style: S.problem }, 'At most ' + ANSWER_MAX + ' characters.') : null,
       a.option !== null || a.text !== '' ? div(S.row, sbtn('Clear this answer', () => setAnswer(q.id, { option: null, text: '' }), disabled)) : null
     )
   }
@@ -620,8 +682,9 @@ function QuestionsForm({ idea, api, locked, onSent }) {
           div(
             { ...S.field, flex: '0 0 auto', alignItems: 'stretch' },
             h('label', { htmlFor: 'ifp-q-' + slug + '-note' }, 'Note to the team'),
-            h('textarea', { id: 'ifp-q-' + slug + '-note', style: { ...S.input, width: '100%', minHeight: '40px' }, value: note, disabled, onChange: e => setNote(e.target.value) }),
-            noteTooLong ? span(S.problem, 'At most ' + NOTE_MAX + ' characters.') : null
+            h('textarea', { id: 'ifp-q-' + slug + '-note', style: { ...S.input, width: '100%', minHeight: '40px' }, value: note, disabled, onChange: e => setNote(e.target.value),
+              'aria-describedby': noteTooLong ? 'ifp-q-' + slug + '-note-problem' : undefined, 'aria-invalid': noteTooLong || undefined }),
+            noteTooLong ? h('span', { id: 'ifp-q-' + slug + '-note-problem', style: S.problem }, 'At most ' + NOTE_MAX + ' characters.') : null
           ),
           div(S.row, btn('Send answers', send, disabled || !chosen.length || tooLong.length > 0 || noteTooLong), span(S.quiet, chosen.length + ' of ' + questions.length + ' answered; the others stay open.')),
           busy ? span(S.quiet, 'Sending…') : null,
@@ -711,8 +774,10 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onR
   }, [planChanged, ask])
   // `shownPlans` is no state: the new object of `setErr` renders the panel again.
   const takePlan = () => { shownPlans.set(shownKey, planCommit); setErr({ where: '', text: '' }) }
-  return div(
-    { display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '860px' },
+  const focus = useQuestionFocus(ask)
+  return h(
+    'div',
+    { ref: focus.row, tabIndex: -1, 'data-ifp-row': 'process', style: { display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '860px' } },
     h(Stepper, { process, status: idea.status }),
     span(null, sentenceOf(process, room, idea.status)),
     process.paused && process.action !== 'restart' && process.action !== 'wake'
@@ -724,7 +789,7 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onR
         )
       : null,
     process.action === 'restart'
-      ? div(S.row, btn('Restart the room', onRestart, off))
+      ? div(S.row, opens('restart-panel', btn('Restart the room', onRestart, off)))
       : null,
     process.action === 'wake'
       ? div(
@@ -748,14 +813,15 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onR
           copied ? span(S.quiet, copied) : null,
           span(S.quiet, 'The interview saves to idea.md as it goes. To continue it later, open its conversation under Sessions, or start a new one: it reads what is saved.'),
           ask === 'start'
-            ? div(
-                { display: 'flex', flexDirection: 'column', gap: '8px' },
+            ? h(
+                'div',
+                { ref: focus.question, tabIndex: -1, style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
                 span(null, 'The interview has not written a brief yet. Start the team with what is in idea.md?'),
                 div(S.row, btn('Yes, start the team', startNow, off), sbtn('Cancel', () => { setAsk(''); setErr({ where: '', text: '' }) }, off))
               )
             : div(
                 S.row,
-                btn('Start the team', hasBrief ? startNow : () => { setErr({ where: '', text: '' }); setAsk('start') }, off || !hasFile),
+                opens('start', btn('Start the team', hasBrief ? startNow : () => { setErr({ where: '', text: '' }); setAsk('start') }, off || !hasFile)),
                 !hasFile ? span(S.quiet, 'idea.md is empty: hold the interview first, or write the idea into it.') : null
               ),
           acting === 'start' ? span(S.quiet, 'Starting…') : null,
@@ -778,12 +844,13 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onR
       ? div(
           S.box,
           ask === 'plan'
-            ? div(
-                { display: 'flex', flexDirection: 'column', gap: '8px' },
+            ? h(
+                'div',
+                { ref: focus.question, tabIndex: -1, style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
                 span(null, plural(open, 'open question becomes an assumption', 'open questions become assumptions') + ' with the recommended choice. Write the plan now?'),
                 div(S.row, btn('Yes, write the plan now', () => run('plan', planRequest, 'Sent. The team writes the plan now.'), off), sbtn('Cancel', () => { setAsk(''); setErr({ where: '', text: '' }) }, off))
               )
-            : div(S.row, btn('Write the plan now', open > 0 ? () => { setErr({ where: '', text: '' }); setAsk('plan') } : () => run('plan', planRequest, 'Sent. The team writes the plan now.'), off)),
+            : div(S.row, opens('plan', btn('Write the plan now', open > 0 ? () => { setErr({ where: '', text: '' }); setAsk('plan') } : () => run('plan', planRequest, 'Sent. The team writes the plan now.'), off))),
           acting === 'plan' ? span(S.quiet, 'Sending…') : null,
           errorFor('plan')
         )
@@ -796,12 +863,13 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onR
             ? div(S.row, span(S.problem, 'The plan changed since you opened it. Read it again before you approve it.'), sbtn('I have read it', takePlan, off))
             : null,
           ask === 'approve' && canApprove
-            ? div(
-                { display: 'flex', flexDirection: 'column', gap: '8px' },
+            ? h(
+                'div',
+                { ref: focus.question, tabIndex: -1, style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
                 span(null, 'Approve the plan as it stands now? The lead then marks the spec approved.'),
                 div(S.row, btn('Yes, approve the plan', () => run('approve', () => call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/approve', { commit: shownCommit }, LOOKUP_MS), 'Approved. The lead confirms in the room.'), off), sbtn('Cancel', () => { setAsk(''); setErr({ where: '', text: '' }) }, off))
               )
-            : div(S.row, sbtn('Copy the spec path', () => copyText(specPath), copying), btn('Approve the plan', () => { setErr({ where: '', text: '' }); setAsk('approve') }, off || !canApprove)),
+            : div(S.row, sbtn('Copy the spec path', () => copyText(specPath), copying), opens('approve', btn('Approve the plan', () => { setErr({ where: '', text: '' }); setAsk('approve') }, off || !canApprove))),
           planCommit === undefined ? span(S.quiet, 'This machine runs an older version. Run the installer again.') : null,
           planCommit === null ? span(S.quiet, 'No commit holds the plan yet. Ask the lead to commit it.') : null,
           acting === 'approve' ? span(S.quiet, 'Approving…') : null,
@@ -814,12 +882,16 @@ function ProcessPanel({ idea, process, room, interview, api, locked, onDone, onR
 
 // ---- small components ------------------------------------------------------------------------
 
+// The hint or the problem of a field is linked to its control (contract 12.101). `id` is the id of the control.
+const noted = (id, problem, hint) => (problem || hint ? { 'aria-describedby': id + '-note', 'aria-invalid': problem ? true : undefined } : {})
+const noteOf = (id, problem, hint) => (problem || hint ? h('span', { id: id + '-note', style: problem ? S.problem : S.quiet }, problem || hint) : null)
+
 function Field({ id, label, value, onChange, placeholder, hint, problem, disabled }) {
   return div(
     S.field,
     h('label', { htmlFor: id }, label),
-    h('input', { id, style: S.input, value, disabled: !!disabled, placeholder: placeholder || '', onChange: e => onChange(e.target.value) }),
-    problem ? span(S.problem, problem) : hint ? span(S.quiet, hint) : null
+    h('input', { id, style: S.input, value, disabled: !!disabled, placeholder: placeholder || '', onChange: e => onChange(e.target.value), ...noted(id, problem, hint) }),
+    noteOf(id, problem, hint)
   )
 }
 
@@ -829,15 +901,15 @@ function Choice({ id, label, value, onChange, options, problem, hint, disabled }
     h('label', { htmlFor: id }, label),
     h(
       'select',
-      { id, style: { ...S.input, maxWidth: '100%' }, value, disabled: !!disabled, onChange: e => onChange(e.target.value) },
+      { id, style: { ...S.input, maxWidth: '100%' }, value, disabled: !!disabled, onChange: e => onChange(e.target.value), ...noted(id, problem, hint) },
       ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))
     ),
-    problem ? span(S.problem, problem) : hint ? span(S.quiet, hint) : null
+    noteOf(id, problem, hint)
   )
 }
 
-function ErrorBox({ text }) {
-  return text ? h('div', { style: S.error, role: 'alert' }, text) : null
+function ErrorBox({ text, id }) {
+  return text ? h('div', { id, style: S.error, role: 'alert' }, text) : null
 }
 
 function CardCounts({ cards, loading }) {
@@ -1240,9 +1312,9 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
         div(
           { display: 'flex', flexDirection: 'column', gap: '0' },
           h('label', { htmlFor: 'ifp-idea-mode-' + m.key, style: S.row },
-            h('input', { id: 'ifp-idea-mode-' + m.key, type: 'radio', name: 'ifp-idea-mode', value: m.key, checked: form.mode === m.key, disabled: busy, onChange: () => set('mode')(m.key) }),
+            h('input', { id: 'ifp-idea-mode-' + m.key, type: 'radio', name: 'ifp-idea-mode', value: m.key, checked: form.mode === m.key, disabled: busy, onChange: () => set('mode')(m.key), 'aria-describedby': 'ifp-idea-mode-' + m.key + '-note' }),
             m.label),
-          span(S.quiet, m.hint)
+          h('span', { id: 'ifp-idea-mode-' + m.key + '-note', style: S.quiet }, m.hint)
         )
       )
     ),
@@ -1264,12 +1336,13 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
         div(
           { display: 'flex', flexDirection: 'column', gap: '0' },
           h('label', { style: S.row },
-            h('input', { id: 'ifp-idea-role-' + r.key, type: 'checkbox', checked: !!(r.fixed || form.roles[r.key]), disabled: busy || !!r.fixed, onChange: e => setForm(old => ({ ...old, roles: { ...old.roles, [r.key]: e.target.checked } })) }),
+            h('input', { id: 'ifp-idea-role-' + r.key, type: 'checkbox', checked: !!(r.fixed || form.roles[r.key]), disabled: busy || !!r.fixed, onChange: e => setForm(old => ({ ...old, roles: { ...old.roles, [r.key]: e.target.checked } })),
+              'aria-describedby': 'ifp-idea-role-' + r.key + '-note' + (tooMany ? ' ifp-idea-team-problem' : ''), 'aria-invalid': (tooMany && !r.fixed && !!form.roles[r.key]) || undefined }),
             r.label + (r.fixed ? ' (always in the room)' : '')),
-          span(S.quiet, r.concern)
+          h('span', { id: 'ifp-idea-role-' + r.key + '-note', style: S.quiet }, r.concern)
         )
       ),
-      tooMany ? span(S.problem, 'A room seats at most ' + ROOM_MAX + ' members: uncheck one role.') : null
+      tooMany ? h('span', { id: 'ifp-idea-team-problem', style: S.problem }, 'A room seats at most ' + ROOM_MAX + ' members: uncheck one role.') : null
     ),
     div(
       S.field,
@@ -1277,10 +1350,11 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
       h('textarea', {
         id: 'ifp-idea-text', style: { ...S.input, width: '100%', minHeight: '140px' }, value: form.text, disabled: busy,
         placeholder: interview ? 'Optional: what you already know. The interviewer asks the rest.' : 'A rough description is enough. The team asks its questions in the room.',
-        onChange: e => set('text')(e.target.value)
+        onChange: e => set('text')(e.target.value),
+        'aria-describedby': (shown('text') ? 'ifp-idea-text-problem ' : '') + 'ifp-idea-text-count', 'aria-invalid': (!!shown('text') || count > KICKOFF_MAX) || undefined
       }),
-      shown('text') ? span(S.problem, shown('text')) : null,
-      span(count > KICKOFF_MAX ? S.problem : S.quiet, count + ' / ' + KICKOFF_MAX + ' characters')
+      shown('text') ? h('span', { id: 'ifp-idea-text-problem', style: S.problem }, shown('text')) : null,
+      h('span', { id: 'ifp-idea-text-count', style: count > KICKOFF_MAX ? S.problem : S.quiet }, count + ' / ' + KICKOFF_MAX + ' characters')
     ),
     h(ErrorBox, { text: error }),
     busy ? span(S.quiet, 'The room is being created. This takes a few seconds.') : null,
@@ -1361,6 +1435,7 @@ function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
   const [machinesError, setMachinesError] = useState('')
   const pending = useRef(false)
   const alive = useRef(true)
+  const focus = useQuestionFocus(confirm ? 'hand-off' : '')
   useEffect(() => {
     alive.current = true
     return () => { alive.current = false }
@@ -1427,7 +1502,7 @@ function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
     h('label', { htmlFor: 'ifp-amend', style: S.title }, 'Change the spec'),
     span(S.quiet, 'The team revises the plan and asks you about what is open. Then you approve it again. The projects keep working until you update them.'),
     h('textarea', { id: 'ifp-amend', style: { ...S.input, minHeight: '72px', minWidth: 0 }, value: text,
-      disabled: off, onChange: e => setText(e.target.value), 'aria-describedby': 'ifp-amend-count' }),
+      disabled: off, onChange: e => setText(e.target.value), 'aria-describedby': 'ifp-amend-count', 'aria-invalid': length > NOTE_MAX || undefined }),
     div(S.row, h('span', { id: 'ifp-amend-count', style: length > NOTE_MAX ? S.problem : S.quiet }, length + ' / ' + NOTE_MAX),
       sbtn('Send to the team', amend, off || !text.trim() || length > NOTE_MAX)),
     h(ErrorBox, { text: amendError }))
@@ -1467,7 +1542,7 @@ function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
     return text + (alone ? ', without the main plan' : '')
   }
   const cell = { textAlign: 'left', verticalAlign: 'top', padding: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' }
-  return div(S.box,
+  return h('div', { ref: focus.row, tabIndex: -1, style: S.box },
     div(S.row, sbtn('Show what will be made', () => {
       if (!stopped) showPlan(null)
       run('preview', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', { dryRun: true }, SLOW_MS), takePreview, SLOW_MS)
@@ -1488,13 +1563,13 @@ function HandOffPanel({ idea, api, locked, onDone, onWarnings }) {
     !refused && runnable ? div(S.group,
       h('label', { style: S.row }, h('input', { id: 'ifp-hand-discord', type: 'checkbox', checked: discordCreate,
         disabled: off || confirm, onChange: e => setDiscordCreate(e.target.checked) }), 'Also make a Discord channel for each project'),
-      confirm ? div(S.row,
+      confirm ? h('div', { ref: focus.question, tabIndex: -1, style: S.row },
         stopped ? (busy === 'write' ? null : span(null, 'The run stopped. Continue makes what is left.'))
           : span(null, question),
         btn(stopped ? 'Continue' : 'Confirm', write, off),
         sbtn('Cancel', () => { if (stopped) drop(); else setConfirm(false) }, off))
         // The question names the machine, so a list of machines that comes now must not change the choice.
-        : div(S.row, btn(update ? 'Update the projects' : 'Create the projects (' + count + ')', () => { setPicked(machine); setConfirm(true) }, off),
+        : div(S.row, opens('hand-off', btn(update ? 'Update the projects' : 'Create the projects (' + count + ')', () => { setPicked(machine); setConfirm(true) }, off)),
           machines.length ? h(Choice, { id: 'ifp-hand-machine', label: 'Make the projects on', value: machine, onChange: setPicked,
             disabled: off, options: [{ value: 'local', label: 'This machine' }, ...machines.map(m => ({ value: m.id, label: m.label }))] }) : null,
           h(ErrorBox, { text: machinesError }))) : null,
@@ -1515,6 +1590,10 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
   const [addError, setAddError] = useState('')
   const [planOpen, setPlanOpen] = useState(false) // the plan (docs/specs of the planning folder) is shown
   const [warnings, setWarnings] = useState([]) // of the hand-off runs, until "Close"; the panel drops its own state when the status changes
+  const [fromPanel, setFromPanel] = useState(false) // the restart was asked in the stage panel, so the focus goes back there
+  // The list can open this view with the question on a remove: then the question gets the focus at once.
+  const focus = useQuestionFocus(mode === 'restart' && fromPanel ? 'restart-panel' : mode, '')
+  const askRestart = panelAsked => { setError(''); setFromPanel(panelAsked); setMode('restart') }
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -1529,6 +1608,7 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
         if (!alive.current) return
         setBusy(false)
         setMode('')
+        api.focusTab() // the view goes away with the idea
         onChanged()
       },
       err => {
@@ -1591,22 +1671,23 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
   const interview = info.data && info.data.interview && typeof info.data.interview === 'object' ? info.data.interview : null
   // The stage panel stays while a state read runs or has failed, locked, so a half-filled form is not lost. An older backend
   // gives no `process`: then the present wording stays and no stage control is shown.
-  const panel = locked => h(ProcessPanel, { idea: entry, process, room, interview, api, locked, onDone: text => { setNote(text); load() }, onRestart: () => { setError(''); setMode('restart') } })
+  const panel = locked => h(ProcessPanel, { idea: entry, process, room, interview, api, locked, onDone: text => { setNote(text); load() }, onRestart: () => askRestart(true) })
   const done = info.state === 'done'
   const interviewing = !!process && process.action === 'interview'
   const entry = info.data && info.data.idea && typeof info.data.idea === 'object' ? info.data.idea : idea // the fresher entry, once read
   const members = Array.isArray(entry.members) ? entry.members : idea.members || []
   const canAdd = entry.status === 'planning' && !members.includes('if-challenger')
-  return div(
-    { display: 'flex', flexDirection: 'column', gap: '10px' },
+  return h(
+    'div',
+    { ref: focus.row, tabIndex: -1, style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
     div(
       S.row,
       sbtn('All ideas', onBack),
       h('h2', { style: { margin: 0, fontSize: '1.125rem', fontWeight: 600 } }, idea.name || idea.slug),
       span(S.quiet, 'client ' + idea.client),
       folder && folder.spec ? sbtn('Read the plan', () => setPlanOpen(true), planOpen) : null,
-      sbtn('Restart the room', () => { setError(''); setMode('restart') }, busy || mode !== ''),
-      dbtn('Remove idea', () => { setDisband(true); setError(''); setMode('remove') }, busy || mode !== '')
+      sbtn('Restart the room', () => askRestart(false), busy || mode !== '', 'restart'),
+      dbtn('Remove idea', () => { setDisband(true); setError(''); setMode('remove') }, busy || mode !== '', 'remove')
     ),
     loading ? span(S.quiet, 'Team and plan: loading…') : null,
     process ? panel(!done) : null,
@@ -1632,8 +1713,9 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
       done && info.warning ? div(S.quiet, info.warning) : null,
       div(null, span(S.quiet, 'Planning folder: '), span(S.mono, show(idea.path))),
       mode === 'restart'
-        ? div(
-            S.box,
+        ? h(
+            'div',
+            { ref: focus.question, tabIndex: -1, style: S.box },
             span(null, 'Disband the room ' + roomNameOf(idea, clients) + ' and create a new room with the same members? The room\'s messages are lost. The planning folder ' + show(idea.path) + ' is kept. '
               + (entry.amending && entry.amending.text ? 'Afterwards the team gets your change again.' : 'Afterwards: Start the team.')),
             div(S.row, dbtn('Confirm restart', restart, busy), sbtn('Cancel', () => { setMode(''); setError('') }, busy)),
@@ -1641,8 +1723,9 @@ function IdeaView({ idea, clients, api, active, startMode, onBack, onChanged, on
           )
         : null,
       mode === 'remove'
-        ? div(
-            S.box,
+        ? h(
+            'div',
+            { ref: focus.question, tabIndex: -1, style: S.box },
             span(null, 'Remove the idea ' + idea.slug + ' from the registry? The planning folder ' + show(idea.path) + ' is kept.'),
             h('label', { style: S.row },
               h('input', { type: 'checkbox', checked: disband, disabled: busy, onChange: e => setDisband(e.target.checked) }),
@@ -1688,11 +1771,20 @@ function IdeasList({ ideas, error, loading, clients, settings, formOpen, notice,
 
 // `draft`: the open form in `useDrafts`. Its `text` is the id that the operator typed or chose, or undefined before that.
 // `onSend(request)` sends it, and gives true when the request ended well.
-function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCancel }) {
+function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCancel, focus }) {
   const { call } = api
   const [channels, setChannels] = useState({ state: 'loading', data: null, error: '' })
   const { text, sending: busy, error } = draft
   const typed = text ?? '', pick = text ?? project.discordChannel ?? ''
+  // Contract 12.101. The first control of this form is the list of channels, which comes with the answer. Until then the form
+  // itself has the focus, so no key reaches `Unbind the channel` by chance. `focus`: the operator has just opened the form.
+  const box = useRef(null)
+  useEffect(() => {
+    if (!focus || !box.current) return
+    const node = channels.state === 'loading' ? box.current : box.current.querySelector('select, input')
+    if (node) node.focus()
+  }, [channels.state])
+  const linked = error ? { 'aria-describedby': 'ifp-channel-error-' + project.slug, 'aria-invalid': true } : {}
   useEffect(() => {
     call('GET', '/discord/channels', undefined, LOOKUP_MS).then(
       data => setChannels({ state: 'done', data, error: '' }),
@@ -1725,18 +1817,19 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCance
     })
   }
   const listed = options.some(o => o.value === pick) // a kept text can be no channel of the list
-  return div(
-    S.box,
+  return h(
+    'div',
+    { ref: box, tabIndex: -1, style: S.box },
     channels.state === 'loading' ? span(S.quiet, 'Loading the channels of the server…') : null,
     channels.state === 'failed' ? h(ErrorBox, { text: 'Discord channels: ' + channels.error }) : null,
     channels.state === 'done'
       ? div(S.row,
-          h('select', { style: S.input, value: listed ? pick : '', onChange: e => onKeep({ text: e.target.value }) }, ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))),
+          h('select', { style: S.input, value: listed ? pick : '', onChange: e => onKeep({ text: e.target.value }), ...linked }, ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))),
           btn('Use this channel', () => save(pick), busy || !pick || !listed || pick === project.discordChannel))
       : null,
     channels.state === 'failed'
       ? div(S.row,
-          h('input', { style: S.input, value: typed, placeholder: 'channel id', onChange: e => onKeep({ text: e.target.value }) }),
+          h('input', { style: S.input, value: typed, placeholder: 'channel id', onChange: e => onKeep({ text: e.target.value }), ...linked }),
           btn('Use this id', () => save(typed.trim()), busy || !typed.trim()))
       : null,
     div(S.row,
@@ -1744,7 +1837,7 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCance
       project.discordChannel ? dbtn('Unbind the channel', () => save(''), busy) : null,
       sbtn('Cancel', onCancel, busy),
       busy ? span(S.quiet, 'Sending…') : null),
-    h(ErrorBox, { text: error })
+    h(ErrorBox, { id: 'ifp-channel-error-' + project.slug, text: error })
   )
 }
 
@@ -2090,8 +2183,9 @@ function SpecView({ project, idea, api, pmProfile, session, drafts, onReloadSess
                 div(
                   { ...S.field, flex: '1 1 320px' },
                   h('label', { htmlFor: 'ifp-spec-text' }, 'Comment'),
-                  h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: comment, onChange: e => kept.keep(form, { text: e.target.value }) }),
-                  problem ? span(S.problem, problem) : span(S.quiet, 'Written to docs/specs/review-comments.md; the ' + (idea ? 'lead' : 'PM') + ' reads it on the next round.')
+                  h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: comment, onChange: e => kept.keep(form, { text: e.target.value }),
+                    'aria-describedby': 'ifp-spec-text-note', 'aria-invalid': !!problem || undefined }),
+                  h('span', { id: 'ifp-spec-text-note', style: problem ? S.problem : S.quiet }, problem || 'Written to docs/specs/review-comments.md; the ' + (idea ? 'lead' : 'PM') + ' reads it on the next round.')
                 )
               )
             : null,
@@ -2574,6 +2668,7 @@ function useMoves(api, load, alive, registry, machines) {
       return ''
     }
     setNotes(old => new Map(old).set(slug, [...(result.warnings || []), ...(result.gateway ? ['Restart the gateway of this machine.'] : [])]))
+    api.wanted = slug // the row of the new owner takes the place of this one, and gets the focus (contract 12.101)
     registry.name(slug, owner)
     load()
     return ''
@@ -2622,22 +2717,24 @@ function MoveBlock({ project, api, moves, view, style }) {
   const shown = !open || running ? null
     : open.kind === 'name' ? (view.says.some(s => s.on === open.machine) ? open : null)
       : open.kind === 'move' ? (view.usual ? open : null) : open
-  return div(style,
+  const focus = useQuestionFocus(shown ? shown.kind + ':' + shown.machine : '')
+  return h('div', { ref: focus.row, tabIndex: -1, style },
     view.report && !shown ? h(MoveReport, { report: view.report, move, repeat, close: () => { setNotice(''); moves.hide(slug, true) } }) : null,
     ...view.says.map(({ text, on, here }) => h('div', { key: text, style: on || here ? moveStyle : plainStyle },
       div(on || here ? S.title : null, text),
       !shown && (on || here) ? div(S.row,
-        on ? sbtn(`It runs on ${on}`, () => start('name', on)) : null,
-        here ? sbtn('It runs here', () => start('take', here)) : null) : null)),
+        on ? sbtn(`It runs on ${on}`, () => start('name', on), false, 'name:' + on) : null,
+        here ? sbtn('It runs here', () => start('take', here), false, 'take:' + here) : null) : null)),
     ...(moves.notes.get(slug) || []).map((text, i) => h('div', { key: 'note' + i, style: plainStyle }, text)),
     notice ? h('div', { role: 'status', style: plainStyle }, notice) : null,
-    shown ? (shown.kind === 'name'
+    // The key: a sentence that comes or goes above the question must not start its form again.
+    shown ? h('div', { key: 'question:' + shown.kind + ':' + shown.machine, ref: focus.question, tabIndex: -1 }, shown.kind === 'name'
       ? h(OwnerQuestion, { key: 'name:' + shown.machine, slug, project: shown.project, machine: shown.machine, moves, close: stop })
       : h(MoveForm, { key: shown.kind + ':' + shown.machine, slug, project: shown.project, take: shown.kind === 'take', api, moves, run, close: stop, machines: moves.machines || [],
         source: shown.kind === 'take' ? shown.machine : owner && owner !== 'local' ? owner : '' }))
       : view.reopen || view.usual ? div(S.row,
         view.reopen ? sbtn('The move stopped. Show it', () => { setNotice(''); moves.hide(slug, false) }) : null,
-        view.usual ? sbtn(view.usual, () => start('move', '')) : null) : null)
+        view.usual ? sbtn(view.usual, () => start('move', ''), false, 'move:') : null) : null)
 }
 
 function OwnerQuestion({ slug, project, machine, moves, close }) {
@@ -2667,10 +2764,11 @@ function OwnerQuestion({ slug, project, machine, moves, close }) {
 // `take`: both machines count as owner, and this one keeps the project. The preview then starts at once.
 function MoveForm({ slug, project, source, take, machines, api, moves, run, close }) {
   const [picked, pick] = useState('')
-  const [phase, setPhase] = useState('choose')
+  const [phase, setPhase] = useState(take ? 'checking' : 'choose') // no control is ready while the first preview of `take` runs
   const [answer, setAnswer] = useState(null)
   const [error, setError] = useState('')
   const pending = useRef(false)
+  const focus = useQuestionFocus(phase === 'question' ? 'move-question' : '')
   const target = machines.some(m => m.id === picked) || !machines.length ? picked : machines[0].id
   function reset(next) {
     setAnswer(null)
@@ -2689,17 +2787,17 @@ function MoveForm({ slug, project, source, take, machines, api, moves, run, clos
   }
   useEffect(() => { if (take) preview() }, [])
   const checking = phase === 'checking'
-  return div(moveStyle,
+  return h('div', { ref: focus.row, tabIndex: -1, style: moveStyle },
     !source && machines.length > 1 && phase !== 'question' ? div(S.fields,
       h(Choice, { id: 'ifp-move-' + slug, label: 'Machine', value: target, disabled: checking,
         onChange: id => { pick(id); reset('choose') }, options: machines.map(m => ({ value: m.id, label: m.label })) })) : null,
     h(ErrorBox, { text: error }),
     answer ? h(MovePreview, { answer }) : null,
-    phase === 'question' ? div(null,
+    phase === 'question' ? h('div', { ref: focus.question, tabIndex: -1 },
       div(S.title, take ? `Take ${slug} from ${source}? Only this machine then counts as owner.`
         : `Move ${slug} to ${machineName(answer.to)}? The PM there takes over.`),
       div(S.row, btn('Confirm', () => run(answer, project)), sbtn('Cancel', () => setPhase('preview')))) :
-      div(S.row, answer ? btn('Move the project', () => setPhase('question')) : null,
+      div(S.row, answer ? opens('move-question', btn('Move the project', () => setPhase('question'))) : null,
         sbtn(checking ? 'Checking' : phase === 'preview' ? 'Check again' : 'Show what will happen', preview, checking),
         sbtn('Close', () => close(), checking)))
 }
@@ -2719,7 +2817,11 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   const mode = ['channel', 'remove'].find(kind => drafts.get(formOf(p, kind))) || ''
   const draft = mode ? drafts.get(formOf(p, mode)) : {}
   const keep = change => drafts.keep(formOf(p, mode), change)
+  const clicked = useRef(false) // the operator opened the form of this row (contract 12.101)
+  const focus = useQuestionFocus(mode)
+  useWantedRow(api, p.slug, focus.row)
   function setMode(next) {
+    clicked.current = !!next
     setError('')
     for (const kind of ['channel', 'remove']) drafts.close(formOf(p, kind))
     if (next) drafts.keep(formOf(p, next), {})
@@ -2769,7 +2871,8 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
     return true
   }
   const remove = () => send('remove', '', () =>
-    call('DELETE', '/projects/' + encodeURIComponent(p.slug) + (draft.archive ? '?archive_board=true' : ''), undefined, SLOW_MS))
+    call('DELETE', '/projects/' + encodeURIComponent(p.slug) + (draft.archive ? '?archive_board=true' : ''), undefined, SLOW_MS)
+      .then(() => focus.leave(api.focusTab))) // the row goes away with the project
   function showUsage() {
     setBusy('usage')
     setError('')
@@ -2785,12 +2888,12 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   const working = busy !== '' || !!draft.sending
   let actions
   if (mode === 'channel') {
-    actions = h(ChannelEditor, { project: p, api, draft, onKeep: keep, isAnother: () => drafts.isAnother(draft),
+    actions = h(ChannelEditor, { project: p, api, draft, focus: clicked.current, onKeep: keep, isAnother: () => drafts.isAnother(draft),
       onSend: request => send('channel', 'Channel changed. A new or removed Discord route applies after the gateway is restarted.', request), onCancel: () => setMode('') })
   } else if (mode === 'remove') {
     actions = div(
       S.box,
-      span(null, 'Remove ' + p.slug + ' from the registry and unbind its channel? The clone and the board stay.' + (p.discordChannel ? ' The route of the channel is dropped after the gateway is restarted.' : '')),
+      span(null, 'Remove ' + p.slug + ' from the registry and unbind its channel? ' + (draft.archive ? 'The clone stays. The board is archived.' : 'The clone and the board stay.') + (p.discordChannel ? ' The route of the channel is dropped after the gateway is restarted.' : '')),
       h('label', { style: S.row },
         h('input', { type: 'checkbox', checked: !!draft.archive, disabled: working, onChange: e => keep({ archive: e.target.checked }) }),
         'Also archive the board'),
@@ -2801,17 +2904,17 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   } else {
     actions = div(
       S.row,
-      sbtn('Edit channel', () => setMode('channel'), working),
+      sbtn('Edit channel', () => setMode('channel'), working, 'channel'),
       sbtn('Usage', showUsage, working),
       p.state && p.state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null,
-      dbtn('Remove', () => setMode('remove'), working)
+      dbtn('Remove', () => setMode('remove'), working, 'remove')
     )
   }
 
   return [
     h(
       'tr',
-      { key: p.slug },
+      { key: p.slug, ref: focus.row, tabIndex: -1, 'data-ifp-row': p.slug },
       h('td', { style: S.td }, div(S.row, span(S.title, p.slug), span(S.chip, 'Runs on this machine'))),
       h('td', { style: S.td }, div(null, forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : '-'), div(S.mono, show(p.path))),
       h('td', { style: { ...S.td, ...S.mono } }, show(p.board)),
@@ -2822,7 +2925,7 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
       h(
         'td',
         { style: S.td },
-        div(unlessMoving, actions),
+        h('div', { ref: mode === 'remove' ? focus.question : null, tabIndex: -1, style: unlessMoving }, actions),
         busy === 'usage' ? span(S.quiet, 'Loading usage. This can take up to a minute.') : null,
         note ? span(S.quiet, note) : null,
         h(ErrorBox, { text: error })
@@ -2849,7 +2952,8 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
 
 function cardAge(card) {
   const start = card.startedAt ?? card.createdAt
-  if (start == null) return 'age unknown'
+  // A date that is no number, for example a text of another version, gives no age (contract 12.101).
+  if (!Number.isFinite(start)) return 'age unknown'
   const seconds = Math.max(0, Math.floor(now() / 1000 - start))
   if (seconds < 60) return seconds + ' s'
   if (seconds < 3600) return Math.floor(seconds / 60) + ' min'
@@ -2983,7 +3087,7 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
         span(S.quiet, comment.author), div(S.text, comment.body))),
       h('label', { htmlFor: id }, 'Your answer'),
       h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 },
-        value: text, onChange: e => drafts.keep(form, { text: e.target.value }), 'aria-describedby': id + '-count' }),
+        value: text, onChange: e => drafts.keep(form, { text: e.target.value }), 'aria-describedby': id + '-count', 'aria-invalid': count > 2000 || undefined }),
       div(S.row, btn('Send answer', answer, invalid || busy),
         h('span', { id: id + '-count', style: count > 2000 ? S.problem : S.quiet }, count + ' / 2000'),
         sending ? span(S.quiet, 'Sending…') : null)) : null,
@@ -2995,11 +3099,13 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
   useLastMove(slug, moves, api, active, stamp)
   const view = moves.viewOf(project)
   const moving = !!view.report && view.report.kind === 'running'
-  const board = useSource(api, boardKey(project), () => askBoard(api.call, slug, owner))
+  const board = useSource(api, boardKey(project), () => askBoard(api, slug, owner))
   const digest = useSource(api, ['digest:' + slug, project.key || ''].join('\n'), () => askDigest(api.call, slug))
   const [digestOpen, setDigestOpen] = useState(false)
   const [specOpen, setSpecOpen] = useState(false)
   const place = placeOf(project), sent = drafts.answered.get(place)
+  const row = useRef(null)
+  useWantedRow(api, slug, row)
   useVisits(active, stamp, forced => {
     visitSource(board, forced)
     if (digestOpen) visitSource(digest, forced)
@@ -3021,7 +3127,7 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
   const parked = report ? report.cards.filter(card => card.parked) : []
   const note = digest.answer
 
-  return div({ ...S.box, overflowWrap: 'anywhere', minWidth: 0 },
+  return h('div', { ref: row, tabIndex: -1, 'data-ifp-row': slug, style: { ...S.box, overflowWrap: 'anywhere', minWidth: 0 } },
     div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + owner),
       !moving && state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
     div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
@@ -3068,89 +3174,133 @@ function ClientTable({ client, projects, loading, channelNames, api, pmProfile, 
 
 // ---- clients ---------------------------------------------------------------------------------
 
+// The first field that the backend would refuse, with the text for it, or null.
 function clientProblem(f) {
-  if (f.slug !== undefined && !NAME.test(f.slug)) return 'Slug: lowercase letters, digits and -, at most 41 characters.'
-  if (f.name.length > 80) return 'Name: at most 80 characters.'
-  if (f.githubOwner.trim() && !OWNER.test(f.githubOwner.trim())) return 'GitHub owner: a user or organisation name.'
-  if (f.discordCategory.trim() && !CHANNEL.test(f.discordCategory.trim())) return 'Discord category: an id of 17 to 20 digits.'
-  return ''
+  if (f.slug !== undefined && !NAME.test(f.slug)) return { field: 'slug', text: 'Slug: lowercase letters, digits and -, at most 41 characters.' }
+  if (f.name.length > 80) return { field: 'name', text: 'Name: at most 80 characters.' }
+  if (f.githubOwner.trim() && !OWNER.test(f.githubOwner.trim())) return { field: 'githubOwner', text: 'GitHub owner: a user or organisation name.' }
+  if (f.discordCategory.trim() && !CHANNEL.test(f.discordCategory.trim())) return { field: 'discordCategory', text: 'Discord category: an id of 17 to 20 digits.' }
+  return null
 }
+
+// The fields of the client form, each with its name in the sentence on a change of another window (contract 12.101).
+const CLIENT_FIELDS = [['name', 'name'], ['githubOwner', 'GitHub owner'], ['discordCategory', 'Discord category'], ['dataDir', 'data directory']]
+const clientValues = c => Object.fromEntries(CLIENT_FIELDS.map(([key]) => [key, c[key] || '']))
 
 function ClientRow({ client, settings, categories, api, onChanged }) {
   const { call } = api
   const c = client
-  const start = { name: c.name || '', githubOwner: c.githubOwner || '', discordCategory: c.discordCategory || '', dataDir: c.dataDir || '' }
-  const [f, setF] = useState(start)
+  const [f, setF] = useState(clientValues(c))
+  const [opened, setOpened] = useState(f) // the values when the form opened: a field that differs from them was changed
+  const [seen, setSeen] = useState(f) // the values of the registry that the operator knows about
+  const [others, setOthers] = useState([]) // the sentences on the changes of another window
   const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const focus = useQuestionFocus(editing ? 'edit' : confirm ? 'remove' : '')
   const set = key => value => setF(old => ({ ...old, [key]: value }))
-  const dirty = f.name !== start.name || f.githubOwner !== start.githubOwner || f.discordCategory !== start.discordCategory || f.dataDir !== start.dataDir
-  const problem = clientProblem(f)
+  const changed = CLIENT_FIELDS.filter(([key]) => f[key].trim() !== opened[key].trim())
+  const problem = changed.length ? clientProblem(f) : null
+  const problemOf = key => (problem && problem.field === key ? problem.text : '')
   const finish = err => {
     setBusy(false)
     setError(messageOf(err, QUICK_MS))
   }
+  function edit() {
+    const values = clientValues(c)
+    setF(values)
+    setOpened(values)
+    setSeen(values)
+    setOthers([])
+    setEditing(true)
+  }
+  // Another window can have changed the client since the form opened. So the page reads it first, sends only the changed
+  // fields, and sends nothing while a changed field has a value that the operator has not seen (contract 12.101).
   function save() {
     setBusy(true)
     setError('')
-    call('PATCH', '/clients/' + encodeURIComponent(c.slug), { name: f.name.trim() || null, githubOwner: f.githubOwner.trim() || null, discordCategory: f.discordCategory.trim() || null, dataDir: f.dataDir.trim() || null }, QUICK_MS).then(() => { setBusy(false); setEditing(false); onChanged() }, finish)
+    setOthers([])
+    call('GET', '/clients/full', undefined, QUICK_MS).then(data => {
+      const list = (data && data.clients) || []
+      const found = list.find(x => x.slug === c.slug)
+      const current = found && clientValues(found)
+      const moved = current ? changed.filter(([key]) => current[key] !== seen[key]) : []
+      if (moved.length) {
+        api.sources.edit('clients', () => list)
+        setSeen(current)
+        setOthers(moved.map(([key, label]) => 'Another window changed ' + label + ' to ' + (current[key] || 'no value') + '.'))
+        setBusy(false)
+        return
+      }
+      const body = Object.fromEntries(changed.map(([key]) => [key, f[key].trim() || null]))
+      return call('PATCH', '/clients/' + encodeURIComponent(c.slug), body, QUICK_MS).then(() => { setBusy(false); setEditing(false); onChanged() })
+    }).catch(finish)
   }
   function remove() {
     setBusy(true)
     setError('')
-    call('DELETE', '/clients/' + encodeURIComponent(c.slug), undefined, QUICK_MS).then(() => { setBusy(false); setConfirm(false); onChanged() }, finish)
+    call('DELETE', '/clients/' + encodeURIComponent(c.slug), undefined, QUICK_MS).then(() => {
+      focus.leave(api.focusTab) // the client goes away
+      setBusy(false)
+      setConfirm(false)
+      onChanged()
+    }, finish)
   }
   const cell = (label, value, fallback) =>
     span(null, span(S.quiet, label + ': '), value ? span(null, value) : span(S.quiet, fallback))
   const owner = settings && settings.github && settings.github.owner
   const dir = settings && settings.dataDir
   const head = div(S.row, span(S.title, c.slug), span(S.quiet, c.projects + (c.projects === 1 ? ' project' : ' projects')))
+  const row = { ref: focus.row, tabIndex: -1, style: S.line }
   if (editing) {
-    return div(
-      S.line,
+    return h(
+      'div',
+      row,
       head,
-      div(S.fields,
-        h(Field, { id: 'ifp-c-name-' + c.slug, label: 'Name', value: f.name, onChange: set('name'), disabled: busy }),
-        h(Field, { id: 'ifp-c-owner-' + c.slug, label: 'GitHub owner', value: f.githubOwner, onChange: set('githubOwner'), placeholder: 'settings', disabled: busy }),
-        h(Field, { id: 'ifp-c-category-' + c.slug, label: 'Discord category id', value: f.discordCategory, onChange: set('discordCategory'), placeholder: 'made on first use', disabled: busy }),
+      h('div', { ref: focus.question, tabIndex: -1, style: S.fields },
+        h(Field, { id: 'ifp-c-name-' + c.slug, label: 'Name', value: f.name, onChange: set('name'), problem: problemOf('name'), disabled: busy }),
+        h(Field, { id: 'ifp-c-owner-' + c.slug, label: 'GitHub owner', value: f.githubOwner, onChange: set('githubOwner'), placeholder: 'settings', problem: problemOf('githubOwner'), disabled: busy }),
+        h(Field, { id: 'ifp-c-category-' + c.slug, label: 'Discord category id', value: f.discordCategory, onChange: set('discordCategory'), placeholder: 'made on first use', problem: problemOf('discordCategory'), disabled: busy }),
         h(Field, { id: 'ifp-c-dir-' + c.slug, label: 'Data directory', value: f.dataDir, onChange: set('dataDir'), placeholder: 'settings', disabled: busy })),
-      dirty && problem ? span(S.problem, problem) : null,
-      div(S.row, btn('Save client', save, busy || !dirty || !!problem), sbtn('Cancel', () => { setEditing(false); setF(start); setError('') }, busy)),
+      ...others.map(text => h('div', { key: text, role: 'status', style: S.problem }, text)),
+      div(S.row, btn('Save client', save, busy || !changed.length || !!problem), sbtn('Cancel', () => { setEditing(false); setError('') }, busy)),
       h(ErrorBox, { text: error })
     )
   }
-  return div(
-    S.line,
+  return h(
+    'div',
+    row,
     head,
     cell('name', c.name && c.name !== c.slug ? c.name : '', c.slug),
     cell('GitHub owner', c.githubOwner, owner ? 'settings: ' + owner : 'settings'),
     cell('Discord category', c.discordCategory ? categories[c.discordCategory] || c.discordCategory : '', 'made on first use'),
     cell('data directory', c.dataDir, dir ? 'settings: ' + dir : 'settings'),
     confirm
-      ? div(S.box, span(null, 'Remove client ' + c.slug + '? Its Discord category and projects are not touched.'), div(S.row, dbtn('Confirm remove client', remove, busy), sbtn('Cancel', () => setConfirm(false), busy)))
+      ? h('div', { ref: focus.question, tabIndex: -1, style: S.box }, span(null, 'Remove client ' + c.slug + '? Its Discord category and projects are not touched.'), div(S.row, dbtn('Confirm remove client', remove, busy), sbtn('Cancel', () => setConfirm(false), busy)))
       : div(
           S.row,
-          sbtn('Edit', () => { setF(start); setEditing(true) }, false),
-          c.projects > 0 ? span(S.quiet, 'In use: remove its projects first.') : dbtn('Remove client', () => setConfirm(true), busy)
+          sbtn('Edit', edit, false, 'edit'),
+          c.projects > 0 ? span(S.quiet, 'In use: remove its projects first.') : dbtn('Remove client', () => setConfirm(true), busy, 'remove')
         ),
     h(ErrorBox, { text: error })
   )
 }
 
-function ClientsPanel({ clients, settings, categories, error, api, onChanged }) {
+function ClientsPanel({ source, settings, categories, api, onChanged }) {
   const { call } = api
+  const clients = source.answer ?? null
   const [adding, setAdding] = useState(false)
   const [f, setF] = useState({ slug: '', name: '', githubOwner: '', discordCategory: '', dataDir: '' })
   const [busy, setBusy] = useState(false)
+  const [tried, setTried] = useState(false)
   const [formError, setFormError] = useState('')
   const set = key => value => setF(old => ({ ...old, [key]: value }))
-  const problem = f.slug ? clientProblem(f) : ''
+  const problem = f.slug || tried ? clientProblem(f) : null
+  const problemOf = key => (problem && problem.field === key ? problem.text : '')
   function add() {
-    const bad = clientProblem(f) || (!f.slug ? 'Give the client a slug.' : '')
-    if (bad) {
-      setFormError(bad)
+    if (clientProblem(f)) {
+      setTried(true)
       return
     }
     const body = { slug: f.slug }
@@ -3161,29 +3311,27 @@ function ClientsPanel({ clients, settings, categories, error, api, onChanged }) 
     setBusy(true)
     setFormError('')
     call('POST', '/clients', body, QUICK_MS).then(
-      () => { setBusy(false); setAdding(false); setF({ slug: '', name: '', githubOwner: '', discordCategory: '', dataDir: '' }); onChanged() },
+      () => { setBusy(false); setAdding(false); setTried(false); setF({ slug: '', name: '', githubOwner: '', discordCategory: '', dataDir: '' }); onChanged() },
       err => { setBusy(false); setFormError(messageOf(err, QUICK_MS)) }
     )
   }
   return div(
     S.box,
-    div(S.row, span(S.title, 'Clients'), btn(adding ? 'Hide the form' : 'Add client', () => { setAdding(!adding); setFormError('') })),
-    h(ErrorBox, { text: error }),
+    div(S.row, span(S.title, 'Clients'), btn(adding ? 'Hide the form' : 'Add client', () => { setAdding(!adding); setTried(false); setFormError('') })),
+    h(SourceState, { source, label: 'Clients' }),
     adding
       ? div(
           S.box,
           div(S.fields,
-            h(Field, { id: 'ifp-nc-slug', label: 'Slug', value: f.slug, onChange: set('slug'), placeholder: 'acme', disabled: busy }),
-            h(Field, { id: 'ifp-nc-name', label: 'Name (optional)', value: f.name, onChange: set('name'), disabled: busy }),
-            h(Field, { id: 'ifp-nc-owner', label: 'GitHub owner (optional)', value: f.githubOwner, onChange: set('githubOwner'), disabled: busy }),
-            h(Field, { id: 'ifp-nc-category', label: 'Discord category id (optional)', value: f.discordCategory, onChange: set('discordCategory'), disabled: busy }),
+            h(Field, { id: 'ifp-nc-slug', label: 'Slug', value: f.slug, onChange: set('slug'), placeholder: 'acme', problem: problemOf('slug'), disabled: busy }),
+            h(Field, { id: 'ifp-nc-name', label: 'Name (optional)', value: f.name, onChange: set('name'), problem: problemOf('name'), disabled: busy }),
+            h(Field, { id: 'ifp-nc-owner', label: 'GitHub owner (optional)', value: f.githubOwner, onChange: set('githubOwner'), problem: problemOf('githubOwner'), disabled: busy }),
+            h(Field, { id: 'ifp-nc-category', label: 'Discord category id (optional)', value: f.discordCategory, onChange: set('discordCategory'), problem: problemOf('discordCategory'), disabled: busy }),
             h(Field, { id: 'ifp-nc-dir', label: 'Data directory (optional)', value: f.dataDir, onChange: set('dataDir'), disabled: busy })),
-          problem ? span(S.problem, problem) : null,
           h(ErrorBox, { text: formError }),
           div(S.row, btn('Save new client', add, busy))
         )
       : null,
-    clients === null && !error ? span(S.quiet, 'Loading the clients…') : null,
     clients !== null && !clients.length
       ? span(S.quiet, 'No client yet. Adding a project makes its client, or use Add client to set its GitHub owner, Discord category and data directory first.')
       : null,
@@ -3224,8 +3372,9 @@ function settingsProblems(f) {
 
 function SettingsPage({ api }) {
   const { call } = api
-  const [state, setState] = useState('loading') // 'loading' | 'ready' | 'failed'
+  const source = useSource(api, 'settings', () => askSettings(call))
   const [form, setForm] = useState(settingsForm(null))
+  const [filled, setFilled] = useState(0) // the `stamp` of the answer that the form holds
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -3233,30 +3382,27 @@ function SettingsPage({ api }) {
   const set = key => value => { setForm(old => ({ ...old, [key]: value })); setNote('') }
 
   const load = useCallback(() => {
-    setState('loading')
     setError('')
-    call('GET', '/settings', undefined, QUICK_MS).then(
-      data => {
-        if (!alive.current) return
-        setForm(settingsForm(data && data.settings))
-        setState('ready')
-      },
-      err => {
-        if (!alive.current) return
-        setState('failed')
-        setError(messageOf(err, QUICK_MS))
-      }
-    )
-  }, [call])
+    readSource(source, true)
+  }, [source])
   useEffect(() => {
     alive.current = true
     load()
     return () => { alive.current = false }
   }, [load])
+  // The answer that the source has now, after a read that ended well. A failed or a running read gives the form nothing.
+  const good = !source.run && !source.error && source.answer !== undefined
+  useEffect(() => {
+    if (!good) return
+    setForm(settingsForm(source.answer))
+    setFilled(source.stamp)
+  }, [good, source.stamp])
 
-  const problems = settingsProblems(form)
+  // Contract 12.101: no field is judged before the form holds the settings.
+  const ready = good && filled === source.stamp
+  const problems = ready ? settingsProblems(form) : {}
   function save() {
-    if (Object.keys(problems).length) return
+    if (!ready || Object.keys(problems).length) return
     setBusy(true)
     setError('')
     setNote('')
@@ -3274,6 +3420,7 @@ function SettingsPage({ api }) {
     call('PUT', '/settings', body, QUICK_MS).then(
       data => {
         api.sources.changed('channels') // the Discord server can be another one
+        api.sources.edit('settings', () => (data && data.settings) || {})
         if (!alive.current) return
         setBusy(false)
         setForm(settingsForm(data && data.settings))
@@ -3286,15 +3433,14 @@ function SettingsPage({ api }) {
       }
     )
   }
-  const off = busy || state !== 'ready'
+  const off = busy || !ready
   return div(
     S.root,
     div(
       S.box,
       span(S.title, 'Projects: settings'),
-      state === 'loading' ? span(S.quiet, 'Loading the settings…') : null,
+      source.error ? h(SourceState, { source, label: 'Settings' }) : source.run ? span(S.quiet, 'Loading the settings…') : null,
       h(ErrorBox, { text: error }),
-      state === 'failed' ? sbtn('Try again', load, false) : null,
       div(S.fields,
         h(Field, { id: 'ifs-dataDir', label: 'Data directory', value: form.dataDir, onChange: set('dataDir'), problem: problems.dataDir, hint: 'Clones go to <directory>/<client>/<project>. ~ is the home folder of the host.', disabled: off }),
         h(Field, { id: 'ifs-pmProfile', label: 'PM profile', value: form.pmProfile, onChange: set('pmProfile'), problem: problems.pmProfile, hint: 'Project channels are routed to this profile.', disabled: off }),
@@ -3309,7 +3455,7 @@ function SettingsPage({ api }) {
       div(S.fields,
         h(Field, { id: 'ifs-notifyChannel', label: 'Discord channel for idea notices', value: form.notifyChannel, onChange: set('notifyChannel'), problem: problems.notifyChannel, hint: 'Where `idea notify` says that a planning room waits for you. Empty: no notice.', disabled: off }),
         h(Field, { id: 'ifs-notifyUser', label: 'Discord user to mention', value: form.notifyUser, onChange: set('notifyUser'), problem: problems.notifyUser, hint: 'Empty: the notice mentions nobody.', disabled: off })),
-      div(S.row, btn('Save settings', save, off || Object.keys(problems).length > 0), sbtn('Reload', load, busy || state === 'loading')),
+      div(S.row, btn('Save settings', save, off || Object.keys(problems).length > 0), sbtn('Reload', load, busy || !!source.run)),
       note ? span(S.quiet, note) : null
     )
   )
@@ -3354,13 +3500,13 @@ function ProjectsPage({ api }) {
   const list = useSource(api, 'list', kept => askList(call, kept))
   const machines = useSource(api, 'machines', () => askMachines(call))
   const channels = useSource(api, 'channels', () => askChannels(call))
+  const clientList = useSource(api, 'clients', () => askClients(call))
+  const settingsSource = useSource(api, 'settings', () => askSettings(call))
   const projects = list.answer === undefined ? null : list.answer
   const loading = !!list.run
-  const [clients, setClients] = useState(null)
-  const [settings, setSettings] = useState(null)
+  const clients = clientList.answer ?? null
+  const settings = settingsSource.answer ?? null
   const [version, setVersion] = useState(null) // GET /version, or null
-  const [clientsError, setClientsError] = useState('')
-  const [settingsError, setSettingsError] = useState('')
   const [adding, setAdding] = useState(false)
   const [added, setAdded] = useState(null) // { slug, fresh }
   const [ideas, setIdeas] = useState(null) // GET /ideas: null until it has answered
@@ -3393,21 +3539,13 @@ function ProjectsPage({ api }) {
     )
   }, [call])
 
-  // The parts of the page that are no source of 12.99.
+  // The parts of the page that a tab change reads nothing of.
   const loadRest = useCallback(() => {
     const mine = ++generation.current
     const current = () => alive.current && mine === generation.current
-    setClientsError('')
-    setSettingsError('')
     // Each failure is shown beside its own part.
-    call('GET', '/clients/full', undefined, QUICK_MS).then(
-      data => { if (current()) setClients(Array.isArray(data && data.clients) ? data.clients : []) },
-      err => { if (current()) { setClients(old => old || []); setClientsError('Clients: ' + messageOf(err, QUICK_MS)) } }
-    )
-    call('GET', '/settings', undefined, QUICK_MS).then(
-      data => { if (current()) setSettings((data && data.settings) || null) },
-      err => { if (current()) setSettingsError('Settings: ' + messageOf(err, QUICK_MS)) }
-    )
+    readSource(clientList, true)
+    readSource(settingsSource, true)
     loadIdeas()
     // Once for each load, never in a loop. An older backend answers 404: then the page shows nothing (contract 12.68).
     call('GET', '/version', undefined, QUICK_MS).then(
@@ -3478,15 +3616,30 @@ function ProjectsPage({ api }) {
     if (lostIdea) openIdea('')
   }, [lostIdea])
   const ideasActive = tab === 'ideas'
+  // One tab stop, and the arrow keys with `Home` and `End` change the tab (contract 12.101).
+  const tablist = useRef(null)
+  const tabNode = key => tablist.current && tablist.current.querySelector('[id="ifp-tab-' + key + '"]')
+  api.focusTab = () => { const node = tabNode(VIEW.tab); if (node) node.focus() }
+  function onTabKey(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    const at = TABS.findIndex(t => t.key === tab)
+    const to = event.key === 'ArrowLeft' ? at - 1 : event.key === 'ArrowRight' ? at + 1 : event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : null
+    if (to === null) return
+    event.preventDefault()
+    const next = TABS[(to + TABS.length) % TABS.length].key
+    setTab(next)
+    const node = tabNode(next)
+    if (node) node.focus()
+  }
   const panel = (key, ...kids) => h('div', { key, id: 'ifp-panel-' + key, role: 'tabpanel', 'aria-labelledby': 'ifp-tab-' + key, style: tab === key ? S.panel : { ...S.panel, display: 'none' } }, ...kids)
 
   return div(
     S.root,
     h(
       'div',
-      { role: 'tablist', 'aria-label': 'Projects', style: S.tabs },
+      { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: S.tabs },
       ...TABS.map(t =>
-        h('button', { key: t.key, id: 'ifp-tab-' + t.key, type: 'button', role: 'tab', 'aria-selected': tab === t.key, 'aria-controls': 'ifp-panel-' + t.key, style: tab === t.key ? S.tabOn : S.tab, onClick: () => setTab(t.key) }, t.label)
+        h('button', { key: t.key, id: 'ifp-tab-' + t.key, type: 'button', role: 'tab', 'aria-selected': tab === t.key, 'aria-controls': 'ifp-panel-' + t.key, tabIndex: tab === t.key ? 0 : -1, style: tab === t.key ? S.tabOn : S.tab, onClick: () => setTab(t.key), onKeyDown: onTabKey }, t.label)
       )
     ),
     // The panels stay mounted (the ones that are not shown are hidden), so a tab change keeps what was typed.
@@ -3547,7 +3700,7 @@ function ProjectsPage({ api }) {
           span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.')
         ),
         moves.oldBackend && !saysOldBackend ? h(ErrorBox, { text: OLD_BACKEND }) : null,
-        h(ErrorBox, { text: settingsError })
+        settingsSource.error ? h(SourceState, { source: settingsSource, label: 'Settings' }) : null
       ),
       ...noticesOf(version).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
       added
@@ -3589,7 +3742,7 @@ function ProjectsPage({ api }) {
     ),
     panel(
       'clients',
-      h(ClientsPanel, { clients, settings, categories: channelInfo.categories, error: clientsError, api, onChanged: load }),
+      h(ClientsPanel, { source: clientList, settings, categories: channelInfo.categories, api, onChanged: load }),
       span(S.quiet, 'The defaults for new projects (data directory, GitHub owner, PM profile, Discord) are in Settings > Plugins > Projects.')
     )
   )
@@ -3598,14 +3751,26 @@ function ProjectsPage({ api }) {
 // `host.state` is there for the life of the app or not at all, so each drawing calls the same hooks.
 const useHostState = name => (host && host.state && host.state[name] ? useValue(host.state[name]) : undefined)
 
-// The kept answers are those of the host and profile that the window is connected to. Another one gets a new page.
-function Page({ api }) {
+// The kept answers are those of the host and profile that the window is connected to. Another one gets a new page. The result
+// is the name of that place.
+function usePlace(api) {
   const connection = useHostState('connectionId'), profile = useHostState('gatewayProfile'), socket = useHostState('gateway')
   const last = useRef(api.sources.place())
   // Without an open connection the app can name no host. That is a pause, and not another host.
   if (socket === undefined || socket === 'open' || last.current === null) last.current = JSON.stringify([connection || '', profile || ''])
   api.sources.enter(last.current)
-  return h(ProjectsPage, { key: last.current, api })
+  return last.current
+}
+
+function Page({ api }) {
+  const place = usePlace(api)
+  return h(ProjectsPage, { key: place, api })
+}
+
+// The settings page keeps its answer in the same place (contract 12.101).
+function Settings({ api }) {
+  const place = usePlace(api)
+  return h(SettingsPage, { key: place, api })
 }
 
 export default {
@@ -3768,13 +3933,15 @@ export default {
         else here.set(slug, { at, closed })
       }
     }
-    const api = { call, copy, openChat, openPm, canOpenChat, listen, win, closedMoves, sources: newSources(), delay: (fn, ms) => ctx.setTimeout(fn, ms) }
+    const api = { call, copy, openChat, openPm, canOpenChat, listen, win, closedMoves, sources: newSources(), delay: (fn, ms) => ctx.setTimeout(fn, ms),
+      // The focus (contract 12.101): `focusTab` is set by the page; `wanted` is the slug of the row that gets the focus next.
+      focusTab: () => {}, wanted: null }
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: PAGE_PATH }, render: () => h(Page, { api }) },
       { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PAGE_PATH, label: 'Projects', codicon: 'project' } }
     ])
     // Settings > Plugins: registerSettingsPage where the host has it, else the same contribution spelled out.
-    const settingsPage = { id: 'settings', title: 'Projects', icon: 'project', render: () => h(SettingsPage, { api }) }
+    const settingsPage = { id: 'settings', title: 'Projects', icon: 'project', render: () => h(Settings, { api }) }
     if (typeof ctx.registerSettingsPage === 'function') ctx.registerSettingsPage(settingsPage)
     else ctx.register({ id: 'settings', area: SETTINGS_PLUGINS_AREA, title: 'Projects', render: settingsPage.render, data: { icon: 'project' } })
   }
