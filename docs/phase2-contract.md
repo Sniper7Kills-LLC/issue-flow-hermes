@@ -12131,6 +12131,8 @@ review found one more order that it did not handle. These rules hold for all of 
    - When the read fails, the page sends no move. It says `The state of the last move is not known, so nothing was sent.` until the next
      `Refresh`, the next click on a control of the row, or a new end of a move.
    - When a move runs already, the page shows that move and sends nothing.
+   - When `Continue` finds another run than the one of its report, the page shows that run and sends nothing (12.106).
+   - When the row has another `key` than at the first click, the page sends nothing and says so (12.106).
    - Otherwise that state is the state from before the POST (point 1). If it is a new end, rule 3 holds for it, too.
    - During this read the page shows the step `inspect` as running, and no other control. It does not say yet that the page can be closed.
 2. **`Close` belongs to one report.** It changes only whether that report is open. A read that runs at that moment still counts. Before,
@@ -12205,7 +12207,8 @@ the table says. A return to the tab reads the moves and the machines, but not th
 7. **The answers on the owners.** Before, only a row of this machine used them. A row of `<M>` offered `Bring to this machine` also when `<M>` did
    not count as owner. Now both kinds of row use them. An answer of the other machine wins over a sentence of the page.
 8. **Two people who each name the other machine.** Before, the project was then without an owner. Now `Confirm` of `It runs on <M>` asks
-   `GET /machines/{machine}/projects` of that machine first. The answer counts only for the same `key` (12.106). In these two cases the page sends no POST:
+   `GET /machines/{machine}/projects` of that machine first. The answer counts only for the same `key` (12.106). In these three cases the page sends no POST:
+   - The row has another `key` than at the click on `It runs on <M>`: `This is another project now, so nothing changed here.`
    - It does not count as owner: `<M> does not count as owner now, so nothing changed here.`
    - It does not answer: `<M> did not answer, so nothing changed here.`
 9. **The rows and the list of machines.** Before, a first `GET /machines` that failed took away the steps, the report and the text on two owners.
@@ -12318,7 +12321,7 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 - **Point 1:** a lost POST with a move that goes on to its success; a lost POST before the move started, with a 410; a lost status request in a move
   that the page found; a refusal that is a failure at once.
 - **Point 2:** a reload after `Close`; a later `at`; a storage that fails, keeps no change or has a wrong value.
-- **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the two cases.
+- **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the cases of point 8.
 - **Point 4:** the dry run, the refusal, the question, `Cancel` and one move with `from`. `replaces` in both directions, three fields and null.
 - **Points 5, 6, 7 and 9:** the texts on the page for each case above.
 - **The state is not there:** both kinds of row, with the answers of the machines there and the state held back, and with a first read that
@@ -12389,8 +12392,8 @@ The page looks up no project, model or channel by its name. It shows the slug an
 
 ### 12.106 A project has an identity, and Continue keeps the options of a move
 
-Issue #228. It has four findings of the last audit of #192. It extends 12.20, 12.23, 12.88, 12.91, 12.95 and 12.96. Where it differs from
-them, this section holds. `<M>` is a saved SSH machine.
+Issue #228. It has four findings of the last audit of #192, and one of its own review (cause 5). It extends 12.20, 12.23, 12.88, 12.91, 12.92,
+12.95 and 12.96. Where it differs from them, this section holds. `<M>` is a saved SSH machine.
 
 The operator reads the page, and the other saved machine gets the calls over SSH. No text and no output gives a token, a password of an address,
 or the repository of a project that only the other machine has.
@@ -12405,6 +12408,9 @@ or the repository of a project that only the other machine has.
    second clone in the default folder.
 4. After an update and before the restart of the gateway, the older backend answers 404 for the new routes. The page then said that a machine
    did not answer, and that the state of the last move is not known. Nobody had asked for them.
+5. A click used what the page knew at its end, not what stood on the screen. `Confirm` and `Continue` wait for a read first. During that time the
+   slug can go to another project, and another window can start another move. The page then changed a project, or repeated a run, that the
+   operator had not seen.
 
 #### The key of a project
 
@@ -12425,6 +12431,10 @@ values. They are in lower case, in UTF-8, with one line break between them and n
 - So two addresses that `inspect` takes for one repository always have one key. On a host other than `github.com`, `inspect` compares the path with
   case, and the key does not. There `inspect` can refuse a move between two machines with equal keys. It never takes two keys for one project,
   unless the two entries have another forge type.
+- The key has two limits, because it takes the host and the path of the address as `same_url` does. `transfer` decides the same way:
+  - One repository with two host names, for example `github.com` and `ssh.github.com`, counts as two. So does one with a path in front of the owner
+    in only one of the addresses.
+  - Two hosts that differ only in the port count as one.
 - The key is null when the clone, its `origin`, the forge type or the board is missing.
 - The key is computed for each output. The registry does not store it.
 
@@ -12478,8 +12488,30 @@ the state of the last move could not be deleted: <reason>
 `<reason>` is the reason of the system, for example `Permission denied`. The file has a `key`, so a new project with another repository does not
 show it.
 
-The page can still show a report whose file is gone, until its next read. `Continue` reads the state first (12.96, rule 1). When a report from a
-file is on the page and the state is `none` now, `Continue` sends nothing. The report goes away, and with it the sentence of row 6a.
+#### A click holds for what stood on the screen
+
+The operator decides on the project and on the report that the page shows. Both can change while a question is open or while a click waits.
+
+**The project.** The page keeps the `key` that the row had at the first click. That is the click on `It runs on <M>`, `It runs here`,
+`Move to another machine`, `Bring to this machine` or `Continue`. When the row has another `key` later, these clicks send no POST. The question or
+the preview closes, and the row says `This is another project now, so nothing changed here.`:
+
+- `Confirm` of `It runs on <M>`. The page looks at the `key` after the newest answer of `<M>`. This sentence wins over the other two of 12.96, point 8.
+- `Show what will happen` and `Check again`. A preview is a POST, too.
+- `Confirm` of a move. The page looks at the `key` after the read of the state (12.96, rule 1).
+- `Continue`, after the same read. The report of a refusal can stay in the row when the slug goes to another project. For it, the page takes the
+  `key` that the row had for the refused request.
+
+A `key` that comes or goes counts as another one. Two projects without a `key` cannot be told apart. The page knows a new `key` only after it has
+read the registry again, for example after `Refresh`.
+
+**The run.** `Continue` belongs to the run of the report, by its `startedAt`. When the read before the move finds another run, the page shows the
+report of that run and sends nothing. So `Continue` uses `dest` and `as` only of a run that the operator sees.
+
+- A run that goes on is shown with its steps. A report that another window closed stays closed (12.96, rule 3), and the row has `The move stopped. Show it`.
+- When the state is `none` now, the project of the report was removed. The report goes away, and with it the sentence of row 6a.
+- A refusal that wrote no file has no `startedAt`. Its `Continue` sends the same move again, as before. When the page saw the run of the failed
+  request but could not read its end, the report has the `startedAt` of that run.
 
 #### `transfer --continue`
 
@@ -12566,6 +12598,10 @@ No test opens a connection.
 | `` `Confirm` of `It runs on <M>` looks at the key `` | no POST and both texts |
 | `` only `Continue` sends the field `continue` `` | the bodies of the preview, of `Confirm` and of `Continue` |
 | `` `Continue` of a report whose project was removed `` | no POST, and nothing of the old report |
+| `` another project while `Confirm` of `It runs on <M>` waits `` | no POST and one sentence, for each answer of `<M>` |
+| `` another project while a preview is open, or while its `Confirm` waits `` | the same for a move in both directions and for `It runs here` |
+| `` another project, and then `Continue` `` | the same for a report from a file and for a refusal |
+| `` `Continue` finds another run than the one on the screen `` | no POST, and the report of the other run. The next `Continue` sends that one |
 | `` an older backend `` | the sentence once, no blame, and what ends it |
 
 The version of `issue-flow-projects` does not change: 12.91 raised it for this epic.
@@ -12617,6 +12653,7 @@ Where the texts below and the table differ, the table holds. The step texts abov
 trip, and each step after which the owner is known.
 
 `Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
+It repeats only the run of the report on the screen. For another run, or another project with the slug, it sends nothing (12.106).
 A move can be refused before its first step, for example when another move runs. The state file then still describes the older run.
 The page compares the file with the one from before the request. If it is the same, the page shows the new refusal at `inspect`.
 A refusal can hold the word `aborted`, for example in the name of a branch. A text with a status and a `detail` is an answer and is shown whole.

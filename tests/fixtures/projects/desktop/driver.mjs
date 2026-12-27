@@ -3677,6 +3677,14 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
 
   // ---- contract 12.106: the identity of a project ----
   const QUIET = 'did not answer, so the page cannot say whether it has the same projects.'
+  const ANOTHER = 'This is another project now, so nothing changed here.'
+  // The slug belongs to another project from now on, here and on the machines.
+  const swap = (world, key = 'key-of-another-project') => { world.row = { key }; world.key = key }
+  // The page sent only `bodies`, says why, and has no preview and no question.
+  const nothing = (h, bodies) => {
+    assert.deepEqual(posts(h).map(p => p[1]), bodies); assert.equal(lines().filter(t => t === ANOTHER).length, 1)
+    for (const label of ['Confirm', 'Move the project', 'Show what will happen', 'Check again']) assert.ok(!hasButton(label), label)
+  }
   const identity = {
     'another project with the same slug on <M>': async () => {
       for (const owned of [true, false]) {
@@ -3715,6 +3723,81 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const h = await open(world); is([at('release', 'stopped'), BACK, TR], [CONTINUE, CLOSE])
       world.move = none; await click(CONTINUE); await serve(h, world)
       assert.deepEqual(posts(h), []); is([], [MOVE], 'no word of the old project')
+    },
+    'another project while `Confirm` of `It runs on <M>` waits': async () => {
+      for (const next of ['key-of-another-project', null]) for (const owned of [true, false, null]) for (const when of next ? ['before Confirm', 'during the request'] : ['during the request']) {
+        const world = worldOf('local', none, { lab: true })
+        const h = await open(world); await click(RUN_ON('lab'))
+        if (when === 'before Confirm') { swap(world, next); await refresh(h, world) }
+        world.owns.lab = HOLD; await twice('Confirm')
+        if (when === 'during the request') { swap(world, next); await refresh(h, world) }
+        world.owns.lab = owned; await serve(h, world)
+        nothing(h, []); assert.deepEqual(lines().filter(t => t.includes('so nothing changed here.')), [ANOTHER], 'no word on lab')
+      }
+    },
+    'another project while a preview is open, or while its `Confirm` waits': async () => {
+      for (const [owner, owns, first, way] of [['local', { lab: false }, MOVE, out_], ['lab', { lab: true }, BRING, in_], ['local', { lab: true }, RUN_HERE, in_]]) {
+        const dry = [{ ...(way === out_ ? { to: 'lab' } : { from: 'lab' }), dryRun: true }]
+        for (const when of ['before the preview', 'before Confirm', 'during the read']) {
+          const world = worldOf(owner, none, owns)
+          const h = await open(world); await click(first)
+          const show = first === RUN_HERE ? 'Check again' : 'Show what will happen'
+          if (first === RUN_HERE) await settlePost(h, { ...preview, ...way })
+          if (when === 'before the preview') {
+            swap(world); await refresh(h, world); await click(show); nothing(h, first === RUN_HERE ? dry : [])
+            continue
+          }
+          if (first !== RUN_HERE) { await click(show); await settlePost(h, { ...preview, ...way }) }
+          await click('Move the project')
+          if (when === 'before Confirm') { swap(world); await refresh(h, world) }
+          world.move = HOLD
+          // The form of `Bring to this machine` starts again when the answers of the machines take its control away for a moment.
+          if (hasButton('Confirm')) await twice('Confirm'); else { assert.ok(first === BRING && when === 'before Confirm'); await click(show) }
+          if (when === 'during the read') { swap(world); await refresh(h, world) }
+          world.move = none; await serve(h, world); nothing(h, dry)
+        }
+      }
+    },
+    'another project, and then `Continue`': async () => {
+      const world = worldOf('local', file(out_, 'push', 'failed'), { lab: false })
+      const h = await open(world)
+      world.move = HOLD; await click(CONTINUE); swap(world); await refresh(h, world)
+      world.move = none; await serve(h, world); nothing(h, [])
+      // A refusal wrote no file, so only the key of its request tells the projects apart.
+      const refused = worldOf('local', none, { lab: false }), r = await start(refused, MOVE)
+      await settlePost(r, refusal('projects.py: The whole reason.')); await serve(r, refused)
+      const before = posts(r).map(p => p[1])
+      swap(refused); await refresh(r, refused); await click(CONTINUE); await serve(r, refused); nothing(r, before)
+    },
+    '`Continue` finds another run than the one on the screen': async () => {
+      const first = file(out_, 'push', 'failed', { message: 'The first reason.' })
+      for (const next of [file(out_, 'take', 'failed'), file(out_, 'take', 'stopped'), file({ from: 'local', to: 'box' }, 'take', 'failed')]) {
+        const world = worldOf('local', first, { lab: false, box: false })
+        const h = await open(world); assert.ok(lines().includes('The first reason.'))
+        world.move = HOLD; await twice(CONTINUE); world.move = next; await serve(h, world)
+        assert.deepEqual(posts(h), [])
+        is([at('take', next.state), BACK, TAKE(HERE, next.to)], [CONTINUE, CLOSE]); assert.ok(lines().includes('The whole reason.'))
+        await click(CONTINUE); await serve(h, world)
+        assert.deepEqual(posts(h).map(p => p[1]), [{ to: next.to, dryRun: false, continue: true }], 'the operator sees that run now')
+      }
+      const done = worldOf('local', first, { lab: false }), d = await open(done)
+      done.move = file(in_, 'release', 'done'); await click(CONTINUE); await serve(d, done)
+      assert.deepEqual(posts(d), []); is(['widgets runs on this machine now.', `Finished at ${done.move.at}.`, GATE('lab'), GATE(HERE)], [CLOSE])
+      // Another window closed the report of the run that this page finds. It stays closed (rule 3).
+      const store = new Map(), shut = worldOf('local', first, { lab: false }), s = await open(shut, { store })
+      shut.move = file(out_, 'take', 'failed'); store.set('closedMoves', JSON.stringify([['widgets', shut.move.at]]))
+      await click(CONTINUE); await serve(s, shut); assert.deepEqual(posts(s), []); is([], [SHOW, MOVE])
+      // The page saw the run of its request, but it could not read the end. The report is of that run.
+      for (const other of [true, false]) {
+        const world = worldOf('local', none, { lab: false }), h = await start(world, MOVE)
+        world.move = file(out_, 'push', 'running'); await poll(h, world)
+        const own = world.move
+        world.move = offline(); await settlePost(h, refusal('projects.py: step push failed on the source machine: x')); await serve(h, world)
+        is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+        const before = posts(h).length
+        world.move = file(out_, 'push', 'failed', other ? {} : { startedAt: own.startedAt })
+        await click(CONTINUE); await serve(h, world); assert.equal(posts(h).length, before + (other ? 0 : 1))
+      }
     },
     'an older backend': async () => {
       const text = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
