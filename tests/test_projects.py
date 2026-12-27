@@ -4691,6 +4691,7 @@ class Ignored(OwnerBase):
     def test_a_channel_that_the_operator_had_put_there_stays(self):
         listed = {"discord.ignored_channels": f"111,{CHANNEL}"}
         ways = {"back": self.HERE, "none": ("set", "--slug", "widgets", "--discord-channel", "none"),
+                "another": ("set", "--slug", "widgets", "--discord-channel", CHANNEL2),
                 "remove": ("remove", "--slug", "widgets")}
         for way, command in ways.items():
             with self.subTest(way=way):

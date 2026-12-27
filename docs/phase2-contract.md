@@ -10899,8 +10899,8 @@ threads have chats without a project, the output has a warning. The second one i
 
 #### What could not be taken away
 
-`projects.json` has the list `discordLeft` beside `projects`. It has one record for each channel that a project leaves,
-until Discord has done both parts:
+`projects.json` has the list `discordLeft` beside `projects`. It gets one record each time a project leaves a channel, and
+keeps it until Discord has done both parts. So a channel can have more than one:
 
 ```
 {"channel": "<id>", "message": "<id>", "topic": "<the topic that was written>"}

@@ -444,6 +444,15 @@ class ComesBack(TransferBase):
         self.assertEqual(["target: 1 chat was not filed: not_found."], self.transfer()["warnings"])
         self.assertEqual("p_fake", self.entry(self.target)["hermesProject"])
 
+    def test_a_channel_that_the_operator_of_the_source_ignores_stays_in_the_list(self):
+        self.begin("to")
+        file = self.source.home / "fake-config.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "discord.ignored_channels": f"{CHANNEL},111"}))
+        entry = self.entry(self.source)
+        self.transfer()
+        self.assertEqual({**entry, "owner": "thebeast"}, self.entry(self.source))
+        self.assertEqual({**HELD, "discord.ignored_channels": f"{CHANNEL},111"}, json.loads(file.read_text()))
+
     def test_a_target_with_another_channel_ignores_the_old_one_no_more(self):
         self.begin("to")
         self.had_before(CHANNEL2)

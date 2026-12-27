@@ -2587,7 +2587,7 @@ def retire_guide(home, slug, record):
 
 
 def old_message(channel):
-    """The start of a warning. It does not name the project that left the message: the reader can be of another client."""
+    """The start of a warning. It names no project: the one that left the message can be of another client."""
     return f"an old message in the channel {channel} was not unpinned"
 
 
