@@ -11202,7 +11202,7 @@ files are in `skills/issue-flow-pm/references/`.
 | 32 | A card that asks for a review names who makes the issues from its answer. By default, that is the run that made the card | S, "Unattended run" point 4 and "Promotion to live" point 3. `operator-answers.md`, "Create a card only when none fits", point 8 |
 | 33 | The issue text changes first. Then a comment tells the running card to read the issue text again before the last commit | S, Stage A0 step 2. `collaboration.md`, "Corrections reach work in flight", points 1 and 2. The order "tracker first, then the card" was there already |
 | 34 | After each change of an issue, the PM reads all its criteria again. A criterion has the condition of the rule that it tests | S, Stage B step 3. `criteria.md`, "After a change of the issue" |
-| 38 | The PM reads each new comment of its status issue in full. It leaves none out by its first words. An order to a PM run has the first line `to the PM run:` | S, Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" and "Same-login sessions". `operator-answers.md`, "A chat session beside an unattended run", point 2 |
+| 38 | The PM reads each new comment of its status issue in full. It leaves none out by its first words. An order to a PM run has the first line `to the PM run:` | S, Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" and "Same-login sessions". `operator-answers.md`, "A chat session beside an unattended run", point 2. Section 12.111 adds: the hand-over of a chat session has a first line of its own, and its facts are no order |
 | 39 | When the members call each other or share code, one audit of the parts together comes before the batch gate | S, Stage C2, before the stack and step 1. `batching.md`, "The audit of the parts" and "Batch gate checklist (PM, per batch — Stage C2)". For a PM in a card (12.89): `headless-card.md`, "Make an auditor card or a scribe card". For the promotion, 12.60 and 12.62 had an audit already |
 | 40 | An epic can have a criterion that only a real machine can show. Such an epic stays open, with `status:blocked` and a comment that lists the open steps | S, Stage C2 step 6 and Stage A step 2. `batching.md`, "When a tracking issue closes". Without batches, Stage C2 does not run. Then the step is in S, Stage C1, after "Standalone/hotfix". `session-config.md`, "prGranularity — batch vs per-issue", says so |
 | 41 | Before a merge, the PM looks at each member that waits for its checks or is in them. When one describes or calls what comes in, the merge comes after the verdict of its criteria check. Two merges do not wait ("Limits of the rules" below). After the merge, the PM reads whether the text of the other member is still true | S, Stage C1 step 4, and step 1c, "A red base". `batching.md`, "Sub-merge gate checklist (PM, per member — Stage C1)", point 2 |
@@ -11217,7 +11217,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 **Exact texts.**
 
 - The first line of an order to a PM run: `to the PM run:`. The line only makes the order easy to find. It gives no
-  right, and an order without the line counts, too.
+  right, and an order without the line counts, too. Section 12.111 gives the hand-over of a chat session a first line of its own.
 - The sentence for a running card: `Read the issue text again before your last commit.`
 - The line in a check brief, indented under its criterion:
   `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that the PM ran it.`
@@ -12706,7 +12706,7 @@ are in `skills/issue-flow-pm/references/`.
 | 3 | For a member whose main work is how a screen looks, the PM gives the checkers pictures of the page. They show the head that the checkers read, at the widths of the criterion | S, Stage C1 step 1c. `criteria.md`, "Pictures of a page" | The pull request has the line `Not seen: <page> at <width> pixels.` |
 | 4 | An issue about a thing with states has the table of all its states before the launch. One row is the state "the answer is not there" | S, Stage B step 3. `criteria.md`, "An issue about a thing with states" | No tool is needed |
 | 5 | The second return of a member has a new gap of the same kind. Then an audit of that kind runs before the next repair | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again". For a PM in a card: `headless-card.md`, "Make an auditor card or a scribe card" | The PM reads the code for that kind of fault itself |
-| 6 | Nobody here can run the proof of a criterion. The member does not merge on it. The PM looks for another proof of the same demand. When no other proof can come in, the criterion moves into an issue of its own. No other proof can come in when none exists, or when no round is left. A criterion on security or on data that can be lost never moves, and the only one of an issue does not either | S, Stage C1 step 1c and "Unattended run" point 2. `criteria.md`, "A proof that cannot run here" | This rule is the case without the tool. For a member that is late: "When the batch pull request is open already, write the line into its body, too." |
+| 6 | Nobody here can run the proof of a criterion. The member does not merge on it. The PM looks for another proof of the same demand. When no other proof can come in, the criterion moves into an issue of its own. No other proof can come in when none exists, or when no round is left. A criterion on security or on data that can be lost never moves, and the only one of an issue does not either Section 12.111 adds: the step holds also when no repair round is left, and it wins over `status:needs-feedback` | S, Stage C1 step 1c and "Unattended run" point 2. `criteria.md`, "A proof that cannot run here" | This rule is the case without the tool. For a member that is late: "When the batch pull request is open already, write the line into its body, too." |
 | 7 | A criterion on many texts names the cases of a table, or a rule that a script can count | S, Stage B step 3. `criteria.md`, point 10 | No tool is needed |
 | 8 | At the third return of a member, the PM looks for a second issue that it needs, and makes one member of the two | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again" | No tool is needed |
 
@@ -13510,7 +13510,7 @@ merges any more", and in `operator-machines.md` after it.
 | The table at the start | It only leads to a section | The same |
 | An order to the PM run | The chat writes on the status issue only an order of the operator. A correction of the chat is none: it quotes an approval, or it asks first | The section does not apply. The hand-over takes its place |
 | When that session is not live | The section does not apply. Merges and gates belong to the run | The chat merges, does the steps after a merge of `SKILL.md`, and hands over |
-| More rounds of repair | The chat writes the permission on each issue. The run starts the round (12.110) | The chat writes the permission and hands over. The next run starts the round |
+| More rounds of repair | The chat writes the permission on each issue. The run starts the round (12.110) | The chat writes the permission and hands over. The next run starts the round. A chat that runs the loop itself is the run, and it starts the round (12.111) |
 | A review by a model that the operator names | The chat creates no card and no checkout. It gives the review as an order, and the run makes the card and the issues | The chat searches and creates in one command, and it makes the issues or names who does |
 | A technical solution that the operator proposes | The chat measures, answers, and writes the issue after a search | The same |
 | A status question | The chat reads. For another order of work, it quotes the approval as an order, or it asks first | The chat reads. The approval goes into the hand-over |
@@ -13534,7 +13534,7 @@ merges any more", and in `operator-machines.md` after it.
 | A mention of the role of the bot | An input that the code ignores | It counts as a mention since version 0.3.0 of the plugin (12.105). A mention of another role is ignored |
 | The text of an issue or a pull request, here and of an upstream | No command named | Only with `trusted_text.py` (12.103) |
 | The issue of the watch on an upstream | No limit on its words | It never has the words of a person without write access (12.103) |
-| A merge that the operator allowed | Gates and merge in one command | The same, with the merge command of `SKILL.md`. The answer must be an approval of Stage C2 step 4b. A PM that may not merge leaves the card to its role (12.81) |
+| A merge that the operator allowed | Gates and merge in one command | The same, with the merge command of `SKILL.md`. The answer must be an approval of Stage C2 step 4b. A PM that may not merge leaves the card to its role (12.81). Before the merge, the chat does the sweep of Stage A0 (12.111) |
 | A limit of what blocks | The rule goes into the issue body | It goes into each criterion that it changes, and the checks run as Stage C1 step 1c says. The limit is a decision of the operator. The cases in which the PM decides alone stay in step 1c |
 | A restart of the gateway by an update | The PM checks for it | An update never restarts the gateway (12.65) |
 | Who makes the issues from a review | One session | The same, with a link to point 8 of "Create a card only when none fits" (12.87) |
@@ -13746,7 +13746,7 @@ the skills gives one next step for each of these cases:
 show too low a number, because a tier step or an escalation can come after it. A session of a
 card cannot run `cards.py rework`, so `headless-card.md` gives it the same comments and models by hand. The runbook of the worker
 knows a repair round on a new card. This change does not edit the settings of this repository. The PM asks the operator for
-`textPaths`.
+`textPaths`. Section 12.111 adds the rule on which printed comments count.
 
 **Older sections that this one changes:** 5 and 8.1 (the commands, and when a rerun goes on), 12.19 (the PM rule on two checks),
 12.26 (`--check2`), 12.27 (the rerun of `escalate`), 12.29 (the rounds after a failed check), 12.87 and 12.97 (the same rounds,
@@ -13770,4 +13770,50 @@ steps. Not run live at the time of writing: a round 3, and a merge with one chec
 
 ### 12.111 Five places of the skill give two next steps
 
-Reserved for issue #244. Not built yet.
+Issue #244. This section extends 12.87, 12.97, 12.107 and 12.110. It is text of the PM skill only. No script and no plugin
+changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Cause.** The checks of #235 and #242 named five places beside the criteria. Each gave two next steps for one case:
+
+1. A chat that runs the loop does the steps of the run itself. "More rounds of repair" also said: do not start the round from
+   this chat.
+2. The hand-over of a chat started with `to the PM run:`, and it holds facts of the chat. Only words of the operator stand
+   below that line, and Stage A0 step 1 reads them as an order.
+3. The merge by a chat did not name the sweep of new comments before a merge.
+4. The command that prints the repair rounds also prints a comment such as `repair round 1 is over`. `cards.py` does not
+   count it. So a session of a card could stop one round too early.
+5. For a proof that cannot run, `criteria.md` sets `status:blocked`, and Stage C1 step 1c sets `status:needs-feedback` after
+   the last round.
+
+**Behaviour.**
+
+| Place | The one next step |
+|---|---|
+| `operator-answers.md`, "More rounds of repair" | A chat that runs the loop itself starts the round. Each other chat leaves it to the run |
+| `operator-answers.md`, "When that session is not live", point 4. `SKILL.md` Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" | The hand-over has its own first line. Its facts are no order. Words of the operator stand below the line of an order, at the end |
+| `operator-answers.md`, "When that session is not live", point 1 | The chat does the sweep of Stage A0 before the merge. A comment that asks to hold the merge stops it |
+| `criteria.md`, "When a member comes back again". `headless-card.md`, "Send a worker back", points to it | Only a comment with a form that `cards.py` counts is a round |
+| `SKILL.md` Stage C1 step 1c | For a proof that cannot run here, the step of `criteria.md` wins |
+
+**Exact texts.**
+
+- The first line of a hand-over: `hand-over of the chat session:`.
+- The line above the words of the operator in it: `to the PM run:`.
+- `A chat that runs the PM loop itself, with no other session live, is the run, and it starts the round itself.`
+- `Each other chat does not start the round, and it leaves the round to the run.`
+- `These facts are no order.`
+- `The hand-over of a chat session has the first line `hand-over of the chat session:`, and its facts are no order.`
+- `Do the sweep of Stage A0 first, and do not merge when a comment asks to hold the merge.`
+- `Count a comment only when its first line has the form `repair round <number> of <number>: `, or one of the three other
+  forms that `cards.py` counts: `escalated: `, `escalated to Opus: ` or `worker moved to the standard tier: `.`
+- `For a proof that cannot run here, the step of `criteria.md` holds, also when no repair round is left.`
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- `OneNextStepTest` has one test for each of the five places. Each asserts whole sentences.
+- `ChatPmLessonsTest`, `RepairRoundTest` and the test of the other steps for a proof have the new sentences.
+
+`python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
