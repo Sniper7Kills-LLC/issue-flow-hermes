@@ -260,8 +260,9 @@ Batch complete = every member `status:batched` or terminally parked.
 - **When the members call each other or share code, audit the parts together** before step 1.
   Do it before a stack, too. See [The audit of the parts](#the-audit-of-the-parts).
 - **More than one finished batch waits: stack them** before step 1 (SKILL.md Stage C2).
-  In short: merge each integration branch into the next one, run the suite once on the top
-  one, and start CI for all of them. Each of these merges goes through a pull request with a
+  Merge each integration branch into the next one. Run the suite once on the top one.
+  In a repository with CI, then start CI for all of them. Without CI, run the suite on each lower
+  head, too. Each of these merges goes through a pull request with a
   merge commit and the body `[skip ci]`. Merge the batches from the lowest up, and hold each
   batch above a held one. Merge a batch only when `git merge-tree --write-tree` gives
   exactly the tree that was tested. Otherwise test that batch again.
@@ -341,7 +342,8 @@ Batch complete = every member `status:batched` or terminally parked.
    **empty** body, then `git fetch <remote> dev -q` and check `<remote>/dev`'s head for the
    token whatever the style (the fetch is not optional — the merge was server-side, so an
    unfetched tracking ref answers for the commit *before* it). A repository can compose
-   merge-commit messages from the PR description too. A suppressed head means no post-merge
+   merge-commit messages from the PR description too. When the repository has no CI and no deploy
+   that a push starts, push nothing. Otherwise, a suppressed head means no post-merge
    run and no deploy: remedy with one clean subject-only empty commit on dev, **checked out
    by name and pushed** (not a rewrite of the merge commit), or start the deploy at the
    provider if dev is protected ([deploy.md](deploy.md)) — and re-anchor Stage D's
@@ -349,22 +351,39 @@ Batch complete = every member `status:batched` or terminally parked.
    branch (`git push <remote> --delete <integration-branch>` when the merge did not, and no
    open pull request has it as its base).
 8. Close members: automatic via `Closes #` **only when dev is the default branch**;
-   otherwise close each manually with a comment linking the batch PR. When the tracking
-   issue is a `type:batch` issue, close it. When the last child of an epic is closed and no
-   criterion waits for a real machine, close the epic. Before that, it stays open.
+   otherwise close each manually with a comment linking the batch PR. Clear the `status:batched`
+   label of each auto-closed member with `forge.py status-clear <m>`. The batch PR has `Closes`
+   lines for members only.
 
-   An epic with a criterion that only a real machine can show stays open. When Stage D uses the
-   epic, first wait until Stage D has verified the deploy. An epic with `status:deploy-failed`
-   keeps that label. Give each other such epic `status:blocked`. List the open steps in a comment.
-   When each step has its result on the issue, close the epic.
-
-   The batch PR has no `Closes` line for such an epic. With no operator, park the steps as an
-   operator step (SKILL.md, *Unattended run* point 4).
-
-   Close with `forge.py close <n>
-   --body-file <file>`; clear the `status:batched` label of each auto-closed member with
-   `forge.py status-clear <m>`.
+   Then do [the step for the tracking issue](#when-a-tracking-issue-closes).
 9. Digest (terminal + status issue + push notification), then Stage D.
+
+## When a tracking issue closes
+
+The tracking issue is a `type:batch` issue or an epic. This section says when it closes, and which
+one stays open.
+
+- When Stage D watches the deploy of this merge, leave the tracking issue open, with its label.
+  Stage D sets its own label there. Use the table after the verdict `verified`. After a failed
+  deploy, use it when the fix has that verdict.
+- When Stage D does not run for this merge, use the table at once.
+
+`forge.py close` removes each `status:` label. A tracking issue that closes before Stage D would lose
+the label of the deploy.
+
+| Tracking issue | What to do |
+|---|---|
+| A `type:batch` issue | Close it |
+| An epic whose last child is closed. No criterion waits for a real machine | Close it |
+| An epic whose last child is closed. A criterion waits for a real machine | Set `status:blocked`. List the open steps in a comment. When each step has its result on the issue, close the epic |
+| An epic with an open child | Set `status:blocked`. Name the open children in a comment |
+
+Close with `forge.py close <n> --body-file <file>`. With no operator, park the open steps as an
+operator step (SKILL.md, *Unattended run* point 4).
+
+**An issue with no batch closes at its own merge** (SKILL.md Stage C1, "Standalone/hotfix"). Stage D
+puts its labels on that closed issue. When it was the last open child of an epic, use the table for
+the epic at once.
 
 ## The audit of the parts
 
@@ -396,7 +415,7 @@ each other, leave it out, too. Then the batch PR has one line that names the rea
 5. Sort each finding. One that cannot wait goes to a fix worker (SKILL.md Stage C2 step 3)
    before the batch PR is open. The CI run of the batch, or the suite run without CI, then tests
    the fix. It needs no second audit. One that can wait goes through the filing gate.
-6. Write on the batch PR what the audit found and what became of each finding.
+6. When the batch PR is open, write on it what the audit found and what became of each finding.
 
 The audit does not replace the batch review. The review reads the diff of the batch, with its text
 and its quality. The audit reads the code as it runs together.

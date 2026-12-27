@@ -234,7 +234,8 @@ After the merge of a member, these steps are yours:
 1. Read the pull request. Go on only when it is merged at the tested head.
 2. Run `worktree.py remove --project . --task worker_<n> --merged`. It also deletes the local branch.
 3. Delete the remote branch with `git push <remote> --delete issue/<n>-<slug>`.
-4. Run `forge.py status-set <n> status:batched`, and do the bookkeeping of SKILL.md Stage C1.
+4. Run `forge.py status-set <n> status:batched`. Then do SKILL.md Stage C1 step 4b. After it, do the
+   bookkeeping of step 6.
 5. Name each worker card of the issue in the result. The operator completes it outside a card with
    `cards.py finish --issue <n> --card <card id>`. `cards.py merge` refuses such a card, because it
    has no branch.

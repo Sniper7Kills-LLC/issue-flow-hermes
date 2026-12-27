@@ -72,7 +72,9 @@ No priority label = normal priority.
 `status:deploying` and `status:deploy-failed` sit on the **tracking issue** (epic or
 `type:batch`) during Stage D, never on a member. `deploying` → `deploy-failed` on any
 non-verified terminal deployment; `deploy-failed` is cleared when the hotfix deploys and
-verifies. Phase 0 recovery re-adopts any issue left in `deploy-failed`.
+verifies. Phase 0 recovery re-adopts any issue left in `deploy-failed`. The tracking issue stays
+open during Stage D ([batching.md](batching.md#when-a-tracking-issue-closes)). A standalone issue
+has no tracking issue: it closes at its merge, and carries these two labels itself.
 
 `status:awaiting-review` sits on the **issue** when a sub-PR is held (`review-all` /
 `propose-only`) and on the **tracking issue** when a batch PR is held (`batch-review` and
