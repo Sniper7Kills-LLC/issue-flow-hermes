@@ -2230,7 +2230,8 @@ another machine owns. The board of the same name on this machine is the old one.
 **`machines`.** It prints `{"machines": [{"id", "label", "host"}]}`: one object for each entry of
 `load_machines` (section 12.20). It never prints the user, the port, the key path or the path of
 `hermes`. An entry with a host or a user that starts with `-` or holds a space is left out. With no
-file, or a file that cannot be read, the list is empty.
+file, or a file that cannot be read, the list is empty. An entry with the id `local` is left out, too,
+because `local` is the name of this machine (section 12.96).
 
 **SSH.** One function, `remote_json(machine, script, request, timeout=None)`, runs a Python script on
 a saved machine and returns its JSON answer. The argument list is, in this order:
@@ -12188,6 +12189,8 @@ the table says. A return to the tab reads the moves and the machines, but not th
    - Now `Refresh` reads the state for each row, too. The requests run beside each other. A move that runs is read by its timer.
    - A read that fails for a row with no known state gives `The state of the last move is not known.` The controls stay, because the lock of
      12.91 refuses a second move. A known state stays.
+   - `Refresh` also asks the saved machines again when the registry cannot be read. Before, it did not. The rows then keep the owner that they had,
+     and the new answers count for them.
 7. **The answers on the owners.** Before, only a row of this machine used them. A row of `<M>` offered `Bring to this machine` also when `<M>` did
    not count as owner. Now both kinds of row use them. An answer of the other machine wins over a sentence of the page.
 8. **Two people who each name the other machine.** Before, the project was then without an owner. Now `Confirm` of `It runs on <M>` asks
@@ -12282,6 +12285,10 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 
 `saved_machine` refuses `Continue` when the machine is not saved any more. The page still offers it (point 9), because the refusal says what to do.
 
+`saved_machine` also refuses a saved machine with the id `local`, because `local` is the name of this machine everywhere. So the command `machines`
+(12.21) leaves that id out, and the page offers no move to it. Before, the page offered `Move to another machine` for it, and each move ended with
+`no saved SSH machine 'local' on this host`.
+
 #### Tests
 
 `tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run` runs the page in Node with the fake SDK. The block "Contract 12.96" of
@@ -12331,6 +12338,9 @@ All cases for the rules:
   end, and then another window that fails with the same text; a request from a page that did not know the state before it; another window
   that ends a move while a preview is open, or closes the report; a registry that is older than the state or cannot be read; a machine that leaves
   the list during a request; a request whose answer never comes while the file has the end.
+- **`Refresh` without the registry:** each saved machine is asked once, and its new answer is in the row.
+
+`tests/test_projects.py` `Machines` checks that `machines` leaves out a saved machine with the id `local`, beside another one and alone.
 
 The plugin version does not change: 12.91 raised it for this epic.
 

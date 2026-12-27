@@ -1312,6 +1312,15 @@ class Machines(RemoteBase):
         (self.home / "gateway-connections.json").unlink()
         self.assertEqual(self.ok("machines"), {"machines": []})
 
+    def test_leaves_out_a_saved_machine_with_the_id_local(self):
+        # `local` is the name of this machine, so `transfer` refuses such a machine each time (contract 12.96).
+        named_local = dict(self.BOX, id="local", label="Other")
+        self.machines(named_local, self.BOX)
+        self.assertEqual(self.ok("machines"), {"machines": [
+            {"id": "thebeast", "label": "The Beast", "host": "10.0.0.2"}]})
+        self.machines(named_local)
+        self.assertEqual(self.ok("machines"), {"machines": []})
+
 
 class RemoteSsh(RemoteBase):
     OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10"]

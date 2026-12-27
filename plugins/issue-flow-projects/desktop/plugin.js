@@ -3023,6 +3023,7 @@ function ProjectsPage({ api }) {
   const [projects, setProjects] = useState(null)
   const [selected, setSelected] = useState('')
   const [registryStamp, setRegistryStamp] = useState(0)
+  const [failedStamp, setFailedStamp] = useState(0) // the last read of the registry that failed: the machines are asked again after it, too
   const [clients, setClients] = useState(null)
   const [settings, setSettings] = useState(null)
   const [version, setVersion] = useState(null) // GET /version, or null
@@ -3117,6 +3118,7 @@ function ProjectsPage({ api }) {
       .catch(err => {
         if (!current()) return
         registryOpen.current = false
+        setFailedStamp(mine)
         setCardsState('failed')
         setError(messageOf(err, QUICK_MS))
         setLoading(false)
@@ -3162,7 +3164,7 @@ function ProjectsPage({ api }) {
       // Without the older list the rows would lose their controls.
       () => { if (current) moves.askAll(null) })
     return () => { current = false }
-  }, [tab, registryStamp])
+  }, [tab, registryStamp, failedStamp])
   const groups = new Map() // a client can have the name of a member of every object, for example `constructor`
   ;(projects || []).forEach(p => {
     if (selected && p.slug !== selected) return

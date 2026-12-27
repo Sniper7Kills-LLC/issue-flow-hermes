@@ -721,7 +721,9 @@ def forge_digest(forge):
 
 
 def cmd_machines(home, args):
-    return {"machines": [{"id": m["id"], "label": m["label"], "host": m["host"]} for m in load_machines(home)]}
+    # `local` names this machine everywhere, so `transfer` refuses a saved machine with that id each time (contract 12.96).
+    return {"machines": [{"id": m["id"], "label": m["label"], "host": m["host"]}
+                         for m in load_machines(home) if m["id"] != "local"]}
 
 
 def owner_machine(home, entry):

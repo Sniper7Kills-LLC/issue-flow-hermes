@@ -3447,6 +3447,16 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await fail(h, '/projects?cards=false', offline()); await serve(h, world)
     is([at('push', 'failed'), BACK, PUSH(HERE), T2('box')], [CONTINUE, CLOSE, RUN_ON('box'), RUN_HERE])
   }
+  {
+    // `Refresh` asks each machine again also when the registry cannot be read.
+    const world = worldOf('local', none, { lab: false, box: false })
+    const h = await open(world); is([], [MOVE])
+    world.owns.lab = true; const before = h.calls.length
+    await click('Refresh'); await fail(h, '/projects?cards=false', offline()); await serve(h, world)
+    const asked = h.calls.slice(before).map(c => c.path)
+    for (const id of ['lab', 'box']) assert.equal(asked.filter(p => p === `/machines/${id}/projects`).length, 1, id + ' is asked once')
+    is([T2('lab')], [MOVE, ...both], 'the registry cannot be read')
+  }
   for (const state of ['done', 'failed']) {
     // The answer to the request never comes. The file has the end of the run that the page saw.
     const world = worldOf('local', none, { lab: false })
