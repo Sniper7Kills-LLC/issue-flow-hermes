@@ -378,10 +378,10 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `update` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). After an uninstall it does nothing (section 12.72). | the object of section 12.67, with `open` (section 12.72) |
 | `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). After an uninstall it says so (section 12.72). | the object of section 12.67 |
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
-| `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. | `{"project": {...}}` |
+| `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. With `--discord-channel`, the topic and the message of the channel follow (section 12.84). | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
 | `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). | the object of section 12.23 |
-| `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
+| `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Unpin the message of the channel and empty its topic (section 12.84). Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
 
 Only `request` creates a label (section 12.42). `projects.py` never writes `.issue-flow.json` and never
@@ -530,6 +530,9 @@ tests (tests run a local `http.server` fake; no test reaches the network).
   becomes: `the bot lacks the Manage Channels permission in this server`. Prints
   `{"channel": {"id","name","category"}, "created": {"category": bool, "channel": bool}}`.
 - `discord file-chats --slug S`: files the chats of the project's channel (section 12.83).
+- `discord describe (--slug S | --all) [--force]`: sets the topic of a project's channel, and posts and pins the message
+  on how the channel works (section 12.84). `add` with a channel and `set --discord-channel` do the same. `set` to another
+  channel or to none, and `remove`, unpin the message and empty the topic that was written.
 
 Binding a channel to a project replaces 10.3. All three writes go to the config of the
 profile whose gateway owns the shared bot (the default profile: `$HERMES_HOME/config.yaml`),
@@ -2509,7 +2512,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
      run of an old transfer must not make a second owner.
 
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
-   `component` of the entry when it has them, and `take` stores them on the target (section 12.35).
+   `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
+   the same way (section 12.84).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
    `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
@@ -9447,6 +9451,8 @@ which the operator can send:
 
 #### The design for #148: the topic and the pinned message
 
+This is built (#175). **Section 12.84 has the exact behaviour and the exact texts, and it wins where this design differs.**
+
 **The way.** `projects.py` calls Discord itself, as it does to create a channel. No plugin and no gateway is needed. A new
 command `projects.py discord describe --slug S [--force]` does it, and `add` and `set --discord-channel` call the same code.
 
@@ -9992,4 +9998,193 @@ The version of `issue-flow-projects` does not change.
 
 ### 12.84 A project channel says how it works: a topic and a pinned message
 
-Reserved for issue #175. Not built yet.
+Issue #175. It builds #148. The facts are in section 12.76, questions 1, 2, 4, 10 and 11, and the design there was the
+start for this one.
+
+**Cause.** Nothing in the Discord channel of a project says how the chat works. People guess what a mention, a thread or
+`/new` does.
+
+Each member of the channel reads the texts. No text has a path, an id, the name of a machine, of an account or of another
+project. The address of the issues is the one exception: it has the owner and the name of the repository.
+
+#### The command
+
+`projects.py discord describe (--slug S | --all) [--force]` sets the topic of the channel, and posts and pins one message.
+`add` with a channel and `set --discord-channel <id>` do the same after the entry is written and the chats are filed
+(12.83). There each failure is a warning. `projects.py` calls Discord itself, as it does to create a channel. No call runs
+while the registry lock is held. A lock of its own, `issue-flow/discord-guide.lock`, lets one run at a time describe or
+leave a channel, so two runs cannot post two messages.
+
+`--all` takes each project of this machine that has a channel, and goes on after a failure. It leaves out a project without
+a channel and a project of another machine. `--slug` refuses a project of another machine as in 12.20, and a project
+without a channel with `<slug> has no Discord channel`, both before any call.
+
+#### The case of the channel
+
+The case decides the texts. It is read from the settings in force, and never guessed:
+
+| Case | When |
+|---|---|
+| `thread` | The channel is in `discord.free_response_channels`, `free_response_auto_thread` is off, and the plugin `issue-flow-channels` is enabled in the PM profile |
+| `plain` | As `thread`, and the plugin is not enabled |
+| `each` | The channel is in the list, and `free_response_auto_thread` is on |
+| `named` | The channel is not in the list |
+
+The two settings come from the config of the default profile. `DISCORD_FREE_RESPONSE_CHANNELS` and
+`DISCORD_FREE_RESPONSE_AUTO_THREAD` win over it, as they do in Hermes
+(<https://hermes-agent.nousresearch.com/docs/user-guide/messaging/discord>). They are read from the environment, else from
+`.env` of the default home. The plugin is looked up with `hermes plugins list --json --user`, as in 12.83.
+
+#### The texts
+
+The topic, in the cases `thread` and `named`, and then in `plain` and `each`:
+
+```
+<project> (<client>): the PM of this project answers here. Name the bot to start a thread.
+<project> (<client>): the PM of this project answers here.
+```
+
+The message:
+
+```
+**How this channel works**
+
+<first>
+- <mention>
+- **A reply** stays in this conversation.
+- **A new start:** send `/new`. The new conversation does not know the old one. A pause or a restart ends nothing.
+- **The unattended run** of this project is another conversation. It reads the issues and the board. A decision from here reaches it when the PM has written it on the issue.
+- **The work** is here: <address of the issues>
+```
+
+`<first>` is, for `thread`, `plain` and `each`, and then for `named`:
+
+```
+The PM of <project> answers each message here. You do not need to name the bot.
+The PM of <project> answers here when you name the bot.
+```
+
+`<mention>` is, for `thread`, `plain`, `each` and `named`:
+
+```
+**A side topic:** name the bot. It opens a thread with a conversation of its own. The thread does not know what was said here. In it you do not need to name the bot.
+**A side topic:** open a thread yourself. It is a conversation of its own and does not know what was said here.
+**Each message** opens a thread with a conversation of its own.
+**Name the bot,** and it opens a thread with a conversation of its own. In it you do not need to name the bot.
+```
+
+- `<project>` is the slug. `<client>` is the `name` of the client. Without a client, ` (<client>)` is left out.
+- A name is written so that Discord does not read it as markup or as a mention. A backslash goes before
+  `` \ ` * _ ~ | [ ] > ``. A zero-width space goes after each `<` and `@`. A line break becomes a space.
+- A topic of more than 1024 characters is cut at a word. The message stays below 2000 characters: it has the slug and the
+  address, and no other text of a person.
+- The address is `<forge>/<owner>/<repo>/issues`. The forge is the first of these: `forge.host` of `.issue-flow.json`, the
+  web address of an `http(s)` remote `origin`, `https://github.com` for GitHub, the host of an SSH remote. A user or a
+  token in an address is left out. Without a forge in the entry, or without a host, the line about the work is left out.
+- The post and the edit have `"allowed_mentions": {"parse": []}`.
+
+#### Where each sentence was seen
+
+| Sentence | Seen |
+|---|---|
+| "answers each message here. You do not need to name the bot." | 12.76 question 1: run, `settings 1` (`thread`, `plain`) and `settings 2` (`each`) |
+| "answers here when you name the bot." | Question 1: run, `settings 3`. The answer is in a thread below the channel |
+| "A side topic: name the bot. …" | Questions 2 and 3: run, `plugin 2` |
+| "A side topic: open a thread yourself. …" | Read, not run: the thread of a person has the route and the prompt of the channel (question 3). Threads have a history of their own (documentation of Hermes) |
+| "Each message opens a thread …" | Question 1: run, `settings 2`. A reply opens no thread, and the next line says so |
+| "Name the bot, and it opens a thread …" | Question 1: run, `settings 3`. Without a mention in the thread: read (question 3) |
+| "A reply stays in this conversation." | Question 4: run, `plugin 2` |
+| "`/new` … does not know the old one." | Question 10: run, `project 2` |
+| "A pause or a restart ends nothing." | Question 10: the restart run (`project 4`), the pause read |
+| "The unattended run … " | Not a fact of Hermes. It is how issue-flow works (design for #148 in 12.76) |
+
+No sentence of the issue is changed. The texts are for the defaults of the settings that the command does not read:
+
+- With `discord.auto_thread` off, no mention makes a thread, so `each` and `named` promise a thread that does not come.
+- A channel in `discord.no_thread_channels` gets no thread either.
+- With `discord.require_mention` off, a channel outside the list is answered also without a mention.
+
+#### The entry
+
+`discordGuide` is `{"message": "<id>", "topic": "<the topic that was written>"}`. A value that was never written is `null`.
+The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target, so the target
+edits the message and posts no second one. A target that puts the project on another channel drops it. A hand-off
+(12.32) does not describe a channel: run `discord describe` once after it.
+
+#### A second run
+
+It reads the topic and the message first, and writes only what differs.
+
+| What it finds | What it does |
+|---|---|
+| The same topic | Nothing |
+| A topic that is not empty, not the stored one and not the new one | The topic stays, without `--force`. The rest is done |
+| Another text in the message | It edits the message |
+| The message is gone (404) | It posts a new one |
+| The message is not pinned | It pins it |
+| The message cannot be read (another error) | No new message is posted. The pin is tried |
+
+A topic that stays gives this warning, and no failure:
+
+```
+the topic of the channel of <slug> was written by a person and stays; --force replaces it
+```
+
+#### The output
+
+For one project, and for `--all` a list of it under `projects`:
+
+```
+{"slug": "...", "topic": "written|unchanged|kept|failed", "message": "posted|edited|unchanged|failed", "pinned": true, "warnings": []}
+```
+
+A step that did not work has `failed`, or `pinned: false`. A project of `--all` that stops before the first step has
+`failed` two times, `pinned: false` and the reason as its one warning.
+
+#### When Discord refuses
+
+Each step is tried, and the binding stays. A limit of Discord (429) is not waited for, and no call is made again.
+
+| Warning | When | `describe` exit code |
+|---|---|---|
+| `the topic of the channel of <slug> was not set: the bot needs the right Manage Channels` | 403 for the write of the topic | 0 |
+| `the message of <slug> was not pinned: the bot needs the right Pin Messages` | 403 for the pin | 1 |
+| `the topic of the channel of <slug> was not set: <status or class>` | Another failure of the read or the write | 1 |
+| `the message of <slug> was not posted: <status or class>` | A failure of the read, the post or the edit | 1 |
+| `the message of <slug> was not pinned: <status or class>` | Another failure of the pin | 1 |
+
+`<status or class>` is the HTTP status, or the name of the class of the error, for example `URLError`. No text of an answer
+is in it, so no text has a token. With the exit code 1, the output is on stdout, after all steps. The failures are on
+stderr after `projects.py: `, joined with `; `. A missing token stops the command before the first call, with the text of
+11.3.
+
+#### The channel is left
+
+`set --discord-channel none`, a change to another channel and `remove` unpin the message of the old channel and leave it
+there. They empty the topic only when it is still the stored one. They take `discordGuide` out. A change to another channel
+does this before it describes the new one. A failure is a warning, and `remove` gets the key `warnings` only then. What is
+gone already (404) gives none.
+
+```
+the message of <slug> was not unpinned: the bot needs the right Pin Messages
+the message of <slug> was not unpinned: <status or class>
+the topic of the channel of <slug> was not emptied: the bot needs the right Manage Channels
+the topic of the channel of <slug> was not emptied: <status or class>
+```
+
+The bot also needs View Channel, Send Messages and Read Message History in the channel, to post the message and to read it
+again (<https://docs.discord.com/developers/resources/message>). The plugin version does not change.
+
+#### Tests
+
+`tests/test_projects.py`, with the fake Discord on 127.0.0.1. No test sends anything to Discord.
+
+- `GuideTexts`: the whole topic and message of each case, with and without a client. Names with markup and mentions. The
+  limits, the cut at a word and the address.
+- `Guide`: each call of a new binding with its whole body, and the whole entry. Each case from the settings. A second run,
+  a gone message, a message that is not pinned, a failed pin, the topic of a person. Each warning, a 429, a Discord that
+  does not answer, a missing token and the exit codes. `set`, `remove`, the refusals and `--all`.
+- `FileChats` has no token. Its bindings have the warning on the token after the warnings of 12.83.
+
+`tests/test_transfer.py`: the target keeps `discordGuide`. Its machines have no token, so a target that adds the project
+has the warning `target: no Discord bot token: …`.

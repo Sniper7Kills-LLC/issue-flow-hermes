@@ -19,9 +19,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 try:
-    from tests.test_projects import CHANNEL, CHANNEL2, FIX, SCRIPT, Base, load_module
+    from tests.test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, Base, load_module
 except ImportError:
-    from test_projects import CHANNEL, CHANNEL2, FIX, SCRIPT, Base, load_module
+    from test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, Base, load_module
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
@@ -48,6 +48,7 @@ class TransferBase(Base):
         (self.box.home / "profiles" / "if-pm").mkdir(parents=True)
         (self.box.home / "issue-flow").mkdir()
         shutil.copy(SCRIPT, self.box.home / "issue-flow" / "projects.py")
+        self.target_had_it = False
         self.ssh_log = self.tmp / "ssh.log"
         remote_bin = self.tmp / "remote-bin"
         remote_bin.mkdir()
@@ -179,11 +180,18 @@ class TransferBase(Base):
 
     def expected(self, **changes):
         ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
-        return dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
-                     "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
-                     "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN},
-                     "gateway": {"source": GATEWAY, "target": GATEWAY},
-                     "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
+        out = dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
+                    "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
+                    "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN},
+                    "gateway": {"source": GATEWAY, "target": GATEWAY},
+                    "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
+        # No machine here has a token. So a target that adds the project says that it did not describe the channel
+        # (12.84). The source says its warning about the owner after that.
+        if not self.target_had_it:
+            warnings = out["warnings"]
+            place = next((n for n, text in enumerate(warnings) if text.startswith("source: no saved")), len(warnings))
+            out["warnings"] = [*warnings[:place], f"target: {NO_TOKEN}", *warnings[place:]]
+        return out
 
     def assert_moved(self, *others):
         """The whole end state of a transfer. A run after a failure must give the same one.
@@ -223,6 +231,7 @@ class TransferBase(Base):
 
     def had_before(self, **changes):
         """The target had the project before, and gave it to the source."""
+        self.target_had_it = True
         self.on(self.target, "add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin),
                 "--discord-channel", CHANNEL)
         self.on(self.target, "set", "--slug", "widgets", "--owner", "elsewhere")
@@ -236,9 +245,27 @@ class TransferTo(TransferBase):
         self.assertEqual(self.transfer(), self.expected())
         self.assert_moved()
 
+    def test_the_message_of_the_channel_goes_with_the_project(self):
+        """Contract 12.84: the target keeps `discordGuide`, so it posts no second message."""
+        guide = {"message": "500000000000000001", "topic": "a topic"}
+        for had_it in (False, True):
+            with self.subTest(had_it=had_it):
+                self.setUp()
+                if had_it:
+                    self.begin("to")
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "thebeast")
+                    self.had_before()
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "local")
+                else:
+                    self.begin("to")
+                self.set_entry(self.source, discordGuide=guide)
+                self.transfer()
+                self.assertEqual(guide, self.entry(self.target)["discordGuide"])
+
     def test_a_second_run_changes_nothing(self):
         self.begin("to")
         self.transfer()
+        self.target_had_it = True       # the second run adds nothing, so it says nothing about the channel
         before = self.photo()
         out = self.transfer()
         self.assertEqual(out, self.expected(
@@ -310,6 +337,7 @@ class TransferTo(TransferBase):
     def test_a_project_without_a_channel_has_no_gateway_object(self):
         self.begin("to")
         self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+        self.target_had_it = True       # no channel, so there is nothing to describe
         self.assertEqual(self.transfer(), self.expected(
             gateway={"source": None, "target": None},
             target={"path": str(self.copy), "board": "if-widgets",
@@ -373,7 +401,7 @@ class TransferFrom(TransferBase):
         self.args = self.args[:-2]
         self.name = os.uname().nodename.split(".")[0].lower()
         out = self.transfer()
-        self.assertEqual(out["warnings"], [UNSAVED.replace("laptop", self.name)])
+        self.assertEqual(out["warnings"], [f"target: {NO_TOKEN}", UNSAVED.replace("laptop", self.name)])
         self.assert_moved()
 
     def test_the_short_host_name(self):
@@ -1051,7 +1079,8 @@ class LeftBehind(TransferBase):
         out = self.transfer()
         self.assertEqual(out["left"]["dirty"],
                          [{"worktree": str(self.repo), "files": [f"f{number:02}" for number in range(50)]}])
-        self.assertEqual(out["warnings"], [f"source: {self.repo} has 51 changed files; the list holds the first 50"])
+        self.assertEqual(out["warnings"], [f"source: {self.repo} has 51 changed files; the list holds the first 50",
+                                           f"target: {NO_TOKEN}"])
 
     def test_a_worktree_whose_folder_is_gone_is_left_out(self):
         self.begin("to")
