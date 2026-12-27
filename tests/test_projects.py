@@ -1743,9 +1743,27 @@ class BoardFileHere(Base):
         (self.board_home / ".env").write_text("HERMES_KANBAN_HOME=/elsewhere\n", encoding="utf-8-sig")
         self.assert_the_command_answers()
 
+    def test_an_env_file_with_a_quoted_key(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("'HERMES_KANBAN_HOME'=/elsewhere\n")
+        self.assert_the_command_answers()
+
+    def test_an_env_file_in_utf_16(self):
+        self.board_file()
+        for encoding in ("utf-16", "utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                (self.board_home / ".env").write_text("HERMES_KANBAN_DB=/elsewhere.db\n", encoding=encoding)
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_an_env_file_with_a_name_in_a_comment(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("# HERMES_KANBAN_TASK=t_ab12\nOTHER=1\n")
+        self.assert_the_command_answers()
+
     def test_an_env_file_without_these_names_changes_nothing(self):
         self.board_file()
-        (self.board_home / ".env").write_text("# HERMES_KANBAN_HOME=/elsewhere\nOTHER=1\n")
+        (self.board_home / ".env").write_text("# HERMES_KANBAN\nOTHER=1\n")
         self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
         self.assertEqual(self.command_calls(), [])
 

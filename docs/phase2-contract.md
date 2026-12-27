@@ -458,7 +458,8 @@ so the package also ships a desktop half.
   The backend does not change. A failing or disabled backend shows the error text in the
   page; it never throws out of the plugin.
 - Card counts and usage are slow (seconds): the page shows the registry first, marks
-  counts as "loading", and never shows "unavailable" before the request has ended.
+  counts as "loading", and never shows "unavailable" before the request has ended. Section
+  12.98 makes the card counts faster: they come from the board file.
 - `install.sh --dashboard-plugin` also makes the desktop half loadable on this host, in
   the way the Hermes source does it for a unified package (found by reading the source;
   cite file:line), and `--uninstall --dashboard-plugin` removes what it added. Any step
@@ -12035,8 +12036,9 @@ calls `local_cards`). `parked show` and `parked answer` read their card with the
 **The way back.** The command `hermes kanban --board <board> list --json` runs as before, and its answer is shown, in each of these cases:
 
 - `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK` is set, because Hermes then chooses the board another way.
-- A `.env` file that `hermes` loads has a line that sets `HERMES_KANBAN_HOME`, `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK`. The read looks at these
-  files (`env_names_boards`), each with the `.op.env` beside it:
+- One of the three names `HERMES_KANBAN_HOME`, `HERMES_KANBAN_DB` and `HERMES_KANBAN_TASK` stands anywhere in a `.env` file that `hermes` loads, also
+  in a comment. The read drops the NUL bytes of the file first, so it finds a name in a UTF-16 file. It does not parse the file. A wrong hit costs one
+  second and never gives a wrong count. The read looks at these files (`env_names_boards`), each with the `.op.env` beside it:
   - The `.env` of the Hermes home.
   - The `.env` of the profile that `active_profile` in the root of the Hermes home names, in `<Hermes home>/profiles/<name>`. Hermes takes this
     profile when the Hermes home is a root. A Hermes home that is a profile has no such folder. The name `default` names no profile.
@@ -12053,6 +12055,7 @@ The way back must stay, because a new version of Hermes can change the table.
 - When `active_profile` names a profile that does not exist, the command fails and the read shows counts.
 - The read does not look at the `.env` in the install directory of Hermes. The `hermes` command is a wrapper, so that directory is not known without
   a start of `hermes`. Hermes ships no such file.
+- The read does not see a secret source outside these files that sets one of the three names.
 
 **Texts.** The sentence at the top of the Projects tab is:
 
@@ -12083,8 +12086,8 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
   - The file and the command give the same object for a board with a card in each status, an archived card included.
   - The command answers for: no file, no database file, a locked file, a file that is no database, a file without the table, a table without each of
     the columns, an archived board, no `board.json`, a `board.json` that cannot be read, `HERMES_KANBAN_DB`, `HERMES_KANBAN_TASK` and each `.env`
-    and `.op.env` above that names the boards. A `.env` with a byte order mark is read, too. A saved profile whose `.env` names no board changes
-    nothing.
+    and `.op.env` above that names the boards. A `.env` with a byte order mark, a quoted key, UTF-16 text or a name in a comment counts, too. A `.env`
+    without one of the three names and a saved profile whose `.env` names no board change nothing.
   - `HERMES_KANBAN_HOME`, the board `default` and a time in text.
   - Nothing is written to the board file. A card that is only in the write-ahead log is counted.
 - `BoardDisplayHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban

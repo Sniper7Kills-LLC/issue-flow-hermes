@@ -553,8 +553,9 @@ def env_names_boards(home):
             folders.append(path / "profiles" / name)
     files = [folder / name for folder in folders for name in (".env", ".op.env")]
     files.append(Path(os.environ.get("HERMES_MANAGED_DIR", "").strip() or "/etc/hermes") / ".env")
-    return any(file.exists() and re.search(r"(?m)^\s*(export\s+)?HERMES_KANBAN_(HOME|DB|TASK)\s*=",
-                                           file.read_text(encoding="utf-8-sig", errors="replace"))
+    # A search, not a parser: `hermes` takes quoted keys and UTF-16 files, too. The NUL bytes of
+    # UTF-16 go first. A wrong hit only costs the time of the command.
+    return any(file.exists() and re.search(rb"HERMES_KANBAN_(HOME|DB|TASK)", file.read_bytes().replace(b"\0", b""))
                for file in files)
 
 
