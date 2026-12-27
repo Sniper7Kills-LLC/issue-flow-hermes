@@ -1811,7 +1811,7 @@ const KIND_TITLES = { index: 'Index', feature: 'Features', page: 'Pages', mockup
 // The page list, the rendered page in the frame, the comments of that page, and the text to give the PM.
 // The frame gets the page as a data: URL. A link inside the page posts {type: 'ifp-spec-nav', path} to its parent;
 // only a message whose source is this frame's window, with that type and a path that is in the page list, navigates.
-function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onClose }) {
+function SpecView({ project, idea, api, pmProfile, session, typed, onTyped, onReloadSession, onClose }) {
   const { call } = api
   const readOnly = !idea && project.owner && project.owner !== 'local'
   // An idea's plan is the same package in its planning folder (contract 12.12): the same view over the idea routes.
@@ -1820,7 +1820,12 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
   const [show, setShow] = useState({ state: 'loading', data: null, error: '' })
   const [doc, setDoc] = useState({ state: 'idle', path: '', url: '', warnings: [], error: '', note: '' })
   const [sel, setSel] = useState('') // the page of the list that is chosen: the frame shows it when it is rendered
-  const [form, setForm] = useState({ section: '', text: '' })
+  const [form, setForm] = useState({ section: '', text: typed || '' })
+  // `onTyped` keeps the comment outside this view, so it is still there when the project gets another owner (contract 12.99).
+  const setText = text => {
+    if (onTyped) onTyped(text)
+    setForm(old => ({ ...old, text }))
+  }
   const [busy, setBusy] = useState('') // '' | 'comment' | 'remove:<id>'
   const [error, setError] = useState('')
   const [copyNote, setCopyNote] = useState('')
@@ -1941,9 +1946,9 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
     ).then(
       result => {
         asking.current.comment = false
+        setText('') // also when the view is gone: the comment is in the file
         if (!alive.current) return
         setBusy('')
-        setForm(old => ({ ...old, text: '' }))
         setShow(old => ({ ...old, data: { ...old.data, comments: [...old.data.comments, result.comment], open: result.open } }))
       },
       err => {
@@ -2079,7 +2084,7 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
                 div(
                   { ...S.field, flex: '1 1 320px' },
                   h('label', { htmlFor: 'ifp-spec-text' }, 'Comment'),
-                  h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: form.text, disabled: working, onChange: e => setForm(old => ({ ...old, text: e.target.value })) }),
+                  h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: form.text, disabled: working, onChange: e => setText(e.target.value) }),
                   problem ? span(S.problem, problem) : span(S.quiet, 'Written to docs/specs/review-comments.md; the ' + (idea ? 'lead' : 'PM') + ' reads it on the next round.')
                 )
               )
@@ -2280,7 +2285,7 @@ const fileKey = file => [file.state, file.step, file.startedAt, file.at, file.me
 // The page asks for the state every three seconds: a move that runs, and a success whose time is not known yet.
 const isOpen = move => !!move && (move.state === 'running' || (move.state === 'done' && !move.at))
 
-// One value for each project. `get` also gives a request that began earlier the newest value.
+// One value for each project, or for each open text (`draftKey`). `get` also gives a request that began earlier the newest value.
 // Each lookup by slug is a Map: a plain object already has a member `constructor`, and that is a valid slug.
 function useBySlug() {
   const [, draw] = useState(null)
@@ -2649,6 +2654,8 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   // Hidden, not taken away: a move of another window must not remove what the operator typed.
   const unlessMoving = moving ? { display: 'none' } : null
   const gone = goneDrafts(drafts, project.slug, 'local')
+  const comment = { slug: project.slug, owner: 'local', card: { id: SPEC_DRAFT, title: 'Comment on the spec of ' + project.slug } }
+  const onTyped = text => { if (text) drafts.set(draftKey(comment), { ...comment, text }); else drafts.drop(draftKey(comment)) }
   const { call } = api
   const p = project
   const forge = p.forge || {}
@@ -2764,11 +2771,11 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
       ? null
       : h('tr', { key: p.slug + ':next', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
     specOpen
-      ? h('tr', { key: p.slug + ':spec', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { project: p, api, pmProfile, session, onReloadSession: () => {
+      ? h('tr', { key: p.slug + ':spec', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { project: p, api, pmProfile, session, typed: drafts.get(draftKey(comment))?.text, onTyped, onReloadSession: () => {
         if (wantsPm) loadPm()
         // The state of the plan comes with the list, and it decides on "Approve the spec" (contract 12.52).
         if (p.state && p.state.planning) onChanged()
-      }, onClose: () => setSpecOpen(false) })))
+      }, onClose: () => { onTyped(''); setSpecOpen(false) } })))
       : null,
     usage
       ? h('tr', { key: p.slug + ':usage', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) })))
@@ -2785,23 +2792,27 @@ function cardAge(card) {
   return Math.floor(seconds / 3600) + ' h'
 }
 
-// The answers that the operator has open: { slug, owner, card, text, sending }. The page keeps them above the rows, because a new
-// answer of a source can take away the card, or the whole row of its machine.
+// The texts that the operator has open: { slug, owner, card, text, sending }. The page keeps them above the rows, because a new
+// answer of a source can take away the card, or the whole row of its machine. A comment on the spec has the card `SPEC_DRAFT`.
+const SPEC_DRAFT = 'spec'
 const draftKey = ({ slug, owner, card }) => [slug, owner, card.id].join('\n')
 
-// The open answers whose card is not in the row of this owner any more. `board` is its last good answer, if it has one.
+// The open texts whose card is not in the row of this owner any more. `board` is its last good answer, if it has one.
 // An answer on its way is not one of them: the card is gone because of it.
 function goneDrafts(drafts, slug, owner, board) {
   const isThere = draft => draft.owner === owner && (!board || board.cards.some(c => c.parked && c.id === draft.card.id))
   return drafts.all().filter(draft => draft.slug === slug && !draft.sending && !isThere(draft))
 }
 
-function GoneCard({ draft, close }) {
+// `owner`: the machine that the project runs on now, or nothing when it is not in the registry.
+function GoneCard({ draft, owner, close }) {
   const id = 'ifp-answer-' + draft.slug + '-' + draft.card.id
+  const comment = draft.card.id === SPEC_DRAFT
   return div(S.comment,
     span(S.title, draft.card.title),
-    div(null, 'This card is not open any more.'),
-    draft.text ? h('label', { htmlFor: id }, 'Your answer') : null,
+    div(null, !comment ? 'This card is not open any more.'
+      : owner ? 'This project runs on ' + owner + '. Add comments there.' : 'This project is not in the registry any more.'),
+    draft.text ? h('label', { htmlFor: id }, comment ? 'Comment' : 'Your answer') : null,
     draft.text ? h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 }, readOnly: true, value: draft.text }) : null,
     div(S.row, sbtn('Close', close)))
 }
@@ -2914,20 +2925,20 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
       parked.length ? span(S.title, 'Waiting for you') : null,
       ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, owner, api, drafts, onSend: () => setSent(false), onSent, onRefused: readBoardAgain })),
       ...goneDrafts(drafts, slug, owner, report).map(draft =>
-        h(GoneCard, { key: 'gone:' + draftKey(draft), draft, close: () => drafts.drop(draftKey(draft)) })),
+        h(GoneCard, { key: 'gone:' + draftKey(draft), draft, owner, close: () => drafts.drop(draftKey(draft)) })),
       report ? div(S.row, h(CardCounts, { cards: report.counts })) : null,
       ...(report ? report.cards.filter(card => !card.parked) : []).map(card =>
         h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
       h(SourceState, { source: board }),
       report && report.fetchedAt && (board.run || !board.error) ? span(S.quiet, 'Read at ' + report.fetchedAt) : null,
-      h('details', { open: digestOpen, onToggle: e => toggleDigest(e.currentTarget.open) },
+      h('details', { key: 'digest', open: digestOpen, onToggle: e => toggleDigest(e.currentTarget.open) },
         h('summary', { style: { ...S.title, cursor: 'pointer' } }, 'PM digest'),
         digestOpen && note ? div(S.row, span(S.quiet, note.updatedAt), /^https?:\/\//i.test(note.url)
           ? h('a', { href: note.url, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--ui-accent)' } }, 'Open issue') : null) : null,
         digestOpen && note ? div(S.text, note.text) : null,
         digestOpen && note === null ? span(S.quiet, 'This repository has no PM digest.') : null,
         digestOpen ? h(SourceState, { source: digest }) : null),
-      specOpen ? h(SpecView, { project, api, onClose: () => setSpecOpen(false) }) : null))
+      specOpen ? h(SpecView, { key: 'spec', project, api, onClose: () => setSpecOpen(false) }) : null))
 }
 
 function ClientTable({ client, projects, loading, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp, moves, drafts }) {
@@ -2937,7 +2948,8 @@ function ClientTable({ client, projects, loading, channelNames, api, pmProfile, 
     S.box,
     span(S.title, client + ' (' + projects.length + ')'),
     ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp, moves, drafts })),
-    local.length ? div({ overflowX: 'auto' }, h(
+    // The key: a project that comes to this list or leaves it must not make a new table, with new empty forms.
+    local.length ? h('div', { key: 'local', style: { overflowX: 'auto' } }, h(
       'table',
       { style: S.table },
       h('thead', null, h('tr', null, ...['Project', 'Repository', 'Board', 'Cards by status', 'Discord channel', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
@@ -3012,7 +3024,7 @@ function ClientRow({ client, settings, categories, api, onChanged }) {
       ? div(S.box, span(null, 'Remove client ' + c.slug + '? Its Discord category and projects are not touched.'), div(S.row, dbtn('Confirm remove client', remove, busy), sbtn('Cancel', () => setConfirm(false), busy)))
       : div(
           S.row,
-          sbtn('Edit', () => setEditing(true), false),
+          sbtn('Edit', () => { setF(start); setEditing(true) }, false),
           c.projects > 0 ? span(S.quiet, 'In use: remove its projects first.') : dbtn('Remove client', () => setConfirm(true), busy)
         ),
     h(ErrorBox, { text: error })
@@ -3068,7 +3080,7 @@ function ClientsPanel({ clients, settings, categories, error, api, onChanged }) 
       ? span(S.quiet, 'No client yet. Adding a project makes its client, or use Add client to set its GitHub owner, Discord category and data directory first.')
       : null,
     clients !== null && clients.length
-      ? div(null, ...clients.map(c => h(ClientRow, { key: c.slug + ':' + [c.name, c.githubOwner, c.discordCategory, c.dataDir, c.projects].join('|'), client: c, settings, categories: categories || {}, api, onChanged })))
+      ? div(null, ...clients.map(c => h(ClientRow, { key: c.slug, client: c, settings, categories: categories || {}, api, onChanged })))
       : null
   )
 }
@@ -3364,8 +3376,8 @@ function ProjectsPage({ api }) {
         h('button', { key: t.key, id: 'ifp-tab-' + t.key, type: 'button', role: 'tab', 'aria-selected': tab === t.key, 'aria-controls': 'ifp-panel-' + t.key, style: tab === t.key ? S.tabOn : S.tab, onClick: () => setTab(t.key) }, t.label)
       )
     ),
-    // The panels stay mounted (the ones that are not shown are hidden), so a tab change starts no request and keeps what was typed.
-    // The state reads of the ideas run only while the Ideas tab shows (`active`).
+    // The panels stay mounted (the ones that are not shown are hidden), so a tab change keeps what was typed.
+    // The state reads of the ideas run only while the Ideas tab shows (`active`), and the Projects tab reads its old sources again.
     panel(
       'ideas',
       openEntry
@@ -3434,6 +3446,7 @@ function ProjectsPage({ api }) {
         : null,
       adding
         ? h(AddForm, {
+            key: 'add', // the number of notices above it changes
             api, clients: clients || [], settings,
             onAdded: (result, fresh) => {
               setSelected('')

@@ -55,7 +55,9 @@ function expand(node, path, index) {
     return expand(out, here, 0)
   }
   const { children, ...props } = node.props
-  return { tag: node.type, props, kids: [].concat(expand(children === undefined ? null : children, here, 0) ?? []).flat(Infinity) }
+  // As React: one child and a list with one child are the same place, so a list that shrinks to one row keeps it.
+  const kids = Array.isArray(children) ? children : [children]
+  return { tag: node.type, props, kids: kids.map((kid, i) => expand(kid, here, i)).flat(Infinity).filter(kid => kid !== null) }
 }
 let root = null
 let tree = null
@@ -3882,6 +3884,58 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // An open card without a text says it, too. A closed one without a text says nothing.
     const h = await answering(''); await click('Refresh'); await serve(h, 4, [], board([])); assert.ok(pageText().includes(GONE) && !has(field))
     const closed = await answering(''); await click(card.title); await click('Refresh'); await serve(closed, 4, [], board([])); assert.ok(!pageText().includes(GONE))
+  }
+
+  {
+    // The rows, the notices and the cards around a form change in number. React names a child without a key by its position.
+    const spec = '/projects/alpha/spec', page = spec + '/page?path=spec.html'
+    const alpha = { ...w('alpha', 'acme'), state: { exists: true, configured: true, spec: true, openCards: null }, cards: { todo: 1 } }
+    const beta = owner => ({ ...w('beta', 'acme', { owner }), cards: null })
+    const others = { [spec]: SPEC, [page]: { path: 'spec.html', html: '<p>x</p>', warnings: [] } }
+    const lists = (...projects) => ({ ...others, ...alone(projects) })
+    const h = await open([], lists(alpha, beta('local')))
+    await click('Spec'); await serve(h, 1, [], lists(alpha, beta('local'))); await type('ifp-spec-text', 'My comment')
+    await click('Refresh'); await serve(h, 1, [], lists(alpha, beta('lab')))
+    assert.equal(val('ifp-spec-text'), 'My comment', 'another project of the client moved')
+    // The project itself moves. Its comment form is not there any more, and the text is.
+    const moved = lists({ ...alpha, owner: 'lab' }, beta('lab')), id = 'ifp-answer-alpha-spec'
+    await click('Refresh'); await serve(h, 1, [], moved)
+    assert.deepEqual([val(id), byId(id).props.readOnly, has('ifp-spec-text'), pageText().includes(GONE)], ['My comment', true, false, false])
+    assert.ok(pageText().includes('Comment on the spec of alpha This project runs on lab. Add comments there. Comment Close'))
+    await click('Refresh'); await serve(h, 1, [], moved); assert.equal(val(id), 'My comment')
+    await click('Close'); assert.ok(!has(id))
+
+    // A text that was sent, or that the operator closed, is not kept.
+    for (const end of [async g => { await click('Add comment'); await reply(g, spec + '/comments', { comment: { ...SPEC.comments[0], id: 'c-new' }, open: 1 }) },
+      async () => { await click('Close') }]) {
+      const g = await open([], lists(alpha))
+      await click('Spec'); await serve(g, 1, [], lists(alpha)); await type('ifp-spec-text', 'My comment'); render(); await end(g)
+      await click('Refresh'); await serve(g, 1, [], lists({ ...alpha, owner: 'lab' })); assert.ok(!has(id))
+    }
+  }
+  {
+    const notice = JSON.parse(process.argv[3])[1] // the notice on the restart
+    const h = await open([], { '/version': notice })
+    await click('Add project'); await type('ifp-slug', 'half-typed')
+    const notices = () => findAll('div', n => n.props.role === 'status').length
+    const before = notices(); assert.ok(before)
+    await click('Refresh'); await fail(h, '/version', lost); await serve(h); assert.ok(notices() < before)
+    assert.equal(val('ifp-slug'), 'half-typed', 'a notice went away')
+    // A client gets one more project while its form is open.
+    await click('Clients'); await click('Edit', 0); await type('ifp-c-name-acme', 'New name')
+    await click('Projects'); await click('Refresh'); await serve(h, 1, [], { '/clients/full': { clients: [{ ...CLIENTS[0], projects: 3 }] } })
+    await click('Clients'); assert.ok(pageText().includes('3 projects')); assert.equal(val('ifp-c-name-acme'), 'New name')
+    await click('Cancel'); await click('Edit', 0); assert.equal(val('ifp-c-name-acme'), 'Acme Corp')
+  }
+  {
+    // One more card on the other machine. The open Spec view stays the same one, so it does not read the spec again.
+    const lists = { ...alone([local(1), { ...remote, state: { exists: true, configured: true, spec: true, openCards: null } }]),
+      [showPath]: SPEC, [pagePath('spec.html')]: { path: 'spec.html', html: '<p>x</p>', warnings: [] } }
+    const h = await open([], lists); await click('Spec'); await serve(h, 1, [], lists)
+    const reads = () => h.calls.filter(c => c.path === showPath).length
+    assert.equal(reads(), 1); await click('Refresh')
+    await serve(h, 4, [], { ...lists, ...board([card, { ...card, id: 't_2', title: 'Build', parked: null, status: 'running' }]) })
+    assert.ok(pageText().includes('Build')); assert.equal(reads(), 1)
   }
 
   // ---- a write never uses a kept answer ----
