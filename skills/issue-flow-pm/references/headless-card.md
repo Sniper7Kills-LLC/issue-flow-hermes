@@ -47,6 +47,8 @@ refused command.
    When they differ, create nothing, and say so in the result.
 6. **Put a question on its issue** with `status:needs-feedback`, and go on with the other issues. A
    session of a card cannot park a second card, because `kanban_create` always needs an assignee.
+   Put an operator step into a comment on its issue and into the result. The issue keeps the label
+   that SKILL.md gives it.
 7. **Park each card that drives a browser: a verifier card and an explorer card.** Only one browser
    card may run, and Hermes refuses the list that shows it. Give the exact `cards.py verify` or
    `cards.py review-card` command and the text of the brief to the operator, in a comment on the
@@ -116,7 +118,7 @@ and the key `if-fix:<n>:<slug>`. Its comment is `fix worker launched: <card id>`
    with `--second` for the second check. It prints the verdict and removes the tree of the checker.
 
 The same key gives the old card back, and Hermes drops the new brief without a word. To check the same
-commit again, put `:2` at the end of the key.
+commit again, put `:2` at the end of the key. For each later check of that commit, use the next number.
 
 ## Send a worker back
 

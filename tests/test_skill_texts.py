@@ -1110,7 +1110,8 @@ class PmRunRulesTest(TextCase):
             "Epics still exist as trackers, and an epic still closes when its last child does. The "
             "one exception is an epic with a criterion that only a real machine can show. Stage C2 "
             "does not run here, so Stage C1 has the step for the epic. After the merge of the last "
-            "child, do what SKILL.md Stage C2 step 6 says about the epic.",
+            "child, do what SKILL.md Stage C2 step 6 says about the epic. Do it at once, also when "
+            "Stage D runs for the child.",
         ])
         self.assert_rules(between(self.skill, "  **Standalone/hotfix (`ci: run`)",
                                   "  **Anything that goes back to the worker**"), [
@@ -1245,6 +1246,38 @@ class PmRunRulesTest(TextCase):
             "Under `review-all`, merge only after a human approving review lands",
             "Under `propose-only`, a person merges the PR, and then the command of step 4 does only "
             "the missing steps.",
+        ])
+        self.assert_rules(between(self.skill, "  4. Sweep for new comments on the PR", "  4b. "), [
+            "Under `propose-only`, do this look before you request the review.",
+        ])
+        self.assert_rules(self.gate, [
+            "Only `autonomous` lets you merge a batch PR without one. Under `propose-only`, a person "
+            "merges it.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/batching.md"), [
+            "Under `review-all`, the approval of a person comes before the merge. Under "
+            "`propose-only`, a person merges.",
+            "The authority gate and the look for the hold on dev also come before point 7",
+        ])
+
+    def test_40_a_failed_deploy_keeps_its_label(self):
+        self.assert_rules(between(self.skill, "# Hard rules", "- Every state change"), [
+            "A failed deploy keeps `status:deploy-failed`. It spins up a hotfix issue (standalone, CI "
+            "on) or a comment that asks for human input.",
+        ])
+        self.assertNotIn("needs-feedback routing", read("issue-flow-pm/references/deploy.md"))
+
+    def test_41_a_newer_deployment_gets_no_recovery_commit(self):
+        self.assert_rules(between(self.skill, "- **`no-deployment-observed`**", "- **"), [
+            "First run the status command once. When it shows a newer deployment, follow the row "
+            "`superseded` of [deploy.md](references/deploy.md#pm-reaction-stage-d).",
+        ])
+
+    def test_a_session_of_a_card_has_its_own_steps(self):
+        self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
+            "Put an operator step into a comment on its issue and into the result. The issue keeps "
+            "the label that SKILL.md gives it.",
+            "For each later check of that commit, use the next number.",
         ])
 
     def test_41_each_way_to_complete_a_member_leads_to_the_trigger(self):

@@ -11269,21 +11269,23 @@ the steps.
 | Second check | A session of a card | A new key replaces the archive | `headless-card.md`, "Check a worker" |
 | Merge of a member | `autonomous`, `batch-review` | The checks are green. The PM looks at the other members, and merges. Then it reads the head, and does the bookkeeping | S, Stage C1 steps 1c to 6 |
 | Merge of a member | `review-all` | The approval of a person comes first. Then the steps are the same | S, Stage C1 step 3 |
-| Merge of a member | `propose-only` | A person merges. Then the PM runs the merge command, which does only the missing steps | S, Stage C1 step 3 |
+| Merge of a member | `propose-only` | The PM looks at the other members, and requests the review. A person merges. Then the PM runs the merge command, which does only the missing steps | S, Stage C1 steps 3 and 4 |
 | Merge of a member | A session of a card | The operator merges. Then the PM sets the label, does step 4b, and does the bookkeeping | `headless-card.md`, "A merge that Hermes refuses" |
 | Merge of a member | Standalone, per-issue mode | The pull request goes into dev. The PM looks for the hold on dev before the merge | S, Stage C1, "Standalone/hotfix" |
 | Trigger of CI | With CI, the batch pull request is not open | No trigger, also after the fix of an audit finding. Step 1 opens the pull request and pushes the trigger | S, Stage C2 steps 1 and 3 |
 | Trigger of CI | With CI, the batch pull request is open | While the batch has an open member, no trigger. When the batch is complete, one trigger, and again after each later push | S, Stage C1 step 4b and Stage C2 step 1 |
 | Trigger of CI | A stack | The suite runs on the top branch. With CI, step 1 then starts CI for each batch. Without CI, the suite runs on each lower head, too | S, Stage C2, the stack |
-| Trigger of CI | Without CI | No trigger. The suite runs on the head that merges | S, Stage C2 steps 1 and 3 |
+| Trigger of CI | Without CI | No trigger. The suite runs on the head that merges. After a fix with the same tree, its result carries over | S, Stage C2 steps 1 and 3 |
 | Trigger of CI | Standalone, per-issue mode | The pushes of the worker start CI. Without CI, the PM runs the suite on the head of the pull request | S, Stage C1, "Standalone/hotfix" |
 | Trigger of CI | After a merge into dev | The head of dev has the skip token. When a push starts CI or a deploy, the PM pushes one empty commit. In each other case it pushes nothing | S, Stage C2 step 5 |
+| Trigger of CI | A session of a card | The PM pushes the trigger to the integration branch. Hermes refuses a push to `main` or `master`, so that one is an operator step | `headless-card.md`, "A merge that Hermes refuses" and "What Hermes permits in a card" point 6 |
 | Closing of a tracking issue | No Stage D for this merge | The members close. Then the table of `batching.md` applies at once, to a `type:batch` issue and to an epic | S, Stage C2 step 6 |
 | Closing of a tracking issue | Stage D | Step 6 leaves the issue open. Step 9 starts Stage D. After the verdict `verified`, the table applies | S, Stage C2 steps 6 and 9, and Stage D |
 | Closing of a tracking issue | A failed deploy | The issue keeps `status:deploy-failed`. After the fix is verified, the table applies | S, "Deploy failed" step 4 |
 | Closing of a tracking issue | Standalone, per-issue mode | The issue closes at its merge, and Stage D labels it there. After the last child, the table applies to the epic at once | S, Stage C1, after "Standalone/hotfix" |
 | Closing of a tracking issue | A promotion with a deploy | Its `type:batch` issue closes when the deploy is verified | S, "Promotion to live" point 7 |
 | Closing of a tracking issue | No operator | The PM parks the open steps of an epic as an operator step | `batching.md`, "When a tracking issue closes" |
+| Closing of a tracking issue | A session of a card | The operator starts the verifier card. The issue stays open until its verdict. The open steps of an epic go into a comment and into the result | `headless-card.md`, "What Hermes permits in a card" points 6 and 7 |
 
 **Older sentences that changed.**
 
@@ -11337,6 +11339,13 @@ the steps.
 | S, Stage C1 step 3 | "Merge only after a human approving review lands", for `review-all` and `propose-only` | The sentence holds for `review-all`. Under `propose-only`, a person merges the PR. Then the merge command does only the missing steps. `session-config.md` said already that the PM merges nothing |
 | S, Stage C1 step 5, a merge that no check saw | The step ends with `cards.py finish` | The same, and: "Then do step 4b." |
 | `headless-card.md`, "A merge that Hermes refuses", the steps after the merge | "and do the bookkeeping of SKILL.md Stage C1" | "Then do SKILL.md Stage C1 step 4b. After it, do the bookkeeping of step 6." |
+| `headless-card.md`, "What Hermes permits in a card", point 6 | A question goes on its issue. No word on an operator step | "Put an operator step into a comment on its issue and into the result. The issue keeps the label that SKILL.md gives it." |
+| `headless-card.md`, "Check a worker" | "To check the same commit again, put `:2` at the end of the key." | The same, and: "For each later check of that commit, use the next number." |
+| S, Stage C2 step 4b | "Only `autonomous` lets you merge a batch PR yourself." | "Only `autonomous` lets you merge a batch PR without one. Under `propose-only`, a person merges it." |
+| `batching.md`, both checklists | No word on the authority gate | Both name it before the merge |
+| S, Stage C2, the stack and step 5 | "with no CI the suite ran on it" | "with no CI the suite ran on it or on the same tree (step 3)" |
+| S, Stage D, `no-deployment-observed` | "Re-run C2 step 5's merged-head token check first" | The status command comes first, as in `deploy.md`. A newer deployment gets no recovery commit |
+| S, "Hard rules", the last rule on a deploy, and `deploy.md`, "The deploy-verifier agent (browser check)" | A failed deploy leads to a hotfix issue "or a `needs-feedback`/`blocked` label" | It leads to a hotfix issue or to a comment that asks for human input. The issue keeps `status:deploy-failed`, as "Deploy failed" says |
 | S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
 | `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
 | S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |

@@ -1085,7 +1085,7 @@ reproduce that claim before anything else of this card. Then act on the `outcome
      - This merge is the fix of a red base: merge without a wait. Each waiting member then merges the new base. Its checks run at its new head (step 1c).
      - In each other case, first wait for the verdict of the criteria check of that member. Then merge.
 
-     Merge with the command below. After the merge, read the text of the other member again. When the text is no longer true, send that member back to its worker.
+     Under `propose-only`, do this look before you request the review. In each other case, merge with the command below. After the merge, read the text of the other member again. When the text is no longer true, send that member back to its worker.
 
      ```bash
      python3 ${HERMES_SKILL_DIR}/scripts/cards.py merge --issue <member> --card <id> --pr <pr> \
@@ -1179,7 +1179,7 @@ When the batch has one member, leave the audit out. When the members share no co
 - Run the suite once, on the top branch.
 - Then test each batch. In a repository with CI, start CI for all of the batches (step 1). Without CI, run the suite on each lower head, too (step 3).
 - Merge the batches in the order of the stack. A batch merges only after each batch below it is merged. When a lower batch is held, hold each batch above it, too: an upper branch contains the lower ones.
-- Before each merge, fetch and compare two trees. `<sha>` is the head that was tested: CI ran on it, or with no CI the suite ran on it. Merge only when `git merge-tree --write-tree <remote>/<dev> <sha>` prints exactly the tree that `git rev-parse <sha>^{tree}` prints. This comparison takes the place of **No CI, and dev moved** in step 3.
+- Before each merge, fetch and compare two trees. `<sha>` is the head that was tested: CI ran on it, or with no CI the suite ran on it or on the same tree (step 3). Merge only when `git merge-tree --write-tree <remote>/<dev> <sha>` prints exactly the tree that `git rev-parse <sha>^{tree}` prints. This comparison takes the place of **No CI, and dev moved** in step 3.
 - Another tree, or a conflict: test that batch again. First merge dev, or the changed lower branch, into this branch and into each branch above it. Then test the new heads in the same way. After that, compare the trees again. A new head needs a new approval.
 
 1. Open **one PR: integration branch → dev.** Title `Epic #<n>: <title>` / `Batch #<n>: <summary>`; body lists every member with `Closes #<m>` lines.
@@ -1285,7 +1285,7 @@ When the batch has one member, leave the audit out. When the members share no co
    request review, `forge.issue.status.set <tracking> status:awaiting-review` (removes
    whichever single `status:` label the tracking issue is carrying), notify once, and go
    do other work — never block on it. Requested changes → fix worker → re-request review.
-   Only `autonomous` lets you merge a batch PR yourself. Branch protection always wins
+   Only `autonomous` lets you merge a batch PR without one. Under `propose-only`, a person merges it. Branch protection always wins
    over this setting; never route around it and never admin-merge. Sweep for comments
    (Stage A0) immediately before merging.
 
@@ -1329,7 +1329,7 @@ When the batch has one member, leave the audit out. When the members share no co
 
    Then merge: `forge.pr.merge.commit` (on Gitea plus `forge.branch.delete`, only when no open pull request has the integration branch as its base) for batch PRs (preserves the per-issue squashed commits; use `--squash` only if the project's visible style demands it). Standalone/hotfix PRs: `--squash`.
 
-   **The merge of a batch pull request names the head that was tested.** `<sha>` is that head: CI ran on it, or with no CI the suite ran on it. On GitHub, give it to the merge as `--match-head-commit <sha>`. GitHub refuses the merge when the head of the pull request is another commit. Then test again: run steps 1 and 3 on the new head. On Gitea, `references/forge.md` has no such option. Read the head of the pull request directly before the merge with `tea api /repos/{owner}/{repo}/pulls/<pr> | jq -r .head.sha`. When it differs from `<sha>`, stop: do not merge, and test again. After a refused merge, a pull request that the authority gate (step 4b) held needs a new approval for the new head. Ask for it after steps 1 and 3. The rule of step 3 for a dev that moved stays as it is.
+   **The merge of a batch pull request names the head that was tested.** `<sha>` is that head: CI ran on it, or with no CI the suite ran on it or on the same tree (step 3). On GitHub, give it to the merge as `--match-head-commit <sha>`. GitHub refuses the merge when the head of the pull request is another commit. Then test again: run steps 1 and 3 on the new head. On Gitea, `references/forge.md` has no such option. Read the head of the pull request directly before the merge with `tea api /repos/{owner}/{repo}/pulls/<pr> | jq -r .head.sha`. When it differs from `<sha>`, stop: do not merge, and test again. After a refused merge, a pull request that the authority gate (step 4b) held needs a new approval for the new head. Ask for it after steps 1 and 3. The rule of step 3 for a dev that moved stays as it is.
 
    **Write the merge message, and check `dev`'s head afterwards — every time, whatever the style.** Pass the subject and an **empty** body, keeping the merge style this step already chose — `gh pr merge <pr> --merge --subject "<title> (#<pr>)" --body "" --match-head-commit <sha>` for a batch PR, and the same flags with `--squash` for a standalone or a project whose visible style demands it (`--title`/`--message` on `tea`; `title`/`message` on the MCP — see [../../references/forge.md](../../references/forge.md)). **Do not copy a `--squash` example onto a batch PR**: it collapses the per-issue commits this step exists to preserve, and that is not undoable after the branch is deleted. The default squash message on GitHub folds in every commit on the branch, so a batch PR carries every member's `[skip ci]` onto `dev`, the post-merge push registers no run, and any push-triggered deploy never starts — Stage D then waits on a deployment nothing will begin. `forge.pr.merge.commit` does not fold *the branch's commits*, which is one reason it is the default for batch PRs, but it is not immune: a repository configured to build merge-commit messages from the pull request title and description folds the batch PR **body** in instead, and that body lists members and routinely discusses the token. So the check is unconditional, not squash-only:
 
@@ -1442,8 +1442,8 @@ On the watch's verdict:
   budget. Re-query once (run the status command directly). Still not terminal → surface
   to the user with the job id/link. Never record it as a success; leave
   `status:deploying` in place.
-- **`no-deployment-observed`** → nothing ever built this SHA. Re-run C2 step 5's
-  merged-head token check first — a suppressed head starts no deploy: push the clean
+- **`no-deployment-observed`** → nothing ever built this SHA. First run the status command once. When it shows a newer deployment, follow the row `superseded` of [deploy.md](references/deploy.md#pm-reaction-stage-d). Otherwise, re-run C2 step 5's
+  merged-head token check — a suppressed head starts no deploy: push the clean
   recovery commit and watch the new SHA. A clean head with no deployment is a wiring
   problem (webhook, platform config) — surface it. Never a pass.
 - **`watch-error`** → the status command itself failed (usually a refused command or an
@@ -1680,6 +1680,6 @@ business.
 - **One browser-driving agent at a time.** The browser MCP (Playwright / Chrome DevTools) is a single shared session across all subagents — concurrent drivers stomp each other's tabs. Never have two browser users in flight at once (deploy-verifier, a worker's PR-preview check, a project-review ux-explorer); serialize them.
 - Never force-push shared branches; **feature work** never lands by direct push to live/dev or to an integration branch — everything lands via PR (sub-PRs into the integration branch, one batch PR into dev). Two narrow direct pushes are part of this loop and stay allowed: the empty subject-only CI trigger/recovery commits (C1 4b, C2 steps 1 and 5), and the committed run-configuration/spec-bookkeeping writes (Phase 0 step 11, C2 step 8). Nothing else. While dev is on hold, none of them goes to dev, except as *Promotion to live* point 4 says. A member merges only through `cards.py merge`. Never merge with red checks or unresolved threads.
 - **Epics with no sub-issues are decomposed, not implemented.** Generate the sub-issues first; park anything ambiguous as `status:needs-feedback`.
-- **A merge isn't done until the deploy is confirmed** when a deploy target exists. A failed deploy spins up a hotfix issue (standalone, CI on) or a `needs-feedback`/`blocked` label — it is never ignored.
+- **A merge isn't done until the deploy is confirmed** when a deploy target exists. A failed deploy keeps `status:deploy-failed`. It spins up a hotfix issue (standalone, CI on) or a comment that asks for human input. It is never ignored.
 - Every state change leaves a tracker trace (label + comment), and every milestone leaves a digest (terminal + status issue + push notification).
 - **Run state lives on the forge and on the Kanban cards, never in Hermes memory.** Several PM sessions share the `if-pm` profile and its memory. Every status label change is `forge.py status-set`, and every card change that `cards.py` covers goes through `cards.py` — never through `gh`, `tea` or `hermes kanban` calls composed by hand.

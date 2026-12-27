@@ -237,7 +237,7 @@ Rules:
   Epics still exist as trackers, and an epic still closes when its last child does. The one
   exception is an epic with a criterion that only a real machine can show. Stage C2 does not
   run here, so Stage C1 has the step for the epic. After the merge of the last child, do what
-  SKILL.md Stage C2 step 6 says about the epic.
+  SKILL.md Stage C2 step 6 says about the epic. Do it at once, also when Stage D runs for the child.
 
   Say plainly at startup that this multiplies CI usage by the number of issues — and that
   every one of those PRs takes the **batch-PR column** of `prAuthority`, so under the default

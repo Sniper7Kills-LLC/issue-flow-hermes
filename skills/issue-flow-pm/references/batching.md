@@ -203,6 +203,9 @@ request has no gate. Everything else in the flow is unchanged.
    checks start (SKILL.md Stage C1 step 1c). Check two members that change the same file one
    after the other: a conflict after the checks costs the checks again.
 
+   Then comes the authority gate (SKILL.md Stage C1 step 3). Under `review-all`, the approval of a
+   person comes before the merge. Under `propose-only`, a person merges.
+
    Before the merge, look at each other member that waits for its checks or is in them. When it
    describes or calls what comes in, take the first of these cases that fits:
 
@@ -332,6 +335,9 @@ Batch complete = every member `status:batched` or terminally parked.
    squash drops the dev parent and the batch PR stays conflicting.
 6. **A changed trigger or branch list of a deploy workflow:** read what the merge itself
    starts, before the merge. A deploy needs the approval that a deploy needs.
+
+   The authority gate and the look for the hold on dev also come before point 7 (SKILL.md Stage C2
+   steps 4b and 5).
 7. **Before the merge, change the base of each open pull request** that has the integration
    branch as its base. Delete the branch only when no open pull request has it as its base.
    A member that moves to another batch has the same order. On Gitea, the operator changes the

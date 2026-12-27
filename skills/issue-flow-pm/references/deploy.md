@@ -330,7 +330,7 @@ card is not `done`). Its `screenshot` field is a path on this machine.
 When the browser does not start, the verifier itself falls back to an HTTP/content check
 with `curl` or `web_extract` and says so in `detail`. From that fallback it returns
 `verified` only when `expect` was given and found. A `broken`/`unreachable` verdict flows
-into the same hotfix / needs-feedback routing as a deploy failure.
+into the same routing as a deploy failure: a hotfix issue, or a comment that asks for human input.
 
 ## Recovery note
 
