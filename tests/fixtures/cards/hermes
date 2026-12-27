@@ -5,7 +5,7 @@ A card is {"task": {...}, "comments": [{"body", "created_at"}], "runs": [...]}. 
 state makes that one call fail once. Every call is logged to $FAKE_HERMES_LOG as
 {"argv": [...]}.
 """
-import json, os, sys, time
+import json, os, subprocess, sys, time
 
 argv = sys.argv[1:]
 with open(os.environ["FAKE_HERMES_LOG"], "a") as handle:
@@ -58,6 +58,7 @@ if cmd == "create":
                                     "branch_name": opt("--branch"),
                                     "workspace_path": ws.split(":", 1)[1] if ws else None,
                                     "model_override": opt("--model"),
+                                    "provider_override": opt("--provider"),
                                     # As the real CLI, which drops a byte order mark.
                                     "body": open(opt("--body-file"),
                                                  encoding="utf-8-sig").read()},
@@ -86,10 +87,10 @@ elif cmd == "comment":
     comment(card, " ".join(t for t in rest[1:] if t != "--"))
 elif cmd == "reopen-review":
     event(card, "review_reopened")
-    comment(card, opt("--reason"))
+    comment(card, "CHANGES REQUESTED: " + opt("--reason"))
     card["task"]["status"] = "ready"
 elif cmd == "unblock":
-    comment(card, opt("--reason"))
+    comment(card, "UNBLOCK: " + opt("--reason"))
     card["task"]["status"] = "ready"
 elif cmd == "assign":
     profile = None if rest[1] == "none" else rest[1]
@@ -97,6 +98,13 @@ elif cmd == "assign":
     card["task"]["assignee"] = profile
 elif cmd == "set-model":
     card["task"]["model_override"] = rest[1]
+    card["task"]["provider_override"] = opt("--provider")
+elif cmd == "archive":
+    card["task"]["status"] = "archived"
+    # As the real one: git refuses to remove a tree with a change, and then the tree stays.
+    tree = card["task"]["workspace_path"]
+    if tree and os.path.isdir(tree):
+        subprocess.run(["git", "-C", tree, "worktree", "remove", tree], capture_output=True)
 elif cmd == "complete":
     if state.get("failComplete"):
         print("fake hermes: the board is locked", file=sys.stderr)

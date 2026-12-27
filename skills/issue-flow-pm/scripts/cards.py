@@ -5,12 +5,13 @@
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
 answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
-See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41 and 12.43.
+See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43 and 12.110.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
-3 the issue was already escalated, 4 another browser card (`if-explorer` or `if-verifier`)
-is ready or running on the board, or the worker limit is reached (contract 12.49).
+3 the issue was already escalated or had its last repair round, 4 another browser card
+(`if-explorer` or `if-verifier`) is ready or running on the board, or the worker limit is
+reached (contract 12.49).
 
 The board is `--board`, else $ISSUE_FLOW_BOARD, else `board` in
 `.issue-flow.hermes.local.json`. $ISSUE_FLOW_HERMES_BIN names the hermes executable.
@@ -27,6 +28,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -68,6 +70,12 @@ SEEN_RE = re.compile(rf"({CARD_ID}):({'|'.join(CARD_STATUSES)}):(0|[1-9][0-9]*)"
 SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier", "if-auditor")
 SCRATCH_NAME_RE = re.compile(rf"card-([a-z0-9][a-z0-9_-]*)-({CARD_ID})")
 PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
+# Contract 12.110. The first line of a repair round, and the other comments that count as one.
+ROUND_RE = re.compile(r"repair round \d+ of \d+: ")
+ESCALATED_PREFIXES = ("escalated: ", "escalated to Opus: ")
+STEP_PREFIX = "worker moved to the standard tier: "
+OTHER_ROUND_PREFIXES = (*ESCALATED_PREFIXES, STEP_PREFIX)
+TEXT_SUFFIXES = (".md", ".txt", ".rst")
 # A test replaces both, so that no test sleeps.
 clock = time.monotonic
 pause = time.sleep
@@ -563,16 +571,173 @@ def require_status(data, card, allowed):
     return status
 
 
+def round_comments(ctx, issue, branch):
+    """Return the comments that count as a repair round, oldest first (contract 12.110).
+
+    `forge.comments` gives only the comments of people with write access.
+    """
+    found = [c for c in forge_call(forge.comments, ctx.project, issue,
+                                   ("repair round ", *OTHER_ROUND_PREFIXES))
+             if ROUND_RE.match(c["body"]) or c["body"].startswith(OTHER_ROUND_PREFIXES)]
+    # The issue of a fix worker is the tracking issue. It has the rounds of other workers, too.
+    if branch.startswith("fix/"):
+        return [c for c in found if f"branch: {branch}" in c["body"].splitlines()]
+    return found
+
+
+def other_provider(ctx, provider):
+    """Return (model, provider) of the provider that does not run the card, or None without one.
+
+    The provider None is the main one: such a card has no provider of its own.
+    """
+    if provider:
+        strong = ctx.setting("modelStrong")
+        return (strong, None) if strong else None
+    if ctx.setting("designWorker") is None:
+        return None
+    return ctx.other_vendor("designWorker", "rework")
+
+
+def refuse_round(ctx, step, issue, used, provider):
+    """Fail with exit code 3 when the issue has had its last round. Return the last number."""
+    limit = 3 if other_provider(ctx, provider) else 2
+    if used >= limit:
+        fail(step, f"#{issue} has had {used} of {limit} repair rounds; set status:needs-feedback "
+                   "and ask the operator", 3)
+    return limit
+
+
+def is_open_round(data, comment, k):
+    """Return True when `comment` is round `k` of this card and the card did not start again."""
+    if (not ROUND_RE.match(comment["body"])
+            or f"card: {data['task']['id']}" not in comment["body"].splitlines()):
+        return False
+    # `reopen-review` and `unblock` add a card comment with their reason, after a prefix.
+    started = re.compile(rf"(?:[A-Z ]+: )?repair round {k} of \d+")
+    return not any(started.fullmatch((c.get("body") or "").strip())
+                   for c in data.get("comments") or [])
+
+
 def cmd_rework(ctx, args):
+    """Start the next repair round, or with `--conflict` a run that is no round (12.110)."""
     data = ctx.show(args.card)
-    require_status(data, args.card, ("review",))
+    task = data["task"]
+    model, provider = task.get("model_override"), task.get("provider_override")
+    k, limit, resumed = 0, 0, False
+    allowed = ("review", "blocked")
+    if not args.conflict:
+        rounds = round_comments(ctx, args.issue, task.get("branch_name") or "")
+        resumed = bool(rounds) and is_open_round(data, rounds[-1], len(rounds))
+        k = len(rounds) + (not resumed)
+        if resumed and k > 2:
+            allowed += ("archived",)  # Round 3 archives the card before it makes the new one.
+    status = require_status(data, args.card, allowed)
+    if not args.conflict:
+        limit = refuse_round(ctx, "rework", args.issue, k - 1, provider)
     findings = read_text("findings", args.findings_file).strip()
     if len(findings) > COMMENT_LIMIT:
         fail("findings", f"{len(findings)} characters; the limit is {COMMENT_LIMIT}")
+    if k > 2:
+        return other_provider_round(ctx, args, task, k, limit, findings, resumed)
+    if status == "blocked":
+        require_profile(ctx, data, args.card, "rework")
+    # A card on another provider is on the strong model of that provider already.
+    target = ctx.model_for("strong", None) if k == 2 and not provider else model
     check_worker_limit(ctx, args.card)
+    if k and not resumed:
+        forge_call(forge.comment, ctx.project, args.issue, round_text(task, k, limit, target),
+                   once=True)
+    if target != model:
+        ctx.kanban("set-model", "set-model", args.card, target)
     ctx.card_comment(args.card, findings, data.get("comments"))
-    requeue(ctx, args.card, "review", "rework round")
-    return {"card": args.card, "issue": args.issue, "requeued": True}
+    requeue(ctx, args.card, status, f"repair round {k} of {limit}" if k else "merge conflict")
+    out = {"card": args.card, "issue": args.issue, "requeued": True}
+    return {**out, "round": k, "of": limit, "model": target, "provider": provider} if k else out
+
+
+def round_text(task, k, limit, model):
+    """Return the issue comment of a round. Its last lines tell a rerun from the next round."""
+    return (f"repair round {k} of {limit}: {model or 'the model of the profile'}\n\n"
+            f"card: {task['id']}\nbranch: {task.get('branch_name') or 'none'}")
+
+
+def refuse_unpushed(ctx, tree, branch, remote):
+    """Fail when the tree or the local branch has work that the remote branch does not have.
+
+    Return the tracking branch of the remote branch.
+    """
+    ref = f"refs/remotes/{remote}/{branch}"
+    ctx.git("rework", "fetch", "-q", remote, f"+refs/heads/{branch}:{ref}")
+    if tree.exists():
+        at = ["git", "-C", str(tree)]
+        # Another branch in the tree would stop this command after the archive.
+        current = run("rework", [*at, "branch", "--show-current"]).strip()
+        if current != branch:
+            fail("rework", f"the worktree {tree} is on {current or 'no branch'}, not on {branch}")
+        if run("rework", [*at, "status", "--porcelain"]).strip():
+            fail("rework", f"the worktree {tree} has changes that are not committed; "
+                           "commit and push them first")
+    if ctx.git_ok("show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
+        count = ctx.git("rework", "rev-list", "--count", f"refs/heads/{branch}", "--not", ref)
+        if count.strip() != "0":
+            fail("rework", f"the branch {branch} has {count.strip()} "
+                           f"{'commit' if count.strip() == '1' else 'commits'} not on {remote}; "
+                           "push first")
+    return ref
+
+
+def other_provider_round(ctx, args, task, k, limit, findings, resumed):
+    """Go on with a new card on the other provider. The branch and the pull request stay."""
+    branch = task.get("branch_name") or ""
+    if not branch.startswith(("issue/", "fix/")):
+        fail("rework", f"card {args.card} has the branch {branch or 'none'}, "
+                       "not the branch of a worker")
+    pr = forge_call(forge.pr_of_branch, ctx.project, branch)
+    if pr is None or pr["state"] != "OPEN":
+        fail("rework", f"branch {branch} has no open pull request")
+    model, provider = other_provider(ctx, task.get("provider_override"))
+    trace, name, key = "worker launched: ", f"worker_{args.issue}", f"if-issue:{args.issue}"
+    if branch.startswith("fix/"):
+        slug = branch.removeprefix(f"fix/{args.issue}-")
+        trace, name, key = f"fix {trace}", f"fix_{args.issue}_{slug}", f"if-fix:{args.issue}:{slug}"
+    mark = f"previousCard: {args.card}"
+    # A rerun must not make a second card, also when the first one is archived by now.
+    made = next((c for c in look(ctx, "rework").values()
+                 if mark in (c.get("body") or "").splitlines()), None) if resumed else None
+    if made and made["status"] in READY_STATUSES:
+        refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"))
+    if made:
+        card, path = made["id"], made.get("workspace_path")
+    else:
+        brief = (f"{(task.get('body') or '').strip()}\n\n"
+                 "This is not a first run. Continue the branch and its pull request.\n"
+                 f"repairRound: {k} of {limit}\npullRequest: #{pr['number']}\n{mark}\n"
+                 f"findings:\n{findings}\n")
+        if len(brief) > BODY_LIMIT:
+            fail("rework", f"the new brief has {len(brief)} characters; the limit is {BODY_LIMIT}; "
+                           f"shorten the findings or the body of card {args.card}")
+        tree = ctx.project / ".worktrees" / name
+        ref = refuse_unpushed(ctx, Path(task.get("workspace_path") or tree), branch, args.remote)
+        check_worker_limit(ctx, args.card)
+        if not resumed:
+            forge_call(forge.comment, ctx.project, args.issue, round_text(task, k, limit, model),
+                       once=True)
+        if task["status"] != "archived":
+            ctx.kanban("archive", "archive", args.card)
+        # Hermes removes the tree of an archived card when its work is on the remote.
+        path, _ = ctx.ensure_worktree(name, branch, ref, args.remote)
+        seconds = task.get("max_runtime_seconds")
+        with tempfile.TemporaryDirectory(prefix="cards-") as tmp:
+            body = Path(tmp) / "brief.md"
+            body.write_text(brief, encoding="utf-8")
+            card = ctx.create_card(
+                task.get("title") or f"#{args.issue}", "if-worker", f"worktree:{path}", str(body),
+                "issue-flow-worker", f"{key}:round{k}", model, branch=branch, provider=provider,
+                max_runtime=str(seconds) if seconds else None)
+    forge_call(forge.comment, ctx.project, args.issue, f"{trace}{card}", once=True)
+    return {"card": card, "issue": args.issue, "requeued": True, "round": k, "of": limit,
+            "model": model, "provider": provider, "previousCard": args.card, "branch": branch,
+            "pr": pr["number"], "worktree": path}
 
 
 def cmd_checkpoint(ctx, args):
@@ -599,9 +764,10 @@ def cmd_checkpoint(ctx, args):
 
 
 def cmd_escalate(ctx, args):
-    done = forge_call(forge.comments, ctx.project, args.issue,
-                      ("escalated: ", "escalated to Opus: "))
     data = ctx.show(args.card)
+    provider = data["task"].get("provider_override")
+    rounds = round_comments(ctx, args.issue, data["task"].get("branch_name") or "")
+    done = forge_call(forge.comments, ctx.project, args.issue, ESCALATED_PREFIXES)
     text = card_note("escalation", f"escalation: {args.reason}", args.findings_file)
     # A rerun after a failure part-way finds its own issue comment, and either no card comment
     # yet or this call's card comment as the newest one: the card is not requeued yet, because
@@ -616,6 +782,11 @@ def cmd_escalate(ctx, args):
     status = require_status(data, args.card, ("review", "blocked"))
     if status == "blocked":
         require_profile(ctx, data, args.card, "escalation")
+    if provider:
+        fail("escalation", f"the card {args.card} runs on {provider}; escalate sets a model of "
+                           "the main provider")
+    if not resumed:
+        refuse_round(ctx, "escalation", args.issue, len(rounds), provider)
     model = args.model or ctx.model_for("strong", None)
     check_worker_limit(ctx, args.card)
     forge_call(forge.comment, ctx.project, args.issue, f"escalated: {args.reason}", once=True)
@@ -641,8 +812,7 @@ def cmd_step_up(ctx, args):
     # `tier step: ` card comment, or that comment (this call's) is the card's newest.
     # Anything else with a model other than modelLight is not a light worker: exit 2.
     if model != light:
-        sent = forge_call(forge.comments, ctx.project, args.issue,
-                          ("worker moved to the standard tier: ",))
+        sent = forge_call(forge.comments, ctx.project, args.issue, (STEP_PREFIX,))
         cards = data.get("comments") or []
         stepped = [c for c in cards if (c.get("body") or "").startswith("tier step: ")]
         newest = (cards[-1].get("body") or "").strip() if cards else None
@@ -651,6 +821,10 @@ def cmd_step_up(ctx, args):
         if not resumed:
             raise CardsError(f"show: card {args.card} runs on {model or 'no model override'}, "
                              f"not modelLight", 2)
+    # The comment of this call is there already when an earlier try failed part-way.
+    used = [c for c in round_comments(ctx, args.issue, data["task"].get("branch_name") or "")
+            if c["body"].strip() != note]
+    refuse_round(ctx, "tier step", args.issue, len(used), data["task"].get("provider_override"))
     check_worker_limit(ctx, args.card)
     forge_call(forge.comment, ctx.project, args.issue, note, once=True)
     if model != standard:
@@ -807,16 +981,19 @@ def cmd_review_card(ctx, args):
             "model": model}
 
 
-def check_card_criteria(ctx, card, title, head):
-    """Return the number of criteria of a green check card of the commit `head`, else fail."""
+def check_card_criteria(ctx, card, titles, head):
+    """Return the number of criteria of a green check card of the commit `head`, else fail.
+
+    `titles` has each title that the card may have.
+    """
     data = ctx.show(card)
     task = data["task"]
     if task["status"] != "done":
         fail("merge", f"check card {card} is {task['status']}, not done", 2)
     if task.get("assignee") != "if-checker":
         fail("merge", f"check card {card} belongs to {task.get('assignee')}, not to if-checker")
-    if task.get("title") != title:
-        fail("merge", f'check card {card} is not "{title}"')
+    if task.get("title") not in titles:
+        fail("merge", f"check card {card} is not " + " or ".join(f'"{t}"' for t in titles))
     runs = data.get("runs") or []
     verdict = runs[-1].get("metadata") if runs else None
     if (not isinstance(verdict, dict) or not isinstance(verdict.get("headSha"), str)
@@ -848,6 +1025,48 @@ def check_conflict(ctx, pr, remote):
         fail("merge", detail[-1] if detail else "git merge-tree failed")
 
 
+def text_paths(ctx, base):
+    """Return the `textPaths` of the base branch, so that a member cannot add a path for itself."""
+    shown = ctx.git_ok("show", f"{base}:.issue-flow.hermes.json")
+    try:
+        paths = json.loads(shown.stdout).get("textPaths", [])
+    except (ValueError, AttributeError):
+        return []  # No file, or no JSON object: then no further file is a text.
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        fail("merge", "textPaths in .issue-flow.hermes.json is not a list of paths")
+    return paths
+
+
+def require_texts(ctx, pr, remote):
+    """Fail when the pull request changes a file that is no text (contract 12.110)."""
+    base = f"refs/remotes/{remote}/{pr['base']}"
+    ctx.git("merge", "fetch", "-q", remote, f"+refs/heads/{pr['base']}:{base}")
+    # The branch of a merged pull request can be gone. Its commit is here from the first run.
+    if ctx.git_ok("cat-file", "-e", f"{pr['headSha']}^{{commit}}").returncode != 0:
+        ctx.git("merge", "fetch", "-q", remote, f"refs/heads/{pr['branch']}")
+    named = text_paths(ctx, base)
+    # Without renames, a script that becomes a text still shows as a deleted script.
+    fields = ctx.git("merge", "diff", "--raw", "-z", "--no-renames",
+                     f"{base}...{pr['headSha']}").split("\0")
+    for info, name in zip(fields[::2], fields[1::2]):
+        # A link, a submodule and an executable file have another mode, whatever their name is.
+        plain = set(info.lstrip(":").split()[:2]) <= {"000000", "100644"}
+        settings = any(part.startswith(".issue-flow") for part in name.split("/"))
+        if settings or not plain or not (name.endswith(TEXT_SUFFIXES) or name in named):
+            fail("merge", f"{name} is no text, so this member needs the second check")
+
+
+def require_other_provider(ctx, check, worker, issue):
+    """Fail unless the one check ran on the provider that did not write the change."""
+    ran = ctx.show(check)["task"].get("provider_override")
+    if ran == worker.get("provider_override"):
+        fail("merge", f"the check {check} ran on {ran or 'the main provider'}, and so did the "
+                      "worker; use the check of the other provider")
+    if any(re.match(r"repair round 3 of ", c["body"])
+           for c in round_comments(ctx, issue, worker["branch_name"])):
+        fail("merge", "both providers wrote this member, so it needs the second check")
+
+
 def cmd_merge(ctx, args):
     """Merge one member with green checks on its head commit, then finish it (contract 12.26)."""
     n, number = args.issue, args.pr
@@ -875,13 +1094,18 @@ def cmd_merge(ctx, args):
         fail("merge", f"pull request #{number} goes into {pr['base']}, "
                       "not into an integration branch")
 
-    if ctx.setting("secondCheck") is not None and not args.check2:
-        fail("merge", "secondCheck is set; give --check2")
-    count = check_card_criteria(ctx, args.check, f"check #{n} @{head[:7]}", head)
+    first, second = f"check #{n} @{head[:7]}", f"check2 #{n} @{head[:7]}"
+    one = ctx.setting("secondCheck") is not None and not args.check2
+    if one:
+        require_texts(ctx, pr, args.remote)
+    # The one check of a member on the main provider is the card of `check --second`.
+    count = check_card_criteria(ctx, args.check, (first, second) if one else (first,), head)
+    if one:
+        require_other_provider(ctx, args.check, task, n)
     if args.check2:
-        second = check_card_criteria(ctx, args.check2, f"check2 #{n} @{head[:7]}", head)
-        if second != count:
-            fail("merge", f"the two checks have {count} and {second} criteria")
+        other = check_card_criteria(ctx, args.check2, (second,), head)
+        if other != count:
+            fail("merge", f"the two checks have {count} and {other} criteria")
 
     if not merged:
         check_conflict(ctx, pr, args.remote)
@@ -1204,7 +1428,8 @@ def build_parser():
     add("check", issue=req_int, head_sha=req, brief_file=req, tier={"choices": tiers}, model={},
         second={"action": "store_true"})
     add("check-verdict", issue=req_int, card=req, second={"action": "store_true"})
-    add("rework", issue=req_int, card=req, findings_file=req)
+    add("rework", issue=req_int, card=req, findings_file=req, conflict={"action": "store_true"},
+        remote={"default": "origin"})
     add("checkpoint", issue=req_int, card=req, remaining=req)
     add("escalate", issue=req_int, card=req, reason=req, findings_file={}, model={})
     add("step-up", issue=req_int, card=req, reason=req, findings_file={})
