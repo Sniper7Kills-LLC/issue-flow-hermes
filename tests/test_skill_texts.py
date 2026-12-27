@@ -991,8 +991,8 @@ class PmRunRulesTest(TextCase):
             "parts of that state.",
             "Before step 1, a fix worker repairs each finding that cannot wait.",
             "When the batch has one member, leave the audit out. When the members share no code "
-            "and do not call each other, leave it out, too. When the batch PR is open (step 1), say "
-            "on it what the audit found, or why you left it out.",
+            "and do not call each other, leave it out, too. When the batch PR is open, say on it "
+            "what the audit found, or why you left it out.",
         ])
         self.assertLess(self.gate.index(audit), self.gate.index("\n1. Open **one PR"))
         self.assert_rules(self.reference("batching.md", "## The audit of the parts"), [
@@ -1049,15 +1049,15 @@ class PmRunRulesTest(TextCase):
 
     def test_40_an_epic_with_open_steps_on_a_real_machine_stays_open(self):
         self.assert_rules(between(self.gate, "6. **Close member issues.**", "7. "), [
-            "**An epic with a criterion that only a real machine can show stays open.** It gets "
-            "`status:blocked`, and a comment lists the open steps.",
+            "**An epic with a criterion that only a real machine can show stays open**, with "
+            "`status:blocked` and a comment that lists the open steps.",
             "For a tracking issue that closes now, and for each member that you close by hand, use "
             "one command.",
         ])
         self.assertNotIn("Close the batch tracking issue", self.gate)
         self.assert_rules(self.skill, [
-            "An epic with sub-issues never becomes `status:ready`. When its last child is closed, "
-            "or when each open step has its result, do Stage C2 step 6 for the epic.",
+            "An epic with sub-issues never becomes `status:ready`. When its last child is closed or "
+            "each open step has its result, do Stage C2 step 6.",
             "The epic closes when its children do, except as Stage C2 step 6 says.",
         ])
         section = self.reference("batching.md", "## When a tracking issue closes")
@@ -1115,7 +1115,7 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.skill, "  **Standalone/hotfix (`ci: run`)",
                                   "  **Anything that goes back to the worker**"), [
             "**When this merge into dev closes the last open child of an epic, do C2 step 6 for the "
-            "epic, too.** Do it at once: Stage D uses the closed issue, and not the epic.",
+            "epic.** Do it at once: Stage D uses the closed issue, and not the epic.",
         ])
 
     def test_41_a_merge_waits_for_a_member_that_describes_what_comes_in(self):
@@ -1215,15 +1215,16 @@ class PmRunRulesTest(TextCase):
             "Before the batch PR is open, push no trigger: step 1 pushes it.",
             "- Then test each batch. In a repository with CI, start CI for all of the batches "
             "(step 1). Without CI, run the suite on each lower head, too (step 3).",
-            "When the repository has no CI and no deploy that a push starts, push nothing: nothing "
-            "would start. Otherwise, **the remedy is one clean subject-only empty commit",
+            "When the repository has no CI and no deploy that a push starts, push nothing. In each "
+            "other case, repair it. **The remedy is one clean subject-only empty commit",
             "After that, run steps 1 and 3 again on the new integration head.",
         ])
         self.assertNotIn("Then run the suite and CI on the new heads", self.gate)
         # A standalone pull request has a gate without CI, too.
         self.assert_rules(between(self.skill, "  **Standalone/hotfix (`ci: run`)",
                                   "  **Anything that goes back to the worker**"), [
-            "CI green for the head SHA (without CI, the suite run of C2 step 3 on that head)",
+            "In a repository without CI, the suite run of C2 step 3 on that head takes the place of "
+            "CI.",
         ])
         self.assert_rules(self.reference(
             "batching.md", "## Sub-merge gate checklist (PM, per member — Stage C1)"), [
@@ -1242,8 +1243,8 @@ class PmRunRulesTest(TextCase):
     def test_41_propose_only_leaves_the_merge_of_a_member_to_a_person(self):
         self.assert_rules(between(self.skill, "  3. **Authority gate.**", "  4. "), [
             "Under `review-all`, merge only after a human approving review lands",
-            "Under `propose-only`, merge nothing: a person merges the PR. Then run the command of "
-            "step 4. It does only the missing steps.",
+            "Under `propose-only`, a person merges the PR, and then the command of step 4 does only "
+            "the missing steps.",
         ])
 
     def test_41_each_way_to_complete_a_member_leads_to_the_trigger(self):

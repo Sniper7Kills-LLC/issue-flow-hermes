@@ -262,7 +262,9 @@ Batch complete = every member `status:batched` or terminally parked.
 - **More than one finished batch waits: stack them** before step 1 (SKILL.md Stage C2).
   Merge each integration branch into the next one. Run the suite once on the top one.
   In a repository with CI, then start CI for all of them. Without CI, run the suite on each lower
-  head, too. Each of these merges goes through a pull request with a
+  head, too.
+
+  Each of these merges goes through a pull request with a
   merge commit and the body `[skip ci]`. Merge the batches from the lowest up, and hold each
   batch above a held one. Merge a batch only when `git merge-tree --write-tree` gives
   exactly the tree that was tested. Otherwise test that batch again.
@@ -343,7 +345,7 @@ Batch complete = every member `status:batched` or terminally parked.
    token whatever the style (the fetch is not optional — the merge was server-side, so an
    unfetched tracking ref answers for the commit *before* it). A repository can compose
    merge-commit messages from the PR description too. When the repository has no CI and no deploy
-   that a push starts, push nothing. Otherwise, a suppressed head means no post-merge
+   that a push starts, push nothing. In each other case, repair it. A suppressed head means no post-merge
    run and no deploy: remedy with one clean subject-only empty commit on dev, **checked out
    by name and pushed** (not a rewrite of the merge commit), or start the deploy at the
    provider if dev is protected ([deploy.md](deploy.md)) — and re-anchor Stage D's
