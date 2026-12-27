@@ -9,6 +9,7 @@ imported by node against stub SDK modules (tests/fixtures/projects/desktop/) and
 test renderer; no Hermes app, gateway or network is involved.
 """
 
+import fcntl
 import importlib.util
 import json
 import os
@@ -18,15 +19,18 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 try:
-    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, \
+    from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, key_of, \
         RemoteBase
+    from tests.test_transfer import TransferBase
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
-    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase
+    from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase, key_of
+    from test_transfer import TransferBase
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
@@ -1027,7 +1031,9 @@ class RouterLayer(PluginBase):
         remote |= {("GET", "/projects/{slug}/parked/{card}"),       # contract 12.22
                    ("POST", "/projects/{slug}/parked/{card}/answer")}
         version = {("GET", "/version")}                             # contract 12.68
-        self.assertEqual(found, first_version | added | spec | pm | ideas | remote | version)
+        move = {("POST", "/projects/{slug}/transfer"), ("GET", "/projects/{slug}/transfer"),        # contract 12.91
+                ("GET", "/machines/{machine}/projects"), ("POST", "/projects/{slug}/owner")}
+        self.assertEqual(found, first_version | added | spec | pm | ideas | remote | version | move)
 
     def test_full_round_trip_over_http(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
@@ -1471,6 +1477,245 @@ class IdeaRouterLayer(IdeaFake):
             self.assertFalse(inspect.iscoroutinefunction(route.endpoint), route.path)
 
 
+class MoveRoutes(PluginBase):
+    """The four routes of contract 12.91. A stand-in for `subprocess.run` keeps the argument list and gives the answer."""
+
+    def setUp(self):
+        super().setUp()
+        self.runs, self.answer = [], (0, '{"ok": true}', "")
+
+        def run(argv, **kwargs):
+            self.assertEqual(argv[1:4], [str(SCRIPT), "--hermes-home", str(self.home)])
+            self.runs.append((argv[4:], kwargs["timeout"]))
+            return subprocess.CompletedProcess(argv, *self.answer)
+
+        patcher = mock.patch.object(self.api.subprocess, "run", side_effect=run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def both(self, method, path, body=None):
+        """[(status, JSON)] of the route: through `dispatch`, and through the router over HTTP."""
+        if self.api.router is None or not router_available():
+            self.skipTest("fastapi or httpx is not importable in this interpreter")
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        app.include_router(self.api.router)
+        over_http = TestClient(app).request(method, path, json=body)
+        return [self.api.dispatch(method, path, body), (over_http.status_code, over_http.json())]
+
+    def test_the_argument_list_and_the_time_limit_of_each_route(self):
+        move = ["transfer", "--slug", "widgets"]
+        for method, path, body, args, limit in (
+                ("POST", "/projects/widgets/transfer", {"to": "thebeast"}, [*move, "--to", "thebeast", "--dry-run"], 2000),
+                ("POST", "/projects/widgets/transfer", {"from": "The-Beast_2.lan"},
+                 [*move, "--from", "The-Beast_2.lan", "--dry-run"], 2000),
+                ("POST", "/projects/widgets/transfer", {"to": "thebeast", "dryRun": True},
+                 [*move, "--to", "thebeast", "--dry-run"], 2000),
+                ("POST", "/projects/widgets/transfer", {"to": "thebeast", "dryRun": False},
+                 [*move, "--to", "thebeast"], 5400),
+                ("POST", "/projects/widgets/transfer", {"from": "thebeast", "dryRun": False},
+                 [*move, "--from", "thebeast"], 5400),
+                # Contract 12.106.
+                ("POST", "/projects/widgets/transfer", {"to": "thebeast", "dryRun": False, "continue": False},
+                 [*move, "--to", "thebeast"], 5400),
+                ("POST", "/projects/widgets/transfer",
+                 {"to": "thebeast", "dryRun": False, "continue": True, "run": "9f86d081884c7d65"},
+                 [*move, "--to", "thebeast", "--continue", "--run", "9f86d081884c7d65"], 5400),
+                ("POST", "/projects/widgets/transfer", {"from": "thebeast", "continue": True, "run": "9f86d081884c7d65"},
+                 [*move, "--from", "thebeast", "--continue", "--run", "9f86d081884c7d65", "--dry-run"], 2000),
+                ("GET", "/projects/widgets/transfer", None, ["transfer-status", "--slug", "widgets"], 120),
+                ("GET", "/machines/thebeast/projects", None, ["machine-projects", "--machine", "thebeast"], 120),
+                ("POST", "/projects/widgets/owner", {"owner": "thebeast"},
+                 ["set", "--slug", "widgets", "--owner", "thebeast"], 600)):
+            with self.subTest(method=method, path=path, body=body):
+                self.runs.clear()
+                self.assertEqual(self.both(method, path, body), [(200, {"ok": True})] * 2)
+                self.assertEqual(self.runs, [(args, limit)] * 2)
+
+    def test_the_time_limit_is_longer_than_the_steps(self):
+        seconds = 900           # TRANSFER_SECONDS of projects.py, for one call of the other machine
+        self.assertIn(f"\nTRANSFER_SECONDS = {seconds} ", SCRIPT.read_text())
+        self.assertGreater(self.api.TRANSFER_TIMEOUT, 5 * seconds, "two reads, push, take and release")
+        self.assertGreater(self.api.TRANSFER_LOOK_TIMEOUT, 2 * seconds)
+
+    def test_each_400_before_any_process(self):
+        one, dry = "give exactly one of to and from", "dryRun is not valid: true or false"
+        for path, body, detail in (
+                ("/projects/Bad/transfer", {"to": "thebeast"}, "slug 'Bad' is not valid"),
+                ("/projects/widgets/transfer", {}, one),
+                ("/projects/widgets/transfer", {"dryRun": False}, one),
+                ("/projects/widgets/transfer", {"to": "a", "from": "b", "dryRun": False}, one),
+                ("/projects/widgets/transfer", {"to": "a", "from": None}, one),
+                ("/projects/widgets/transfer", {"to": "a", "dest": "/x", "dryRun": False}, "unknown field 'dest'"),
+                ("/projects/widgets/transfer", {"from": "a", "as": "x", "dryRun": False}, "unknown field 'as'"),
+                ("/projects/widgets/transfer", {"to": "a b"}, "to 'a b' is not valid"),
+                ("/projects/widgets/transfer", {"to": None}, "to None is not valid"),
+                ("/projects/widgets/transfer", {"from": "-oProxyCommand=x"}, "from '-oProxyCommand=x' is not valid"),
+                *(("/projects/widgets/transfer", {"to": "a", "dryRun": value}, dry) for value in (None, 0, "false", [])),
+                *(("/projects/widgets/transfer", {"to": "a", "dryRun": False, "continue": value},
+                   "continue is not valid: true or false") for value in (None, 1, "true", [])),
+                *(("/projects/widgets/transfer", {"to": "a", "dryRun": False, "continue": True, "run": value},
+                   f"run {value!r} is not valid")
+                  for value in (None, 7, "", "9f86d081884c7d6", "9f86d081884c7d650", "9F86D081884C7D65", "9f86d081884c7d65\n", "--dry-run")),
+                *(("/projects/widgets/transfer", {"to": "a", "dryRun": False, "run": "9f86d081884c7d65", **more},
+                   "run goes with continue") for more in ({}, {"continue": False})),
+                *(("/projects/widgets/transfer", {**way, "continue": True, **more}, "continue needs run")
+                  for way in ({"to": "a"}, {"from": "a"}) for more in ({}, {"dryRun": True}, {"dryRun": False})),
+                ("/projects/Bad/owner", {"owner": "thebeast"}, "slug 'Bad' is not valid"),
+                ("/projects/widgets/owner", {}, "owner None is not valid"),
+                ("/projects/widgets/owner", {"owner": "local"}, "owner 'local' is not valid: name another machine"),
+                ("/projects/widgets/owner", {"owner": "a b"}, "owner 'a b' is not valid"),
+                ("/projects/widgets/owner", {"owner": "a", "client": "x"}, "unknown field 'client'")):
+            with self.subTest(path=path, body=body):
+                self.assertEqual(self.both("POST", path, body), [(400, {"detail": detail})] * 2)
+        self.assertEqual(self.both("GET", "/projects/Bad/transfer"), [(400, {"detail": "slug 'Bad' is not valid"})] * 2)
+        self.assertEqual(self.both("GET", "/machines/-x/projects"), [(400, {"detail": "machine '-x' is not valid"})] * 2)
+        # `dispatch` takes a name as it stands in the path. HTTP decodes it first.
+        self.assertEqual(self.both("GET", "/machines/a%20b/projects"), [
+            (400, {"detail": "machine 'a%20b' is not valid"}), (400, {"detail": "machine 'a b' is not valid"})])
+        self.assertEqual(self.runs, [])
+
+    def test_a_body_that_is_no_json_object(self):
+        for path, function in (("/projects/widgets/transfer", self.api.transfer_project),
+                               ("/projects/widgets/owner", self.api.set_project_owner)):
+            for body in (None, [], "to", 7):
+                with self.subTest(path=path, body=body):
+                    err = self.error(function, "widgets", body)
+                    self.assertEqual((err.status, err.detail), (400, "the request body must be a JSON object"))
+                    called, over_http = self.both("POST", path, body)
+                    self.assertEqual(called, (422, {"detail": "body: a JSON object is required"}))
+                    self.assertEqual((over_http[0], over_http[1]["detail"][0]["loc"]), (422, ["body"]))
+        self.assertEqual(self.runs, [])
+
+    def check(self, body, message, status):
+        line = "projects.py: " + message
+        self.answer = (1, "", line + "\n")
+        with self.subTest(body=body, message=message):
+            self.assertEqual(self.both("POST", "/projects/widgets/transfer", body), [(status, {"detail": line})] * 2)
+
+    def test_the_status_of_each_refusal(self):
+        never = "a transfer never pushes a branch that pull requests merge into"
+        # Some paths and names hold the words of other rules.
+        for message, status in (
+                ("a transfer of project 'widgets' runs already", 409),
+                ("project 'widgets' is not owned by the source machine; its owner there is 'x'", 409),
+                ("these cards are running or can start: t_a, t_b; wait for them or block them first", 409),
+                ("these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the "
+                 "source machine first", 409),
+                ("these cards are in todo and Hermes starts them when their parents are done: t_a; archive them on the "
+                 "source machine first", 409),
+                ("the clone at /x/is not valid pushes origin to another address than it reads: https://h/a/b; remove "
+                 "remote.origin.pushurl first", 409),
+                ("branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch", 409),
+                (f"branch dev is ahead of origin/dev by 1 commit(s); {never}", 409),
+                (f"branch dev is not on origin and holds 1 commit(s) that origin lacks; {never}", 409),
+                ("branch issue/5-x and origin/issue/5-x have diverged; settle that first", 409),
+                ("origin of /x/is not valid names no default branch", 409),
+                ("project 'widgets' on the target is another project", 409),
+                ("project 'widgets' on the target is owned by 'x'; the source gave it away before", 409),
+                ("the projects.py on machine 'thebeast' is too old for a transfer; install this version there first", 502),
+                ("machine 'thebeast' gave no answer: the key is not valid", 502),
+                ("no saved SSH machine 'thebeast' on this host", 503),
+                ("no project with slug 'widgets' on the source machine", 404)):
+            for way in ("to", "from"):
+                for more in ({}, {"dryRun": False}):
+                    self.check({way: "thebeast", **more}, message, status)
+
+    def test_a_failed_step_is_a_502_for_the_other_machine_and_a_500_for_this_one(self):
+        for step, side in (("push", "source"), ("take", "target"), ("release", "source")):
+            # The reason holds the words of other rules.
+            for reason in ("boom", "the slug is not valid, it already exists", "machine 'thebeast' gave no answer: x"):
+                message = f"step {step} failed on the {side} machine: {reason}; run the same command again to continue"
+                other = {"source": "from", "target": "to"}[side]
+                for way in ("to", "from"):
+                    self.check({way: "thebeast", "dryRun": False}, message, 502 if way == other else 500)
+
+    def test_the_status_of_the_other_routes(self):
+        for method, path, body, message, status in (
+                ("GET", "/machines/aibox/projects", None, "no saved SSH machine 'aibox' on this host", 503),
+                ("POST", "/projects/widgets/owner", {"owner": "x"}, "no project with slug 'widgets'", 404)):
+            line = "projects.py: " + message
+            self.answer = (1, "", line + "\n")
+            self.assertEqual(self.both(method, path, body), [(status, {"detail": line})] * 2)
+
+
+class MoveOverRpc(PluginBase, TransferBase):
+    """The real projects.py and two homes behind the routes of contract 12.91."""
+
+    both = MoveRoutes.both
+
+    def setUp(self):
+        super().setUp()
+        if self.api.router is None:
+            self.skipTest("fastapi is not importable in this interpreter")
+
+    def test_the_move_goes_on_when_the_page_goes_away(self):
+        self.begin("to")
+        call = {"method": "POST", "path": "/projects/widgets/transfer", "body": {"to": "thebeast"}, "wait": 20}
+        looked = self.api.rpc_call(call)
+        self.assertEqual((looked["status"], looked["body"]["dryRun"]), (200, True))
+        self.assertEqual(self.api.dispatch("GET", "/projects/widgets/transfer"),
+                         (200, {"slug": "widgets", "state": "none"}))
+        self.assertEqual(self.entry(self.here)["owner"], "local")
+        # The page asks once, does not wait, and never fetches the answer of its job.
+        first = self.api.rpc_call({**call, "body": {"to": "thebeast", "dryRun": False}, "wait": 0})
+        self.assertIs(first["done"], False)
+        deadline = time.monotonic() + 120
+        while (state := self.api.dispatch("GET", "/projects/widgets/transfer")[1])["state"] in ("none", "running"):
+            self.assertLess(time.monotonic(), deadline, state)
+            time.sleep(0.1)
+        self.assertEqual((state["state"], state["result"]), ("done", self.expected()))
+        self.assert_moved()
+
+    def test_continue_on_the_page_keeps_the_options_of_a_move_from_a_shell(self):
+        """Contract 12.106."""
+        self.begin("from")
+        self.copy = self.tmp / "chosen"
+        self.edit_state(self.target, fail=["boards create"])
+        self.fails(*self.args, "--dest", str(self.copy))
+        self.edit_state(self.target, fail=[])
+        status, state = self.api.dispatch("GET", "/projects/widgets/transfer")
+        self.assertEqual((status, state["state"], state["dest"], state["as"]), (200, "failed", str(self.copy), "laptop"))
+        # The report on the screen can be of another run than the file. Then nothing moves.
+        go_on = {"from": "thebeast", "dryRun": False, "continue": True}
+        self.assertEqual(self.api.dispatch("POST", "/projects/widgets/transfer", {**go_on, "run": "0" * 16}),
+                         (409, {"detail": "projects.py: another move of widgets ran in the meantime, so nothing was moved"}))
+        self.assertEqual(self.api.dispatch("GET", "/projects/widgets/transfer"), (200, state))
+        status, out = self.api.dispatch("POST", "/projects/widgets/transfer", {**go_on, "run": state["run"]})
+        self.assertEqual((status, out["target"]["path"]), (200, str(self.copy)))
+        self.assert_moved()
+
+    def test_the_owner_route_names_the_other_machine(self):
+        self.begin("to")
+        status, body = self.api.dispatch("POST", "/projects/widgets/owner", {"owner": "thebeast"})
+        self.assertEqual((status, body["project"]["owner"], self.entry(self.here)["owner"]), (200, "thebeast", "thebeast"))
+
+    def test_a_change_during_a_move_is_a_409(self):
+        """Contract 12.95: the real projects.py looks at the lock of the move."""
+        self.begin("to")
+        lock = self.home / "issue-flow" / "transfer-widgets.lock"
+        lock.write_text("")
+        before, line = self.photo(), "projects.py: a transfer of project 'widgets' runs already"
+        with open(lock) as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            for method, path, body in (
+                    ("DELETE", "/projects/widgets", None),
+                    ("PATCH", "/projects/widgets", {"client": "globex"}),
+                    ("PATCH", "/projects/widgets", {"discordChannel": CHANNEL2}),
+                    ("PATCH", "/projects/widgets", {"notifyTarget": "telegram:9"}),
+                    ("POST", "/projects/widgets/owner", {"owner": "thebeast"})):
+                with self.subTest(method=method, body=body):
+                    self.assertEqual(self.both(method, path, body), [(409, {"detail": line})] * 2)
+                    self.assertEqual(self.photo(), before)
+
+    def test_the_projects_of_the_other_machine(self):
+        self.begin("from")
+        self.assertEqual(self.api.dispatch("GET", "/machines/thebeast/projects"), (200, {
+            "machine": "thebeast", "ok": True, "error": None, "projects": [
+                {"slug": "widgets", "owned": True, "key": key_of("gitea", "", str(self.origin.parent), "widgets", "if-widgets")}]}))
+
+
 class Manifest(unittest.TestCase):
     """Against the manifest reference in extending-the-dashboard.md."""
 
@@ -1492,8 +1737,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.6.1")
-        self.assertIn('\nversion: "0.6.1"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.7.0")
+        self.assertIn('\nversion: "0.7.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -1576,15 +1821,16 @@ class DashboardOwner(unittest.TestCase):
                      "discordChannel": None, "forge": {"type": "github", "owner": "acme", "repo": slug},
                      "cards": {"ready": 2}}, **more)
 
-    def show(self, *projects, versions=(None,)):
+    def show(self, *projects, versions=(None,), usage=None, machines=()):
         driver = ROOT / "tests" / "fixtures" / "projects" / "dashboard" / "driver.js"
         r = subprocess.run(["node", str(driver), str(DASH / "dist" / "index.js"), json.dumps(projects),
-                            json.dumps(versions)], capture_output=True, text=True, timeout=60)
+                            json.dumps(versions), json.dumps(usage), json.dumps(machines)],
+                           capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         return json.loads(r.stdout)
 
     def shown(self, slug, name=None, counts="ready 2", actions="Edit channel Usage Remove", buttons=None):
-        return {"cells": [name or slug, f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
+        return {"cells": [name or slug + " Runs on this machine", f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
                 "buttons": self.BUTTONS if buttons is None else buttons}
 
     def test_a_project_of_another_owner_has_its_name_only(self):
@@ -1595,10 +1841,37 @@ class DashboardOwner(unittest.TestCase):
         ], "lines": [self.LINE]}])
         self.assertNotIn("Next step", out["text"])
 
-    def test_a_page_with_local_projects_only_is_as_before(self):
+    def test_a_saved_machine_adds_the_move_sentence_without_a_move_button(self):
+        out = self.show(self.row("widgets"), machines=[{"id": "thebeast", "label": "The Beast"}])
+        self.assertEqual(out["tables"], [{"rows": [self.shown("widgets")], "lines": [
+            self.LINE + " To move a project, open the Projects page of the desktop app or the Webapp."]}])
+
+    def test_local_projects_without_a_saved_machine_have_no_note(self):
         out = self.show(self.row("widgets", owner="local"), self.row("older", cards=None))
         self.assertEqual(out["tables"], [{"rows": [
             self.shown("widgets"), self.shown("older", counts="unavailable")], "lines": []}])
+
+    def test_a_client_named_as_a_member_of_an_object_is_shown(self):
+        """Contract 12.102: a name from outside is a name like each other one."""
+        out = self.show(self.row("widgets"), self.row("gadgets", client="constructor"),
+                        self.row("gizmos", client="__proto__"), self.row("cogs", client="toString"))
+        self.assertEqual(out["tables"], [{"rows": [self.shown(slug)], "lines": []}
+                                         for slug in ("gizmos", "widgets", "gadgets", "cogs")])
+        cards = out["loads"][0]["blocks"][1:]
+        for card, title in zip(cards, ("__proto__ (1) ", "acme (1) ", "constructor (1) ", "toString (1) "), strict=True):
+            self.assertTrue(card["text"].startswith(title), card)
+
+    def test_a_status_and_a_role_named_as_a_member_of_an_object_are_shown(self):
+        """Contract 12.102: the counts of the cards and the usage of the roles."""
+        counts = {"toString": 3, "constructor": 1, "__proto__": 2}
+        role = {"runs": 1, "requests": 2, "inputTokens": 3, "outputTokens": 4, "costUsd": 5}
+        report = {"board": "if-widgets", "total": dict(role, missing=0),
+                  "byRole": {name: dict(role, runs=runs) for name, runs in counts.items()}}
+        out = self.show(self.row("widgets", cards=counts), usage=report)
+        self.assertEqual(out["tables"], [{"rows": [
+            self.shown("widgets", counts="__proto__ 2 constructor 1 toString 3")], "lines": []}])
+        self.assertEqual(out["usage"], [[[name, str(counts[name]), "2", "3", "4", "$5.00"]
+                                         for name in ("__proto__", "constructor", "toString")]])
 
     def test_the_version_and_the_notices(self):
         """Contract 12.68: the notices stand between the head of the page and the list, the line at its foot."""
@@ -1606,7 +1879,7 @@ class DashboardOwner(unittest.TestCase):
         self.assertEqual(len(loads), len(VERSION_ANSWERS))
         for number, (load, answer, notices) in enumerate(zip(loads, VERSION_ANSWERS, VERSION_NOTICES, strict=True)):
             with self.subTest(answer):
-                self.assertEqual(load["asked"], ["/version", "/projects?cards=false", "/projects?cards=true"])
+                self.assertEqual(load["asked"], ["/version", "/machines", "/projects?cards=false", "/projects?cards=true"])
                 head, *shown, table = load["blocks"][:len(notices) + 2]
                 self.assertEqual((head["type"], table["type"]), ("Card", "Card"))
                 self.assertTrue(head["text"].startswith("Projects Refresh "), head)
@@ -1643,7 +1916,7 @@ class Bundle(unittest.TestCase):
         self.assertTrue(paths)
         self.assertIn('var API = "/api/plugins/issue-flow-projects";', self.js)
         for path in paths:
-            self.assertTrue(path.startswith("/projects") or path == "/version", path)
+            self.assertTrue(path.startswith("/projects") or path in ("/version", "/machines"), path)
 
     @unittest.skipUnless(shutil.which("node"), "node is not on PATH: the syntax check is skipped")
     def test_node_check(self):
@@ -1698,6 +1971,10 @@ class Bundle(unittest.TestCase):
         self.assertLessEqual(set(out["used"]["utils"]), SDK_UTILS)
         self.assertIn("SDK.fetchJSON(", self.js)
         self.assertIn("Card", out["used"]["components"])
+
+    def test_the_project_table_scrolls_inside_a_narrow_page(self):
+        self.assertTrue('className: "ifp-projects-scroll"' in self.js)
+        self.assertRegex(self.css, r"\.ifp-projects-scroll\s*\{[^}]*overflow-x: auto;")
 
     def test_style_uses_theme_variables_for_colours(self):
         self.assertIn("var(--color-border)", self.css)
@@ -1858,6 +2135,8 @@ class DesktopHalf(unittest.TestCase):
             seen.add((method, path))
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
                                 ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
+                                ("POST", "/projects/{}/transfer"), ("GET", "/projects/{}/transfer"),
+                                ("POST", "/projects/{}/owner"), ("GET", "/machines/{}/projects"),
                                 ("GET", "/projects/{}/remote"), ("GET", "/projects/{}/parked/{}"),
                                 ("POST", "/projects/{}/parked/{}/answer"),
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),
@@ -1934,12 +2213,24 @@ class DesktopHalf(unittest.TestCase):
         self.check_idea_challenger()
         self.check_transport()
         self.check_version()
+        self.check_move_table()
         self.assertEqual(self.sc["ownership"], {
-            "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": 0},
-            "remote": {"buttons": ["Spec"], "next": False, "owner": 1},
+            "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": ["Runs on this machine"]},
+            "remote": {"buttons": ["Spec"], "next": False, "owner": ["Runs on thebeast"]},
         })
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
+
+    def check_move_table(self):
+        """Contract 12.96: the driver asserted each case of the table. This says that no row was left out, here and in the contract."""
+        rows = {str(n) for n in range(1, 23)} | {"6a"}
+        self.assertEqual(set(self.sc["moveTable"]), rows)
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        section = contract.split("\n### 12.96 ", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(set(re.findall(r"(?m)^\| (\d+a?) \|", section)), rows)
+        # Contract 12.106 has the cases on the identity of a project. Each name is in its section.
+        section = contract.split("\n### 12.106 ", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc["identity"])
 
     def check_version(self):
         """Contract 12.68: the notices stand between the head of the panel and the list, the line at its foot."""
@@ -2599,7 +2890,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["projectsTabs"], [["Ideas", False], ["Projects", True], ["Clients", False]])
         self.assertEqual(t["clientsTabs"], [["Ideas", False], ["Projects", False], ["Clients", True]])
         self.assertEqual(t["panelsProjects"], [["ifp-panel-ideas", "none"], ["ifp-panel-projects", "flex"], ["ifp-panel-clients", "none"]])
-        self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (0, 0, 0), "a tab change starts no request")
+        self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (4, 0, 4),
+                         "Projects reads the saved machines and the last move of its three projects each time")
         self.assertEqual(t["toIdeas"], [["GET", "/ideas/one"], ["GET", "/ideas/two"]], "except the state reads of the Ideas tab, when it shows")
         self.assertEqual(t["readsWhileHidden"], 0, "no state read while the Ideas tab is not shown")
         self.assertEqual(t["readsAfterShown"], ["/ideas/one", "/ideas/two"])
@@ -2786,11 +3078,15 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(steps["mounted"]["calls"][0][:2], ["GET", "/clients/full"])
         self.assertEqual([c[1] for c in steps["mounted"]["calls"]], ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version"])
         self.assertIn("Loading the registry", steps["mounted"]["text"])
+        for label in ("mounted", "registry", "counts"):    # the sentence at the top of the tab (contract 12.98)
+            self.assertIn("Registry, boards and Discord channels of issue-flow. Cards by status come from each board.",
+                          steps[label]["text"])
+            self.assertNotIn("up to a minute", steps[label]["text"])
         for label in ("registry", "registry-later"):       # registry visible, counts still being read
             text = steps[label]["text"]
             self.assertEqual([c[1] for c in steps[label]["calls"]],
                              ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version", "/projects?cards=true", "/discord/channels",
-                              "/projects/widgets/pm-session", "/projects/gadgets/pm-session", "/projects/zed/pm-session"])
+                              "/machines", *(f"/projects/{slug}/{what}" for slug in ("widgets", "gadgets", "zed") for what in ("transfer", "pm-session"))])
             self.assertNotIn("Loading card counts", text, "the row text says it; the header does not repeat it")
             for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
                          "if-widgets", "123456789012345678"):
@@ -3037,8 +3333,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(n["lookupsBeforeRegistry"], 0, "after the registry, not with it")
         self.assertEqual(n["afterRegistry"], [["GET", "/projects?cards=false", None, 60000], ["GET", "/projects?cards=true", None, 200000],
                                               ["GET", "/discord/channels", None, 130000],
-                                              ["GET", "/projects/widgets/pm-session", None, 60000],
-                                              ["GET", "/projects/gadgets/pm-session", None, 60000]])
+                                              *(["GET", f"/projects/{slug}/{what}", None, ms] for slug in ("widgets", "gadgets")
+                                                for what, ms in (("transfer", 200000), ("pm-session", 60000)))])
         self.assertTrue(n["idsWhileLoading"])
         self.assertTrue(n["listDone"], "the list does not wait for the names")
         self.assertEqual(n["titled"], [["#widgets", "600000000000000002"]], "#name, the id as title")

@@ -689,10 +689,27 @@ python3 $P discord channels
 
 ### Two machines
 
-A project has one owner: the machine whose PM and board work on it. `projects.py transfer` moves
-a project to another machine. One machine runs the whole transfer and reaches the other one over
-SSH. The other machine needs no key. The names below are examples: `thebeast` is the other
-machine, `widgets` is the project.
+A project has one owner: the machine whose PM and board work on it. Open **Projects** in the
+desktop app or the Webapp. Each row names the machine. The web dashboard only shows the name.
+In these examples, the other machine is `thebeast` and the project is `widgets`.
+
+After setup (below), use the page on the machine with the saved SSH connection. Only that machine needs a key.
+
+- **Two owners:** If both machines claim `widgets`, check which PM must work on it. The page has two controls:
+  - **It runs on thebeast** names that machine as owner after you confirm. This does not move the files.
+    Restart the gateway of this machine if the page says so.
+  - **It runs here** takes the project from `thebeast`. It first shows the preview of that move. The preview also
+    shows which values of the entry here will change. When that move is done, only this machine counts as owner.
+- **Move:** Choose **Move to another machine** and select the destination. For the return trip, choose
+  **Bring to this machine**. Select **Show what will happen**. Check the branches and the files, commits
+  and cards that stay behind. The new machine gets a new board. Copy files such as `.env` separately.
+  Choose **Move the project**, then **Confirm**.
+- **Check the result:** You can close the page during the move. Open it again to see the current step.
+  If the move ended while the page was closed, the page shows the result, its time, the warnings and the
+  gateways to restart. They stay there until you choose **Close**.
+  If the connection is lost, the move can still run. The page says so and asks again.
+  If the move stops, fix the problem and choose **Continue**. After the handover, restart the gateways
+  that the page names, in the order shown. To undo a finished move, move the project back.
 
 Before the first transfer, do these steps in this order.
 
@@ -708,7 +725,8 @@ Before the first transfer, do these steps in this order.
    `projects.py` on the other machine, `transfer` stops.
 
 2. **A project that was moved by hand.** Do this after step 1 and before the first transfer. On
-   the machine that does not run the project any more, run these commands. Run `set` once for each
+   the machine that does not run the project any more, use **It runs on thebeast** if the connection is ready.
+   Otherwise use these commands. Run `set` once for each
    such project. `<machine>` is the id of the machine that runs the project now:
 
    ```bash
@@ -751,7 +769,7 @@ Before the first transfer, do these steps in this order.
    python3 $P settings set --key discord.guildId --value <server id>
    ```
 
-5. **Look first, then transfer.** Run these commands on the machine that calls:
+5. **Look first, then transfer.** Use the page as above or run these commands on the machine that calls:
 
    ```bash
    P=~/.hermes/issue-flow/projects.py
@@ -763,8 +781,14 @@ Before the first transfer, do these steps in this order.
 
    `remote-status` refuses a project of this machine. When the other machine owns no project yet, leave
    it out: the `--dry-run` tests the connection too. After the transfer it shows `widgets`. After a
-   failure, run the same `transfer` command again. The output lists under `left` what stays behind:
-   files without a commit and open cards.
+   failure, run the same `transfer` command again. You can also give it `--continue` without `--dest` and `--as`: it then takes
+   the values of the run that failed or stopped. **Continue** on the page does the same in the report of such a run. With `--run` and
+   the `run` of `transfer-status`, `--continue` moves nothing when another move ran after that one. The output lists under `left` what stays behind:
+   files without a commit and open cards. It lists under `replaces` the client, the channel and the notify target
+   that the transfer writes over on the target. During a transfer, `set` and `remove` of the project are
+   refused on this machine. `python3 $P transfer-status --slug widgets` shows the step of a transfer
+   that runs, or how the last one ended. `python3 $P machine-projects --machine thebeast` lists the projects in
+   the registry of the other machine and says which of them it owns.
 
 6. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
    Until then, both machines can answer in the Discord channel. The machine that gave the project away then ignores this
@@ -820,6 +844,9 @@ cannot check that, so look at the log and the card.
 
 To stop it, run `hermes -p planner plugins disable issue-flow-oversight`, remove the link and restart the
 gateway.
+
+When the plugin goes away with an uninstall, disable it before. After the uninstall the command fails, because Hermes
+disables only a plugin that is there. The uninstall then names each link to the removed folder and removes none.
 
 ### The scripts
 

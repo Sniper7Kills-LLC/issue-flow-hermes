@@ -41,6 +41,11 @@
     return value === null || value === undefined || value === "" ? "-" : String(value);
   }
 
+  // A copy without a prototype: a name from outside, such as `constructor`, finds no inherited member (contract 12.102).
+  function named(values) {
+    return Object.assign(Object.create(null), values);
+  }
+
   function Field(props) {
     return h("div", { className: "ifp-field" },
       h(C.Label, { htmlFor: props.id }, props.label),
@@ -125,12 +130,12 @@
   }
 
   function CardCounts(props) {
-    var cards = props.cards;
     // The board of a project on another machine is not read here.
     if (props.owner) return h("span", { className: "text-muted-foreground" }, "on " + props.owner);
-    if (cards === null || cards === undefined) {
+    if (props.cards === null || props.cards === undefined) {
       return h("span", { className: "text-muted-foreground" }, "unavailable");
     }
+    var cards = named(props.cards);
     var names = Object.keys(cards).sort();
     if (!names.length) return h("span", { className: "text-muted-foreground" }, "no cards");
     return h("div", { className: "ifp-badges" }, names.map(function (name) {
@@ -141,7 +146,8 @@
   function UsagePanel(props) {
     var report = props.report;
     var total = report.total || {};
-    var roles = Object.keys(report.byRole || {}).sort();
+    var byRole = named(report.byRole);
+    var roles = Object.keys(byRole).sort();
     function money(value) { return "$" + Number(value || 0).toFixed(2); }
     return h("div", { className: "ifp-panel" },
       h("div", { className: "ifp-row" },
@@ -157,7 +163,7 @@
             return h("th", { key: name }, name);
           }))),
         h("tbody", null, roles.map(function (role) {
-          var row = report.byRole[role];
+          var row = byRole[role];
           return h("tr", { key: role },
             h("td", null, role), h("td", null, row.runs), h("td", null, row.requests),
             h("td", null, row.inputTokens), h("td", null, row.outputTokens), h("td", null, money(row.costUsd)));
@@ -231,7 +237,7 @@
     return h(React.Fragment, null,
       h("tr", null,
         h("td", null, h("div", { className: "ifp-row" }, h("strong", null, p.slug),
-          owner ? h(C.Badge, null, "Runs on " + owner) : null)),
+          h(C.Badge, null, "Runs on " + (owner || "this machine")))),
         h("td", null,
           h("div", null, forge.owner ? forge.type + " " + forge.owner + "/" + forge.repo : "-"),
           h("div", { className: "ifp-mono text-muted-foreground" }, p.path)),
@@ -248,18 +254,19 @@
     return h(C.Card, null,
       h(C.CardHeader, null, h(C.CardTitle, null, props.client + " (" + props.projects.length + ")")),
       h(C.CardContent, null,
-        h("table", { className: "ifp-table" },
+        h("div", { className: "ifp-projects-scroll" }, h("table", { className: "ifp-table" },
           h("thead", null, h("tr", null,
             ["Project", "Repository", "Board", "Cards by status", "Discord channel", ""].map(function (name, i) {
               return h("th", { key: i }, name);
             }))),
           h("tbody", null, props.projects.map(function (p) {
             return h(ProjectRow, { key: p.slug, project: p, onChanged: props.onChanged });
-          }))),
-        props.projects.some(otherOwner)
+          })))),
+        props.hasMachine || props.projects.some(otherOwner)
           ? h("p", { className: "text-sm text-muted-foreground" },
               "A project that runs on another machine is shown here only by name. Open the Projects page of the " +
-              "desktop app or the Webapp for its status.")
+              "desktop app or the Webapp for its status." +
+              (props.hasMachine ? " To move a project, open the Projects page of the desktop app or the Webapp." : ""))
           : null));
   }
 
@@ -288,12 +295,16 @@
     var ld = useState(true), loading = ld[0], setLoading = ld[1];
     var ad = useState(false), adding = ad[0], setAdding = ad[1];
     var ve = useState(null), version = ve[0], setVersion = ve[1];     // GET /version, or null
+    var ma = useState(false), hasMachine = ma[0], setHasMachine = ma[1];
 
     var load = useCallback(function () {
       // Once for each load, never in a loop. An older backend answers 404: then the page shows nothing (contract 12.68).
       request("/version").then(setVersion, function () { setVersion(null); });
+      request("/machines").then(function (data) {
+        setHasMachine(Array.isArray(data.machines) && data.machines.length > 0);
+      }, function () { setHasMachine(false); });
       setLoading(true);
-      // First the registry alone (fast), then again with the card counts (one `hermes` call per board).
+      // First the registry alone (fast), then again with the card counts (the script reads each board, contract 12.98).
       request("/projects?cards=false").then(function (quick) {
         setProjects(quick.projects);
         setError("");
@@ -309,7 +320,7 @@
 
     useEffect(function () { load(); }, [load]);
 
-    var groups = {};
+    var groups = named();
     (projects || []).forEach(function (p) {
       (groups[p.client] = groups[p.client] || []).push(p);
     });
@@ -337,7 +348,7 @@
             h("p", { className: "text-sm text-muted-foreground" }, "No project yet. Use Add project.")))
         : null,
       clients.map(function (client) {
-        return h(ClientTable, { key: client, client: client, projects: groups[client], onChanged: load });
+        return h(ClientTable, { key: client, client: client, projects: groups[client], hasMachine: hasMachine, onChanged: load });
       }),
       footOf(version)
         ? h("p", { className: "text-sm text-muted-foreground" }, footOf(version)) : null);

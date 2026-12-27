@@ -18,6 +18,12 @@ that another machine owns, read over SSH, and its PM digest).
 Two more (contract 12.22): GET /projects/{slug}/parked/{card} maps to `parked show`; POST
 /projects/{slug}/parked/{card}/answer (body {"text": "..."}) maps to `parked answer`.
 
+Four more (contract 12.91): POST /projects/{slug}/transfer (body {"to": id} or {"from": id}, "dryRun", "continue" and
+"run") maps to `transfer`, with --dry-run unless the body says `"dryRun": false`, with --continue for `"continue": true`,
+and with --run for the "run" that must stand beside it (contract 12.106); GET /projects/{slug}/transfer maps to `transfer-status`;
+GET /machines/{machine}/projects maps to `machine-projects`; POST /projects/{slug}/owner (body {"owner": id}) maps to
+`set --owner`.
+
 Two more (contract 12.11: POST /ideas/{slug}/restart, POST /ideas/{slug}/wake) map to `idea restart|wake`; POST /ideas/{slug}/members
 (contract 12.14.5, body {"add": [...], "remove": [...]}) maps to `idea members`. Every `idea` command
 but `idea list` gets a gateway ticket from one kept `hermes gateway tickets --serve` child (class TicketServer) and receives it
@@ -73,14 +79,28 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 BOARD = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 CHANNEL = re.compile(r"^[0-9]{17,20}$")
 MACHINE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+RUN = re.compile(r"^[0-9a-f]{16}\Z")     # one run of `transfer` (contract 12.106)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
-LIST_TIMEOUT = 180       # `list --cards` starts `hermes` once for each board
+LIST_TIMEOUT = 180       # `list --cards` starts `hermes` for each board whose file cannot answer (contract 12.98)
 SCRIPT_TIMEOUT = 600     # add may clone a repository
 USAGE_TIMEOUT = 600
 IDEA_ADD_TIMEOUT = 180   # idea add makes five gateway connections
 TICKET_WAIT = 10         # seconds to wait for one answer line of the ticket server (contract 12.11.9)
 IDEA_KICKOFF_MAX = 8000
 QUICK_TIMEOUT = 120      # settings, clients, one Discord or GitHub lookup
+TRANSFER_LOOK_TIMEOUT = 2000     # a dry run: two reads, and projects.py gives the other machine 900 seconds for each
+TRANSFER_TIMEOUT = 5400  # two reads and three more steps of 900 seconds, and time to spare
+# A step that failed (contract 12.23). The group is the side.
+FAILED_STEP = re.compile(r"projects\.py: step (?:push|take|release) failed on the (source|target) machine: ")
+# The refusals of a move (contract 12.23). `is too old` is not here: it stays a 502 (contract 12.35).
+MOVE_REFUSED = re.compile(
+    r"projects\.py: (a transfer of project '[^']*' runs already$|"
+    r"another move of \S+ ran in the meantime, so nothing was moved$|"
+    r"project '[^']*' is not owned by the source machine; |project '[^']*' on the target is (another project$|owned by )|"
+    r"these cards are (running or can start|in review and Hermes can start them|"
+    r"in todo and Hermes starts them when their parents are done): |"
+    r"the clone at .* pushes origin to another address than it reads: |origin of .* names no default branch$|"
+    r"branch \S+ (is ahead of origin/|is not on origin and holds |and origin/\S+ have diverged; ))")
 COMMENT_PAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 COMMENT_SECTION = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 COMMENT_ID = re.compile(r"^c-[0-9a-f]{10}(-[0-9]+)?$")
@@ -155,6 +175,12 @@ def status_for(message):
     if re.match(r"projects\.py: (machine '[^']*' gave no answer: |the projects\.py on machine '[^']*' is too old )",
                 message):
         return 502
+    # Before the other rules: the reason of a step and the path of a clone can hold any words. The route of the move
+    # knows which side is the other machine, and it makes a 502 of a step that failed there.
+    if FAILED_STEP.match(message):
+        return 500
+    if MOVE_REFUSED.match(message):
+        return 409
     # The hand-off (contracts 12.31 and 12.32). A reason of `git` or `gh` and a layout can hold any words, too.
     if re.search(r"; \d+ of \d+ repositories are done; run the same command again to continue$", message):
         return 500
@@ -169,8 +195,6 @@ def status_for(message):
                 r": \S+ is (the repository of the project '|\w+, but the layout says )|"
                 r": (git|the clone at .*) reads another repository than \S+: |"
                 r": the slug '[^']*' belongs to another project|: the path .* belongs to the project '", message):
-        return 409
-    if re.match(r"projects\.py: project '[^']*' on the target is (another project$|owned by )", message):
         return 409
     if re.match(r"projects\.py: no repository named .* in the layout$", message):
         return 400
@@ -931,6 +955,66 @@ def list_machines():
     return projects_cli(["machines"], QUICK_TIMEOUT)
 
 
+# ---- a move between two machines (contract 12.91) ----------------------------------------------
+
+def need_fields(body, *names):
+    body = need_body(body)
+    unknown = set(body) - set(names)
+    if unknown:
+        raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
+    return body
+
+
+def transfer_project(slug, body):
+    """POST /projects/{slug}/transfer, body {"to": id} or {"from": id}, "dryRun", "continue" and "run" (contract 12.106).
+
+    Only `"dryRun": false` moves."""
+    slug, body = need_name(slug, "slug"), need_fields(body, "to", "from", "dryRun", "continue", "run")
+    dry_run, go_on = body.get("dryRun", True), body.get("continue", False)
+    for name, value in (("dryRun", dry_run), ("continue", go_on)):
+        if not isinstance(value, bool):
+            raise PluginError(400, f"{name} is not valid: true or false")
+    if ("to" in body) == ("from" in body):
+        raise PluginError(400, "give exactly one of to and from")
+    if "run" in body and not go_on:
+        raise PluginError(400, "run goes with continue")
+    if go_on and "run" not in body:
+        # Without it, the command could take the options of a run that the operator did not see.
+        raise PluginError(400, "continue needs run")
+    way = "to" if "to" in body else "from"
+    args = ["transfer", "--slug", slug, f"--{way}", need_name(body[way], way, MACHINE)]
+    if go_on:
+        args += ["--continue", "--run", need_name(body["run"], "run", RUN)]
+    if dry_run:
+        return projects_cli([*args, "--dry-run"], TRANSFER_LOOK_TIMEOUT)
+    try:
+        return projects_cli(args, TRANSFER_TIMEOUT)
+    except PluginError as error:
+        failed = FAILED_STEP.match(error.detail)
+        if failed and failed.group(1) == ("target" if way == "to" else "source"):
+            raise PluginError(502, error.detail)        # the side of the other machine
+        raise
+
+
+def get_transfer(slug):
+    """GET /projects/{slug}/transfer: the state of the last move of the project."""
+    return projects_cli(["transfer-status", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
+
+
+def machine_projects(machine):
+    """GET /machines/{machine}/projects: the slugs in the registry of a saved machine."""
+    return projects_cli(["machine-projects", "--machine", need_name(machine, "machine", MACHINE)], QUICK_TIMEOUT)
+
+
+def set_project_owner(slug, body):
+    """POST /projects/{slug}/owner, body {"owner": id}: name another machine as the owner."""
+    slug, body = need_name(slug, "slug"), need_fields(body, "owner")
+    owner = need_name(body.get("owner"), "owner", MACHINE)
+    if owner == "local":        # this would bind the channel here, and two machines would own the project
+        raise PluginError(400, "owner 'local' is not valid: name another machine")
+    return projects_cli(["set", "--slug", slug, "--owner", owner])
+
+
 # ---- the version in use (contract 12.68) -------------------------------------------------------
 
 def python_files():
@@ -1057,6 +1141,22 @@ else:
     @router.get("/machines")
     def route_machines():
         return _call(list_machines)
+
+    @router.get("/machines/{machine}/projects")
+    def route_machine_projects(machine: str):
+        return _call(machine_projects, machine)
+
+    @router.get("/projects/{slug}/transfer")
+    def route_transfer_status(slug: str):
+        return _call(get_transfer, slug)
+
+    @router.post("/projects/{slug}/transfer")
+    def route_transfer(slug: str, body: dict):
+        return _call(transfer_project, slug, body)
+
+    @router.post("/projects/{slug}/owner")
+    def route_owner(slug: str, body: dict):
+        return _call(set_project_owner, slug, body)
 
     @router.get("/version")
     def route_version():
