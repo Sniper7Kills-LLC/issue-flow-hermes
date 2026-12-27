@@ -40,8 +40,8 @@ if argv[0] == "config":
     # `config get [--json] KEY`, `config set KEY VALUE`, `config unset KEY`.
     # Keys set through the CLI live in $HERMES_HOME/fake-config.json ({dotted key: value}); a get also
     # reads what projects.py wrote into config.yaml as text: the one-line channel prompt
-    # (`    '<id>': "<JSON string>"`) and discord.free_response_channels (a scalar, a flow list or a
-    # block list). A value that starts with [ or { is parsed as JSON, true/false as booleans, anything
+    # (`    '<id>': "<JSON string>"`) and discord.free_response_channels and discord.ignored_channels (each a
+    # scalar, a flow list or a block list). A value that starts with [ or { is parsed as JSON, true/false as booleans, anything
     # else is a string (as the real CLI does). state["ignore_set"] = [keys]: `set` of that key is
     # accepted and does nothing (a read-back that differs). The real YAML reader is the oracle in
     # RealHermesConfig (tests/test_projects.py).
@@ -63,10 +63,11 @@ if argv[0] == "config":
         if m:
             hit = re.search(r"^\s+['\"]?" + m.group(1) + r"['\"]?:\s*(\".*\")\s*$", text, re.M)
             return (True, json.loads(hit.group(1))) if hit else (False, None)
-        if key == "discord.free_response_channels":
+        listed = re.match(r"discord\.(free_response_channels|ignored_channels)$", key)
+        if listed:
             lines = text.split("\n")
             for n, line in enumerate(lines):
-                hit = re.match(r"^(\s+)free_response_channels:\s*(.*?)\s*(#.*)?$", line)
+                hit = re.match(r"^(\s+)" + listed.group(1) + r":\s*(.*?)\s*(#.*)?$", line)
                 if not hit:
                     continue
                 rest = hit.group(2)
@@ -83,6 +84,8 @@ if argv[0] == "config":
                         continue
                     items.append(dash.group(1).strip("'\""))
                 return True, items
+        if key == "discord.free_response_channels":
+            return True, ""         # the default of Hermes: `config get` prints it for a key that no file sets
         return False, None
 
     if op == "get":
