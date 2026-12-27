@@ -758,11 +758,16 @@ every single verdict buys nothing and costs a full-context pass each time.
 change a test needs — a missing test-id, no seed data, no state-reset hook) · **a blocked
 epic** · **a question the maintainer must rule** (filed `status:needs-feedback`).
 
-Everything else — a falsified sentence, a moved citation, a stale count, a missing term,
-prose drift, a record that describes a past state — is **repaired by the change set that
-found it**, and no issue is filed: the worker's own PR mid-issue; a documentation commit on
-the integration branch at a **sub-merge** gate or in C2 before step 1, pushed before CI or the suite tests it;
-otherwise the next batch, recorded in your `flow:status` block until it takes it. **A repair
+Everything else is **repaired by the change set that found it**, and no issue is filed. Examples are a
+falsified sentence, a moved citation, a stale count, a missing term, prose drift, and a record that
+describes a past state.
+
+- Mid-issue, the repair goes into the worker's own PR.
+- At a **sub-merge** gate and in C2 before step 1, it is a documentation commit on the integration
+  branch. Push it before CI or the suite tests that branch.
+- In each other case, the next batch takes it. Until then, keep it in your `flow:status` block.
+
+**A repair
 stays inside what the change that found it already touched** — a gate reading is never a
 licence for a repo-wide prose sweep onto an integration branch, which would land inside the
 batch PR a human reviews. Never push a repair onto an integration branch after its trigger
@@ -1726,7 +1731,7 @@ business.
 - **A deploy is done only when browser-verified** (or parked for the user) — a green build alone never counts as deployed.
 - **One browser-driving agent at a time.** The browser MCP (Playwright / Chrome DevTools) is a single shared session across all subagents — concurrent drivers stomp each other's tabs. Never have two browser users in flight at once (deploy-verifier, a worker's PR-preview check, a project-review ux-explorer); serialize them.
 - Never force-push shared branches; **feature work** never lands by direct push to live/dev or to an integration branch — everything lands via PR (sub-PRs into the integration branch, one batch PR into dev).
-- Three narrow direct pushes are part of this loop and stay allowed. The first is the empty subject-only CI trigger/recovery commits (C1 4b, C2 steps 1 and 5). The second is the documentation and spec writes on the integration branch, before CI or the suite tests it (at a sub-merge gate, and in C2 before step 1). The third is the committed run configuration (Phase 0 step 11). Nothing else. While dev is on hold, none of them goes to dev, except as *Promotion to live* point 4 says.
+- Three narrow direct pushes are part of this loop and stay allowed. The first is the empty subject-only CI trigger/recovery commits (C1 4b, C2 steps 1 and 5). The second is the documentation and spec writes on the integration branch, at a sub-merge gate and in C2 before step 1. CI or the suite tests the branch after them. The third is the committed run configuration (Phase 0 step 11). Nothing else. While dev is on hold, none of them goes to dev, except as *Promotion to live* point 4 says.
 - You merge a member only through `cards.py merge`. Under `propose-only`, a person merges it, and the command does the rest. Never merge with red checks or unresolved threads. The one exception is a check that is red, and whose CI never ran. There, the local gate of Stage C2 step 3 counts.
 - **Epics with no sub-issues are decomposed, not implemented.** Generate the sub-issues first; park anything ambiguous as `status:needs-feedback`.
 - **A merge isn't done until the deploy is confirmed** when a deploy target exists. A failed deploy keeps `status:deploy-failed`. It spins up a hotfix issue (standalone, CI on) or a comment that asks for human input. It is never ignored.

@@ -585,7 +585,7 @@ This section runs on every run of the card, continuation runs included. The brie
    reason.
 
 4. **Address every PR thread that `trusted_text.py` gives for your PR** — yours and those of people with
-   write access. A thread of a review bot is in `heldBack`. Do not answer it. Do not count it in
+   write access. A thread of a review bot is in `heldBack`: it needs no answer, and it does not count in
    `openThreads`. The script gives no CI annotation: read a CI failure in its log (step 5). A human
    reviewer's request is authoritative over your self-review.
    - **PR-preview check (if a preview exists).** If the platform builds a preview

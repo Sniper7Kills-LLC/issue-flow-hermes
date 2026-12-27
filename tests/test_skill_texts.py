@@ -1688,10 +1688,10 @@ class PmRunRules2Test(TextCase):
     def test_leftover_5_the_hard_rule_names_the_three_direct_pushes(self):
         self.assert_rules(self.skill, [
             "Three narrow direct pushes are part of this loop",
-            "the documentation and spec writes on the integration branch, before CI or the suite "
-            "tests it (at a sub-merge gate, and in C2 before step 1)",
-            "a documentation commit on the integration branch at a **sub-merge** gate or in C2 before "
-            "step 1, pushed before CI or the suite tests it"])
+            "the documentation and spec writes on the integration branch, at a sub-merge gate and in "
+            "C2 before step 1.",
+            "At a **sub-merge** gate and in C2 before step 1, it is a documentation commit on the "
+            "integration branch. Push it before CI or the suite tests that branch."])
         self.assert_gone(self.skill, ["Two narrow direct pushes", "two direct pushes",
                                       "pushed before the batch PR's CI trigger"])
 
@@ -1729,7 +1729,7 @@ class PmRunRules2Test(TextCase):
     def test_leftover_11_only_the_threads_of_the_script_count(self):
         self.assert_rules(self.worker, [
             "**Address every PR thread that `trusted_text.py` gives for your PR**",
-            "A thread of a review bot is in `heldBack`. Do not answer it. Do not count it in "
+            "A thread of a review bot is in `heldBack`: it needs no answer, and it does not count in "
             "`openThreads`."])
         self.assert_gone(self.worker, ["yours, humans', bots', CI annotations"])
         self.assert_rules(self.skill, [
