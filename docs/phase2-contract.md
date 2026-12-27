@@ -12012,8 +12012,8 @@ to count the cards. `REMOTE_BOARD` did the same on the other machine. The board 
 **What reads the file.** `list --cards`, `list --parked` and `show` for a board of this machine, and `remote-status` on the other machine
 (`REMOTE_BOARD`, in the same one SSH call). The function is `board_file_rows`. `REMOTE_BOARD` holds its source, so both machines run the same code.
 
-**What keeps the command.** Each check that decides whether something may happen: `transfer`, `update` (`running_cards`, which calls
-`local_cards`), `set`, `remove` (`open_cards`) and the parked cards.
+**What keeps the command.** Each check that decides whether something may happen: `transfer` (`open_cards`) and `update` (`running_cards`, which
+calls `local_cards`). `parked show` and `parked answer` read their card with the command too.
 
 **The file.**
 
