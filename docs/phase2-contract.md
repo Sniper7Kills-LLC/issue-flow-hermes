@@ -13622,7 +13622,8 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
   same reason. So an older tier step with the same reason counts.
 - No comment on the card decides. Hermes writes the comment `UNBLOCK: <reason>` before it unblocks the card
   (`hermes_cli/kanban.py`, `_commented`). So the comment is there also after an `unblock` that failed.
-- A card that is `ready` or `running` has started. `rework` and `step-up` then exit 2, and so does `escalate`.
+- A card that is `ready` or `running` has started. `rework` and `step-up` then exit 2. `escalate` exits 2 for `ready`, and 3 for
+  `running`.
 - When another command starts the card after a failure, the round still counts. But the card then runs without the model of the
   round. So the PM runs the same command again, and no other one.
 - An `escalated:` or `worker moved to the standard tier:` comment of an older version has no `runs:` line. It is never open.
