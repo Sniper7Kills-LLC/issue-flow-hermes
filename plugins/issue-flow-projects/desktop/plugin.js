@@ -2488,15 +2488,17 @@ function useMoves(api, load, alive, registry, machines) {
     return request.more ? ask(id, true) : answer
   }
   // The page has read the list of machines. `forced`: after `Refresh`, and then the newer request takes the place of one that runs
-  // (12.96). Else a machine that answers now, or did so a moment ago, is not asked again (12.99).
+  // (12.96). Else a machine that answers now, or did so a moment ago, is not asked again (12.99). A move that runs changes the
+  // owners, so each return to the tab asks then.
   function askAll(forced) {
     const saved = list.current
     if (!saved) return
     setAnswers(old => old.filter(a => saved.some(m => m.id === a.machine)))
     asks.current.forEach((last, id) => { if (!last.open && !saved.some(m => m.id === id)) asks.current.delete(id) })
+    const always = forced || states.all().some(isOpen)
     for (const { id } of saved) {
       const last = asks.current.get(id)
-      if (forced || !last || !(last.open || isRecent(last.at))) ask(id)
+      if (always || !last || !(last.open || isRecent(last.at))) ask(id)
     }
   }
 
@@ -2804,7 +2806,7 @@ function GoneCard({ draft, close }) {
     div(S.row, sbtn('Close', close)))
 }
 
-function ParkedCard({ card, slug, owner, api, drafts, onSend, onSent }) {
+function ParkedCard({ card, slug, owner, api, drafts, onSend, onSent, onRefused }) {
   const [detail, setDetail] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -2835,7 +2837,10 @@ function ParkedCard({ card, slug, owner, api, drafts, onSend, onSent }) {
         keep({})
       }
     } catch (err) {
-      if (send) keep({ sending: false })
+      if (send) {
+        keep({ sending: false })
+        onRefused() // the card can be done already, or the answer can be there after a lost connection
+      }
       setError(messageOf(err, QUICK_MS))
     } finally {
       asking.current = false
@@ -2881,10 +2886,11 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
     if (digestOpen) visitSource(digest, forced)
   })
 
+  const readBoardAgain = () => api.sources.changed(boardKey(slug, owner))
   function onSent(id) {
     setSent(true)
     api.sources.edit(boardKey(slug, owner), old => ({ ...old, cards: old.cards.filter(card => card.id !== id) }))
-    api.sources.changed(boardKey(slug, owner))
+    readBoardAgain()
   }
   // The browser reports each change of `open`, also the one that this page made.
   function toggleDigest(open) {
@@ -2906,7 +2912,7 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
     div(moving ? { display: 'none' } : S.group,
       sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
       parked.length ? span(S.title, 'Waiting for you') : null,
-      ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, owner, api, drafts, onSend: () => setSent(false), onSent })),
+      ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, owner, api, drafts, onSend: () => setSent(false), onSent, onRefused: readBoardAgain })),
       ...goneDrafts(drafts, slug, owner, report).map(draft =>
         h(GoneCard, { key: 'gone:' + draftKey(draft), draft, close: () => drafts.drop(draftKey(draft)) })),
       report ? div(S.row, h(CardCounts, { cards: report.counts })) : null,
@@ -3444,6 +3450,9 @@ function ProjectsPage({ api }) {
         ? span(S.quiet, selected ? (loading ? 'Loading the registry…' : 'Project ' + selected + ' is not in the registry. Select Show all projects.')
           : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
+      // An open answer of a project that is not in the registry any more has no row.
+      ...(projects ? drafts.all().filter(d => !d.sending && !projects.some(p => p.slug === d.slug)) : []).map(draft =>
+        h('div', { key: 'gone:' + draftKey(draft), style: S.box }, span(S.quiet, draft.slug), h(GoneCard, { draft, close: () => drafts.drop(draftKey(draft)) }))),
       ...names.map(client => h(ClientTable, { key: client, client, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
         active: tab === 'projects', stamp: refreshes, moves, drafts, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
       ...moves.answers.filter(r => !r.ok).map(r => h('div', { key: r.machine, style: S.quiet },

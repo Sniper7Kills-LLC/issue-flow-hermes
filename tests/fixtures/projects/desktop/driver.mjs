@@ -2429,6 +2429,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       await fail(h, show + '/answer', new Error('Cannot send.'))
       assert.equal(val(id), text)
       assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'Cannot send.')
+      await reply(h, path, board) // the page looks whether the card is still there
+      assert.deepEqual([val(id), textOf(findAll('div', n => n.props.role === 'alert')[0])], [text, 'Cannot send.'])
     }
     const send = button('Send answer').props.onClick
     const start = h.calls.length
@@ -3684,6 +3686,257 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await open(worldOf('local', file(out_, 'push', 'failed'), { lab: true }, { machines: list }))
     is([at('push', 'failed'), BACK, PUSH(HERE), T2('lab')], [CONTINUE, CLOSE])
   }
+}
+
+// Contract 12.99: the last good answer of each source, and what happens to it. No case waits: `time` is the clock of the page.
+{
+  const { default: assert } = await import('node:assert/strict')
+  const clock = Date.now
+  let time = Date.parse('2026-12-27T10:00:00Z')
+  Date.now = () => time
+  const said = () => new Date(time).toISOString().replace('.000Z', 'Z')
+  const LIST = '/projects?cards=true', QUICK = '/projects?cards=false', MACHINES = '/machines', NAMES = '/discord/channels'
+  const BOARD = '/projects/gadgets/remote?digest=false', DIGEST = '/projects/gadgets/digest'
+  const OWNS = '/machines/lab/projects', MOVES = ['/projects/widgets/transfer', '/projects/gadgets/transfer']
+  const every = [LIST, MACHINES, NAMES, BOARD, DIGEST, OWNS, ...MOVES].sort()
+  const card = { id: 't_1', title: 'OPS: Choose', parked: 'OPS', status: 'blocked', createdAt: null }
+  const show = '/projects/gadgets/parked/t_1', field = 'ifp-answer-gadgets-t_1', GONE = 'This card is not open any more.'
+  const local = n => w('widgets', 'acme', { discordChannel: '600000000000000002', cards: { todo: n } })
+  const remote = { ...w('gadgets', 'acme', { owner: 'lab' }), cards: null }
+  // Each answer holds a number, so a case sees which one is on the page. `other` replaces the answer of some paths.
+  const answerOf = (path, n, other) => path in other ? other[path] : ({
+    [LIST]: { projects: [local(n), remote] }, [MACHINES]: { machines: [{ id: 'lab', label: 'Lab' }] },
+    [NAMES]: { ...CHANNELS, channels: [{ id: '600000000000000002', name: 'room-' + n, category: null, boundTo: 'widgets' }] },
+    [BOARD]: { slug: 'gadgets', owner: 'lab', ok: true, error: null, fetchedAt: said(), counts: { blocked: n }, cards: [card], digest: null, digestError: null },
+    [DIGEST]: { slug: 'gadgets', digest: { text: 'Digest ' + n, url: 'none', updatedAt: 'then' } },
+    [OWNS]: { machine: 'lab', ok: true, projects: [{ slug: 'gadgets', owned: true }], error: null }
+  })[path] || (MOVES.includes(path) ? { slug: path.split('/')[2], state: 'none' } : { clients: CLIENTS, settings: SETTINGS, ideas: [], session: null })
+  const serve = async (h, n = 1, held = [], other = {}) => {
+    for (let round = 0; round < 20; round++) {
+      const open = h.calls.filter(c => !c.done && c.options.method === 'GET' && !held.includes(c.path))
+      if (!open.length) return
+      open.forEach(c => c.resolve(answerOf(c.path, n, other)))
+      await settle()
+    }
+    throw new Error('the page asks without an end')
+  }
+  const toggle = async open => { findAll('details')[0].props.onToggle({ currentTarget: { open } }); render(); await settle() }
+  const open = async (held = [], other = {}, digest = false) => {
+    startTab = 'projects'
+    const h = makeCtx(); mountRoot(h); await serve(h, 1, held, other)
+    if (digest) { await toggle(true); await serve(h, 1, held, other) }
+    return h
+  }
+  const since = (h, from) => h.calls.slice(from).map(c => c.path).filter(p => every.includes(p) || p === QUICK).sort()
+  const flat = text => text.replace(/\s+/g, ' ').trim()
+  const head = () => /Refresh (.*?) ?Add project/.exec(pageText())[1]
+  const row = () => flat(textOf(findAll('div', n => n.kids.some(k => k.tag === 'details'))[0]))
+  const digestText = () => flat(textOf(findAll('details')[0]))
+  const titleOf = start => findAll('span', n => textOf(n).startsWith(start)).map(n => n.props.title)
+
+  // ---- the table: each row for each source ----
+  const boardText = (n, state, read) => `Waiting for you OPS: Choose blocked · age unknown blocked ${n}${state} ${read ? `Read at ${read} ` : ''}PM digest`
+  const lost = new Error('It broke.')
+  const sources = {
+    list: { path: LIST, says: () => head(), error: 'It broke.', has: n => pageText().includes('todo ' + n),
+      fail: async h => { await fail(h, LIST, lost); await fail(h, QUICK, lost) } },
+    machines: { path: MACHINES, says: () => head(), name: 'Machines: ', error: 'The list of machines could not be read.', again: 'The list of machines could not be read. ',
+      reason: 'It broke.', has: () => hasButton('Move to another machine') },
+    'channel names': { path: NAMES, says: () => head(), name: 'Channel names: ', error: 'Channel names: It broke.', again: 'Channel names: ',
+      has: n => pageText().includes('#room-' + n) },
+    board: { path: BOARD, error: 'lab did not answer: offline', has: n => row().includes('blocked ' + n),
+      fail: h => reply(h, BOARD, { ok: false, error: 'offline', counts: null, cards: [], fetchedAt: said() }) },
+    'board, no answer of the backend': { path: BOARD, error: 'lab did not answer: It broke.', has: n => row().includes('blocked ' + n) },
+    digest: { path: DIGEST, error: 'PM digest: gh failed: boom', has: n => digestText().includes('Digest ' + n),
+      fail: h => fail(h, DIGEST, new Error('502: {"detail":"projects.py: no digest: gh failed: boom"}')) }
+  }
+  out.scenarios.sources = []
+  for (const [name, { path, says, name: label = '', error, again = '', reason = error, has, fail: broken = h => fail(h, path, lost) }] of Object.entries(sources)) {
+    const h = await open([path], {}, path === DIGEST)
+    const seen = []
+    // The text of the state alone, without the answer and without `Read at`.
+    const state = says || (path === DIGEST ? () => digestText().replace(/^PM digest ?/, '').replace(/^then Digest \d ?/, '')
+      : () => row().replace(/^Waiting .* blocked \d ?/, '').replace(/ ?PM digest$/, '').replace(/ ?Read at \S+$/, ''))
+    const is = (number, text, answer) => {
+      assert.equal(state(), text, name + ', row ' + number)
+      for (const n of [1, 2]) if (path !== MACHINES || answer === null) assert.equal(has(n), n === answer, `${name}, row ${number}, answer ${n}`)
+      if (path === MACHINES && answer !== null) assert.ok(has())
+      seen.push(number)
+    }
+    const calls = () => h.calls.filter(c => c.path === path).length
+    is(1, label + 'loading…', null)
+    await broken(h); is(2, error + ' Retry', null)
+    const from = calls(), retry = button('Retry').props.onClick
+    retry(); retry(); render(); await settle()
+    assert.equal(calls(), from + 1, 'a read that runs is not started a second time')
+    is(1, label + 'loading…', null)
+    const first = said()
+    await serve(h, 1); is(3, '', 1)
+    if (path === BOARD) assert.equal(row(), boardText(1, '', first))
+    time += 40000; await click('Refresh'); await serve(h, 1, [path])
+    is(4, label + 'Updating', 1)
+    if (path === BOARD) assert.equal(row(), boardText(1, ' Updating', first))
+    time += 1000; await broken(h); is(5, `${again}Offline. Last checked ${first}. Retry`, 1)
+    if (path === BOARD) assert.equal(row(), boardText(1, ` Offline. Last checked ${first}. Retry`, ''))
+    assert.deepEqual(titleOf('Offline.'), [reason.replace(/^Channel names: /, '')], 'the reason is in the title')
+    await click('Retry'); is(4, label + 'Updating', 1)
+    await serve(h, 2); is(3, '', 2)
+    out.scenarios.sources.push([name, seen])
+  }
+
+  {
+    // The list with the counts fails, and the one without them works. A count that the page knows stays, and no unknown one is a 0.
+    const h = await open([LIST]), added = w('fresh', 'acme')
+    const text = 'Card counts could not be read: It broke.', quick = { [QUICK]: { projects: [{ ...local(0), cards: undefined }, remote, added] } }
+    await fail(h, LIST, lost); await serve(h, 1, [], quick)
+    assert.equal(head(), text + ' Retry'); assert.ok(pageText().includes('widgets') && pageText().includes('unavailable') && !pageText().includes('todo'))
+    await click('Retry'); await serve(h, 3); assert.ok(pageText().includes('todo 3')); const checked = said()
+    time += 1000; await click('Refresh'); await serve(h, 3, [LIST]); await fail(h, LIST, lost); await serve(h, 3, [], quick)
+    assert.equal(head(), `Offline. Last checked ${checked}. Retry`); assert.deepEqual(titleOf('Offline.'), [text])
+    assert.ok(pageText().includes('todo 3') && pageText().includes('fresh') && pageText().includes('unavailable'))
+    assert.ok(!pageText().includes('todo 0'))
+  }
+
+  {
+    // A repository without a digest is an answer, too.
+    const h = await open([], { [DIGEST]: { slug: 'gadgets', digest: null } })
+    assert.deepEqual(since(h, 0).filter(p => p === DIGEST), [], 'a closed digest is not read')
+    await toggle(true); await serve(h, 1, [], { [DIGEST]: { slug: 'gadgets', digest: null } })
+    assert.equal(digestText(), 'PM digest This repository has no PM digest.')
+    time += 1000; let from = h.calls.length; await click('Refresh'); assert.ok(since(h, from).includes(DIGEST), 'open: Refresh reads it')
+    await serve(h); await toggle(false)
+    from = h.calls.length; await click('Refresh'); assert.ok(!since(h, from).includes(DIGEST), 'closed: Refresh does not')
+  }
+
+  // ---- a failed read of the machines and of the names: Refresh tries both again ----
+  {
+    const h = await open([MACHINES, NAMES])
+    await fail(h, MACHINES, lost); await fail(h, NAMES, lost)
+    assert.equal(head(), 'The list of machines could not be read. Retry Channel names: It broke. Retry')
+    const from = h.calls.length; await click('Refresh')
+    assert.deepEqual(since(h, from).filter(p => [MACHINES, NAMES].includes(p)), [NAMES, MACHINES])
+    await serve(h); assert.equal(head(), '')
+  }
+
+  // ---- the 30 seconds ----
+  {
+    const h = await open([], {}, true)
+    const back = async ms => { const from = h.calls.length; await click('Clients'); time += ms; await click('Projects'); return from }
+    assert.deepEqual(since(h, await back(29000)), [], '29 seconds')
+    let from = await back(2000); await serve(h, 2)
+    assert.deepEqual(since(h, from), every, '31 seconds')
+    from = h.calls.length; await click('Refresh'); await serve(h, 3)
+    assert.deepEqual(since(h, from), every, 'Refresh reads each source')
+    // Each source has its own time: the board answers 20 seconds after the others.
+    await click('Refresh'); await serve(h, 3, [BOARD]); time += 20000; await serve(h, 3)
+    from = await back(11000); await serve(h, 3)
+    assert.deepEqual(since(h, from), every.filter(p => p !== BOARD))
+    // A read that runs is not started a second time by a return to the tab.
+    time += 31000; await back(0); from = await back(31000)
+    assert.deepEqual(since(h, from), [])
+  }
+  {
+    // While a move runs, each return asks the machines for the owners. The three seconds of 12.92 read the move.
+    const running = { [MOVES[0]]: { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null } }
+    const h = await open([], running)
+    await click('Clients'); time += 1000; const from = h.calls.length; await click('Projects')
+    assert.deepEqual(since(h, from), [OWNS])
+  }
+
+  // ---- what the operator typed ----
+  const answering = async (text = 'My answer') => {
+    const h = await open()
+    await click(card.title); await reply(h, show, { body: 'Body', comments: [] })
+    if (text) await type(field, text)
+    return h
+  }
+  const board = cards => ({ [BOARD]: { ...answerOf(BOARD, 4, {}), cards } })
+  const alone = projects => ({ [LIST]: { projects } })
+  {
+    const h = await answering()
+    await click('Add project'); await type('ifp-slug', 'half-typed'); await click('Remove'); assert.ok(hasButton('Confirm remove'))
+    const kept = note => {
+      assert.deepEqual([val(field), byId(field).props.readOnly, hasButton('Send answer'), val('ifp-slug'), hasButton('Confirm remove')],
+        ['My answer', undefined, true, 'half-typed', true], note)
+      assert.ok(!pageText().includes(GONE), note)
+    }
+    await click('Refresh'); kept('while the page reads')
+    await serve(h, 2); kept('after the new answers')
+    await click('Refresh'); await fail(h, BOARD, lost); await serve(h, 2); kept('after a failed read')
+    await click('Clients'); time += 31000; await click('Projects'); await serve(h, 5); kept('after a return to the tab')
+    // A move of another window hides the answer, and does not remove it.
+    const move = { slug: 'gadgets', from: 'lab', to: 'local', state: 'running', step: 'push', message: null, result: null }
+    await click('Refresh'); await serve(h, 5, [], { [MOVES[1]]: move }); assert.ok(!has(field))
+    const [poll] = h.polls; h.polls.delete(poll); poll(); await settle(); await serve(h, 5); kept('after the move')
+  }
+  for (const [note, gone] of [['the card is done', board([])], ['the project runs here now', alone([local(4), { ...remote, owner: 'local' }])],
+    ['the project is not in the registry', alone([local(4)])]]) {
+    const h = await answering()
+    await click('Refresh'); await serve(h, 4, [], gone)
+    const there = () => [pageText().includes(GONE), has(field) && val(field), has(field) && byId(field).props.readOnly, hasButton('Send answer')]
+    assert.deepEqual(there(), [true, 'My answer', true, false], note)
+    await click('Refresh'); await serve(h, 4, [], gone); assert.deepEqual(there(), [true, 'My answer', true, false], note + ', and the text stays')
+    await click('Close'); assert.deepEqual(there(), [false, false, false, false], note + ', until Close')
+  }
+  {
+    // An open card without a text says it, too. A closed one without a text says nothing.
+    const h = await answering(''); await click('Refresh'); await serve(h, 4, [], board([])); assert.ok(pageText().includes(GONE) && !has(field))
+    const closed = await answering(''); await click(card.title); await click('Refresh'); await serve(closed, 4, [], board([])); assert.ok(!pageText().includes(GONE))
+  }
+
+  // ---- a write never uses a kept answer ----
+  {
+    const h = await answering()
+    await click('Refresh'); const [old] = h.calls.filter(c => !c.done && c.path === BOARD)
+    await click('Send answer')
+    const sent = h.calls.filter(c => c.options.method === 'POST').map(c => [c.path, c.options.body])
+    assert.deepEqual(sent, [[show + '/answer', { text: 'My answer' }]], 'the backend asks the machine, and the page decides nothing')
+    let from = h.calls.length
+    await reply(h, show + '/answer', { card: 't_1' }); assert.deepEqual(since(h, from), [BOARD], 'the board is read again')
+    old.resolve(answerOf(BOARD, 7, {})); await settle()
+    assert.ok(!pageText().includes(card.title) && !pageText().includes('blocked 7'), 'the read from before the write counts nowhere')
+    await serve(h, 4, [], board([])); assert.ok(pageText().includes('Answer sent to lab.') && !pageText().includes(GONE))
+    // The kept board still shows a card that is done. The machine refuses the answer.
+    const late = await answering()
+    await click('Send answer'); await fail(late, show + '/answer', new Error('409: {"detail":"projects.py: card t_1 is done; it waits for no answer"}'))
+    assert.ok(pageText().includes('card t_1 is done; it waits for no answer') && val(field) === 'My answer')
+    await serve(late, 4, [], board([])); assert.ok(pageText().includes(GONE) && val(field) === 'My answer')
+  }
+  {
+    // The owner: a fresh answer says that lab has the project. The page asks lab once more, and its new answer decides.
+    const says = owned => ({ [OWNS]: { machine: 'lab', ok: true, projects: [{ slug: 'widgets', owned }], error: null }, ...alone([local(1)]) })
+    const h = await open([], says(true)); await click('It runs on lab')
+    const from = h.calls.length; await click('Confirm')
+    assert.deepEqual(h.calls.slice(from).map(c => [c.options.method, c.path]), [['GET', OWNS]])
+    await serve(h, 1, [], says(false))
+    assert.ok(pageText().includes('lab does not count as owner now, so nothing changed here.'))
+    assert.ok(h.calls.every(c => c.options.method === 'GET'))
+  }
+
+  // ---- where the answers are ----
+  {
+    const h = await open()
+    const { connectionId, gatewayProfile, gateway } = sdk.host.state
+    const has1 = () => [pageText().includes('todo 1'), pageText().includes('#room-1'), pageText().includes('blocked 1'), pageText().includes('loading…')]
+    const from = h.calls.length
+    remount(h); await settle()
+    assert.deepEqual(has1(), [true, true, true, false], 'the page opens again')
+    assert.deepEqual(since(h, from), [OWNS, ...MOVES].sort(), 'the moves and the owners are no kept answers')
+    await serve(h); assert.equal(h.ctx.storage.get('closedMoves', null), null)
+    // A lost connection has no name for a moment. That is no other host.
+    gateway.set('closed'); connectionId.set(null); render(); await settle(); assert.deepEqual(has1(), [true, true, true, false])
+    connectionId.set('local'); gateway.set('open'); render(); await settle(); assert.deepEqual(has1(), [true, true, true, false])
+    for (const [atom, other, name] of [[connectionId, 'server', 'local'], [gatewayProfile, 'boss', 'default']]) {
+      atom.set(other); render(); await settle()
+      assert.ok(!pageText().includes('todo 1') && !pageText().includes('#room-1')); assert.equal(head(), 'loading… Machines: loading… Channel names: loading…')
+      const late = h.calls.filter(c => !c.done && c.path === LIST).at(-1)
+      atom.set(name); render(); await settle()
+      assert.ok(!pageText().includes('todo 1'), 'the first one starts with none again')
+      late.resolve(answerOf(LIST, 9, {})); await settle(); assert.ok(!pageText().includes('todo 9'), 'an answer of the other host counts nowhere')
+      await serve(h); assert.deepEqual(has1(), [true, true, true, false])
+    }
+  }
+  Date.now = clock
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

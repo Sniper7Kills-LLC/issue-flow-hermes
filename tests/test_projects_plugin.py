@@ -2169,6 +2169,9 @@ class DesktopHalf(unittest.TestCase):
         self.out = json.loads(r.stdout)
         self.sc = self.out["scenarios"]
         self.check_contract()
+        # Contract 12.99: each source went through each row of the table. The driver compares the texts.
+        self.assertEqual(self.sc["sources"], [[name, [1, 2, 1, 3, 4, 5, 4, 3]] for name in (
+            "list", "machines", "channel names", "board", "board, no answer of the backend", "digest")])
         self.check_loading()
         self.check_errors()
         self.check_actions()
