@@ -720,8 +720,16 @@ def forge_digest(forge):
         return None, "no digest: gh printed no list of issues"
 
 
+def transfer_machines(home):
+    """The saved SSH machines that a transfer accepts by their id.
+
+    `local` names this machine everywhere. The registry cannot store an owner whose id `check_machine` refuses.
+    """
+    return [m for m in load_machines(home) if m["id"] != "local" and MACHINE_ID.fullmatch(m["id"])]
+
+
 def cmd_machines(home, args):
-    return {"machines": [{"id": m["id"], "label": m["label"], "host": m["host"]} for m in load_machines(home)]}
+    return {"machines": [{"id": m["id"], "label": m["label"], "host": m["host"]} for m in transfer_machines(home)]}
 
 
 def owner_machine(home, entry):
@@ -4573,10 +4581,11 @@ def too_old(machine):
 
 def saved_machine(home, machine_id):
     """The saved SSH machine of this id, which a transfer can name as an owner."""
-    machine = next((m for m in load_machines(home) if m["id"] == machine_id != "local"), None)
+    machine = next((m for m in transfer_machines(home) if m["id"] == machine_id), None)
     if machine is None:
+        if any(m["id"] == machine_id for m in load_machines(home)):
+            check_machine(machine_id)      # the machine is saved, so the message names its id as the reason
         raise ProjectsError(f"no saved SSH machine {machine_id!r} on this host")
-    check_machine(machine_id)
     return machine
 
 

@@ -1,5 +1,5 @@
 // Mounts dashboard/dist/index.js with a small React stand-in and prints what the page shows.
-// Usage: node driver.js <index.js> <JSON list of projects> [<JSON list of answers of GET /version> [<usage report>]].
+// Usage: node driver.js <index.js> <JSON list of projects> [<JSON list of answers of GET /version> [<usage report> [<JSON list of machines>]]].
 // No browser and no network. Each answer belongs to one load: the page is mounted, then Refresh is used. null is a 404.
 // With a usage report, each Usage button is used after the loads.
 const fs = require('fs')
@@ -60,6 +60,7 @@ const findAll = (nodes, type) => nodes.flatMap(n =>
 const projects = JSON.parse(process.argv[3])
 const versions = JSON.parse(process.argv[4] || '[null]')
 const usage = JSON.parse(process.argv[5] || 'null')   // the answer of each GET .../usage
+const machines = JSON.parse(process.argv[6] || '[]')  // the saved machines of GET /machines
 const asked = []
 let version = null
 const names = ['Card', 'CardHeader', 'CardTitle', 'CardContent', 'Badge', 'Button', 'Input', 'Label']
@@ -71,6 +72,7 @@ global.window = {
     components: Object.fromEntries(names.map(n => [n, n])),
     fetchJSON: url => {
       asked.push(url.replace('/api/plugins/issue-flow-projects', ''))
+      if (url.endsWith('/machines')) return Promise.resolve({ machines })
       if (url.endsWith('/version')) return version ? Promise.resolve(version) : Promise.reject(new Error('404: {"detail":"Not Found"}'))
       if (url.endsWith('/usage')) return Promise.resolve(usage)
       return Promise.resolve({
