@@ -13482,4 +13482,3 @@ It now links "Create a card only when none fits", because the new parts stand be
   of the checked ones. `operator-machines.md` has no card id, no issue number and no prefix of one project.
 
 `python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
-
