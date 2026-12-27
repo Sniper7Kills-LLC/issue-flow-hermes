@@ -509,6 +509,20 @@ After an update of the plugin, press **Rescan** again and restart the gateway.
 Adding a project never creates labels and never starts a PM. Removing one removes only its
 entry and its Discord binding: the repository, the clone and the Discord channel stay.
 
+#### What the page shows while it reads
+
+The page keeps the last answer of each read and shows it at once. It never empties a row to read it again:
+
+- **Updating** means that the answer on the page is the last one, and a new read runs.
+- **Offline. Last checked `<time>`.** means that the last read failed. The page shows the answer of that time. Point at the
+  text to see the reason. **Retry** reads only this part again.
+- **Refresh** reads everything. A return to the tab reads only what is 30 seconds old or older.
+- **PM digest** on a project of another machine is closed. The page reads it from GitHub when you open it.
+
+An answer that you type to a parked card stays during a refresh. When somebody else closed the card, the page says
+`This card is not open any more.` and keeps your text until you choose **Close**. The page does not keep the answers on
+a disk: after a reload, or on another host or profile, it starts with none.
+
 #### Discord channels
 
 One Discord bot serves every project. It runs on the default profile's gateway, with
