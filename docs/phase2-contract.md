@@ -9794,7 +9794,3 @@ sentence in the brief of a further run: `This is not a first run. Continue the b
   work, and `launch` makes a worktree and no card. `finish` completes a card without a branch.
 
 Not run live at the time of writing: a whole loop in a card with this text.
-
-### 12.87 The rules that the PM run of 2026-12-26 lacked
-
-Reserved for issue #180. Not built yet.
