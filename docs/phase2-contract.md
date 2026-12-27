@@ -676,7 +676,7 @@ it opens that conversation with the answer prepared.
   the session whose `cwd` or `git_repo_root` is the project's folder with the latest
   activity. The choice never takes an archived or hidden session. It takes a session with
   `parent_session_id` set only when it continues its parent after a reset or a compression
-  (12.77). It never takes a run of a delegated agent. A missing database or table is `null`,
+  (12.77), or after `/branch` (12.86). It never takes a run of a delegated agent. A missing database or table is `null`,
   not an error.
   No write, no lock that could block the gateway (a busy database is retried for at most
   two seconds, then `null` with a `warning`).
@@ -9048,7 +9048,8 @@ off. So the page opened the ended chat.
 - These sessions never continue a parent:
   - a run of a delegated agent: `model_config` has `_delegate_from`, or `created_source` is `subagent`. A session with
     `_reset_from` or `_chat_adopted` belongs to a chat and is not such a run.
-  - a branch: `_branched_from` names the parent.
+  - a branch: `_branched_from` names the parent. A branch of a parent that ended with `session_switch` is the
+    exception (12.86).
   - a tool session: `source` is `tool`.
   - after a compression, a session whose `_reset_from` or `_delegate_from` names the parent.
 - A session is not chosen while the choice also has a session that continues it, directly or through other sessions.
@@ -9077,7 +9078,7 @@ Everything else of 11.8 stays. The database is opened read-only. The output of `
   - only one of the two marks is there.
   - the delegated run was compressed.
 - The choice does not take the child in these cases:
-  - it is a branch or a tool session.
+  - it is a branch or a tool session. 12.86 names the branch that the choice takes.
   - its parent is open, is missing, or ended for another reason.
 - A `model_config` that is not JSON does not stop the choice.
 - The channel does not choose a thread.
@@ -9609,7 +9610,69 @@ The plugin version does not change.
 
 ### 12.86 Open the chat of the channel on the Projects page after /branch
 
-Reserved for issue #160. Not built yet.
+Issue #160. This section overrides 12.77 where 12.77 says that a branch never continues its parent.
+
+**Cause.** The operator can use `/branch` in the channel of a project. When the branch stays in the channel, the chat
+changes to the branch. Hermes ends the session before with `session_switch`. `pm_session_continues` in
+`scripts/projects.py` left out every branch. So the page opened the session before the branch.
+
+**What Hermes 1.1.0 writes.** The paths are in the install of Hermes, at commit `064c0c9df2d1`. All columns are columns
+of `sessions`. The branch stays in the channel with `/branch --here`, and when Hermes cannot open a thread.
+
+| Case | Column of the row and value | Source |
+|---|---|---|
+| `/branch` in a channel: the choice to stay | no thread for `--here`, or when the thread cannot be opened | `gateway/slash_commands_session.py:1461-1464` and `:1538-1552`, `gateway/slash_commands_branch_thread.py:22-32` |
+| `/branch` in a channel: the branch | `parent_session_id` = the session before; `chat_id` of the channel; `source` = `discord` | `gateway/slash_commands_session.py:1481-1488` |
+| `/branch`: the branch | `model_config` has `_branched_from` = the parent | `persistence/sqlite/conversation/sessions.py:374-375` |
+| `/branch`: the branch | `cwd` and `git_repo_root` = the values of the parent, when the command gives none | `persistence/sqlite/conversation/_store/sessions.py:329-335` and `:407`, `persistence/sqlite/conversation/_store/worker_lifecycle.py:95-98` |
+| `/branch` in a channel: the session before | `end_reason` = `session_switch` | `gateway/slash_commands_session.py:1508`, `gateway/session.py:1611-1614`, `persistence/sqlite/conversation/_store/sessions.py:558-562` |
+| `/branch` with a new thread: the branch | `chat_id` = the thread; `parent_session_id` = the session of the channel | `gateway/slash_commands_branch_thread.py:59-61`, `gateway/slash_commands_session.py:1465` and `:1481-1488` |
+| `/branch` with a new thread: the session of the channel | no change; the channel stays on it | `gateway/slash_commands_session.py:1503-1505` |
+| `/branch` with a new thread: the thread | Hermes first makes an empty session with the `chat_id` of the thread, then ends it with `session_switch` | `gateway/slash_commands_session.py:1506-1508`, `gateway/session.py:1137-1152` and `:1611-1614` |
+| The way back, `/resume`: the branch | `end_reason` = `session_switch` | `gateway/slash_commands_session.py:1353-1355`, `gateway/session.py:1611-1614` |
+| The way back, `/resume`: the older session | `ended_at` and `end_reason` are empty again | `gateway/session.py:1619-1621`, `persistence/sqlite/conversation/_store/sessions.py:536-538` |
+| The way back, `/resume`: the lineage | no new session; the branch keeps `parent_session_id` and `_branched_from` | `persistence/sqlite/conversation/_store/sessions.py:525-535` |
+
+**Behaviour.**
+
+- A branch continues its parent when `_branched_from` names the parent and the `end_reason` of the parent is
+  `session_switch`. Then the branch is a candidate, and the parent is not chosen while the choice also has the branch.
+- A branch whose parent goes on is no candidate. A branch whose parent ended for another reason is no candidate.
+- The rules of 12.77 for a delegated run and a tool session hold for a branch, too.
+- A branch in a new thread has the `chat_id` of the thread. The channel does not choose it.
+- The same rule holds for the choice by folder.
+- After the way back with `/resume`, the older session goes on. So its branch is no candidate, and the page opens
+  the older session. The activity of the branch does not change this.
+
+**Limits.** The page shows what `state.db` says, so these two cases follow from the rule:
+
+- The operator makes a branch of a branch, then goes back two steps with `/resume`. The parent of the last branch stays
+  ended. So the last branch stays a candidate, and the latest activity decides (11.8). A new message in the chat makes
+  the older session the latest.
+- A branch in a thread is a candidate of the choice by folder after its parent ends with `session_switch`. This can
+  matter for a project without a channel.
+
+Everything else of 11.8 and 12.77 stays. The database is opened read-only. The output of `pm-session` and the route do
+not change.
+
+**Messages.** This section adds no text and changes no text.
+
+**Tests.** `tests/test_projects.py`, `PmSession`, with a temporary `state.db`. Each new case asserts the whole output of
+`pm-session`.
+
+- The branch in the channel is chosen, although its parent has the later activity.
+- The last branch of a branch is chosen.
+- A branch in a new thread is not chosen for the channel. This holds while its parent goes on, and after the channel
+  leaves the parent.
+- A branch whose parent goes on is not chosen.
+- The way back: first the branch is chosen. After `/resume`, the older session with the later activity is chosen.
+- A project without a channel gets the branch and the way back by its folder.
+
+The tests of 12.77 for a reset, a compression and a delegated run do not change what they assert. The test
+`test_a_child_that_does_not_continue_its_parent_is_left_out` has branches of a parent that ended with `branched`,
+`session_reset` or `compression`. None of them ended with `session_switch`, so this test does not change.
+
+The plugin version does not change.
 
 ### 12.87 The rules that the PM run of 2026-12-26 lacked
 
