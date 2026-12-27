@@ -19,8 +19,9 @@ that another machine owns, read over SSH, and its PM digest). With `digest=false
 Two more (contract 12.22): GET /projects/{slug}/parked/{card} maps to `parked show`; POST
 /projects/{slug}/parked/{card}/answer (body {"text": "..."}) maps to `parked answer`.
 
-Four more (contract 12.91): POST /projects/{slug}/transfer (body {"to": id} or {"from": id}, and "dryRun") maps to
-`transfer`, with --dry-run unless the body says `"dryRun": false`; GET /projects/{slug}/transfer maps to `transfer-status`;
+Four more (contract 12.91): POST /projects/{slug}/transfer (body {"to": id} or {"from": id}, "dryRun", "continue" and
+"run") maps to `transfer`, with --dry-run unless the body says `"dryRun": false`, with --continue for `"continue": true`,
+and with --run for the "run" that must stand beside it (contract 12.106); GET /projects/{slug}/transfer maps to `transfer-status`;
 GET /machines/{machine}/projects maps to `machine-projects`; POST /projects/{slug}/owner (body {"owner": id}) maps to
 `set --owner`.
 
@@ -79,6 +80,7 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 BOARD = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 CHANNEL = re.compile(r"^[0-9]{17,20}$")
 MACHINE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+RUN = re.compile(r"^[0-9a-f]{16}\Z")     # one run of `transfer` (contract 12.106)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 LIST_TIMEOUT = 180       # `list --cards` starts `hermes` for each board whose file cannot answer (contract 12.98)
 SCRIPT_TIMEOUT = 600     # add may clone a repository
@@ -94,6 +96,7 @@ FAILED_STEP = re.compile(r"projects\.py: step (?:push|take|release) failed on th
 # The refusals of a move (contract 12.23). `is too old` is not here: it stays a 502 (contract 12.35).
 MOVE_REFUSED = re.compile(
     r"projects\.py: (a transfer of project '[^']*' runs already$|"
+    r"another move of \S+ ran in the meantime, so nothing was moved$|"
     r"project '[^']*' is not owned by the source machine; |project '[^']*' on the target is (another project$|owned by )|"
     r"these cards are (running or can start|in review and Hermes can start them|"
     r"in todo and Hermes starts them when their parents are done): |"
@@ -973,15 +976,25 @@ def need_fields(body, *names):
 
 
 def transfer_project(slug, body):
-    """POST /projects/{slug}/transfer, body {"to": id} or {"from": id}, and "dryRun". Only `"dryRun": false` moves."""
-    slug, body = need_name(slug, "slug"), need_fields(body, "to", "from", "dryRun")
-    dry_run = body.get("dryRun", True)
-    if not isinstance(dry_run, bool):
-        raise PluginError(400, "dryRun is not valid: true or false")
+    """POST /projects/{slug}/transfer, body {"to": id} or {"from": id}, "dryRun", "continue" and "run" (contract 12.106).
+
+    Only `"dryRun": false` moves."""
+    slug, body = need_name(slug, "slug"), need_fields(body, "to", "from", "dryRun", "continue", "run")
+    dry_run, go_on = body.get("dryRun", True), body.get("continue", False)
+    for name, value in (("dryRun", dry_run), ("continue", go_on)):
+        if not isinstance(value, bool):
+            raise PluginError(400, f"{name} is not valid: true or false")
     if ("to" in body) == ("from" in body):
         raise PluginError(400, "give exactly one of to and from")
+    if "run" in body and not go_on:
+        raise PluginError(400, "run goes with continue")
+    if go_on and "run" not in body:
+        # Without it, the command could take the options of a run that the operator did not see.
+        raise PluginError(400, "continue needs run")
     way = "to" if "to" in body else "from"
     args = ["transfer", "--slug", slug, f"--{way}", need_name(body[way], way, MACHINE)]
+    if go_on:
+        args += ["--continue", "--run", need_name(body["run"], "run", RUN)]
     if dry_run:
         return projects_cli([*args, "--dry-run"], TRANSFER_LOOK_TIMEOUT)
     try:

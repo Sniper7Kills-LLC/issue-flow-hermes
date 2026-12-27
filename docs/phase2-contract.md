@@ -67,7 +67,7 @@ Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 |---|---|---|
 | `U/scripts/state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gitea-ci-watch.sh` | `skills/issue-flow-pm/scripts/<name>` | verbatim |
 | `U/references/finding-policy.md`, `ste.md`, `external-apis.md` | `references/<name>` | verbatim |
-| `U/references/forge.md` | `references/forge.md` | verbatim (now patched; a member merges only through `cards.py merge`, section 12.26; a run without an operator, section 12.28) |
+| `U/references/forge.md` | `references/forge.md` | verbatim (now patched: sections 12.26, 12.28 and 12.87) |
 | `U/skills/issue-flow/references/labels.md` | `skills/issue-flow-pm/references/labels.md` | verbatim (now patched; the label `from:<slug>`, section 12.36) |
 | `U/skills/issue-flow/references/<the other 8 files>` | `skills/issue-flow-pm/references/<name>` | deferred |
 | `U/skills/issue-flow/SKILL.md` | `skills/issue-flow-pm/SKILL.md` | deferred |
@@ -2095,6 +2095,8 @@ criterion that either verdict marks `unmet` or `unclear` goes back in the rework
 with both findings. A second rework round is allowed once, for one small named gap (12.29).
 A second check without a verdict is run once more and is never dropped.
 
+When a new check of the same commit is enough, the criterion does not go back (12.87).
+
 The two checks must not see each other. So each checker gives the same neutral `summary` (12.53).
 
 Tests: `tests/test_cards.py`, the `second` cases of `CheckTest` and `DesignLaunchTest`.
@@ -2113,7 +2115,8 @@ this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,
 - A write of the owner removes the `sendTo` key of a hand-off (section 12.35).
 - `add` writes `"owner": "local"`. It removes an `owner` key that the local file of the clone
   still has. `set` of a project that `local` owns does the same.
-- `list` and `show` always print `owner`, also for an entry without the key.
+- `list` and `show` always print `owner`, also for an entry without the key. `list` also prints `key`, the identity of the
+  project (section 12.106). No registry stores it.
 - A read command never writes the registry.
 
 **Refusal.** For a project whose owner is not `local`, these commands write nothing and exit 1:
@@ -2496,7 +2499,7 @@ Decisions (architect and PM, 2026-12-25):
   still know the other side, so there is no `--to local`.
 
 ```
-projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--dry-run]
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue [--run RUN]] [--dry-run]
 ```
 
 - `--to M` sends a project that is here. `--from M` fetches one that is there. With `--from` the
@@ -2505,6 +2508,7 @@ projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--dr
   target that has an entry keeps its folder, and `warnings` says so.
 - `--as` is the name that the source stores for this machine. It goes with `--from` only. The
   default is the short host name in lower case.
+- `--continue` takes the `--dest` and `--as` of a run that failed or stopped, and `--run` names that run (section 12.106).
 
 **The other half.** The local half and the other half are the same functions. The other half runs
 over SSH, with the argument list of section 12.21 and this last argument:
@@ -2543,7 +2547,8 @@ the state of the move on the calling machine before each step (section 12.91).
 
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
-   the same way (section 12.84). Both answers have `values`, for the list `replaces` (section 12.95).
+   the same way (section 12.84). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
+   source has `key`, for the state file (section 12.106).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
    `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
@@ -2665,7 +2670,7 @@ target: the project is at <path> already; --dest was not used
   or a folder that is not empty stops the step `take`. Section 12.44 has the texts for the board.
 - A target that has a clone gets `git fetch` only. Its checkout can be old until somebody pulls.
 - For a target with an entry and without its clone, "another project" is judged by the owner and the name
-  of the repository. The registry holds no host (ruling in #11).
+  of the repository. The registry holds no host (ruling in #11). Such an entry has no `key` (section 12.106).
 - A `pre-push` hook of the repository runs in the step `push`. A hook that fails stops the step.
 - An idea and its planning room do not move.
 - The settings of the client (name, GitHub owner, Discord category, data folder) do not move.
@@ -3152,6 +3157,7 @@ the file that it names. A tracker comment or a card is never one. The five point
 - Phase 0 step 12: after a machine restart, look for cards blocked with `gave_up`, for check
   worktrees with no live card, and for own files of size 0.
 - Stage A0: sweep by content, not by login. Read the comments of parked cards that are `done`.
+  Read each new comment of the status issue in full (12.87).
 - Stage C, "How an event reaches you": the wait in the foreground, and the result of a child in
   the same call.
 - Stage C1: read `notesForPM` first, on every outcome. Reproduce a security claim before
@@ -3239,9 +3245,15 @@ form changes, and the demand stays. Another demand is a product question.
    runs again, also on the same commit. The PM archives its card first, because `cards.py check`
    returns the old card of the same commit until then. When the new text demands more than the
    old one, both checks run again.
-2. A criterion is made narrower after a verdict only when it cannot be built as written, or when
-   it would break something. The reason stands on the issue and in the digest. A criterion that
-   states a behavior that the code just does not have is never narrowed.
+
+   When it demands less, a verdict that met the stricter text stays (12.87).
+2. In three cases only, the PM makes a criterion narrower after a verdict:
+   - No worker can build it as written.
+   - It would break something.
+   - It is wider than the rule of the issue that it tests (12.87).
+
+   The reason stands on the issue and in the digest. When the rule demands a behavior that the code
+   just does not have, the PM never narrows the criterion.
 3. A rework round holds the criteria that failed, and nothing else. A side note of a checker
    becomes its own issue when it passes the filing gate, or a pending repair.
 4. A second rework round is allowed, once for each issue, when one small named gap is left and
@@ -3251,8 +3263,9 @@ form changes, and the demand stays. Another demand is a product question.
    says that it is the second round.
 5. When a rework finds another path of the same rule, the next findings ask for one place that
    covers all paths.
-6. A red base: the fix of the base merges first. Then the members merge the new base before their
-   checks.
+6. A red base: the fix of the base merges first. It does not wait for a member that calls what the
+   fix changes (12.87). Then each waiting member merges the new base. Its checks run at its new head.
+   A member that is in its checks does the same.
 7. A check brief carries these questions when they fit, as an indented line under the criterion
    that they concern:
    - A decision rests on a read directly before a write: is the read consistent, and is there a
@@ -3260,7 +3273,8 @@ form changes, and the demand stays. Another demand is a product question.
    - The change adds a storage prefix or a resource: does the role of the function have the right
      for it?
 
-So a failed check leads to these steps, in this order:
+So a failed check leads to these steps, in this order. Before each step, the PM asks whether a new check of the same
+commit is enough (12.87). When it is enough, the PM runs that check. Then it takes none of the steps:
 
 | State | Next step |
 |---|---|
@@ -3314,7 +3328,8 @@ time of writing: a second rework round.
    source branch (`stack/<tracking issue>`), with a merge commit and the body `[skip ci]`. So no new
    direct push to an integration branch exists. When the lowest branch is behind dev, dev is merged
    into it first. Then each integration branch is merged into the next one. The suite runs once, on
-   the top branch. Then CI starts for all batches. The batches merge from the lowest up, and a held
+   the top branch. In a repository with CI, CI then starts for all batches. Without CI, the suite also
+   runs on each lower head (12.87). The batches merge from the lowest up, and a held
    batch holds each batch above it. A batch merges only when
    `git merge-tree --write-tree <remote>/<dev> <sha>` prints the tree of `<sha>`, the head that was
    tested. Otherwise dev or the changed lower branch is merged upward, and the new heads are tested.
@@ -3323,7 +3338,8 @@ time of writing: a second rework round.
    operator. `prAuthority` covers the merge only.
 
 12.60 extends these rules: the merge of a batch names the tested head, and the promotion to live has
-rules of its own.
+rules of its own. Section 12.87 adds the audit of the parts before the stack and step 1. It also adds the
+epic that stays open.
 
 **Phase 0 step 6** asks whether the build command of the deploy runs somewhere without
 credentials, in CI or locally. When it does not, the PM files an issue: a guard that guards
@@ -5306,7 +5322,8 @@ This section extends 12.28 (a run without an operator) and 12.36 (projects of on
   without credentials (Phase 0 step 6 finds it).
 - Stage A0 step 1: in each sweep the PM reads the new comments of its own `flow:status` issue.
   A limit or a decision there holds from then on. It is no run instruction: `prAuthority` and
-  the gates stay as they are.
+  the gates stay as they are. The PM reads each comment in full (12.87). An order to a PM run
+  has a fixed first line.
 - Stage A0 step 3: `hermes kanban block` does not stop a run. The PM uses `reclaim`, and
   queues the card again only when its process is gone.
 - *Unattended run* point 1: the PM does not load a companion skill that asks the operator.
@@ -6502,7 +6519,7 @@ is never automatic, and its pull request goes through the same gates.
    card, too. 12.62 adds what the PM does with each finding before the request.
 3. The request for the review names the exact head. It asks the reviewer to reproduce each finding, to
    run the reproductions of an earlier review again, and to say for each finding "fix before the merge"
-   or "can wait".
+   or "can wait". The request also names who makes the issues from the answer (12.87).
 4. From the request for the review until the promotion is merged, nothing is merged into dev or pushed
    to it. The hard rule on direct pushes says the same. 12.62 has the comments that show the hold, the
    one exception, and the look for the hold before each merge into dev.
@@ -10056,7 +10073,7 @@ that is not taken over has only its subject here, because some of these rules ar
 | | **The copy of `collaboration.md`** | |
 | 1 | Look for a live unattended session first, by its signs | Answers, "A chat session beside an unattended run". The signs are the ones that each project has |
 | 2 | Do only what the answer asks, and record the decision on the issue or pull request | The same section, point 1 |
-| 3 | Leave launches, gates, merges and the status issue to that session, and say so | The same section, point 2 |
+| 3 | Leave launches, gates, merges and the status issue to that session, and say so | The same section, point 2. Section 12.87 adds the one exception: a comment with an order of the operator |
 | 4 | Read the answer from the card, because the message can be cut off | The same section, point 3 |
 | 5 | Read the state again before you act | The same section, point 4 |
 | 6 | List the open cards and the newest issues, in one command, before each new card or issue. Create only when none fits | Answers, "Create a card only when none fits", points 1 and 3. The search and its example look at both kinds, because the other session can have made the other one |
@@ -11161,6 +11178,292 @@ The tests of 12.77 for a reset, a compression and a delegated run do not change 
 
 The plugin version does not change.
 
+### 12.87 The rules that the PM run of 2026-12-26 lacked
+
+Issue #180. This section extends 12.19, 12.28, 12.29, 12.30, 12.48, 12.60, 12.81 and 12.89. It is text of the PM skill
+and of `references/forge.md` only. No script and no plugin changes, and the plugin version does not change.
+
+**Cause.** The PM run of 2026-12-26 lost time in ways that the skill did not name:
+
+- The PM read an order three hours late.
+- Two sessions made the same issues.
+- A worker built an old issue text.
+- A criterion that was wider than its rule failed twice.
+- All checks of the members were green, and the parts together had faults.
+
+The numbers in the table are the numbers of the findings of that run.
+
+**Behaviour.** Each rule stands at the step where the PM needs it. "S" is `skills/issue-flow-pm/SKILL.md`. The other
+files are in `skills/issue-flow-pm/references/`.
+
+| # | Rule | Place |
+|---|---|---|
+| 32 | A card that asks for a review names who makes the issues from its answer. By default, that is the run that made the card | S, "Unattended run" point 4 and "Promotion to live" point 3. `operator-answers.md`, "Create a card only when none fits", point 8 |
+| 33 | The issue text changes first. Then a comment tells the running card to read the issue text again before the last commit | S, Stage A0 step 2. `collaboration.md`, "Corrections reach work in flight", points 1 and 2. The order "tracker first, then the card" was there already |
+| 34 | After each change of an issue, the PM reads all its criteria again. A criterion has the condition of the rule that it tests | S, Stage B step 3. `criteria.md`, "After a change of the issue" |
+| 38 | The PM reads each new comment of its status issue in full. It leaves none out by its first words. An order to a PM run has the first line `to the PM run:` | S, Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" and "Same-login sessions". `operator-answers.md`, "A chat session beside an unattended run", point 2 |
+| 39 | When the members call each other or share code, one audit of the parts together comes before the batch gate | S, Stage C2, before the stack and step 1. `batching.md`, "The audit of the parts" and "Batch gate checklist (PM, per batch — Stage C2)". For a PM in a card (12.89): `headless-card.md`, "Make an auditor card or a scribe card". For the promotion, 12.60 and 12.62 had an audit already |
+| 40 | An epic can have a criterion that only a real machine can show. Such an epic stays open, with `status:blocked` and a comment that lists the open steps | S, Stage C2 step 6 and Stage A step 2. `batching.md`, "When a tracking issue closes". Without batches, Stage C2 does not run. Then the step is in S, Stage C1, after "Standalone/hotfix". `session-config.md`, "prGranularity — batch vs per-issue", says so |
+| 41 | Before a merge, the PM looks at each member that waits for its checks or is in them. When one describes or calls what comes in, the merge comes after the verdict of its criteria check. Two merges do not wait ("Limits of the rules" below). After the merge, the PM reads whether the text of the other member is still true | S, Stage C1 step 4, and step 1c, "A red base". `batching.md`, "Sub-merge gate checklist (PM, per member — Stage C1)", point 2 |
+| 42 | The PM runs what a checker could not run, at the same commit. The brief names the file with the whole output. It also says who ran it. The verdict says so, too | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict" |
+| 43 | The PM compares a list of tests of the project with the test runner. It does so before the first gate and after each change of the list | S, Phase 0 step 7. `worktrees.md`, "Suite runs" |
+| 44 | The brief of the audit names the state of a system in real use. "Exact texts" below lists the four parts of that state | S, Stage C2, the paragraph of row 39. `batching.md`, "The audit of the parts", point 2 |
+| 45 | A verdict shows that a criterion was not exact, and the behavior is right. The PM corrects the text. It writes the decision on the issue. Then it checks the same commit again. A verdict that met the stricter text stays | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict". The new check of the same commit was there already. For a PM in a card, 12.89 has it, too: `headless-card.md`, "Check a worker" |
+| 46 | Before the first launch, the PM reserves the numbers and the names that members share. A heading is such a name, and so is the name of a migration | S, Stage B step 4. `batching.md`, "Reserve what the members share before the first launch" |
+
+The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is about a script.
+
+**Exact texts.**
+
+- The first line of an order to a PM run: `to the PM run:`. The line only makes the order easy to find. It gives no
+  right, and an order without the line counts, too.
+- The sentence for a running card: `Read the issue text again before your last commit.`
+- The line in a check brief, indented under its criterion:
+  `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that the PM ran it.`
+- The start of `conventions` in the brief of an audit: `Report only faults between two parts. Read each path for a system
+  in real use.`
+- The four parts of that state are in the brief, too. It says what each one means in the project:
+  - old data
+  - changes by hand
+  - a second run
+  - a killed run
+
+**Beside 12.62 and 12.89.** No rule of this section says the opposite of a text there:
+
+- 12.62 sorts the findings of the audit of a promotion. The audit of the parts sorts its findings in the same way, but
+  before the batch pull request is open. A promotion still has its own audit.
+- 12.89 replaces the commands of `cards.py` in a card. So a PM in a card makes the auditor card of row 39 with
+  `kanban_create`. It adds the comment of row 33 with `kanban_comment`.
+- In a card, the operator does the merge of row 41. The PM first looks at the other members. Then it gives the merge
+  command. That look is a part of the gate.
+
+**Limits of the rules.**
+
+- The audit is one card of the role `if-auditor`, with the command of "Promotion to live" point 2. So it needs no child
+  of the small budget of an unattended run. For a batch of one member, the PM leaves it out. When the members share no
+  code and do not call each other, the PM leaves it out, too. The batch pull request then names the reason. The batch
+  review stays a step of its own.
+- Row 41 has two exceptions. Without them, two members would wait for each other:
+  - The other member changes the same file. It waits for this merge before its checks start (Stage C1 step 1c).
+  - The merge is the fix of a red base. It comes first, also when a waiting member calls what the fix changes. Then each
+    waiting member merges the new base. Its checks run at its new head.
+- Row 42 gives no right to a refused command. When the policy refuses the command to the PM, too, the criterion stays
+  `unclear`.
+  The runbook of the checker does not change, because the line in the brief tells it what to write.
+- Before a new check of the same commit, the PM archives the card of the old check. Until then, `cards.py check` returns
+  the old card. Rows 42 and 45 both need this step. In a card, a new key replaces it (12.89).
+- After a late merge, the PM pushes no new trigger while the batch has an open member. An open member is neither
+  `status:batched` nor parked with `status:blocked` or `status:needs-feedback`. Stage C2 calls a batch without an open
+  member complete. When the batch is complete, the PM pushes a trigger, and again after each later push. Stage C1 step
+  4b and the batch gate use this one definition.
+- The batch review counts only the members of the batch itself. A lower batch of a stack can be open, and then its work
+  is in the diff against dev, too. So the review reads the diff from the head of the lower batch.
+- In a repository without CI, the PM pushes no trigger at any of these places. The suite runs on the head that merges
+  (Stage C2 step 3). Stage C2 step 1 had this limit already. The orders in Stage C1 step 4b, in Stage C2 step 3 and in
+  `batching.md` now name it, too.
+- The reservation of row 46 stands in the plans and in the cross-check comment. It adds no direct push to the hard rule.
+- `forge.py close` removes each `status:` label, and the preflight reads `status:deploy-failed` on open issues only. So a
+  tracking issue stays open until Stage D has verified the deploy. This holds for a `type:batch` issue and for an epic.
+- An issue without a batch closes at its merge, because `Closes #` can close it. So the state recovery of Phase 0 also
+  searches the closed issues for `status:deploy-failed`.
+
+**The walk through the steps.** Five subjects, each one in each kind of run. A kind of run that has no row does not change
+the steps.
+
+| Subject | Kind of run | Steps in their order | Place |
+|---|---|---|---|
+| Review of a batch | An epic or a `type:batch` issue | Step 1 opens the batch pull request. Step 2 reviews the diff against dev. The pull request says what the review found | S, Stage C2 steps 1 and 2 |
+| Review of a batch | A stack | The stack comes before step 1. The lower batch is not merged at step 2, so the diff starts at its head | S, Stage C2, the stack and step 2 |
+| Review of a batch | One member wrote the whole diff | Step 2 has no review. The batch pull request names the reason | S, Stage C2 step 2 |
+| Review of a batch | Standalone, per-issue mode | Stage C2 does not run, so there is no batch review | `session-config.md`, "prGranularity — batch vs per-issue" |
+| Review of a batch | No operator | The review gets the first child. When no child is left, the PM does the review itself | S, "Unattended run" point 3 |
+| Second check | A member, a standalone issue, per-issue mode | The PM corrects the text and writes the decision. It archives the old card. Then it checks the same commit | S, Stage C1 step 1c and "Standalone/hotfix". `criteria.md`, "After a verdict" |
+| Second check | No operator | The PM decides the case of a criterion that is wider than its rule. Another demand is a question | S, Stage C1 step 1c and "Unattended run" point 4 |
+| Second check | A session of a card | A new key replaces the archive | `headless-card.md`, "Check a worker" |
+| Merge of a member | `autonomous`, `batch-review` | The checks are green. The PM looks at the other members, and merges. Then it reads the head, and does the bookkeeping | S, Stage C1 steps 1c to 6 |
+| Merge of a member | `review-all` | The approval of a person comes first. Then the steps are the same | S, Stage C1 step 3 |
+| Merge of a member | `propose-only` | The PM looks at the other members, and requests the review. A person merges. Then the PM runs the merge command, which does only the missing steps | S, Stage C1 steps 3 and 4 |
+| Merge of a member | A person merged the pull request before the PM looked | The PM runs the merge command, which does only the missing steps. A batch pull request goes on at the head check. A standalone issue goes on where it closes | S, Stage A0 step 3 and Phase 0 step 12 |
+| Merge of a member | A session of a card | The operator merges. Then the PM reads the text of the other members again. It sets the label, does step 4b, and does the bookkeeping | `headless-card.md`, "A merge that Hermes refuses" |
+| Merge of a member | Standalone, per-issue mode | The pull request goes into dev. The PM looks for the hold on dev before the merge | S, Stage C1, "Standalone/hotfix" |
+| Trigger of CI | With CI, the batch pull request is not open | No trigger, also after the fix of an audit finding. Step 1 opens the pull request and pushes the trigger | S, Stage C2 steps 1 and 3 |
+| Trigger of CI | With CI, the batch pull request is open | While the batch has an open member, no trigger. When the batch is complete, one trigger, and again after each later push | S, Stage C1 step 4b and Stage C2 step 1 |
+| Trigger of CI | With CI, no run registered, and the commit has the skip token | When the batch is complete, one trigger. While it has an open member, no trigger | S, Stage C2 step 1. `batching.md`, batch gate checklist, point 2. `references/forge.md`, "Recovering from `no-run-registered`" |
+| Trigger of CI | A stack | The suite runs on the top branch. With CI, step 1 then starts CI for each batch. Without CI, the suite runs on each lower head, too | S, Stage C2, the stack |
+| Trigger of CI | Without CI | No trigger. A child runs the suite in a detached worktree, on the head that merges. When no child is left, the PM runs it there. After a fix with the same tree, its result carries over | S, Phase 0 step 7, Stage C2 steps 1 and 3, and "Hard rules". `worktrees.md`, "Suite runs" |
+| Trigger of CI | Standalone, per-issue mode | The pushes of the worker start CI. Without CI, the suite run of Stage C2 step 3 is on the head of the pull request | S, Stage C1, "Standalone/hotfix" |
+| Trigger of CI | After a merge into dev | The head of dev has the skip token. When a push starts CI or a deploy, the PM pushes one empty commit. In each other case it pushes nothing | S, Stage C2 step 5 |
+| Trigger of CI | A session of a card | The PM pushes the trigger to the integration branch. Hermes refuses a push to `main` or `master`, so that one is an operator step | `headless-card.md`, "A merge that Hermes refuses" and "What Hermes permits in a card" point 6 |
+| Closing of a tracking issue | No Stage D for this merge | The members close. Then the table of `batching.md` applies at once, to a `type:batch` issue and to an epic | S, Stage C2 step 6 |
+| Closing of a tracking issue | Stage D | Step 6 leaves the issue open. Step 9 starts Stage D. After the verdict `verified`, the table applies | S, Stage C2 steps 6 and 9, and Stage D |
+| Closing of a tracking issue | A failed deploy | The issue keeps `status:deploy-failed`. After the fix is verified, the table applies | S, "Deploy failed" step 4 |
+| Closing of a tracking issue | Standalone, per-issue mode | The issue closes at its merge, and Stage D labels it there. After the last child, the table applies to the epic at once | S, Stage C1, after "Standalone/hotfix" |
+| Closing of a tracking issue | A promotion with a deploy | Its `type:batch` issue closes when the deploy is verified | S, "Promotion to live" point 7 |
+| Closing of a tracking issue | No operator | The PM parks the open steps of an epic as an operator step | `batching.md`, "When a tracking issue closes" |
+| Closing of a tracking issue | A session of a card | The operator starts the verifier card. The issue stays open until its verdict. The open steps of an epic go into a comment and into the result | `headless-card.md`, "What Hermes permits in a card" points 6 and 7 |
+
+**Read for the walk.** The walk covers these parts, too. Each one got one read, sentence by sentence, for the five
+subjects:
+
+- in S:
+  - "Hard rules", each rule
+  - "Core invariants"
+  - "The batch model"
+  - Phase 0 step 12
+  - Stage A0 steps 3 and 3b
+  - Stage E, "Stop"
+- `references/forge.md`
+- in `skills/issue-flow-pm/references/`:
+  - `labels.md`
+  - `session-config.md`
+  - `issue-worker.md`
+  - `worktrees.md`
+
+Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
+
+**Older sentences that changed.**
+
+| Place | Before | After |
+|---|---|---|
+| S, Stage C2 step 2 | "Batch review — optional, but the choice is recorded." "Run it by default for any batch with more than one member; skipping is reasonable for a single member or a diff that is entirely one member's work." | "Batch review — for each batch with the work of more than one member. Record the choice." "When the batch has a single member, or when one member wrote this entire diff, leave the review out." |
+| S, Stage C2 step 2, and `batching.md`, batch gate checklist, point 3: a stacked batch | "One reviewer pass over the whole batch diff" and "the whole integration→dev diff", with no word on a lower batch | "Count only the members of this batch." When the lower batch is not merged yet, the diff starts at the head of the lower batch. An upper batch with one member gets no review |
+| S, Stage C2 step 2 | "A skipped optional step and a step that found nothing leave the same trace, which is none, and the step then quietly stops happening: measured across two runs" and the rest of that sentence | "A skipped step and a step that found nothing leave the same trace, which is none." The rest is the same facts in short sentences |
+| `batching.md`, batch gate checklist, point 3 | "Optional **batch review**: one subagent reviews the whole integration→dev diff" | "**Batch review**, for each batch with the work of more than one member. One subagent reviews the whole batch diff" |
+| S, Stage C1 step 1b, and `issue-worker.md`, row `ready-to-merge` | "Any criterion `met: false`, missing, or evidenced only by "implemented" goes **back to the worker**" and "a criterion the worker argues is wrong or unbuildable is a product question" | The same. Both have one exception, a criterion that is wider than the rule of the issue that it tests |
+| S, Stage C1 step 1c, the two checks | "A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the rework round." | "For each `unmet` or `unclear` criterion of either verdict, first look at *What a failed check leads to*. When a new check is not enough, the criterion goes back to the worker in the rework round." |
+| S, Stage C1 step 1c, the two checks | "The rework note states both, and the worker answers the stricter one with evidence." | "Unless a new check of the same commit is enough, the rework note states both. The worker then answers the stricter one with evidence. See *What a failed check leads to*." |
+| S, Stage C1 step 1c, the re-check, and `issue-worker.md`, row `ready-to-merge` | "a **second rework round**, when *What a failed check leads to* below allows it", and "Otherwise, escalate the issue to the strong tier" | Three cases, one by one. A new check of the same commit is enough: the PM runs it. Then it does not escalate. It is not enough, and the rules allow a second rework round: that round starts. It is not enough, and the rules allow no second round: the PM escalates |
+| S, "Escalation to the strong tier", the strong verdict, and `issue-worker.md`, row *escalation* | "A failure of the strong attempt goes to `status:blocked` by the count above." In `issue-worker.md`: "The strong verdict goes through the same gate; a failure is `status:blocked`, with no rework round." | When a new check of the same commit is enough, the PM first runs that check. The old sentence stays for each other case |
+| `issue-worker.md`, row `ready-to-merge`, the worker's own list of criteria | "missing/unmet/unevidenced → back to the worker with `cards.py rework`, see Rework; disputed → `needs-feedback`" | The same, and: "wider than the rule of the issue → neither, correct the criterion: SKILL.md C1 step 1c" |
+| `issue-worker.md`, row `ready-to-merge`, the standalone gate | "`base` is dev; the same rework rounds, then escalation" | "`base` is dev; the same cases after a failed check" |
+| `headless-card.md`, "Make an auditor card or a scribe card" | "The checkout and the brief are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill." | A list of the three texts. "The audit of the parts" is the new one |
+| S, Stage C1 step 5, a merge that no check saw | "When a check has a finding, do not send the member back: its PR is closed." | "When a check has a finding, first look whether a new check of the same commit is enough (step 1c). Otherwise, do not send the member back: its PR is closed." |
+| S, Stage C1, "Standalone/hotfix" | "An `unmet` or `unclear` criterion goes back to the worker, with the rework rounds and the escalation of step 1c." | "For an `unmet` or `unclear` criterion, first look whether a new check of the same commit is enough (step 1c). When it is not enough, the criterion goes back to the worker. The rework rounds and the escalation of step 1c hold here, too." |
+| S, "Escalation to the strong tier", trigger 1, and `issue-worker.md`, row *escalation* | A failed re-check with no rework round left | When a new check of the same commit is enough, the PM does not escalate. The old trigger stays for each other case |
+| S, "Hard rules", the rule on acceptance criteria | "unmet, missing or unevidenced sends the issue back, disputed makes it a product question." | The same, and: "Stage C1 steps 1b and 1c have the exceptions." |
+| S, "Hard rules", the rule on tiers, and its copy in `docs/pm-port-aliases.json` | "A failed criteria check gets one rework round, and a second one only for one small named gap" | "When a new check of the same commit is not enough, a failed criteria check gets one rework round. For one small named gap only, a second one follows" |
+| S, Stage A step 3 | "`forge.issue.status.set <n> status:ready`" for each blocked issue whose blocker is resolved | The same, and a paragraph on epics. An epic with sub-issues never gets `status:ready`. When its last child is closed or each open step has its result, the PM does Stage C2 step 6 |
+| `operator-answers.md`, "A chat session beside an unattended run", point 2 | "Leave worker launches, gates, merges and the status issue to the unattended session." | The same, with one exception: a comment on the status issue that passes an order of the operator on |
+| S, Stage C1 step 1c | "send the member back to the worker for its **first rework round**" | First the PM looks whether a new check of the same commit is enough |
+| `issue-worker.md`, row `ready-to-merge` | "any `unmet` or `unclear` criterion → back to the worker" | The same, for a criterion that is exact and that the checker could run |
+| S, Stage C1 step 1c | "A criterion is made narrower after a verdict only when it cannot be built as written, or when it would break something." | Three cases. The third is a criterion that is wider than the rule of the issue that it tests |
+| S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "When the rule demands a behavior that the code just does not have, never narrow the criterion." |
+| S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." |
+| S, Stage C1 step 1c, "A red base", and point 6 of the list in 12.29 | "the fix of the base merges first. Then the members merge the new base before their checks." | The fix merges first. It does not wait for a member that calls what the fix changes. Each waiting member then merges the new base. Its checks run at its new head. A member that is in its checks does the same |
+| S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
+| S, Stage C2 step 1 | "So the trigger is not a one-time step at the top of C2: **re-run it after every later push to the integration branch**" | "While the batch has an open member (C1 step 4b), push no new trigger. **In a repository with CI, a complete batch needs a trigger: push one. After each later push, push one again.**" The sentence on the SHA of the gate is shorter |
+| S, Stage C2 step 1 | "Push an empty commit **without** the skip token to make CI run" | "In a repository with CI, push an empty commit **without** the skip token to make CI run". The sentences on a repository without CI add: "It runs on the head that merges." |
+| S, Stage C1 step 4b | "Then, **if the batch PR for this integration branch is already open**" | Before it: "In a repository without CI, push no trigger commit. The suite runs on the head that merges (C2 step 3). The rest of this step is for a repository with CI only." |
+| S, Stage C1 step 4b, the first case | "**More members still in flight** (any member of this batch is `status:in-progress`/`status:in-review`, or a worker is running): do **not** push a trigger commit yet." | "**The batch has an open member**: push **no** trigger commit yet." The definition follows. A member in `status:ready` or `status:awaiting-review` is open, too |
+| S, Stage C1 step 4b, the second case | "**This was the last member**: push a fresh trigger commit now" | "**The batch is complete with this merge**: push a fresh trigger commit now." The rest of the old sentence is now three sentences |
+| `batching.md`, sub-merge gate checklist, point 3b | "re-anchor the watch **when this is the last member**, and otherwise leave the branch CI-free" | "**When the batch is complete with this merge**, push a fresh subject-only trigger commit." Then: "While the batch has an open member (SKILL.md Stage C1 step 4b), leave the branch CI-free." |
+| `batching.md`, sub-merge gate checklist, point 3b | "**If the batch PR is already open**" | Before it: "In a repository without CI, push no trigger commit (point 2 of the batch checklist). The rest of this point is for a repository with CI only." |
+| `batching.md`, batch gate checklist, points 2 and 4 | "Trigger CI: the last commit likely carries `[skip ci]`, so push an empty commit without it" and "the re-trigger after the merge re-runs CI" | Both have the limit "In a repository with CI". Point 2 starts with the case without CI |
+| `batching.md`, batch gate checklist, point 2 | "**Repeat this step after every later push to the integration branch**" | "While the batch has an open member (SKILL.md Stage C1 step 4b), push no new trigger. **In a repository with CI, a complete batch needs a trigger: push one. After each later push, push one again.**" |
+| S, Stage C2 step 3, after the merge of a fix | "Then re-trigger — the re-trigger commit gets the same subject-only message and the same one-line check as step 1." | "When the batch PR is open in a repository with CI, re-trigger as step 1 says. The re-trigger commit gets the same subject-only message and the same one-line check. Before the batch PR is open, push no trigger: step 1 pushes it." Point 4 of the checklist in `batching.md` names its point 2 |
+| S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The issues that the command is for stand before the command |
+| S, Stage C2 step 6, and `batching.md`, batch gate checklist, point 8 | "Close the batch tracking issue" and "Close the `type:batch` tracking issue; an epic closes when its last child closes." | "**Then look at the tracking issue.** When Stage D watches the deploy of this merge, leave the tracking issue open now, with its label." The table of `batching.md`, "When a tracking issue closes", has each case |
+| S, Stage C2 step 6, the labels | "Clear lingering status labels." | "Clear the lingering status labels of the members." The tracking issue keeps its label while Stage D watches the deploy |
+| `batching.md`, batch gate checklist, point 8, the commands | "Close with `forge.py close <n> --body-file <file>`; clear the `status:batched` label of each auto-closed member with `forge.py status-clear <m>`." | "Clear the `status:batched` label of each auto-closed member with `forge.py status-clear <m>`." The close command now stands in "When a tracking issue closes" |
+| S, Stage D, the verdict `verified`, and "Deploy failed" step 4. `deploy.md`, "PM reaction (Stage D)" | The step ends with the comment on the tracking issue | The same, and: "Then do Stage C2 step 6 for the tracking issue." |
+| `labels.md`, "State transitions" | "Phase 0 recovery re-adopts any issue left in `deploy-failed`." | The same, and: "The tracking issue stays open during Stage D". A standalone issue has the two labels itself |
+| S, Phase 0 step 12 | "merged and deployed green → clear the label and comment." | The same, and: "*Deploy failed* step 4 has the steps. Search the closed issues, too: a standalone issue closes at its merge." |
+| S, Stage C2, the stack, and `batching.md`, batch gate checklist | "Then start CI for all of the batches (step 1)." In `batching.md`: "In short: merge each integration branch into the next one, run the suite once on the top one, and start CI for all of them." | "In a repository with CI, start CI for all of the batches (step 1). Without CI, run the suite on each lower head, too (step 3)." |
+| S, Stage C2, the stack | "Then run the suite and CI on the new heads, and compare again." | "Then test the new heads in the same way. After that, compare the trees again." |
+| S, Stage C2 step 4 | "and re-run step 1 on the new integration head" | "After that, run steps 1 and 3 again on the new integration head." Without CI, step 3 is the test |
+| S, Stage C2 step 5, and `batching.md`, batch gate checklist, point 7 | "**The remedy is one clean subject-only empty commit on `dev`, pushed**" | Before it: "When the repository has no CI and no deploy that a push starts, push nothing. In each other case, repair it." |
+| S, Stage C1, "Standalone/hotfix" | "CI green for the head SHA" | The same, and: "In a repository without CI, the suite run of C2 step 3 on that head takes the place of CI." |
+| S, Stage C1 step 3 | "Merge only after a human approving review lands", for `review-all` and `propose-only` | The sentence holds for `review-all`. Under `propose-only`, a person merges the PR. Then the merge command does only the missing steps. `session-config.md` said already that the PM merges nothing |
+| S, Stage C1 step 5, a merge that no check saw | The step ends with `cards.py finish` | The same, and: "Then do step 4b." |
+| `headless-card.md`, "A merge that Hermes refuses", the steps after the merge | "and do the bookkeeping of SKILL.md Stage C1" | "Then do SKILL.md Stage C1 step 4b. After it, do the bookkeeping of step 6." |
+| `headless-card.md`, "What Hermes permits in a card", point 6 | A question goes on its issue. No word on an operator step | "Put an operator step into a comment on its issue and into the result. The issue keeps the label that SKILL.md gives it." |
+| `headless-card.md`, "Check a worker" | "To check the same commit again, put `:2` at the end of the key." | The same, and: "For each later check of that commit, use the next number." |
+| S, Stage C2 step 4b | "Only `autonomous` lets you merge a batch PR yourself." | "Only `autonomous` lets you merge a batch PR without one. Under `propose-only`, a person merges it." |
+| `batching.md`, both checklists | No word on the authority gate | Both name it before the merge. Under `propose-only`, the look at the other members comes before the request for the review, as in S |
+| `headless-card.md`, "A merge that Hermes refuses", point 1 after the merge | "Go on only when it is merged at the tested head." | The same, and: "When this merge makes the text of another member untrue, send that member back (SKILL.md Stage C1 step 4)." |
+| S, Stage C2, the stack and step 5 | "with no CI the suite ran on it" | "with no CI the suite ran on it or on the same tree (step 3)" |
+| S, Stage D, `no-deployment-observed` | "Re-run C2 step 5's merged-head token check first" | The status command comes first, as in `deploy.md`. A newer deployment gets no recovery commit. The steps are a list |
+| S, Phase 0 step 7 | "**the PM runs the project's full suite itself on the integration branch before merging any batch**" | A child runs the full suite in a detached worktree of the integration branch. "When no child is left, run the suite there yourself." |
+| S, "Hard rules", the rule on an empty repository | "say so loudly and run the project's suite yourself on the integration branch before merging a batch" | The same as in Phase 0 step 7 |
+| S, Stage C2 step 3 | "and that is the gate. Say in the digest which of the two happened." | Between the two: "When no child is left, run the suite there yourself." |
+| S, "Hard rules", the last rule on a deploy, and `deploy.md`, "The deploy-verifier agent (browser check)" | "A failed deploy spins up a hotfix issue (standalone, CI on) or a `needs-feedback`/`blocked` label". In `deploy.md`: "flows into the same hotfix / needs-feedback routing as a deploy failure" | It leads to a hotfix issue or to a comment that asks for human input. The issue keeps `status:deploy-failed`, as "Deploy failed" says |
+| S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
+| `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
+| S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |
+| `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
+| S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
+| S, "Hard rules", the rule on direct pushes (the sentence is a rule of its own now), and `batching.md`, "Keeping sub-issue PRs CI-free" | "A member merges only through `cards.py merge`." and "Members still merge only through `cards.py merge`" | "You merge a member only through `cards.py merge`." Under `propose-only`, a person merges it, and the command does the rest |
+| `references/forge.md`, the merge rows and "Never let a merge write its own commit message" | "A member merges only through" and "A batch member merges only through `cards.py merge`" | The PM merges a member only through the command. The case `propose-only` follows |
+| S, "The batch model", the point on the sub-merge | "The PM **sub-merges** each finished member into the integration branch with `cards.py merge` (Stage C1)." | The same, and the case `propose-only` |
+| S, "The batch model", "Core invariants" point 4 and "Hard rules" | "Never open a CI-running PR per sub-issue." | The same, with the mode `per-issue` as the exception. "The batch model" also names the suite run without CI |
+| S, "Core invariants" point 1 and "Hard rules" | "Anything needing human input is labeled `status:needs-feedback`" | The same, and: "When a step names another label, such as `status:deploy-failed`, use that one." |
+| S, Stage C2 step 1, `no-run-registered` | "A hit is a suppressed commit: push one clean subject-only trigger and re-watch." | "When the batch is complete, push one clean subject-only trigger. Then watch the new SHA." While the batch has an open member, the PM pushes nothing |
+| `batching.md`, batch gate checklist, point 2, `no-run-registered` | "a token in the message → push one clean subject-only trigger and re-watch" | The same as in S. The two cases are a list, and `references/forge.md` has the details of a clean message |
+| `references/forge.md`, "Recovering from `no-run-registered`" | "Push one clean trigger — `git commit --allow-empty -m "<subject>"`, one `-m`, subject only, no body" | The case of an open member comes first. "In each other case, push one clean trigger". The command, the check before the push and the watch after it are the same |
+| `references/forge.md`, "Recovering from `no-run-registered`", the row `CONFLICTING` | "The push is the event, so the run starts on its own" | The same, and the case of a batch pull request. The merge of its fix has the skip token, so the PM pushes the trigger |
+| S, Stage A0 step 3 | "Your PR merged/closed by someone else → accept it and move on." | "When someone else closed your PR, accept it. When a person merged it, do the steps after the merge." The step for each kind of pull request follows |
+| `collaboration.md`, section 4, "External changes to work in flight" | "**Someone merged or closed your PR** → accept it, tick the checklist, move to the next stage. Do not re-open." | Two points. After a merge by a person, the PM does the steps of Stage A0 step 3. The PM accepts a closed pull request and does not reopen it |
+| S, Phase 0 step 12, `status:awaiting-review` | "changes requested → route to a fix worker and re-request review" | A list of four cases. A member goes back to its own worker, and a batch pull request gets a fix worker. A merge by a person is a case, too |
+| S, Stage C1, after "Standalone/hotfix" | "Do it at once: Stage D uses the closed issue, and not the epic." This sentence is from an earlier commit of this change | "Do it at once. Here, step 6 does not wait for Stage D. The labels of Stage D go on the closed issue, and not on the epic." |
+| `session-config.md`, "prAuthority — the merge gate" | "the PM labels the tracking issue `status:awaiting-review`, requests review" | The PM first requests the review, and then sets the label. The tracking issue has the label for a batch pull request. For each other pull request, its own issue has it, as in Stage C1 step 3 |
+| `session-config.md`, "prAuthority — the merge gate" | "The PM merges only on an actual **approving review**" | The point before it limits this one to a pull request that needs an approval |
+| S, Phase 0 step 7 and Stage C1 step 4b, the first case | "That independent run — not a worker's self-reported `localChecks` — is the batch gate." "Each one starts a full run on the integration branch, and four late members would burn four runs" | New form only, the same step |
+
+The sentences of 12.19, 12.28, 12.29, 12.30, 12.48, 12.60, 12.81 and 12.89 on these points name this section.
+
+**Changed files.** `upstream.lock` has an entry for each of these files already. Only the note of `references/forge.md`
+changes there:
+
+- `skills/issue-flow-pm/SKILL.md`
+- `references/forge.md`
+- `upstream.lock`
+- in `skills/issue-flow-pm/references/`:
+  - `batching.md`
+  - `collaboration.md`
+  - `criteria.md`
+  - `deploy.md`
+  - `headless-card.md`
+  - `issue-worker.md`
+  - `labels.md`
+  - `operator-answers.md`
+  - `session-config.md`
+  - `worktrees.md`
+- `docs/pm-port-aliases.json`
+- `docs/phase2-contract.md`
+- `tests/test_skill_texts.py`
+
+**The words of 12.66.** The new text gives no order to change a file that tells agents how to work. It names no such
+file. Issue #180 lists the kinds of names that the text must not have, and it has none of them.
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- `PmRunRulesTest`: whole sentences of each rule, in the section where the rule stands. The audit stands before step 1.
+  Its command is the one of the promotion, which `PromotionTest` reads with the parser of `cards.py`. No text of the PM
+  skill calls the batch review optional. Each new link has a target. This section has one row for each finding.
+
+  Both lists of the cases before a merge have the same two merges that do not wait. No text says that there is only
+  one. Both texts of the batch gate push no new trigger while the batch has an open member. Stage C1 step 4b has the
+  definition of an open member. The orders to push one after a merge have the limit to a repository with CI. Two texts
+  tell the PM to archive the old check card.
+
+  Both texts on the batch review count only the members of the batch. They name the diff of a stacked batch.
+
+  The tracking issue stays open until Stage D has verified the deploy. The table of `batching.md` has one row for each
+  case. A person merges a member under `propose-only`. Each way to complete a member leads to Stage C1 step 4b. The walk
+  has rows for the five subjects.
+
+  Without CI, three places of `SKILL.md` name the same runner of the suite. They are Phase 0 step 7, Stage C2 step 3 and
+  the hard rule on an empty repository.
+
+  Three texts give a suppressed commit its trigger only in a complete batch. No text says that a member merges only
+  through the command. The PM merges it so, and a person merges under `propose-only`. The hard rule and the invariant
+  on CI name the mode `per-issue`.
+- `FailedCheckTest`: the three cases, and the verdict that stays. Some texts send a failed criterion back or escalate
+  it. Each of them has the exception for a new check of the same commit. The re-check has its three cases in `SKILL.md`
+  and in `issue-worker.md`. Neither text has the word "otherwise" directly before the escalation.
+
+`python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
+
 ### 12.88 The Discord channel of a project after a transfer, a change and a failure
 
 Issue #185. It has the seven findings of the audit of batch #151, and it extends 12.20, 12.23, 12.83 and 12.84. Paths
@@ -11259,6 +11562,7 @@ an old topic of the channel <id> was not emptied: <status or class>
 
 `discord describe` ends with exit code 1 after each of them, but not after the one about Manage Channels, as in 12.84. For a
 channel without a project, the warnings are in the key `warnings` beside `projects`. A missing token is there once.
+`remove` has one more warning after these, on the state of the last move (12.106).
 
 **Limit.** A project of another machine can have the channel now, with a topic of the same words. Then
 `discord describe --all` empties it, and `discord describe` on the other machine writes it again.
@@ -11358,6 +11662,7 @@ work to a session that does not exist.
   Only one browser card may run, and Hermes refuses the list that shows it. The operator gets the exact command and the
   brief. An auditor card and a scribe card drive no browser, and `cards.py review-card` reads the list only for an
   explorer card. So the PM card makes both with `kanban_create`. The file has their parameters.
+- **The audit of the parts of a batch.** Section 12.87 adds an auditor card for it. The PM card makes this card, too.
 - **When a scribe card is made.** The PM card makes it when the results of the explorer cards are there. After a later
   exploration or for a re-run, it makes a new one, with the next round in the title and in the key. The tree and the
   branch are the ones of `cards.py review-card`, and the card gets the tree as `dir`.
@@ -11603,9 +11908,10 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 
 {"version": 1, "slug": "widgets", "from": "local", "to": "thebeast", "state": "running",
  "step": "push", "side": "source", "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z",
- "message": null, "result": null}
+ "message": null, "result": null, "key": "3871802dcb404b62", "dest": null, "as": null, "run": "9f86d081884c7d65"}
 ```
 
+- `key`, `dest`, `as` and `run` are of section 12.106. `remove` deletes the file.
 - The move writes the file before each step and at its end, with a temporary file and a rename. `inspect` runs on both sides, so it
   has two writes: first with the side `source`, then with the side `target`.
 - `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `take` or `release`. `side` is `source` or `target`.
@@ -11664,7 +11970,8 @@ the move stopped in this step; run it again to continue
 
 - The command changes no file and makes no call to another machine.
 - Before it says `stopped`, it reads the file again with the lock. So a move that ends at that moment is `done` or `failed`.
-- It does not look at the registry. So a slug without a project gives `none`.
+- It looks at the registry only for the key of the project: a file with the key of another project gives `none`, too (section 12.106). A slug
+  without a project and without a file gives `none`.
 - After a last write that failed, a complete move reads as `stopped`. Another run changes nothing and writes the file.
 
 A state file that is no JSON object is exit 1:
@@ -11678,12 +11985,13 @@ projects.py: the state of the move <path> is not a JSON object
 It asks a saved SSH machine for its registry and prints:
 
 ```
-{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true}], "error": null}
+{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true, "key": "3871802dcb404b62"}], "error": null}
 ```
 
 - `owned` is true when the entry there has no owner or the owner `local`. The order is the one of the registry there.
-- It runs a script with `remote_json` (section 12.21). The script reads `projects.json` there and gives only the two values of each entry.
-  So no path, no channel and no client leaves that machine.
+- `key` is the identity of the project, or null (section 12.106).
+- It runs a script with `remote_json` (section 12.21). The script reads `projects.json` there and gives only the three values of each entry.
+  So no path, no channel, no client and no address of a repository leaves that machine. For the key it runs `git` in each clone.
 - It starts no `hermes` there and writes nothing on either machine.
 - The script does not use the `projects.py` there. So an old one gives the same answer.
 - Without a registry there, the list is empty.
@@ -11703,13 +12011,13 @@ Each route works over HTTP and through `dispatch` (section 12.15).
 
 | Route | Command | Time limit |
 |---|---|---|
-| `POST /projects/{slug}/transfer`, body `{"to": M}` or `{"from": M}`, and `"dryRun": bool` | `transfer --slug S --to M` or `--from M`, with `--dry-run` | 2000 seconds for a dry run, 5400 for a move |
+| `POST /projects/{slug}/transfer`, body `{"to": M}` or `{"from": M}`, `"dryRun": bool`, `"continue": bool` and `"run": RUN` | `transfer --slug S --to M` or `--from M`, with `--continue`, `--run` (section 12.106) and `--dry-run` | 2000 seconds for a dry run, 5400 for a move |
 | `GET /projects/{slug}/transfer` | `transfer-status --slug S` | 120 seconds |
 | `GET /machines/{machine}/projects` | `machine-projects --machine M` | 120 seconds |
 | `POST /projects/{slug}/owner`, body `{"owner": M}` | `set --slug S --owner M` | 600 seconds |
 
 - Only `"dryRun": false` moves the project. A body without `dryRun` is a dry run, so a wrong call moves nothing.
-- `--dest` and `--as` have no field. The defaults of 12.23 hold.
+- `--dest` and `--as` have no field. The defaults of 12.23 hold. With `"continue": true` the stored values of the last move hold (section 12.106).
 - One call of the other machine ends after 900 seconds. The limit of a move is longer than the two reads of `inspect` and the three other steps.
 - When the page goes away, the move goes on. `GET /projects/{slug}/transfer` gives its state and its result.
   Section 12.96 says how the page uses them: after a lost connection, on `Refresh`, and for a move that ended while the page was closed.
@@ -11720,6 +12028,10 @@ Each route works over HTTP and through `dispatch` (section 12.15).
 give exactly one of to and from
 unknown field '<key>'
 dryRun is not valid: true or false
+continue is not valid: true or false
+run '<value>' is not valid
+run goes with continue
+continue needs run
 to '<value>' is not valid
 from '<value>' is not valid
 owner '<value>' is not valid
@@ -11746,7 +12058,7 @@ body: a JSON object is required
 
 | Status | Lines |
 |---|---|
-| 409 | `a transfer of project '<slug>' runs already`, and the refusals of step 1 in 12.23, also `origin of <path> names no default branch` |
+| 409 | `a transfer of project '<slug>' runs already`, `another move of <slug> ran in the meantime, so nothing was moved` (section 12.106), and the refusals of step 1 in 12.23, also `origin of <path> names no default branch` |
 | 502 | `machine '<id>' gave no answer: ...`, and `the projects.py on machine '<id>' is too old ...` as in 12.35 |
 | 502 | `step <step> failed on the <side> machine: ...` when that side is the other machine |
 | 500 | `step <step> failed on the <side> machine: ...` when that side is this machine |
@@ -11781,6 +12093,111 @@ No test opens a connection.
 - `tests/test_projects_plugin.py` `MoveRoutes`: for each route the argument list and the time limit, each 400 and each status, over HTTP and through
   `dispatch`; a body that is no JSON object. `MoveOverRpc`: a move goes on after the page went away. `RouterLayer`: the list of the routes. `Manifest`: the version.
 - `tests/test_handoff.py` `OtherMachine`: the state of each transfer of a hand-off.
+
+### 12.92 The Projects page moves a project to another machine and names the machine of each project
+
+Cause. The operator could not move a project without a command. The page did not name the machine for each project.
+
+**Both pages.** Beside the name the row says `Runs on this machine` or `Runs on <machine>`.
+The page calls `local` `this machine`. A project that waits keeps `waits for <label>` in the hand-off (12.50).
+The web dashboard has no move control. With a saved machine it shows the line of 12.45 even without a remote project.
+It adds `To move a project, open the Projects page of the desktop app or the Webapp.`
+
+**Desktop app and Webapp.** The page uses the routes of 12.91. Only a saved SSH machine in `GET /machines` gives a control that starts a move.
+The local row offers `Move to another machine`. A row of a saved owner offers `Bring to this machine`. The table of 12.96 names the exceptions.
+For another owner it offers neither. It says `This machine cannot reach <machine>, so the move must start there.`
+
+**Preview.** The panel offers `Machine` for a choice of destinations. `Show what will happen` sends `dryRun: true`.
+`Check again` repeats the preview. A refusal shows its whole text instead of a move button. A preview shows:
+
+- `<slug> moves from <from> to <to>.`
+- `Branches that will be pushed: <names>` or `No branch has to be pushed.`
+- For cards: `Cards that stay on the old board: <ids>` and `They get a comment. The work goes on from the issues.`
+- For files: `Files that are not committed. They stay on the old machine:` then each worktree and its files.
+- For commits: `Commits on no branch. They stay on the old machine:` then each worktree and its commits.
+- For each value that the move writes over on the target: the line of 12.96, point 4.
+- Each warning.
+- `The new machine gets a new board. A file such as .env is not copied.`
+
+`Move the project` asks `Move <slug> to <machine>? The PM there takes over.`
+`Cancel` sends nothing. `Confirm` sends `dryRun: false` once, even on a double click.
+
+**Move.** Even after a reload, the row disables other controls during a move.
+It asks `GET /projects/{slug}/transfer` every three seconds until the page closes, the tab changes or the move ends.
+It shows the state of each step in words. It marks the failed step and shows the whole message.
+
+| Step | Label | After a failure or stop |
+|---|---|---|
+| `inspect` | `Check both machines` | `This run changed nothing.` |
+| `push` | `Push the branches` | `The project still runs on <from>. Some branches can be on GitHub already.` |
+| `take` | `Set up on the new machine` | `The project still runs on <from>. <to> can have a part of it.` |
+| `release` | `Hand over` | `Both machines count as owner now. Continue soon, so that only one PM works.` |
+
+During the move the panel says `This can take minutes. You can close this page; the move goes on.`
+After a failure or stop it says `There is no way back from here. To undo a finished move, move the project again.`
+
+**Section 12.96 has the table of all states.** It decides which report, which sentences and which controls a row has, and nothing else does.
+Where the texts below and the table differ, the table holds. The step texts above have these exceptions there: `push` and `take` of a return
+trip, and each step after which the owner is known.
+
+`Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
+It repeats only the run of the report on the screen. For another run, or another project with the slug, it sends nothing (12.106).
+A move can be refused before its first step, for example when another move runs. The state file then still describes the older run.
+The page compares the file with the one from before the request. If it is the same, the page shows the new refusal at `inspect`.
+A refusal can hold the word `aborted`, for example in the name of a branch. A text with a status and a `detail` is an answer and is shown whole.
+`Close` leaves `The move stopped. Show it` until a move succeeds.
+Beside it the row offers `Move to another machine` or `Bring to this machine`, unless the table says "no usual control".
+
+On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
+For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
+The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
+
+**Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine, and again after an end.
+A return to the tab does not ask a machine that answered less than 30 seconds ago (12.99).
+Section 12.96 says when an answer counts. When a move that the page saw fails or stops, the page also loads the registry again, because `take` can have changed
+the owner here. The report on the move stays when the row changes.
+Only after a failed read it says below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
+While the page waits for an answer, this line is not there.
+If this machine and another one count as owner, the row can have these texts and controls:
+
+- `<machine> has this project, too, and both count as owner. Two PMs can work on it.`
+- `It runs on <machine>` asks `Name <machine> as the owner of <slug>? This machine then only shows it.`
+  `Cancel` sends nothing. `Confirm` first asks that machine whether it counts as owner (12.96, point 8). Then it sends
+  `POST /projects/{slug}/owner` once. The row then names that machine and shows each warning.
+- `It runs here` opens the preview of a move from that machine (12.96, point 4). It replaces the sentence on the way back that this section had.
+
+While the question on the owner or the preview is open, the first text stays above it. The other controls of a move are not there.
+
+After a failure or stop in `release`, a `Continue` can fail in an earlier step (`inspect`, `push`, or `take` out) while the other machine does not
+answer.
+The row then keeps `Both machines count as owner now. Continue soon, so that only one PM works.`
+It goes away when a move succeeds, when the other machine answers, or when the registry names another machine as the owner.
+If the answer says that the other machine owns the project, the row shows the texts above instead.
+If the answer says that it does not, a later `Continue` that fails in an earlier step does not bring the sentence back.
+The page knows this only while it is open, because the state file has only the last run.
+
+**The list of machines.** When a later read of `GET /machines` fails, the page keeps the list that it had. So the controls of each row stay.
+The page says that the read failed, and offers `Retry` (12.99).
+The page then asks each machine of that list for its projects, as after a good read.
+When the first read fails, the page has no list, and the rows have no control that needs one. The report, the steps and `Continue` do not
+need it (12.96, point 9).
+
+**Names.** In the desktop half, each lookup by the slug of a project or of a client is a `Map`.
+A plain object already has a member `constructor`.
+There a project or a client named `constructor`, `toString` or `__proto__` works like each other one.
+
+At 400 pixels and at full width, the tables scroll within the page if necessary. The panel wraps long text.
+The `Machine` field uses its row for width, not height. The `Bring to this machine` button fits its text.
+The page uses theme colors and labels each control. It treats replies as text, not HTML.
+
+**Tests.** In `tests/test_projects_plugin.py`, `DashboardOwner` checks the cells and lines with and without a saved machine.
+`DesktopHalf` uses Node and the fake SDK. Its block "Contract 12.92" checks the rows, choices, preview texts and refusals.
+It checks cancellation, double clicks, the steps, a reload and the last status request.
+It checks both directions, the restart order, and the two texts of the question on the owner.
+It checks a refusal that names a branch with `aborted`, and a new refusal behind the file of an older run.
+It checks that `Close` lets the operator choose another machine after `push`.
+It checks a move and the choice of an owner for `constructor`, `toString` and `__proto__`, with and without a warning.
+Section 12.96 lists the tests of the states, the answers on the owners, and the list of machines.
 
 ### 12.93 A project that comes back writes nothing into the channel of another project
 
@@ -11953,6 +12370,7 @@ projects.py: a transfer of project 'widgets' runs already
 ```
 
 - They change no file. They make no call of `hermes` and none to Discord.
+- Without a move that runs, `remove` also deletes the state file of the last move (section 12.106).
 - This is only a look. The two commands do not hold the lock, and they do not wait for the end of the move. The operator runs the command again
   after the move.
 - The look asks for a shared lock. So `transfer-status`, which can hold a shared lock for a moment, does not refuse them.
@@ -12012,6 +12430,264 @@ No test opens a connection.
   One test has another project on the target, and no output names it.
 - `tests/test_projects_plugin.py` `MoveOverRpc`: the 409 of the three routes with the whole text, over HTTP and through `dispatch`, with the real
   `projects.py`.
+
+### 12.96 The Projects page tells the truth in every state of a move
+
+Issue #202, its second part (from #209). It extends 12.91, 12.92 and 12.95. Where it differs from 12.92, this section holds.
+
+`<M>` is a saved SSH machine, and `<N>` is another one. A machine "counts as owner" when `GET /machines/{machine}/projects` says
+`owned: true` for the project with the same `key`. Section 12.106 says what another `key` and a missing one mean, and what the page says for an
+older backend. "The other machine of a move" is the one of `from` and `to` that is not `local`.
+
+**The age of an answer.** An answer counts for a row only when the page asked for it after it first saw the last end of a move of that
+project. An end is the `at` of a state `failed`, `stopped` or `done`. When the page sees an end for the first time, also after a reload, it
+drops the older answers for that row and asks again. Until the next answer, a machine is silent for the row.
+
+- The page asks the other machine of the move first. It also asks the other saved machines, because their older answers do not count either.
+- Such requests to one machine wait for each other. So a page with many old moves has at most one of them open for each machine.
+- A refusal that wrote no state file ran nothing. The page drops the older answers after it, too, because it cannot know that yet.
+
+**Five rules for the order of events.** Before, the page had one exception for each order of a request, a read, a click and another window. Each
+review found one more order that it did not handle. These rules hold for all of them:
+
+1. **Read before each move.** `Confirm` and `Continue` read the state of the last move first, each time. Before, the page read it only when it
+   knew none. So it could show the failure of another window as its own, and `Continue` then sent the target of the other window.
+   - When the read fails, the page sends no move. It says `The state of the last move is not known, so nothing was sent.` until the next
+     `Refresh`, the next click on a control of the row, or a new end of a move.
+   - When a move runs already, the page shows that move and sends nothing.
+   - When `Continue` finds another run than the one of its report, or another state than the one from before a refusal, the page shows it and
+     sends nothing. When another run starts after this read, `projects.py` refuses the move, and the page shows that run (12.106).
+   - When the row has another `key` than at the first click, the page sends nothing and says so (12.106).
+   - Otherwise that state is the state from before the POST (point 1). If it is a new end, rule 3 holds for it, too.
+   - During this read the page shows the step `inspect` as running, and no other control. It does not say yet that the page can be closed.
+2. **`Close` belongs to one report.** It changes only whether that report is open. A read that runs at that moment still counts. Before,
+   `Close` dropped that read, and the row did not show what it had found.
+   - An answer to an older read does not count after the answer to a newer one, or after the answer to the move.
+   - All windows share the storage of point 2. A read of the state also reads there whether the report is closed. `Close` in a window that
+     still shows an older report does not open the newer one that another window closed.
+   - The answer to a move has no `at`. When the operator closes a failure without `at`, only the read that the page sends directly after the
+     answer can name it. That read knows the file by its message, and the report stays closed. When that read fails or does not find the file,
+     a later end is a new report and is shown. Before, each later read could name it. So the page also closed the report of another window that
+     failed with the same text.
+3. **Each end that the page sees for the first time is new,** also one that another window closed. Its report stays closed, but the older
+   answers of the machines do not count. Before, such an end dropped no answer, and an old answer could hide that both machines count as owner.
+   - An end can come while `It runs on <M>` waits for the answer of `<M>` (point 8). Then the page asks `<M>` once more.
+   - A registry that can be older than the end does not decide who counts as owner. The page reads it again first.
+   - The answer to a move has no `at`. When the page then finds the end in the file, it is a new end. So the page asks the machines twice.
+4. **An answer that a newer request to the same machine replaced counts nowhere,** also not for `Confirm` of `It runs on <M>`. That click waits for
+   the newest answer. Before, the click used the answer to its own request, also when `Refresh` had asked `<M>` again. So the page could name an
+   owner that the newest answer denies.
+   - When the newest request fails, `<M>` did not answer, whatever the older answer says.
+   - An answer that the row shows already stays until the next request to that machine has its answer or fails.
+5. **A success has `Close` only when its `at` is known.** Until then the page asks for the state every three seconds. Before, `Close` was
+   there without `at`, the page could not store it, and a reload showed the result again.
+   - The state file always wins. When it has another end, that end is shown in place of the success, with the row of the table.
+   - The last writes of the state file can fail after a success. The file then says `stopped`. For a stop in `release` that is row 10 (to this
+     machine) or row 19 (to `<M>`). Both are true then, and `Continue` in row 10 can be used again without harm (12.91). When the writes failed
+     from an earlier step on, the row is the one for that step, as after a reload.
+   - Before, the page took each `stopped` with the same direction for the end of its own success. So it could hide a later move of another window
+     that stopped in `release`, and with it that both machines count as owner.
+   - `Refresh` starts no second read for such a success. The timer reads the state.
+   - When the file has no other end, the page never finds the `at`. The report then stays without `Close` until a reload.
+
+A row says what the last read of this page says. An event in another window is there after `Refresh` or a reload, and from then on the row is as
+the table says. A return to the tab reads the registry, the moves and the machines when their last answers are 30 seconds old or older (12.99). Until
+then the owner in the row can be old.
+
+#### Causes and behaviour
+
+1. **A lost connection.** Before, a gateway that restarted during a move gave `Push the branches: failed` while the move went on.
+   - Now only an answer with a status and a `detail` is a refusal. It is a failure at once. The step is the one that the text names. A text of
+     `projects.py` without a step is a failure of `inspect`.
+   - The backend answers 410 when a restart ended the request (12.15). That is no answer of the route, so it is a lost connection. The same
+     holds for an RPC answer that the page cannot read.
+   - After each other error of the POST or of a status request, the page keeps the state `running` and the last known step. It says
+     `The connection was lost. The move can still run.` It asks again every three seconds. The sentence goes away with the next answer.
+   - A status route that refuses with a `detail` during a move says nothing about the move. The page shows the detail and asks again.
+   - The POST can be lost before the move starts. When three answers in a row have the state from before the POST, the step `inspect` is
+     failed with the message `The move did not start.` and `Continue`. A request without an answer does not change this count.
+2. **A move that ended while the page was closed.** Before, the page never showed its result. The warnings and the restart lines were lost.
+   - Now a stored `done` with a result is shown until `Close`, with the line `Finished at <at>.` `<at>` is the text of the state file.
+   - The page stores the `at` of each report that the operator closed, with the storage of the plugin SDK (`ctx.storage`, key `closedMoves`,
+     a list of `[slug, at]`). So a reload does not show the report again. A later move has another `at`, and it is shown.
+   - When the storage does not take a change, the page remembers it until the page is closed. `Show it` takes the entry away.
+   - A closed failure is closed after a reload, too: the row then has `The move stopped. Show it`.
+3. **`It runs on <M>` and the gateway.** Before, the page dropped the `gateway` of `set --owner`. Now, when it is there, the row also says
+   `Restart the gateway of this machine.`
+4. **`It runs here`.** Before, the page said `When it runs here, move it from <M> to this machine: name <M> first, then use Bring to this machine.`
+   After the first step this machine was no owner, and the move could write over the entry here without a word.
+   - Now the control `It runs here` opens the preview of `transfer` with `from: <M>`, and the dry run starts at once. It names no owner before it.
+   - A refusal is shown whole. Nothing has changed then.
+   - `Move the project` asks `Take <slug> from <M>? Only this machine then counts as owner.` `Confirm` sends one move with `from`.
+   - Each preview, in each direction, has one line for each object of `replaces` (12.95): `On <target>, the <field> changes from <old> to <new>.`
+     The fields are `client`, `Discord channel` and `notify target`. Null is `no value`. The target is `this machine` or its name.
+5. **A return trip that stops late in `take`.** Before, the page said `The project still runs on <M>. this machine can have a part of it.` But the
+   row had this machine as the owner already. Now it is row 7 of the table.
+6. **`Refresh` and the state of a move.** Before, `Refresh` did not read it. A move of another window stayed unseen, and an old success stayed.
+   A first read that failed was silent.
+   - Now `Refresh` reads the state for each row, too. The requests run beside each other. A move that runs is read by its timer.
+   - A read that fails for a row with no known state gives `The state of the last move is not known.` A 404 of an older backend does not (12.106). The controls stay, because the lock of
+     12.91 refuses a second move. A known state stays.
+   - `Refresh` also asks the saved machines again when the registry cannot be read. Before, it did not. The rows then keep the owner that they had,
+     and the new answers count for them.
+7. **The answers on the owners.** Before, only a row of this machine used them. A row of `<M>` offered `Bring to this machine` also when `<M>` did
+   not count as owner. Now both kinds of row use them. An answer of the other machine wins over a sentence of the page.
+8. **Two people who each name the other machine.** Before, the project was then without an owner. Now `Confirm` of `It runs on <M>` asks
+   `GET /machines/{machine}/projects` of that machine first. The answer counts only for the same `key` (12.106). In these three cases the page sends no POST:
+   - The row has another `key` than at the click on `It runs on <M>`: `This is another project now, so nothing changed here.`
+   - It does not count as owner: `<M> does not count as owner now, so nothing changed here.`
+   - It does not answer: `<M> did not answer, so nothing changed here.`
+9. **The rows and the list of machines.** Before, a first `GET /machines` that failed took away the steps, the report and the text on two owners.
+   So did a machine of a move that is not saved any more. Now the page reads and shows the last move of each row without the list.
+   - Only the usual control, `It runs on <M>` and `It runs here` need a machine in the list.
+   - `Continue` stays. A refusal such as `no saved SSH machine '<id>' on this host` is shown whole.
+   - Without a list, a row of `<M>` does not say that this machine cannot reach `<M>`, because the page does not know that.
+
+**The owner in the row.** The end of a move can prove the owner: a `done`, and a return trip that came to `release`. When the page saw the move
+run, the row then shows that owner at once, and the page reads the registry again. When the page finds an end that does not fit the owner in the
+row, or a stop in `release`, the registry can be older than the move. Then the page reads it once more.
+
+#### The table of all states
+
+The function `moveView` of `desktop/plugin.js` decides what a row says and offers, and nothing else does. The page only draws its result.
+
+Sentences:
+
+- **T2**: `<M> has this project, too, and both count as owner. Two PMs can work on it.` with the controls `It runs on <M>` and `It runs here`.
+- **TR**: `Both machines count as owner now. Continue soon, so that only one PM works.`
+- **TN**: `<M> does not count as owner now, so only this machine does.`
+
+"Report" is the panel of 12.92 with the steps, the message, `Continue` and `Close`. After `Close`, the row has `The move stopped. Show it`. The
+usual control stands beside it unless the table says "no usual control". In the rows 6a, 7 and 9, TR stays in the row after `Close`. A `done`
+that is closed leaves nothing. The usual control is `Move to another machine` for the owner `local`, and `Bring to this machine` for `<M>`.
+
+**The owner in the row is `local`:**
+
+| | Last move | Other machine | The row says and offers |
+|---|---|---|---|
+| 1 | none, or a closed `done` | no saved machine counts as owner | the usual control |
+| 2 | none, or a closed `done` | `<M>` counts as owner | the usual control and T2, for each such machine |
+| 3 | running, each direction | any | the steps. No other control |
+| 4 | running, the connection is lost | any | the last known steps and the sentence of point 1. No other control |
+| 5 | `inspect`, `push`, failed or stopped, each direction | does not count as owner, or is silent | the report. For `inspect`: `This run changed nothing.` For `push` out: the text of 12.92. For `push` in: `This run changed no owner. Some branches can be on GitHub already.` |
+| 6 | the same, or `take` out | counts as owner | the report, and T2 |
+| 6a | `inspect`, `push` or `take` out, failed or stopped after a stop in `release` that this page saw | silent | the report and TR, as in 12.92 |
+| 7 | `take` in, failed or stopped | counts as owner, or is silent | the report with TR. No usual control |
+| 8 | `take` out, failed or stopped | does not count as owner, or is silent | the report with the text of 12.92 for `take` |
+| 9 | `release`, each direction, failed or stopped | counts as owner, or is silent | the report with TR. No usual control |
+| 10 | `take` in, or `release` in each direction, failed or stopped | does not count as owner | the report with TN. The usual control is there after `Close` |
+| 11 | `done`, to `local` | any | the success of 12.92 with `Finished at <at>.`, until `Close` |
+| 12 | `done`, to `<M>` | any | no report: the project came back another way. Then as row 1 or 2 |
+
+**The owner in the row is a saved machine `<M>`:**
+
+| | Last move | The machines | The row says and offers |
+|---|---|---|---|
+| 13 | none, closed, or a report that does not fit | `<M>` counts as owner, or is silent | the usual control |
+| 14 | the same | `<M>` and `<N>` count as owner | the usual control, and `<N> has this project, too, and both count as owner. Two PMs can work on it.` with `First use Bring to this machine. Then this page can name one owner.` |
+| 15 | the same | `<M>` does not count as owner, `<N>` does | `<M> does not count as owner now. <N> does.` with the control `It runs on <N>`. No usual control |
+| 16 | the same | `<M>` does not count as owner, and no other machine that answered does | `<M> does not count as owner now, and no machine that answered does. No PM works on this project.` and `To name this machine, run here: projects.py set --slug <slug> --owner local`. No usual control |
+| 17 | running, each direction | any | as rows 3 and 4 |
+| 18 | `inspect`, `push`, `take` in from `<M>`, failed or stopped | any | the report with the text of 12.92 for the step. After `Close`, as rows 13 to 16 |
+| 19 | `release` out to `<M>`, stopped | any | `The project runs on <M>. The report of the move was lost.`, `Restart the gateway of this machine.` and `Restart the gateway of <M>.`, until `Close`. The process ended after it wrote the owner |
+| 20 | `done`, to `<M>` | any | the success of 12.92 with `Finished at <at>.`, until `Close` |
+| 21 | each other failed or stopped move, and `done` to another machine | any | no report. Then as rows 13 to 16 |
+
+**The owner in the row is a machine that is not saved:**
+
+| | Last move | The machines | The row says and offers |
+|---|---|---|---|
+| 22 | any | any | only `This machine cannot reach <machine>, so the move must start there.` |
+
+- While the answer of a machine is not there yet, the row is as for a silent machine.
+- While the state of the last move is not there yet, or its first read failed, each machine is silent for the row. The page does not know then
+  which answers are too old. Before, the page used them. So a row could say `No PM works on this project.` while a move ran.
+  `The state of the last move is not known.` is there only after the failed read.
+- A row that waits for its transfer (12.50) stays as it is.
+- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92. With a `run` in the report it adds `"continue": true` and that `run` (12.106).
+- A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
+  is not true then. The rows 7 and 9 say nothing about it until the move is done.
+- While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there. A new
+  report closes the preview and the question.
+
+#### Why each control can work
+
+No row offers a control that `projects.py` refuses in each case. These checks of `scripts/projects.py` let the controls through:
+
+| Rows | Control | Check |
+|---|---|---|
+| 1, 2, 5, 6, 6a, 8, 10, 12 | `Move to another machine` | `inspect_source` here accepts the owner `local`. `saved_machine` finds the machine, because the choice has only saved ones |
+| 13, 14, and 18 to 21 with the answers of 13 or 14 | `Bring to this machine` | `inspect_source` on `<M>` accepts the owner `local` there. The rows 15 and 16 do not have the control: there it can refuse the owner or find no project |
+| 2, 6, and each other row with T2 | `It runs here` | `inspect_source` on `<M>` accepts the owner `local`. `inspect_target` does not look at the owner here when `<M>` did not give the project away. So both can count as owner |
+| 2, 6, 15, each other row with T2, and 18, 19 and 21 with the answers of 15 | `It runs on <M>` | `change_owner` accepts each owner, and `cmd_set` does not call `need_owner` for `--owner`. `refuse_during_move` finds no move, because the rows 3, 4 and 17 have no control |
+| 5, 6, 6a, 8, 9, 10 out | `Continue` | `inspect_source` here accepts the owner `local`, and `inspect_target` accepts an entry of the same repository and board |
+| 5, 6, 6a, 7, 9, 10, 18 in | `Continue` | `inspect_source` on `<M>` accepts the owner `local`, and also this machine as the owner. The second case is a move that gave the project away already. In row 18 the owner here is still `<M>`. So `Continue` works there when `<M>` counts as owner. When `<M>` says that it does not, `projects.py` refuses, and the page shows the refusal whole |
+
+`saved_machine` refuses `Continue` when the machine is not saved any more. The page still offers it (point 9), because the refusal says what to do.
+
+`transfer` refuses some saved machines by their id. `local` is the name of this machine everywhere. The registry cannot store an owner whose id
+`check_machine` refuses, for example `_lab` or `my box`. The function `transfer_machines` of `projects.py` leaves both kinds out. The command
+`machines` (12.21) and `saved_machine` both use it, so the page offers no machine that `saved_machine` refuses. Before, the page offered
+`Move to another machine` for such a machine, and each move ended with `no saved SSH machine 'local' on this host` or with
+`machine id '_lab' is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{0,63}`. The command `transfer` still gives these texts.
+
+#### Tests
+
+`tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run` runs the page in Node with the fake SDK. The block "Contract 12.96" of
+`tests/fixtures/projects/desktop/driver.mjs` has a small backend. Each case sets the registry, the state file and the answers of the machines.
+
+- **The table:** each row from 1 to 22 and 6a, with each direction, step, state and answer that the row names. A case compares all sentences and
+  controls of the table on the page, so no other one is there. It does the same after `Close` and `Show it`. The test also compares the rows of
+  the driver with the rows of this section.
+- **The age of an answer:** an answer `owned: false` from before a stop in `release`, held back until after it. The page saw the stop, or finds it
+  after a reload during `take`. Then a `Continue` fails in `inspect`. In both directions, up to the next answer. Four old moves ask one machine
+  one after the other.
+- **Row 6a:** what keeps TR and what ends it, for `inspect`, `push` and `take` out, also when the list of machines cannot be read again. Before,
+  the row said nothing on two owners after a `Continue` that failed in `take` out.
+- **Point 1:** a lost POST with a move that goes on to its success; a lost POST before the move started, with a 410; a lost status request in a move
+  that the page found; a refusal that is a failure at once.
+- **Point 2:** a reload after `Close`; a later `at`; a storage that fails, keeps no change or has a wrong value.
+- **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the cases of point 8.
+- **Point 4:** the dry run, the refusal, the question, `Cancel` and one move with `from`. `replaces` in both directions, three fields and null.
+- **Points 5, 6, 7 and 9:** the texts on the page for each case above.
+- **The state is not there:** both kinds of row, with the answers of the machines there and the state held back, and with a first read that
+  failed. The row is as for silent machines. After the state it is as the table says, also when a later read fails.
+
+Each of the five rules has a driver case in the object `orders`. The name of the first case for each rule:
+
+| Driver case | Rule |
+|---|---|
+| `another window failed with another target, and the POST is lost` | 1 |
+| `Close while a read runs` | 2 |
+| `another window closed an end that this page has not seen` | 3 |
+| `Refresh replaces the request of Confirm to a machine that it is about to name` | 4 |
+| `a success has Close when its time is known` | 5 |
+
+All cases for the rules:
+
+- **Rule 1:** another window failed with another target and the POST is lost; the read before `Confirm` and before `Continue` fails; the read finds
+  a move that runs; a double click during the read, and a page that is left during it; an owner in the row that changes during it; a closed report
+  and then a move that does not start.
+- **Rule 2:** `Close` while a read runs that finds a new end, and one that finds the same end; an older read that answers last; `Close` in a
+  window that is behind.
+- **Rule 3:** an end that another window closed, first seen after a slow read, after a failed read and after a read without a move; a report
+  that another window closes and opens again; an end while the page asks a machine before it names it; a registry from before the end.
+- **Rule 4:** `Refresh` asks the machine again while `Confirm` waits for it. The replaced answer comes first, and it comes last. The newest answer
+  is no, is missing, or is yes. In both kinds of row. The page sends one POST after a yes of the newest answer, and none in the other cases.
+- **Rule 5:** a success whose time comes after a failed read, and then a reload after `Close`; a success whose last writes of the file failed, from
+  `release` on in both directions and from `push` on; the same after the operator closed the stop, which stays closed; a success without a time,
+  and then another window whose move in the same direction stops in `release`, up to TR, the steps and `Continue`.
+- **Orders of events:** `Close` before the page has read the file of a refusal, when the read directly after the answer works, fails or finds no
+  end, and then another window that fails with the same text; a request from a page that did not know the state before it; another window
+  that ends a move while a preview is open, or closes the report; a registry that is older than the state or cannot be read; a machine that leaves
+  the list during a request; a request whose answer never comes while the file has the end.
+- **`Refresh` without the registry:** each saved machine is asked once, and its new answer is in the row.
+
+`tests/test_projects.py` `Machines` checks that `machines` leaves out a saved machine with the id `local`, beside another one and alone. It also
+saves `_lab`, `my box`, `local`, a host of 65 characters without an id, and a good machine. `machines` gives only the good one, and `transfer`
+refuses each of the others with its whole text.
+
+The plugin version does not change: 12.91 raised it for this epic.
 
 ### 12.98 The Projects page reads the card counts from the board file
 
@@ -12106,390 +12782,6 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
   home of each kind of Hermes home.
 - `BoardFileThere`: the read is in the one SSH call.
 - `tests/test_projects_plugin.py` `DesktopHalf`: the sentence at the top of the Projects tab.
-
-### 12.96 The Projects page tells the truth in every state of a move
-
-Issue #202, its second part (from #209). It extends 12.91, 12.92 and 12.95. Where it differs from 12.92, this section holds.
-
-`<M>` is a saved SSH machine, and `<N>` is another one. A machine "counts as owner" when `GET /machines/{machine}/projects` says
-`owned: true` for the project. "The other machine of a move" is the one of `from` and `to` that is not `local`.
-
-**The age of an answer.** An answer counts for a row only when the page asked for it after it first saw the last end of a move of that
-project. An end is the `at` of a state `failed`, `stopped` or `done`. When the page sees an end for the first time, also after a reload, it
-drops the older answers for that row and asks again. Until the next answer, a machine is silent for the row.
-
-- The page asks the other machine of the move first. It also asks the other saved machines, because their older answers do not count either.
-- Such requests to one machine wait for each other. So a page with many old moves has at most one of them open for each machine.
-- A refusal that wrote no state file ran nothing. The page drops the older answers after it, too, because it cannot know that yet.
-
-**Five rules for the order of events.** Before, the page had one exception for each order of a request, a read, a click and another window. Each
-review found one more order that it did not handle. These rules hold for all of them:
-
-1. **Read before each move.** `Confirm` and `Continue` read the state of the last move first, each time. Before, the page read it only when it
-   knew none. So it could show the failure of another window as its own, and `Continue` then sent the target of the other window.
-   - When the read fails, the page sends no move. It says `The state of the last move is not known, so nothing was sent.` until the next
-     `Refresh`, the next click on a control of the row, or a new end of a move.
-   - When a move runs already, the page shows that move and sends nothing.
-   - Otherwise that state is the state from before the POST (point 1). If it is a new end, rule 3 holds for it, too.
-   - During this read the page shows the step `inspect` as running, and no other control. It does not say yet that the page can be closed.
-2. **`Close` belongs to one report.** It changes only whether that report is open. A read that runs at that moment still counts. Before,
-   `Close` dropped that read, and the row did not show what it had found.
-   - An answer to an older read does not count after the answer to a newer one, or after the answer to the move.
-   - All windows share the storage of point 2. A read of the state also reads there whether the report is closed. `Close` in a window that
-     still shows an older report does not open the newer one that another window closed.
-   - The answer to a move has no `at`. When the operator closes a failure without `at`, only the read that the page sends directly after the
-     answer can name it. That read knows the file by its message, and the report stays closed. When that read fails or does not find the file,
-     a later end is a new report and is shown. Before, each later read could name it. So the page also closed the report of another window that
-     failed with the same text.
-3. **Each end that the page sees for the first time is new,** also one that another window closed. Its report stays closed, but the older
-   answers of the machines do not count. Before, such an end dropped no answer, and an old answer could hide that both machines count as owner.
-   - An end can come while `It runs on <M>` waits for the answer of `<M>` (point 8). Then the page asks `<M>` once more.
-   - A registry that can be older than the end does not decide who counts as owner. The page reads it again first.
-   - The answer to a move has no `at`. When the page then finds the end in the file, it is a new end. So the page asks the machines twice.
-4. **An answer that a newer request to the same machine replaced counts nowhere,** also not for `Confirm` of `It runs on <M>`. That click waits for
-   the newest answer. Before, the click used the answer to its own request, also when `Refresh` had asked `<M>` again. So the page could name an
-   owner that the newest answer denies.
-   - When the newest request fails, `<M>` did not answer, whatever the older answer says.
-   - An answer that the row shows already stays until the next request to that machine has its answer or fails.
-5. **A success has `Close` only when its `at` is known.** Until then the page asks for the state every three seconds. Before, `Close` was
-   there without `at`, the page could not store it, and a reload showed the result again.
-   - The state file always wins. When it has another end, that end is shown in place of the success, with the row of the table.
-   - The last writes of the state file can fail after a success. The file then says `stopped`. For a stop in `release` that is row 10 (to this
-     machine) or row 19 (to `<M>`). Both are true then, and `Continue` in row 10 can be used again without harm (12.91). When the writes failed
-     from an earlier step on, the row is the one for that step, as after a reload.
-   - Before, the page took each `stopped` with the same direction for the end of its own success. So it could hide a later move of another window
-     that stopped in `release`, and with it that both machines count as owner.
-   - `Refresh` starts no second read for such a success. The timer reads the state.
-   - When the file has no other end, the page never finds the `at`. The report then stays without `Close` until a reload.
-
-A row says what the last read of this page says. An event in another window is there after `Refresh` or a reload, and from then on the row is as
-the table says. A return to the tab reads the registry, the moves and the machines when their last answers are 30 seconds old or older (12.99). Until
-then the owner in the row can be old.
-
-#### Causes and behaviour
-
-1. **A lost connection.** Before, a gateway that restarted during a move gave `Push the branches: failed` while the move went on.
-   - Now only an answer with a status and a `detail` is a refusal. It is a failure at once. The step is the one that the text names. A text of
-     `projects.py` without a step is a failure of `inspect`.
-   - The backend answers 410 when a restart ended the request (12.15). That is no answer of the route, so it is a lost connection. The same
-     holds for an RPC answer that the page cannot read.
-   - After each other error of the POST or of a status request, the page keeps the state `running` and the last known step. It says
-     `The connection was lost. The move can still run.` It asks again every three seconds. The sentence goes away with the next answer.
-   - A status route that refuses with a `detail` during a move says nothing about the move. The page shows the detail and asks again.
-   - The POST can be lost before the move starts. When three answers in a row have the state from before the POST, the step `inspect` is
-     failed with the message `The move did not start.` and `Continue`. A request without an answer does not change this count.
-2. **A move that ended while the page was closed.** Before, the page never showed its result. The warnings and the restart lines were lost.
-   - Now a stored `done` with a result is shown until `Close`, with the line `Finished at <at>.` `<at>` is the text of the state file.
-   - The page stores the `at` of each report that the operator closed, with the storage of the plugin SDK (`ctx.storage`, key `closedMoves`,
-     a list of `[slug, at]`). So a reload does not show the report again. A later move has another `at`, and it is shown.
-   - When the storage does not take a change, the page remembers it until the page is closed. `Show it` takes the entry away.
-   - A closed failure is closed after a reload, too: the row then has `The move stopped. Show it`.
-3. **`It runs on <M>` and the gateway.** Before, the page dropped the `gateway` of `set --owner`. Now, when it is there, the row also says
-   `Restart the gateway of this machine.`
-4. **`It runs here`.** Before, the page said `When it runs here, move it from <M> to this machine: name <M> first, then use Bring to this machine.`
-   After the first step this machine was no owner, and the move could write over the entry here without a word.
-   - Now the control `It runs here` opens the preview of `transfer` with `from: <M>`, and the dry run starts at once. It names no owner before it.
-   - A refusal is shown whole. Nothing has changed then.
-   - `Move the project` asks `Take <slug> from <M>? Only this machine then counts as owner.` `Confirm` sends one move with `from`.
-   - Each preview, in each direction, has one line for each object of `replaces` (12.95): `On <target>, the <field> changes from <old> to <new>.`
-     The fields are `client`, `Discord channel` and `notify target`. Null is `no value`. The target is `this machine` or its name.
-5. **A return trip that stops late in `take`.** Before, the page said `The project still runs on <M>. this machine can have a part of it.` But the
-   row had this machine as the owner already. Now it is row 7 of the table.
-6. **`Refresh` and the state of a move.** Before, `Refresh` did not read it. A move of another window stayed unseen, and an old success stayed.
-   A first read that failed was silent.
-   - Now `Refresh` reads the state for each row, too. The requests run beside each other. A move that runs is read by its timer.
-   - A read that fails for a row with no known state gives `The state of the last move is not known.` The controls stay, because the lock of
-     12.91 refuses a second move. A known state stays.
-   - `Refresh` also asks the saved machines again when the registry cannot be read. Before, it did not. The rows then keep the owner that they had,
-     and the new answers count for them.
-7. **The answers on the owners.** Before, only a row of this machine used them. A row of `<M>` offered `Bring to this machine` also when `<M>` did
-   not count as owner. Now both kinds of row use them. An answer of the other machine wins over a sentence of the page.
-8. **Two people who each name the other machine.** Before, the project was then without an owner. Now `Confirm` of `It runs on <M>` asks
-   `GET /machines/{machine}/projects` of that machine first. In these two cases the page sends no POST:
-   - It does not count as owner: `<M> does not count as owner now, so nothing changed here.`
-   - It does not answer: `<M> did not answer, so nothing changed here.`
-9. **The rows and the list of machines.** Before, a first `GET /machines` that failed took away the steps, the report and the text on two owners.
-   So did a machine of a move that is not saved any more. Now the page reads and shows the last move of each row without the list.
-   - Only the usual control, `It runs on <M>` and `It runs here` need a machine in the list.
-   - `Continue` stays. A refusal such as `no saved SSH machine '<id>' on this host` is shown whole.
-   - Without a list, a row of `<M>` does not say that this machine cannot reach `<M>`, because the page does not know that.
-
-**The owner in the row.** The end of a move can prove the owner: a `done`, and a return trip that came to `release`. When the page saw the move
-run, the row then shows that owner at once, and the page reads the registry again. When the page finds an end that does not fit the owner in the
-row, or a stop in `release`, the registry can be older than the move. Then the page reads it once more.
-
-#### The table of all states
-
-The function `moveView` of `desktop/plugin.js` decides what a row says and offers, and nothing else does. The page only draws its result.
-
-Sentences:
-
-- **T2**: `<M> has this project, too, and both count as owner. Two PMs can work on it.` with the controls `It runs on <M>` and `It runs here`.
-- **TR**: `Both machines count as owner now. Continue soon, so that only one PM works.`
-- **TN**: `<M> does not count as owner now, so only this machine does.`
-
-"Report" is the panel of 12.92 with the steps, the message, `Continue` and `Close`. After `Close`, the row has `The move stopped. Show it`. The
-usual control stands beside it unless the table says "no usual control". In the rows 6a, 7 and 9, TR stays in the row after `Close`. A `done`
-that is closed leaves nothing. The usual control is `Move to another machine` for the owner `local`, and `Bring to this machine` for `<M>`.
-
-**The owner in the row is `local`:**
-
-| | Last move | Other machine | The row says and offers |
-|---|---|---|---|
-| 1 | none, or a closed `done` | no saved machine counts as owner | the usual control |
-| 2 | none, or a closed `done` | `<M>` counts as owner | the usual control and T2, for each such machine |
-| 3 | running, each direction | any | the steps. No other control |
-| 4 | running, the connection is lost | any | the last known steps and the sentence of point 1. No other control |
-| 5 | `inspect`, `push`, failed or stopped, each direction | does not count as owner, or is silent | the report. For `inspect`: `This run changed nothing.` For `push` out: the text of 12.92. For `push` in: `This run changed no owner. Some branches can be on GitHub already.` |
-| 6 | the same, or `take` out | counts as owner | the report, and T2 |
-| 6a | `inspect`, `push` or `take` out, failed or stopped after a stop in `release` that this page saw | silent | the report and TR, as in 12.92 |
-| 7 | `take` in, failed or stopped | counts as owner, or is silent | the report with TR. No usual control |
-| 8 | `take` out, failed or stopped | does not count as owner, or is silent | the report with the text of 12.92 for `take` |
-| 9 | `release`, each direction, failed or stopped | counts as owner, or is silent | the report with TR. No usual control |
-| 10 | `take` in, or `release` in each direction, failed or stopped | does not count as owner | the report with TN. The usual control is there after `Close` |
-| 11 | `done`, to `local` | any | the success of 12.92 with `Finished at <at>.`, until `Close` |
-| 12 | `done`, to `<M>` | any | no report: the project came back another way. Then as row 1 or 2 |
-
-**The owner in the row is a saved machine `<M>`:**
-
-| | Last move | The machines | The row says and offers |
-|---|---|---|---|
-| 13 | none, closed, or a report that does not fit | `<M>` counts as owner, or is silent | the usual control |
-| 14 | the same | `<M>` and `<N>` count as owner | the usual control, and `<N> has this project, too, and both count as owner. Two PMs can work on it.` with `First use Bring to this machine. Then this page can name one owner.` |
-| 15 | the same | `<M>` does not count as owner, `<N>` does | `<M> does not count as owner now. <N> does.` with the control `It runs on <N>`. No usual control |
-| 16 | the same | `<M>` does not count as owner, and no other machine that answered does | `<M> does not count as owner now, and no machine that answered does. No PM works on this project.` and `To name this machine, run here: projects.py set --slug <slug> --owner local`. No usual control |
-| 17 | running, each direction | any | as rows 3 and 4 |
-| 18 | `inspect`, `push`, `take` in from `<M>`, failed or stopped | any | the report with the text of 12.92 for the step. After `Close`, as rows 13 to 16 |
-| 19 | `release` out to `<M>`, stopped | any | `The project runs on <M>. The report of the move was lost.`, `Restart the gateway of this machine.` and `Restart the gateway of <M>.`, until `Close`. The process ended after it wrote the owner |
-| 20 | `done`, to `<M>` | any | the success of 12.92 with `Finished at <at>.`, until `Close` |
-| 21 | each other failed or stopped move, and `done` to another machine | any | no report. Then as rows 13 to 16 |
-
-**The owner in the row is a machine that is not saved:**
-
-| | Last move | The machines | The row says and offers |
-|---|---|---|---|
-| 22 | any | any | only `This machine cannot reach <machine>, so the move must start there.` |
-
-- While the answer of a machine is not there yet, the row is as for a silent machine.
-- While the state of the last move is not there yet, or its first read failed, each machine is silent for the row. The page does not know then
-  which answers are too old. Before, the page used them. So a row could say `No PM works on this project.` while a move ran.
-  `The state of the last move is not known.` is there only after the failed read.
-- A row that waits for its transfer (12.50) stays as it is.
-- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92.
-- A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
-  is not true then. The rows 7 and 9 say nothing about it until the move is done.
-- While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there. A new
-  report closes the preview and the question.
-
-#### Why each control can work
-
-No row offers a control that `projects.py` refuses in each case. These checks of `scripts/projects.py` let the controls through:
-
-| Rows | Control | Check |
-|---|---|---|
-| 1, 2, 5, 6, 6a, 8, 10, 12 | `Move to another machine` | `inspect_source` here accepts the owner `local`. `saved_machine` finds the machine, because the choice has only saved ones |
-| 13, 14, and 18 to 21 with the answers of 13 or 14 | `Bring to this machine` | `inspect_source` on `<M>` accepts the owner `local` there. The rows 15 and 16 do not have the control: there it can refuse the owner or find no project |
-| 2, 6, and each other row with T2 | `It runs here` | `inspect_source` on `<M>` accepts the owner `local`. `inspect_target` does not look at the owner here when `<M>` did not give the project away. So both can count as owner |
-| 2, 6, 15, each other row with T2, and 18, 19 and 21 with the answers of 15 | `It runs on <M>` | `change_owner` accepts each owner, and `cmd_set` does not call `need_owner` for `--owner`. `refuse_during_move` finds no move, because the rows 3, 4 and 17 have no control |
-| 5, 6, 6a, 8, 9, 10 out | `Continue` | `inspect_source` here accepts the owner `local`, and `inspect_target` accepts an entry of the same repository and board |
-| 5, 6, 6a, 7, 9, 10, 18 in | `Continue` | `inspect_source` on `<M>` accepts the owner `local`, and also this machine as the owner. The second case is a move that gave the project away already. In row 18 the owner here is still `<M>`. So `Continue` works there when `<M>` counts as owner. When `<M>` says that it does not, `projects.py` refuses, and the page shows the refusal whole |
-
-`saved_machine` refuses `Continue` when the machine is not saved any more. The page still offers it (point 9), because the refusal says what to do.
-
-`transfer` refuses some saved machines by their id. `local` is the name of this machine everywhere. The registry cannot store an owner whose id
-`check_machine` refuses, for example `_lab` or `my box`. The function `transfer_machines` of `projects.py` leaves both kinds out. The command
-`machines` (12.21) and `saved_machine` both use it, so the page offers no machine that `saved_machine` refuses. Before, the page offered
-`Move to another machine` for such a machine, and each move ended with `no saved SSH machine 'local' on this host` or with
-`machine id '_lab' is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{0,63}`. The command `transfer` still gives these texts.
-
-#### Tests
-
-`tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run` runs the page in Node with the fake SDK. The block "Contract 12.96" of
-`tests/fixtures/projects/desktop/driver.mjs` has a small backend. Each case sets the registry, the state file and the answers of the machines.
-
-- **The table:** each row from 1 to 22 and 6a, with each direction, step, state and answer that the row names. A case compares all sentences and
-  controls of the table on the page, so no other one is there. It does the same after `Close` and `Show it`. The test also compares the rows of
-  the driver with the rows of this section.
-- **The age of an answer:** an answer `owned: false` from before a stop in `release`, held back until after it. The page saw the stop, or finds it
-  after a reload during `take`. Then a `Continue` fails in `inspect`. In both directions, up to the next answer. Four old moves ask one machine
-  one after the other.
-- **Row 6a:** what keeps TR and what ends it, for `inspect`, `push` and `take` out, also when the list of machines cannot be read again. Before,
-  the row said nothing on two owners after a `Continue` that failed in `take` out.
-- **Point 1:** a lost POST with a move that goes on to its success; a lost POST before the move started, with a 410; a lost status request in a move
-  that the page found; a refusal that is a failure at once.
-- **Point 2:** a reload after `Close`; a later `at`; a storage that fails, keeps no change or has a wrong value.
-- **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the two cases.
-- **Point 4:** the dry run, the refusal, the question, `Cancel` and one move with `from`. `replaces` in both directions, three fields and null.
-- **Points 5, 6, 7 and 9:** the texts on the page for each case above.
-- **The state is not there:** both kinds of row, with the answers of the machines there and the state held back, and with a first read that
-  failed. The row is as for silent machines. After the state it is as the table says, also when a later read fails.
-
-Each of the five rules has a driver case in the object `orders`. The name of the first case for each rule:
-
-| Driver case | Rule |
-|---|---|
-| `another window failed with another target, and the POST is lost` | 1 |
-| `Close while a read runs` | 2 |
-| `another window closed an end that this page has not seen` | 3 |
-| `Refresh replaces the request of Confirm to a machine that it is about to name` | 4 |
-| `a success has Close when its time is known` | 5 |
-
-All cases for the rules:
-
-- **Rule 1:** another window failed with another target and the POST is lost; the read before `Confirm` and before `Continue` fails; the read finds
-  a move that runs; a double click during the read, and a page that is left during it; an owner in the row that changes during it; a closed report
-  and then a move that does not start.
-- **Rule 2:** `Close` while a read runs that finds a new end, and one that finds the same end; an older read that answers last; `Close` in a
-  window that is behind.
-- **Rule 3:** an end that another window closed, first seen after a slow read, after a failed read and after a read without a move; a report
-  that another window closes and opens again; an end while the page asks a machine before it names it; a registry from before the end.
-- **Rule 4:** `Refresh` asks the machine again while `Confirm` waits for it. The replaced answer comes first, and it comes last. The newest answer
-  is no, is missing, or is yes. In both kinds of row. The page sends one POST after a yes of the newest answer, and none in the other cases.
-- **Rule 5:** a success whose time comes after a failed read, and then a reload after `Close`; a success whose last writes of the file failed, from
-  `release` on in both directions and from `push` on; the same after the operator closed the stop, which stays closed; a success without a time,
-  and then another window whose move in the same direction stops in `release`, up to TR, the steps and `Continue`.
-- **Orders of events:** `Close` before the page has read the file of a refusal, when the read directly after the answer works, fails or finds no
-  end, and then another window that fails with the same text; a request from a page that did not know the state before it; another window
-  that ends a move while a preview is open, or closes the report; a registry that is older than the state or cannot be read; a machine that leaves
-  the list during a request; a request whose answer never comes while the file has the end.
-- **`Refresh` without the registry:** each saved machine is asked once, and its new answer is in the row.
-
-`tests/test_projects.py` `Machines` checks that `machines` leaves out a saved machine with the id `local`, beside another one and alone. It also
-saves `_lab`, `my box`, `local`, a host of 65 characters without an id, and a good machine. `machines` gives only the good one, and `transfer`
-refuses each of the others with its whole text.
-
-The plugin version does not change: 12.91 raised it for this epic.
-
-### 12.102 The web dashboard shows a client named constructor
-
-**Cause.** `dashboard/dist/index.js` grouped the projects by client in a plain object. `constructor` is a valid name for a client (`NAME` in
-`projects.py`). For that name, `groups[p.client]` was the function `Object`, which has no `push`. The page failed with a `TypeError` and showed
-no project.
-
-**Behaviour.** The web dashboard looks up a name from outside in an object without a prototype. The function `named` of `index.js` makes it. So
-`constructor`, `toString` and `__proto__` are names like each other one. The order and the texts of the page do not change. There is no new message.
-
-These are all the places where the page looks up a name from outside:
-
-| Place | Name | For `constructor` now | Before |
-|---|---|---|---|
-| `ProjectsPage`, `groups` | the client of a project | The client has its own card `constructor (n)` with its projects. | `TypeError`, no project was shown. |
-| `CardCounts`, `cards` | the status of a card | The badge shows `constructor` and its count. | The same: the page read own keys only. |
-| `UsagePanel`, `byRole` | the role of a run | The row shows `constructor` and its numbers. | The same: the page read own keys only. |
-
-The page looks up no project, model or channel by its name. It shows the slug and the channel as text, and it shows no model.
-
-**Tests.** `tests/test_projects_plugin.py` `DashboardOwner`, with the driver `tests/fixtures/projects/dashboard/driver.js`:
-
-- The clients `constructor`, `__proto__`, `toString` and `acme`, one project each. Each client has its card, its title and the cells of its project,
-  in the order of the names. This test fails on the code before the change.
-- The statuses and the roles `constructor`, `__proto__` and `toString`, with the whole cells and the rows of the usage panel. The driver takes a
-  usage report and uses the button `Usage`. This test also passes on the code before the change: it keeps the two lookups that had no fault.
-- The older cases of the class pass without a change.
-
-### 12.92 The Projects page moves a project to another machine and names the machine of each project
-
-Cause. The operator could not move a project without a command. The page did not name the machine for each project.
-
-**Both pages.** Beside the name the row says `Runs on this machine` or `Runs on <machine>`.
-The page calls `local` `this machine`. A project that waits keeps `waits for <label>` in the hand-off (12.50).
-The web dashboard has no move control. With a saved machine it shows the line of 12.45 even without a remote project.
-It adds `To move a project, open the Projects page of the desktop app or the Webapp.`
-
-**Desktop app and Webapp.** The page uses the routes of 12.91. Only a saved SSH machine in `GET /machines` gives a control that starts a move.
-The local row offers `Move to another machine`. A row of a saved owner offers `Bring to this machine`. The table of 12.96 names the exceptions.
-For another owner it offers neither. It says `This machine cannot reach <machine>, so the move must start there.`
-
-**Preview.** The panel offers `Machine` for a choice of destinations. `Show what will happen` sends `dryRun: true`.
-`Check again` repeats the preview. A refusal shows its whole text instead of a move button. A preview shows:
-
-- `<slug> moves from <from> to <to>.`
-- `Branches that will be pushed: <names>` or `No branch has to be pushed.`
-- For cards: `Cards that stay on the old board: <ids>` and `They get a comment. The work goes on from the issues.`
-- For files: `Files that are not committed. They stay on the old machine:` then each worktree and its files.
-- For commits: `Commits on no branch. They stay on the old machine:` then each worktree and its commits.
-- For each value that the move writes over on the target: the line of 12.96, point 4.
-- Each warning.
-- `The new machine gets a new board. A file such as .env is not copied.`
-
-`Move the project` asks `Move <slug> to <machine>? The PM there takes over.`
-`Cancel` sends nothing. `Confirm` sends `dryRun: false` once, even on a double click.
-
-**Move.** Even after a reload, the row disables other controls during a move.
-It asks `GET /projects/{slug}/transfer` every three seconds until the page closes, the tab changes or the move ends.
-It shows the state of each step in words. It marks the failed step and shows the whole message.
-
-| Step | Label | After a failure or stop |
-|---|---|---|
-| `inspect` | `Check both machines` | `This run changed nothing.` |
-| `push` | `Push the branches` | `The project still runs on <from>. Some branches can be on GitHub already.` |
-| `take` | `Set up on the new machine` | `The project still runs on <from>. <to> can have a part of it.` |
-| `release` | `Hand over` | `Both machines count as owner now. Continue soon, so that only one PM works.` |
-
-During the move the panel says `This can take minutes. You can close this page; the move goes on.`
-After a failure or stop it says `There is no way back from here. To undo a finished move, move the project again.`
-
-**Section 12.96 has the table of all states.** It decides which report, which sentences and which controls a row has, and nothing else does.
-Where the texts below and the table differ, the table holds. The step texts above have these exceptions there: `push` and `take` of a return
-trip, and each step after which the owner is known.
-
-`Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
-A move can be refused before its first step, for example when another move runs. The state file then still describes the older run.
-The page compares the file with the one from before the request. If it is the same, the page shows the new refusal at `inspect`.
-A refusal can hold the word `aborted`, for example in the name of a branch. A text with a status and a `detail` is an answer and is shown whole.
-`Close` leaves `The move stopped. Show it` until a move succeeds.
-Beside it the row offers `Move to another machine` or `Bring to this machine`, unless the table says "no usual control".
-
-On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
-For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
-The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
-
-**Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine, and again after an end.
-A return to the tab does not ask a machine that answered less than 30 seconds ago (12.99).
-Section 12.96 says when an answer counts. When a move that the page saw fails or stops, the page also loads the registry again, because `take` can have changed
-the owner here. The report on the move stays when the row changes.
-Only after a failed read it says below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
-While the page waits for an answer, this line is not there.
-If this machine and another one count as owner, the row can have these texts and controls:
-
-- `<machine> has this project, too, and both count as owner. Two PMs can work on it.`
-- `It runs on <machine>` asks `Name <machine> as the owner of <slug>? This machine then only shows it.`
-  `Cancel` sends nothing. `Confirm` first asks that machine whether it counts as owner (12.96, point 8). Then it sends
-  `POST /projects/{slug}/owner` once. The row then names that machine and shows each warning.
-- `It runs here` opens the preview of a move from that machine (12.96, point 4). It replaces the sentence on the way back that this section had.
-
-While the question on the owner or the preview is open, the first text stays above it. The other controls of a move are not there.
-
-After a failure or stop in `release`, a `Continue` can fail in an earlier step (`inspect`, `push`, or `take` out) while the other machine does not
-answer.
-The row then keeps `Both machines count as owner now. Continue soon, so that only one PM works.`
-It goes away when a move succeeds, when the other machine answers, or when the registry names another machine as the owner.
-If the answer says that the other machine owns the project, the row shows the texts above instead.
-If the answer says that it does not, a later `Continue` that fails in an earlier step does not bring the sentence back.
-The page knows this only while it is open, because the state file has only the last run.
-
-**The list of machines.** When a later read of `GET /machines` fails, the page keeps the list that it had. So the controls of each row stay.
-The page says that the read failed, and offers `Retry` (12.99).
-The page then asks each machine of that list for its projects, as after a good read.
-When the first read fails, the page has no list, and the rows have no control that needs one. The report, the steps and `Continue` do not
-need it (12.96, point 9).
-
-**Names.** In the desktop half, each lookup by the slug of a project or of a client is a `Map`.
-A plain object already has a member `constructor`.
-There a project or a client named `constructor`, `toString` or `__proto__` works like each other one.
-
-At 400 pixels and at full width, the tables scroll within the page if necessary. The panel wraps long text.
-The `Machine` field uses its row for width, not height. The `Bring to this machine` button fits its text.
-The page uses theme colors and labels each control. It treats replies as text, not HTML.
-
-**Tests.** In `tests/test_projects_plugin.py`, `DashboardOwner` checks the cells and lines with and without a saved machine.
-`DesktopHalf` uses Node and the fake SDK. Its block "Contract 12.92" checks the rows, choices, preview texts and refusals.
-It checks cancellation, double clicks, the steps, a reload and the last status request.
-It checks both directions, the restart order, and the two texts of the question on the owner.
-It checks a refusal that names a branch with `aborted`, and a new refusal behind the file of an older run.
-It checks that `Close` lets the operator choose another machine after `push`.
-It checks a move and the choice of an owner for `constructor`, `toString` and `__proto__`, with and without a warning.
-Section 12.96 lists the tests of the states, the answers on the owners, and the list of machines.
 
 ### 12.99 The Projects page shows the last answer at once
 
@@ -12635,3 +12927,333 @@ Reserved for issue #214. Not built yet.
 ### 12.101 The Projects page: the text of a remove, failed reads and the keyboard
 
 Reserved for issue #215. Not built yet.
+
+### 12.102 The web dashboard shows a client named constructor
+
+**Cause.** `dashboard/dist/index.js` grouped the projects by client in a plain object. `constructor` is a valid name for a client (`NAME` in
+`projects.py`). For that name, `groups[p.client]` was the function `Object`, which has no `push`. The page failed with a `TypeError` and showed
+no project.
+
+**Behaviour.** The web dashboard looks up a name from outside in an object without a prototype. The function `named` of `index.js` makes it. So
+`constructor`, `toString` and `__proto__` are names like each other one. The order and the texts of the page do not change. There is no new message.
+
+These are all the places where the page looks up a name from outside:
+
+| Place | Name | For `constructor` now | Before |
+|---|---|---|---|
+| `ProjectsPage`, `groups` | the client of a project | The client has its own card `constructor (n)` with its projects. | `TypeError`, no project was shown. |
+| `CardCounts`, `cards` | the status of a card | The badge shows `constructor` and its count. | The same: the page read own keys only. |
+| `UsagePanel`, `byRole` | the role of a run | The row shows `constructor` and its numbers. | The same: the page read own keys only. |
+
+The page looks up no project, model or channel by its name. It shows the slug and the channel as text, and it shows no model.
+
+**Tests.** `tests/test_projects_plugin.py` `DashboardOwner`, with the driver `tests/fixtures/projects/dashboard/driver.js`:
+
+- The clients `constructor`, `__proto__`, `toString` and `acme`, one project each. Each client has its card, its title and the cells of its project,
+  in the order of the names. This test fails on the code before the change.
+- The statuses and the roles `constructor`, `__proto__` and `toString`, with the whole cells and the rows of the usage panel. The driver takes a
+  usage report and uses the button `Usage`. This test also passes on the code before the change: it keeps the two lookups that had no fault.
+- The older cases of the class pass without a change.
+
+### 12.106 A project has an identity, and Continue keeps the options of a move
+
+Issue #228. It has four findings of the last audit of #192, and one of its own review (cause 5). It extends 12.20, 12.23, 12.88, 12.91, 12.92,
+12.95 and 12.96. Where it differs from them, this section holds. `<M>` is a saved SSH machine.
+
+The operator reads the page, and the other saved machine gets the calls over SSH. No text and no output gives a token, a password of an address,
+or the repository of a project that only the other machine has.
+
+**Causes:**
+
+1. Two machines can use one slug for two projects. `machine-projects` gave only `slug` and `owned`, so the page took them for one project with
+   two owners. `It runs on <M>` then gave the project here away, and no PM worked on it.
+2. `remove` left the state file of the last move. A new project with the same slug showed the old report, and `Continue` moved the new project
+   without a preview.
+3. A move that started in a shell can have `--dest` and `--as`. `Continue` on the page did not send them. So the move was refused, or it made a
+   second clone in the default folder.
+4. After an update and before the restart of the gateway, the older backend answers 404 for the new routes. The page then said that a machine
+   did not answer, and that the state of the last move is not known. Nobody had asked for them.
+5. A click used what the page knew at its end, not what stood on the screen. `Confirm` and `Continue` wait for a read first. During that time the
+   slug can go to another project, and another window can start another move. The page then changed a project, or repeated a run, that the
+   operator had not seen.
+
+#### The key of a project
+
+The function `project_key(entry)` of `projects.py` gives the identity. It is the first 16 characters of the SHA-256, in hexadecimal, of these five
+values. They are in lower case, in UTF-8, with one line break between them and none at the end:
+
+1. The forge type of the entry: `github` or `gitea`.
+2. The host.
+3. The owner.
+4. The repository.
+5. The board.
+
+- The registry holds no host (12.23). So the host, the owner and the repository come from the `origin` of the clone. The function runs
+  `git remote get-url origin` there. It makes no connection.
+- The address is read as `inspect` reads it for the target (`same_url`). The user, the password, the port, a `/` at the end and `.git` do not
+  count. HTTPS and SSH are equal. The owner is the whole path before the name of the repository.
+- A local path and a `file:` address have no host. The host is then an empty text, and the owner is the whole text before the name.
+- So two addresses that `inspect` takes for one repository always have one key. On a host other than `github.com`, `inspect` compares the path with
+  case, and the key does not. There `inspect` can refuse a move between two machines with equal keys. It never takes two keys for one project,
+  unless the two entries have another forge type.
+- The key has two limits, because it takes the host and the path of the address as `same_url` does. `transfer` decides the same way:
+  - One repository with two host names, for example `github.com` and `ssh.github.com`, counts as two. So does one with a path in front of the owner
+    in only one of the addresses.
+  - Two hosts that differ only in the port count as one.
+- The key is null when the clone, its `origin`, the forge type or the board is missing.
+- The key is computed for each output. The registry does not store it.
+
+`list` gives `key` for each project. `machine-projects` gives it beside `slug` and `owned`:
+
+```
+{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true, "key": "3871802dcb404b62"}], "error": null}
+```
+
+- The script that runs on the other machine holds the source of `project_key`. So both machines run the same code, also with an older
+  `projects.py` there. It runs `git` there, once for each project.
+- Only the key leaves the other machine, not the address. A `key` that is no text of this form is an answer that cannot be read (12.21).
+- `show` has no `key`. `set --owner <M>` stays as it is and does not look at a key.
+
+**The page** compares the `key` of its row with the `key` of the answer for the slug. "Counts as owner" in 12.96 means this now:
+
+| The answer of the machine for the slug | It is |
+|---|---|
+| no entry | no: the machine does not have the project |
+| an entry with another `key` | no, as without an entry |
+| an entry with the same `key` | what `owned` says |
+| an entry without a `key`, or the row here has none | no answer: the machine is silent for the row |
+
+- So for another project with the same slug on `<M>`, a row of this machine is row 1, and a row of `<M>` is row 16.
+- `Confirm` of `It runs on <M>` uses the same table (12.96, point 8). For another `key` it says
+  `<M> does not count as owner now, so nothing changed here.` Without a `key` it says `<M> did not answer, so nothing changed here.` It sends no POST
+  in both cases.
+- The line below the table on a machine that did not answer is not there for a missing `key`, because the machine did answer.
+
+#### The state file is of one project
+
+The state file of 12.91 has four more keys, after `result`:
+
+```
+"key": "3871802dcb404b62", "dest": "/srv/widgets", "as": "laptop", "run": "9f86d081884c7d65"
+```
+
+- `run` names one run of `transfer`: 16 random hexadecimal characters. Each run writes a new one, also with `--continue`, and keeps it in each write.
+  Two runs can start in the same second, and `startedAt` has whole seconds only.
+- `key` is the key of the project in the registry here. A project that comes to this machine can have no entry here yet. Then it is the key that
+  the source gives in its answer to `inspect`. Before that answer, and with an older `projects.py` on the source, it is null. With `--continue` it
+  is the `key` of the older run until that answer.
+- `transfer-status` gives `{"slug": S, "state": "none"}` for a file whose `key` is another one than the key of the project here.
+- A file without a `key`, or with null, counts as before. So does each file when the slug has no entry here or its project has no key, because
+  nothing can be compared.
+
+`remove` deletes the state file directly after the entry is gone. A missing file is no warning. When the file cannot be deleted, the command ends
+as usual with exit 0, and `warnings` has this text as the last one:
+
+```
+the state of the last move could not be deleted: <reason>
+```
+
+`<reason>` is the reason of the system, for example `Permission denied`. The file has a `key`, so a new project with another repository does not
+show it.
+
+#### A click holds for what stood on the screen
+
+The operator decides on the project and on the report that the page shows. Both can change while a question is open or while a click waits.
+
+**The project.** The page keeps the `key` that the row had at the first click. That is the click on `It runs on <M>`, `It runs here`,
+`Move to another machine`, `Bring to this machine` or `Continue`. When the row has another `key` later, these clicks send no POST. The question or
+the preview closes, and the row says `This is another project now, so nothing changed here.`:
+
+- `Confirm` of `It runs on <M>`. The page looks at the `key` after the newest answer of `<M>`. This sentence wins over the other two of 12.96, point 8.
+- `Show what will happen` and `Check again`. A preview is a POST, too.
+- `Confirm` of a move. The page looks at the `key` after the read of the state (12.96, rule 1).
+- `Continue`, after the same read. The report of a refusal can stay in the row when the slug goes to another project. For it, the page takes the
+  `key` that the row had for the refused request.
+
+A `key` that comes or goes counts as another one. Two projects without a `key` cannot be told apart. The page knows a new `key` only after it has
+read the registry again, for example after `Refresh`.
+
+**The run.** `Continue` belongs to the run of the report, by its `run`. For a state file without `run`, from an older version, the page compares
+the state of the file instead: `state`, `step`, `startedAt`, `at` and `message`. When the read before the move finds another run, the page shows the
+report of that run and sends nothing.
+So `Continue` uses `dest` and `as` only of a run that the operator sees.
+
+**The command has the last word.** Another window can start a run after each read of the page, also when the page compares twice. So `Continue` sends
+the `run` of its report, and `transfer --run` compares it with the lock of the move. The comparison on the page only saves a POST that the command
+refuses. After this refusal the page reads the state and shows the other move:
+
+```
+projects.py: another move of <slug> ran in the meantime, so nothing was moved
+```
+
+When that read fails, the row shows the refusal at `inspect`, and the next `Continue` finds the other run and sends nothing.
+
+**No `run`, no `continue`.** `Continue` of a report without `run` sends neither field, as the page did before this section. A state file of an older
+version has no `dest` and no `as`, so nothing is lost. When another window starts a run after the read, the POST takes no option of that run.
+
+- A run that goes on is shown with its steps. A report that another window closed stays closed (12.96, rule 3), and the row has `The move stopped. Show it`.
+- When the state is `none` now, the project of the report was removed. The report goes away, and with it the sentence of row 6a.
+- The report of a `Continue` that was refused or lost keeps the `run` that this `Continue` belongs to. So it is a report with a run,
+  and the next `Continue` sends `"continue": true` and the same `run` again. When another window started another run, that `Continue` sends nothing, as above.
+  Without a `run` it is as the report of a refused `Confirm`.
+- A refusal of `Confirm` that wrote no file has no run. The same holds for a failure of `Confirm` whose file the page could not read, and for
+  `The move did not start.` after a `Confirm`.
+  Such a report keeps the state of the file from before its request: `state`, `step`, `run`, `at` and `message`.
+  - When the read finds another state than that one, the page shows it and sends nothing. It can be the run of another window with its own
+    `--dest`. It can also be the run of the failed request, and the next `Continue` then repeats it.
+  - When the state is the same, the page sends the move without `"continue": true`. No stored option belongs to such a report. An older run in
+    the file can have a `--dest` that the operator did not choose for this move.
+- A poll can bring a run while the request waits. A refusal never takes that run, because it can be the run of another window. When that run has
+  ended, the next `Continue` finds another state, shows it and sends nothing.
+
+#### `transfer --continue`
+
+```
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue [--run RUN]] [--dry-run]
+```
+
+`dest` and `as` of the state file are the values of `--dest` and `--as` as they were given, or null. There is one exception. With `--from`, a relative
+`--dest` is a folder of this machine, and `Continue` runs in another folder than the shell. So it is stored with its whole path.
+
+With `--continue`, the command takes the stored `dest` when `--dest` is missing, and the stored `as` when `--as` is missing. It does so only when all of
+this is true:
+
+- The last move failed, or it stopped.
+- It had the same `from` and the same `to`.
+- The state file is not of another project, as `transfer-status` decides it.
+
+In each other case `--continue` changes nothing. This holds for another target, for a `done`, without a file, and for a file that is no JSON
+object. A stored value that is null or no text is not taken.
+
+- `--dest` and `--as` on the command line win, each for itself.
+- The run stores the values that it uses. So a second `--continue` has them, too.
+- The command reads the file with the lock of 12.91, so no other move changes it in between. With `--dry-run` it takes no lock, and a move that runs
+  gives no values.
+- `--continue` has no error text of its own for the options. Their errors stay as they are.
+- Without `--continue`, a second run takes no stored value, as before.
+
+**`--run <run>`** names the run that `--continue` belongs to, by the `run` of `transfer-status`. The command compares it with the state file after it has
+the lock of the move, and before it writes a file or calls the other machine. When the file is of another run, it ends with exit 1:
+
+```
+another move of <slug> ran in the meantime, so nothing was moved
+```
+
+- The state file stays byte for byte as it is. There is no new run.
+- The refusal is the same without a file, for a file without `run`, for a file that is no JSON object, and for a file of another project, as
+  `transfer-status` decides it.
+- For the same run the command goes on as with `--continue` alone. The new run gets its own `run`.
+- With `--dry-run` it compares, too, but without the lock.
+- An error of the other options comes first. While a move runs, the refusal of the lock comes first.
+- Without `--run`, `--continue` works as above.
+- `--run` without `--continue` is refused:
+
+```
+--run goes with --continue
+```
+
+**A project without a key here.** With `--from`, the project can have no entry here, so the command cannot compare the key of the file before it asks the
+source. When all of the conditions above are true and the file has a `key`, it compares that one with the `key` in the answer of the source to
+`inspect`. For another `key` it refuses, also with `--dry-run`, and no step after `inspect` runs:
+
+```
+the last move of <slug> was of another project; run it again without --continue
+```
+
+- The state file of the refused run keeps the `key`, `dest` and `as` of the older run. So a second `--continue` is refused, too. A run without
+  `--continue` writes over them.
+- The file also keeps that `key` when the source gives no answer.
+- A source with an older `projects.py` gives no `key`. Then nothing is compared, and the stored values count.
+
+**The route** `POST /projects/{slug}/transfer` takes `"continue": bool` in its body. True gives `--continue`, with and without `dryRun`. Another value than
+true or false is a 400, null too:
+
+```
+continue is not valid: true or false
+```
+
+Beside `"continue": true` it needs `"run"`, the 16 hexadecimal characters in lower case, and gives `--run`. So the page can never take a stored option
+without the comparison. Another value is a 400, null too. So is each of the two fields without the other one, with and without `dryRun`.
+The refusal of another run is a 409 with the whole line. In a shell, `--continue` works without `--run`.
+
+```
+run '<value>' is not valid
+run goes with continue
+continue needs run
+```
+
+**The page** sends `"continue": true` only from the control `Continue` of a report with a `run`, and beside it that `run`. The preview and
+`Confirm` send neither.
+
+#### An older version
+
+- A state file of the version before this section has no `key`, no `dest`, no `as` and no `run`. It is shown and continued as before:
+  `Continue` sends neither `continue` nor `run` for it.
+- The requests of a move to the other machine do not change. The answer of `inspect` of the source has one more key, `key`, and an older version
+  does not read it.
+
+#### An older backend
+
+A 404 for `GET /machines/{machine}/projects` or `GET /projects/{slug}/transfer` means an older backend when its detail does not start with
+`projects.py: `. A 404 without a detail counts, too. The page then says this once, at the top of the Projects tab. It is the sentence that the page has
+for an older backend already:
+
+```
+The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.
+```
+
+- When the error at the top has the sentence already, for example because the registry gave a 404 as well, it is not there twice.
+- No row says that the state of the last move is not known. The line below the table does not name a machine. Each machine is silent for each row.
+- `Confirm` or `Continue` of a move then sends no move and says `Nothing was sent.` `Confirm` of `It runs on <M>` says `Nothing changed here.`
+- A move that the page saw run stays `running`. The page asks again every three seconds.
+- The sentence goes away with the next other answer to one of the two requests. A lost connection is no answer.
+
+#### README
+
+"Two machines" names `--continue`, `--dest` and `--as` for a run after a failure, and `--run`.
+
+#### Tests
+
+No test opens a connection.
+
+- `tests/test_projects.py` `ProjectKey`: the same key for each form of one address and for another case of letters. Another key for another
+  repository, owner, board, host and forge. The key and `same_url` agree for each pair of addresses. An entry without a key. The whole output of `list`.
+- `tests/test_transfer.py` `MachineProjects`: the whole output with and without a clone, the same slug for one repository and for two, no word of
+  the repository in the output, and a `key` of another form.
+- `LastMoveOfTheProject`: the `key` before each step in both directions, and an older script on the source. `remove` after a failed move, and
+  then another repository with the same slug. A file that cannot be deleted. A file with another `key`, with null and with a wrong value.
+  `--continue` for another project of the source without an entry here: the refusal, the file after it, and the run without `--continue`.
+- `ContinueKeepsTheOptions`: a failure in `take` and in `push`, in both directions, that ends with the stored values. A second failure, a move that was
+  killed, and a preview. Each other case changes nothing. The command line wins. A relative folder.
+  `--run`: the same run ends with the stored values in both directions. Each refusal has the exact text, leaves each file as it is and makes no
+  call, also with `--dry-run`. A run that comes directly before the lock is refused, too. `Usage` has `--run` without `--continue`.
+- `TransferStatus`: three runs in one second, one with `--continue`. Each has another `run`, and one run has the same value in each write.
+- `StateOfAnOlderVersion`: a file of the version before, shown and continued in both directions.
+- `tests/test_projects_plugin.py` `MoveRoutes`: the argument lists and each 400 for `continue` and `run`. `MoveOverRpc`: a move with `--dest` and `--as` from
+  a shell, and then `continue` through the route with the real `projects.py`: a 409 for another `run`, and then the move.
+- `DesktopHalf`: these cases of the object `identity` in `tests/fixtures/projects/desktop/driver.mjs`. The test compares the names with this table.
+
+| Driver case | It shows |
+|---|---|
+| `` another project with the same slug on <M> `` | the rows 1, 10 and 16 |
+| `` an answer without a key, and a row without one `` | the rows of a silent machine |
+| `` `Confirm` of `It runs on <M>` looks at the key `` | no POST and both texts |
+| `` only `Continue` sends the field `continue` `` | the bodies of the preview, of `Confirm` and of `Continue` |
+| `` `Continue` of a report whose project was removed `` | no POST, and nothing of the old report |
+| `` another project while `Confirm` of `It runs on <M>` waits `` | no POST and one sentence, for each answer of `<M>` |
+| `` another project while a preview is open, or while its `Confirm` waits `` | the same for a move in both directions and for `It runs here` |
+| `` another project, and then `Continue` `` | the same for a report from a file and for a refusal |
+| `` `Continue` finds another run than the one on the screen `` | no POST, and the report of the other run. The next `Continue` sends that one |
+| `` a refusal, then a move of another window, and then `Continue` `` | the same for a report without a run |
+| `` a failure whose state could not be read, and then `Continue` `` | the same when the file has the run of the failed request |
+| `` an older run with its own options, then a refusal, and then `Continue` `` | the move without the field `continue`, also without an older run |
+| `` a refused `Continue`, and then `Continue` `` | the field `continue` again, each time |
+| `` a lost `Continue`, and then `Continue` `` | the same after a restart of the gateway |
+| `` a refused `Continue`, then a move of another window, and then `Continue` `` | no POST, and the report of the other run |
+| `` two runs that started in the same second, and then `Continue` `` | the same, also after a refusal. Only `run` tells the two apart |
+| `` a poll brings a run while the request waits, then a refusal, and then `Continue` `` | the same for `Confirm` and for `Continue` |
+| `` a state file without `run`, and then `Continue` `` | neither field, also after a refusal, after a lost request and with a newer run in between. No POST for another run |
+| `` another window starts a run after the read of `Continue` `` | the POST has the `run` of the report. After the refusal the page shows the other run, also when `Refresh` reads beside `Continue` |
+| `` an older backend `` | the sentence once, no blame, and what ends it |
+
+The version of `issue-flow-projects` does not change: 12.91 raised it for this epic.

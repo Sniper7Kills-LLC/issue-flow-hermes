@@ -11,6 +11,7 @@ HERMES_HOME and is skipped when `hermes` is not on PATH.
 import base64
 import contextlib
 import datetime
+import hashlib
 import html
 import importlib.util
 import io
@@ -38,6 +39,11 @@ FIX = ROOT / "tests" / "fixtures" / "projects"
 CHANNEL = "123456789012345678"
 CHANNEL2 = "223456789012345678"
 PLAN_STATE = ROOT / "skills" / "project-planner" / "scripts" / "plan-state.py"
+
+
+def key_of(*parts):
+    """The key of a project (contract 12.106): forge type, host, owner, repository and board."""
+    return hashlib.sha256("\n".join(parts).lower().encode()).hexdigest()[:16]
 
 
 def load_module():
@@ -862,6 +868,74 @@ class ChannelPrompt(Base):
         self.assertTrue(module.PROMPT.startswith("This channel"))
 
 
+class ProjectKey(Base):
+    """Contract 12.106: the identity of a project."""
+
+    def setUp(self):
+        super().setUp()
+        self.module = load_module()
+        self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+
+    def key(self, url="https://github.com/acme/widgets.git", kind="github", board="if-widgets", **change):
+        self.git("remote", "set-url", "origin", url, cwd=self.repo)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return self.module.project_key({"path": str(self.repo), "board": board,
+                                            "forge": {"type": kind, "owner": "acme", "repo": "widgets"}, **change})
+
+    def test_one_repository_and_board_have_one_key(self):
+        expected = key_of("github", "github.com", "acme", "widgets", "if-widgets")
+        self.assertRegex(expected, r"^[0-9a-f]{16}$")
+        for url in ("https://github.com/acme/widgets.git", "https://github.com/acme/widgets/", "git@github.com:acme/widgets",
+                    "https://GitHub.com/Acme/Widgets.git", "git@github.com:ACME/widgets.git",
+                    "ssh://git@github.com:22/acme/widgets.git", "https://user:secret@github.com/acme/widgets.git",
+                    "https://user:p" + "@ss@github.com/acme/widgets"):
+            with self.subTest(url=url):
+                self.assertEqual(self.key(url), expected)
+        self.assertEqual(self.key(board="IF-Widgets"), expected)
+        self.assertEqual(self.key("https://Git.Example.com/Acme/Widgets", "gitea"),
+                         self.key("git@git.example.com:acme/widgets.git", "gitea"))
+
+    def test_another_repository_board_host_or_forge_has_another_key(self):
+        keys = [self.key(), self.key("https://github.com/acme/gadgets.git"), self.key("https://github.com/globex/widgets.git"),
+                self.key(board="if-other"), self.key("https://git.example.com/acme/widgets.git"), self.key(kind="gitea")]
+        self.assertEqual(keys, [key_of("github", "github.com", "acme", "widgets", "if-widgets"),
+                                key_of("github", "github.com", "acme", "gadgets", "if-widgets"),
+                                key_of("github", "github.com", "globex", "widgets", "if-widgets"),
+                                key_of("github", "github.com", "acme", "widgets", "if-other"),
+                                key_of("github", "git.example.com", "acme", "widgets", "if-widgets"),
+                                key_of("gitea", "github.com", "acme", "widgets", "if-widgets")])
+        self.assertEqual(len(set(keys)), 6)
+
+    def test_the_key_agrees_with_the_look_at_the_target_before_a_move(self):
+        """Two addresses that `same_url` takes for one repository have one key."""
+        urls = ("https://git.example.com/acme/widgets.git", "git@git.example.com:acme/widgets", "/srv/a/acme/widgets.git",
+                "/srv/a/acme/widgets/", "/srv/b/acme/widgets.git", "https://git.example.com/sub/acme/widgets",
+                "file:///srv/a/acme/widgets.git", "https://git.example.com:8443/acme/widgets")
+        for one in urls:
+            for other in urls:
+                with self.subTest(one=one, other=other):
+                    self.assertEqual(self.key(one, "gitea") == self.key(other, "gitea"), self.module.same_url(one, other))
+
+    def test_an_entry_that_does_not_give_the_identity_has_no_key(self):
+        for change in ({"path": str(self.tmp / "gone")}, {"path": None}, {"forge": None}, {"forge": {}}, {"board": None}, {"board": 7}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.key(**change))
+        self.assertIsNone(self.module.project_key({}))
+        self.git("remote", "remove", "origin", cwd=self.repo)
+        self.assertIsNone(self.module.project_key({"path": str(self.repo), "board": "b", "forge": {"type": "github"}}))
+
+    def test_list_gives_the_key_and_the_registry_does_not_store_it(self):
+        self.add("widgets", "acme", self.repo)
+        self.add("gadgets", "acme", self.make_repo("g", remote="https://github.com/acme/gadgets.git"))
+        shutil.rmtree(self.tmp / "work" / "g")
+        before, (one, two) = self.registry.read_bytes(), self.entries()
+        state = {"exists": True, "configured": False, "spec": False, "specStatus": None, "planning": None, "openCards": None}
+        self.assertEqual(self.ok("list"), {"projects": [
+            {**one, "key": key_of("github", "github.com", "acme", "widgets", "if-widgets"), "state": state},
+            {**two, "key": None, "state": {**state, "exists": False}}]})
+        self.assertEqual(self.registry.read_bytes(), before)
+
+
 class ListShowRemove(Base):
     def setUp(self):
         super().setUp()
@@ -1081,7 +1155,7 @@ class Owner(OwnerBase):
         self.registry.write_text(json.dumps({"version": 1, "projects": [stored]}))
         before = self.registry.read_bytes()
         state = {"exists": False, "configured": False, "spec": False, "specStatus": None, "planning": None, "openCards": None}
-        self.assertEqual(self.ok("list"), {"projects": [dict(stored, owner="local", state=state)]})
+        self.assertEqual(self.ok("list"), {"projects": [dict(stored, owner="local", key=None, state=state)]})
         self.assertEqual(self.ok("show", "--slug", "widgets"),
                          {"project": dict(stored, owner="local", cards=None, exists=False, state=state)})
         self.assertEqual(self.registry.read_bytes(), before)
@@ -5114,7 +5188,8 @@ class FileChats(OwnerBase):
 
     def test_an_entry_without_the_key_works_as_before(self):
         entry = self.bound()
-        self.assertEqual(entry, {k: v for k, v in self.ok("list")["projects"][0].items() if k != "state"})
+        self.assertEqual({**entry, "key": key_of("github", "github.com", "acme", "widgets", "if-widgets")},
+                         {k: v for k, v in self.ok("list")["projects"][0].items() if k != "state"})
         self.assertEqual(entry, {k: v for k, v in self.ok("show", "--slug", "widgets")["project"].items()
                                  if k not in ("state", "cards", "exists")})
         self.assertEqual({"session": None}, self.ok("pm-session", "--slug", "widgets"))
