@@ -933,14 +933,14 @@ class PmRunRulesTest(TextCase):
             "the same commit, and no rework. So does one that the checker could not run.",
             "When another criterion of the same verdict truly fails, correct the text first. Then "
             "send back only the one that fails.",
-            "goes back to the worker in the rework round. It does not go back when a new check of "
-            "the same commit is enough (*What a failed check leads to*).",
+            "goes back to the worker in the rework round. When a new check of the same commit is "
+            "enough (*What a failed check leads to*), it does not go back.",
             "do not pick one. Unless a new check of the same commit is enough (*What a failed "
             "check leads to*), the rework note states both. The worker then answers the stricter "
             "one with evidence.",
             "first look again whether a new check of the same commit is enough (*What a failed "
-            "check leads to*). If it is not, a **second rework round** follows, when the same "
-            "rules allow it.",
+            "check leads to*). If it is not, and the same rules allow it, a **second rework "
+            "round** follows.",
             "The third case of the next point is yours.",
             "In the third case the code already follows the rule, so it is no product question. "
             "Write the condition of the rule into the criterion",
@@ -955,20 +955,21 @@ class PmRunRulesTest(TextCase):
         ])
 
     def test_39_and_44_the_parts_are_audited_together_before_the_batch_gate(self):
-        audit = between(self.gate, "**Audit the parts together", "**More than one finished")
+        audit = between(self.gate, "**When the members call each other or share code, audit",
+                        "**More than one finished")
         self.assert_rules(audit, [
-            "**Audit the parts together, before step 1 and before a stack.** This holds for a "
-            "batch whose members call each other or share code.",
+            "**When the members call each other or share code, audit the parts together, before "
+            "step 1 and before a stack.**",
             "Its brief names the state of a system in real use: old data, changes by hand, a "
             "second run, a killed run.",
-            "Before step 1, a fix worker repairs each finding that must be fixed. Leave the audit "
-            "out for a batch of one member. Leave it out, too, when the members share no code and "
-            "do not call each other. Say on the batch PR what the audit found, or why it was left "
-            "out.",
+            "Before step 1, a fix worker repairs each finding that must be fixed.",
+            "When the batch has one member, leave the audit out. When the members share no code "
+            "and do not call each other, leave it out, too. Say on the batch PR what the audit "
+            "found, or why it was left out.",
         ])
         self.assertLess(self.gate.index(audit), self.gate.index("\n1. Open **one PR"))
         self.assert_rules(self.reference("batching.md", "## The audit of the parts"), [
-            "It runs once, when the batch is complete, before the batch PR is open.",
+            "When the batch is complete, it runs once, before the batch PR is open.",
             "`Report only faults between two parts. Read each path for a system in real use: old "
             "data, changes by hand, a second run, a killed run.`",
             "It needs no second audit.",
@@ -1113,8 +1114,8 @@ class FailedCheckTest(TextCase):
             "**A criterion is made narrower after a verdict only in three cases.** It cannot be "
             "built as written. It would break something. Or it is wider than the rule of the "
             "issue that it tests. The reason stands on the issue and in the digest.",
-            "Never narrow a criterion when the rule demands a behavior that the code just does "
-            "not have.",
+            "When the rule demands a behavior that the code just does not have, never narrow the "
+            "criterion.",
             "**A rework round holds the criteria that failed, and nothing else.**",
             "A side note of a checker becomes its own issue when it passes the filing gate, or a "
             "pending repair.",
@@ -1138,15 +1139,15 @@ class FailedCheckTest(TextCase):
         ])
         self.assert_rules(self.escalation, [
             "the worker had its rework round, the re-check on the new head still finds one, and "
-            "the second rework round of step 1c is used or not allowed. The trigger does not fire "
-            "when a new check of the same commit is enough (step 1c).",
+            "the second rework round of step 1c is used or not allowed. When a new check of the "
+            "same commit is enough (step 1c), the trigger does not fire.",
             "It gets the rework rounds of step 1c like any other card, and the second one is its "
             "last.",
             "It gets no rework round and no second escalation.",
         ])
         self.assert_rules(self.skill, [
-            "An `unmet` or `unclear` criterion goes back to the worker, unless a new check of the "
-            "same commit is enough (step 1c). The rework rounds and the escalation of step 1c "
+            "When a new check of the same commit is not enough (step 1c), an `unmet` or `unclear` "
+            "criterion goes back to the worker. The rework rounds and the escalation of step 1c "
             "hold here, too.",
             "When a check has a finding, first look whether a new check of the same commit is "
             "enough (step 1c). Otherwise, do not send the member back: its PR is closed.",
@@ -1163,8 +1164,8 @@ class FailedCheckTest(TextCase):
             "the strong tier** (below)",
             "the same rework rounds, then escalation",
             "Triggered only by a failed re-check when no rework round of SKILL.md C1 step 1c is "
-            "left, or by a technical `blocked`. A re-check does not trigger it when a new check of "
-            "the same commit is enough (SKILL.md C1 step 1c).",
+            "left, or by a technical `blocked`. When a new check of the same commit is enough "
+            "(SKILL.md C1 step 1c), a re-check does not trigger it.",
             "A card that started on `strong` gets the same rework rounds and has no escalation: "
             "then `status:blocked`.",
         ])

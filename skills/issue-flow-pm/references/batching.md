@@ -195,6 +195,7 @@ request has no gate. Everything else in the flow is unchanged.
    `status:needs-feedback` on both issues. Look for the conflict **before** the criteria
    checks start (SKILL.md Stage C1 step 1c). Check two members that change the same file one
    after the other: a conflict after the checks costs the checks again.
+
    Before the merge, look at each other member that is handed in or in its checks. When it
    describes or calls what comes in, merge after its criteria check has its verdict. Without the
    wait, the integration branch changes under that check. After the merge, read whether the text of
@@ -240,8 +241,8 @@ Batch complete = every member `status:batched` or terminally parked.
 - **Ship-partial decision** (PM): parked members that stand alone → ship the rest now,
   move parked members to a future batch, comment the decision on the tracking issue.
   Entangled → hold the batch and surface per the feedback policy.
-- **Audit the parts together** before step 1 and before a stack, when the members call each other
-  or share code ([The audit of the parts](#the-audit-of-the-parts)).
+- **When the members call each other or share code, audit the parts together** before step 1 and
+  before a stack ([The audit of the parts](#the-audit-of-the-parts)).
 - **More than one finished batch waits: stack them** before step 1 (SKILL.md Stage C2).
   In short: merge each integration branch into the next one, run the suite once on the top
   one, and start CI for all of them. Each of these merges goes through a pull request with a
@@ -313,12 +314,15 @@ Batch complete = every member `status:batched` or terminally parked.
    open pull request has it as its base).
 8. Close members: automatic via `Closes #` **only when dev is the default branch**;
    otherwise close each manually with a comment linking the batch PR. Close the `type:batch`
-   tracking issue; an epic closes when its last child closes. The one exception is an epic with a
-   criterion that only a real machine can show. It stays open with `status:blocked` and a comment
-   that lists the open steps. When Stage D uses the epic, set this label after the deploy is verified.
-   Never set it in place of `status:deploy-failed`. The batch PR has no `Closes` line for it. When
-   each step has its result on the issue, close the epic.
+   tracking issue; an epic closes when its last child closes.
+
+   The one exception is an epic with a criterion that only a real machine can show. It stays open
+   with `status:blocked` and a comment that lists the open steps. When Stage D uses the epic, set
+   this label after the deploy is verified. Never set it in place of `status:deploy-failed`. The
+   batch PR has no `Closes` line for it. When each step has its result on the issue, close the epic.
+
    With no operator, park the steps as an operator step (SKILL.md, *Unattended run* point 4).
+
    Close with `forge.py close <n>
    --body-file <file>`; clear the `status:batched` label of each auto-closed member with
    `forge.py status-clear <m>`.
@@ -327,7 +331,7 @@ Batch complete = every member `status:batched` or terminally parked.
 ## The audit of the parts
 
 A member check sees one member. The audit looks for the faults between the parts, after all checks
-of the members are green. It runs once, when the batch is complete, before the batch PR is open.
+of the members are green. When the batch is complete, it runs once, before the batch PR is open.
 
 1. Make a checkout at the head of the integration branch:
    `git fetch <remote>`, then
@@ -348,8 +352,8 @@ of the members are green. It runs once, when the batch is complete, before the b
    the fix. It needs no second audit. One that can wait goes through the filing gate.
 6. Write on the batch PR what the audit found and what became of each finding.
 
-Leave the audit out for a batch of one member. Leave it out, too, when the members share no code
-and do not call each other. Then the batch PR has one line that names the reason.
+When the batch has one member, leave the audit out. When the members share no code and do not call
+each other, leave it out, too. Then the batch PR has one line that names the reason.
 
 The audit does not replace the batch review. The review reads the diff of the batch, with its text
 and its quality. The audit reads the code as it runs together.

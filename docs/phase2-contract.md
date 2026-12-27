@@ -9688,8 +9688,9 @@ script and no plugin changes, and the plugin version does not change.
 
 **Cause.** The PM run of 2026-12-26 lost time in ways that the skill did not name. An order was read three hours late.
 Two sessions made the same issues. A worker built an old issue text. A criterion that was wider than its rule failed
-twice. Faults between the parts of a batch stood behind green member checks. The numbers in the table are the numbers of
-the findings of that run.
+twice. Faults between the parts of a batch stood behind green member checks.
+
+The numbers in the table are the numbers of the findings of that run.
 
 **Behaviour.** Each rule stands at the step where the PM needs it. "S" is `skills/issue-flow-pm/SKILL.md`. The other
 files are in `skills/issue-flow-pm/references/`.
@@ -9740,11 +9741,11 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C2 step 2 | "A skipped optional step and a step that found nothing leave the same trace, which is none, and the step then quietly stops happening: measured across two runs" and the rest of that sentence | "A skipped step and a step that found nothing leave the same trace, which is none." The rest is the same facts in four short sentences |
 | `batching.md`, batch gate checklist, point 3 | "Optional **batch review**: one subagent reviews the whole integration→dev diff" | "**Batch review**, for each batch with more than one member. One subagent reviews the whole integration→dev diff" |
 | S, Stage C1 step 1b | "a criterion the worker argues is wrong or unbuildable is a product question" | The same, with one exception: a criterion that is wider than the rule of the issue that it tests |
-| S, Stage C1 step 1c, the two checks | "A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the rework round." | The same, and: "It does not go back when a new check of the same commit is enough" |
+| S, Stage C1 step 1c, the two checks | "A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the rework round." | The same, and: "When a new check of the same commit is enough (*What a failed check leads to*), it does not go back." |
 | S, Stage C1 step 1c, the two checks | "The rework note states both, and the worker answers the stricter one with evidence." | "Unless a new check of the same commit is enough (*What a failed check leads to*), the rework note states both. The worker then answers the stricter one with evidence." |
 | S, Stage C1 step 1c, the re-check | "a **second rework round**, when *What a failed check leads to* below allows it" | First the PM looks again whether a new check of the same commit is enough |
 | S, Stage C1 step 5, a merge that no check saw | "When a check has a finding, do not send the member back: its PR is closed." | "When a check has a finding, first look whether a new check of the same commit is enough (step 1c). Otherwise, do not send the member back: its PR is closed." |
-| S, Stage C1, "Standalone/hotfix" | "An `unmet` or `unclear` criterion goes back to the worker, with the rework rounds and the escalation of step 1c." | "An `unmet` or `unclear` criterion goes back to the worker, unless a new check of the same commit is enough (step 1c). The rework rounds and the escalation of step 1c hold here, too." |
+| S, Stage C1, "Standalone/hotfix" | "An `unmet` or `unclear` criterion goes back to the worker, with the rework rounds and the escalation of step 1c." | "When a new check of the same commit is not enough (step 1c), an `unmet` or `unclear` criterion goes back to the worker. The rework rounds and the escalation of step 1c hold here, too." |
 | S, "Escalation to the strong tier", trigger 1, and `issue-worker.md`, row *escalation* | A failed re-check with no rework round left | The same, but not when a new check of the same commit is enough |
 | S, "Hard rules", the rule on acceptance criteria | "unmet, missing or unevidenced sends the issue back, disputed makes it a product question." | The same, and: "Stage C1 steps 1b and 1c have the exceptions." |
 | S, "Hard rules", the rule on tiers, and its copy in `docs/pm-port-aliases.json` | "A failed criteria check gets one rework round, and a second one only for one small named gap" | "When a new check of the same commit is not enough, a failed criteria check gets one rework round. A second one comes only for one small named gap" |
@@ -9753,7 +9754,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C1 step 1c | "send the member back to the worker for its **first rework round**" | First the PM looks whether a new check of the same commit is enough |
 | `issue-worker.md`, row `ready-to-merge` | "any `unmet` or `unclear` criterion → back to the worker" | The same, for a criterion that is exact and that the checker could run |
 | S, Stage C1 step 1c | "A criterion is made narrower after a verdict only when it cannot be built as written, or when it would break something." | Three cases. The third is a criterion that is wider than the rule of the issue that it tests |
-| S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "Never narrow a criterion when the rule demands a behavior that the code just does not have." |
+| S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "When the rule demands a behavior that the code just does not have, never narrow the criterion." |
 | S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." |
 | S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
 | S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The command and its file are in three short sentences |

@@ -83,17 +83,19 @@ forge.pr.view <n>
 
 Fetch comments **only** for items the search returned — never sweep the whole tracker.
 Sweep by content, not by login: agents share a login. A filter on your own login also hides a
-"hold this" from another agent or from a person who uses that login. Skip only the comments
-that you or your scripts wrote, and none on the status issue. You know them by their first line,
-such as `## Plan`, `worker launched:`, `checkpoint <k>:` or `escalated:`. Read every other
-comment, `finding:` included. Read the new comments of the parked cards (`WILL:`, `OPS:`,
-`AIBOX:`) too, also when the card is `done`: an answer comes back there.
+"hold this" from another agent or from a person who uses that login.
+
+Skip only the comments that you or your scripts wrote, and none on the status issue. You know
+them by their first line, such as `## Plan`, `worker launched:`, `checkpoint <k>:` or
+`escalated:`. Read every other comment, `finding:` included. Read the new comments of the parked
+cards (`WILL:`, `OPS:`, `AIBOX:`) too, also when the card is `done`: an answer comes back there.
 
 Read each new comment of your own status issue in full. Leave none out by its first words.
-An order can start with the same words as a comment of yours. An order of the operator to a
-PM run has the fixed first line `to the PM run:`. A session that passes an order on writes this
-line first. An order without the line counts, too. The line gives no right: the last row of the
-table below holds for an order, too.
+An order can start with the same words as a comment of yours.
+
+An order of the operator to a PM run has the fixed first line `to the PM run:`. A session that
+passes an order on writes this line first. An order without the line counts, too. The line gives
+no right: the last row of the table below holds for an order, too.
 
 Delegate the read to a subagent when a thread is long; the PM wants the decision, not
 the transcript.
