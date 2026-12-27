@@ -79,6 +79,9 @@ function elementAt(path) {
     elements.set(path, {
       // As a DOM element: a control says whether it is disabled, and another element has no such property.
       get disabled() { const n = nodes.get(path); return n && CONTROL_TAGS.includes(n.tag) ? !!n.props.disabled : undefined },
+      // As the DOM: the element with the focus, or the body; and whether `other` is in this element.
+      get ownerDocument() { const body = elementAt(''); return { body, activeElement: rt.focus ? elementAt(rt.focus) : body } },
+      contains: other => { let found = false; const n = nodes.get(path); const visit = x => { if (x && typeof x === 'object') { if (elements.get(x.path) === other) found = true; x.kids.forEach(visit) } }; visit(n); return found },
       focus: () => { const n = nodes.get(path); if (n && canFocus(n)) rt.focus = path },
       querySelector: selector => {
         const parts = selector.split(', ')
@@ -4552,8 +4555,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const lost = new Error('It broke.')
   const writes = h => h.calls.filter(c => c.options.method !== 'GET').map(c => [c.options.method, c.path, c.options.body])
   const box = () => findAll('input', x => x.props.type === 'checkbox')[0]
-  const tick_ = async checked => { box().props.onChange({ target: { checked } }); render(); await settle() }
-  const has_ = () => focused() && [focused().tag, flat(focused()) || focused().props.id || focused().props.type]
+  const tickBox = async checked => { box().props.onChange({ target: { checked } }); render(); await settle() }
+  const inFocus = () => focused() && [focused().tag, flat(focused()) || focused().props.id || focused().props.type]
   const alerts = () => findAll('div', n => n.props.role === 'alert').map(flat)
 
   // ---- the question before a remove ----
@@ -4564,11 +4567,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const START = 'Remove widgets from the registry and unbind its channel? ', ROUTE = ' The route of the channel is dropped after the gateway is restarted.'
     await click('Remove', 0)
     assert.deepEqual(question(), [START + 'The clone and the board stay.' + ROUTE])
-    await tick_(true); assert.deepEqual(question(), [START + 'The clone stays. The board is archived.' + ROUTE])
-    await tick_(false); assert.deepEqual(question(), [START + 'The clone and the board stay.' + ROUTE])
+    await tickBox(true); assert.deepEqual(question(), [START + 'The clone stays. The board is archived.' + ROUTE])
+    await tickBox(false); assert.deepEqual(question(), [START + 'The clone and the board stay.' + ROUTE])
     await click('Cancel'); await click('Remove', 1)
     assert.deepEqual(question(), ['Remove gadgets from the registry and unbind its channel? The clone and the board stay.'])
-    await tick_(true); assert.deepEqual(question(), ['Remove gadgets from the registry and unbind its channel? The clone stays. The board is archived.'])
+    await tickBox(true); assert.deepEqual(question(), ['Remove gadgets from the registry and unbind its channel? The clone stays. The board is archived.'])
     assert.deepEqual(writes(h), [])
   }
 
@@ -4662,7 +4665,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     for (const [name, label, at] of [['ArrowRight', 'Clients', 2], ['ArrowRight', 'Ideas', 0], ['ArrowLeft', 'Clients', 2], ['ArrowLeft', 'Projects', 1],
       ['Home', 'Ideas', 0], ['End', 'Clients', 2]]) {
       await key(name)
-      assert.deepEqual([selected(), stops(), has_()], [[label], [0, 1, 2].map(i => (i === at ? 0 : -1)), ['button', label]], name)
+      assert.deepEqual([selected(), stops(), inFocus()], [[label], [0, 1, 2].map(i => (i === at ? 0 : -1)), ['button', label]], name)
       const panel = byId('ifp-panel-' + label.toLowerCase()).props
       assert.deepEqual([panel.role, panel['aria-labelledby']], ['tabpanel', 'ifp-tab-' + label.toLowerCase()])
     }
@@ -4675,24 +4678,29 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   {
     startTab = 'projects'
     const h = await loaded()
-    await click('Remove', 0); assert.deepEqual(has_(), ['input', 'checkbox'])
-    await click('Cancel'); assert.deepEqual(has_(), ['button', 'Remove'])
+    await click('Remove', 0); assert.deepEqual(inFocus(), ['input', 'checkbox'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Remove'])
     assert.equal(findAll('tr', r => r.props['data-ifp-row'] === 'widgets').length, 1)
     await click('Edit channel', 0)
     assert.equal(focused().tag, 'div', 'while the channels load, the form itself has the focus')
     await reply(h, '/discord/channels', CHANNELS); assert.equal(focused().tag, 'select', 'the first control of the form')
-    await click('Cancel'); assert.deepEqual(has_(), ['button', 'Edit channel'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Edit channel'])
     await click('Edit channel', 0); await reply(h, '/discord/channels', CHANNELS)
-    await click('Unbind the channel'); await reply(h, '/projects/widgets', { project: REGISTRY[0] }); assert.deepEqual(has_(), ['button', 'Edit channel'], 'a sent answer')
+    await click('Unbind the channel'); await reply(h, '/projects/widgets', { project: REGISTRY[0] }); assert.deepEqual(inFocus(), ['button', 'Edit channel'], 'a sent answer')
+    // An answer that comes while the operator is somewhere else leaves the focus there.
+    await click('Edit channel', 0); await reply(h, '/discord/channels', CHANNELS)
+    await click('Unbind the channel')
+    elementAt(findAll('button', x => x.props.id === 'ifp-tab-projects')[0].path).focus()
+    await reply(h, '/projects/widgets', { project: REGISTRY[0] }); assert.deepEqual(inFocus(), ['button', 'Projects'])
     // A remove takes the row away, so the focus goes to the tab of the page.
     await click('Remove', 0); await click('Confirm remove'); await reply(h, '/projects/widgets', { removed: 'widgets' })
-    assert.deepEqual(has_(), ['button', 'Projects'])
-    await click('Clients'); await click('Edit', 0); assert.deepEqual(has_(), ['input', 'ifp-c-name-acme'])
-    await click('Cancel'); assert.deepEqual(has_(), ['button', 'Edit'])
-    await click('Remove client', 0); assert.deepEqual(has_(), ['button', 'Confirm remove client'])
-    await click('Cancel'); assert.deepEqual(has_(), ['button', 'Remove client'])
+    assert.deepEqual(inFocus(), ['button', 'Projects'])
+    await click('Clients'); await click('Edit', 0); assert.deepEqual(inFocus(), ['input', 'ifp-c-name-acme'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Edit'])
+    await click('Remove client', 0); assert.deepEqual(inFocus(), ['button', 'Confirm remove client'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Remove client'])
     await click('Remove client', 0); await click('Confirm remove client'); await reply(h, '/clients/empty', {})
-    assert.deepEqual(has_(), ['button', 'Clients'])
+    assert.deepEqual(inFocus(), ['button', 'Clients'])
   }
   {
     // An idea: the two questions of its view, and the one that the list opens.
@@ -4702,18 +4710,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const state = { idea: i, state: { folder: { exists: true, spec: false, specStatus: null, repositories: null }, room: null }, process }
     const h = await loaded(); await reply(h, '/ideas', { ideas: [i] }); await reply(h, '/ideas/inv', state)
     await click('Remove'); await reply(h, '/ideas/inv', state)
-    assert.deepEqual(has_(), ['input', 'checkbox'])
-    await click('Cancel'); assert.deepEqual(has_(), ['button', 'Remove idea'])
-    await click('Restart the room'); assert.deepEqual(has_(), ['button', 'Confirm restart'])
-    await click('Cancel'); assert.deepEqual(has_(), ['button', 'Restart the room'])
-    await click('Write the plan now'); assert.deepEqual(has_(), ['Button', 'Yes, write the plan now'])
-    await click('Cancel'); assert.deepEqual(has_(), ['Button', 'Write the plan now'])
+    assert.deepEqual(inFocus(), ['input', 'checkbox'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Remove idea'])
+    await click('Restart the room'); assert.deepEqual(inFocus(), ['button', 'Confirm restart'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Restart the room'])
+    await click('Write the plan now'); assert.deepEqual(inFocus(), ['Button', 'Yes, write the plan now'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['Button', 'Write the plan now'])
     // The answer takes the control away for the time of the next read: the focus stays on this part of the view.
     await click('Write the plan now'); await click('Yes, write the plan now'); await reply(h, '/ideas/inv/plan', {})
     assert.ok(focused() && focused().props['data-ifp-row'] === 'process')
     await reply(h, '/ideas/inv', state)
     await click('Remove idea'); await click('Confirm remove idea'); await reply(h, '/ideas/inv?disband=true', {})
-    assert.deepEqual(has_(), ['button', 'Ideas'])
+    assert.deepEqual(inFocus(), ['button', 'Ideas'])
   }
   {
     // The hand-off of an approved idea.
@@ -4725,8 +4733,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Open'); await reply(h, '/ideas/stock', state)
     await click('Show what will be made')
     await reply(h, '/ideas/stock/hand-off', { clients: [], repositories: [{ repository: 'acme/tool', client: 'acme', visibility: 'private', state: 'create', reason: null }] })
-    await click('Create the projects (1)'); assert.deepEqual(has_(), ['Button', 'Confirm'])
-    await click('Cancel'); assert.deepEqual(has_(), ['Button', 'Create the projects (1)'])
+    await click('Create the projects (1)'); assert.deepEqual(inFocus(), ['Button', 'Confirm'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['Button', 'Create the projects (1)'])
   }
   {
     // The questions of a move and of the owner.
@@ -4737,14 +4745,14 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const file = async () => { for (const slug of ['widgets', 'gadgets']) if (pending(h, `/projects/${slug}/transfer`)) await reply(h, `/projects/${slug}/transfer`, { slug, state: 'none' }) }
     await file()
     await reply(h, '/machines/lab/projects', { machine: 'lab', ok: true, projects: [{ slug: 'gadgets', owned: true, key: 'key-gadgets' }] })
-    await click('It runs on lab'); assert.deepEqual(has_(), ['Button', 'Confirm'])
-    await click('Cancel'); assert.deepEqual(has_(), ['button', 'It runs on lab'])
-    await click('Move to another machine', 0); assert.deepEqual(has_(), ['button', 'Show what will happen'])
+    await click('It runs on lab'); assert.deepEqual(inFocus(), ['Button', 'Confirm'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'It runs on lab'])
+    await click('Move to another machine', 0); assert.deepEqual(inFocus(), ['button', 'Show what will happen'])
     await click('Show what will happen')
     await reply(h, '/projects/widgets/transfer', { slug: 'widgets', from: 'local', to: 'lab', dryRun: true, pushed: [], warnings: [], left: { dirty: [], detached: [], cards: [] } })
-    await click('Move the project'); assert.deepEqual(has_(), ['Button', 'Confirm'])
-    await click('Cancel'); assert.deepEqual(has_(), ['Button', 'Move the project'])
-    await click('Close'); assert.deepEqual(has_(), ['button', 'Move to another machine'])
+    await click('Move the project'); assert.deepEqual(inFocus(), ['Button', 'Confirm'])
+    await click('Cancel'); assert.deepEqual(inFocus(), ['Button', 'Move the project'])
+    await click('Close'); assert.deepEqual(inFocus(), ['button', 'Move to another machine'])
     // The owner changes, so another kind of row takes the place of this one. The focus goes to that row.
     await click('It runs on lab'); await click('Confirm')
     await reply(h, '/machines/lab/projects', { machine: 'lab', ok: true, projects: [{ slug: 'gadgets', owned: true, key: 'key-gadgets' }] })
@@ -4780,13 +4788,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.deepEqual(notes(), ['Another window changed name to Acme GmbH.', 'Another window changed GitHub owner to new-org.'])
     await save({ name: 'Acme GmbH', githubOwner: 'new-org' })
     assert.deepEqual(writes(h)[1], ['PATCH', '/clients/acme', { name: 'Acme Ltd', githubOwner: null }])
+    await reply(h, '/clients/acme', {}); await reply(h, '/clients/full', now({ name: 'Acme Corp' }))
+    // After the sentence, the operator can write the value of before over the new one.
+    await click('Edit', 0); await type('ifp-c-name-acme', 'Mine'); await save({ name: 'Theirs' })
+    await type('ifp-c-name-acme', 'Acme Corp'); await save({ name: 'Theirs' })
+    assert.deepEqual(writes(h)[2], ['PATCH', '/clients/acme', { name: 'Acme Corp' }])
     await reply(h, '/clients/acme', {}); await reply(h, '/clients/full', now({ dataDir: '/old' }))
     // A field that the other window emptied, and a second change before the second `Save`.
     await click('Edit', 0); await type('ifp-c-dir-acme', '/mine')
     await save({ dataDir: null }); assert.deepEqual(notes(), ['Another window changed data directory to no value.'])
     await save({ dataDir: '/third' }); assert.deepEqual(notes(), ['Another window changed data directory to /third.'])
     await click('Save client'); await fail(h, '/clients/full', lost)
-    assert.equal(writes(h).length, 2, 'without the value of now, nothing is sent'); assert.deepEqual(alerts(), ['It broke.'])
+    assert.equal(writes(h).length, 3, 'without the value of now, nothing is sent'); assert.deepEqual(alerts(), ['It broke.'])
     await click('Cancel'); assert.deepEqual(notes(), [])
   }
 

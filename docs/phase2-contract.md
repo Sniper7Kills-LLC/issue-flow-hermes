@@ -13038,6 +13038,7 @@ has the name of its tab (`aria-labelledby`).
 - After `Confirm` of `It runs on <M>` the row of the new owner takes the place of the old row. That row gets the focus.
 - A remove that ends well takes the row away, or the client, or the idea. Then the selected tab gets the focus.
 - A form that the page shows again, for example after it was closed and opened, does not take the focus.
+- An answer or a change that comes later does not move the focus when the operator has put it outside that part meanwhile.
 
 **Hint and error.** The control of a field names its hint or its error with `aria-describedby`. With an error it has `aria-invalid`. A field of a
 form shows the error in the place of the hint. In the two client forms the error now stands below its field. When the operator clicks
@@ -13049,8 +13050,9 @@ A `startedAt` or `createdAt` that is no number gives `age unknown`.
 
 #### `Save client` sends only what the operator changed
 
-A changed field is one that differs from the value at the click on `Edit`. Spaces at both ends do not count. `Save client` is disabled without a
-changed field.
+A changed field is one that differs from the value at the click on `Edit`. Spaces at both ends do not count. A field that the sentence below named is
+a changed field when it differs from the named value, so the operator can write the old value again. `Save client` is disabled without a changed
+field.
 
 1. `Save client` reads `GET /clients/full` first. When the read fails, the form shows the reason and sends nothing.
 2. When a changed field has another value in this answer than at the click on `Edit`, the page sends nothing. It says this for each such field:
@@ -13083,7 +13085,8 @@ driver gives each host node an element with a focus, as much of the DOM as the p
 - The settings: no problem of a field while they load and after a failed read, `Retry`, and the problem after a good read.
 - The link of hint and error to the field in the settings, the add form, the channel form, the client form and the idea form.
 - The arrow keys, `Home` and `End`: the selected tab, the one tab stop, the focus and the name of the panel.
-- The focus after a question opens and closes, for a project, a client, an idea, the hand-off, a move and a change of owner.
+- The focus after a question opens and closes, for a project, a client, an idea, the hand-off, a move and a change of owner. An answer that comes
+  while the focus is elsewhere leaves it there.
 - A date as text and a card without a date show `age unknown`.
 - Only a changed field is sent. A field that both changed gives the sentence, and the next `Save client` sends it.
 - The board of another owner is not shown, and the page reads the projects again.

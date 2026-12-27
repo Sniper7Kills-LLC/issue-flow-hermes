@@ -338,6 +338,14 @@ const CONTROLS = 'input:not([disabled]), select:not([disabled]), textarea:not([d
 // `Button` no props. A plain button takes the mark itself (`sbtn`, `dbtn`).
 const opens = (name, control) => h('span', { 'data-ifp-opens': name }, control)
 
+// True when the focus is in `node`, or nowhere. An answer that comes late must not take the focus from the place where the
+// operator has put it meanwhile.
+function mayFocus(node) {
+  const doc = node.ownerDocument
+  const at = doc && doc.activeElement
+  return !at || at === doc.body || node.contains(at)
+}
+
 // `open` names the question that shows, or is ''. A question that opens gets the focus on its first control. When it closes,
 // the control that opened it gets the focus back, or `row` when that control is gone. Attach `row` and `question` as refs; each
 // of the two elements has `tabIndex: -1`. `was`: what was open before the first drawing. `leave(to)`: `to` gets the focus
@@ -354,7 +362,8 @@ function useQuestionFocus(open, was = open) {
     if (open) {
       const node = question.current
       if (node) (node.querySelector(CONTROLS) || node).focus()
-    } else if (to) to()
+    } else if (row.current && !mayFocus(row.current)) return
+    else if (to) to()
     else if (row.current) {
       const opener = row.current.querySelector('[data-ifp-opens="' + closed + '"]')
       // A marked plain button, or the button inside a marked element. A button that is not ready cannot take the focus.
@@ -1781,8 +1790,11 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCance
   const box = useRef(null)
   useEffect(() => {
     if (!focus || !box.current) return
-    const node = channels.state === 'loading' ? box.current : box.current.querySelector('select, input')
-    if (node) node.focus()
+    if (channels.state === 'loading') box.current.focus()
+    else if (mayFocus(box.current)) {
+      const node = box.current.querySelector('select, input')
+      if (node) node.focus()
+    }
   }, [channels.state])
   const linked = error ? { 'aria-describedby': 'ifp-channel-error-' + project.slug, 'aria-invalid': true } : {}
   useEffect(() => {
@@ -3194,13 +3206,15 @@ function ClientRow({ client, settings, categories, api, onChanged }) {
   const [opened, setOpened] = useState(f) // the values when the form opened: a field that differs from them was changed
   const [seen, setSeen] = useState(f) // the values of the registry that the operator knows about
   const [others, setOthers] = useState([]) // the sentences on the changes of another window
+  const [told, setTold] = useState([]) // the fields that such a sentence has named
   const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const focus = useQuestionFocus(editing ? 'edit' : confirm ? 'remove' : '')
   const set = key => value => setF(old => ({ ...old, [key]: value }))
-  const changed = CLIENT_FIELDS.filter(([key]) => f[key].trim() !== opened[key].trim())
+  // A named field is compared with the named value: then the operator can write the value of before over it again.
+  const changed = CLIENT_FIELDS.filter(([key]) => f[key].trim() !== (told.includes(key) ? seen : opened)[key].trim())
   const problem = changed.length ? clientProblem(f) : null
   const problemOf = key => (problem && problem.field === key ? problem.text : '')
   const finish = err => {
@@ -3213,6 +3227,7 @@ function ClientRow({ client, settings, categories, api, onChanged }) {
     setOpened(values)
     setSeen(values)
     setOthers([])
+    setTold([])
     setEditing(true)
   }
   // Another window can have changed the client since the form opened. So the page reads it first, sends only the changed
@@ -3229,6 +3244,7 @@ function ClientRow({ client, settings, categories, api, onChanged }) {
       if (moved.length) {
         api.sources.edit('clients', () => list)
         setSeen(current)
+        setTold(old => [...old, ...moved.map(([key]) => key)])
         setOthers(moved.map(([key, label]) => 'Another window changed ' + label + ' to ' + (current[key] || 'no value') + '.'))
         setBusy(false)
         return
