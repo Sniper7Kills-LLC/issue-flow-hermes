@@ -492,7 +492,21 @@ After an update of the plugin, press **Rescan** again and restart the gateway.
 
 ![The Projects page in the Hermes Webapp, with its sidebar entry](docs/images/projects-in-app.png)
 
+#### Find a question or a running card
+
+In the desktop app and the Webapp, **Needs you** and **Running** stay above all three tabs.
+Choose **Answer** to open an idea or to type in a card's answer field. A card with `WILL:` needs you.
+Cards with `OPS:` or `AIBOX:` stay in their project. If a read fails, a question can be missing. Choose **Retry**.
+**Running** shows the first five cards and their ages. Open the project to see the rest.
+
+The tabs are **Projects**, **Ideas** and **Clients**. The page opens on **Projects** unless you have no projects.
+Then it opens on **Ideas**. Under each client, look for the project name, its machine and the card counts.
+Check the move, the cards and the next step before the project details and controls. The same layout fits a phone.
+To remove a project, open **Manage**, choose **Remove** and check the question.
+
 #### Add a project
+
+Choose **Add project** beside **Refresh** on the **Projects** tab.
 
 ![The add-project form](docs/images/projects-add-form.png)
 
@@ -515,7 +529,8 @@ The page keeps the last answer of each read and shows it at once. It never empti
 
 - **Updating** means that the answer on the page is the last one, and a new read runs.
 - **Offline. Last checked `<time>`.** means that the last read failed. The page shows the answer of that time. Point at the
-  text to see the reason. **Retry** reads only this part again.
+  text to see the reason. The line before **Refresh** names the failed sources and shows the oldest time.
+  Its **Retry** reads only those sources again.
 - **Refresh** reads everything. A return to the tab reads only what is 30 seconds old or older.
 - **PM digest** on a project of another machine is closed. The page reads it from GitHub when you open it.
 
@@ -720,7 +735,8 @@ After setup (below), use the page on the machine with the saved SSH connection. 
 - **Move:** Choose **Move to another machine** and select the destination. For the return trip, choose
   **Bring to this machine**. Select **Show what will happen**. Check the branches and the files, commits
   and cards that stay behind. The new machine gets a new board. Copy files such as `.env` separately.
-  Choose **Move the project**, then **Confirm**.
+  Choose **Move the project**. Read the question and its effects. Open **What will happen** to check the preview again.
+  Choose **Confirm** to move the project. After a failure, open **Message** for the full reason.
 - **Check the result:** You can close the page during the move. Open it again to see the current step.
   If the move ended while the page was closed, the page shows the result, its time, the warnings and the
   gateways to restart. They stay there until you choose **Close**.
