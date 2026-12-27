@@ -66,6 +66,19 @@ branch that a `delegate_task` child runs the suite in
 ([worktrees.md](worktrees.md#suite-runs)). A fix worker is a card made by
 `cards.py launch --fix` (SKILL.md Stage C2 step 3).
 
+## Reserve what the members share before the first launch
+
+Members can need the same thing:
+
+- the next number
+- a heading in a shared file
+- the name of a migration
+
+Before the first launch, give each member its own, also a member that starts later. Write it into
+the plan of the member and into the cross-check comment. The reservation needs no push. A heading
+that the PM pushes for a later member conflicts with the member that runs. A member that joins
+later gets the next free one.
+
 ## The findings log — what one member learns, the batch keeps
 
 Members of a batch are chosen because they share an area, files, or a dependency chain,
@@ -177,7 +190,7 @@ on:
 
 If the user declines any workflow change, keep the sub-PRs and accept the CI runs: the
 provider then runs CI for the pushes and the sub-merge of each member. Tell the user this
-cost once. Members still merge only through `cards.py merge`, because a merge without a pull
+cost once. You still merge a member only through `cards.py merge`, because a merge without a pull
 request has no gate. Everything else in the flow is unchanged.
 
 ## Sub-merge gate checklist (PM, per member — Stage C1)
@@ -189,6 +202,22 @@ request has no gate. Everything else in the flow is unchanged.
    `status:needs-feedback` on both issues. Look for the conflict **before** the criteria
    checks start (SKILL.md Stage C1 step 1c). Check two members that change the same file one
    after the other: a conflict after the checks costs the checks again.
+
+   Then comes the authority gate (SKILL.md Stage C1 step 3). Under `review-all`, the approval of a
+   person comes before the merge. Under `propose-only`, a person merges. There, do the look below
+   before you request the review.
+
+   Before the merge, look at each other member that waits for its checks or is in them. When it
+   describes or calls what comes in, take the first of these cases that fits:
+
+   - The other member changes the same file and waits for this merge: merge without a wait.
+   - This merge is the fix of a red base: merge without a wait. Each waiting member then merges the
+     new base. Its checks run at its new head.
+   - In each other case, first wait for the verdict of the criteria check of that member. Then
+     merge. Without the wait, the integration branch changes during that check.
+
+   After the merge, read whether the text of the other member is still true. When it is not, send
+   that member back to its worker.
 3. `cards.py merge --issue <m> --card <id> --pr <pr> --check <card> [--check2 <card>] --title
    "<title>"`. It refuses unless the checks are green on the PR's head commit. It
    squash-merges with the subject `<title> (#<pr>)` and the body `[skip ci]`, completes the
@@ -210,12 +239,15 @@ request has no gate. Everything else in the flow is unchanged.
      | grep -ciE '\[(skip[ -]?ci|ci skip|no ci|skip actions|actions skip)\]' || true
    ```
 
-   `0` means a run just started. **If the batch PR is already open**, the sub-merge
-   replaced the head the batch gate was watching: push a fresh subject-only trigger commit
-   and re-anchor the watch **when this is the last member**, and otherwise leave the branch
-   CI-free and let the gate (step 2 of the batch checklist) re-trigger once on the final
-   head — a trigger per late member burns one full run each, which is the cost the batch
-   model exists to avoid (SKILL.md Stage C1 step 4b).
+   `0` means a run just started. In a repository without CI, push no trigger commit (point 2 of
+   the batch checklist). The rest of this point is for a repository with CI only.
+
+   **If the batch PR is already open**, the sub-merge
+   replaced the head the batch gate was watching. **When the batch is complete with this
+   merge**, push a fresh subject-only trigger commit. Then re-anchor the watch. While the batch
+   has an open member (SKILL.md Stage C1 step 4b), leave the branch CI-free. The gate (step 2
+   of the batch checklist) then re-triggers once on the final head. A trigger per late member
+   burns one full run each, which is the cost the batch model exists to avoid.
 4. When `cards.py merge` fails, read its message, repair the cause, and run the same command
    again: it does only the missing steps. Then tick the tracking checklist; launch any
    sequenced successor. Anything sent
@@ -229,45 +261,75 @@ Batch complete = every member `status:batched` or terminally parked.
 - **Ship-partial decision** (PM): parked members that stand alone → ship the rest now,
   move parked members to a future batch, comment the decision on the tracking issue.
   Entangled → hold the batch and surface per the feedback policy.
+- **When the members call each other or share code, audit the parts together** before step 1.
+  Do it before a stack, too. See [The audit of the parts](#the-audit-of-the-parts).
 - **More than one finished batch waits: stack them** before step 1 (SKILL.md Stage C2).
-  In short: merge each integration branch into the next one, run the suite once on the top
-  one, and start CI for all of them. Each of these merges goes through a pull request with a
+  Merge each integration branch into the next one. Run the suite once on the top one.
+  In a repository with CI, then start CI for all of them. Without CI, run the suite on each lower
+  head, too.
+
+  Each of these merges goes through a pull request with a
   merge commit and the body `[skip ci]`. Merge the batches from the lowest up, and hold each
   batch above a held one. Merge a batch only when `git merge-tree --write-tree` gives
   exactly the tree that was tested. Otherwise test that batch again.
 
 1. Open **one PR integration branch → dev**. Title `Epic #<n>: <title>` /
    `Batch #<n>: <summary>`. Body: member table + one `Closes #<m>` line per member.
-2. Trigger CI: the last commit likely carries `[skip ci]`, so push an empty commit
-   without it — `git commit --allow-empty -m "ci: run full suite for batch #<n>"` (in an
-   integration-branch worktree) and push. **One `-m`, subject only, no body:** both
+2. In a repository without CI, push no trigger commit. The suite runs on the head that merges
+   (SKILL.md Stage C2 step 3).
+
+   In a repository with CI, trigger it. The last commit likely carries `[skip ci]`. So push an
+   empty commit without it, from a worktree of the integration branch:
+   `git commit --allow-empty -m "ci: run full suite for batch #<n>"`.
+
+   **One `-m`, subject only, no body:** both
    providers match the token anywhere in the message, body included, so a body that
    *explains* the token suppresses the run just as well as one that uses it. Verify
    before pushing — `git log -1 --format='%s%n%b' | grep -ciE 'skip|no ci' || true` must
    print `0` (the alternation covers `[no ci]`, which a bare `skip` match misses; the
    `|| true` absorbs `grep -c`'s exit 1 on a zero count, which is the *passing* case) —
    then poll `ci-watch` to a terminal verdict, anchored to the SHA you just pushed.
-   `no-run-registered` means the trigger did not take; it is never a pass. Grep the
-   commit to tell the two causes apart (`… | grep -niE '\[(skip[ -]?ci|ci skip|no ci|skip actions|actions skip)\]' || true`, the `|| true` keeping the no-token
-   branch reachable under `set -e`; fetch the SHA first, or `git log` exits 128 and the
-   empty pipe reads as a clean message): a token in the message → push one clean
-   subject-only trigger and re-watch; a clean message → re-poll the run list for that SHA
-   once after another 60–120 seconds (a slow self-hosted runner registering after the
-   60-second window is the usual cause), then read the PR — on GitHub a `CONFLICTING` PR,
-   a base changed after opening, or a conflict cleared from the base side registers no
-   run (resolve the conflict, or close and reopen; [forge.md](../../../references/forge.md))
-   — and only then call it a runner or workflow problem, which a re-push does not fix. **Repeat this step after every later push to the integration branch** —
-   a late member's sub-merge writes a new head carrying the token (sub-merge step 3) and
-   quietly suppresses the run again.
-3. Optional **batch review**: one subagent reviews the whole integration→dev diff for
-   cross-member integration problems (interface drift between members, duplicate
-   migrations, conflicting config). Cheap — no CI involved. In an unattended run it has the
-   first claim on the small budget for children (SKILL.md, *Unattended run* point 3).
+
+   `no-run-registered` means the trigger did not take; it is never a pass. Fetch the SHA. Then grep
+   the commit as SKILL.md Stage C2 step 1 says. The result has two cases:
+
+   - **A token in the message.** When the batch is complete, push one clean subject-only trigger.
+     Then watch the new SHA. While the batch has an open member (SKILL.md Stage C1 step 4b), push
+     nothing. The trigger comes when the batch is complete.
+   - **A clean message.** Wait 60–120 seconds. Then poll the run list for that SHA once more. A slow
+     self-hosted runner is the usual cause.
+
+     When there is still no run, read the PR. A conflict or a
+     changed base can stop the run on GitHub. [forge.md](../../../references/forge.md) has the
+     repair. A runner or workflow problem is the last case, and a new push does not repair it.
+
+   A later push replaces the head that the trigger started. The sub-merge of a late member also
+   brings the token in again (sub-merge step 3), so no run starts. While the batch has an open
+   member (SKILL.md Stage C1 step 4b), push no new trigger. **In a repository with CI, a
+   complete batch needs a trigger: push one. After each later push, push one again.**
+3. **Batch review**, for each batch with the work of more than one member. One subagent
+   reviews the whole batch diff for cross-member integration problems:
+
+   - interface drift between members
+   - duplicate migrations
+   - conflicting config
+
+   Count only the members of this batch. The batch diff is the integration→dev diff. When the batch
+   directly below in the stack is not merged, the diff starts at the head of that batch:
+   `git diff <remote>/<lower-branch>...<remote>/<integration-branch>`.
+
+   When the batch has a single member, or when one member wrote this entire diff, leave the review
+   out. Then say so on the batch PR.
+
+   Cheap — no CI involved. In an unattended run it has the first claim on the small budget for
+   children (SKILL.md, *Unattended run* point 3).
 4. CI failure → fix worker, a card launched with `cards.py launch --fix` on the tracking
    issue with `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3). It opens a
    PR from `fix/<tracking issue>-<slug>` into the integration branch, which the PM gates
-   and squash-merges; interim commits may `[skip ci]`; the re-trigger after the merge
-   re-runs CI. CI red for pre-existing/base reasons → `blocked`. With no CI, the fix PR's
+   and squash-merges. Interim commits may `[skip ci]`. In a repository with CI, the re-trigger
+   after the merge (point 2) re-runs it.
+
+   CI red for pre-existing/base reasons → `blocked`. With no CI, the fix PR's
    independent check is a suite run at its head; no checker card.
 5. Conflict vs dev (another batch landed first) → resolve once here; semantic → park.
    A mechanical conflict goes to a fix worker, never to the PM's hands: `cards.py launch
@@ -277,6 +339,9 @@ Batch complete = every member `status:batched` or terminally parked.
    squash drops the dev parent and the batch PR stays conflicting.
 6. **A changed trigger or branch list of a deploy workflow:** read what the merge itself
    starts, before the merge. A deploy needs the approval that a deploy needs.
+
+   The authority gate and the look for the hold on dev also come before point 7 (SKILL.md Stage C2
+   steps 4b and 5).
 7. **Before the merge, change the base of each open pull request** that has the integration
    branch as its base. Delete the branch only when no open pull request has it as its base.
    A member that moves to another batch has the same order. On Gitea, the operator changes the
@@ -289,7 +354,8 @@ Batch complete = every member `status:batched` or terminally parked.
    **empty** body, then `git fetch <remote> dev -q` and check `<remote>/dev`'s head for the
    token whatever the style (the fetch is not optional — the merge was server-side, so an
    unfetched tracking ref answers for the commit *before* it). A repository can compose
-   merge-commit messages from the PR description too. A suppressed head means no post-merge
+   merge-commit messages from the PR description too. When the repository has no CI and no deploy
+   that a push starts, push nothing. In each other case, repair it. A suppressed head means no post-merge
    run and no deploy: remedy with one clean subject-only empty commit on dev, **checked out
    by name and pushed** (not a rewrite of the merge commit), or start the deploy at the
    provider if dev is protected ([deploy.md](deploy.md)) — and re-anchor Stage D's
@@ -297,11 +363,74 @@ Batch complete = every member `status:batched` or terminally parked.
    branch (`git push <remote> --delete <integration-branch>` when the merge did not, and no
    open pull request has it as its base).
 8. Close members: automatic via `Closes #` **only when dev is the default branch**;
-   otherwise close each manually with a comment linking the batch PR. Close the `type:batch`
-   tracking issue; an epic closes when its last child closes. Close with `forge.py close <n>
-   --body-file <file>`; clear the `status:batched` label of each auto-closed member with
-   `forge.py status-clear <m>`.
+   otherwise close each manually with a comment linking the batch PR. Clear the `status:batched`
+   label of each auto-closed member with `forge.py status-clear <m>`. The batch PR has `Closes`
+   lines for members only.
+
+   Then do [the step for the tracking issue](#when-a-tracking-issue-closes).
 9. Digest (terminal + status issue + push notification), then Stage D.
+
+## When a tracking issue closes
+
+The tracking issue is a `type:batch` issue or an epic. This section says when it closes, and which
+one stays open.
+
+- When Stage D watches the deploy of this merge, leave the tracking issue open, with its label.
+  Stage D sets its own label there. Use the table after the verdict `verified`. When the
+  fix of a failed deploy has that verdict, use the table then, too.
+- When Stage D does not run for this merge, use the table at once.
+
+`forge.py close` removes each `status:` label. A tracking issue that closes before Stage D would lose
+the label of the deploy.
+
+| Tracking issue | What to do |
+|---|---|
+| A `type:batch` issue | Close it |
+| An epic whose last child is closed. No criterion waits for a real machine | Close it |
+| An epic whose last child is closed. A criterion waits for a real machine | Set `status:blocked`. List the open steps in a comment. When each step has its result on the issue, close the epic |
+| An epic with an open child | Set `status:blocked`. Name the open children in a comment |
+
+Close with `forge.py close <n> --body-file <file>`. With no operator, park the open steps as an
+operator step (SKILL.md, *Unattended run* point 4).
+
+**An issue with no batch closes at its own merge** (SKILL.md Stage C1, "Standalone/hotfix"). Stage D
+puts its labels on that closed issue. When it was the last open child of an epic, use the table for
+the epic at once.
+
+## The audit of the parts
+
+A member check sees one member. The audit looks for the faults between the parts, after all checks
+of the members are green. When the batch is complete, it runs once, before the batch PR is open.
+
+When the batch has one member, leave the audit out. When the members share no code and do not call
+each other, leave it out, too. Then the batch PR has one line that names the reason.
+
+1. Fetch the remote with `git fetch <remote>`. Then make a checkout at the head of the integration
+   branch:
+   `git worktree add --detach .worktrees/audit <remote>/<integration-branch>`.
+2. Write the brief of the `issue-flow-auditor` runbook to a file:
+   - `repo`: the path of that checkout.
+   - `recentWork`: the members of the batch, with their criteria.
+   - `conventions`: `Report only faults between two parts. Read each path for a system in real use.`
+     Then add what each of these four means in this project:
+     - old data
+     - changes by hand
+     - a second run
+     - a killed run
+
+   An audit that reads the code only for a new, empty system does not find the worst faults.
+3. Launch the card:
+   `python3 ${HERMES_SKILL_DIR}/scripts/cards.py review-card --role auditor --run <YYYY-MM-DD>-<slug> --brief-file <file> --tier standard`
+   Then wait for it with `cards.py wait --card <id>`.
+4. Read the verdict with `cards.py verify-verdict --card <id>`. Then remove the checkout with
+   `git worktree remove .worktrees/audit`.
+5. Sort each finding. One that cannot wait goes to a fix worker (SKILL.md Stage C2 step 3)
+   before the batch PR is open. The CI run of the batch, or the suite run without CI, then tests
+   the fix. It needs no second audit. One that can wait goes through the filing gate.
+6. When the batch PR is open, write on it what the audit found and what became of each finding.
+
+The audit does not replace the batch review. The review reads the diff of the batch, with its text
+and its quality. The audit reads the code as it runs together.
 
 ## Cost/latency notes
 

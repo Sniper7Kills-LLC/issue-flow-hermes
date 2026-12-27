@@ -11,6 +11,7 @@ HERMES_HOME and is skipped when `hermes` is not on PATH.
 import base64
 import contextlib
 import datetime
+import hashlib
 import html
 import importlib.util
 import io
@@ -38,6 +39,11 @@ FIX = ROOT / "tests" / "fixtures" / "projects"
 CHANNEL = "123456789012345678"
 CHANNEL2 = "223456789012345678"
 PLAN_STATE = ROOT / "skills" / "project-planner" / "scripts" / "plan-state.py"
+
+
+def key_of(*parts):
+    """The key of a project (contract 12.106): forge type, host, owner, repository and board."""
+    return hashlib.sha256("\n".join(parts).lower().encode()).hexdigest()[:16]
 
 
 def load_module():
@@ -73,6 +79,8 @@ class Base(unittest.TestCase):
                         ISSUE_FLOW_GH_BIN=str(FIX / "gh"), FAKE_HERMES_STATE=str(self.state),
                         FAKE_HERMES_LOG=str(self.log), FAKE_GH_LOG=str(self.gh_log))
         for key in ("HERMES_HOME", "ISSUE_FLOW_GIT_BIN", "FAKE_GH_FAIL", "FAKE_GH_SOURCE", "DISCORD_BOT_TOKEN",
+                    # In a card these are set, and the last one names the boards of this machine (contract 12.98).
+                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR",
                     "DISCORD_FREE_RESPONSE_CHANNELS", "DISCORD_FREE_RESPONSE_AUTO_THREAD",
                     "ISSUE_FLOW_DISCORD_API", "FAKE_GH_EXISTS", "FAKE_GH_FAIL_ON", "FAKE_GH_ORGS", "FAKE_GH_LOGIN"):
             self.env.pop(key, None)
@@ -860,6 +868,74 @@ class ChannelPrompt(Base):
         self.assertTrue(module.PROMPT.startswith("This channel"))
 
 
+class ProjectKey(Base):
+    """Contract 12.106: the identity of a project."""
+
+    def setUp(self):
+        super().setUp()
+        self.module = load_module()
+        self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+
+    def key(self, url="https://github.com/acme/widgets.git", kind="github", board="if-widgets", **change):
+        self.git("remote", "set-url", "origin", url, cwd=self.repo)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return self.module.project_key({"path": str(self.repo), "board": board,
+                                            "forge": {"type": kind, "owner": "acme", "repo": "widgets"}, **change})
+
+    def test_one_repository_and_board_have_one_key(self):
+        expected = key_of("github", "github.com", "acme", "widgets", "if-widgets")
+        self.assertRegex(expected, r"^[0-9a-f]{16}$")
+        for url in ("https://github.com/acme/widgets.git", "https://github.com/acme/widgets/", "git@github.com:acme/widgets",
+                    "https://GitHub.com/Acme/Widgets.git", "git@github.com:ACME/widgets.git",
+                    "ssh://git@github.com:22/acme/widgets.git", "https://user:secret@github.com/acme/widgets.git",
+                    "https://user:p" + "@ss@github.com/acme/widgets"):
+            with self.subTest(url=url):
+                self.assertEqual(self.key(url), expected)
+        self.assertEqual(self.key(board="IF-Widgets"), expected)
+        self.assertEqual(self.key("https://Git.Example.com/Acme/Widgets", "gitea"),
+                         self.key("git@git.example.com:acme/widgets.git", "gitea"))
+
+    def test_another_repository_board_host_or_forge_has_another_key(self):
+        keys = [self.key(), self.key("https://github.com/acme/gadgets.git"), self.key("https://github.com/globex/widgets.git"),
+                self.key(board="if-other"), self.key("https://git.example.com/acme/widgets.git"), self.key(kind="gitea")]
+        self.assertEqual(keys, [key_of("github", "github.com", "acme", "widgets", "if-widgets"),
+                                key_of("github", "github.com", "acme", "gadgets", "if-widgets"),
+                                key_of("github", "github.com", "globex", "widgets", "if-widgets"),
+                                key_of("github", "github.com", "acme", "widgets", "if-other"),
+                                key_of("github", "git.example.com", "acme", "widgets", "if-widgets"),
+                                key_of("gitea", "github.com", "acme", "widgets", "if-widgets")])
+        self.assertEqual(len(set(keys)), 6)
+
+    def test_the_key_agrees_with_the_look_at_the_target_before_a_move(self):
+        """Two addresses that `same_url` takes for one repository have one key."""
+        urls = ("https://git.example.com/acme/widgets.git", "git@git.example.com:acme/widgets", "/srv/a/acme/widgets.git",
+                "/srv/a/acme/widgets/", "/srv/b/acme/widgets.git", "https://git.example.com/sub/acme/widgets",
+                "file:///srv/a/acme/widgets.git", "https://git.example.com:8443/acme/widgets")
+        for one in urls:
+            for other in urls:
+                with self.subTest(one=one, other=other):
+                    self.assertEqual(self.key(one, "gitea") == self.key(other, "gitea"), self.module.same_url(one, other))
+
+    def test_an_entry_that_does_not_give_the_identity_has_no_key(self):
+        for change in ({"path": str(self.tmp / "gone")}, {"path": None}, {"forge": None}, {"forge": {}}, {"board": None}, {"board": 7}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.key(**change))
+        self.assertIsNone(self.module.project_key({}))
+        self.git("remote", "remove", "origin", cwd=self.repo)
+        self.assertIsNone(self.module.project_key({"path": str(self.repo), "board": "b", "forge": {"type": "github"}}))
+
+    def test_list_gives_the_key_and_the_registry_does_not_store_it(self):
+        self.add("widgets", "acme", self.repo)
+        self.add("gadgets", "acme", self.make_repo("g", remote="https://github.com/acme/gadgets.git"))
+        shutil.rmtree(self.tmp / "work" / "g")
+        before, (one, two) = self.registry.read_bytes(), self.entries()
+        state = {"exists": True, "configured": False, "spec": False, "specStatus": None, "planning": None, "openCards": None}
+        self.assertEqual(self.ok("list"), {"projects": [
+            {**one, "key": key_of("github", "github.com", "acme", "widgets", "if-widgets"), "state": state},
+            {**two, "key": None, "state": {**state, "exists": False}}]})
+        self.assertEqual(self.registry.read_bytes(), before)
+
+
 class ListShowRemove(Base):
     def setUp(self):
         super().setUp()
@@ -1079,7 +1155,7 @@ class Owner(OwnerBase):
         self.registry.write_text(json.dumps({"version": 1, "projects": [stored]}))
         before = self.registry.read_bytes()
         state = {"exists": False, "configured": False, "spec": False, "specStatus": None, "planning": None, "openCards": None}
-        self.assertEqual(self.ok("list"), {"projects": [dict(stored, owner="local", state=state)]})
+        self.assertEqual(self.ok("list"), {"projects": [dict(stored, owner="local", key=None, state=state)]})
         self.assertEqual(self.ok("show", "--slug", "widgets"),
                          {"project": dict(stored, owner="local", cards=None, exists=False, state=state)})
         self.assertEqual(self.registry.read_bytes(), before)
@@ -1309,6 +1385,33 @@ class Machines(RemoteBase):
     def test_no_file_gives_an_empty_list(self):
         (self.home / "gateway-connections.json").unlink()
         self.assertEqual(self.ok("machines"), {"machines": []})
+
+    def test_leaves_out_a_saved_machine_with_the_id_local(self):
+        # `local` is the name of this machine, so `transfer` refuses such a machine each time (contract 12.96).
+        named_local = dict(self.BOX, id="local", label="Other")
+        self.machines(named_local, self.BOX)
+        self.assertEqual(self.ok("machines"), {"machines": [
+            {"id": "thebeast", "label": "The Beast", "host": "10.0.0.2"}]})
+        self.machines(named_local)
+        self.assertEqual(self.ok("machines"), {"machines": []})
+
+    def test_lists_exactly_the_saved_machines_that_a_transfer_accepts(self):
+        # The page offers a move to each machine of this list (contract 12.96).
+        invalid = "projects.py: machine id {!r} is not valid: use [A-Za-z0-9][A-Za-z0-9._-]{{0,63}}\n"
+        long_host = "h" * 65           # an entry without an id gets its host as the id
+        refused = {"_lab": invalid, "my box": invalid, long_host: invalid,
+                   "local": "projects.py: no saved SSH machine {!r} on this host\n"}
+        self.machines(*(dict(self.BOX, id=name) for name in refused if name != long_host),
+                      {"kind": "ssh", "host": long_host}, self.BOX)
+        self.assertEqual(self.ok("machines"), {"machines": [
+            {"id": "thebeast", "label": "The Beast", "host": "10.0.0.2"}]})
+        for name, text in refused.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.fails("transfer", "--slug", "widgets", "--to", name), text.format(name))
+        self.assertFalse(self.ssh_log.exists())
+        module = load_module()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(module.saved_machine(self.home, "thebeast")["host"], "10.0.0.2")
 
 
 class RemoteSsh(RemoteBase):
@@ -1547,6 +1650,318 @@ class RemoteFailures(RemoteBase):
         answer = json.loads(out.getvalue())
         self.assertEqual((answer["ok"], answer["error"], answer["counts"], answer["cards"]),
                          (False, "no answer within 1 seconds", None, []))
+
+
+BOARD_COLUMNS = {"id": "TEXT PRIMARY KEY", "title": "TEXT", "body": "TEXT", "assignee": "TEXT", "status": "TEXT",
+                 "priority": "INTEGER", "created_at": "INTEGER", "started_at": "INTEGER"}
+
+
+def make_board_file(path, cards, columns=tuple(BOARD_COLUMNS), table="tasks"):
+    """A `kanban.db` in the write-ahead mode of Hermes, with the columns that a read of the board needs."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode=wal")
+    db.execute(f"CREATE TABLE {table} ({', '.join(f'{name} {BOARD_COLUMNS[name]}' for name in columns)})")
+    insert_cards(db, cards, columns, table)
+    db.close()
+
+
+def insert_cards(db, cards, columns=tuple(BOARD_COLUMNS), table="tasks"):
+    for one in cards:
+        db.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                   [one.get(name, 0 if name == "priority" else None) for name in columns])
+    db.commit()
+
+
+# One card in each status of Hermes, in the order of the command: `priority` from high to low, then `created_at`.
+BOARD = [card(7, "blocked", 70, "WILL: approve the spend", priority=2),
+         card(1, "triage", 10), card(2, "todo", 20), card(3, "scheduled", 30), card(4, "ready", 40),
+         card(5, "running", 50, started_at=55), card(6, "review", 60, assignee=None),
+         card(10, "blocked", 70), card(8, "done", 80), card(9, "archived", 90, priority=9)]
+BOARD_COUNTS = {"blocked": 2, "triage": 1, "todo": 1, "scheduled": 1, "ready": 1, "running": 1, "review": 1,
+                "done": 1}
+BOARD_SHOWN = [shown(5, "running", 50, started=55), shown(6, "review", 60, assignee=None),
+               shown(7, "blocked", 70, "WILL: approve the spend", "WILL"), shown(10, "blocked", 70)]
+FROM_COMMAND = ({"ready": 1}, [])
+
+
+class BoardFileHere(Base):
+    """The read of a board file (contract 12.98) on this machine. `BoardFileThere` runs the same tests through
+    SSH, so it says where the board is, what the command knows and how the board is read."""
+
+    def setUp(self):
+        super().setUp()
+        self.add("mine", "acme")
+        self.log.unlink()
+        self.board, self.board_home = "if-mine", self.home
+        self.module = load_module()
+
+    def command_has(self, cards):
+        self.fake_state(cards={self.board: list(cards)})
+
+    def command_calls(self):
+        return self.calls()
+
+    def use_board(self):
+        self.fake_state(boards={self.board: {"slug": self.board, "archived": False}})
+        self.log.unlink(missing_ok=True)
+
+    def read(self):
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return self.module.shown_cards(self.home, self.board)
+
+    def board_folder(self):
+        return self.board_home / "kanban" / "boards" / self.board
+
+    def board_file(self, cards=BOARD, meta={"archived": False}, **how):
+        make_board_file(self.board_folder() / "kanban.db", cards, **how)
+        if meta is not None:
+            (self.board_folder() / "board.json").write_text(json.dumps(meta))
+        return self.board_folder() / "kanban.db"
+
+    def assert_the_command_answers(self):
+        self.command_has([card(1, "ready", 10)])
+        self.assertEqual(self.read(), FROM_COMMAND)
+        self.assertEqual(self.command_calls(), [["kanban", "--board", self.board, "list", "--json"]])
+
+    def test_the_file_and_the_command_give_the_same_object_for_each_status(self):
+        self.command_has(BOARD)
+        from_command = self.read()
+        self.assertEqual(len(self.command_calls()), 1)
+        self.board_file(list(reversed(BOARD)))          # the order of the rows in the file is not the answer
+        self.assertEqual(self.read(), from_command)
+        self.assertEqual(from_command, (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(len(self.command_calls()), 1)  # the second read started no `hermes`
+
+    def test_a_time_in_text_reads_as_the_command_reads_it(self):
+        self.board_file([card(1, "running", "1970-01-01T00:01:00+00:00", started_at="65")])
+        self.assertEqual(self.read(), ({"running": 1}, [shown(1, "running", 60, started=65)]))
+
+    def test_no_file(self):
+        self.assert_the_command_answers()
+
+    def test_a_board_folder_without_a_database_file(self):
+        self.board_folder().mkdir(parents=True)
+        (self.board_folder() / "board.json").write_text("{}")
+        self.assert_the_command_answers()
+        self.assertFalse((self.board_folder() / "kanban.db").exists())
+
+    def test_a_locked_file(self):
+        path = self.board_file()
+        lock = sqlite3.connect(path, isolation_level=None)
+        self.addCleanup(lock.close)
+        lock.execute("PRAGMA locking_mode=EXCLUSIVE")
+        lock.execute("BEGIN EXCLUSIVE")
+        lock.execute("UPDATE tasks SET priority = priority")
+        started = time.monotonic()
+        self.assert_the_command_answers()
+        self.assertLess(time.monotonic() - started, 15)
+
+    def test_a_file_that_is_not_a_database(self):
+        self.board_file().write_bytes(b"not a database, " * 100)
+        self.assert_the_command_answers()
+
+    def test_a_file_without_the_table(self):
+        self.board_file(table="cards_of_a_new_version")
+        self.assert_the_command_answers()
+
+    def test_a_table_without_one_of_the_columns(self):
+        for number, column in enumerate(("id", "title", "assignee", "status", "priority", "created_at",
+                                         "started_at")):
+            with self.subTest(column=column):
+                self.board = f"if-less-{number}"
+                self.board_file(columns=tuple(name for name in BOARD_COLUMNS if name != column))
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_an_archived_board(self):
+        self.board_file(meta={"archived": True})
+        self.assert_the_command_answers()
+
+    def test_a_board_without_board_json(self):
+        self.board_file(meta=None)
+        self.assert_the_command_answers()
+
+    def test_a_board_json_that_cannot_be_read(self):
+        self.board_file()
+        (self.board_folder() / "board.json").write_text("{")
+        self.assert_the_command_answers()
+
+    def test_hermes_kanban_db_that_is_set(self):
+        self.env["HERMES_KANBAN_DB"] = str(self.board_file())
+        self.assert_the_command_answers()
+
+    def test_hermes_kanban_task_that_is_set(self):
+        self.board_file()
+        self.env["HERMES_KANBAN_TASK"] = "t_ab12"
+        self.assert_the_command_answers()
+
+    def test_the_env_file_of_the_hermes_home_that_names_the_boards(self):
+        self.board_file()
+        self.board_home.mkdir(parents=True, exist_ok=True)
+        for number, line in enumerate(("HERMES_KANBAN_HOME=/elsewhere", "export HERMES_KANBAN_DB=/elsewhere.db")):
+            with self.subTest(line=line):
+                (self.board_home / ".env").write_text(f"OTHER=1\n{line}\n")
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_the_env_file_of_the_active_profile_that_names_the_boards(self):
+        self.board_file()
+        profile = self.board_home / "profiles" / "if-pm"
+        profile.mkdir(parents=True, exist_ok=True)
+        (self.board_home / "active_profile").write_text("If-PM\n")
+        for line in ("HERMES_KANBAN_HOME=/elsewhere", "HERMES_KANBAN_DB=/elsewhere.db"):
+            with self.subTest(line=line):
+                (profile / ".env").write_text(f"{line}\n")
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_an_active_profile_without_these_names_changes_nothing(self):
+        self.board_file()
+        profile = self.board_home / "profiles" / "if-pm"
+        profile.mkdir(parents=True, exist_ok=True)
+        (profile / ".env").write_text("OTHER=1\n")
+        for name in ("if-pm", "default", ""):
+            with self.subTest(name=name):
+                (self.board_home / "active_profile").write_text(f"{name}\n")
+                self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+                self.assertEqual(self.command_calls(), [])
+
+    def test_the_managed_env_file_and_the_op_env_file_that_name_the_boards(self):
+        self.board_file()
+        managed = self.tmp / "managed"
+        managed.mkdir()
+        self.env["HERMES_MANAGED_DIR"] = str(managed)
+        for path in (managed / ".env", self.board_home / ".op.env"):
+            with self.subTest(path=path.name):
+                path.write_text("HERMES_KANBAN_DB=/elsewhere.db\n")
+                self.use_board()
+                self.assert_the_command_answers()
+                path.unlink()
+
+    def test_an_env_file_that_starts_with_a_byte_order_mark(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("HERMES_KANBAN_HOME=/elsewhere\n", encoding="utf-8-sig")
+        self.assert_the_command_answers()
+
+    def test_an_env_file_with_a_quoted_key(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("'HERMES_KANBAN_HOME'=/elsewhere\n")
+        self.assert_the_command_answers()
+
+    def test_an_env_file_in_utf_16(self):
+        self.board_file()
+        for encoding in ("utf-16", "utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                (self.board_home / ".env").write_text("HERMES_KANBAN_DB=/elsewhere.db\n", encoding=encoding)
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_an_env_file_with_a_name_in_a_comment(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("# HERMES_KANBAN_TASK=t_ab12\nOTHER=1\n")
+        self.assert_the_command_answers()
+
+    def test_an_env_file_without_these_names_changes_nothing(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("# HERMES_KANBAN\nOTHER=1\n")
+        self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.command_calls(), [])
+
+    def test_hermes_kanban_home_names_the_boards(self):
+        self.board_home = self.tmp / "kanban-home"
+        self.env["HERMES_KANBAN_HOME"] = str(self.board_home)
+        self.board_file()
+        self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.command_calls(), [])
+
+    def test_the_default_board_needs_no_board_json(self):
+        self.board = "default"
+        self.use_board()
+        make_board_file(self.board_home / "kanban.db", BOARD)
+        self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.command_calls(), [])
+
+    def test_nothing_is_written_to_the_board_file(self):
+        path = self.board_file()
+        before = (path.read_bytes(), path.stat().st_mtime_ns)
+        self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), before)
+        self.assertEqual(self.command_calls(), [])
+
+    def test_a_card_that_is_only_in_the_write_ahead_log_is_counted(self):
+        path = self.board_file([])
+        writer = sqlite3.connect(path)
+        self.addCleanup(writer.close)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        insert_cards(writer, [card(1, "running", 10, "only in the log")])
+        before = path.read_bytes()
+        self.assertNotIn(b"only in the log", before)
+        self.assertEqual(self.read(), ({"running": 1}, [shown(1, "running", 10, "only in the log")]))
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.command_calls(), [])
+
+
+class BoardDisplayHere(Base):
+    """Which commands of this machine read the board file (contract 12.98)."""
+
+    def setUp(self):
+        super().setUp()
+        self.add("mine", "acme")
+        self.log.unlink()
+        folder = self.home / "kanban" / "boards" / "if-mine"
+        make_board_file(folder / "kanban.db", BOARD)
+        (folder / "board.json").write_text("{}")
+        self.module = load_module()
+
+    def test_list_cards_and_show_start_no_hermes_process(self):
+        listed = self.ok("list", "--parked")["projects"][0]
+        self.assertEqual((listed["cards"], listed["parkedCards"]), (BOARD_COUNTS, [BOARD_SHOWN[2]]))
+        self.assertEqual(self.ok("list", "--cards")["projects"][0]["cards"], BOARD_COUNTS)
+        self.assertEqual(self.ok("show", "--slug", "mine")["project"]["cards"], BOARD_COUNTS)
+        self.assertEqual(self.calls(), [])
+
+    def test_running_cards_and_open_cards_run_the_command(self):
+        self.fake_state(cards={"if-mine": [card(1, "running", 10)]})
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(self.module.running_cards(self.home, "if-mine"), ["t_1"])
+            self.assertEqual(self.module.open_cards(self.home, "if-mine"), [{"id": "t_1", "status": "running"}])
+        self.assertEqual(self.calls(), [["kanban", "--board", "if-mine", "list", "--json"]] * 2)
+
+    def test_the_kanban_home_is_the_root_of_the_hermes_home(self):
+        native = self.user / ".hermes"
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            for home, root in ((self.home, self.home), (self.home / "profiles" / "if-pm", self.home),
+                               (native, native), (native / "profiles" / "if-pm", native), ("", native)):
+                with self.subTest(home=str(home)):
+                    self.assertEqual(self.module.kanban_root(home), root)
+
+
+class BoardFileThere(BoardFileHere, RemoteBase):
+    def setUp(self):
+        RemoteBase.setUp(self)          # the other machine, not the project of `BoardFileHere`
+        self.board, self.board_home = "if-widgets", self.tmp / "remote-home"
+
+    def command_has(self, cards):
+        self.remote_board(list(cards), self.board)
+
+    def command_calls(self):
+        log = self.remote_log
+        return [json.loads(line)["argv"] for line in log.read_text().splitlines()] if log.exists() else []
+
+    def use_board(self):
+        self.set_entry(board=self.board)
+        self.remote_log.unlink(missing_ok=True)
+
+    def read(self):
+        out = self.status()
+        self.assertEqual((out["ok"], out["error"]), (True, None))
+        return out["counts"], out["cards"]
+
+    def test_the_read_is_in_the_one_ssh_call(self):
+        self.board_file()
+        self.read()
+        self.assertEqual(len(self.ssh_calls()), 1)
 
 
 class OwnedElsewhereCards(RemoteBase):
@@ -3439,6 +3854,118 @@ class Guide(DiscordBase):
         self.ok("client", "set", "--slug", "globex", "--name", "Globex")
         self.assertEqual([], self.discord.requests)
 
+    # -- the topic of another project (contract 12.93) --
+    ANOTHER = ("the channel of widgets says that it belongs to another project; nothing was written there. Give widgets "
+               "another channel, or run: projects.py discord describe --slug widgets --force")
+    ASK = " Name the bot and write your question to start a thread."
+    ASK_BEFORE_12_88 = " Name the bot to start a thread."
+
+    def nothing_written(self, **more):
+        return {**self.result("kept", "kept", False, [self.ANOTHER]), **more}
+
+    def names_no_other(self, *results):
+        for r in results:
+            self.assertNotIn("gadgets", r.stdout + r.stderr)
+            self.assertNotIn("globex", r.stdout + r.stderr)
+
+    def run_kept(self, *args):
+        """Run a command on a channel of another project: no call that writes. Returns the whole output."""
+        self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+        self.discord.requests.clear()
+        r = self.cli(*args)
+        self.assertEqual((0, ""), (r.returncode, r.stderr))
+        self.assertEqual([], self.writes())
+        self.assertEqual(self.OTHER_TOPIC, self.discord.topics[CHANNEL])
+        self.names_no_other(r)
+        return json.loads(r.stdout)
+
+    def gateway_note(self):
+        return {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+
+    def test_set_owner_local_writes_nothing_into_the_channel_of_another_project(self):
+        self.bound()
+        bound = self.entries()[0]
+        self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        out = self.run_kept("set", "--slug", "widgets", "--owner", "local")
+        self.assertEqual({"project": bound, "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
+        self.assertEqual([bound], self.entries())
+
+    def test_add_writes_nothing_into_the_channel_of_another_project(self):
+        out = self.run_kept("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo),
+                            "--discord-channel", CHANNEL)
+        entry = {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
+                 "forge": {"type": "github", "owner": "acme", "repo": "widgets"}, "discordChannel": CHANNEL,
+                 "notifyTarget": f"discord:{CHANNEL}", "addedAt": out["project"]["addedAt"], "owner": "local",
+                 "hermesProject": "p_fake"}
+        self.assertEqual({"project": entry, "created": self.created(board=True, channelPrompt=True, route=True,
+                                                                    freeResponse=True),
+                          "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
+        self.assertEqual([entry], self.entries())
+
+    def test_set_discord_channel_writes_nothing_into_the_channel_of_another_project(self):
+        before = self.add("widgets", "acme", self.repo)["project"]
+        out = self.run_kept("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        self.assertEqual({"project": entry, "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
+        self.assertEqual([entry], self.entries())
+
+    def test_describe_writes_nothing_for_each_form_of_the_topic_of_another_project(self):
+        self.bound()
+        entry = self.entries()[0]
+        self.discord.messages[self.ID].update(content="old", pinned=False)
+        for head in ("gadgets", "gadgets (globex)", "big\\*data\\_co", "big\\*data\\_co (A \\*B\\_ (C))"):
+            for ask in ("", self.ASK, self.ASK_BEFORE_12_88):
+                topic = f"{head}: the PM of this project answers here.{ask}"
+                with self.subTest(topic=topic):
+                    self.discord.topics[CHANNEL] = topic
+                    self.discord.requests.clear()
+                    self.assertEqual(self.nothing_written(), self.describe())
+                    self.assertEqual([("GET", self.CH, None)], self.discord.calls())
+                    self.assertEqual([entry], self.entries())
+        self.assertEqual({"channel": CHANNEL, "content": "old", "pinned": False}, self.discord.messages[self.ID])
+
+    def test_force_replaces_the_topic_of_another_project(self):
+        self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+        self.bind()
+        self.discord.requests.clear()
+        self.assertEqual(self.result("written", "posted"), self.describe("--force"))
+        self.assertEqual([("PATCH", self.CH), ("POST", self.POSTS), ("PUT", f"{self.POSTS}/pins/{self.ID}")],
+                         self.writes())
+        self.assertEqual({"message": self.ID, "topic": self.TOPIC}, self.guide())
+
+    def test_a_topic_of_the_project_with_another_name_of_the_client_is_written_as_its_own(self):
+        self.bound()
+        for head in ("widgets", "widgets (Old Name)"):
+            for ask in ("", self.ASK, self.ASK_BEFORE_12_88):
+                topic = f"{head}: the PM of this project answers here.{ask}"
+                if topic == self.TOPIC:
+                    continue
+                with self.subTest(topic=topic):
+                    self.discord.topics[CHANNEL] = topic
+                    self.assertEqual(self.result("written"), self.describe())
+                    self.assertEqual(self.TOPIC, self.discord.topics[CHANNEL])
+
+    def test_a_sentence_of_a_person_before_the_words_of_the_script_is_a_topic_of_a_person(self):
+        topic = "Our channel: the PM of this project answers here."
+        self.discord.topics[CHANNEL] = topic
+        self.assertEqual([self.PERSON], self.bind()["warnings"])
+        self.assertEqual({"message": self.ID, "topic": None}, self.guide())
+        self.assertEqual((topic, [self.ID]), (self.discord.topics[CHANNEL], self.pinned()))
+
+    def test_all_goes_on_after_the_channel_of_another_project(self):
+        def entry(slug, channel):
+            return {"slug": slug, "client": "acme", "path": str(self.repo), "board": f"if-{slug}",
+                    "discordChannel": channel}
+
+        self.seed_registry([entry("widgets", CHANNEL), entry("two", CHANNEL2)])
+        self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+        r = self.cli("discord", "describe", "--all")
+        self.assertEqual((0, ""), (r.returncode, r.stderr))
+        self.assertEqual({"projects": [self.nothing_written(), self.result("written", "posted", slug="two")]},
+                         json.loads(r.stdout))
+        self.assertEqual({CHANNEL2}, {path.split("/")[2] for _, path in self.writes()})
+        self.names_no_other(r)
+
     # -- refusals and --all --
     def test_a_project_without_a_channel_or_of_another_machine_is_refused_before_any_call(self):
         self.add("widgets", "acme", self.repo)
@@ -4613,7 +5140,8 @@ class FileChats(OwnerBase):
 
     def test_an_entry_without_the_key_works_as_before(self):
         entry = self.bound()
-        self.assertEqual(entry, {k: v for k, v in self.ok("list")["projects"][0].items() if k != "state"})
+        self.assertEqual({**entry, "key": key_of("github", "github.com", "acme", "widgets", "if-widgets")},
+                         {k: v for k, v in self.ok("list")["projects"][0].items() if k != "state"})
         self.assertEqual(entry, {k: v for k, v in self.ok("show", "--slug", "widgets")["project"].items()
                                  if k not in ("state", "cards", "exists")})
         self.assertEqual({"session": None}, self.ok("pm-session", "--slug", "widgets"))

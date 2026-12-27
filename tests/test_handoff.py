@@ -1325,6 +1325,18 @@ class OtherMachine(WriteBase):
         self.assert_there(1)
         self.make_old(self.registry)
 
+    def test_each_transfer_writes_the_state_of_its_move(self):
+        """Contract 12.91."""
+        self.fail_the_second_transfer()
+        folder = self.home / "issue-flow" / "transfers"
+        states = {path.name: json.loads(path.read_text()) for path in folder.iterdir()}
+        self.assertEqual(
+            {name: (s["from"], s["to"], s["state"], s["step"], s["side"], s["message"]) for name, s in states.items()},
+            {f"{SLUGS[0]}.json": ("local", "thebeast", "done", "release", "source", None),
+             f"{SLUGS[1]}.json": ("local", "thebeast", "failed", "take", "target", (
+                 f"step take failed on the target machine: clone destination {self.used} exists and is not empty; "
+                 f"the clone at {self.used} was left in place; run the same command again to continue"))})
+
     def test_a_failed_transfer_is_finished_by_the_next_run(self):
         self.fail_the_second_transfer()
         (self.used / "keep.txt").unlink()

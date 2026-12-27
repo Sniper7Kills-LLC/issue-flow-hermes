@@ -169,7 +169,7 @@ On Gitea the JSON file holds the fields; build it with `jq -n --rawfile body <fi
 '{title: "WIP: <t>", head: "<branch>", base: "<base>", body: $body}' > <json>` so quoting
 cannot break it.
 
-**The merge rows are not for a batch member.** A member merges only through
+**The merge rows are not for a batch member.** The PM merges a member only through
 `cards.py merge` (see *Never let a merge write its own commit message* below).
 
 **Both merge rows are incomplete on purpose: always add the explicit message** (and check
@@ -256,8 +256,9 @@ the "one CI run per batch" invariant is gone — visible only as runs nobody exp
 State the message explicitly at every merge, with the token when the result must stay
 CI-free (sub-merge) and without it when the result must be tested (batch merge).
 
-**A batch member merges only through `cards.py merge`** (skill `issue-flow-pm`, Stage C1
-step 4). Never merge a member with `gh`, `tea` or the MCP: those calls do not read the
+**The PM merges a batch member only through `cards.py merge`** (skill `issue-flow-pm`, Stage C1
+step 4). Under `propose-only`, a person merges it, and the command does the rest. Never merge a
+member with `gh`, `tea` or the MCP: those calls do not read the
 criteria checks. The command writes the subject `<title> (#<pr>)` and the body `[skip ci]`
 itself, and it deletes the member branch only after the merge is confirmed.
 
@@ -485,9 +486,12 @@ as a runner problem. `sha-not-local` after a fetch is its own outcome: resolve i
 the right remote or branch) before reading the count at all.
 
 A hit means the commit is **suppressed**, usually by a token folded in from a squash body
-rather than one anybody typed. Push one clean trigger — `git commit --allow-empty -m "<subject>"`,
-one `-m`, subject only, no body — check the message you are about to push with the loose
-pre-push grep (SKILL.md stage C2 step 1), then watch the new SHA.
+rather than one anybody typed. While the batch of an integration branch has an open member
+(`issue-flow-pm`, Stage C1 step 4b), push nothing. The trigger comes when the batch is complete.
+
+In each other case, push one clean trigger: `git commit --allow-empty -m "<subject>"`, with one
+`-m` and no body. Before the push, check its message with the loose pre-push grep (SKILL.md stage C2
+step 1). After the push, watch the new SHA.
 
 No hit means nothing in the message suppressed anything. **Re-poll once before escalating.**
 The `pending:none` window above is 60 seconds, and a busy self-hosted runner that registers
@@ -520,7 +524,8 @@ yet — read it again after a few seconds.
 - **`CONFLICTING`** → the worker of the PR resolves the conflict and pushes to the head
   branch (for a batch PR, that is the fix worker of the C2 conflict step, started now). The
   PM does not resolve it. The push is the event, so the run starts on its own; watch the
-  new head SHA.
+  new head SHA. For a batch PR, the merge of the fix has the skip token, and no run starts. There,
+  push the trigger as `issue-flow-pm`, Stage C2 step 1, says.
 - **`MERGEABLE`** → close and reopen the PR once (`gh pr close <pr> && gh pr reopen <pr>`),
   then watch again. Do not try to tell *why* first: a base change shows only in the PR
   timeline, and a conflict cleared from the base side shows nowhere — the table's third

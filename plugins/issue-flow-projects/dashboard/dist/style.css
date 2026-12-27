@@ -4,6 +4,7 @@
 .ifp-grow { flex: 1 1 14rem; }
 .ifp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.75rem; }
 .ifp-field { display: flex; flex-direction: column; gap: 0.25rem; }
+.ifp-projects-scroll { max-width: 100%; overflow-x: auto; }
 .ifp-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
 .ifp-table th, .ifp-table td {
   text-align: left; vertical-align: top; padding: 0.5rem 0.5rem;
