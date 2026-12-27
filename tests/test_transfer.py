@@ -385,6 +385,10 @@ class TransferTo(TransferBase):
             self.assertEqual(module.url_without_user(url), sent)
 
 
+EARLIER = ("target: 1 chat was in the channel of widgets before. It is not filed. When they belong to widgets, run: "
+           "projects.py discord file-chats --slug widgets")
+
+
 class ComesBack(TransferBase):
     """Contract 12.88: the target had the project before."""
 
@@ -439,10 +443,32 @@ class ComesBack(TransferBase):
                           "target: the topic of the channel of widgets was not set: 500"], self.transfer()["warnings"])
         self.assertEqual("local", self.entry(self.target)["owner"])
         self.assertNotIn("hermesProject", self.entry(self.target))
-        # The same command again completes it.
-        self.edit_state(self.target, fail=[], chats={"a": "not_found"})
+        # The same command again completes it. It files no chat: the project is of this machine already.
+        self.edit_state(self.target, fail=[])
+        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual(("p_fake", None), (self.entry(self.target)["hermesProject"], self.filed()["a"]))
+
+    def test_a_chat_that_cannot_be_filed_is_a_warning(self):
+        self.begin_with_discord("to")
+        self.edit_state(self.target, chats={"a": "not_found"})
         self.assertEqual(["target: 1 chat was not filed: not_found."], self.transfer()["warnings"])
-        self.assertEqual("p_fake", self.entry(self.target)["hermesProject"])
+
+    def test_a_channel_that_is_new_on_the_target_gets_no_chat_filed(self):
+        """The chats there can be of another project, also when a run before this one added the entry."""
+        self.begin_with_discord("to")
+        self.set_entry(self.target, discordChannel=CHANNEL2)
+        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual({"a": None, "b": "p_other", "c": None}, self.filed())
+
+        self.setUp()
+        self.begin_with_discord("to")
+        file = self.target.home / "issue-flow" / "projects.json"
+        file.write_text(json.dumps({"version": 1, "projects": []}))
+        self.edit_state(self.source, fail=["comment t_b"])
+        self.fails(*self.args)
+        self.edit_state(self.source, fail=[])
+        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual({"a": None, "b": "p_other", "c": None}, self.filed())
 
     def test_a_channel_that_the_operator_of_the_source_ignores_stays_in_the_list(self):
         self.begin("to")

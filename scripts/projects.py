@@ -1352,9 +1352,10 @@ def name_earlier_chats(home, settings, out):
     return add_warnings(out, warnings)
 
 
-def come_back(home, settings, out):
+def come_back(home, settings, out, own):
     """Finish the way back of a project to this machine: its Hermes project, its chats and its channel (contract 12.88).
 
+    `own` says that the project had this channel here before, so the chats are its own. Else they are only named.
     Call it without a lock, after the entry is written. Each failure is a warning in `out`.
     """
     entry = out["project"]
@@ -1373,7 +1374,7 @@ def come_back(home, settings, out):
                 add_warnings(out, [str(error)])
     if not entry.get("discordChannel"):
         return out
-    return describe_bound(home, file_bound_chats(home, settings, out))
+    return describe_bound(home, (file_bound_chats if own else name_earlier_chats)(home, settings, out))
 
 
 def local_cards(home, board, env=None):
@@ -3914,8 +3915,10 @@ def cmd_set(home, args):
     if args.owner is not None:
         with registry_lock(home):
             data = load_registry(home)
-            out = change_owner(home, settings, data, find(data, args.slug), args.owner)
-        return come_back(home, settings, out) if args.owner == "local" else out
+            entry = find(data, args.slug)
+            was_away = owner_of(entry) != "local"
+            out = change_owner(home, settings, data, entry, args.owner)
+        return come_back(home, settings, out, was_away) if args.owner == "local" else out
     warnings, changes = [], []
     with guide_lock(home):
         with registry_lock(home):
@@ -4337,10 +4340,12 @@ def step_take(home, request):
                      notifyTarget=check_notify(notify) if notify else None,
                      **{key: project[key] for key in TRANSFER_KEYS if key in project})
         settings = load_settings(home)[1]
+        # A run before this one can have added the entry and stopped later. Then the channel can be new here.
+        own = owner_of(entry) != "local" and old_channel == channel
         out = change_owner(home, settings, data, entry, "local")
     if gateway_note(change):
         out["gateway"] = gateway_note(change)
-    return take_output(come_back(home, settings, out), created, warnings)
+    return take_output(come_back(home, settings, out, own), created, warnings)
 
 
 def take_output(out, created, warnings):

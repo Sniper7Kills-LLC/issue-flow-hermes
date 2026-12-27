@@ -2538,7 +2538,7 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
      origin` in the clone. It takes the client, the channel and the notify target of the source,
      because an old entry can name an old channel. Then it does the steps of `set --owner local`.
      When an earlier transfer was complete, the target keeps its own three values. Then it gives the entry its
-     `hermesProject`, files the chats of the channel and describes the channel (section 12.88).
+     `hermesProject`, files the chats of the channel or names them, and describes the channel (section 12.88).
    - A clone that is there already gets `git fetch origin` in both cases.
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
    card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
@@ -10503,7 +10503,7 @@ and before it files a chat:
   `<n> chats were not filed: <reason of the first one>.`
 - Until `install.sh` brings the plugin (the second part of #149), the warning on the plugin is the normal case.
 - A transfer uses `add` on the target when the target has no entry (12.23), so it only names the chats there. A target
-  with an entry files them, and so does `set --owner local` (section 12.88). The warning is in the
+  that had the project on this channel before files them, and so does `set --owner local` (section 12.88). The warning is in the
   output of the transfer.
 - A hand-off files no chat that is there. When it uses a channel again that has chats, run `discord file-chats` once.
 - `set --discord-channel none` and `remove` leave the chats where they are. `set` without `--discord-channel` files no chat
@@ -10941,12 +10941,13 @@ A transfer to a machine that has an entry, and `set --owner local`, do these ste
 registry lock:
 
 1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
-2. The chats of the channel are filed (12.83). It is the project's own channel.
+2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
+   project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
 3. The channel is described (12.84).
 
 Without a channel, only the first step runs. Each failure is a warning with the text of its section, and the owner stays
 `local`. `set --owner local` for a project of this machine does the steps again, and so does a second run of a transfer.
-So the same command completes them.
+The second run files no chat: a run before it can have added the entry, and then the channel is new on this machine.
 
 #### The order of the settings
 
@@ -10998,7 +10999,7 @@ The topic in the cases `thread` and `named`, then the `<mention>` of `thread`, t
 - `GuideTexts`: the whole texts.
 
 `tests/test_transfer.py`: the list and the entry of the source after each transfer. `ComesBack` has the key, the chats, the calls
-to Discord and each failure on a target with an entry.
+to Discord and each failure on a target with an entry, and a channel that is new there.
 
 The version of `issue-flow-projects` does not change.
 
