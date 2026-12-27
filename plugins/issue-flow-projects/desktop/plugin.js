@@ -127,18 +127,21 @@ function show(value) {
 // that ran out of time is an abort.
 function messageOf(error, ms) {
   const raw = String((error && error.message) || error || 'unknown error')
-  if ((error && error.name === 'AbortError') || /\baborted\b/i.test(raw)) {
-    return 'No answer within ' + Math.round((ms || QUICK_MS) / 1000) + ' seconds. The request may still be running on the host: reload the page in a while.'
-  }
   const cut = raw.replace(/^Error invoking remote method '[^']*':\s*/, '').replace(/^(Error:\s*)+/, '')
   const body = cut.replace(/^\d{3}:\s*/, '')
   let text = body
+  let answered = false
   try {
     const parsed = JSON.parse(body)
     if (parsed && typeof parsed.detail === 'string') text = parsed.detail
     else if (parsed && Array.isArray(parsed.detail)) text = parsed.detail.map(d => (d && d.msg) || String(d)).join('; ')
+    answered = body !== cut && text !== body
   } catch (ignored) {
     /* not JSON: show it as it is */
+  }
+  // An answer of the backend can hold the word "aborted", for example in the name of a branch.
+  if (!answered && ((error && error.name === 'AbortError') || /\baborted\b/i.test(raw))) {
+    return 'No answer within ' + Math.round((ms || QUICK_MS) / 1000) + ' seconds. The request may still be running on the host: reload the page in a while.'
   }
   if (/^404\b/.test(cut) && /not found/i.test(text) && !/slug/.test(text)) {
     text += '\nThe backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
@@ -1953,6 +1956,7 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
 }
 
 const machineName = id => id === 'local' ? 'this machine' : id
+const TWO_OWNERS = 'Both machines count as owner now. Continue soon, so that only one PM works.'
 const moveStyle = { ...S.box, minWidth: 0, maxWidth: 'min(65ch, 75vw)', overflowWrap: 'anywhere' }
 
 function MovePreview({ answer }) {
@@ -1983,7 +1987,7 @@ function MoveReport({ status, run, close }) {
     inspect: 'This run changed nothing.',
     push: `The project still runs on ${from}. Some branches can be on GitHub already.`,
     take: `The project still runs on ${from}. ${to} can have a part of it.`,
-    release: 'Both machines count as owner now. Continue soon, so that only one PM works.'
+    release: TWO_OWNERS
   }
   const current = Object.keys(reasons).indexOf(step)
   const labels = ['Check both machines', 'Push the branches', 'Set up on the new machine', 'Hand over']
@@ -2002,37 +2006,46 @@ function useMoves(api, load, alive) {
   const [states, setStates] = useState({})
   const latest = useRef(new Map())
   function save(slug, status) {
-    if (latest.current.get(slug)?.state === 'running' && ['failed', 'stopped'].includes(status.state)) {
-      readReport(status.to === 'local' ? status.from : status.to)
-    }
+    const ended = latest.current.get(slug)?.state === 'running' && ['failed', 'stopped'].includes(status.state)
     latest.current.set(slug, status)
     setStates(old => ({ ...old, [slug]: status }))
+    if (ended) {
+      readReport(status.to === 'local' ? status.from : status.to)
+      load() // take can have changed the owner here
+    }
   }
   function finish(slug, result) {
     save(slug, { slug, state: 'done', from: result.from, to: result.to, result })
     load()
   }
-  async function read(slug, current, failure) {
+  async function read(slug, current) {
     const before = latest.current.get(slug)
     const valid = () => current() && alive.current && latest.current.get(slug) === before
+    const keepRefusal = at => save(slug, { ...before, state: 'failed', message: before.refusal, at })
     try {
       const status = await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/transfer', undefined, LIST_MS)
       if (!valid()) return
+      const ran = status.state === 'failed' || status.state === 'stopped'
+      const running = before?.state === 'running'
       // Until the POST writes its first step, the file can still describe the previous run.
       if (before?.sending && status.state !== 'running') save(slug, { ...before })
-      else if (status.state === 'done' && before?.state === 'running' && !failure) finish(slug, status.result)
-      else if (status.state === 'failed' || status.state === 'stopped' || status.state === 'running') {
-        save(slug, { ...status, sending: before?.sending, hidden: before?.hidden && status.at === before.at && status.state === before.state })
-      } else if (failure) save(slug, failure)
+      else if (status.state === 'running') save(slug, { ...status, sending: before?.sending })
+      // A POST that is refused before its first step leaves the file as it was.
+      else if (before?.refusal && (status.at === before.at || (running && !ran))) keepRefusal(status.at)
+      else if (status.state === 'done' && running) finish(slug, status.result)
+      else if (ran) save(slug, { ...status, hidden: before?.hidden && status.at === before.at && status.state === before.state })
       else if (before?.state !== 'done') save(slug, { state: 'none' })
     } catch (e) {
-      if (valid()) save(slug, failure || { ...before, message: messageOf(e, LIST_MS) })
+      if (!valid()) return
+      if (before?.refusal) keepRefusal(before.at)
+      else save(slug, { ...before, message: messageOf(e, LIST_MS) })
     }
   }
   async function run(plan) {
     const { slug, from, to } = plan
-    if (latest.current.get(slug)?.state === 'running') return
-    const sending = {}
+    const previous = latest.current.get(slug)
+    if (previous?.state === 'running') return
+    const sending = { at: previous?.at }
     save(slug, { slug, from, to, state: 'running', step: 'inspect', sending })
     const current = () => alive.current && latest.current.get(slug)?.sending === sending
     const body = to === 'local' ? { from } : { to }
@@ -2041,9 +2054,9 @@ function useMoves(api, load, alive) {
       if (current()) finish(slug, result)
     } catch (e) {
       if (!current()) return
-      const last = { ...latest.current.get(slug), sending: null }
-      save(slug, last)
-      read(slug, () => true, { ...last, state: 'failed', message: messageOf(e, 5420000) })
+      // `at` is the time of the file before the POST. The file has another one when this run wrote it.
+      save(slug, { ...latest.current.get(slug), sending: null, at: sending.at, refusal: messageOf(e, 5420000) })
+      read(slug, () => true)
     }
   }
   const [reports, setReports] = useState([])
@@ -2158,6 +2171,7 @@ function MovePanel({ project, api, machines, moves, active }) {
     } })
   }
   if (phase === 'closed') return div(S.row,
+    retry && status.step === 'release' ? div({ maxWidth: moveStyle.maxWidth }, TWO_OWNERS) : null,
     retry ? sbtn('The move stopped. Show it', () => moves.save(slug, { ...status, hidden: false })) : null,
     retry && status.step === 'release' ? null :
       sbtn(remote ? 'Bring to this machine' : 'Move to another machine', () => reset('choose')))

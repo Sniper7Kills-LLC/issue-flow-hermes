@@ -2507,11 +2507,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await click(show)
   const preview = ['POST', path, { to: 'lab', dryRun: true }]
   assert.deepEqual(posts(h), [preview])
-  const refusal = 'Two branches differ. Check both machines.'
-  await fail(h, path, new Error('409: ' + JSON.stringify({ detail: refusal })))
-  line(refusal)
-  assert.ok(!hasButton(ask))
-  await click(again)
+  const refuse = (host, detail, prefix = '') => fail(host, path, new Error(prefix + '409: ' + JSON.stringify({ detail })))
+  const aborted = 'projects.py: branch issue/5-aborted and origin/issue/5-aborted have diverged; merge them first'
+  for (const [refusal, prefix] of [['Two branches differ. Check both machines.'], [aborted],
+    [aborted, "Error invoking remote method 'hermes:api': Error: "]]) {
+    await refuse(h, refusal, prefix)
+    line(refusal)
+    assert.ok(!hasButton(ask))
+    await click(again)
+  }
   const warning = '<img src=x> stays here.'
   await reply(h, path, { ...empty, pushed: ['one', 'two'], warnings: [warning], left: { cards: ['a', 'b'],
     dirty: [{ worktree: '/a', files: ['x', 'y'] }, { worktree: '/b', files: ['z'] }], detached: [{ worktree: '/c', commit: 'abc' }] } })
@@ -2530,7 +2534,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const before = h.calls.length
   await click('Cancel')
   assert.equal(h.calls.length, before)
-  assert.deepEqual(posts(h), [preview, preview, preview])
+  assert.deepEqual(posts(h), Array(5).fill(preview))
   await click(ask)
   const twice = async label => {
     const send = button(label).props.onClick
@@ -2538,7 +2542,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
   await twice('Confirm')
   const send = ['POST', path, { to: 'lab', dryRun: false }]
-  assert.deepEqual(posts(h), [preview, preview, preview, send])
+  assert.deepEqual(posts(h), [...Array(5).fill(preview), send])
   const running = { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null }
   const poll = async (host, status) => {
     assert.equal(host.polls.size, 1)
@@ -2558,19 +2562,31 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const lab = '/machines/lab/projects', box = '/machines/box/projects'
   const owned = { machine: 'lab', ok: true, projects: [{ slug: 'widgets', owned: true }], error: null }
   const both = 'lab has this project, too, and both count as owner. Two PMs can work on it.'
+  // Each write of the state file has its own time.
+  let writes = 0
+  const written = status => ({ ...status, at: 'write ' + ++writes })
+  const answer = async (host, where, value) => { while (pending(host, where)) await reply(host, where, value) }
+  const reload = async (host, owner, report) => {
+    await answer(host, lab, report)
+    await answer(host, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner })] })
+    await answer(host, '/machines', { machines })
+    await answer(host, lab, report)
+  }
+  const release = 'Both machines count as owner now. Continue soon, so that only one PM works.'
   await reply(loadedMove, lab, { ...owned, projects: [] })
   assert.ok(!lines().includes(both))
   steps()
   const stopped = { ...running, step: 'release', state: 'stopped', message: 'the move stopped in this step; run it again to continue' }
-  await poll(loadedMove, stopped)
-  await reply(loadedMove, lab, owned)
+  await poll(loadedMove, written(stopped))
+  await reload(loadedMove, 'local', owned)
   assert.equal(loadedMove.polls.size, 0)
   line('Hand over: stopped'); line(stopped.message)
-  line('Both machines count as owner now. Continue soon, so that only one PM works.')
+  line(release)
   line('There is no way back from here. To undo a finished move, move the project again.')
   await click('Close'); assert.equal(loadedMove.polls.size, 0)
   assert.ok(!hasButton(move) && !hasButton(bring))
-  assert.ok(!lines().includes(both))
+  assert.ok(!lines().includes(both) && !lines().includes(stopped.message))
+  line(release)
   await click('The move stopped. Show it'); line(stopped.message)
   const failed = { ...running, state: 'failed', message: 'A step failed. Here is the full reason.' }
   for (const [step, text] of [['inspect', 'This run changed nothing.'],
@@ -2579,9 +2595,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const previous = posts(loadedMove)
     await twice('Continue')
     assert.deepEqual(posts(loadedMove), [...previous, send])
-    await fail(loadedMove, path, new Error('409: ' + JSON.stringify({ detail: failed.message })))
-    await reply(loadedMove, path, { ...failed, step })
-    await reply(loadedMove, lab, step === 'inspect' ? owned : { ...owned, projects: [] })
+    await refuse(loadedMove, failed.message)
+    await reply(loadedMove, path, written({ ...failed, step }))
+    await reload(loadedMove, 'local', step === 'inspect' ? owned : { ...owned, projects: [] })
     assert.equal(lines().filter(t => t === both).length, step === 'inspect' ? 1 : 0)
     line(text); line(failed.message); assert.equal(loadedMove.polls.size, 0)
   }
@@ -2650,16 +2666,30 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click(bring); await click(show)
     await reply(trip, path, { ...empty, ...reverse })
     await click(ask); await click('Confirm')
-    const report = { ...status, ...reverse }
-    await fail(trip, path, new Error('409: ' + JSON.stringify({ detail: report.message })))
+    const report = written({ ...status, ...reverse })
+    await refuse(trip, report.message)
     await reply(trip, path, report)
     line(report.message)
+    // take made this machine the owner. The report stays while the other kind of row reads the file.
+    await reload(trip, 'local', owned)
+    assert.ok(findAll('span').map(textOf).includes('Runs on this machine'))
+    line(report.message)
+    await reply(trip, path, report)
+    line(report.message)
+    assert.equal(lines().includes(both), report.step !== 'release')
+    await click('Continue')
+    assert.deepEqual(posts(trip).slice(-1), [['POST', path, { from: 'lab', dryRun: false }]])
+    await refuse(trip, failed.message)
+    await reply(trip, path, written({ ...failed, ...reverse, step: 'inspect' }))
+    await reload(trip, 'local', owned)
+    line(failed.message); line('This run changed nothing.')
+    assert.equal(lines().filter(t => t === both).length, 1)
     const local = await row('local', machines, report)
     await reply(local, lab, owned)
     line(report.message)
     if (report.step === 'release') {
       line('Hand over: ' + report.state)
-      line('Both machines count as owner now. Continue soon, so that only one PM works.')
+      line(release)
       assert.ok(!lines().includes(both))
     } else {
       line('Set up on the new machine: stopped')
@@ -2668,19 +2698,57 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     }
     await click('Close'); assert.ok(!hasButton('Continue'))
     assert.equal(hasButton(move), report.step !== 'release')
+    assert.equal(lines().includes(release), report.step === 'release')
     await click('The move stopped. Show it'); line(report.message)
     await twice('Continue')
     assert.deepEqual(posts(local), [['POST', path, { from: 'lab', dryRun: false }]])
-    await fail(local, path, new Error('409: ' + JSON.stringify({ detail: failed.message })))
-    await reply(local, path, { ...failed, ...reverse, step: 'inspect' })
+    await refuse(local, failed.message)
+    await reply(local, path, written({ ...failed, ...reverse, step: 'inspect' }))
     line('Check both machines: failed'); line(failed.message); line('This run changed nothing.')
-    await reply(local, lab, owned)
+    await reload(local, 'local', owned)
     assert.equal(lines().filter(t => t === both).length, 1)
     assert.ok(hasButton('Continue') && hasButton('Close'))
   }
+  // A refusal before the script writes leaves the file of the older run.
+  const busy = "projects.py: a transfer of project 'widgets' runs already"
+  const unsaved = "projects.py: no saved SSH machine 'lab' on this host"
+  const refused = text => {
+    line('Check both machines: failed'); line(text); line('This run changed nothing.')
+    assert.ok(!lines().includes(failed.message))
+  }
+  const old = written({ ...failed, step: 'release' })
+  const behind = await row('local', machines, old)
+  line(failed.message)
+  await click('Continue'); await refuse(behind, busy); await reply(behind, path, old)
+  refused(busy)
+  await reload(behind, 'local', owned)
+  refused(busy); line(both)
+  await click('Clients'); await click('Projects'); await reply(behind, path, old)
+  refused(busy)
+  // The timer can read the same old file before the answer to the first read.
+  await click('Continue'); await refuse(behind, unsaved); await poll(behind, old)
+  refused(unsaved)
+  await answer(behind, path, old)
+  refused(unsaved)
+  await reload(behind, 'local', owned)
+  await click('Close'); await click('Clients'); await click('Projects'); await reply(behind, path, old)
+  assert.ok(!lines().includes(unsaved) && !hasButton('Continue'))
+  await click('The move stopped. Show it'); refused(unsaved)
+  await click('Continue'); await refuse(behind, failed.message)
+  await reply(behind, path, written({ ...failed, step: 'push' }))
+  line('Push the branches: failed'); line(failed.message)
+  assert.ok(!lines().includes(unsaved))
+  for (const file of [none, written({ ...running, state: 'done', step: 'release', result })]) {
+    const first = await row('local', machines, file)
+    await click(move); await click(show); await reply(first, path, empty)
+    await click(ask); await click('Confirm'); await refuse(first, unsaved); await reply(first, path, file)
+    refused(unsaved)
+    await click('Clients'); await click('Projects'); await reply(first, path, file)
+    refused(unsaved)
+  }
   const alternate = await row('local', machines, failed)
   await click('Close')
-  assert.ok(hasButton('The move stopped. Show it') && hasButton(move))
+  assert.ok(hasButton('The move stopped. Show it') && hasButton(move) && !lines().includes(release))
   await click(move); await type('ifp-move-widgets', 'box'); await click(show)
   await reply(alternate, path, { ...empty, to: 'box' })
   await click(ask); await click('Confirm')

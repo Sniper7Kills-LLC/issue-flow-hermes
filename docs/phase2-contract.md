@@ -11891,15 +11891,20 @@ After a failure or stop in any step, the row shows the report if the owner is th
 It also shows the report if this machine is both the owner and the target.
 This applies after a reload and when `Continue` fails in an earlier step.
 `Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
+A move can be refused before its first step, for example when another move runs. The state file then still describes the older run.
+The page compares `at` of the file with the value before the request. If it is the same, the page shows the new refusal at `inspect`.
+A refusal can hold the word `aborted`, for example in the name of a branch. Only an error without a status and a `detail` is a timeout.
 `Close` leaves `The move stopped. Show it` until a move succeeds.
 Beside it the row offers `Move to another machine` or `Bring to this machine`.
 After a failure or stop in `release`, it offers only `The move stopped. Show it`.
+The row then also says `Both machines count as owner now. Continue soon, so that only one PM works.`
 
 On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
 For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
 
 **Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine.
 When a move fails or stops, the page asks the other machine again. The new report replaces the old one.
+It also loads the registry again, because `take` can have changed the owner here. The report stays when the row changes.
 For no answer it says only below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
 If both machines own a project, the row shows the texts below. It omits them during a move and after a failure or stop in `release`.
 
@@ -11918,4 +11923,7 @@ It checks cancellation, double clicks, the steps, a reload and the last status r
 It checks `Continue` after a reload when `take` already names this machine as the owner.
 In both directions it checks the report and the two owners when `Continue` fails in `inspect` after a stop in `release`.
 It checks that `Close` lets the operator choose another machine after `push` but not after `release`.
+It checks the sentence on two owners after `Close` in `release`.
+It checks a refusal that names a branch with `aborted`, and a new refusal behind the file of an older run.
+It checks that a failed return trip loads the registry again and keeps its report in the row of this machine.
 It checks each failure, a stop, a second failure, both directions, restart order, two owners and a machine that does not answer.
