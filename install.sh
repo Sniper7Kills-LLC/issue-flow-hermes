@@ -4,6 +4,7 @@
 #   if-pm       seven skills: issue-flow-pm, spec-to-issues, spec-update, project-planner,
 #               project-inherit, project-review, repo-mirror  + SOUL.md + the planning guard
 #               (hooks/planning-guard.py and its engine hooks/readonly-guard.py, contract 12.6)
+#               + plugins/issue-flow-channels/ for the Discord channels, which stays off (contract 12.85)
 #   if-worker   skill issue-flow-worker    + SOUL.md
 #   if-checker  skill issue-flow-checker   + SOUL.md + the read-only guard (hooks/readonly-guard.py)
 #   if-verifier skill issue-flow-verifier  + SOUL.md + the read-only guard
@@ -31,7 +32,8 @@
 #   --create-profiles  create a missing profile with `hermes profile create` (else stop)
 #   --force-soul       overwrite a non-empty SOUL.md that differs from the repository's
 #   --dry-run          print every action, change nothing
-#   --uninstall        remove every installed skill, also one that only applied.json names, and the guards;
+#   --uninstall        remove every installed skill, also one that only applied.json names, the guards, and
+#                      profiles/if-pm/plugins/issue-flow-channels/;
 #                      keep SOUL.md and the profiles (toolsets and models are not touched). A skill of
 #                      yours that has the name of one of issue-flow stays when applied.json has the
 #                      names of the skills and not this one. With --dashboard-plugin it removes what
@@ -252,6 +254,9 @@ check_sources() {
   [ -f "$REPO/skills/project-planner/scripts/plan-state.py" ] || die "missing plan-state.py"
   [ -f "$REPO/hooks/$GUARD_NAME" ] || die "missing $REPO/hooks/$GUARD_NAME"
   [ -f "$REPO/hooks/$PLANNING_GUARD_NAME" ] || die "missing $REPO/hooks/$PLANNING_GUARD_NAME"
+  for f in plugin.yaml __init__.py; do
+    [ -f "$REPO/plugins/$CHANNELS_NAME/$f" ] || die "missing $REPO/plugins/$CHANNELS_NAME/$f"
+  done
 }
 
 # ---- default models (contract 12.39): read before the first write --------------------------
@@ -302,9 +307,9 @@ sys.exit(0 if os.path.isdir(a) and os.path.isdir(b) and walk(a) == walk(b) else 
 PY
 }
 
-# The checksum of a skill folder (contract 12.82): the path, the content and the executable bit of each file. A
-# script that ran leaves __pycache__ and *.pyc files, so they do not count. A link counts as a link. No output and
-# exit 1 when something in the folder cannot be read.
+# The checksum of a skill folder (contract 12.82), and of the plugin in the PM profile (12.85): the path, the content
+# and the executable bit of each file. A script that ran leaves __pycache__ and *.pyc files, so they do not count. A
+# link counts as a link. No output and exit 1 when something in the folder cannot be read.
 tree_sum() {
   python3 - "$1" 2>/dev/null <<'PY'
 import hashlib, json, os, stat, sys
@@ -438,6 +443,8 @@ check_role_places() {
     one_file_system "$pd/hooks" "$pd"
     one_file_system "$pd/replaced-skills" "$pd"
   done
+  pd="$(profile_dir "$PM_ROLE")"
+  one_file_system "$pd/plugins" "$pd"
 }
 
 check_dashboard_places() {
@@ -670,6 +677,7 @@ build_all() {
   done
   build_plugin "$PLUGIN_NAME"
   build_plugin "$OVERSIGHT_NAME"
+  build_plugin "$CHANNELS_NAME"
   mkdir -p "$BUILD/source/hooks" "$BUILD/source/scripts"
   cp "$REPO/hooks/$GUARD_NAME" "$REPO/hooks/$PLANNING_GUARD_NAME" "$BUILD/source/hooks/"
   cp "$REPO/scripts/projects.py" "$REPO/scripts/room_client.py" "$BUILD/source/scripts/"
@@ -1127,12 +1135,14 @@ PY
 # `hermes config get --json`, the entry is added, and the whole list is written with `hermes config set` and
 # read back, when as_in_file allows it. A second older run finds the entry in config.yaml and calls nothing.
 
-# hooks.pre_tool_call of a profile as a JSON list on stdout ("[]" when not set); fails otherwise.
-read_pre_tool_call() { # profile-dir
+read_pre_tool_call() { read_list "$1" hooks.pre_tool_call; } # profile-dir
+
+# A setting of a profile as a JSON list on stdout ("[]" when not set); fails otherwise.
+read_list() { # profile-dir key
   local out rc=0
   # A warning on stderr is no part of the list. Only a call that failed is made again, to see why.
-  out="$(at_home "$1" config get --json hooks.pre_tool_call 2>/dev/null)" || rc=$?
-  if [ "$rc" != 0 ]; then out="$(at_home "$1" config get --json hooks.pre_tool_call 2>&1)" || true; fi
+  out="$(at_home "$1" config get --json "$2" 2>/dev/null)" || rc=$?
+  if [ "$rc" != 0 ]; then out="$(at_home "$1" config get --json "$2" 2>&1)" || true; fi
   python3 - "$rc" "$out" <<'PY'
 import json, sys
 rc, out = int(sys.argv[1]), sys.argv[2]
@@ -1451,6 +1461,7 @@ uninstall_profile() { # profile
     case "$sk" in removed) sk=removed+kept ;; *) sk=kept ;; esac
   fi
   if [ "$p" = "$PM_ROLE" ]; then
+    uninstall_channels
     uninstall_planning_guard "$p"
     gd="$PLAN_GD"
   fi
@@ -1475,6 +1486,62 @@ uninstall_profile() { # profile
 }
 
 declare -A CREATED_NOW
+
+# ---- the plugin for the Discord channels (contract 12.85) ------------------------------------
+# It is in the PM profile, because its hooks see no message of the PM from the default home (contract 12.76).
+CHANNELS_NAME=issue-flow-channels
+CHANNELS_DST="$(profile_dir "$PM_ROLE")/plugins/$CHANNELS_NAME"
+
+# enabled, disabled or not-enabled. Nothing when the profile is not there or hermes does not give a list.
+# As _plugin_status of Hermes (hermes_cli/plugins_cmd.py): a name in plugins.disabled is disabled, also when it is in
+# plugins.enabled. The lists have the answer without the folder too, and `hermes plugins list` has none then.
+channels_state() {
+  local pd enabled disabled
+  pd="$(profile_dir "$PM_ROLE")"
+  [ -d "$pd" ] || return 0     # hermes would make the folder
+  enabled="$(read_list "$pd" plugins.enabled)" || return 0
+  disabled="$(read_list "$pd" plugins.disabled)" || return 0
+  python3 - "$CHANNELS_NAME" "$enabled" "$disabled" <<'PY'
+import json, sys
+name, enabled, disabled = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+print("disabled" if name in disabled else "enabled" if name in enabled else "not-enabled")
+PY
+}
+
+place_channels() { # after build_plugin
+  local new word=installed
+  new="$(tree_sum "$BUILD/plugin.$CHANNELS_NAME")" || die "cannot read $BUILD/plugin.$CHANNELS_NAME"
+  if [ "$(tree_sum "$CHANNELS_DST")" = "$new" ]; then
+    say "$PM_ROLE: plugin $CHANNELS_NAME unchanged"
+    return
+  fi
+  if [ -e "$CHANNELS_DST" ] || [ -L "$CHANNELS_DST" ]; then word=replaced; fi
+  say "$PM_ROLE: $word plugin $CHANNELS_NAME -> $CHANNELS_DST"
+  if [ "$DRY" = 0 ]; then place_folder "$BUILD/plugin.$CHANNELS_NAME" "$CHANNELS_DST" "$(profile_dir "$PM_ROLE")"; fi
+}
+
+channels_need_restart() { # before place_channels: does a gateway run other Python files of the plugin?
+  if same_python "$BUILD/plugin.$CHANNELS_NAME" "$CHANNELS_DST"; then return 1; fi
+  case "$(channels_state)" in
+    enabled) return 0 ;;
+    disabled|not-enabled) return 1 ;;
+  esac
+  [ -d "$CHANNELS_DST" ]    # not known: a restart too many does no harm, and a missing one leaves the old code at work
+}
+
+say_not_enabled() { # OPEN or ACTION NEEDED; after place_channels
+  [ "$(channels_state)" = not-enabled ] || return 0
+  echo "$1: the plugin $CHANNELS_NAME of $PM_ROLE is not enabled, so a mention starts no thread and no chat is filed; run: hermes -p $PM_ROLE plugins enable $CHANNELS_NAME"
+}
+
+uninstall_channels() {
+  if [ ! -e "$CHANNELS_DST" ] && [ ! -L "$CHANNELS_DST" ]; then return 0; fi
+  say "$PM_ROLE: remove plugin $CHANNELS_NAME"
+  [ "$DRY" = 1 ] || rm -rf "$CHANNELS_DST"
+  if [ "$(channels_state)" = enabled ]; then
+    echo "ACTION NEEDED: take the plugin out of the enabled list: hermes -p $PM_ROLE plugins disable $CHANNELS_NAME"
+  fi
+}
 
 # ---- dashboard plugin (--dashboard-plugin) --------------------------------------------------
 PLUGIN_NAME=issue-flow-projects
@@ -1621,6 +1688,7 @@ start_role() { # profile
 place_role() { # profile: its files
   install_skill "$1"
   remove_gone_skills "$1"
+  if [ "$1" = "$PM_ROLE" ]; then place_channels; fi
   install_soul "$1" "${CREATED_NOW[$1]}"
   if guarded "$1"; then place_guard "$1"; fi
   if [ "$1" = "$PM_ROLE" ]; then place_planning_guard "$1"; fi
@@ -1870,8 +1938,8 @@ PY
 
 # Does the built plugin declare something that the installed one does not? A plugin.yaml that cannot
 # be read counts as new. Only the values of the top-level keys version and description may differ.
-declares_new() { # plugin name
-  local built="$BUILD/plugin.$1" there="$HERMES_ROOT/plugins/$1"
+declares_new() { # plugin name, its place
+  local built="$BUILD/plugin.$1" there="$2"
   [ -e "$there" ] || [ -L "$there" ] || return 1
   if [ -f "$built/desktop/plugin.js" ] && [ ! -f "$there/desktop/plugin.js" ]; then return 0; fi
   ! python3 - "$built/plugin.yaml" "$there/plugin.yaml" 2>/dev/null <<'PY'
@@ -1921,11 +1989,12 @@ stop_when_missing() {
 }
 
 check_update() { # the stops of --update that need no write
-  local name
+  local place name
   stop_when_missing
   [ -n "$COMMIT" ] || stop "the source is not a Git checkout without changes"
-  for name in "$PLUGIN_NAME" "$OVERSIGHT_NAME"; do
-    if declares_new "$name"; then
+  for place in "$PLUGIN_DST" "$OVERSIGHT_DST" "$CHANNELS_DST"; do
+    name="${place##*/}"
+    if declares_new "$name" "$place"; then
       stop "plugins/$name/plugin.yaml declares something new; run install.sh --all by hand"
     fi
   done
@@ -1980,6 +2049,7 @@ open_points() { # one line for each point that needs a person
         echo "OPEN: the guard entry of $p has a new timeout or fail_closed; a running gateway uses it after its next restart" ;;
     esac
   done
+  say_not_enabled OPEN
   for p in ${LEFT[@]+"${LEFT[@]}"}; do
     echo "OPEN: the profile $p belongs to no role any more and stays"
   done
@@ -2004,6 +2074,7 @@ run_all() {
     if has_guard "$p"; then plan_guard "$p"; fi
   done
   find_foreign
+  if channels_need_restart; then needed=true; fi
   run_before_write
   now="$(source_commit)"
   if [ "$now" != "$COMMIT" ]; then
@@ -2017,9 +2088,9 @@ run_all() {
   # No process runs an oversight plugin that was not there before.
   if [ "$UNFINISHED_RESTART" = 1 ] || ! same_python "$BUILD/plugin.$PLUGIN_NAME" "$PLUGIN_DST" \
      || { [ -d "$OVERSIGHT_DST" ] && ! same_python "$BUILD/plugin.$OVERSIGHT_NAME" "$OVERSIGHT_DST"; }; then
-    restart="Restart the gateway: the Python files of a plugin changed."
     needed=true
   fi
+  if [ "$needed" = true ]; then restart="Restart the gateway: the Python files of a plugin changed."; fi
 
   sweep
   if [ "$DRY" = 0 ]; then write_unfinished "$needed"; fi
@@ -2203,6 +2274,7 @@ check_role_places
 open_build
 sweep
 if [ "$DRY" = 0 ]; then FORGET_COMMIT=1; fi
+build_plugin "$CHANNELS_NAME"
 for p in "${ROLES[@]}"; do
   start_role "$p"
   place_role "$p"
@@ -2213,4 +2285,5 @@ done
 say_unknown
 report_roles
 role_notes
+say_not_enabled "ACTION NEEDED"
 updates_are_off

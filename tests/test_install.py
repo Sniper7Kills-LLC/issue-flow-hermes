@@ -45,6 +45,7 @@ GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING 
 GATEWAY_ROLES = ("if-pm",) + PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)   # contract 12.75: a gateway serves these
 NO_SKILL = PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)                     # roles with a SOUL.md and no skill
 PM = "if-pm"                                                        # contract 12.6: the planning guard
+CHANNELS = "issue-flow-channels"                                    # contract 12.85: the plugin of the PM profile
 UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED and r not in (PM, INTERVIEWER))
 READONLY_MATCHER = "terminal|write_file|patch|execute_code|skill_manage"
 PLANNING_MATCHER = "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
@@ -145,8 +146,8 @@ class InstallBase(unittest.TestCase):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
     def calls(self):
-        """Every logged call except the read-only `tools list` (install.sh reads state with it)."""
-        return [c for c in self.all_calls() if " tools list" not in c]
+        """Every logged call except the read-only `tools list` and the look at the enabled plugins (contract 12.85)."""
+        return [c for c in self.all_calls() if " tools list" not in c and " config get --json plugins." not in c]
 
     def tool_state(self, role):
         """Toolset name -> state, as the fake keeps it for a profile (defaults when never written)."""
@@ -2502,11 +2503,21 @@ class OneRunBase(InstallBase):
         return r.stdout
 
     def approve(self, *roles):
-        """The allowlist that Hermes writes when an operator approves the guard of a profile."""
+        """The allowlist that Hermes writes when an operator approves the guard of a profile. Without a role: all of them,
+        and the plugin for the Discord channels is enabled. Then no step is left to do."""
         for role in roles or GATEWAY_ROLES:
             (self.profile(role) / "shell-hooks-allowlist.json").write_text(json.dumps({"approvals": [
                 {"event": "pre_tool_call", "command": self.guard_entry(role)["command"],
                  "approved_at": "2026-12-26T14:00:00Z", "script_mtime_at_approval": None}]}))
+        if not roles:
+            self.set_plugins(enabled=[CHANNELS])
+
+    def set_plugins(self, **lists):
+        """The lists `enabled` and `disabled` of the plugins of the PM profile, as `hermes plugins` writes them."""
+        config = self.profile(PM) / "config.yaml"
+        lines = [l for l in config.read_text().splitlines() if not l.startswith("plugins.")] if config.exists() else []
+        config.write_text("".join(l + "\n" for l in lines + ["plugins.%s: %s" % (key, json.dumps(names))
+                                                            for key, names in lists.items()]))
 
     def last_line(self, *args):
         return self.ok(*args).splitlines()[-1]
@@ -3325,6 +3336,8 @@ class RecordBase(OneRunBase):
 
     def set_hooks(self, role, hooks):
         (self.profile(role) / "config.yaml").write_text("model: m\nhooks:\n  pre_tool_call: %s\n" % json.dumps(hooks))
+        if role == PM:
+            self.set_plugins(enabled=[CHANNELS])
 
     def open_lines(self, out):
         return [l for l in out.splitlines() if l.startswith("OPEN: ")]
