@@ -2299,11 +2299,13 @@ function moveView({ slug, owner, move, hidden, released, answers, machines }) {
   }
 
   if (ended && to === 'local' && from === owner && step !== 'release') {
-    if (!hidden) {
-      view.report = { kind: 'ended', text: texts.get(step) }
-      return view
+    // projects.py refuses Continue for a source that does not count as owner (row 18a, contract 12.109).
+    const denied = answers.get(owner) === false
+    if (hidden) view.reopen = true
+    else {
+      view.report = { kind: 'ended', denied, text: texts.get(step) }
+      if (!denied) return view
     }
-    view.reopen = true
   }
   // The process ended after it wrote the owner here and before it wrote its result.
   if (state === 'stopped' && step === 'release' && to === owner && !hidden) {
@@ -2372,7 +2374,8 @@ function MoveReport({ report, move, repeat, close }) {
       label + ': ' + (i < current ? 'done' : i === current ? state : 'waiting')))),
     message ? div(S.text, message) : null,
     report.kind === 'running' && lost ? h('div', { role: 'status' }, 'The connection was lost. The move can still run.') : null,
-    report.kind === 'running' ? (starting ? null : div(S.quiet, 'This can take minutes. You can close this page; the move goes on.')) : div(S.group,
+    report.kind === 'running' ? (starting ? null : div(S.quiet, 'This can take minutes. You can close this page; the move goes on.'))
+      : report.denied ? div(S.row, sbtn('Close', close)) : div(S.group,
       report.text ? div(null, report.text) : null,
       div(S.quiet, 'There is no way back from here. To undo a finished move, move the project again.'),
       div(S.row, btn('Continue', repeat), sbtn('Close', close))))
@@ -2533,7 +2536,8 @@ function useMoves(api, load, alive, registry, machines) {
       return
     }
     if (file.state === 'none') {
-      // The project was removed, and another one can have its slug now. Nothing of the last move is about that one.
+      // The project was removed, and another one can have its slug now. Or the other machine moved it later (contract 12.109).
+      // Nothing of the last move counts any more.
       if (before?.at) forget(s => s === slug)
       states.set(slug, { ...file, key, since })
       return

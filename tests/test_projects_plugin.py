@@ -2249,7 +2249,7 @@ class DesktopHalf(unittest.TestCase):
 
     def check_move_table(self):
         """Contract 12.96: the driver asserted each case of the table. This says that no row was left out, here and in the contract."""
-        rows = {str(n) for n in range(1, 23)} | {"6a"}
+        rows = {str(n) for n in range(1, 23)} | {"6a", "18a"}
         self.assertEqual(set(self.sc["moveTable"]), rows)
         contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
         section = contract.split("\n### 12.96 ", 1)[1].split("\n### ", 1)[0]

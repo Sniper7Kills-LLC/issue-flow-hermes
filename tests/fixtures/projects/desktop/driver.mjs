@@ -3024,8 +3024,19 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await plain(numbers[i], worldOf('lab', none, owns), says, offers)
     await plain(numbers[i], worldOf('lab', doneOut, owns), says, offers, closedAt(doneOut))
     for (const move of odd) await plain('21', worldOf('lab', move, owns), says, offers)
+    // An owner and a silent machine have row 18. For a machine that denies it, the report says nothing about the owner (12.109).
+    const denied = owns.lab === false
     for (const state of states) for (const [step, text] of [['inspect', INSPECT], ['push', PUSH('lab')], ['take', TAKE('lab', HERE)]]) {
-      await report('18', worldOf('lab', file(in_, step, state), owns), [text], [says, offers])
+      const move = file(in_, step, state)
+      if (!denied) { await report('18', worldOf('lab', move, owns), [text], [says, offers]); continue }
+      const h = await plain('18a', worldOf('lab', move, owns), [at(step, state), ...says], [CLOSE, ...offers])
+      const whole = [...Object.keys(STEP).map((name, i, all) => at(name, i < all.indexOf(step) ? 'done' : name === step ? state : 'waiting')),
+        'The whole reason.', CLOSE].join(' ')
+      const panel = () => findAll('div', n => n.kids.some(k => k && k.props && k.props.role === 'status')).map(n => textOf(n).replace(/\s+/g, ' ').trim())
+      assert.deepEqual(panel(), [whole])
+      await click(CLOSE); is(says, [SHOW, ...offers], '18a closed'); assert.deepEqual(panel(), [])
+      await click(SHOW); is([at(step, state), ...says], [CLOSE, ...offers], '18a shown again'); assert.deepEqual(panel(), [whole])
+      assert.deepEqual(posts(h), [])
     }
     const h = await plain('19', worldOf('lab', file(out_, 'release', 'stopped'), owns), [GONE, GATE(HERE), GATE('lab')], [CLOSE])
     await click(CLOSE); is(says, offers, '19 closed')
