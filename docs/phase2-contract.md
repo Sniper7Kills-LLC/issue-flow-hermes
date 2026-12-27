@@ -9522,6 +9522,166 @@ check against the real one.
 
 The plugin version does not change.
 
+### 12.77 After /new in a project channel, the Projects page opens the ended chat
+
+Issue #154. This section overrides 11.8 where 11.8 leaves out every session with `parent_session_id` set.
+
+**Cause.** `pm_session_rows` in `scripts/projects.py` read only sessions without a parent. Hermes 1.1.0 gives the chat
+after `/new` the old chat as its parent. It does the same for the chat after a compression with `compression.in_place`
+off. So the page opened the ended chat.
+
+**What Hermes 1.1.0 writes.** The paths are in the install of Hermes. All columns are columns of `sessions`
+(`persistence/sqlite/_schema_ddl.py`).
+
+| Case | Column of the row and value | Source |
+|---|---|---|
+| Reset: the new chat | `parent_session_id` = the old chat; `model_config` has `_reset_from` = the old chat | `gateway/session_recovery.py:502-522`, `gateway/session.py:1396` and `:1279` |
+| Reset: the new chat | `cwd` and `git_repo_root` = the values of the old chat, when the gateway gives none | `persistence/sqlite/conversation/_store/worker_lifecycle.py:95-98`, `persistence/sqlite/conversation/_store/sessions.py:329-332` and `:407` |
+| Reset: the old chat | `end_reason` = `session_reset` for `/new` | `gateway/session.py:1409` |
+| Automatic reset: the old chat | `end_reason` = the reason of the reset, for example `suspended` | `gateway/session.py:1150`, `gateway/session_lifecycle.py:217-219` |
+| All reasons of a reset | `session_reset`, `session_switch`, `idle`, `daily`, `suspended`, `resume_pending_expired` | `persistence/sqlite/_state/common.py:84` |
+| Reset of a local chat (TUI) | the same values, and `cwd` | `persistence/sqlite/authority/_local.py:380-385` |
+| Compression: the old chat | `end_reason` = `compression` | `persistence/sqlite/conversation/_store/compression.py:464-466` |
+| Compression: the new chat | `parent_session_id` = the old chat; `chat_id` of the old chat; `cwd` of the agent or else of the old chat; `model_config` can keep the `_reset_from` of the old chat | `persistence/sqlite/conversation/_store/compression.py:329-336`, `persistence/sqlite/workers/_compression.py:374-378` |
+| Delegated run | `source` = `subagent`; `parent_session_id`; `model_config` has `_delegate_from` = the parent | `agent/subagents/child_run.py:76-78` |
+| Delegated run | `created_source` = `subagent`: a new row gets its `source` also as `created_source` | `persistence/sqlite/conversation/_store/worker_lifecycle.py:87` |
+
+`compression.in_place` is on by default (`hermes_cli/config_defaults.py:666`). Then a compression makes no new session.
+
+**Behaviour.**
+
+- A session without a parent is a candidate, as before.
+- A session with a parent is a candidate only when it continues the parent. That is so when the `end_reason` of the
+  parent is `compression` or a reason of a reset.
+- These sessions never continue a parent:
+  - a run of a delegated agent: `model_config` has `_delegate_from`, or `created_source` is `subagent`. A session with
+    `_reset_from` or `_chat_adopted` belongs to a chat and is not such a run.
+  - a branch: `_branched_from` names the parent.
+  - a tool session: `source` is `tool`.
+  - after a compression, a session whose `_reset_from` or `_delegate_from` names the parent.
+- A session is not chosen while the choice also has a session that continues it, directly or through other sessions.
+  The latest activity does not change this.
+- The choice ignores an archived or hidden continuation. Then the ended session is a candidate again.
+- An archived or hidden session in the middle of a chain does not make the first session a candidate again.
+- The choice by folder uses the `cwd` and the `git_repo_root` of each session itself. Hermes copies them from the parent
+  into a new chat.
+- A thread of the channel is a chat of its own. Its `chat_id` is the thread, so the channel does not choose it.
+- If the database lacks `end_reason`, `model_config` or `created_source`, no session with a parent is a candidate.
+  There is no error and no warning.
+
+Everything else of 11.8 stays. The database is opened read-only. The output of `pm-session` and the route do not change.
+
+**Messages.** This section adds no text and changes no text.
+
+**Tests.** `tests/test_projects.py`, `PmSession`, with a temporary `state.db`. Each new case asserts the whole output.
+
+- After a reset with each reason, after two resets, and after a compression, the new session is chosen.
+- An ended session with the later activity is not chosen while its continuation is there.
+- If the continuation is archived or hidden, the choice takes the ended session. A hidden session in the middle does
+  not change the choice.
+- The choice does not take a delegated run with the later activity. The cases are:
+  - the parent is in use.
+  - the parent ended by a reset or by a compression.
+  - only one of the two marks is there.
+  - the delegated run was compressed.
+- The choice does not take the child in these cases:
+  - it is a branch or a tool session.
+  - its parent is open, is missing, or ended for another reason.
+- A `model_config` that is not JSON does not stop the choice.
+- The channel does not choose a thread.
+- A project without a channel gets both continuations by its folder.
+- A database without one of the columns, or without all three, gives the output of before.
+
+The plugin version does not change.
+
+### 12.78 install.sh --uninstall deletes a skill of the operator that --update kept
+
+This section extends 12.71, 12.73 and 12.75. It holds for `--uninstall` and `--all --uninstall`, and for the record that
+`--dashboard-plugin --uninstall` writes.
+
+**Causes** (issue #155):
+
+1. `--uninstall` removed each skill of this version by its name. It did not look whether issue-flow had placed the folder. So it deleted a
+   skill of the operator that `--update` had kept (12.75), without a word.
+2. Beside the tracked plugin, each `--uninstall` replaced the record at its start and dropped `skills`. So a run after a stop, or after
+   `--dashboard-plugin --uninstall`, did not know which skills are from issue-flow.
+
+#### Which skills an uninstall removes
+
+When `applied.json` has the key `skills`, the run looks at each folder `<profile>/skills/<name>` at its start:
+
+| The folder | What happens |
+|---|---|
+| `skills` or `unfinished.skills` names it for this profile | It is removed. When somebody changed it, it goes to `replaced-skills/` with its line (section 12.82) |
+| Not named, and equal to the skill of this version | It is removed |
+| Not named, and different from the skill of this version with that name | It stays, with the line below |
+| Not named, and this version has no skill with that name | It stays, without a line, as before |
+
+```
+if-pm: skill <name> is not from issue-flow and stays
+```
+
+- The line stands before the lines of the skills that are removed. A dry run prints it with `[dry-run] ` in front.
+- In the SUMMARY line, `skill=` has the word `kept`: `removed+kept`, or `kept` alone when the run removed no skill of this profile. `skills=`
+  and `removed=` do not count the folder. Both rules are the ones of `--update` (12.75).
+- The run builds a skill of this version only when it must compare it. It does so before its first change. A build that fails stops the run there.
+- Without `applied.json`, or without the key `skills`, nothing says who placed a folder. Then the run takes each skill of this version away by its
+  name. One that differs from this version goes to `replaced-skills/`, and one line stands for all (section 12.82). The rest of the output and
+  the record are the ones of before.
+- The name check of 12.71 stays.
+
+#### The record beside the tracked plugin
+
+This holds when `<target>/plugins/issue-flow` is there and `applied.json` has the key `skills`. Each form also has the key `skillSums` after `skills`:
+the checksums of these skills in the first one, and `{}` in the second one (section 12.82).
+
+1. Before the first removal, the run writes `uninstalled` and `commit` null. `skills` has the names of the older `skills` and
+   `unfinished.skills` as one list for each profile. `unfinished` is gone:
+
+   ```
+   {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "skills": {"if-pm": ["issue-flow-pm", ...], ...}, "uninstalled": true}
+   ```
+
+2. At the end of `--uninstall` and of `--all --uninstall`, directly before the last line, `skills` is empty:
+
+   ```
+   {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "skills": {}, "uninstalled": true}
+   ```
+
+- So a run that stopped halfway can be run again. It still knows its skills.
+- A folder that the operator makes after the uninstall is in no list. A later `--uninstall` leaves it.
+- `--dashboard-plugin --uninstall` removes no skill, so it writes only the first record. `skills` stays as it was.
+- `souls` is empty and `guards` is left out, as before.
+- `--all` by hand installs everything again and records it. It replaces a folder of the operator with the name of one of its skills (12.75), and
+  keeps it in `replaced-skills/` (section 12.82).
+- `./install.sh` and `./install.sh --dashboard-plugin` keep `uninstalled`, and their last line is the one of 12.75.
+
+Without the tracked plugin, the record does not change with this section. `--uninstall` leaves `applied.json` as it is, and
+`--all --uninstall` removes it (12.65). A second run there does not delete a folder that the operator made in between with the name of one of our
+skills. It moves the folder to `replaced-skills/` and says so (section 12.82).
+
+#### README
+
+The row of point 4 on a skill with the same name says that `--all` moves the folder to `replaced-skills/`, and ends with `An uninstall keeps it`.
+
+#### Tests
+
+`tests/test_install.py`, class `UninstallAndASkillOfTheOperator`, each with a temporary home, the fake `hermes` and a Git checkout of its own:
+
+- A skill that `--update` kept, then `--uninstall`, and in another home `--all --uninstall`. The folder is byte for byte as before, the line
+  is there once, the SUMMARY line is asserted in whole, and no other skill is left. The dry run of each changes nothing.
+- The same beside the tracked plugin, with the whole record, and after `--dashboard-plugin --uninstall`, twice.
+- Both runs are killed after the third removal and run again, with and without the tracked plugin. The record in between has the names of
+  `skills` and of `unfinished.skills`. A recorded skill that was edited after the stop goes to `replaced-skills/`.
+- A folder that the operator makes after a whole uninstall stays with both runs. Then `--all` installs and records everything.
+- A folder that is not named and is equal to the one of this version goes.
+- Without the key `skills` and without the file: the whole output and the whole record, with and without the tracked plugin.
+
+`UninstallBesideTheTrackedPlugin` and `InstalledAgainAfterAnUninstall` assert the new record. `tests/test_skill_texts.py`, `ReadmeInstallTest`,
+asserts the row of the README.
+
+The plugin version does not change.
+
 ### 12.79 In a project channel, a mention starts a thread: the plugin
 
 Issue #165, the first part of #149. The facts are in section 12.76, and the design there was the start for this one.
@@ -9747,166 +9907,6 @@ a mention: #project -> #project; new threads: 0
 `tests/test_project_channels_spike.py`, class `ProductPlugin`: the run takes the threads from the plugin of the product.
 
 The version of `issue-flow-projects` does not change.
-
-### 12.77 After /new in a project channel, the Projects page opens the ended chat
-
-Issue #154. This section overrides 11.8 where 11.8 leaves out every session with `parent_session_id` set.
-
-**Cause.** `pm_session_rows` in `scripts/projects.py` read only sessions without a parent. Hermes 1.1.0 gives the chat
-after `/new` the old chat as its parent. It does the same for the chat after a compression with `compression.in_place`
-off. So the page opened the ended chat.
-
-**What Hermes 1.1.0 writes.** The paths are in the install of Hermes. All columns are columns of `sessions`
-(`persistence/sqlite/_schema_ddl.py`).
-
-| Case | Column of the row and value | Source |
-|---|---|---|
-| Reset: the new chat | `parent_session_id` = the old chat; `model_config` has `_reset_from` = the old chat | `gateway/session_recovery.py:502-522`, `gateway/session.py:1396` and `:1279` |
-| Reset: the new chat | `cwd` and `git_repo_root` = the values of the old chat, when the gateway gives none | `persistence/sqlite/conversation/_store/worker_lifecycle.py:95-98`, `persistence/sqlite/conversation/_store/sessions.py:329-332` and `:407` |
-| Reset: the old chat | `end_reason` = `session_reset` for `/new` | `gateway/session.py:1409` |
-| Automatic reset: the old chat | `end_reason` = the reason of the reset, for example `suspended` | `gateway/session.py:1150`, `gateway/session_lifecycle.py:217-219` |
-| All reasons of a reset | `session_reset`, `session_switch`, `idle`, `daily`, `suspended`, `resume_pending_expired` | `persistence/sqlite/_state/common.py:84` |
-| Reset of a local chat (TUI) | the same values, and `cwd` | `persistence/sqlite/authority/_local.py:380-385` |
-| Compression: the old chat | `end_reason` = `compression` | `persistence/sqlite/conversation/_store/compression.py:464-466` |
-| Compression: the new chat | `parent_session_id` = the old chat; `chat_id` of the old chat; `cwd` of the agent or else of the old chat; `model_config` can keep the `_reset_from` of the old chat | `persistence/sqlite/conversation/_store/compression.py:329-336`, `persistence/sqlite/workers/_compression.py:374-378` |
-| Delegated run | `source` = `subagent`; `parent_session_id`; `model_config` has `_delegate_from` = the parent | `agent/subagents/child_run.py:76-78` |
-| Delegated run | `created_source` = `subagent`: a new row gets its `source` also as `created_source` | `persistence/sqlite/conversation/_store/worker_lifecycle.py:87` |
-
-`compression.in_place` is on by default (`hermes_cli/config_defaults.py:666`). Then a compression makes no new session.
-
-**Behaviour.**
-
-- A session without a parent is a candidate, as before.
-- A session with a parent is a candidate only when it continues the parent. That is so when the `end_reason` of the
-  parent is `compression` or a reason of a reset.
-- These sessions never continue a parent:
-  - a run of a delegated agent: `model_config` has `_delegate_from`, or `created_source` is `subagent`. A session with
-    `_reset_from` or `_chat_adopted` belongs to a chat and is not such a run.
-  - a branch: `_branched_from` names the parent.
-  - a tool session: `source` is `tool`.
-  - after a compression, a session whose `_reset_from` or `_delegate_from` names the parent.
-- A session is not chosen while the choice also has a session that continues it, directly or through other sessions.
-  The latest activity does not change this.
-- The choice ignores an archived or hidden continuation. Then the ended session is a candidate again.
-- An archived or hidden session in the middle of a chain does not make the first session a candidate again.
-- The choice by folder uses the `cwd` and the `git_repo_root` of each session itself. Hermes copies them from the parent
-  into a new chat.
-- A thread of the channel is a chat of its own. Its `chat_id` is the thread, so the channel does not choose it.
-- If the database lacks `end_reason`, `model_config` or `created_source`, no session with a parent is a candidate.
-  There is no error and no warning.
-
-Everything else of 11.8 stays. The database is opened read-only. The output of `pm-session` and the route do not change.
-
-**Messages.** This section adds no text and changes no text.
-
-**Tests.** `tests/test_projects.py`, `PmSession`, with a temporary `state.db`. Each new case asserts the whole output.
-
-- After a reset with each reason, after two resets, and after a compression, the new session is chosen.
-- An ended session with the later activity is not chosen while its continuation is there.
-- If the continuation is archived or hidden, the choice takes the ended session. A hidden session in the middle does
-  not change the choice.
-- The choice does not take a delegated run with the later activity. The cases are:
-  - the parent is in use.
-  - the parent ended by a reset or by a compression.
-  - only one of the two marks is there.
-  - the delegated run was compressed.
-- The choice does not take the child in these cases:
-  - it is a branch or a tool session.
-  - its parent is open, is missing, or ended for another reason.
-- A `model_config` that is not JSON does not stop the choice.
-- The channel does not choose a thread.
-- A project without a channel gets both continuations by its folder.
-- A database without one of the columns, or without all three, gives the output of before.
-
-The plugin version does not change.
-
-### 12.78 install.sh --uninstall deletes a skill of the operator that --update kept
-
-This section extends 12.71, 12.73 and 12.75. It holds for `--uninstall` and `--all --uninstall`, and for the record that
-`--dashboard-plugin --uninstall` writes.
-
-**Causes** (issue #155):
-
-1. `--uninstall` removed each skill of this version by its name. It did not look whether issue-flow had placed the folder. So it deleted a
-   skill of the operator that `--update` had kept (12.75), without a word.
-2. Beside the tracked plugin, each `--uninstall` replaced the record at its start and dropped `skills`. So a run after a stop, or after
-   `--dashboard-plugin --uninstall`, did not know which skills are from issue-flow.
-
-#### Which skills an uninstall removes
-
-When `applied.json` has the key `skills`, the run looks at each folder `<profile>/skills/<name>` at its start:
-
-| The folder | What happens |
-|---|---|
-| `skills` or `unfinished.skills` names it for this profile | It is removed. When somebody changed it, it goes to `replaced-skills/` with its line (section 12.82) |
-| Not named, and equal to the skill of this version | It is removed |
-| Not named, and different from the skill of this version with that name | It stays, with the line below |
-| Not named, and this version has no skill with that name | It stays, without a line, as before |
-
-```
-if-pm: skill <name> is not from issue-flow and stays
-```
-
-- The line stands before the lines of the skills that are removed. A dry run prints it with `[dry-run] ` in front.
-- In the SUMMARY line, `skill=` has the word `kept`: `removed+kept`, or `kept` alone when the run removed no skill of this profile. `skills=`
-  and `removed=` do not count the folder. Both rules are the ones of `--update` (12.75).
-- The run builds a skill of this version only when it must compare it. It does so before its first change. A build that fails stops the run there.
-- Without `applied.json`, or without the key `skills`, nothing says who placed a folder. Then the run takes each skill of this version away by its
-  name. One that differs from this version goes to `replaced-skills/`, and one line stands for all (section 12.82). The rest of the output and
-  the record are the ones of before.
-- The name check of 12.71 stays.
-
-#### The record beside the tracked plugin
-
-This holds when `<target>/plugins/issue-flow` is there and `applied.json` has the key `skills`. Each form also has the key `skillSums` after `skills`:
-the checksums of these skills in the first one, and `{}` in the second one (section 12.82).
-
-1. Before the first removal, the run writes `uninstalled` and `commit` null. `skills` has the names of the older `skills` and
-   `unfinished.skills` as one list for each profile. `unfinished` is gone:
-
-   ```
-   {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "skills": {"if-pm": ["issue-flow-pm", ...], ...}, "uninstalled": true}
-   ```
-
-2. At the end of `--uninstall` and of `--all --uninstall`, directly before the last line, `skills` is empty:
-
-   ```
-   {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "skills": {}, "uninstalled": true}
-   ```
-
-- So a run that stopped halfway can be run again. It still knows its skills.
-- A folder that the operator makes after the uninstall is in no list. A later `--uninstall` leaves it.
-- `--dashboard-plugin --uninstall` removes no skill, so it writes only the first record. `skills` stays as it was.
-- `souls` is empty and `guards` is left out, as before.
-- `--all` by hand installs everything again and records it. It replaces a folder of the operator with the name of one of its skills (12.75), and
-  keeps it in `replaced-skills/` (section 12.82).
-- `./install.sh` and `./install.sh --dashboard-plugin` keep `uninstalled`, and their last line is the one of 12.75.
-
-Without the tracked plugin, the record does not change with this section. `--uninstall` leaves `applied.json` as it is, and
-`--all --uninstall` removes it (12.65). A second run there does not delete a folder that the operator made in between with the name of one of our
-skills. It moves the folder to `replaced-skills/` and says so (section 12.82).
-
-#### README
-
-The row of point 4 on a skill with the same name says that `--all` moves the folder to `replaced-skills/`, and ends with `An uninstall keeps it`.
-
-#### Tests
-
-`tests/test_install.py`, class `UninstallAndASkillOfTheOperator`, each with a temporary home, the fake `hermes` and a Git checkout of its own:
-
-- A skill that `--update` kept, then `--uninstall`, and in another home `--all --uninstall`. The folder is byte for byte as before, the line
-  is there once, the SUMMARY line is asserted in whole, and no other skill is left. The dry run of each changes nothing.
-- The same beside the tracked plugin, with the whole record, and after `--dashboard-plugin --uninstall`, twice.
-- Both runs are killed after the third removal and run again, with and without the tracked plugin. The record in between has the names of
-  `skills` and of `unfinished.skills`. A recorded skill that was edited after the stop goes to `replaced-skills/`.
-- A folder that the operator makes after a whole uninstall stays with both runs. Then `--all` installs and records everything.
-- A folder that is not named and is equal to the one of this version goes.
-- Without the key `skills` and without the file: the whole output and the whole record, with and without the tracked plugin.
-
-`UninstallBesideTheTrackedPlugin` and `InstalledAgainAfterAnUninstall` assert the new record. `tests/test_skill_texts.py`, `ReadmeInstallTest`,
-asserts the row of the README.
-
-The plugin version does not change.
 
 ### 12.80 A channel gets a fixed text when an update stops, and the reason stays on the page
 
