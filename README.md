@@ -230,7 +230,7 @@ python3 ~/.hermes/issue-flow/projects.py version
 | A new version needs a new profile | The update stops: `the profile <name> is missing; run install.sh --all --create-profiles by hand` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all --create-profiles` |
 | You edited a `SOUL.md` (point 2 says what does not count as edited) | It stays, and this is a point that needs a person: `the SOUL.md of <name> was edited and stays; the new text is in <checkout>/profiles/<name>/SOUL.md` | Compare the two files and take over what you want. Or overwrite it as in point 2 |
 | You edited the entry of a guard in the `config.yaml` of a profile | It stays, and this is a point that needs a person: `the guard entry of <name> in config.yaml was edited and stays` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all` to replace this entry. The other hooks stay. Or leave yours |
-| The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a read-only role, each other hook counts. For `if-pm` and `if-interviewer`, they count only when it is not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere in the file, or with a key that Hermes masks | The profile runs without the guard, and this is a point that needs a person: `the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. It prints the entry and does not add it. Add it to the list by hand, and approve it as in step 1 of [the install by hand](#install-by-hand) |
+| The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a read-only role, each other hook counts. For `if-pm`, `if-worker` and `if-interviewer`, they count only when it is not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere in the file, or with a key that Hermes masks | The profile runs without the guard, and this is a point that needs a person: `the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks` | Run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. It prints the entry and does not add it. Add it to the list by hand, and approve it as in step 1 of [the install by hand](#install-by-hand) |
 | You have a skill of your own in a profile, and a new version has a skill with the same name | Yours stays, and the profile runs without the new one. This is a point that needs a person: `the skill <skill> of <name> is not from issue-flow and stays; this version has a skill with the same name` | Give your folder another name, below `~/.hermes/profiles/<name>/skills/`. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. Without the new name, this run moves your folder to `~/.hermes/profiles/<name>/replaced-skills/`. An uninstall keeps it |
 | You, an agent or Hermes changed a skill of issue-flow in a profile | The new version comes into use, without the change. The old folder goes to `~/.hermes/profiles/<name>/replaced-skills/`, and this is a point that needs a person: `the skill <skill> of <name> was changed; the old folder is in <path>`. The first update after a version without this rule does not know which skills were changed. It moves each one that differs, and one point stands for all: `it is not known which skills were changed before this run; the old folders are in <Hermes home>/profiles/*/replaced-skills/` | Compare the old folder with the new one below `~/.hermes/profiles/<name>/skills/`. Bring what you need into the repository of issue-flow, or into a skill of your own with another name. A change in the new folder does not stay in use: the next version of this skill moves it again. Delete the old folder when you do not need it, because no run does that |
 | You switched a toolset on or off for one of the 14 profiles | Each update sets the toolsets of the role again. When issue-flow sets this toolset for the role, your change is set back, and no point says so | Make a profile of your own with another name, and switch the toolset there. No update changes that profile |
@@ -367,10 +367,10 @@ takes `--create-profiles`, `--force-soul`, `--dry-run` and `--uninstall` too. `-
 internal way of the update: `projects.py update` calls it. Do not run it by hand.
 
 The installer creates the 14 profiles, copies each skill and its `SOUL.md`, registers
-the guard for the ten read-only roles, and switches off the toolsets a role must not
+the guards of the roles, and switches off the toolsets a role must not
 have (memory is off for every card role). It prints what is left to do by hand:
 
-1. Approve the guard hook for each guarded profile. Hermes skips a hook that has no
+1. Approve the guard hooks for each guarded profile and for `if-pm`. Hermes skips a hook that has no
    consent, without a message:
    `HERMES_HOME=~/.hermes/profiles/<role> hermes config set hooks_auto_accept true`,
    then `hermes hooks doctor` for that profile after its first card.
@@ -484,6 +484,21 @@ A person with write access to the repository decides which text an agent reads:
 A Gitea server gives no history of the changes of a body, so the script cannot see such a change there. The
 other limits are in
 [collaboration.md](skills/issue-flow-pm/references/collaboration.md#whose-text-an-agent-reads).
+
+A guard holds the PM and the workers to this rule. It is a hook in the profiles `if-pm` and `if-worker`. In a
+project of issue-flow, it refuses a `gh` or `tea` command that prints the text of an issue, a comment or a
+review. The refusal names the command with the script. The guard stops the usual direct read. It is not a
+sandbox: for example, it does not look into a script file. A message of an update calls it `the tracker-read guard`.
+
+To switch the guard off for a profile, add this line to the file `.env` of the profile, for example
+`~/.hermes/profiles/if-pm/.env`:
+
+```
+ISSUE_FLOW_READ_GUARD=off
+```
+
+The next command of an agent runs without the check. `if-worker` has an `.env` of its own. To switch the guard on
+again, remove the line and restart the gateway.
 
 ### The Projects page
 
