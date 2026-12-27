@@ -1289,10 +1289,10 @@ class PmRunRulesTest(TextCase):
                 "When no child is left, run the suite there yourself.",
             ]),
             ("Hard rules", between(self.skill, "- **Never schedule feature", "- **A finding"), [
-                "With **no CI in the repo**, say so loudly. Before you merge a batch, a "
-                "`delegate_task` child runs the project's full suite in a detached worktree of the "
-                "integration branch (Stage C2 step 3). When no child is left, run the suite there "
-                "yourself.",
+                "With **no CI in the repo**, say so loudly. A suite run then comes before each merge "
+                "of a batch. A `delegate_task` child runs the project's full suite in a detached "
+                "worktree of the integration branch (Stage C2 step 3). When no child is left, run "
+                "the suite there yourself.",
             ]),
         ]:
             with self.subTest(place=name):
