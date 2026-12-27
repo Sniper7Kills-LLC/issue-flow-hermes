@@ -11751,3 +11751,7 @@ No test opens a connection.
 - `tests/test_projects_plugin.py` `MoveRoutes`: for each route the argument list and the time limit, each 400 and each status, over HTTP and through
   `dispatch`; a body that is no JSON object. `MoveOverRpc`: a move goes on after the page went away. `RouterLayer`: the list of the routes. `Manifest`: the version.
 - `tests/test_handoff.py` `OtherMachine`: the state of each transfer of a hand-off.
+
+### 12.92 The Projects page moves a project to another machine and names the machine of each project
+
+Reserved for issue #202. Not built yet.
