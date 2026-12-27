@@ -1616,14 +1616,22 @@ class PmRunRules2Test(TextCase):
         ])
 
     def test_each_link_to_a_part_of_a_reference_has_a_target(self):
+        found = set()
         for path in [self.PM / "SKILL.md", *sorted((self.PM / "references").glob("*.md"))]:
             text = path.read_text(encoding="utf-8")
             for name, anchor in re.findall(r"\]\(((?:references/)?[\w-]+\.md)?#([\w-]+)\)", text):
+                found.add(anchor)
                 target = path.parent / name if name else path
                 with self.subTest(file=path.name, link=f"{name}#{anchor}"):
                     titles = re.findall(r"^#{1,6} (.+)$", target.read_text(encoding="utf-8"), re.M)
                     self.assertIn(anchor, [re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
                                            for title in titles])
+        # A new part without a link from a step is a part that no PM reads.
+        self.assertLessEqual({
+            "an-issue-about-a-thing-with-states", "before-the-checks-of-a-member",
+            "a-proof-that-cannot-run-here", "when-a-member-comes-back-again",
+            "when-the-body-cannot-be-written-back", "the-quick-tests-come-first",
+            "an-answer-for-an-issue-that-is-not-accepted"}, found)
 
     def test_leftover_1_the_spec_is_written_before_the_trigger(self):
         text = flat(self.gate)
