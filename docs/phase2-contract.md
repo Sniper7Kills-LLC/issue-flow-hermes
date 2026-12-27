@@ -12019,8 +12019,9 @@ drops the older answers for that row and asks again. Until the next answer, a ma
 
 - The page asks the other machine of the move first. It also asks the other saved machines, because their older answers do not count either.
 - Such requests to one machine wait for each other. So a page with many old moves has at most one of them open for each machine.
-- An end that the operator closed before a reload is not new. It drops no answer.
+- An end that the operator closed before this page was loaded is not new. It drops no answer.
 - A refusal that wrote no state file ran nothing. The page drops the older answers after it, too, because it cannot know that yet.
+- When the page does not know the state from before a request, it reads the state first and sends the move after that.
 
 #### Causes and behaviour
 
@@ -12070,7 +12071,7 @@ drops the older answers for that row and asks again. Until the next answer, a ma
 
 **The owner in the row.** The end of a move can prove the owner: a `done`, and a return trip that came to `release`. When the page saw the move
 run, the row then shows that owner at once, and the page reads the registry again. When the page finds an end that does not fit the owner in the
-row, the registry can be older than the move. Then the page reads it once more.
+row, or a stop in `release`, the registry can be older than the move. Then the page reads it once more.
 
 #### The table of all states
 
@@ -12129,7 +12130,8 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
 - `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92.
 - A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
   is not true then. The rows 7 and 9 say nothing about it until the move is done.
-- While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there.
+- While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there. A new
+  report closes the preview and the question.
 
 #### Why each control can work
 
@@ -12140,9 +12142,9 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 | 1, 2, 5, 6, 6a, 8, 10, 12 | `Move to another machine` | `inspect_source` here accepts the owner `local`. `saved_machine` finds the machine, because the choice has only saved ones |
 | 13, 14, and 18 to 21 with the answers of 13 or 14 | `Bring to this machine` | `inspect_source` on `<M>` accepts the owner `local` there. The rows 15 and 16 do not have the control: there it can refuse the owner or find no project |
 | 2, 6, and each other row with T2 | `It runs here` | `inspect_source` on `<M>` accepts the owner `local`. `inspect_target` does not look at the owner here when `<M>` did not give the project away. So both can count as owner |
-| 2, 6, 15, and each other row with T2 | `It runs on <M>` | `change_owner` accepts each owner, and `cmd_set` does not call `need_owner` for `--owner`. `refuse_during_move` finds no move, because the rows 3, 4 and 17 have no control |
+| 2, 6, 15, each other row with T2, and 18, 19 and 21 with the answers of 15 | `It runs on <M>` | `change_owner` accepts each owner, and `cmd_set` does not call `need_owner` for `--owner`. `refuse_during_move` finds no move, because the rows 3, 4 and 17 have no control |
 | 5, 6, 6a, 8, 9, 10 out | `Continue` | `inspect_source` here accepts the owner `local`, and `inspect_target` accepts an entry of the same repository and board |
-| 5, 6, 6a, 7, 9, 10, 18 in | `Continue` | `inspect_source` on `<M>` accepts the owner `local`, and also this machine as the owner. The second case is a move that gave the project away already |
+| 5, 6, 6a, 7, 9, 10, 18 in | `Continue` | `inspect_source` on `<M>` accepts the owner `local`, and also this machine as the owner. The second case is a move that gave the project away already. In row 18 the owner here is still `<M>`. So `Continue` works there when `<M>` counts as owner. When `<M>` says that it does not, `projects.py` refuses, and the page shows the refusal whole |
 
 `saved_machine` refuses `Continue` when the machine is not saved any more. The page still offers it (point 9), because the refusal says what to do.
 
@@ -12164,6 +12166,9 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 - **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the two cases.
 - **Point 4:** the dry run, the refusal, the question, `Cancel` and one move with `from`. `replaces` in both directions, three fields and null.
 - **Points 5, 6, 7 and 9:** the texts on the page for each case above.
+- **Orders of events:** `Close` before the page has read the state file; a request from a page that did not know the state before it; another window
+  that ends a move while a preview is open, or closes the report; a registry that is older than the state or cannot be read; a machine that leaves
+  the list during a request; a request whose answer never comes while the file has the end.
 
 The plugin version does not change: 12.91 raised it for this epic.
 
@@ -12207,8 +12212,8 @@ The page calls `local` `this machine`. A project that waits keeps `waits for <la
 The web dashboard has no move control. With a saved machine it shows the line of 12.45 even without a remote project.
 It adds `To move a project, open the Projects page of the desktop app or the Webapp.`
 
-**Desktop app and Webapp.** The page uses the routes of 12.91. Only a saved SSH machine in `GET /machines` permits a move.
-The local row offers `Move to another machine`. A row of a saved owner offers `Bring to this machine`.
+**Desktop app and Webapp.** The page uses the routes of 12.91. Only a saved SSH machine in `GET /machines` gives a control that starts a move.
+The local row offers `Move to another machine`. A row of a saved owner offers `Bring to this machine`. The table of 12.96 names the exceptions.
 For another owner it offers neither. It says `This machine cannot reach <machine>, so the move must start there.`
 
 **Preview.** The panel offers `Machine` for a choice of destinations. `Show what will happen` sends `dryRun: true`.
@@ -12227,7 +12232,7 @@ For another owner it offers neither. It says `This machine cannot reach <machine
 `Cancel` sends nothing. `Confirm` sends `dryRun: false` once, even on a double click.
 
 **Move.** Even after a reload, the row disables other controls during a move.
-It asks `GET /projects/{slug}/transfer` every three seconds until the panel closes, the tab changes or the move ends.
+It asks `GET /projects/{slug}/transfer` every three seconds until the page closes, the tab changes or the move ends.
 It shows the state of each step in words. It marks the failed step and shows the whole message.
 
 | Step | Label | After a failure or stop |
@@ -12247,7 +12252,7 @@ trip, and each step after which the owner is known.
 `Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
 A move can be refused before its first step, for example when another move runs. The state file then still describes the older run.
 The page compares the file with the one from before the request. If it is the same, the page shows the new refusal at `inspect`.
-A refusal can hold the word `aborted`, for example in the name of a branch. Only an error without a status and a `detail` is a timeout.
+A refusal can hold the word `aborted`, for example in the name of a branch. A text with a status and a `detail` is an answer and is shown whole.
 `Close` leaves `The move stopped. Show it` until a move succeeds.
 Beside it the row offers `Move to another machine` or `Bring to this machine`, unless the table says "no usual control".
 
@@ -12255,8 +12260,8 @@ On success the row names the new machine without a reload. The panel says `<slug
 For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
 The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
 
-**Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine.
-Section 12.96 says when an answer counts. When a move fails or stops, the page also loads the registry again, because `take` can have changed
+**Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine, and again after an end.
+Section 12.96 says when an answer counts. When a move that the page saw fails or stops, the page also loads the registry again, because `take` can have changed
 the owner here. The report on the move stays when the row changes.
 Only after a failed read it says below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
 While the page waits for an answer, this line is not there.

@@ -2973,6 +2973,41 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     else is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
   }
 
+  for (const way of [out_, in_]) for (const older of [false, true]) for (const next of [true, false]) {
+    // The answer was there already when the move stopped. It does not count, and the new one is held back.
+    const world = worldOf('local', file(way, 'take', 'running'), { lab: older, box: false })
+    const h = await open(world)
+    world.owns.lab = HOLD; world.move = file(way, 'release', 'stopped'); await poll(h, world)
+    is([at('release', 'stopped'), BACK, TR], [CONTINUE, CLOSE], 'answer from before the stop')
+    await click(CONTINUE)
+    world.move = file(way, 'inspect', 'failed'); await settlePost(h, refusal('projects.py: The whole reason.')); await serve(h, world)
+    is([at('inspect', 'failed'), BACK, INSPECT, TR], [CONTINUE, CLOSE])
+    world.owns.lab = next; await serve(h, world)
+    is([at('inspect', 'failed'), BACK, INSPECT, ...(next ? [T2('lab')] : [])], [CONTINUE, CLOSE, ...(next ? both : [])])
+  }
+  {
+    // Two projects ask one machine. The answer to the first end is older than the second end, so it counts for the first one only.
+    const h = makeCtx(); mountRoot(h)
+    const pair = { projects: ['one', 'two'].map(slug => w(slug, slug)) }
+    await reply(h, '/projects?cards=false', pair); await reply(h, '/machines', { machines: [machines[0]] })
+    const says = owned => ({ machine: 'lab', ok: true, projects: ['one', 'two'].map(slug => ({ slug, owned })), error: null })
+    const lab = () => h.calls.filter(c => c.path === '/machines/lab/projects')
+    await reply(h, '/projects/one/transfer', { ...file(out_, 'release', 'stopped'), slug: 'one' })
+    while (pending(h, '/projects?cards=false')) await reply(h, '/projects?cards=false', pair)
+    const failed = { ...file(out_, 'release', 'stopped'), slug: 'two' }
+    // The row of `two` reads its state only now. Its end is new, and the request for `one` runs.
+    const asked = lab().length
+    await reply(h, '/projects/two/transfer', failed)
+    assert.equal(lab().length, asked)
+    lab().at(-1).resolve(says(false)); await settle()
+    assert.equal(lines().filter(t => t === TN('lab')).length, 1); assert.equal(lines().filter(t => t === TR).length, 1)
+    // `two` still knows that both machines counted as owner: `Continue` fails in `inspect`, and lab is silent.
+    button(CONTINUE, 1).props.onClick(); render(); await settle()
+    await settlePost(h, refusal('projects.py: The whole reason.'))
+    assert.equal(lines().filter(t => t === TR).length, 1); assert.ok(lines().includes(INSPECT))
+    lab().at(-1).resolve(says(true)); await settle()
+  }
+
   // ---- point 1: a lost connection is no failed step ----
   const preview = { ...result('local', 'lab'), dryRun: true }
   const start = async (world, first, label = 'Confirm') => {
@@ -3080,6 +3115,81 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [CLOSE])
     world.move = file(out_, 'push', 'failed'); await refresh(h, world)
     is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+  }
+
+  // ---- orders of events between a request, a read, a click and another window ----
+  {
+    // `Close` before the page has read the file of a refused move: the report stays closed, also after `Refresh` and a reload.
+    for (const readFails of [false, true]) {
+      const store = new Map(), world = worldOf('local', none, { lab: false })
+      const h = await open(world, { store })
+      await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm')
+      world.move = HOLD; await settlePost(h, refusal('projects.py: step push failed on the source machine: The whole reason.; run the same command again to continue'))
+      if (readFails) { world.move = offline(); await serve(h, world) }
+      await click(CLOSE); is([], [SHOW, MOVE])
+      world.move = file(out_, 'push', 'failed', { message: 'step push failed on the source machine: The whole reason.; run the same command again to continue' })
+      await serve(h, world); await refresh(h, world); is([], [SHOW, MOVE], 'closed before the read')
+      await open(world, { store }); is([], [SHOW, MOVE], 'closed after a reload')
+    }
+  }
+  for (const old of [file(out_, 'push', 'failed'), doneIn, doneOut]) {
+    // The page did not know the state before its request. It reads it first, so an older run is not taken for this one.
+    const world = worldOf('local', offline(), { lab: false })
+    const h = await open(world); await click(MOVE); await click('Show what will happen'); await settlePost(h, preview)
+    world.move = old; await click('Move the project'); await twice('Confirm'); await serve(h, world)
+    assert.deepEqual(posts(h), [true, false].map(dryRun => [path, { to: 'lab', dryRun }]))
+    await settlePost(h, offline()); for (let n = 0; n < 3; n++) await poll(h, world)
+    is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE]); assert.ok(lines().includes('The move did not start.'))
+  }
+  {
+    // Another window ends a move while a preview is open here: the report takes its place, and the preview does not come back.
+    for (const [first, owns, step, says, closed] of [[RUN_HERE, true, 'release', [TR], [[TR], [SHOW]]], [MOVE, false, 'push', [PUSH(HERE)], [[], [SHOW, MOVE]]]]) {
+      const world = worldOf('local', none, { lab: owns })
+      const h = await open(world); await click(first); if (first === RUN_HERE) await settlePost(h, { ...preview, ...in_ })
+      world.move = file(out_, step, 'failed'); await refresh(h, world)
+      is([at(step, 'failed'), BACK, ...says], [CONTINUE, CLOSE]); assert.ok(!hasButton('Move the project'))
+      await click(CLOSE); is(...closed)
+    }
+  }
+  {
+    // Another window moves the project and closes its report. Both windows have one storage.
+    const store = new Map(), world = worldOf('local', none, { lab: false })
+    const h = await open(world, { store }); await click('Ideas')
+    world.move = doneOut; world.owner = 'lab'; world.owns.lab = true; store.set('closedMoves', JSON.stringify([['widgets', doneOut.at]]))
+    await click('Projects'); await serve(h, world); is([], [BRING])
+  }
+  {
+    // The text on a choice that changed nothing goes away with the next Refresh.
+    const world = worldOf('local', none, { lab: true })
+    const h = await open(world); await click(RUN_ON('lab')); world.owns.lab = false; await click('Confirm'); await serve(h, world)
+    const text = 'lab does not count as owner now, so nothing changed here.'
+    is([text], [MOVE]); world.owns.lab = true; await refresh(h, world); is([T2('lab')], [MOVE, ...both])
+  }
+  {
+    // The list comes after the request to a machine that is not saved any more. That machine is not named under the table.
+    const world = worldOf('local', file({ from: 'desk', to: 'local' }, 'push', 'failed'), { lab: false, box: false, desk: HOLD }, { machines: HOLD })
+    const h = await open(world); assert.ok(pending(h, '/machines/desk/projects'))
+    world.machines = machines; await serve(h, world); world.owns.desk = null; await serve(h, world)
+    assert.ok(!pageText().includes('desk did not answer')); is([at('push', 'failed'), BACK, PUSH_IN], [CONTINUE, CLOSE])
+  }
+  {
+    // The registry cannot be read after a failure. A third machine that counts as owner is still named.
+    const world = worldOf('local', none, { lab: false, box: true })
+    const h = await open(world); is([T2('box')], [MOVE, RUN_ON('box'), RUN_HERE])
+    await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm')
+    world.move = file(out_, 'push', 'failed'); await settlePost(h, refusal('projects.py: step push failed on the source machine: x'))
+    await fail(h, '/projects?cards=false', offline()); await serve(h, world)
+    is([at('push', 'failed'), BACK, PUSH(HERE), T2('box')], [CONTINUE, CLOSE, RUN_ON('box'), RUN_HERE])
+  }
+  for (const state of ['done', 'failed']) {
+    // The answer to the request never comes. The file has the end of the run that the page saw.
+    const world = worldOf('local', none, { lab: false })
+    const h = await start(world, MOVE)
+    world.move = file(out_, 'release', 'running'); await poll(h, world)
+    world.move = { ...file(out_, 'release', state), startedAt: world.move.startedAt }; world.owner = state === 'done' ? 'lab' : 'local'; world.owns.lab = true
+    await poll(h, world)
+    if (state === 'done') is(['widgets runs on lab now.', `Finished at ${world.move.at}.`, GATE(HERE), GATE('lab')], [CLOSE])
+    else is([at('release', 'failed'), BACK, TR], [CONTINUE, CLOSE])
   }
 
   // ---- points 3 and 8: the choice of an owner looks at that machine first ----
@@ -3227,6 +3337,25 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await open(world)
     world.move = doneOut; world.owner = 'lab'; await serve(h, world)
     is(['widgets runs on lab now.', `Finished at ${doneOut.at}.`, GATE(HERE), GATE('lab')], [CLOSE])
+  }
+  {
+    // The same, but the page reads an old registry while the state is new already. It reads the registry once more after that.
+    const world = worldOf('local', none, { lab: true })
+    const h = await open(world); await click('Refresh')
+    await reply(h, path, doneOut); assert.ok(pending(h, '/projects?cards=false'))
+    await reply(h, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner: 'local' })] })
+    assert.ok(pending(h, '/projects?cards=false'))
+    world.move = doneOut; world.owner = 'lab'; await serve(h, world)
+    is(['widgets runs on lab now.', `Finished at ${doneOut.at}.`, GATE(HERE), GATE('lab')], [CLOSE])
+  }
+  for (const first of [MOVE, BRING]) {
+    // A success names the new owner at once, also when the registry cannot be read.
+    const world = worldOf(first === MOVE ? 'local' : 'lab', none, { lab: first === BRING })
+    const h = await start(world, first)
+    const [from, to, way] = first === MOVE ? [HERE, 'lab', out_] : ['lab', HERE, in_]
+    await settlePost(h, result(way.from, way.to))
+    is([`widgets runs on ${to} now.`, GATE(from), GATE(to)], [CLOSE])
+    assert.ok(findAll('span').map(textOf).includes('Runs on ' + to))
   }
 
   // ---- point 7: the answer of the other machine wins over a sentence of the page, in each kind of row ----

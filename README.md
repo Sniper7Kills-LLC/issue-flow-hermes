@@ -699,7 +699,7 @@ After setup (below), use the page on the machine with the saved SSH connection. 
   - **It runs on thebeast** names that machine as owner after you confirm. This does not move the files.
     Restart the gateway of this machine if the page says so.
   - **It runs here** takes the project from `thebeast`. It first shows the preview of that move. The preview also
-    shows which values of the entry here will change. After you confirm, only this machine counts as owner.
+    shows which values of the entry here will change. When that move is done, only this machine counts as owner.
 - **Move:** Choose **Move to another machine** and select the destination. For the return trip, choose
   **Bring to this machine**. Select **Show what will happen**. Check the branches and the files, commits
   and cards that stay behind. The new machine gets a new board. Copy files such as `.env` separately.
