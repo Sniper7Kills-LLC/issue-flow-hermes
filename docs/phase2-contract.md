@@ -12387,11 +12387,12 @@ No test asks a real forge or changes a live home.
   instead. The class `RuleText` is `SkillTexts` here, with the files of this repository.
   `test_denies_and_names_the_script_and_the_raw_option` is the class `Message`, which compares the whole text.
 - `tests/test_install.py`, with temporary homes:
-  - `TrackerReadGuardInstall`: a first install, a second run that changes nothing, a home of an older version, a missing source, and the message of the
-    installed guard.
-  - `TrackerReadGuardOtherHooks`: a plain hook of the operator, before and after an install and an uninstall. A list that must not be written.
+  - `TrackerReadGuardInstall`: a first install, a second run that changes nothing, and a home of an older version.
+  - `TrackerReadGuardOtherHooks`: a plain hook of the operator. The whole `config.yaml` is the same bytes before an install and after the uninstall. A list
+    that must not be written stays the same bytes, too. A variable outside the hooks.
   - `TrackerReadGuardUninstall`: the entry, the file, a dry run, and an entry that Hermes does not remove.
-  - `TrackerReadGuardRecord`: an edited entry, a run that failed, and a profile without a role.
+  - `TrackerReadGuardRecord`: an edited entry, a run that failed, a profile without a role, a missing source, the closing notes, and the message of the
+    installed guard in both profiles.
   - The older classes for the guards know the second entry.
 - `tests/test_skill_texts.py` `TrustedTextTest`: the README says how a person switches the guard off.
 
