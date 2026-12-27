@@ -1004,7 +1004,7 @@ class PmRunRulesTest(TextCase):
             "failed check leads to*.",
             "one of three cases applies. Look again at *What a failed check leads to*: "
             "- When a new check of the same commit is enough, run that check. A proof that nobody "
-            "here can run starts no repair round either. It has its own point below. "
+            "here can run has its own point below, and `criteria.md` says whether a repair round starts. "
             "- When it is not enough and a repair round is left, start that round. "
             "- When it is not enough and no round is left, set `status:needs-feedback` and ask the "
             "operator (*Repair rounds* below).",
@@ -1897,8 +1897,8 @@ class PmRunRules2Test(TextCase):
 
     def test_a_proof_that_nobody_can_run_leads_to_no_escalation(self):
         self.assert_rules(self.check, [
-            "A proof that nobody here can run starts no repair round either. It has its own point "
-            "below.",
+            "A proof that nobody here can run has its own point below, and `criteria.md` says whether a repair "
+            "round starts.",
             "When you cannot run it either, the point on that case below holds."])
         self.assert_rules(self.skill, [
             "A member that waited for the result of a proof gets `status:in-review` instead"])
