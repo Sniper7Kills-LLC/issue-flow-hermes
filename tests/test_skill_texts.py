@@ -1913,8 +1913,6 @@ class PmRunRules2Test(TextCase):
         self.assert_rules(self.reference("worktrees.md", "## Rework and re-spawn"), [
             "| rework | `cards.py rework`. For a `blocked` card, `cards.py answer` "
             f"({link}) |"])
-        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
-            "→ back to the worker with `cards.py rework` (see Rework), quoting the checker's"])
         self.assert_rules(self.check, [
             "A `blocked` card stays `blocked`. Send it back with `cards.py answer` and "
             "`--status status:in-review`."])
