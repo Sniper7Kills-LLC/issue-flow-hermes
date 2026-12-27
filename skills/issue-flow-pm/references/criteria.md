@@ -156,28 +156,51 @@ place of a call to the live service. The other proof does nothing that the polic
 - When the branch does not have it, send the criterion back in a rework round.
 
 **2. No other proof can come in: none exists, or no round is left.** The criterion is on security or on
-data that can be lost. Never move such a criterion away. The member waits:
+data that can be lost. Never move such a criterion away. Take this step, too, when the issue has no other
+criterion: nothing would be left to merge. The member waits:
 
-- Park the proof as an operator step (SKILL.md, *Unattended run* point 4).
+- [Park the step](#park-the-step-of-a-proof).
 - Set `status:blocked` on the member, with a comment that names the step. Free the slot.
-- When the result is there, set `status:in-review`. Then check again, with the result in the brief.
+- When the result comes back, write it on the issue. Set `status:in-review`.
+- Archive the card of each old check. Then check again, with the result in the brief.
 
 **3. No other proof can come in: none exists, or no round is left.** The criterion is on something else.
-The proof is an operator step with an issue of its own:
+The proof is an operator step with an issue of its own. Work in this order:
 
+- Park the step as a card, as [the next section](#park-the-step-of-a-proof) says.
 - Create an issue that holds only this criterion, with `status:blocked`. In the batch of an epic, link
-  it to the epic.
-- Park the step. The parked text names the new issue.
+  it to the epic. The batch does not wait for this issue, and the batch pull request does not close it.
+- Write the number of the issue on the card, as a comment:
+  `Write the result here. It belongs to issue #<m>.`
 - Take the criterion out of the member. Its issue names the new one.
-- Name the step under "not run" on the batch pull request. Without a batch, use the pull request of the
+- Write `Not run: <step>, see #<m>.` in a comment on the tracking issue. The batch pull request gets it
+  when it opens (SKILL.md, Stage C2 step 1). Without a batch, write the line on the pull request of the
   issue.
 - Archive the card of each old check. Then check the rest of the member again at the same commit.
 - With two checks, run both again. `cards.py merge` refuses two checks with a different number of
   criteria. So no old verdict stays here.
 
 The demand stays open in the new issue, so this does not make the criterion narrower. The filing gate
-does not bind that issue, and it does not count as `filed`. When the result shows the demand, close the
-issue. When the result shows a fault, set `status:ready`.
+does not bind that issue, and it does not count as `filed`.
+
+When the result comes back, it decides the next step of the new issue:
+
+- The result shows the demand: close the issue with `forge.py close <m> --body-file <file>`. The file
+  holds the result. When it was the last open child of an epic, do Stage C2 step 6 for the epic.
+- The result shows a fault: write the result on the issue. Then set `status:ready`. From then on, it is
+  an issue like each other one.
+
+### Park the step of a proof
+
+This section holds with an operator, too. The parked text names the command, and the result that shows
+the demand.
+
+- **In a session that no card started,** park a card `OPS: <step>` (SKILL.md, *Unattended run* point 4).
+  When an operator is at the keyboard, name the card in your reply, too.
+- **In a session of a card,** you cannot park a second card
+  ([headless-card.md](headless-card.md#what-hermes-permits-in-a-card)). Write the step in a comment on
+  the issue that waits for the result. Name it in the result of your card, too. In step 3, create the
+  issue first, and write no comment on a card.
 
 ## When a member comes back again
 

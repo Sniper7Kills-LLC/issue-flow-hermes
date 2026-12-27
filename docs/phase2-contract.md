@@ -12708,7 +12708,7 @@ are in `skills/issue-flow-pm/references/`.
 | 3 | For a member whose main work is how a screen looks, the PM gives the checkers pictures of the page. They show the head that the checkers read, at the widths of the criterion | S, Stage C1 step 1c. `criteria.md`, "Pictures of a page" | The pull request has the line `Not seen: <page> at <width> pixels.` |
 | 4 | An issue about a thing with states has the table of all its states before the launch. One row is the state "the answer is not there" | S, Stage B step 3. `criteria.md`, "An issue about a thing with states" | No tool is needed |
 | 5 | The second return of a member has a new gap of the same kind. Then an audit of that kind runs before the next repair | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again". For a PM in a card: `headless-card.md`, "Make an auditor card or a scribe card" | The PM reads the code for that kind of fault itself |
-| 6 | Nobody here can run the proof of a criterion. The member does not merge on it. The PM looks for another proof of the same demand. When no other proof can come in, the criterion moves into an issue of its own. No other proof can come in when none exists, or when no round is left. A criterion on security or on data that can be lost never moves | S, Stage C1 step 1c and "Unattended run" point 2. `criteria.md`, "A proof that cannot run here" | This rule is the case without the tool |
+| 6 | Nobody here can run the proof of a criterion. The member does not merge on it. The PM looks for another proof of the same demand. When no other proof can come in, the criterion moves into an issue of its own. No other proof can come in when none exists, or when no round is left. A criterion on security or on data that can be lost never moves. The only criterion of an issue does not move either | S, Stage C1 step 1c and "Unattended run" point 2. `criteria.md`, "A proof that cannot run here" | This rule is the case without the tool |
 | 7 | A criterion on many texts names the cases of a table, or a rule that a script can count | S, Stage B step 3. `criteria.md`, point 10 | No tool is needed |
 | 8 | At the third return of a member, the PM looks for a second issue that it needs, and makes one member of the two | S, Stage C1 step 1c and "Escalation to the strong tier". `criteria.md`, "When a member comes back again" | No tool is needed |
 
@@ -12720,6 +12720,33 @@ are in `skills/issue-flow-pm/references/`.
 - The `conventions` of the audit of one kind: `Report only faults of this kind: <kind>. Report each place.`
 - The first line of a comment with a changed criterion: `Criterion <n> now reads:`
 - The comment for a criterion that moves away: `Criterion <n> is now issue #<m>.`
+- The comment on the operator card of a proof: `Write the result here. It belongs to issue #<m>.`
+- The comment on the tracking issue for a step that did not run: `Not run: <step>, see #<m>.`
+
+**The walk of rule 6.** The rule was read once from its start to its end, for each kind of session. Each step is possible in
+this order, and no other text gives another step for it. The start is a criterion that stays `unclear`, because the policy
+refuses the command to the PM, too. "Card" is the parked card `OPS: <step>`.
+
+| Step | With an operator | With no operator | In a session of a card |
+|---|---|---|---|
+| 1. Another proof can run here | The PM changes the criterion. It checks the same commit again, or it starts a rework round | The same. It changes no demand, so it is no question of the product | The same, with a new card for each run |
+| 2. Security, data that can be lost, or the only criterion: park the step | The card, and its name in the reply | The card | A comment on the member, and the result of the card |
+| 2. The member waits | `status:blocked`, and the slot is free | The same | The same |
+| 2. The result comes back | It goes on the issue. `status:in-review`, and a new check | The same. `cards.py wait` reports the comment on the card | The same. The answer is on the issue |
+| 3. Each other criterion: park the step | The card comes first, so no issue can take its place | The same | There is no card. The issue comes first, and the step is a comment on it |
+| 3. Create the issue with `status:blocked` | The issue, then its number as a comment on the card | The same | The issue only |
+| 3. Take the criterion out, and write `Not run:` | On the tracking issue. The batch pull request opens later and gets the line then | The same | The same |
+| 3. Check the rest again | Archive the old cards, then each check again | The same | A new key for each check. No card can be archived |
+| 3. The result comes back | It shows the demand: close the issue. It shows a fault: `status:ready` | The same | The same |
+
+The walk found these places, and each one is changed:
+
+- Stage A step 3 set `status:ready` on the issue of a proof as soon as its blocker was gone.
+- The table of comments and the picture in `labels.md` gave `status:ready` for each answer.
+- The new issue came before the card. A card is made only when no issue fits, so no card came.
+- The step went on a batch pull request that was not open yet.
+- An issue with one criterion had nothing left after the criterion moved away.
+- A session with an operator does not use "Unattended run", and only that section said how to park the step.
 
 **Limits of the rules.**
 
@@ -12785,7 +12812,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | Worker, the return contract | "checks green (local suite when `ci: skip`, provider CI when `ci: run`)", "required when ci: skip" and "all threads resolved" | Leftovers 9 and 11 |
 | `issue-worker.md`, the brief and the schema | "watch provider CI" and "(required when ci: skip)" | Leftover 9 |
 | S, Stage A step 4 | "**Answered** → record the answer as an issue comment" | Leftover 10 |
-| `collaboration.md`, the table of comments | "Record the answer as your own comment" | The same, after the look at `accepted` |
+| `collaboration.md`, the table of comments | "Record the answer as your own comment ("applying: …"), apply it", "(one operation — it removes `status:needs-feedback`), re-triage" and "do not relabel `status:ready`: send the answer to that card instead" | The cell links to the new part "An answer to a parked question". It has one action in each sentence. It looks at `accepted` and at the result of a proof first |
 | S, Stage C1, `needs-feedback` | "record it on the issue first" | The same, and: "With `accepted: false`, do none of this. Stage A step 4 says what to do then." |
 | Worker, runbook step 4 | "**Address every PR thread** — yours, humans', bots', CI annotations." | Leftover 11 |
 | S, Stage C1 step 1 | "all PR threads resolved" | The same, and which threads count |
@@ -12801,7 +12828,12 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | `batching.md`, sub-merge gate checklist, point 3b | "push a fresh subject-only trigger commit." | "first run [the quick tests](#the-quick-tests-come-first). Then push a fresh subject-only trigger commit." |
 | S, Stage C1 step 1c, "What a failed check leads to" | "So does one that the checker could not run." | The same, and: "When you cannot run it either, the point on that case below holds." |
 | S, Stage C1 step 1c and "Escalation to the strong tier" | A criterion that stays `unclear` was escalated | "Do not escalate for a proof that nobody here can run either." |
-| S, Stage A step 3 | Each resolved blocker gave `status:ready` | The same, and: "A member that waited for the result of a proof gets `status:in-review` instead" |
+| S, Stage A step 3 | Each resolved blocker gave `status:ready` | The same, and: "A member that waited for the result of a proof gets `status:in-review` instead. An issue that holds only a proof gets no `status:ready` here" |
+| `labels.md`, the picture of the labels | `status:blocked`, "unblocked", `status:ready` | The same, and: "The result of a proof can lead to another label" |
+| `operator-answers.md`, "Create a card only when none fits" | "create only when none fits" | The same, and: "An issue that holds only a proof does not take the place of its operator card." |
+| `operator-answers.md`, "A decision that changes the plan" | "Comment the decision, with the list of places that it changes" | The same, and: "With `accepted: false`, post no comment" |
+| S, Stage C2 step 1. `batching.md`, batch gate checklist, point 1 | "body lists every member with `Closes #<m>` lines" and "member table + one `Closes #<m>` line per member" | The same, and the step of each comment `Not run:` under "not run" |
+| `issue-worker.md`, the rows `ready-to-merge` and *escalation* | "or the **escalation to the strong tier** (below)" and "a re-check does not trigger it" | The same, and: "No escalation for a proof that nobody here can run" |
 | S, Stage C1, `blocked` | A CI that never ran gave `status:blocked`, as an external service | "A standalone pull request whose CI never ran is not blocked: go on with "Standalone/hotfix" below." |
 | S, "Hard rules", the rule on the spec. `skills/spec-to-issues/SKILL.md` | "features advance to `status: built` as they close" and "The PM moves a feature to `built` when its last issue closes." | "at the gate of the batch that closes its last issue" |
 | `deploy.md`, "Recovery note" | Each deploy without a success comment and without an open hotfix was classified again | The same, but not a deploy with a comment `needs human input:` |
@@ -12819,6 +12851,7 @@ file.
 - `PmRunRules2Test`: at least one whole sentence for each of the eight rules, in the section where the rule stands. Each
   link to a new part has a target. The rules with a scan, a browser or an auditor have the case without it. For each
   leftover, the text that holds now, and the old text is gone. This section has one row for each rule and each leftover.
+  The steps of rule 6 stand in the order of the walk, and each place that the walk found has its new sentence.
 - `CriteriaListTest`: the ten points. No text of a skill names eight or nine points.
 - `RunRulesTest`: the rule on `docs/specs/program/` stands in the new part of Stage C2.
 - `PmRunRulesTest`: the trigger of a complete batch comes after the quick tests.

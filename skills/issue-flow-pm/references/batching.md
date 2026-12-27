@@ -282,7 +282,8 @@ Batch complete = every member `status:batched` or terminally parked.
   exactly the tree that was tested. Otherwise test that batch again.
 
 1. Open **one PR integration branch → dev**. Title `Epic #<n>: <title>` /
-   `Batch #<n>: <summary>`. Body: member table + one `Closes #<m>` line per member.
+   `Batch #<n>: <summary>`. Body: member table + one `Closes #<m>` line per member. Under
+   "not run", the body names the step of each comment `Not run:` on the tracking issue.
 2. In a repository without CI, push no trigger commit. The suite runs on the head that merges
    (SKILL.md Stage C2 step 3).
 

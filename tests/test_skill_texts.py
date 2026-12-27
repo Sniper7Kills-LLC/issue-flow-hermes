@@ -1604,9 +1604,82 @@ class PmRunRules2Test(TextCase):
             "**3. No other proof can come in: none exists, or no round is left.** The criterion is on "
             "something else.",
             "Create an issue that holds only this criterion, with `status:blocked`.",
-            "Name the step under \"not run\" on the batch pull request.",
+            "Write `Not run: <step>, see #<m>.` in a comment on the tracking issue.",
         ])
         self.assert_gone(steps, ["There is no other proof"])
+
+    def test_rule_6_can_be_done_in_its_order(self):
+        steps = flat(self.reference("criteria.md", "## A proof that cannot run here"))
+        order = ["Park the step as a card, as [the next section]",
+                 "Create an issue that holds only this criterion",
+                 "Write the number of the issue on the card",
+                 "Take the criterion out of the member.",
+                 "Write `Not run: <step>, see #<m>.`",
+                 "Then check the rest of the member again at the same commit.",
+                 "When the result comes back, it decides the next step of the new issue:"]
+        places = [steps.index(text) for text in order]
+        self.assertEqual(places, sorted(places))
+        self.assert_rules(steps, [
+            "Take this step, too, when the issue has no other criterion: nothing would be left to merge.",
+            "The batch does not wait for this issue, and the batch pull request does not close it.",
+            "The result shows the demand: close the issue with `forge.py close <m> --body-file <file>`.",
+            "The result shows a fault: write the result on the issue. Then set `status:ready`.",
+        ])
+        # The batch pull request opens after the member merged, so the step waits on the tracking issue.
+        self.assert_rules(self.gate, [
+            "Under \"not run\", the body names the step of each comment `Not run:` on the tracking issue.",
+        ])
+
+    def test_rule_6_parks_the_step_in_each_kind_of_session(self):
+        self.assert_rules(self.reference("criteria.md", "### Park the step of a proof"), [
+            "This section holds with an operator, too.",
+            "**In a session that no card started,** park a card `OPS: <step>` (SKILL.md, *Unattended run* "
+            "point 4).",
+            "**In a session of a card,** you cannot park a second card "
+            "([headless-card.md](headless-card.md#what-hermes-permits-in-a-card)).",
+            "In step 3, create the issue first, and write no comment on a card.",
+        ])
+        self.assert_rules(self.reference("operator-answers.md", "## Create a card only when none fits"), [
+            "An issue that holds only a proof does not take the place of its operator card.",
+            "The card does not take the place of that issue either",
+        ])
+
+    def test_no_other_text_has_another_step_for_a_proof(self):
+        self.assert_rules(self.skill, [
+            "An issue that holds only a proof gets no `status:ready` here: "
+            "[criteria.md](references/criteria.md#a-proof-that-cannot-run-here) has its step.",
+            "That step wins over each sentence that starts a rework round or an escalation, or that sets "
+            "`status:blocked`.",
+        ])
+        worker = read("issue-flow-pm/references/issue-worker.md")
+        sentence = ("No escalation for a proof that nobody here can run: "
+                    "[criteria.md](criteria.md#a-proof-that-cannot-run-here) has its step.")
+        for row in ("| `ready-to-merge` |", "| *escalation* |"):
+            with self.subTest(row=row):
+                self.assertIn(sentence, next(line for line in worker.splitlines() if line.startswith(row)))
+        self.assert_rules(self.reference("collaboration.md", "### An answer to a parked question"), [
+            "For the result of a proof, do only the step of "
+            "[criteria.md](criteria.md#a-proof-that-cannot-run-here).",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/labels.md"), [
+            "The result of a proof can lead to another label "
+            "([criteria.md](criteria.md#a-proof-that-cannot-run-here)).",
+        ])
+
+    def test_an_answer_to_a_parked_question_has_one_action_in_each_step(self):
+        table = self.reference("collaboration.md", "### Classify every new comment")
+        self.assertIn("| Human collaborator | answers a question you parked | Do the steps of "
+                      "[An answer to a parked question](#an-answer-to-a-parked-question) |", table.splitlines())
+        self.assert_rules(self.reference("collaboration.md", "### An answer to a parked question"), [
+            "With `accepted: false`, do only the steps of "
+            "[An answer for an issue that is not accepted](#an-answer-for-an-issue-that-is-not-accepted).",
+            "Record the answer as your own comment, `applying: …`.",
+            "Otherwise, set `status:ready` with `forge.issue.status.set <n> status:ready`.",
+        ])
+        self.assert_rules(self.reference("operator-answers.md", "## A decision that changes the plan"), [
+            "With `accepted: false`, post no comment "
+            "([collaboration.md](collaboration.md#an-answer-for-an-issue-that-is-not-accepted)).",
+        ])
 
     def test_rule_7_a_criterion_on_many_texts_has_an_end(self):
         self.assert_rules(self.skill, [
