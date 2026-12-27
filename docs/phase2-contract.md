@@ -7253,7 +7253,8 @@ Issue #125, the second step of the split in section 12.63. Who starts `install.s
 The runs without the new options keep their output, their steps and their exit codes. The one exception is a folder on
 another file system, below. Section 12.71 adds what the older runs do with `applied.json`, and what `--uninstall` writes and
 prints when the tracked plugin is there. Since section 12.75 they take the lock too, record what they wrote, and say when the updates
-are off. Since section 12.82 no run deletes a skill that was changed: it moves the folder to `replaced-skills/` and names it.
+are off. Since section 12.82 no run deletes a skill that was changed: it moves the folder to `replaced-skills/` and names it. Since section
+12.85 `./install.sh` and `--uninstall` also place and remove the plugin `issue-flow-channels` of the PM profile.
 
 #### Whole files and folders, in every mode
 
@@ -7272,7 +7273,8 @@ are off. Since section 12.82 no run deletes a skill that was changed: it moves t
   lock on its build folder, and that one stays.
 - A new file keeps the mode of the file that it replaces. The scripts and the two files of the planning guard get 755. A
   link at the place of a file or a folder is replaced, and its target stays as it is.
-- When `skills/`, `hooks/` or `replaced-skills/` (section 12.82) is on another file system than its profile, or `plugins/` or `issue-flow/` than the target,
+- When `skills/`, `hooks/` or `replaced-skills/` (section 12.82) is on another file system than its profile, `plugins/` than the PM profile
+  (section 12.85), or `plugins/` or `issue-flow/` than the target,
   no rename into it is possible. A mount of its own counts too, also from the same disk. The run ends with exit 1 before
   its first write:
 
@@ -7414,7 +7416,8 @@ issue-flow <sha7> is installed. No restart is needed.
 
 "Changed" means the `.py` files of both plugins (section 12.71), compared with what was there before the run. A first
 install counts as changed, and so does an `unfinished.restart` that was true. An oversight plugin that was not installed
-before does not count (section 12.71). Without a commit, the text has `without a
+before does not count (section 12.71). The plugin `issue-flow-channels` counts when it is enabled (section 12.85). Without a
+commit, the text has `without a
 commit` in place of `<sha7>`. A dry run has the last line `[dry-run] write <target>/issue-flow/applied.json`.
 
 #### Options that do not go together
@@ -8308,7 +8311,7 @@ restart, exit code 3, and `commit`, `appliedAt` and `uninstalled` in `applied.js
 #### Open points
 
 `--all` and `--update` print one line for each point that needs a person. The lines stand directly before the last line. When there is
-no such point, there is no line that starts with `OPEN: `. Section 12.75 adds three texts, and section 12.82 two. The four texts of this section:
+no such point, there is no line that starts with `OPEN: `. Section 12.75 adds three texts, section 12.82 two and section 12.85 one. The four texts of this section:
 
 ```
 OPEN: the SOUL.md of if-pm was edited and stays; the new text is in <repo>/profiles/if-pm/SOUL.md
@@ -8319,7 +8322,7 @@ OPEN: the profile if-old belongs to no role any more and stays
 
 - First come the lines for `SOUL.md`, then those for the guards, then those for the profiles. Within the first two kinds, the order is the
   one of the roles. The lines for the skills of sections 12.75 and 12.82 stand after those for `SOUL.md`. The two kinds of 12.75 for the guards stand after the
-  guards of this section.
+  guards of this section. The line of 12.85 for the plugin of the PM profile follows them.
 - `--all` by hand never replaces a `SOUL.md` that differs, without `--force-soul` (12.65). So it prints the first line also for one that is only older.
 - A dry run prints the lines too. After a failed call of `hermes`, they are the last lines on stdout, and the last line is on stderr.
 - The lines of 12.65 in the middle of the output stay.
@@ -8419,7 +8422,8 @@ before their first change of the target. The other keys stay, but for what secti
 - So the next look of the idle task brings the tracked version back.
 - When they change nothing, `commit` stays. When `commit` is null already and there is nothing to add, they do not write the file. When there
   is no file, they make none. A file that cannot be read stays as it is.
-- Their output does not change, but for the last line of section 12.75 after an uninstall and the lines on changed skills of section 12.82.
+- Their output does not change, but for the last line of section 12.75 after an uninstall, the lines on changed skills of section 12.82 and
+  the lines on the plugin `issue-flow-channels` of section 12.85.
 - `./install.sh` writes the skills and the checksums of the guard entries, of the `SOUL.md` files and of the skills that it wrote or found equal into the file
   (sections 12.75 and 12.82). `--force-soul` has no rule of its own any more.
 
@@ -8454,7 +8458,8 @@ ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p 
 
 #### The restart
 
-The `.py` files of both plugins are compared. An oversight plugin that was not installed before does not count, because no process runs it. The
+The `.py` files of both plugins are compared, and since section 12.85 those of `issue-flow-channels` when it is enabled. An oversight
+plugin that was not installed before does not count, because no process runs it. The
 two texts:
 
 ```
@@ -8616,7 +8621,7 @@ issue-flow <new> is in use on this machine. Please restart the gateway at a quie
 
 The notice of the page about itself (12.68) stays: `this page still runs the old version.` The output in 12.69 is of a run before this
 section and has the older sentence. Since section 12.75, a channel gets the second text at each restart, also when it is the same text as the
-last time.
+last time. Since section 12.85, changed Python files of the plugin `issue-flow-channels` give these texts too, when it is enabled.
 
 #### The page
 
@@ -8920,7 +8925,7 @@ When `applied.json` has `uninstalled` and `<target>/plugins/issue-flow` is there
 ACTION NEEDED: the updates of issue-flow are off, because it was uninstalled here. Switch them on: bash <target>/plugins/issue-flow/install.sh --all
 ```
 
-These runs keep `uninstalled`. An update brings all profiles and both plugins, and the operator asked for less. In every other case the output is
+These runs keep `uninstalled`. An update brings all profiles and all plugins, and the operator asked for less. In every other case the output is
 as before. A dry run prints the line too.
 
 #### A guard that is not approved
@@ -9411,7 +9416,7 @@ persons share the chat of a thread, unless the settings say something else (read
 #### The design for #149: a mention makes a thread
 
 The plugin is built (#165). **Section 12.79 has its exact behaviour, and it wins where this design differs.** It adds one
-condition: Hermes must let the person use the bot. `install.sh` and README are the second part of #149.
+condition: Hermes must let the person use the bot. `install.sh` and README are the second part of #149, built in section 12.85.
 
 **The way.** A new plugin `plugins/issue-flow-channels/` with the hook `pre_gateway_dispatch`. `install.sh` puts it into the
 home of the PM profile (`<Hermes home>/profiles/if-pm/plugins/`). The operator enables it once with
@@ -9518,7 +9523,7 @@ side.
 |---|---|---|---|
 | 1 | #154 | The Projects page opens the chat in use. Run (`project 2`, `project 5`): after `/new`, and after a compression that makes a new chat, it opens the ended one, because 11.8 leaves out each chat with a parent | `scripts/projects.py` (`pm_session_rows`), `tests/test_projects.py`, `tests/test_projects_plugin.py`, contract 11.8 |
 | 2 | #149, first part (#165, section 12.79) | The plugin with `pre_gateway_dispatch`, and tests with a fake event | `plugins/issue-flow-channels/` (new), `tests/test_channels_plugin.py` (new), contract |
-| 3 | #149, second part | `install.sh` puts the plugin into the PM profile, brings it up to date and removes it. README | `install.sh`, `tests/test_install.py`, `README.md`, contract |
+| 3 | #149, second part (#179, section 12.85) | `install.sh` puts the plugin into the PM profile, brings it up to date and removes it. README | `install.sh`, `tests/test_install.py`, `README.md`, contract |
 | 4 | #146 (#172, section 12.83) | `hermesProject` in the entry, the hook `on_session_start`, the command, `discord file-chats` | `plugins/issue-flow-channels/`, `scripts/projects.py`, `tests/test_channels_plugin.py`, `tests/test_projects.py`, `README.md`, contract |
 | 5 | #148 | The topic, the pinned message, `discord describe` | `scripts/projects.py`, `tests/test_projects.py`, `README.md`, contract |
 
@@ -9709,7 +9714,7 @@ setting of Hermes gives this (12.76, question 2).
 **The plugin.** `plugins/issue-flow-channels/`. This section is its version `0.1.0`. `register(ctx)` registers the hook
 `pre_gateway_dispatch`. Version `0.2.0` adds the hook `on_session_start` and a command (section 12.83). Without
 `ctx.register_hook` the plugin makes no thread. At its start it imports only the standard
-library. It belongs in the home of the PM profile. `install.sh` does not install it yet: that is the second part of #149.
+library. It belongs in the home of the PM profile. `install.sh` puts it there and does not enable it (section 12.85).
 
 #### When a thread is made
 
@@ -10509,7 +10514,8 @@ and before it files a chat:
 - What stops `file-chats` is a warning there, and never an error. It has the same text. A new channel needs no gateway, so
   the warning on the gateway comes only where chats are filed. When some chats fail, the warning is
   `<n> chats were not filed: <reason of the first one>.`
-- Until `install.sh` brings the plugin (the second part of #149), the warning on the plugin is the normal case.
+- `install.sh` brings the plugin and does not enable it (section 12.85). Until the operator enables it, the warning on the plugin is the
+  normal case.
 - A transfer uses `add` on the target when the target has no entry (12.23), so it only names the chats there. A target
   that had the project on this channel before files them, and so does `set --owner local` (section 12.88). The warning is in the
   output of the transfer.
@@ -11014,4 +11020,208 @@ The version of `issue-flow-projects` does not change.
 
 ### 12.85 install.sh brings the plugin for the Discord channels into the PM profile
 
-Reserved for issue #179. Not built yet.
+Issue #179, the second part of #149. The plugin is in sections 12.79 and 12.83. This section extends 12.65, 12.71 and 12.72.
+
+**Cause.** The plugin `issue-flow-channels` is in the repository, and nothing installed it. So a mention started no thread, and
+no chat was filed.
+
+#### The place and the runs
+
+The place is `<Hermes home>/profiles/if-pm/plugins/issue-flow-channels/`. In the default home its hooks see no message of the PM
+(section 12.76).
+
+`--all`, `--update` and `./install.sh` put it there directly after the skills of `if-pm`. Each one prints one of these lines, in
+a dry run with `[dry-run] ` in front:
+
+```
+if-pm: installed plugin issue-flow-channels -> <path>
+if-pm: replaced plugin issue-flow-channels -> <path>
+if-pm: plugin issue-flow-channels unchanged
+```
+
+- The folder is built first, and comes into its place by the renames of section 12.65. It is replaced as a whole. A change that
+  somebody made in it is lost, as for the other two plugins.
+- The comparison is the checksum of section 12.82. So `__pycache__` and `*.pyc` do not count, and the executable bit does. A link
+  at the place is replaced, and its target stays.
+- `--dashboard-plugin` does not touch the folder, with and without `--uninstall`.
+- A missing profile `if-pm` is handled as for its skills: the run stops, or `--create-profiles` makes it.
+- A missing `plugin.yaml` or `__init__.py` in the source stops each run for the roles before its first write:
+  `install.sh: missing <repo>/plugins/issue-flow-channels/<file>`, exit 1. That is so for `--uninstall` too, as for a missing skill.
+- When `if-pm/plugins/` is on another file system than the profile, an install stops with the line of section 12.65.
+- `--update` stops when the plugin declares something new, by the rule of section 12.65:
+  `plugins/issue-flow-channels/plugin.yaml declares something new; run install.sh --all by hand`. A plugin that is not installed yet
+  is no stop, so the first update after this section brings the plugin.
+- The SUMMARY lines and `applied.json` do not change. The plugin is in neither.
+
+#### Enabled, disabled, or neither
+
+`install.sh` does not edit `config.yaml` for the plugin, and it does not enable it. It reads two lists of the PM profile with
+`hermes config get --json plugins.enabled` and `hermes config get --json plugins.disabled`. Read in the source of Hermes at commit
+`064c0c9df2`:
+
+| | Where Hermes stores it | Source |
+|---|---|---|
+| Enabled | The name is in `plugins.enabled`, and not in `plugins.disabled` | `hermes_cli/plugins_cmd.py:566`, `:1146-1147` |
+| Disabled by the operator | The name is in `plugins.disabled`. This list wins | `hermes_cli/plugins_cmd.py:564-565`, `:1144-1145` |
+| Not enabled | The name is in neither | `hermes_cli/plugins_cmd.py:1150` |
+
+`hermes plugins disable` takes the name out of the first list and puts it into the second one (`:786-791`). So a plugin that
+nobody enabled and one that the operator disabled differ in the second list only.
+
+`channels_plugin_enabled` in `scripts/projects.py` (section 12.83) has the same answer from `hermes plugins list --json --user`.
+`install.sh` reads the lists behind it for one reason: that command leaves out a plugin whose folder is not there. The restart below
+needs the answer before the first folder comes.
+
+`--all` and `--update` print this line when the plugin is not enabled. It stands after the lines `OPEN: ` for the guards and before
+the ones for a profile without a role (section 12.71). `projects.py update` takes it into `open` by itself (section 12.72):
+
+```
+OPEN: the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat is filed; run: hermes -p if-pm plugins enable issue-flow-channels
+```
+
+`./install.sh` prints the same text after its notes. Only the line on the switched-off updates (section 12.75) can follow it:
+
+```
+ACTION NEEDED: the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat is filed; run: hermes -p if-pm plugins enable issue-flow-channels
+```
+
+- An enabled plugin has no line. A plugin that the operator disabled has none either: he decided it.
+- **The state cannot be read**: a call fails, or a value is no list. Then there is no line. The line would tell the operator to enable
+  a plugin that he can have enabled or disabled already. The run does not fail for it, and the next run looks again.
+- A dry run reads the lists and prints the line too. When the profile is not there yet, it makes no call and prints no line.
+
+#### The restart
+
+The rule of sections 12.65 and 12.71 gets a third plugin. The run asks for a restart when the `.py` files of the plugin changed and
+the plugin is enabled. The lists are read before the first write, so `unfinished.restart` has the answer.
+
+| The plugin | The `.py` files changed | Only another file changed |
+|---|---|---|
+| Enabled | Restart | No restart |
+| Enabled, and its folder was not there | Restart | - |
+| Not enabled, or disabled | No restart | No restart |
+| The state cannot be read | Restart when the folder was there, else none | No restart |
+
+In the last row the old code can be at work. A restart too many does no harm. Without the line, nobody would learn of the old code.
+
+#### `--uninstall` and `--all --uninstall`
+
+Both remove the folder, after the skills of `if-pm` and before its guard. Another plugin beside it stays. A second run finds no
+folder and prints nothing about it.
+
+```
+if-pm: remove plugin issue-flow-channels
+ACTION NEEDED: take the plugin out of the enabled list: hermes -p if-pm plugins disable issue-flow-channels
+```
+
+- The second line comes only when the plugin is enabled. `config.yaml` stays as it is.
+- In a dry run, the first line has `[dry-run] ` in front, and nothing is removed.
+- **The command of the second line does not work after the removal.** Hermes looks for the folder first (`:938`), and the output below
+  shows its answer. The name that stays in the list does nothing without the folder. A later install finds the plugin enabled. The
+  README says to disable the plugin before an uninstall. Issue #190 has the question on the text.
+
+#### A run that stops halfway
+
+| Where the run was killed | What the next run does |
+|---|---|
+| Between the two renames of the folder | It finds no folder and says `installed`. It deletes the build folder with the old plugin |
+| After them | It finds the folder equal. With `--all` and `--update`, `unfinished.restart` still asks for the restart |
+| In an uninstall | The next uninstall removes what is left |
+
+#### Against the real Hermes
+
+Hermes 1.1.0, commit `064c0c9df2`, on 2026-12-26. The commit of this repository is `6a382a8`, on the branch of #179. The command is
+`TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh channels`. It clones the checkout and runs its `install.sh`.
+Before the second `--all`, it adds one line to `__init__.py` of the plugin.
+
+```
+== channels: the plugin for the Discord channels, placed by install.sh of the commit that is checked out
+commit 6a382a879f51d63723a846d9a8e3cab9e37dc643
+$ bash <spike>/channels-source/install.sh --all --create-profiles
+if-pm: installed plugin issue-flow-channels -> <spike>/hermes/profiles/if-pm/plugins/issue-flow-channels
+OPEN: the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat is filed; run: hermes -p if-pm plugins enable issue-flow-channels
+issue-flow 6a382a8 is installed. Restart the gateway: the Python files of a plugin changed.
+[exit 0]
+$ hermes -p if-pm plugins list --user --plain
+not enabled      user     0.2.0    issue-flow-channels
+[exit 0]
+
+== channels: enabled
+$ hermes -p if-pm plugins enable issue-flow-channels
+✓ Plugin issue-flow-channels enabled.
+[exit 0]
+$ hermes -p if-pm plugins list --user --plain
+enabled          user     0.2.0    issue-flow-channels
+[exit 0]
+$ bash <spike>/channels-source/install.sh --all
+if-pm: replaced plugin issue-flow-channels -> <spike>/hermes/profiles/if-pm/plugins/issue-flow-channels
+issue-flow without a commit is installed. Restart the gateway: the Python files of a plugin changed.
+[exit 0]
+
+== channels: disabled by the operator
+$ hermes -p if-pm plugins disable issue-flow-channels
+⊘ Plugin issue-flow-channels disabled.
+No running gateway answered. If one is running, restart it for this to take effect:
+  hermes gateway restart
+[exit 0]
+$ hermes -p if-pm plugins list --user --plain
+disabled         user     0.2.0    issue-flow-channels
+[exit 0]
+$ bash <spike>/channels-source/install.sh --all
+if-pm: plugin issue-flow-channels unchanged
+issue-flow without a commit is installed. No restart is needed.
+[exit 0]
+
+== channels: --all --uninstall of the enabled plugin, then the command that it names
+$ hermes -p if-pm plugins enable issue-flow-channels
+✓ Plugin issue-flow-channels enabled.
+[exit 0]
+$ bash <spike>/channels-source/install.sh --all --uninstall
+if-pm: remove plugin issue-flow-channels
+ACTION NEEDED: take the plugin out of the enabled list: hermes -p if-pm plugins disable issue-flow-channels
+[exit 0]
+$ hermes -p if-pm plugins disable issue-flow-channels
+No plugin named 'issue-flow-channels'. Run `hermes plugins list` to see the exact names (nested plugins use their full key, e.g. web/firecrawl). Bundled plugins can only be enabled or disabled. To add one: `hermes
+plugins install <owner/repo>`.
+[exit 1]
+```
+
+The part `repository` of the same script lists the plugin after its first install too. Commit `ccf4300`, with the verdict `safe` and
+exit 0:
+
+```
+$ bash <spike>/hermes/plugins/issue-flow/install.sh --all --create-profiles
+if-pm: installed plugin issue-flow-channels -> <spike>/hermes/profiles/if-pm/plugins/issue-flow-channels
+OPEN: the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat is filed; run: hermes -p if-pm plugins enable issue-flow-channels
+issue-flow ccf4300 is installed. Restart the gateway: the Python files of a plugin changed.
+[exit 0]
+$ hermes -p if-pm plugins list --user --plain
+not enabled      user     0.2.0    issue-flow-channels
+[exit 0]
+```
+
+#### README
+
+"Discord channels" says what a mention, a reply and a thread do. It has the command that enables the plugin, the restart after it,
+`discord file-chats` and `discord describe --all` after that, and the way to switch it off. Point 4 of "Install and stay current" has a
+row for the line `OPEN: `.
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home, the fake `hermes` and a Git checkout of its own. The fake gives the lists and
+the status of a plugin from one `config.yaml`.
+
+- `ChannelsPluginFolder`: `--all`, `--update` and `./install.sh`, each with the folder byte for byte, the three lines, a dry run, a
+  second run that changes nothing, `__pycache__`, and the same `config.yaml`. A link at the place. `--dashboard-plugin`. A missing source.
+- `ChannelsPluginEnabled`: the whole line and its place for each state, and `config.yaml` byte for byte. New profiles.
+- `ChannelsPluginRestart`: each state, and the same states with `channels_plugin_enabled` of `projects.py`. `plugin.yaml` alone. A
+  folder that was not there. The run after a failed one.
+- `ChannelsPluginUninstall`: both uninstalls, enabled and not, the dry run, and a plugin of the operator beside it.
+- `WholeFolders`: the two renames in `--update` and `./install.sh`, a kill between them in the three runs, and another file system.
+- `Update`: the stop for something new.
+
+`tests/test_self_update.py`, `WholeWay`: a new commit with changed Python of the enabled plugin, and then of one that is not enabled.
+`tests/test_self_update_spike.py`: the part `channels`, and the list in the part `repository`. `tests/test_skill_texts.py`,
+`ReadmeChannelsPluginTest`: the sentences, the commands in their order, and the row.
+
+The version of the plugin does not change.
