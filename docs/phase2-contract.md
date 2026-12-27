@@ -9606,3 +9606,11 @@ where a changed skill goes.
 sentences and the texts of the code.
 
 The plugin version does not change.
+
+### 12.86 Open the chat of the channel on the Projects page after /branch
+
+Reserved for issue #160. Not built yet.
+
+### 12.87 The rules that the PM run of 2026-12-26 lacked
+
+Reserved for issue #180. Not built yet.
