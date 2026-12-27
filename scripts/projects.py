@@ -94,11 +94,16 @@ opened read-only (`mode=ro`, one SELECT, a busy file is retried for 2 seconds): 
 
 `discord file-chats` (contract 12.83) files the chats of a project's channel and of its threads under its Hermes
 project. It reads the same database read-only. The gateway writes, through a command of the plugin issue-flow-channels.
-`add` and `set --discord-channel` do the same for the chats that are there.
+`set --discord-channel` with the channel that the project has does the same. With another channel, it and `add` only
+name the chats that are there, because they can belong to another project (contract 12.88).
 
 `discord describe` (contract 12.84) sets the topic of a project's channel, and posts and pins one message that says how
 the channel works. `add` and `set --discord-channel` do the same. `set` to another channel or to none, and `remove`,
-unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`.
+unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`. What Discord
+refused then is in the list `discordLeft` of the registry, and the next `describe` tries it again (contract 12.88).
+
+A machine that gives a project away puts its channel into `discord.ignored_channels`, and the entry gets
+`discordIgnored`. Two machines can run the same bot, and else both would answer there (contract 12.88).
 
 The Discord token is the environment variable DISCORD_BOT_TOKEN of this process, else the line
 DISCORD_BOT_TOKEN= of `<hermes home>/.env` (the file the gateway takes it from; a gateway that serves
@@ -1230,11 +1235,15 @@ def channels_plugin_enabled(home, settings):
         return False                        # without any plugin, Hermes prints a sentence
 
 
+def need_channels_plugin(home, settings):
+    if not channels_plugin_enabled(home, settings):
+        raise ProjectsError(f"the plugin {CHANNELS_PLUGIN} is not enabled in the profile {settings['pmProfile']}")
+
+
 def need_filing(home, settings):
     """Refuse when the PM profile cannot file a chat now. Both calls only read, and neither starts a gateway."""
     env = config_env(pm_profile_home(home, settings))
-    if not channels_plugin_enabled(home, settings):
-        raise ProjectsError(f"the plugin {CHANNELS_PLUGIN} is not enabled in the profile {settings['pmProfile']}")
+    need_channels_plugin(home, settings)
     # `run` gives it no input, so it names the gateway of the profile and ends.
     if run([hermes_bin(), "gateway", "tickets", "--serve"], env=env, check=False).returncode != 0:
         raise ProjectsError("the gateway of this machine does not run; start it and run discord file-chats again")
@@ -1301,8 +1310,15 @@ def cmd_discord_file_chats(home, args):
     return file_chats(home, settings, entry)
 
 
+def add_warnings(out, warnings):
+    """Put the warnings at the end of the ones of an output. Without any, the output gets no key."""
+    if warnings:
+        out["warnings"] = [*out.get("warnings", []), *warnings]
+    return out
+
+
 def file_bound_chats(home, settings, out):
-    """File the chats of a channel after `add` or `set` bound it. What stops that is a warning in `out`."""
+    """File the chats of the project's own channel. What stops that is a warning in `out`."""
     entry = out["project"]
     try:
         if not entry.get("hermesProject"):
@@ -1310,8 +1326,54 @@ def file_bound_chats(home, settings, out):
         need_filing(home, settings)
         file_chats(home, settings, entry)
     except ProjectsError as error:
-        out["warnings"] = [*out.get("warnings", []), str(error)]
+        add_warnings(out, [str(error)])
     return out
+
+
+def name_earlier_chats(home, settings, out):
+    """Warn about the chats that were in a channel before the project got it. They can belong to another project, so
+    nothing files them (contract 12.88). What stops the filing of new chats is a warning, too."""
+    entry, warnings = out["project"], []
+    slug = entry["slug"]
+    try:
+        if not entry.get("hermesProject"):
+            raise no_hermes_project(settings, slug)
+        need_channels_plugin(home, settings)
+    except ProjectsError as error:
+        warnings.append(str(error))
+    try:
+        count = sum(project is None for _, project in channel_chats(home, settings, entry["discordChannel"]))
+        if count:
+            were, they = ("1 chat was", "It is") if count == 1 else (f"{count} chats were", "They are")
+            warnings.append(f"{were} in the channel of {slug} before. {they} not filed. When they belong to {slug}, "
+                            f"run: projects.py discord file-chats --slug {slug}")
+    except ProjectsError as error:
+        warnings.append(str(error))
+    return add_warnings(out, warnings)
+
+
+def come_back(home, settings, out):
+    """Finish the way back of a project to this machine: its Hermes project, its chats and its channel (contract 12.88).
+
+    Call it without a lock, after the entry is written. Each failure is a warning in `out`.
+    """
+    entry = out["project"]
+    if not entry.get("hermesProject"):
+        _, project, warning = hermes_project(home, settings, entry["slug"], entry["path"], entry["board"])
+        add_warnings(out, [warning] if warning else [])
+        if project:
+            try:
+                with registry_lock(home):
+                    data = load_registry(home)
+                    entry = find(data, entry["slug"])
+                    entry["hermesProject"] = project
+                    write_json_atomic(registry_path(home), data)
+                out["project"] = entry
+            except ProjectsError as error:
+                add_warnings(out, [str(error)])
+    if not entry.get("discordChannel"):
+        return out
+    return describe_bound(home, file_bound_chats(home, settings, out))
 
 
 def local_cards(home, board, env=None):
@@ -1680,11 +1742,15 @@ def route_change(home, name, route):
     return True
 
 
-# discord.free_response_channels is a comma string or a YAML list. `hermes config set` stores a
+# Each of the two lists is a comma string or a YAML list. `hermes config set` stores a
 # comma string correctly (a single id is quoted) but turns a list into a string, so a list is
 # edited as text, with the same fail-closed checks, and both are read back.
 
-def free_ids(raw):
+FREE_LIST = "free_response_channels"
+IGNORED_LIST = "ignored_channels"       # the bot never answers there, also not in a thread (contract 12.88)
+
+
+def free_ids(raw, key=FREE_LIST):
     if raw is None:
         return []
     if isinstance(raw, list):
@@ -1692,9 +1758,9 @@ def free_ids(raw):
     if isinstance(raw, (int, str)) and not isinstance(raw, bool):
         text = str(raw).strip()
         if text.startswith("["):
-            raise ProjectsError("discord.free_response_channels is a string that looks like a list; edit it by hand")
+            raise ProjectsError(f"discord.{key} is a string that looks like a list; edit it by hand")
         return [part.strip() for part in text.split(",") if part.strip()]
-    raise ProjectsError("discord.free_response_channels in config.yaml has an unexpected type; not edited")
+    raise ProjectsError(f"discord.{key} in config.yaml has an unexpected type; not edited")
 
 
 def split_config_lines(text):
@@ -1711,21 +1777,21 @@ def split_config_lines(text):
     return lines
 
 
-def edit_free_list(text, channel, add):
+def edit_free_list(text, channel, add, key=FREE_LIST):
     """config.yaml text with `channel` added to / removed from the YAML list
-    discord.free_response_channels (block items or one flow line). Anything else raises."""
+    discord.<key> (block items or one flow line). Anything else raises."""
     lines = split_config_lines(text)
     found = [i for i, l in enumerate(lines) if re.match(r"""^(["']?)discord\1\s*:""", l)]
     if len(found) != 1 or value_after_colon(lines[found[0]].split(":", 1)[1]):
-        raise ProjectsError("config.yaml: no block 'discord' mapping to edit free_response_channels in; not edited")
+        raise ProjectsError(f"config.yaml: no block 'discord' mapping to edit {key} in; not edited")
     d = found[0]
     end = next((i for i in range(d + 1, len(lines)) if not skippable(lines[i]) and indent_of(lines[i]) == 0), len(lines))
     block = [i for i in range(d + 1, end) if not skippable(lines[i])]
     c = indent_of(lines[block[0]]) if block else 2
     keys = [i for i in block if indent_of(lines[i]) == c
-            and re.match(r"""^ *(["']?)free_response_channels\1\s*:""", lines[i])]
+            and re.match(rf"""^ *(["']?){key}\1\s*:""", lines[i])]
     if len(keys) != 1:
-        raise ProjectsError("config.yaml: discord.free_response_channels is not found exactly once; not edited")
+        raise ProjectsError(f"config.yaml: discord.{key} is not found exactly once; not edited")
     k = keys[0]
     rest = value_after_colon(lines[k].split(":", 1)[1])
     token = f"'{channel}'"
@@ -1737,26 +1803,26 @@ def edit_free_list(text, channel, add):
     if flow and rest.startswith("["):
         items = [i.strip() for i in flow.group(2).split(",") if i.strip()]
         if any(re.search(r"[\[\]{}&*!|>]", i) for i in items):
-            raise ProjectsError("config.yaml: discord.free_response_channels has an item this tool does not parse; not edited")
+            raise ProjectsError(f"config.yaml: discord.{key} has an item this tool does not parse; not edited")
         wanted = [i for i in items if not same(i)] if not add else (items if any(same(i) for i in items) else items + [token])
         if wanted == items:
             return text
         lines[k] = flow.group(1) + "[" + ", ".join(wanted) + "]" + (flow.group(3) or "")
         return "\n".join(lines) + "\n"
     if rest:
-        raise ProjectsError("config.yaml: discord.free_response_channels is not a block list; not edited")
+        raise ProjectsError(f"config.yaml: discord.{key} is not a block list; not edited")
     body = [i for i in range(k + 1, end) if not skippable(lines[i])]
     stop = next((n for n, i in enumerate(body) if indent_of(lines[i]) < c or (
         indent_of(lines[i]) == c and not lines[i].lstrip().startswith("-"))), len(body))
     body = body[:stop]
     if not body or not all(lines[i].lstrip().startswith("- ") for i in body):
-        raise ProjectsError("config.yaml: discord.free_response_channels is not a list of plain items; not edited")
+        raise ProjectsError(f"config.yaml: discord.{key} is not a list of plain items; not edited")
     indent = indent_of(lines[body[0]])
     if any(indent_of(lines[i]) != indent for i in body):
-        raise ProjectsError("config.yaml: discord.free_response_channels items are not evenly indented; not edited")
+        raise ProjectsError(f"config.yaml: discord.{key} items are not evenly indented; not edited")
     values = [re.sub(r"\s+#.*$", "", lines[i].lstrip()[2:]).strip() for i in body]
     if any(re.search(r"[\[\]{}&*!|>:]", v) for v in values):
-        raise ProjectsError("config.yaml: discord.free_response_channels has an item this tool does not parse; not edited")
+        raise ProjectsError(f"config.yaml: discord.{key} has an item this tool does not parse; not edited")
     mine = [i for i, v in zip(body, values) if same(v)]
     if add:
         if mine:
@@ -1771,35 +1837,35 @@ def edit_free_list(text, channel, add):
     return "\n".join(out) + "\n"
 
 
-def free_read(home):
-    found, raw = config_get_json(home, "discord.free_response_channels")
+def free_read(home, key=FREE_LIST):
+    found, raw = config_get_json(home, f"discord.{key}")
     return (raw if found else None)
 
 
-def free_change(home, channel, add):
-    """Add or remove the channel in discord.free_response_channels in the form the file uses."""
+def free_change(home, channel, add, key=FREE_LIST):
+    """Add or remove the channel in the list discord.<key> in the form the file uses."""
     config = config_file(home)
     old = read_config_text(config)
-    raw = free_read(home)
-    ids = free_ids(raw)
+    raw = free_read(home, key)
+    ids = free_ids(raw, key)
     wanted = ids + [channel] if add and channel not in ids else [i for i in ids if i != channel] if not add else ids
     if wanted == ids:
         return False
     try:
         if isinstance(raw, list):
-            write_text_atomic(config, edit_free_list(old or "", channel, add))
+            write_text_atomic(config, edit_free_list(old or "", channel, add, key))
         elif wanted:
-            run([hermes_bin(), "config", "set", "discord.free_response_channels", ",".join(wanted)],
+            run([hermes_bin(), "config", "set", f"discord.{key}", ",".join(wanted)],
                 env=config_env(home))
         else:
-            run([hermes_bin(), "config", "unset", "discord.free_response_channels"], env=config_env(home))
-        ok = free_ids(free_read(home)) == wanted
+            run([hermes_bin(), "config", "unset", f"discord.{key}"], env=config_env(home))
+        ok = free_ids(free_read(home, key), key) == wanted
     except ProjectsError:
         put_back(config, old)
         raise
     if not ok:
         put_back(config, old)
-        raise ProjectsError(f"discord.free_response_channels did not read back as written for channel {channel}; "
+        raise ProjectsError(f"discord.{key} did not read back as written for channel {channel}; "
                             "the file was put back as it was")
     return True
 
@@ -1819,12 +1885,15 @@ def route_for(slug, channel, guild, settings):
 
 def bind_channel(home, settings, entry, guild):
     """The three writes of a bound channel (route, prompt, free response), all or none: on any failure
-    config.yaml is put back as it was before the first of them."""
+    config.yaml is put back as it was before the first of them. A channel that this script had put into the
+    ignored ones leaves them, and the entry loses `discordIgnored`."""
     config = config_file(home)
     old = read_config_text(config)
     channel = entry["discordChannel"]
     done = {"route": False, "channelPrompt": False, "freeResponse": False}
     try:
+        if entry.get("discordIgnored") and free_change(home, channel, False, IGNORED_LIST):
+            done["ignored"] = True
         done["route"] = route_change(home, route_name(entry["slug"]), route_for(entry["slug"], channel, guild, settings))
         done["channelPrompt"] = prompt_set(home, channel, prompt_text(entry))
         if settings["discord"]["freeResponse"]:
@@ -1832,15 +1901,21 @@ def bind_channel(home, settings, entry, guild):
     except ProjectsError as error:
         put_back(config, old)
         raise ProjectsError(put_back_text(error))
+    entry.pop("discordIgnored", None)
     return done
 
 
-def unbind_channel(home, slug, channel, keep_route=False):
-    """Remove exactly the three writes of bind_channel (never the Discord channel itself)."""
+def unbind_channel(home, slug, channel, keep_route=False, ignore=None):
+    """Remove exactly the three writes of bind_channel (never the Discord channel itself).
+
+    `ignore` puts the channel into the ignored ones (True), takes it off them (False) or leaves them (None).
+    """
     config = config_file(home)
     old = read_config_text(config)
     done = {"route": False, "channelPrompt": False, "freeResponse": False}
     try:
+        if ignore is not None and free_change(home, channel, ignore, IGNORED_LIST):
+            done["ignored"] = True
         if not keep_route:
             done["route"] = route_change(home, route_name(slug), None)
         done["channelPrompt"] = prompt_remove(home, channel)
@@ -1852,8 +1927,8 @@ def unbind_channel(home, slug, channel, keep_route=False):
 
 
 def gateway_note(*changes):
-    """The `gateway` object of an output when a new or changed route was written."""
-    if any(c.get("route") for c in changes):
+    """The `gateway` object of an output when a route or the list of the ignored channels was changed."""
+    if any(c.get("route") or c.get("ignored") for c in changes):
         return {"restartNeeded": True, "reason": GATEWAY_RESTART, "command": "hermes gateway restart"}
     return None
 
@@ -2129,13 +2204,14 @@ GUIDE_TOPIC_MAX = 1024
 GUIDE_MESSAGE_MAX = 2000
 GUIDE_HEAD = "**How this channel works**"
 GUIDE_MENTIONS = {
-    "thread": "**A side topic:** name the bot. It opens a thread with a conversation of its own. The thread does not "
-              "know what was said here. In it you do not need to name the bot.",
+    # Hermes drops a message with nothing but the mention, so the texts ask for the question, too.
+    "thread": "**A side topic:** name the bot and write your question. It opens a thread with a conversation of its "
+              "own. The thread does not know what was said here. In it you do not need to name the bot.",
     "plain": "**A side topic:** open a thread yourself. It is a conversation of its own and does not know what was "
              "said here.",
     "each": "**Each message** opens a thread with a conversation of its own.",
-    "named": "**Name the bot,** and it opens a thread with a conversation of its own. In it you do not need to name "
-             "the bot.",
+    "named": "**Name the bot and write your question.** It opens a thread with a conversation of its own. In it you "
+             "do not need to name the bot.",
 }
 GUIDE_STAYS = "the topic of the channel of {} was written by a person and stays; --force replaces it"
 
@@ -2163,7 +2239,7 @@ def guide_texts(project, client, case, address):
     head = f"{name} ({guide_name(client)})" if client else name
     topic = f"{head}: the PM of this project answers here."
     if case in ("thread", "named"):
-        topic += " Name the bot to start a thread."
+        topic += " Name the bot and write your question to start a thread."
     if discord_length(topic) > GUIDE_TOPIC_MAX:
         cut = discord_cut(topic, GUIDE_TOPIC_MAX + 1)
         topic = (cut.rsplit(" ", 1)[0] if " " in cut else discord_cut(cut, GUIDE_TOPIC_MAX)).rstrip("\\")
@@ -2218,9 +2294,28 @@ def issues_address(entry):
     return f"{scheme}://{parts.netloc.rpartition('@')[2]}/{owner}/{repo}/issues"
 
 
+def free_list_set(home):
+    """The value of discord.free_response_channels when config.yaml sets the key, else None.
+
+    Without the key, `hermes config get` prints the empty default of Hermes. Only the file tells the two apart.
+    """
+    raw = free_read(home)
+    if free_ids(raw):
+        return raw
+    text = read_config_text(config_file(home)) or ""
+    block = re.search(r"""(?m)^(["']?)discord\1\s*:.*\n((?:[ #].*\n|\n)*)""", text + "\n")
+    line = re.search(rf"""(?m)^ +(["']?){FREE_LIST}\1\s*:(.*)$""", block.group(2)) if block else None
+    return raw if line and value_after_colon(line.group(2)) not in ("", "~", "null") else None
+
+
 def guide_case(home, settings, channel):
-    """The case of the channel, from the settings in force. The environment of the gateway wins over config.yaml."""
-    listed = env_value("DISCORD_FREE_RESPONSE_CHANNELS") or free_read(home)
+    """The case of the channel, from the settings in force, each in the order of the Discord adapter of Hermes.
+
+    For the list, config.yaml comes first. For `free_response_auto_thread`, the environment of the gateway does.
+    """
+    listed = free_list_set(home)
+    if listed is None:
+        listed = env_value("DISCORD_FREE_RESPONSE_CHANNELS")
     if channel not in free_ids(listed):
         return "named"
     each = env_value("DISCORD_FREE_RESPONSE_AUTO_THREAD") or config_get_json(home, "discord.free_response_auto_thread")[1]
@@ -2245,8 +2340,10 @@ def guide_lock(home):
         os.close(fd)
 
 
-def write_guide(channel, slug, topic, message, stored, force, keep):
+def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
     """Bring the topic, the message and the pin of one channel up to date, each step on its own.
+
+    `left` holds the topics of earlier bindings. They are of this script, too, so the new one replaces them.
 
     `keep` stores a `discordGuide`. It is called right after a post, so a run that ends in the next step loses no id.
 
@@ -2269,7 +2366,7 @@ def write_guide(channel, slug, topic, message, stored, force, keep):
         current = discord_request("GET", where, step=True).get("topic") or ""
         if current == topic:
             new_topic = topic       # ours, also without a stored one: a run can stop between the write and the entry
-        elif current and current != stored_topic and not force:
+        elif current and current not in (stored_topic, *left) and not force:
             out["topic"] = "kept"
             out["warnings"].append(GUIDE_STAYS.format(slug))
         else:
@@ -2344,9 +2441,24 @@ def describe_project(home, slug, force=False):
                     write_json_atomic(registry_path(home), data)
                 return entry
 
-        out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force, keep)
+        # First the message that is left from an earlier binding, so that the channel has one pinned message. The new
+        # topic takes the place of the old one: Discord allows few changes of a topic, so it is not emptied before.
+        left, warnings, errors = [], [], []
+        for record in left_records(data):
+            if record["channel"] == channel:
+                record, more, failures = take_away(home, record, old_message(channel))
+                left.append(record)
+                warnings += more
+                errors += failures
+        out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force, keep,
+                                         [record["topic"] for record in left if record.get("topic")])
         entry = keep(guide)
-    return out, failed, entry
+        if out["topic"] != "failed":
+            for record in left:
+                if record.get("topic"):
+                    settle_left(home, record, "topic")
+        out["warnings"] = warnings + out["warnings"]
+    return out, errors + failed, entry
 
 
 def cmd_discord_describe(home, args):
@@ -2355,10 +2467,22 @@ def cmd_discord_describe(home, args):
         if failed:
             raise PartialFailure("; ".join(failed), out)
         return out
-    rows, failed = [], []
-    for entry in load_registry(home)["projects"]:
-        if not entry.get("discordChannel") or owner_of(entry) != "local":
-            continue
+    data = load_registry(home)
+    entries = [e for e in data["projects"] if e.get("discordChannel") and owner_of(e) == "local"]
+    rows, warnings, failed = [], [], []
+    # What is left in the channel of one of these projects is tried again when that project is described.
+    described = {entry["discordChannel"] for entry in entries}
+    with guide_lock(home):
+        for record in left_records(load_registry(home)):
+            channel = record["channel"]
+            if channel not in described:
+                _, more, errors = take_away(home, record, old_message(channel),
+                                            f"an old topic of the channel {channel} was not emptied")
+                warnings += more
+                failed += errors
+    # A missing token has the same text for each record.
+    warnings, failed = list(dict.fromkeys(warnings)), list(dict.fromkeys(failed))
+    for entry in entries:
         slug = entry["slug"]
         try:
             row, errors, _ = describe_project(home, slug, args.force)
@@ -2367,52 +2491,104 @@ def cmd_discord_describe(home, args):
             errors = [f"{slug}: {error}"]
         rows.append(row)
         failed += errors
+    out = add_warnings({"projects": rows}, warnings)
     if failed:
-        raise PartialFailure("; ".join(failed), {"projects": rows})
-    return {"projects": rows}
+        raise PartialFailure("; ".join(failed), out)
+    return out
 
 
 def describe_bound(home, out):
     """Describe the channel after `add` or `set` bound it. What stops that is a warning in `out`."""
     try:
         row, _, out["project"] = describe_project(home, out["project"]["slug"])
-        warnings = row["warnings"]
+        return add_warnings(out, row["warnings"])
     except ProjectsError as error:
-        warnings = [str(error)]
-    if warnings:
-        out["warnings"] = [*out.get("warnings", []), *warnings]
-    return out
+        return add_warnings(out, [str(error)])
 
 
-def retire_guide(channel, slug, guide):
-    """Unpin the message of a channel that the project leaves, and empty the topic that is still ours.
+# What a project leaves behind in a channel is in the list `discordLeft` of the registry until Discord has taken it
+# away: {"channel", "message", "topic"}, and null for a part that is done (contract 12.88). It names no project.
 
-    Returns the warnings. The message stays in the channel. The caller holds the guide lock.
+def left_records(data):
+    return [record for record in data.get("discordLeft") or [] if isinstance(record, dict) and record.get("channel")]
+
+
+def note_left(data, channel, guide):
+    """Put the message and the topic of a channel that a project leaves into the list. Returns the record or None.
+
+    The caller writes the registry before the first call to Discord, so a failure or an end of the run loses nothing.
     """
-    warnings = []
+    if not channel or not guide or not (guide.get("message") or guide.get("topic")):
+        return None
+    record = {"channel": channel, "message": guide.get("message"), "topic": guide.get("topic")}
+    data["discordLeft"] = [*(data.get("discordLeft") or []), record]
+    return record
 
-    def refused(text, error, right):
-        if error.status != 404:                 # what is gone needs nothing
-            warnings.append(f"{text}: the bot needs the right {right}" if error.status == 403
-                            else f"{text}: {error.status}")
 
-    if not channel or not guide:
-        return warnings
+def settle_left(home, record, *done):
+    """Take the parts `message` and `topic` that are done out of a record. A record without a part leaves the list."""
+    if not done:
+        return record
+    rest = {**record, **{part: None for part in done}}
+    with registry_lock(home):
+        data = load_registry(home)
+        records = data.get("discordLeft") or []
+        if record in records:
+            at = records.index(record)
+            records[at:at + 1] = [rest] if rest.get("message") or rest.get("topic") else []
+            if not records:
+                del data["discordLeft"]
+            write_json_atomic(registry_path(home), data)
+    return rest
+
+
+def take_away(home, record, message_text, topic_text=None):
+    """Unpin the message of a record, and empty its topic when it is still there. The message stays in the channel.
+
+    Without `topic_text` the topic is left alone. Returns (what is left of the record, the warnings, the ones of
+    them that are a failure of `describe`). The caller holds the guide lock.
+    """
+    channel, warnings, failed, done = record["channel"], [], [], []
+
+    def unpin():
+        discord_request("DELETE", f"/channels/{channel}/messages/pins/{record['message']}", step=True)
+
+    def empty():
+        if discord_request("GET", f"/channels/{channel}", step=True).get("topic") == record["topic"]:
+            discord_request("PATCH", f"/channels/{channel}", {"topic": ""}, step=True)
+
     try:
-        if guide.get("message"):
+        for part, text, right, call in (("message", message_text, "Pin Messages", unpin),
+                                        ("topic", topic_text, "Manage Channels", empty)):
+            if not text or not record.get(part):
+                continue
             try:
-                discord_request("DELETE", f"/channels/{channel}/messages/pins/{guide['message']}", step=True)
+                call()
             except DiscordRefused as error:
-                refused(f"the message of {slug} was not unpinned", error, "Pin Messages")
-        if guide.get("topic"):
-            try:
-                if discord_request("GET", f"/channels/{channel}", step=True).get("topic") == guide["topic"]:
-                    discord_request("PATCH", f"/channels/{channel}", {"topic": ""}, step=True)
-            except DiscordRefused as error:
-                refused(f"the topic of the channel of {slug} was not emptied", error, "Manage Channels")
+                if error.status != 404:         # what is gone needs nothing
+                    warnings.append(f"{text}: the bot needs the right {right}" if error.status == 403
+                                    else f"{text}: {error.status}")
+                    # A bot without Manage Channels is a normal setup, as in write_guide.
+                    failed += warnings[-1:] if part == "message" or error.status != 403 else []
+                    continue
+            done.append(part)
     except ProjectsError as error:              # no token
         warnings.append(str(error))
-    return warnings
+        failed.append(str(error))
+    return settle_left(home, record, *done), warnings, failed
+
+
+def retire_guide(home, slug, record):
+    """Take away what the project leaves in its channel. Returns the warnings."""
+    if not record:
+        return []
+    return take_away(home, record, f"the message of {slug} was not unpinned",
+                     f"the topic of the channel of {slug} was not emptied")[1]
+
+
+def old_message(channel):
+    """The start of a warning. It does not name the project that left the message: the reader can be of another client."""
+    return f"an old message in the channel {channel} was not unpinned"
 
 
 # ---- clients --------------------------------------------------------------------------------
@@ -2460,7 +2636,17 @@ def cmd_client_set(home, args):
         client = find_client(data, check_name(args.slug, "client"))
         check_client_fields(args, client)
         write_json_atomic(registry_path(home), data)
-    return {"client": client_view(data, client)}
+    out = {"client": client_view(data, client)}
+    if args.name is None:
+        return out
+    warnings = []
+    for entry in data["projects"]:              # the topic of a channel has the name of the client
+        if entry.get("client") == client["slug"] and entry.get("discordChannel") and owner_of(entry) == "local":
+            try:
+                warnings += describe_project(home, entry["slug"])[0]["warnings"]
+            except ProjectsError as error:
+                warnings.append(str(error))
+    return add_warnings(out, list(dict.fromkeys(warnings)))     # a missing token has the same text for each project
 
 
 def cmd_client_remove(home, args):
@@ -3612,10 +3798,10 @@ def cmd_add(home, args):
                 raise ProjectsError(f"{error}; the clone at {path} was left in place, "
                                     "run the same command again to continue")
             raise
-    # Without the lock: each chat is one call of Hermes, and the channel is some calls of Discord.
+    # Without the lock: the channel is some calls of Discord.
     if not result["project"]["discordChannel"]:
         return result
-    return describe_bound(home, file_bound_chats(home, settings, result))
+    return describe_bound(home, name_earlier_chats(home, settings, result))
 
 
 def refuse_used_folder(path):
@@ -3672,7 +3858,8 @@ def change_owner(home, settings, data, entry, owner):
     """Give the project to `owner` and return the output of `set`. The caller holds the registry lock.
 
     The channel is bound only on the owner, so another owner removes the three writes and `local`
-    makes them again. This function writes the registry last: after a failure the old owner stays,
+    makes them again. This machine ignores a channel that it gave away (contract 12.88). This function
+    writes the owner last: after a failure the old owner stays,
     and the same call completes the change.
     """
     check_machine(owner)
@@ -3688,7 +3875,12 @@ def change_owner(home, settings, data, entry, owner):
         warnings += [warning] if warning else []
         change = bind_channel(home, settings, entry, guild)
     elif channel:
-        change = unbind_channel(home, entry["slug"], channel)
+        # The bot of this machine can be the one of the owner, and without a route it answers with the default profile.
+        if not entry.get("discordIgnored") and channel not in free_ids(free_read(home, IGNORED_LIST), IGNORED_LIST):
+            # Before the list: after a failure in between, the entry must still say who put the channel there.
+            entry["discordIgnored"] = True
+            write_json_atomic(registry_path(home), data)
+        change = unbind_channel(home, entry["slug"], channel, ignore=True if entry.get("discordIgnored") else None)
     if clone:
         write_local_file(path, entry["board"], entry.get("notifyTarget"), owner)
         ensure_excluded(path)
@@ -3712,13 +3904,16 @@ def cmd_set(home, args):
     if args.owner is None and all(o is None for o in others):
         raise ProjectsError("nothing to change: give --client, --discord-channel or --notify-target")
     settings = load_settings(home)[1]
+    if args.owner is not None:
+        with registry_lock(home):
+            data = load_registry(home)
+            out = change_owner(home, settings, data, find(data, args.slug), args.owner)
+        return come_back(home, settings, out) if args.owner == "local" else out
     warnings, changes = [], []
     with guide_lock(home):
         with registry_lock(home):
             data = load_registry(home)
             entry = find(data, args.slug)
-            if args.owner is not None:
-                return change_owner(home, settings, data, entry, args.owner)
             need_owner(entry)
             new = dict(entry)
             if args.client is not None:
@@ -3732,7 +3927,9 @@ def cmd_set(home, args):
                 for other in data["projects"]:
                     if channel and other is not entry and other.get("discordChannel") == channel:
                         raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
-            old_guide = new.pop("discordGuide", None) if channel != old_channel else None
+            old_guide, was_ignored = None, None
+            if channel != old_channel:      # both are about the old channel
+                old_guide, was_ignored = new.pop("discordGuide", None), new.pop("discordIgnored", None)
             if args.notify_target is not None:
                 new["notifyTarget"] = None if args.notify_target == "none" else check_notify(args.notify_target)
             elif channel != old_channel and entry.get("notifyTarget") in (None, f"discord:{old_channel}"):
@@ -3748,22 +3945,27 @@ def cmd_set(home, args):
                 warnings += [warning] if warning else []
                 changes.append(bind_channel(home, settings, new, guild))
             if old_channel and old_channel != channel:   # the route is one entry for the project: kept when rebound
-                unbind_channel(home, new["slug"], old_channel, keep_route=bool(channel))
+                done = unbind_channel(home, new["slug"], old_channel, keep_route=bool(channel),
+                                      ignore=False if was_ignored else None)
+                changes.append({"ignored": done.get("ignored")})
             if args.discord_channel is not None and channel and not new.get("hermesProject"):
                 project = hermes_project_id(home, settings, new["slug"], new["path"])
                 new.update({"hermesProject": project} if project else {})
             entry.clear()
             entry.update(new)
+            left = note_left(data, old_channel, old_guide)
             write_json_atomic(registry_path(home), data)
-        warnings += retire_guide(old_channel, new["slug"], old_guide)
+        warnings += retire_guide(home, new["slug"], left)
     out = {"project": new}
     if gateway_note(*changes):
         out["gateway"] = gateway_note(*changes)
     if warnings:
         out["warnings"] = warnings
-    if args.discord_channel is not None and channel:
-        return describe_bound(home, file_bound_chats(home, settings, out))
-    return out
+    if not channel or (args.discord_channel is None and args.client is None):
+        return out
+    if args.discord_channel is not None:
+        (file_bound_chats if channel == old_channel else name_earlier_chats)(home, settings, out)
+    return describe_bound(home, out)
 
 
 # ---- a move between two machines (contract 12.23) --------------------------------------------
@@ -4118,17 +4320,20 @@ def step_take(home, request):
         created["board"] = ensure_board(home, entry["board"], path)
         old_channel, change = entry.get("discordChannel"), {}
         if old_channel and old_channel != channel:
-            change = unbind_channel(home, slug, old_channel, keep_route=bool(channel))
-        if old_channel != channel:
-            entry.pop("discordGuide", None)     # it names a message of the other channel
+            change = unbind_channel(home, slug, old_channel, keep_route=bool(channel),
+                                    ignore=False if entry.get("discordIgnored") else None)
+        if old_channel != channel:              # both are about the other channel
+            entry.pop("discordGuide", None)
+            entry.pop("discordIgnored", None)
         ensure_client(data, check_name(project["client"], "client"))
         entry.update(client=project["client"], discordChannel=check_channel(channel) if channel else None,
                      notifyTarget=check_notify(notify) if notify else None,
                      **{key: project[key] for key in TRANSFER_KEYS if key in project})
-        out = change_owner(home, load_settings(home)[1], data, entry, "local")
+        settings = load_settings(home)[1]
+        out = change_owner(home, settings, data, entry, "local")
     if gateway_note(change):
         out["gateway"] = gateway_note(change)
-    return take_output(out, created, warnings)
+    return take_output(come_back(home, settings, out), created, warnings)
 
 
 def take_output(out, created, warnings):
@@ -4256,15 +4461,17 @@ def cmd_remove(home, args):
             entry = find(data, args.slug)
             need_owner(entry)
             if entry.get("discordChannel"):  # a removed route also needs a gateway restart; the output keeps its shape
-                unbind_channel(home, entry["slug"], entry["discordChannel"])
+                unbind_channel(home, entry["slug"], entry["discordChannel"],
+                               ignore=False if entry.get("discordIgnored") else None)
             if args.archive_board and entry.get("board"):
                 meta = list_boards(home).get(entry["board"])
                 if meta is not None and not meta.get("archived"):
                     run([hermes_bin(), "kanban", "boards", "rm", entry["board"]], env=kanban_env(home))
                     archived = True
             data["projects"] = [e for e in data["projects"] if e is not entry]
+            left = note_left(data, entry.get("discordChannel"), entry.get("discordGuide"))
             write_json_atomic(registry_path(home), data)
-        warnings = retire_guide(entry.get("discordChannel"), entry["slug"], entry.get("discordGuide"))
+        warnings = retire_guide(home, entry["slug"], left)
     out = {"removed": args.slug, "boardArchived": archived}
     if warnings:
         out["warnings"] = warnings
