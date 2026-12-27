@@ -11701,6 +11701,7 @@ Each route works over HTTP and through `dispatch` (section 12.15).
 - `--dest` and `--as` have no field. The defaults of 12.23 hold.
 - One call of the other machine ends after 900 seconds. The limit of a move is longer than the two reads of `inspect` and the three other steps.
 - When the page goes away, the move goes on. `GET /projects/{slug}/transfer` gives its state and its result.
+  Section 12.96 says how the page uses them: after a lost connection, on `Refresh`, and for a move that ended while the page was closed.
 
 **Status 400**, before any process starts:
 
@@ -11983,7 +11984,7 @@ The answer of `inspect` has `values` on each side: the three values of the entry
 `projects.py` gives none either, on the target or on the source. Then the list is empty, and the move goes on as before. So an empty list from an
 older script does not say that nothing is written over.
 
-The Projects page does not show the list yet. The version of `issue-flow-projects` does not change.
+The Projects page shows the list in each preview (section 12.96). The version of `issue-flow-projects` does not change.
 
 #### Tests
 
@@ -12007,7 +12008,164 @@ Reserved for issue #212. Not built yet.
 
 ### 12.96 The Projects page tells the truth in every state of a move
 
-Reserved for issue #209. Not built yet.
+Issue #202, its second part (from #209). It extends 12.91, 12.92 and 12.95. Where it differs from 12.92, this section holds.
+
+`<M>` is a saved SSH machine, and `<N>` is another one. A machine "counts as owner" when `GET /machines/{machine}/projects` says
+`owned: true` for the project. "The other machine of a move" is the one of `from` and `to` that is not `local`.
+
+**The age of an answer.** An answer counts for a row only when the page asked for it after it first saw the last end of a move of that
+project. An end is the `at` of a state `failed`, `stopped` or `done`. When the page sees an end for the first time, also after a reload, it
+drops the older answers for that row and asks again. Until the next answer, a machine is silent for the row.
+
+- The page asks the other machine of the move first. It also asks the other saved machines, because their older answers do not count either.
+- Such requests to one machine wait for each other. So a page with many old moves has at most one of them open for each machine.
+- An end that the operator closed before a reload is not new. It drops no answer.
+- A refusal that wrote no state file ran nothing. The page drops the older answers after it, too, because it cannot know that yet.
+
+#### Causes and behaviour
+
+1. **A lost connection.** Before, a gateway that restarted during a move gave `Push the branches: failed` while the move went on.
+   - Now only an answer with a status and a `detail` is a refusal. It is a failure at once. The step is the one that the text names. A text of
+     `projects.py` without a step is a failure of `inspect`.
+   - The backend answers 410 when a restart ended the request (12.15). That is no answer of the route, so it is a lost connection. The same
+     holds for an RPC answer that the page cannot read.
+   - After each other error of the POST or of a status request, the page keeps the state `running` and the last known step. It says
+     `The connection was lost. The move can still run.` It asks again every three seconds. The sentence goes away with the next answer.
+   - A status route that refuses with a `detail` during a move says nothing about the move. The page shows the detail and asks again.
+   - The POST can be lost before the move starts. When three answers in a row have the state from before the POST, the step `inspect` is
+     failed with the message `The move did not start.` and `Continue`. A request without an answer does not change this count.
+2. **A move that ended while the page was closed.** Before, the page never showed its result. The warnings and the restart lines were lost.
+   - Now a stored `done` with a result is shown until `Close`, with the line `Finished at <at>.` `<at>` is the text of the state file.
+   - The page stores the `at` of each report that the operator closed, with the storage of the plugin SDK (`ctx.storage`, key `closedMoves`,
+     a list of `[slug, at]`). So a reload does not show the report again. A later move has another `at`, and it is shown.
+   - When the storage fails, the page remembers it until the page is closed. `Show it` takes the entry away.
+   - A closed failure is closed after a reload, too: the row then has `The move stopped. Show it`.
+3. **`It runs on <M>` and the gateway.** Before, the page dropped the `gateway` of `set --owner`. Now, when it is there, the row also says
+   `Restart the gateway of this machine.`
+4. **`It runs here`.** Before, the page said `When it runs here, move it from <M> to this machine: name <M> first, then use Bring to this machine.`
+   After the first step this machine was no owner, and the move could write over the entry here without a word.
+   - Now the control `It runs here` opens the preview of `transfer` with `from: <M>`, and the dry run starts at once. It names no owner before it.
+   - A refusal is shown whole. Nothing has changed then.
+   - `Move the project` asks `Take <slug> from <M>? Only this machine then counts as owner.` `Confirm` sends one move with `from`.
+   - Each preview, in each direction, has one line for each object of `replaces` (12.95): `On <target>, the <field> changes from <old> to <new>.`
+     The fields are `client`, `Discord channel` and `notify target`. Null is `no value`. The target is `this machine` or its name.
+5. **A return trip that stops late in `take`.** Before, the page said `The project still runs on <M>. this machine can have a part of it.` But the
+   row had this machine as the owner already. Now it is row 7 of the table.
+6. **`Refresh` and the state of a move.** Before, `Refresh` did not read it. A move of another window stayed unseen, and an old success stayed.
+   A first read that failed was silent.
+   - Now `Refresh` reads the state for each row, too. The requests run beside each other. A move that runs is read by its timer.
+   - A read that fails for a row with no known state gives `The state of the last move is not known.` The controls stay, because the lock of
+     12.91 refuses a second move. A known state stays.
+7. **The answers on the owners.** Before, only a row of this machine used them. A row of `<M>` offered `Bring to this machine` also when `<M>` did
+   not count as owner. Now both kinds of row use them. An answer of the other machine wins over a sentence of the page.
+8. **Two people who each name the other machine.** Before, the project was then without an owner. Now `Confirm` of `It runs on <M>` asks
+   `GET /machines/{machine}/projects` of that machine first. In these two cases the page sends no POST:
+   - It does not count as owner: `<M> does not count as owner now, so nothing changed here.`
+   - It does not answer: `<M> did not answer, so nothing changed here.`
+9. **The rows and the list of machines.** Before, a first `GET /machines` that failed took away the steps, the report and the text on two owners.
+   So did a machine of a move that is not saved any more. Now the page reads and shows the last move of each row without the list.
+   - Only the usual control, `It runs on <M>` and `It runs here` need a machine in the list.
+   - `Continue` stays. A refusal such as `no saved SSH machine '<id>' on this host` is shown whole.
+   - Without a list, a row of `<M>` does not say that this machine cannot reach `<M>`, because the page does not know that.
+
+**The owner in the row.** The end of a move can prove the owner: a `done`, and a return trip that came to `release`. When the page saw the move
+run, the row then shows that owner at once, and the page reads the registry again. When the page finds an end that does not fit the owner in the
+row, the registry can be older than the move. Then the page reads it once more.
+
+#### The table of all states
+
+The function `moveView` of `desktop/plugin.js` decides what a row says and offers, and nothing else does. The page only draws its result.
+
+Sentences:
+
+- **T2**: `<M> has this project, too, and both count as owner. Two PMs can work on it.` with the controls `It runs on <M>` and `It runs here`.
+- **TR**: `Both machines count as owner now. Continue soon, so that only one PM works.`
+- **TN**: `<M> does not count as owner now, so only this machine does.`
+
+"Report" is the panel of 12.92 with the steps, the message, `Continue` and `Close`. After `Close`, the row has `The move stopped. Show it`. The
+usual control stands beside it unless the table says "no usual control". In the rows 6a, 7 and 9, TR stays in the row after `Close`. A `done`
+that is closed leaves nothing. The usual control is `Move to another machine` for the owner `local`, and `Bring to this machine` for `<M>`.
+
+**The owner in the row is `local`:**
+
+| | Last move | Other machine | The row says and offers |
+|---|---|---|---|
+| 1 | none, or a closed `done` | no saved machine counts as owner | the usual control |
+| 2 | none, or a closed `done` | `<M>` counts as owner | the usual control and T2, for each such machine |
+| 3 | running, each direction | any | the steps. No other control |
+| 4 | running, the connection is lost | any | the last known steps and the sentence of point 1. No other control |
+| 5 | `inspect`, `push`, failed or stopped, each direction | does not count as owner, or is silent | the report. For `inspect`: `This run changed nothing.` For `push` out: the text of 12.92. For `push` in: `This run changed no owner. Some branches can be on GitHub already.` |
+| 6 | the same, or `take` out | counts as owner | the report, and T2 |
+| 6a | `inspect` or `push` failed after a stop in `release` that this page saw | silent | the report and TR, as in 12.92 |
+| 7 | `take` in, failed or stopped | counts as owner, or is silent | the report with TR. No usual control |
+| 8 | `take` out, failed or stopped | does not count as owner, or is silent | the report with the text of 12.92 for `take` |
+| 9 | `release`, each direction, failed or stopped | counts as owner, or is silent | the report with TR. No usual control |
+| 10 | `take` in, or `release` in each direction, failed or stopped | does not count as owner | the report with TN. The usual control is there after `Close` |
+| 11 | `done`, to `local` | any | the success of 12.92 with `Finished at <at>.`, until `Close` |
+| 12 | `done`, to `<M>` | any | no report: the project came back another way. Then as row 1 or 2 |
+
+**The owner in the row is a saved machine `<M>`:**
+
+| | Last move | The machines | The row says and offers |
+|---|---|---|---|
+| 13 | none, closed, or a report that does not fit | `<M>` counts as owner, or is silent | the usual control |
+| 14 | the same | `<M>` and `<N>` count as owner | the usual control, and `<N> has this project, too, and both count as owner. Two PMs can work on it.` with `First use Bring to this machine. Then this page can name one owner.` |
+| 15 | the same | `<M>` does not count as owner, `<N>` does | `<M> does not count as owner now. <N> does.` with the control `It runs on <N>`. No usual control |
+| 16 | the same | `<M>` does not count as owner, and no other machine that answered does | `<M> does not count as owner now, and no machine that answered does. No PM works on this project.` and `To name this machine, run here: projects.py set --slug <slug> --owner local`. No usual control |
+| 17 | running, each direction | any | as rows 3 and 4 |
+| 18 | `inspect`, `push`, `take` in from `<M>`, failed or stopped | any | the report with the text of 12.92 for the step. After `Close`, as rows 13 to 16 |
+| 19 | `release` out to `<M>`, stopped | any | `The project runs on <M>. The report of the move was lost.`, `Restart the gateway of this machine.` and `Restart the gateway of <M>.`, until `Close`. The process ended after it wrote the owner |
+| 20 | `done`, to `<M>` | any | the success of 12.92 with `Finished at <at>.`, until `Close` |
+| 21 | each other failed or stopped move, and `done` to another machine | any | no report. Then as rows 13 to 16 |
+
+**The owner in the row is a machine that is not saved:**
+
+| | Last move | The machines | The row says and offers |
+|---|---|---|---|
+| 22 | any | any | only `This machine cannot reach <machine>, so the move must start there.` |
+
+- While the state of the last move or the answer of a machine is not there yet, the row is as for a silent machine.
+- A row that waits for its transfer (12.50) stays as it is.
+- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92.
+- A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
+  is not true then. The rows 7 and 9 say nothing about it until the move is done.
+- While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there.
+
+#### Why each control can work
+
+No row offers a control that `projects.py` refuses in each case. These checks of `scripts/projects.py` let the controls through:
+
+| Rows | Control | Check |
+|---|---|---|
+| 1, 2, 5, 6, 6a, 8, 10, 12 | `Move to another machine` | `inspect_source` here accepts the owner `local`. `saved_machine` finds the machine, because the choice has only saved ones |
+| 13, 14, and 18 to 21 with the answers of 13 or 14 | `Bring to this machine` | `inspect_source` on `<M>` accepts the owner `local` there. The rows 15 and 16 do not have the control: there it can refuse the owner or find no project |
+| 2, 6, and each other row with T2 | `It runs here` | `inspect_source` on `<M>` accepts the owner `local`. `inspect_target` does not look at the owner here when `<M>` did not give the project away. So both can count as owner |
+| 2, 6, 15, and each other row with T2 | `It runs on <M>` | `change_owner` accepts each owner, and `cmd_set` does not call `need_owner` for `--owner`. `refuse_during_move` finds no move, because the rows 3, 4 and 17 have no control |
+| 5, 6, 6a, 8, 9, 10 out | `Continue` | `inspect_source` here accepts the owner `local`, and `inspect_target` accepts an entry of the same repository and board |
+| 5, 6, 6a, 7, 9, 10, 18 in | `Continue` | `inspect_source` on `<M>` accepts the owner `local`, and also this machine as the owner. The second case is a move that gave the project away already |
+
+`saved_machine` refuses `Continue` when the machine is not saved any more. The page still offers it (point 9), because the refusal says what to do.
+
+#### Tests
+
+`tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run` runs the page in Node with the fake SDK. The block "Contract 12.96" of
+`tests/fixtures/projects/desktop/driver.mjs` has a small backend. Each case sets the registry, the state file and the answers of the machines.
+
+- **The table:** each row from 1 to 22 and 6a, with each direction, step, state and answer that the row names. A case compares all sentences and
+  controls of the table on the page, so no other one is there. It does the same after `Close` and `Show it`. The test also compares the rows of
+  the driver with the rows of this section.
+- **The age of an answer:** an answer `owned: false` from before a stop in `release`, held back until after it. The page saw the stop, or finds it
+  after a reload during `take`. Then a `Continue` fails in `inspect`. In both directions, up to the next answer. Four old moves ask one machine
+  one after the other.
+- **Row 6a:** what keeps TR and what ends it, also when the list of machines cannot be read again.
+- **Point 1:** a lost POST with a move that goes on to its success; a lost POST before the move started, with a 410; a lost status request in a move
+  that the page found; a refusal that is a failure at once.
+- **Point 2:** a reload after `Close`; a later `at`; `Close` before the time is known; a storage that fails or has a wrong value.
+- **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the two cases.
+- **Point 4:** the dry run, the refusal, the question, `Cancel` and one move with `from`. `replaces` in both directions, three fields and null.
+- **Points 5, 6, 7 and 9:** the texts on the page for each case above.
+
+The plugin version does not change: 12.91 raised it for this epic.
 
 ### 12.97 The rules that the PM run of 2026-12-27 lacked
 
@@ -12061,6 +12219,7 @@ For another owner it offers neither. It says `This machine cannot reach <machine
 - For cards: `Cards that stay on the old board: <ids>` and `They get a comment. The work goes on from the issues.`
 - For files: `Files that are not committed. They stay on the old machine:` then each worktree and its files.
 - For commits: `Commits on no branch. They stay on the old machine:` then each worktree and its commits.
+- For each value that the move writes over on the target: the line of 12.96, point 4.
 - Each warning.
 - `The new machine gets a new board. A file such as .env is not copied.`
 
@@ -12080,47 +12239,48 @@ It shows the state of each step in words. It marks the failed step and shows the
 
 During the move the panel says `This can take minutes. You can close this page; the move goes on.`
 After a failure or stop it says `There is no way back from here. To undo a finished move, move the project again.`
-On a return trip, `take` can name this machine as the owner before `release` starts.
-After a failure or stop in any step, the row shows the report if the owner is the source.
-It also shows the report if this machine is both the owner and the target.
-This applies after a reload and when `Continue` fails in an earlier step.
+
+**Section 12.96 has the table of all states.** It decides which report, which sentences and which controls a row has, and nothing else does.
+Where the texts below and the table differ, the table holds. The step texts above have these exceptions there: `push` and `take` of a return
+trip, and each step after which the owner is known.
+
 `Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
 A move can be refused before its first step, for example when another move runs. The state file then still describes the older run.
-The page compares `at` of the file with the value before the request. If it is the same, the page shows the new refusal at `inspect`.
+The page compares the file with the one from before the request. If it is the same, the page shows the new refusal at `inspect`.
 A refusal can hold the word `aborted`, for example in the name of a branch. Only an error without a status and a `detail` is a timeout.
 `Close` leaves `The move stopped. Show it` until a move succeeds.
-Beside it the row offers `Move to another machine` or `Bring to this machine`.
-After a failure or stop in `release`, it offers only `The move stopped. Show it`.
-The row then also says `Both machines count as owner now. Continue soon, so that only one PM works.`
+Beside it the row offers `Move to another machine` or `Bring to this machine`, unless the table says "no usual control".
 
 On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
 For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
+The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
 
 **Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine.
-When a move fails or stops, the page drops the older report of the other machine and asks that machine again.
-Until its next answer, the machine is silent for this row. An answer to an earlier request does not count.
-It also loads the registry again, because `take` can have changed the owner here. The report on the move stays when the row changes.
+Section 12.96 says when an answer counts. When a move fails or stops, the page also loads the registry again, because `take` can have changed
+the owner here. The report on the move stays when the row changes.
 Only after a failed read it says below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
 While the page waits for an answer, this line is not there.
-If both machines own a project, the row shows the texts below. It omits them during a move and after a failure or stop in `release`.
-While the question on the owner is open, the first and the last of these texts stay above it. The other controls of a move are not there.
+If this machine and another one count as owner, the row can have these texts and controls:
 
 - `<machine> has this project, too, and both count as owner. Two PMs can work on it.`
 - `It runs on <machine>` asks `Name <machine> as the owner of <slug>? This machine then only shows it.`
-  `Cancel` sends nothing. `Confirm` sends `POST /projects/{slug}/owner` once. The row then names that machine and shows each warning.
-- `When it runs here, move it from <machine> to this machine: name <machine> first, then use Bring to this machine.`
+  `Cancel` sends nothing. `Confirm` first asks that machine whether it counts as owner (12.96, point 8). Then it sends
+  `POST /projects/{slug}/owner` once. The row then names that machine and shows each warning.
+- `It runs here` opens the preview of a move from that machine (12.96, point 4). It replaces the sentence on the way back that this section had.
+
+While the question on the owner or the preview is open, the first text stays above it. The other controls of a move are not there.
 
 After a failure or stop in `release`, a `Continue` can fail in an earlier step while the other machine does not answer.
 The row then keeps `Both machines count as owner now. Continue soon, so that only one PM works.`
-It is also there while the page waits for the answer, during the next `Continue` and after `Close`.
 It goes away when a move succeeds, when the other machine answers, or when the registry names another machine as the owner.
 If the answer says that the other machine owns the project, the row shows the texts above instead.
 If the answer says that it does not, a later `Continue` that fails in an earlier step does not bring the sentence back.
 The page knows this only while it is open, because the state file has only the last run.
 
-**The list of machines.** When a later read of `GET /machines` fails, the page keeps the list that it had. So each row, its steps and its texts stay.
+**The list of machines.** When a later read of `GET /machines` fails, the page keeps the list that it had. So the controls of each row stay.
 The page then asks each machine of that list for its projects, as after a good read.
-When the first read fails, the page has no list, and the rows have no control for a move.
+When the first read fails, the page has no list, and the rows have no control that needs one. The report, the steps and `Continue` do not
+need it (12.96, point 9).
 
 **Names.** In the desktop half, each lookup by the slug of a project or of a client is a `Map`.
 A plain object already has a member `constructor`.
@@ -12131,20 +12291,10 @@ The `Machine` field uses its row for width, not height. The `Bring to this machi
 The page uses theme colors and labels each control. It treats replies as text, not HTML.
 
 **Tests.** In `tests/test_projects_plugin.py`, `DashboardOwner` checks the cells and lines with and without a saved machine.
-`DesktopHalf` uses Node and the fake SDK. It checks the rows, choices, preview texts and refusals.
+`DesktopHalf` uses Node and the fake SDK. Its block "Contract 12.92" checks the rows, choices, preview texts and refusals.
 It checks cancellation, double clicks, the steps, a reload and the last status request.
-It checks `Continue` after a reload when `take` already names this machine as the owner.
-In both directions it checks the report and the two owners when `Continue` fails in `inspect` after a stop in `release`.
-It checks that `Close` lets the operator choose another machine after `push` but not after `release`.
-It checks the sentence on two owners after `Close` in `release`.
+It checks both directions, the restart order, and the two texts of the question on the owner.
 It checks a refusal that names a branch with `aborted`, and a new refusal behind the file of an older run.
-It checks that a failed return trip loads the registry again and keeps its report in the row of this machine.
-It checks each failure, a stop, a second failure, both directions, restart order, two owners and a machine that does not answer.
-It checks the order of the two texts and the open question on the owner.
-In both directions it checks a stop in `release`, then a `Continue` that fails while the other machine does not answer.
-There it checks what keeps the sentence on two owners and what ends it.
-In both directions it holds back the answer after a stop. A report from before the stop does not hide the sentence.
-The line below the table is not there during that time. Then it checks an answer that names the other machine as an owner, and one that does not.
-In both directions it checks a later `GET /machines` that fails: the steps of a move that runs stay, and so does the sentence on two owners.
-It checks that a first `GET /machines` that fails gives no control for a move.
+It checks that `Close` lets the operator choose another machine after `push`.
 It checks a move and the choice of an owner for `constructor`, `toString` and `__proto__`, with and without a warning.
+Section 12.96 lists the tests of the states, the answers on the owners, and the list of machines.

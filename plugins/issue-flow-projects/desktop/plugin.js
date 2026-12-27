@@ -123,27 +123,32 @@ function show(value) {
 }
 
 // What `call` rejects with: Error("<status>: <body>"), the body being {"detail": "<one line>"} (ctx.rest throws
-// that, and the RPC transport builds the same). The Electron bridge may wrap that in its own prefix; a request
-// that ran out of time is an abort.
-function messageOf(error, ms) {
-  const raw = String((error && error.message) || error || 'unknown error')
+// that, and the RPC transport builds the same). The Electron bridge may wrap that in its own prefix.
+// `detail` is null for an error that is no answer of the backend.
+function answerIn(raw) {
   const cut = raw.replace(/^Error invoking remote method '[^']*':\s*/, '').replace(/^(Error:\s*)+/, '')
   const body = cut.replace(/^\d{3}:\s*/, '')
-  let text = body
-  let answered = false
+  let detail = null
   try {
     const parsed = JSON.parse(body)
-    if (parsed && typeof parsed.detail === 'string') text = parsed.detail
-    else if (parsed && Array.isArray(parsed.detail)) text = parsed.detail.map(d => (d && d.msg) || String(d)).join('; ')
-    answered = body !== cut && text !== body
+    if (parsed && typeof parsed.detail === 'string') detail = parsed.detail
+    else if (parsed && Array.isArray(parsed.detail)) detail = parsed.detail.map(d => (d && d.msg) || String(d)).join('; ')
   } catch (ignored) {
     /* not JSON: show it as it is */
   }
+  return { status: body === cut ? 0 : Number(cut.slice(0, 3)), body, detail }
+}
+
+// The text for an error of `call`. A request that ran out of time is an abort.
+function messageOf(error, ms) {
+  const raw = String((error && error.message) || error || 'unknown error')
+  const { status, body, detail } = answerIn(raw)
+  let text = detail === null ? body : detail
   // An answer of the backend can hold the word "aborted", for example in the name of a branch.
-  if (!answered && ((error && error.name === 'AbortError') || /\baborted\b/i.test(raw))) {
+  if (!(status && detail !== null) && ((error && error.name === 'AbortError') || /\baborted\b/i.test(raw))) {
     return 'No answer within ' + Math.round((ms || QUICK_MS) / 1000) + ' seconds. The request may still be running on the host: reload the page in a while.'
   }
-  if (/^404\b/.test(cut) && /not found/i.test(text) && !/slug/.test(text)) {
+  if (status === 404 && /not found/i.test(text) && !/slug/.test(text)) {
     text += '\nThe backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
   }
   return text
@@ -1956,12 +1961,104 @@ function SpecView({ project, idea, api, pmProfile, session, onReloadSession, onC
 }
 
 const machineName = id => id === 'local' ? 'this machine' : id
-const owns = (report, slug) => report.projects.some(p => p.slug === slug && p.owned)
+const otherMachine = move => move.to === 'local' ? move.from : move.to
+const hasEnded = move => !!move && (move.state === 'failed' || move.state === 'stopped')
 const TWO_OWNERS = 'Both machines count as owner now. Continue soon, so that only one PM works.'
 const moveStyle = { ...S.box, minWidth: 0, maxWidth: 'min(65ch, 75vw)', overflowWrap: 'anywhere' }
+const plainStyle = { maxWidth: moveStyle.maxWidth, overflowWrap: 'anywhere' }
+
+// What a row says and offers about its machines: the table of contract 12.96, and the only place that decides it.
+//   owner      the owner in the row
+//   move       the last move as the page knows it (useMoves), or undefined
+//   released   the other machine of a move that this page saw end in release, until that machine denies the owner
+//   answers    machine -> whether it counts as owner. A silent machine is not in the map
+//   machines   the saved machines, or null when the page has no list
+// `report` is the panel. Each of `says` is a sentence; `on` and `here` name the machine of its two controls.
+function moveView({ slug, owner, move, released, answers, machines }) {
+  const view = { report: null, reopen: false, usual: '', says: [] }
+  const local = owner === 'local'
+  const saved = id => (machines || []).some(m => m.id === id)
+  const say = (text, controls) => { view.says.push({ text, ...controls }) }
+  if (!local && machines && !saved(owner)) {
+    say(`This machine cannot reach ${owner}, so the move must start there.`)
+    return view
+  }
+  const { state, step, from, to, hidden } = move || {}
+  if (state === 'running') {
+    view.report = { kind: 'running' }
+    return view
+  }
+  if (state === 'done' && move.result && to === owner && !hidden) {
+    view.report = { kind: 'done' }
+    return view
+  }
+  if (state === 'unknown') say('The state of the last move is not known.')
+  const ended = hasEnded(move)
+  const owners = [...answers].filter(([id, owned]) => owned && id !== owner).map(([id]) => id)
+  const twins = (controls = () => ({})) => owners.forEach(id =>
+    say(`${id} has this project, too, and both count as owner. Two PMs can work on it.`, controls(id)))
+  const source = machineName(from), target = machineName(to)
+  const texts = new Map([
+    ['inspect', 'This run changed nothing.'],
+    ['push', local && to === 'local' ? 'This run changed no owner. Some branches can be on GitHub already.'
+      : `The project still runs on ${source}. Some branches can be on GitHub already.`],
+    ['take', `The project still runs on ${source}. ${target} can have a part of it.`]
+  ])
+
+  if (local) {
+    const other = ended ? otherMachine(move) : ''
+    // take writes the owner here at its end, and release takes it from the other machine at its end.
+    const late = ended && (step === 'release' || (step === 'take' && to === 'local'))
+    const both = late && answers.get(other) !== false
+    if (ended && hidden) view.reopen = true
+    if (ended && !hidden) {
+      const alone = owners.length ? '' : `${other} does not count as owner now, so only this machine does.`
+      view.report = { kind: 'ended', text: both ? TWO_OWNERS : late ? alone : texts.get(step) }
+    }
+    if (both) {
+      if (hidden) say(TWO_OWNERS)
+      return view
+    }
+    if ((step === 'inspect' || step === 'push') && ended && released === other && !answers.has(other)) say(TWO_OWNERS)
+    twins(id => saved(id) ? { on: id, here: id } : {})
+    if (!view.report && machines && machines.length) view.usual = 'Move to another machine'
+    return view
+  }
+
+  if (ended && to === 'local' && from === owner && step !== 'release') {
+    if (!hidden) {
+      view.report = { kind: 'ended', text: texts.get(step) }
+      return view
+    }
+    view.reopen = true
+  }
+  // The process ended after it wrote the owner here and before it wrote its result.
+  if (state === 'stopped' && step === 'release' && to === owner && !hidden) {
+    view.report = { kind: 'lost' }
+    return view
+  }
+  if (answers.get(owner) === false) {
+    owners.forEach(id => say(`${owner} does not count as owner now. ${id} does.`, saved(id) ? { on: id } : {}))
+    if (!owners.length) {
+      say(`${owner} does not count as owner now, and no machine that answered does. No PM works on this project.`)
+      say(`To name this machine, run here: projects.py set --slug ${slug} --owner local`)
+    }
+    return view
+  }
+  if (answers.get(owner) && owners.length) {
+    twins()
+    say('First use Bring to this machine. Then this page can name one owner.')
+  }
+  if (saved(owner)) view.usual = 'Bring to this machine'
+  return view
+}
+
+const REPLACED = new Map([['client', 'client'], ['discordChannel', 'Discord channel'], ['notifyTarget', 'notify target']])
 
 function MovePreview({ answer }) {
-  const { slug, from, to, pushed, left, warnings } = answer
+  const { slug, from, to, pushed, left, warnings, replaces } = answer
+  const value = v => v === null || v === undefined ? 'no value' : v
+  const target = to === 'local' ? 'this machine' : to
   return div(S.group,
     div(S.title, `${slug} moves from ${machineName(from)} to ${machineName(to)}.`),
     div(null, pushed.length ? 'Branches that will be pushed: ' + pushed.join(', ') : 'No branch has to be pushed.'),
@@ -1971,208 +2068,343 @@ function MovePreview({ answer }) {
     ...left.dirty.map(d => div(S.mono, d.worktree + ': ' + d.files.join(', '))),
     left.detached.length ? div(null, 'Commits on no branch. They stay on the old machine:') : null,
     ...left.detached.map(d => div(S.mono, d.worktree + ': ' + d.commit)),
+    ...(replaces || []).map(r => h('div', { key: r.field },
+      `On ${target}, the ${REPLACED.get(r.field) || r.field} changes from ${value(r.old)} to ${value(r.new)}.`)),
     ...warnings.map(w => div(null, w)),
     div(S.quiet, 'The new machine gets a new board. A file such as .env is not copied.'))
 }
 
-function MoveReport({ status, run, close }) {
-  const { slug, step, state, message, result } = status
-  const from = machineName(status.from), to = machineName(status.to)
-  if (state === 'done') return div(moveStyle,
-    div(S.title, `${slug} runs on ${to} now.`),
-    ...result.warnings.map((text, i) => h('div', { key: i }, text)),
-    result.gateway.source ? div(null, `Restart the gateway of ${from}.`) : null,
-    result.gateway.target ? div(null, `Restart the gateway of ${to}.`) : null,
-    sbtn('Close', close))
-  const reasons = new Map([
-    ['inspect', 'This run changed nothing.'],
-    ['push', `The project still runs on ${from}. Some branches can be on GitHub already.`],
-    ['take', `The project still runs on ${from}. ${to} can have a part of it.`],
-    ['release', TWO_OWNERS]
-  ])
-  const current = [...reasons.keys()].indexOf(step)
-  const labels = ['Check both machines', 'Push the branches', 'Set up on the new machine', 'Hand over']
+function MoveReport({ report, move, run, close }) {
+  const { slug, step, state, message, result, at, lost } = move
+  const from = machineName(move.from), to = machineName(move.to)
+  const restart = name => div(null, `Restart the gateway of ${name}.`)
+  if (report.kind === 'lost') return div(moveStyle,
+    div(S.title, `The project runs on ${to}. The report of the move was lost.`), restart(from), restart(to),
+    div(S.row, sbtn('Close', close)))
+  if (report.kind === 'done') {
+    const gateway = result.gateway || {}
+    return div(moveStyle,
+      div(S.title, `${slug} runs on ${to} now.`),
+      at ? div(S.quiet, `Finished at ${at}.`) : null,
+      ...(result.warnings || []).map((text, i) => h('div', { key: i }, text)),
+      gateway.source ? restart(from) : null,
+      gateway.target ? restart(to) : null,
+      div(S.row, sbtn('Close', close)))
+  }
+  const steps = [['inspect', 'Check both machines'], ['push', 'Push the branches'], ['take', 'Set up on the new machine'], ['release', 'Hand over']]
+  const current = steps.findIndex(([name]) => name === step)
   return div(moveStyle,
-    h('div', { role: 'status' }, ...labels.map((label, i) => h('div', { key: label, style: i === current ? S.title : S.quiet },
+    h('div', { role: 'status' }, ...steps.map(([name, label], i) => h('div', { key: name, style: i === current ? S.title : S.quiet },
       label + ': ' + (i < current ? 'done' : i === current ? state : 'waiting')))),
     message ? div(S.text, message) : null,
-    state === 'running' ? div(S.quiet, 'This can take minutes. You can close this page; the move goes on.') : div(S.group,
-      div(null, reasons.get(step)),
+    report.kind === 'running' && lost ? h('div', { role: 'status' }, 'The connection was lost. The move can still run.') : null,
+    report.kind === 'running' ? div(S.quiet, 'This can take minutes. You can close this page; the move goes on.') : div(S.group,
+      report.text ? div(null, report.text) : null,
       div(S.quiet, 'There is no way back from here. To undo a finished move, move the project again.'),
-      div(S.row, btn('Continue', () => run(status)), sbtn('Close', close))))
+      div(S.row, btn('Continue', () => run(move)), sbtn('Close', close))))
 }
 
-// The owner can change while the POST is open. Keep the answer above both kinds of row.
-function useMoves(api, load, alive) {
-  // Each lookup by slug is a Map: a plain object already has a member `constructor`, and that is a valid slug.
+// The detail when a route refused the request, or null when the request got no answer of its route.
+// The backend answers 410 for a request that a restart of the gateway ended. The route can still have run.
+function refusalOf(error) {
+  if (error && error.unread) return null
+  const { status, detail } = answerIn(String((error && error.message) || error || ''))
+  return detail === null || !status || status === 410 ? null : detail
+}
+
+// The step of a failure. projects.py names each step but `inspect` in its text.
+function stepOf(refusal, last) {
+  const named = /^projects\.py: step (push|take|release) failed on the /.exec(refusal)
+  return named ? named[1] : refusal.startsWith('projects.py: ') ? 'inspect' : last
+}
+
+const START_READS = 3 // so many answers in a row with the state from before a lost request mean that the move did not start
+// Two states of the file are the same run when this is equal. `at` alone has only seconds.
+const fileKey = file => [file.state, file.step, file.startedAt, file.at, file.message].join('|')
+
+// The moves and the owners of the page. The owner of a row can change during a request, so this is kept above the rows.
+// registry: { owner(slug), name(slug, owner), again() }: read and change the owner that the page shows, and read the registry again.
+//
+// A move in `states` is the state file of projects.py (contract 12.91) with these fields of the page:
+//   key       the state of the file that this move stands on
+//   since     the time (`clock`) when the page first saw the end of the move. An older answer on the owners does not count
+//   posting   the request of this page that still waits for its answer
+//   unsure    that request was lost, so the move can have started or not; `misses` counts the answers without a change
+//   lost      the last request had no answer
+//   refused   the end comes from the answer to the request, and `fresh` the same for a success
+//   hidden    the operator closed the report
+// Each lookup by slug is a Map: a plain object already has a member `constructor`, and that is a valid slug.
+function useMoves(api, load, alive, registry) {
   const [states, setStates] = useState(new Map())
   const latest = useRef(new Map())
-  // Slug -> the other machine of a move that failed or stopped in release. The state file keeps only the last run.
+  const clock = useRef(0)
   const [released, setReleased] = useState(new Map())
+  const [notes, setNotes] = useState(new Map())
+  const [machines, setMachines] = useState(null)
+  const list = useRef(null)
+  const [answers, setAnswers] = useState([])
+  const asks = useRef(new Map())
+
+  function save(slug, move) {
+    latest.current.set(slug, move)
+    setStates(old => new Map(old).set(slug, move))
+  }
   const forget = gone => setReleased(old => new Map([...old].filter(([slug, other]) => !gone(slug, other))))
-  function save(slug, status) {
-    const ran = ['failed', 'stopped'].includes(status.state)
-    const other = status.to === 'local' ? status.from : status.to
-    const ended = latest.current.get(slug)?.state === 'running' && ran
-    latest.current.set(slug, status)
-    setStates(old => new Map(old).set(slug, status))
-    if (ran && status.step === 'release') setReleased(old => new Map(old).set(slug, other))
-    if (ended) {
-      readReport(other)
-      load() // take can have changed the owner here
+  function noteOwners(slug, move) {
+    if (move.state === 'done') forget(s => s === slug)
+    else if (hasEnded(move) && move.step === 'release') setReleased(old => new Map(old).set(slug, otherMachine(move)))
+  }
+  // The owner that the end of a move proves: take is done before release starts, and release writes the last owner.
+  const provenOwner = move => move.state === 'done' || (move.step === 'release' && move.to === 'local') ? move.to : null
+  // `live`: this page saw the move run.
+  function end(slug, move, live) {
+    save(slug, { ...move, since: ++clock.current })
+    noteOwners(slug, move)
+    ask(otherMachine(move), true)
+    if (live) {
+      if (provenOwner(move)) registry.name(slug, provenOwner(move))
+      load() // this asks each machine again, too
+      return
     }
+    // The older answers of the other machines do not count for this row either.
+    for (const { id } of list.current || []) if (id !== otherMachine(move)) ask(id, true)
+    // The registry can be older than this end, for example when another window moved the project.
+    const owner = registry.owner(slug)
+    const doubt = move.state === 'done' ? move.to !== owner : move.step === 'release' || (move.step === 'take' && move.to === 'local' && owner !== 'local')
+    if (doubt) registry.again()
   }
-  function finish(slug, result) {
-    forget(s => s === slug)
-    save(slug, { slug, state: 'done', from: result.from, to: result.to, result })
-    load()
-  }
-  async function read(slug, current) {
+
+  async function read(slug, current, own) {
     const before = latest.current.get(slug)
     const valid = () => current() && alive.current && latest.current.get(slug) === before
-    const keepRefusal = at => save(slug, { ...before, state: 'failed', message: before.refusal, at })
+    let file
     try {
-      const status = await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/transfer', undefined, LIST_MS)
-      if (!valid()) return
-      if (status.state === 'done') forget(s => s === slug) // another client can finish the move
-      const ran = status.state === 'failed' || status.state === 'stopped'
-      const running = before?.state === 'running'
-      // Until the POST writes its first step, the file can still describe the previous run.
-      if (before?.sending && status.state !== 'running') save(slug, { ...before })
-      else if (status.state === 'running') save(slug, { ...status, sending: before?.sending })
-      // A POST that is refused before its first step leaves the file as it was.
-      else if (before?.refusal && (status.at === before.at || (running && !ran))) keepRefusal(status.at)
-      else if (status.state === 'done' && running) finish(slug, status.result)
-      else if (ran) save(slug, { ...status, hidden: before?.hidden && status.at === before.at && status.state === before.state })
-      else if (before?.state !== 'done') save(slug, { state: 'none' })
+      file = await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/transfer', undefined, LIST_MS)
     } catch (e) {
       if (!valid()) return
-      if (before?.refusal) keepRefusal(before.at)
-      else save(slug, { ...before, message: messageOf(e, LIST_MS) })
+      const refusal = refusalOf(e)
+      if (before?.state === 'running') save(slug, { ...before, lost: refusal === null, message: refusal })
+      else if (!before) save(slug, { state: 'unknown' })
+      return
     }
+    if (!valid()) return
+    const key = fileKey(file), since = before?.since
+    if (file.state === 'running') {
+      save(slug, { ...file, key, since, posting: before?.posting })
+      return
+    }
+    // Until this page has the answer to its request, the file can still describe an older run.
+    if (before?.posting) {
+      save(slug, { ...before, lost: false, message: null })
+      return
+    }
+    if (before?.unsure && (key === before.key || file.state === 'none')) {
+      const misses = before.misses + 1
+      save(slug, misses < START_READS ? { ...before, misses, lost: false, message: null }
+        : { ...before, unsure: false, lost: false, state: 'failed', step: 'inspect', message: 'The move did not start.' })
+      return
+    }
+    if (before && key === before.key) return
+    if (before?.fresh) {
+      const done = file.state === 'done'
+      save(slug, { ...before, key, fresh: false, at: done ? file.at : before.at })
+      if (done && before.hidden) api.closedMoves.set(slug, file.at)
+      return
+    }
+    // A request that was refused before its first step wrote no file. Without a known state from before it, only the
+    // text says whose file this is.
+    if (own && before.key === undefined && !(hasEnded(file) && before.message.includes(file.message))) {
+      save(slug, { ...before, key })
+      return
+    }
+    if (file.state === 'none') {
+      save(slug, { ...file, key, since })
+      return
+    }
+    const live = own || before?.state === 'running'
+    const hidden = !live && !!file.at && api.closedMoves.get(slug) === file.at
+    // The answer to the request was this end already, so the page has asked the other machine again.
+    if (hidden || (own && hasEnded(file))) {
+      save(slug, { ...file, key, hidden, since })
+      noteOwners(slug, file)
+      if (own && provenOwner(file)) registry.name(slug, provenOwner(file))
+    } else end(slug, { ...file, key }, live)
   }
-  async function run(plan) {
-    const { slug, from, to } = plan
+
+  async function run({ slug, from, to }) {
     const previous = latest.current.get(slug)
     if (previous?.state === 'running') return
-    // This run can drop the report. So an answer that already denies the owner must end the state with two owners now.
-    forget((s, other) => s === slug && reports.some(r => r.ok && r.machine === other && !owns(r, slug)))
-    const sending = { at: previous?.at }
-    save(slug, { slug, from, to, state: 'running', step: 'inspect', sending })
-    const current = () => alive.current && latest.current.get(slug)?.sending === sending
+    const posting = {}
+    setNotes(old => new Map([...old].filter(([s]) => s !== slug)))
+    save(slug, { slug, from, to, state: 'running', step: 'inspect', key: previous?.key, at: previous?.at, since: previous?.since, posting })
+    const mine = () => alive.current && latest.current.get(slug)?.posting === posting
     const body = to === 'local' ? { from } : { to }
     try {
       const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', { ...body, dryRun: false }, 5420000)
-      if (current()) finish(slug, result)
+      if (!mine()) return
+      end(slug, { slug, from, to, state: 'done', result, key: latest.current.get(slug).key, fresh: true }, true)
+      read(slug, () => true) // the answer has no time, but the file has
     } catch (e) {
-      if (!current()) return
-      // `at` is the time of the file before the POST. The file has another one when this run wrote it.
-      save(slug, { ...latest.current.get(slug), sending: null, at: sending.at, refusal: messageOf(e, 5420000) })
-      read(slug, () => true)
+      if (!mine()) return
+      const now = { ...latest.current.get(slug), posting: null }
+      const refusal = refusalOf(e)
+      if (refusal === null) {
+        save(slug, { ...now, lost: true, unsure: true, misses: 0 })
+        return
+      }
+      end(slug, { ...now, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, lost: false }, true)
+      read(slug, () => true, true)
     }
   }
-  const [reports, setReports] = useState([])
-  const requests = useRef(new Map())
-  function clearReports() {
-    requests.current.clear()
-    setReports([])
+
+  function hide(slug, hidden) {
+    const move = latest.current.get(slug)
+    save(slug, { ...move, hidden })
+    if (move.at) api.closedMoves.set(slug, hidden ? move.at : null)
+    // A success from the answer to the request has no time yet. The change above also dropped the read that runs.
+    else if (move.fresh) read(slug, () => true)
   }
-  async function readReport(id) {
-    // A report from before a stop says nothing about the owners after it. Until the next answer the machine is silent.
-    setReports(old => old.filter(r => r.machine !== id))
-    // A reply from before take must not replace the new owner list.
-    const request = api.call('GET', '/machines/' + encodeURIComponent(id) + '/projects', undefined, LIST_MS)
-    requests.current.set(id, request)
-    const report = await request.catch(() => ({ machine: id, ok: false }))
-    if (alive.current && requests.current.get(id) === request) {
-      setReports(old => [...old.filter(r => r.machine !== id), report])
-      if (report.ok) forget((slug, other) => other === id && !owns(report, slug))
+
+  // Ask a machine which projects it owns. `again`: after the end of a move. Such requests to one machine wait for each other,
+  // so many projects with an old move do not open many connections at once.
+  async function ask(id, again) {
+    const silent = { machine: id, ok: false, owned: new Set() }
+    if (list.current && !list.current.some(m => m.id === id)) return silent
+    const open = asks.current.get(id)
+    if (again && open?.again) {
+      open.more = true
+      return silent
     }
+    const request = { again }
+    const asked = ++clock.current
+    asks.current.set(id, request)
+    // The line under the table is about a read that failed, not about one that runs.
+    setAnswers(old => old.filter(a => a.ok || a.machine !== id))
+    const reply = await api.call('GET', '/machines/' + encodeURIComponent(id) + '/projects', undefined, LIST_MS).catch(() => null)
+    const answer = { ...silent, ok: !!(reply && reply.ok), asked }
+    if (answer.ok) answer.owned = new Set(reply.projects.filter(p => p.owned).map(p => p.slug))
+    if (!alive.current || asks.current.get(id) !== request) return answer
+    asks.current.delete(id)
+    setAnswers(old => [...old.filter(a => a.machine !== id), answer])
+    if (answer.ok) forget((slug, other) => other === id && !answer.owned.has(slug) && asked > (latest.current.get(slug)?.since || 0))
+    if (request.more) ask(id, true)
+    return answer
   }
-  // An owner that the registry names later, for example after `set --owner`, ends the state with two owners.
-  function checkOwners(projects) {
-    forget(slug => projects.some(p => p.slug === slug && p.owner && p.owner !== 'local'))
+  function askAll(saved) {
+    if (saved) {
+      list.current = saved
+      setMachines(saved)
+      setAnswers(old => old.filter(a => saved.some(m => m.id === a.machine)))
+    }
+    for (const { id } of list.current || []) ask(id)
   }
-  // Both machines counted as owner after release, and the other one has not answered since.
-  function stillTwo(slug) {
-    const status = states.get(slug)
-    const inReport = status?.step === 'release' && ['failed', 'stopped'].includes(status.state)
-    return released.has(slug) && !inReport && !reports.some(r => r.ok && r.machine === released.get(slug))
-  }
-  const [warnings, setWarnings] = useState(new Map())
+
+  // Name another owner. The text says why nothing changed, or is '' after a change.
   async function nameOwner(slug, owner) {
+    const answer = await ask(owner)
+    if (!answer.ok) return `${owner} did not answer, so nothing changed here.`
+    if (!answer.owned.has(slug)) return `${owner} does not count as owner now, so nothing changed here.`
     const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/owner', { owner }, 620000)
-    if (!alive.current) return
-    setWarnings(old => new Map(old).set(slug, result.warnings || []))
+    if (!alive.current) return ''
+    setNotes(old => new Map(old).set(slug, [...(result.warnings || []), ...(result.gateway ? ['Restart the gateway of this machine.'] : [])]))
+    registry.name(slug, owner)
     load()
+    return ''
   }
-  return { states, save, read, run, reports, clearReports, readReport, warnings, nameOwner, checkOwners, stillTwo }
+
+  // The registry names another owner, for example after `set --owner`: this machine does not count as owner any more.
+  const checkOwners = projects => forget(slug => projects.some(p => p.slug === slug && p.owner && p.owner !== 'local'))
+  function viewOf({ slug, owner }) {
+    const move = states.get(slug)
+    const counted = answers.filter(a => a.ok && a.asked > (move?.since || 0)).map(a => [a.machine, a.owned.has(slug)])
+    return moveView({ slug, owner: owner || 'local', move, released: released.get(slug), answers: new Map(counted), machines })
+  }
+  return { states, notes, machines, answers, read, run, hide, askAll, nameOwner, checkOwners, viewOf }
 }
 
-function LocalMove({ project, api, machines, moves, active }) {
-  const { slug } = project
-  const [choice, choose] = useState('')
+// Read the last move of a row when the tab appears and on Refresh, and every three seconds while it runs.
+function useLastMove(slug, moves, api, active, stamp) {
+  const move = moves.states.get(slug)
+  const running = move?.state === 'running'
+  useEffect(() => {
+    if (!active || running) return
+    let current = true
+    moves.read(slug, () => current)
+    return () => { current = false }
+  }, [active, slug, stamp])
+  useEffect(() => {
+    if (!active || !running) return
+    let current = true
+    const cancel = api.delay(() => moves.read(slug, () => current), 3000)
+    return () => { current = false; cancel() }
+  }, [active, slug, move])
+}
+
+const showsMove = (view, notes) => !!(view.report || view.reopen || view.usual || view.says.length || (notes && notes.length))
+
+function MoveBlock({ project, api, moves, view, style }) {
+  const { slug, owner } = project
+  const [open, setOpen] = useState(null) // { kind: 'move' | 'take' | 'name', machine }
+  const [notice, setNotice] = useState('')
+  const running = !!view.report && view.report.kind === 'running'
+  useEffect(() => { if (running) setOpen(null) }, [running])
+  const start = (kind, machine) => { setNotice(''); setOpen({ kind, machine }) }
+  const stop = text => { setOpen(null); setNotice(text || '') }
+  const run = plan => { stop(); moves.run(plan) }
+  const shown = !open || running ? null
+    : open.kind === 'name' ? (view.says.some(s => s.on === open.machine) ? open : null)
+      : open.kind === 'move' ? (view.usual ? open : null) : open
+  const move = moves.states.get(slug)
+  return div(style,
+    view.report && !shown ? h(MoveReport, { report: view.report, move, run, close: () => { setNotice(''); moves.hide(slug, true) } }) : null,
+    ...view.says.map(({ text, on, here }) => h('div', { key: text, style: on || here ? moveStyle : plainStyle },
+      div(on || here ? S.title : null, text),
+      !shown && (on || here) ? div(S.row,
+        on ? sbtn(`It runs on ${on}`, () => start('name', on)) : null,
+        here ? sbtn('It runs here', () => start('take', here)) : null) : null)),
+    ...(moves.notes.get(slug) || []).map((text, i) => h('div', { key: 'note' + i, style: plainStyle }, text)),
+    notice ? h('div', { role: 'status', style: plainStyle }, notice) : null,
+    shown ? (shown.kind === 'name'
+      ? h(OwnerQuestion, { key: 'name:' + shown.machine, slug, machine: shown.machine, moves, close: stop })
+      : h(MoveForm, { key: shown.kind + ':' + shown.machine, slug, take: shown.kind === 'take', api, run, close: stop, machines: moves.machines || [],
+        source: shown.kind === 'take' ? shown.machine : owner && owner !== 'local' ? owner : '' }))
+      : view.reopen || view.usual ? div(S.row,
+        view.reopen ? sbtn('The move stopped. Show it', () => { setNotice(''); moves.hide(slug, false) }) : null,
+        view.usual ? sbtn(view.usual, () => start('move', '')) : null) : null)
+}
+
+function OwnerQuestion({ slug, machine, moves, close }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef(false)
-  const status = moves.states.get(slug)
-  const covered = status?.state === 'running' || (status?.step === 'release' && ['failed', 'stopped'].includes(status.state))
-  const owners = covered ? [] : moves.reports.filter(r => r.ok && owns(r, slug))
   async function confirm() {
     if (pending.current) return
     pending.current = true
     setSaving(true)
     setError('')
     try {
-      await moves.nameOwner(slug, choice)
+      close(await moves.nameOwner(slug, machine))
     } catch (e) {
       pending.current = false
       setSaving(false)
       setError(messageOf(e, 620000))
     }
   }
-  const asking = owners.some(r => r.machine === choice)
-  return div(S.group,
-    asking ? null : h(MovePanel, { project, api, machines, moves, active }),
-    moves.stillTwo(slug) ? div({ maxWidth: moveStyle.maxWidth }, TWO_OWNERS) : null,
-    owners.map(({ machine }) => h('div', { key: machine, style: moveStyle },
-      div(S.title, `${machine} has this project, too, and both count as owner. Two PMs can work on it.`),
-      asking ? null : sbtn(`It runs on ${machine}`, () => { setError(''); choose(machine) }),
-      div(S.quiet, `When it runs here, move it from ${machine} to this machine: name ${machine} first, then use Bring to this machine.`))),
-    asking ? div(moveStyle,
-      div(S.title, `Name ${choice} as the owner of ${slug}? This machine then only shows it.`),
-      h(ErrorBox, { text: error }),
-      div(S.row, btn('Confirm', confirm, saving), sbtn('Cancel', () => choose(''), saving))) : null)
+  return div(moveStyle,
+    div(S.title, `Name ${machine} as the owner of ${slug}? This machine then only shows it.`),
+    h(ErrorBox, { text: error }),
+    div(S.row, btn('Confirm', confirm, saving), sbtn('Cancel', () => close(), saving)))
 }
 
-function MovePanel({ project, api, machines, moves, active }) {
-  const { slug, owner } = project
-  const remote = owner && owner !== 'local'
+// The preview of a move and its question. `source`: the other machine for a move to this one, or '' for a choice of the target.
+// `take`: both machines count as owner, and this one keeps the project. The preview then starts at once.
+function MoveForm({ slug, source, take, machines, api, run, close }) {
   const [picked, pick] = useState('')
-  const [phase, setPhase] = useState('closed')
+  const [phase, setPhase] = useState('choose')
   const [answer, setAnswer] = useState(null)
   const [error, setError] = useState('')
   const pending = useRef(false)
-  const status = moves.states.get(slug)
-  const reachable = !remote || machines.some(m => m.id === owner)
-  const visible = active && reachable && machines.length > 0
-  useEffect(() => {
-    if (!visible || status?.state === 'running') return
-    let current = true
-    moves.read(slug, () => current)
-    return () => { current = false }
-  }, [visible, slug])
-  useEffect(() => {
-    if (!visible || status?.state !== 'running') return
-    let current = true
-    const cancel = api.delay(() => moves.read(slug, () => current), 3000)
-    return () => { current = false; cancel() }
-  }, [visible, slug, status])
-  if (!reachable) {
-    return div(S.quiet, `This machine cannot reach ${owner}, so the move must start there.`)
-  }
-  if (!machines.length) return null
-  const target = machines.some(m => m.id === picked) ? picked : machines[0].id
+  const target = machines.some(m => m.id === picked) || !machines.length ? picked : machines[0].id
   function reset(next) {
     setAnswer(null)
     setError('')
@@ -2182,43 +2414,32 @@ function MovePanel({ project, api, machines, moves, active }) {
     if (pending.current) return
     pending.current = true
     reset('checking')
-    const body = remote ? { from: owner } : { to: target }
+    const body = source ? { from: source } : { to: target }
     api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', { ...body, dryRun: true }, 2020000).then(
       setAnswer, e => setError(messageOf(e, 2020000))
     ).then(() => { pending.current = false; setPhase('preview') })
   }
-  // On a return trip, take can write the local owner before release starts.
-  // A manual choice of a remote owner must still allow Bring to this machine.
-  const localTarget = !remote && status?.to === 'local'
-  const retry = ['failed', 'stopped'].includes(status?.state) && (status.from === (owner || 'local') || localTarget)
-  if ((status?.state === 'done' || status?.state === 'running' || retry) && !status.hidden) {
-    return h(MoveReport, { status, run: moves.run, close: () => {
-      reset('closed')
-      moves.save(slug, { ...status, hidden: true })
-    } })
-  }
-  if (phase === 'closed') return div(S.row,
-    retry && status.step === 'release' ? div({ maxWidth: moveStyle.maxWidth }, TWO_OWNERS) : null,
-    retry ? sbtn('The move stopped. Show it', () => moves.save(slug, { ...status, hidden: false })) : null,
-    retry && status.step === 'release' ? null :
-      sbtn(remote ? 'Bring to this machine' : 'Move to another machine', () => reset('choose')))
+  useEffect(() => { if (take) preview() }, [])
   const checking = phase === 'checking'
   return div(moveStyle,
-    !remote && machines.length > 1 && phase !== 'question' ? div(S.fields,
+    !source && machines.length > 1 && phase !== 'question' ? div(S.fields,
       h(Choice, { id: 'ifp-move-' + slug, label: 'Machine', value: target, disabled: checking,
         onChange: id => { pick(id); reset('choose') }, options: machines.map(m => ({ value: m.id, label: m.label })) })) : null,
     h(ErrorBox, { text: error }),
     answer ? h(MovePreview, { answer }) : null,
     phase === 'question' ? div(null,
-      div(S.title, `Move ${slug} to ${machineName(answer.to)}? The PM there takes over.`),
-      div(S.row, btn('Confirm', () => { reset('closed'); moves.run(answer) }), sbtn('Cancel', () => setPhase('preview')))) :
+      div(S.title, take ? `Take ${slug} from ${source}? Only this machine then counts as owner.`
+        : `Move ${slug} to ${machineName(answer.to)}? The PM there takes over.`),
+      div(S.row, btn('Confirm', () => run(answer)), sbtn('Cancel', () => setPhase('preview')))) :
       div(S.row, answer ? btn('Move the project', () => setPhase('question')) : null,
         sbtn(checking ? 'Checking' : phase === 'preview' ? 'Check again' : 'Show what will happen', preview, checking),
-        sbtn('Close', () => reset('closed'), checking)))
+        sbtn('Close', () => close(), checking)))
 }
 
-function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, onChanged, machines, moves, active }) {
-  const moving = moves.states.get(project.slug)?.state === 'running'
+function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, onChanged, moves, active, moveStamp }) {
+  useLastMove(project.slug, moves, api, active, moveStamp)
+  const view = moves.viewOf(project)
+  const moving = !!view.report && view.report.kind === 'running'
   const { call } = api
   const p = project
   const forge = p.forge || {}
@@ -2327,7 +2548,7 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
         h(ErrorBox, { text: error })
       )
     ),
-    machines.length ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(LocalMove, { project, api, machines, moves, active }))) : null,
+    showsMove(view, moves.notes.get(p.slug)) ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(MoveBlock, { project, api, moves, view, style: S.group }))) : null,
     moving || nextStepKind(p) === 'configured'
       ? null
       : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
@@ -2404,8 +2625,10 @@ function ParkedCard({ card, slug, api, onSend, onSent }) {
     h(ErrorBox, { text: error }))
 }
 
-function RemotePanel({ project, api, active, stamp, machines, moves }) {
-  const moving = moves.states.get(project.slug)?.state === 'running'
+function RemotePanel({ project, api, active, stamp, moves, moveStamp }) {
+  useLastMove(project.slug, moves, api, active, moveStamp)
+  const view = moves.viewOf(project)
+  const moving = !!view.report && view.report.kind === 'running'
   const [specOpen, setSpecOpen] = useState(false)
   const { slug, owner, state, forge } = project
   const [report, setReport] = useState(null)
@@ -2448,9 +2671,7 @@ function RemotePanel({ project, api, active, stamp, machines, moves }) {
       !moving && state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
     div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
       span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
-    ...(moves.warnings.get(slug) || []).map((text, i) => h('div', { key: i }, text)),
-    machines ? h(MovePanel, { project, api, machines, moves, active }) : null,
-    moves.stillTwo(slug) ? div({ maxWidth: moveStyle.maxWidth }, TWO_OWNERS) : null,
+    showsMove(view, moves.notes.get(slug)) ? h(MoveBlock, { project, api, moves, view, style: { ...S.panel, gap: '8px' } }) : null,
     moving ? null : div(S.group,
     sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
     parked.length ? span(S.title, 'Waiting for you') : null,
@@ -2470,18 +2691,18 @@ function RemotePanel({ project, api, active, stamp, machines, moves }) {
     specOpen ? h(SpecView, { project, api, onClose: () => setSpecOpen(false) }) : null))
 }
 
-function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp, machines, moves }) {
+function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp, moves, moveStamp }) {
   const local = projects.filter(p => !p.owner || p.owner === 'local')
   const remote = projects.filter(p => p.owner && p.owner !== 'local')
   return div(
     S.box,
     span(S.title, client + ' (' + projects.length + ')'),
-    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp, machines, moves })),
+    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp, moves, moveStamp })),
     local.length ? div({ overflowX: 'auto' }, h(
       'table',
       { style: S.table },
       h('thead', null, h('tr', null, ...['Project', 'Repository', 'Board', 'Cards by status', 'Discord channel', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
-      h('tbody', null, ...local.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged, moves, active, machines: machines || [] })))
+      h('tbody', null, ...local.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged, moves, active, moveStamp })))
     )) : null
   )
 }
@@ -2790,6 +3011,7 @@ function ProjectsPage({ api }) {
   const [channelInfo, setChannelInfo] = useState({ names: {}, categories: {} }) // from GET /discord/channels; empty until (unless) it answers
   const channelsAsked = useRef(false)
   const generation = useRef(0)
+  const registryOpen = useRef(false) // a read of the registry runs
   const alive = useRef(true)
 
   // The ideas of the registry (no room state: each row asks for its own). Reloaded by Refresh, after an add and after a remove.
@@ -2830,9 +3052,11 @@ function ProjectsPage({ api }) {
       err => { if (current()) setSettingsError('Settings: ' + messageOf(err, QUICK_MS)) }
     )
     // First the registry alone (fast), then again with the card counts (one `hermes` call per board).
+    registryOpen.current = true
     call('GET', '/projects?cards=false', undefined, QUICK_MS)
       .then(quick => {
         if (!current()) return null
+        registryOpen.current = false
         setProjects(Array.isArray(quick && quick.projects) ? quick.projects : [])
         setRegistryStamp(mine)
         const counts = call('GET', '/projects?cards=true', undefined, LIST_MS)
@@ -2861,6 +3085,7 @@ function ProjectsPage({ api }) {
       })
       .catch(err => {
         if (!current()) return
+        registryOpen.current = false
         setCardsState('failed')
         setError(messageOf(err, QUICK_MS))
         setLoading(false)
@@ -2879,23 +3104,30 @@ function ProjectsPage({ api }) {
     return () => { alive.current = false }
   }, [load])
 
-  const [machines, setMachines] = useState(null)
-  const moves = useMoves(api, load, alive)
-  useEffect(() => { if (registryStamp) moves.checkOwners(projects) }, [registryStamp])
+  // The moves read and change the owner that the page shows. A registry that can be older than a move is read once more.
+  const shownOwners = useRef(new Map())
+  shownOwners.current = new Map((projects || []).map(p => [p.slug, p.owner || 'local']))
+  const doubted = useRef(false)
+  const moves = useMoves(api, load, alive, {
+    owner: slug => shownOwners.current.get(slug),
+    name: (slug, owner) => setProjects(old => old && old.map(p => p.slug === slug ? { ...p, owner } : p)),
+    again: () => { if (registryOpen.current) doubted.current = true; else load() }
+  })
+  const [moveStamp, setMoveStamp] = useState(0) // Refresh: each row reads the state of its last move again
+  useEffect(() => {
+    if (!registryStamp) return
+    moves.checkOwners(projects)
+    if (!doubted.current) return
+    doubted.current = false
+    load()
+  }, [registryStamp])
   useEffect(() => {
     if (tab !== 'projects' || !registryStamp) return
     let current = true
-    const ask = saved => { for (const { id } of saved) moves.readReport(id) }
-    moves.clearReports()
     api.call('GET', '/machines', undefined, LIST_MS).then(
-      data => {
-        if (!current) return
-        const saved = data.machines || []
-        setMachines(saved)
-        ask(saved)
-      },
-      // Without the older list the rows would lose their steps and the texts on two owners.
-      () => { if (current) ask(machines || []) })
+      data => { if (current) moves.askAll(data.machines || []) },
+      // Without the older list the rows would lose their controls.
+      () => { if (current) moves.askAll(null) })
     return () => { current = false }
   }, [tab, registryStamp])
   const groups = new Map() // a client can have the name of a member of every object, for example `constructor`
@@ -2973,7 +3205,7 @@ function ProjectsPage({ api }) {
         span(S.title, 'Projects'),
         div(
           S.row,
-          sbtn(loading ? 'Loading' : 'Refresh', load, loading),
+          sbtn(loading ? 'Loading' : 'Refresh', () => { setMoveStamp(n => n + 1); load() }, loading),
           selected ? sbtn('Show all projects', () => setSelected('')) : null,
           btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding)),
           span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board and can take up to a minute.')
@@ -3009,8 +3241,8 @@ function ProjectsPage({ api }) {
           : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
       ...names.map(client => h(ClientTable, { key: client, client, projects: groups.get(client), cardsState, channelNames: channelInfo.names, api, pmProfile,
-        active: tab === 'projects', stamp: registryStamp, machines, moves, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
-      ...moves.reports.filter(r => !r.ok).map(r => h('div', { key: r.machine, style: S.quiet },
+        active: tab === 'projects', stamp: registryStamp, moves, moveStamp, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
+      ...moves.answers.filter(r => !r.ok).map(r => h('div', { key: r.machine, style: S.quiet },
         `${r.machine} did not answer, so the page cannot say whether it has the same projects.`)),
       footOf(version) ? span(S.quiet, footOf(version)) : null
     ),
@@ -3064,7 +3296,10 @@ export default {
         }
         answer = await host.request(RPC_WAIT, { job: answer.job }, RPC_MS)
       }
-      if (!answer || answer.done !== true || typeof answer.status !== 'number') throw new Error('502: ' + JSON.stringify({ detail: 'the backend gave an answer this page cannot read' }))
+      if (!answer || answer.done !== true || typeof answer.status !== 'number') {
+        // `unread`: this is no answer of the route, so nobody knows what the route did.
+        throw Object.assign(new Error('502: ' + JSON.stringify({ detail: 'the backend gave an answer this page cannot read' })), { unread: true })
+      }
       if (answer.status >= 400) throw new Error(answer.status + ': ' + JSON.stringify(answer.body === undefined ? null : answer.body))
       return answer.body
     }
@@ -3148,7 +3383,32 @@ export default {
         return () => {}
       }
     }
-    const api = { call, copy, openChat, openPm, canOpenChat, listen, win, delay: (fn, ms) => ctx.setTimeout(fn, ms) }
+    // The `at` of the report that the operator closed, for each project. The storage keeps it over a reload. `here` keeps it
+    // until this page is closed, also when the storage fails. Pairs, because an object has members like `constructor` already.
+    const here = new Map()
+    const stored = () => {
+      try {
+        const pairs = ctx.storage.get('closedMoves', [])
+        return new Map(pairs.filter(pair => Array.isArray(pair) && pair.length === 2))
+      } catch (error) {
+        return new Map()
+      }
+    }
+    const closedMoves = {
+      get: slug => here.has(slug) ? here.get(slug) : stored().get(slug),
+      set: (slug, at) => {
+        here.set(slug, at)
+        const all = stored() // another window can have added its own
+        if (at) all.set(slug, at)
+        else all.delete(slug)
+        try {
+          ctx.storage.set('closedMoves', [...all])
+        } catch (error) {
+          /* `here` has it */
+        }
+      }
+    }
+    const api = { call, copy, openChat, openPm, canOpenChat, listen, win, closedMoves, delay: (fn, ms) => ctx.setTimeout(fn, ms) }
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: PAGE_PATH }, render: () => h(ProjectsPage, { api }) },
       { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PAGE_PATH, label: 'Projects', codicon: 'project' } }

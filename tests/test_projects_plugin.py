@@ -2177,12 +2177,21 @@ class DesktopHalf(unittest.TestCase):
         self.check_idea_challenger()
         self.check_transport()
         self.check_version()
+        self.check_move_table()
         self.assertEqual(self.sc["ownership"], {
             "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": ["Runs on this machine"]},
             "remote": {"buttons": ["Spec"], "next": False, "owner": ["Runs on thebeast"]},
         })
 
     # -- checks on the node run; each reads self.out / self.sc ------------------------------------
+
+    def check_move_table(self):
+        """Contract 12.96: the driver asserted each case of the table. This says that no row was left out, here and in the contract."""
+        rows = {str(n) for n in range(1, 23)} | {"6a"}
+        self.assertEqual(set(self.sc["moveTable"]), rows)
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        section = contract.split("\n### 12.96 ", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(set(re.findall(r"(?m)^\| (\d+a?) \|", section)), rows)
 
     def check_version(self):
         """Contract 12.68: the notices stand between the head of the panel and the list, the line at its foot."""
@@ -2842,7 +2851,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["projectsTabs"], [["Ideas", False], ["Projects", True], ["Clients", False]])
         self.assertEqual(t["clientsTabs"], [["Ideas", False], ["Projects", False], ["Clients", True]])
         self.assertEqual(t["panelsProjects"], [["ifp-panel-ideas", "none"], ["ifp-panel-projects", "flex"], ["ifp-panel-clients", "none"]])
-        self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (1, 0, 1), "Projects reads the saved machines each time")
+        self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (4, 0, 4),
+                         "Projects reads the saved machines and the last move of its three projects each time")
         self.assertEqual(t["toIdeas"], [["GET", "/ideas/one"], ["GET", "/ideas/two"]], "except the state reads of the Ideas tab, when it shows")
         self.assertEqual(t["readsWhileHidden"], 0, "no state read while the Ideas tab is not shown")
         self.assertEqual(t["readsAfterShown"], ["/ideas/one", "/ideas/two"])
@@ -3033,7 +3043,7 @@ class DesktopHalf(unittest.TestCase):
             text = steps[label]["text"]
             self.assertEqual([c[1] for c in steps[label]["calls"]],
                              ["/clients/full", "/settings", "/projects?cards=false", "/ideas", "/version", "/projects?cards=true", "/discord/channels",
-                              "/machines", "/projects/widgets/pm-session", "/projects/gadgets/pm-session", "/projects/zed/pm-session"])
+                              "/machines", *(f"/projects/{slug}/{what}" for slug in ("widgets", "gadgets", "zed") for what in ("transfer", "pm-session"))])
             self.assertNotIn("Loading card counts", text, "the row text says it; the header does not repeat it")
             for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
                          "if-widgets", "123456789012345678"):
@@ -3280,8 +3290,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(n["lookupsBeforeRegistry"], 0, "after the registry, not with it")
         self.assertEqual(n["afterRegistry"], [["GET", "/projects?cards=false", None, 60000], ["GET", "/projects?cards=true", None, 200000],
                                               ["GET", "/discord/channels", None, 130000],
-                                              ["GET", "/projects/widgets/pm-session", None, 60000],
-                                              ["GET", "/projects/gadgets/pm-session", None, 60000]])
+                                              *(["GET", f"/projects/{slug}/{what}", None, ms] for slug in ("widgets", "gadgets")
+                                                for what, ms in (("transfer", 200000), ("pm-session", 60000)))])
         self.assertTrue(n["idsWhileLoading"])
         self.assertTrue(n["listDone"], "the list does not wait for the names")
         self.assertEqual(n["titled"], [["#widgets", "600000000000000002"]], "#name, the id as title")

@@ -695,14 +695,19 @@ In these examples, the other machine is `thebeast` and the project is `widgets`.
 
 After setup (below), use the page on the machine with the saved SSH connection. Only that machine needs a key.
 
-- **Two owners:** If both machines claim `widgets`, check which PM must work on it. Choose **It runs on thebeast**
-  and confirm to name that machine as owner. This does not move the files. If the project must run here,
-  name `thebeast` first. Then choose **Bring to this machine**.
+- **Two owners:** If both machines claim `widgets`, check which PM must work on it. The page has two controls:
+  - **It runs on thebeast** names that machine as owner after you confirm. This does not move the files.
+    Restart the gateway of this machine if the page says so.
+  - **It runs here** takes the project from `thebeast`. It first shows the preview of that move. The preview also
+    shows which values of the entry here will change. After you confirm, only this machine counts as owner.
 - **Move:** Choose **Move to another machine** and select the destination. For the return trip, choose
   **Bring to this machine**. Select **Show what will happen**. Check the branches and the files, commits
   and cards that stay behind. The new machine gets a new board. Copy files such as `.env` separately.
   Choose **Move the project**, then **Confirm**.
 - **Check the result:** You can close the page during the move. Open it again to see the current step.
+  If the move ended while the page was closed, the page shows the result, its time, the warnings and the
+  gateways to restart. They stay there until you choose **Close**.
+  If the connection is lost, the move can still run. The page says so and asks again.
   If the move stops, fix the problem and choose **Continue**. After the handover, restart the gateways
   that the page names, in the order shown. To undo a finished move, move the project back.
 
