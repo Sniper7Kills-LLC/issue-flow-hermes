@@ -13767,3 +13767,7 @@ In `tests/test_skill_texts.py`: `RepairRoundTest` has one test for each of the f
 label after the last round and one for a round that the operator allowed. Three more tests cover the command for a failed criterion,
 the way to read the count, and the places that name the step after the last round. `FailedCheckTest` has the new
 steps. Not run live at the time of writing: a round 3, and a merge with one check.
+
+### 12.111 Five places of the skill give two next steps
+
+Reserved for issue #244. Not built yet.
