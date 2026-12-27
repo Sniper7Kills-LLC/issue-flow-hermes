@@ -967,7 +967,7 @@ class PmRunRulesTest(TextCase):
             "- When it is not enough and the rules allow no second round, escalate the issue to "
             "the strong tier. The findings of the re-check go with it. See \"Escalation to the "
             "strong tier\" below.",
-            "The third case of the next point is yours.",
+            "You decide the third case of the next point.",
             "In the third case the code already follows the rule, so it is no product question. "
             "Write the condition of the rule into the criterion",
         ])
@@ -1079,16 +1079,35 @@ class PmRunRulesTest(TextCase):
             "Then look at each other member that waits for its checks or is in them. Does it describe "
             "or call what comes in with this merge? When one does, wait for the verdict of its "
             "criteria check before you merge.",
-            "The one exception is a member that changes the same file and waits for this merge "
-            "(step 1c).",
             "After the merge, read the text of the other member again. When the text is no longer "
             "true, send that member back to its worker.",
         ])
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
             "When it describes or calls what comes in, merge after its criteria check has its "
             "verdict.",
-            "A member that changes the same file and waits for this merge is the one exception.",
         ])
+
+    def test_41_two_merges_do_not_wait_for_the_other_member(self):
+        # Without these exceptions, two members wait for each other.
+        self.assert_rules(between(self.skill, "  4. Sweep for new comments on the PR", "  4b. "), [
+            "In two cases, merge without this wait: "
+            "- The other member changes the same file and waits for this merge (step 1c). "
+            "- This merge is the fix of a red base. Each waiting member then merges the new base. "
+            "Its checks run at its new head (step 1c). "
+            "After the merge,",
+        ])
+        self.assert_rules(self.reference(
+            "batching.md", "## Sub-merge gate checklist (PM, per member — Stage C1)"), [
+            "In two cases, merge without this wait: "
+            "- The other member changes the same file and waits for this merge. "
+            "- This merge is the fix of a red base. Each waiting member then merges the new base. "
+            "Its checks run at its new head. "
+            "After the merge,",
+        ])
+        for name in ("SKILL.md", "references/batching.md"):
+            with self.subTest(file=name):
+                self.assertNotRegex(read(f"issue-flow-pm/{name}"),
+                                    r"(?i)one exception is a member|is the one exception")
 
     def test_42_the_pm_runs_what_a_checker_could_not_run(self):
         self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**",
@@ -1098,8 +1117,8 @@ class PmRunRulesTest(TextCase):
             "you ran it. The verdict says so, too",
         ])
         self.assert_rules(self.reference("criteria.md", "## After a verdict"), [
-            "When the policy refuses the command to you, too, do not go around it. The criterion "
-            "then stays `unclear`.",
+            "When the policy refuses the command to you, too, do not get the same result another "
+            "way. The criterion then stays `unclear`.",
             "`The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the "
             "evidence that the PM ran it.`",
             "Add no opinion and no claim of the worker.",
@@ -1467,8 +1486,9 @@ class FailedCheckTest(TextCase):
             "`strong` gets it, too.",
             "**When a rework finds another path of the same rule,** the next findings ask for one "
             "place that covers all paths.",
-            "**A red base:** the fix of the base merges first. Then the members merge the new base "
-            "before their checks.",
+            "**A red base:** the fix of the base merges first, also when a waiting member calls "
+            "what the fix changes (step 4). Then each waiting member merges the new base. Its "
+            "checks run at its new head. A member that is in its checks does the same.",
             "**Questions for the check brief, when they fit.**",
             "is the read consistent, and is there a condition in the write?",
             "does the role of the function have the right for it?",
@@ -1483,7 +1503,7 @@ class FailedCheckTest(TextCase):
             "failure of the strong attempt goes to `status:blocked` by the count above.",
             "the worker had its rework round, the re-check on the new head still finds one, and "
             "the second rework round of step 1c is used or not allowed. When a new check of the "
-            "same commit is enough (step 1c), the trigger does not fire.",
+            "same commit is enough (step 1c), do not escalate.",
             "It gets the rework rounds of step 1c like any other card, and the second one is its "
             "last.",
             "It gets no rework round and no second escalation.",

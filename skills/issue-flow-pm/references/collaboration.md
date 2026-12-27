@@ -136,8 +136,8 @@ PM does three things, in this order:
 1. Update the tracker — comment, and relabel if the answer changes state. The tracker stays
    the source of truth, because the message is not durable and the worker may be replaced.
    When the correction changes what the issue demands, change the issue text first, its criteria
-   included. Without the changed text and the comment of point 2 together, the next check costs a
-   rework round.
+   included. Without the changed text and the comment of point 2 together, the next check
+   fails, and a rework round follows.
 2. Add the correction as a card comment, at most 2048 characters: what changed, what to do
    differently, and whether to keep or discard work already done. A running card:
    `hermes kanban --board <slug> comment <card> "<text>"` (and `reclaim` when it cannot

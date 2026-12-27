@@ -76,7 +76,8 @@ nothing to repair.
 **The checker could not run something.** An example is a script that its limits refuse.
 
 - Run the same command yourself, in a detached worktree at the same commit. When the
-  policy refuses the command to you, too, do not go around it. The criterion then stays `unclear`.
+  policy refuses the command to you, too, do not get the same result another way. The criterion then
+  stays `unclear`.
 - Write the whole output and the exit code to a file outside the repository. Leave no line out.
 - Name the file in the next check brief, as an indented line under its criterion:
   `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that

@@ -205,9 +205,14 @@ request has no gate. Everything else in the flow is unchanged.
 
    Before the merge, look at each other member that waits for its checks or is in them. When it
    describes or calls what comes in, merge after its criteria check has its verdict. Without the
-   wait, the integration branch changes under that check. After the merge, read whether the text of
-   the other member is still true. When it is not, send that member back to its worker. A member that
-   changes the same file and waits for this merge is the one exception.
+   wait, the integration branch changes during that check. In two cases, merge without this wait:
+
+   - The other member changes the same file and waits for this merge.
+   - This merge is the fix of a red base. Each waiting member then merges the new base. Its checks
+     run at its new head.
+
+   After the merge, read whether the text of the other member is still true. When it is not, send
+   that member back to its worker.
 3. `cards.py merge --issue <m> --card <id> --pr <pr> --check <card> [--check2 <card>] --title
    "<title>"`. It refuses unless the checks are green on the PR's head commit. It
    squash-merges with the subject `<title> (#<pr>)` and the body `[skip ci]`, completes the
@@ -359,7 +364,7 @@ of the members are green. When the batch is complete, it runs once, before the b
      - a second run
      - a killed run
 
-   A look with a fresh system alone misses the worst faults.
+   An audit that reads the code only for a new, empty system does not find the worst faults.
 3. Launch the card:
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py review-card --role auditor --run <YYYY-MM-DD>-<slug> --brief-file <file> --tier standard`
    Then wait for it with `cards.py wait --card <id>`.
