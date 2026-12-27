@@ -809,7 +809,7 @@ class PmNotesTest(TextCase):
 
     def test_the_table_shows_no_way_around_a_refused_command(self):
         contract = (ROOT / "docs/phase2-contract.md").read_text(encoding="utf-8")
-        section = between(contract, "### 12.81 ", "### ")
+        section = between(contract + "\n### ", "### 12.81 ", "### ")
         rows = [(int(number), rule, place) for number, rule, place in
                 re.findall(r"^\| (\d+) \| (.+?) \| (.+) \|$", section, re.M) if int(number) >= 58]
         self.assertEqual([number for number, _, _ in rows], list(range(58, 100)))
@@ -979,7 +979,7 @@ class PmInACardTest(TextCase):
 
     def test_the_contract_parks_only_the_browser_cards(self):
         contract = (ROOT / "docs/phase2-contract.md").read_text(encoding="utf-8")
-        section = between(contract, "### 12.89 ", "### ")
+        section = between(contract + "\n### ", "### 12.89 ", "### ")
         rows = dict(re.findall(r"^\| (`(?:verify|review-card).*?) \| (.+) \|$", section, re.M))
         self.assertEqual(rows, {
             "`review-card --role auditor`, `review-card --role scribe`":
