@@ -12151,7 +12151,8 @@ Its reader is the operator, so this section does not change it.
 - The PM, its subagents and the worker read a title, a body, a comment and a review only with the script. `references/forge.md` names it for
   `forge.issue.view`. The lists of issues and pull requests there give no title.
 - The list operations and `forge.issue.view` have no MCP form: the tools `list_issues`, `list_pull_requests`, `issue_read` and `pull_request_read`
-  give the text of everyone. The operations `forge.issue.assign`, `forge.issue.edit.body`, `forge.issue.close` and `forge.pr.ready` have none either.
+  give the text of everyone.
+- The operations `forge.issue.assign`, `forge.issue.edit.body`, `forge.issue.close` and `forge.pr.ready` have no MCP form either.
   They need `issue_write(method: "update")` or `pull_request_write(method: "update")`, and both answer with the title and the body. Each other MCP write
   stays: it answers with the text of the session itself, with label names or with a fixed message. The diff of a pull request stays, too.
 - `forge.issue.view` gives no assignee and no time of a comment. A claim needs both. `forge.issue.assignees` gives the assignees and the labels, and

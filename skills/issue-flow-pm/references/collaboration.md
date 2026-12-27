@@ -77,16 +77,19 @@ them. Quote them in a brief, on a card and in a verdict, as `trusted_text.py` pr
 **Acceptance.** A person with write access adds `status:ready`. Triage adds no `status:` label
 to an issue that is not accepted, and the digest lists it. The loop does not close, answer or
 delete it. The loop later changes `status:ready` for another status label, and the acceptance
-stays. An issue of a person without write access is not accepted when it has no `status:` label. So
+stays.
+
+An issue of a person without write access is not accepted when it has no `status:` label. So
 such an issue gives no text after it is closed and its labels are gone. An issue of a person with
 write access needs no label.
 
 **The script `forge.py` keeps this rule.** `forge.py status-set <n> status:ready` changes nothing for
 an issue that nobody accepted. It exits 1 with
 `issue <n> is not accepted: a person with write access adds status:ready`. After a failed lookup it
-refuses, too. An accepted issue that was `status:blocked` in between passes. After a refusal, leave
-the label as it is, and post no comment. List the issue in the digest with the `reason` of
-`trusted_text.py`. Never add the label in another way.
+refuses, too. An accepted issue that was `status:blocked` in between passes.
+
+After a refusal, leave the label as it is, and post no comment. List the issue in the digest with
+the `reason` of `trusted_text.py`. Never add the label in another way.
 
 **A change ends the acceptance.** When a person without write access changes the title or the body
 after the acceptance, `accepted` is `false`. To accept the new text, a person with write access

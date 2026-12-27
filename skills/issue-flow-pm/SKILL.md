@@ -38,8 +38,8 @@ wrong by hand. Run them as `python3 ${HERMES_SKILL_DIR}/scripts/<name>`:
   `verify-verdict`, `merge`, `finish`, `sweep`, `requeue`. Each command makes the Kanban change and its forge trace (label and comment)
   together (`requeue` has no forge trace). It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
   `board` in `.issue-flow.hermes.local.json`.
-- `trusted_text.py`: the only way to read the text of an issue or a pull request: its title,
-  body, comments and reviews (Stage A0 step 1).
+- `trusted_text.py`: the only way to read the text of an issue or a pull request (Stage A0
+  step 1). The text is the title, the body, the comments and the reviews.
 - `preflight.py`, `worktree.py`, `state_cas.py`, `verify_claim.py`, `verify_ci_ran.py`
   and `gitea-ci-watch.sh`, named where they are used.
 
