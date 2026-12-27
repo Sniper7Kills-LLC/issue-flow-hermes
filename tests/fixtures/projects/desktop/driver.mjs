@@ -3747,7 +3747,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const failed = worldOf('local', offline(), { lab: false }), f = await open(failed); is([UNKNOWN], [MOVE])
       Object.assign(failed, { move: old, owns: { lab: old, box: old } }); await refresh(f, failed); is([], [MOVE]); quiet('after a failed read')
       const runs = worldOf('local', file(out_, 'push', 'running'), { lab: false }), r = await open(runs)
-      runs.move = old; await poll(r, runs); is([at('push', 'running'), MINUTES], []); quiet('during a move')
+      for (const gone of [new Error('404: no JSON'), old]) { runs.move = gone; await poll(r, runs); is([at('push', 'running'), MINUTES], []); quiet('during a move') }
       // A lost connection does not say that the backend is a new one. A 404 of projects.py is no older backend.
       await poll(r, { ...runs, move: offline() }); is([at('push', 'running'), MINUTES, LOST], []); assert.equal(count(), 1)
       const answered = new Error('404: ' + JSON.stringify({ detail: 'projects.py: no project with slug \'widgets\'' }))

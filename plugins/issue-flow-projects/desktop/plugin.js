@@ -2232,7 +2232,7 @@ function useMoves(api, load, alive, registry) {
     // An older backend did not look. So the row says nothing about the last move, as before the first answer.
     if (unasked && (!before || before.state === 'unknown')) states.set(slug, undefined)
     else if (!before) states.set(slug, { state: 'unknown' })
-    else if (before.state === 'running') states.set(slug, { ...before, lost: refusal === null, message: unasked ? null : refusal })
+    else if (before.state === 'running') states.set(slug, { ...before, lost: !unasked && refusal === null, message: unasked ? null : refusal })
     else if (isOpen(before)) states.set(slug, { ...before }) // a new object starts the next wait
     return file
   }
