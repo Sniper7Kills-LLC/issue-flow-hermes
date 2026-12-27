@@ -1024,17 +1024,23 @@ class PmRunRulesTest(TextCase):
 
     def test_the_batch_review_is_nowhere_optional(self):
         self.assert_rules(self.gate, [
-            "2. **Batch review — for each batch whose diff comes from more than one member. Record "
+            "2. **Batch review — for each batch with the work of more than one member. Record "
             "the choice.**",
-            "When the batch has a single member, or when one member wrote the entire diff, "
-            "leave it out.",
+            "Count only the members of this batch. When the batch stands on a lower batch that is "
+            "not merged yet, the batch diff starts at the head of the lower batch. The command is "
+            "`git diff <remote>/<lower-branch>...<remote>/<integration-branch>`. When the batch has "
+            "a single member, or when one member wrote this entire diff, leave the review out.",
             "A skipped step and a step that found nothing leave the same trace, which is none.",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
-            "3. **Batch review**, for each batch whose diff comes from more than one member.",
-            "When the batch has a single member, or when one member wrote the entire diff, "
-            "leave it out. Then say so on the batch PR.",
+            "3. **Batch review**, for each batch with the work of more than one member.",
+            "Count only the members of this batch. The batch diff is the integration→dev diff. "
+            "When the batch stands on a lower batch that is not merged yet, the diff starts at the "
+            "head of the lower batch: "
+            "`git diff <remote>/<lower-branch>...<remote>/<integration-branch>`.",
+            "When the batch has a single member, or when one member wrote this entire diff, leave "
+            "the review out. Then say so on the batch PR.",
         ])
         for path in [SKILLS / "issue-flow-pm/SKILL.md", *sorted(self.REFERENCES.glob("*.md"))]:
             with self.subTest(file=path.name):
@@ -1128,13 +1134,13 @@ class PmRunRulesTest(TextCase):
         ])
         self.assert_rules(between(self.gate, "   **The trigger holds only until the next push.**",
                                   "   **On `no-run-registered`"), [
-            "While a member is still in flight, push no new trigger (C1 step 4b).",
+            "While a member is not merged or parked yet, push no new trigger (C1 step 4b).",
             "**In a repository with CI, push one after the last member, and again after each later "
             "push.**",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
-            "While a member is still in flight, push no new trigger (sub-merge step 3b).",
+            "While a member is not merged or parked yet, push no new trigger (sub-merge step 3b).",
             "**In a repository with CI, push one after the last member, and again after each later "
             "push.**",
         ])

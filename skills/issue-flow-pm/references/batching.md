@@ -294,18 +294,22 @@ Batch complete = every member `status:batched` or terminally parked.
    — and only then call it a runner or workflow problem, which a re-push does not fix.
 
    A later push replaces the head that the trigger started. The sub-merge of a late member also
-   brings the token in again (sub-merge step 3), so no run starts. While a member is still in
-   flight, push no new trigger (sub-merge step 3b). **In a repository with CI, push one after the
-   last member, and again after each later push.**
-3. **Batch review**, for each batch whose diff comes from more than one member. One subagent
-   reviews the whole integration→dev diff for cross-member integration problems:
+   brings the token in again (sub-merge step 3), so no run starts. While a member is not merged
+   or parked yet, push no new trigger (sub-merge step 3b). **In a repository with CI, push one after
+   the last member, and again after each later push.**
+3. **Batch review**, for each batch with the work of more than one member. One subagent
+   reviews the whole batch diff for cross-member integration problems:
 
    - interface drift between members
    - duplicate migrations
    - conflicting config
 
-   When the batch has a single member, or when one member wrote the entire diff, leave it out. Then
-   say so on the batch PR.
+   Count only the members of this batch. The batch diff is the integration→dev diff. When the batch
+   stands on a lower batch that is not merged yet, the diff starts at the head of the lower batch:
+   `git diff <remote>/<lower-branch>...<remote>/<integration-branch>`.
+
+   When the batch has a single member, or when one member wrote this entire diff, leave the review
+   out. Then say so on the batch PR.
 
    Cheap — no CI involved. In an unattended run it has the first claim on the small budget for
    children (SKILL.md, *Unattended run* point 3).
