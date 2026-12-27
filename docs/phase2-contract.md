@@ -12124,16 +12124,20 @@ review found one more order that it did not handle. These rules hold for all of 
 2. **`Close` belongs to one report.** It changes only whether that report is open. A read that runs at that moment still counts. Before,
    `Close` dropped that read, and the row did not show what it had found.
    - An answer to an older read does not count after the answer to a newer one, or after the answer to the move.
-   - All windows share the storage of point 2. A read of the state also reads there whether the report is closed.
+   - All windows share the storage of point 2. A read of the state also reads there whether the report is closed. `Close` in a window that
+     still shows an older report does not open the newer one that another window closed.
 3. **Each end that the page sees for the first time is new,** also one that another window closed. Its report stays closed, but the older
    answers of the machines do not count. Before, such an end dropped no answer, and an old answer could hide that both machines count as owner.
+   - An end can come while `It runs on <M>` waits for the answer of `<M>` (point 8). Then the page asks `<M>` once more.
+   - A registry that can be older than the end does not decide who counts as owner. The page reads it again first.
    - The answer to a move has no `at`. When the page then finds the end in the file, it is a new end. So the page asks the machines twice.
    - The report of a refusal that the operator closed before that stays closed. The page knows the file by its message.
 4. **A success has `Close` only when its `at` is known.** Until then the page asks for the state every three seconds. Before, `Close` was
    there without `at`, the page could not store it, and a reload showed the result again.
-   - The last write of the state file can fail after a success. The file then says `stopped` in `release`. The page keeps the success, and
-     `Close` stores the `at` of that file. The line `Finished at <at>.` is not there, because that is not the time of the end.
-   - When no write of the file worked, the page never finds the `at`. The report then stays without `Close` until a reload.
+   - The last writes of the state file can fail after a success. The file then says `stopped`. The page keeps the success, and `Close` stores
+     the `at` of that file. The line `Finished at <at>.` is not there, because that is not the time of the end. The success is open, also when
+     the operator closed that stop before the answer came.
+   - When the file has no such stop and no end, the page never finds the `at`. The report then stays without `Close` until a reload.
 
 A row says what the last read of this page says. An event of another window is there after the next read.
 
@@ -12281,11 +12285,14 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 - **Point 4:** the dry run, the refusal, the question, `Cancel` and one move with `from`. `replaces` in both directions, three fields and null.
 - **Points 5, 6, 7 and 9:** the texts on the page for each case above.
 - **Rule 1:** another window failed with another target and the POST is lost; the read before `Confirm` and before `Continue` fails; the read finds
-  a move that runs; a double click during the read, and a page that is left during it; a closed report and then a move that does not start.
-- **Rule 2:** `Close` while a read runs that finds a new end, and one that finds the same end; an older read that answers last.
+  a move that runs; a double click during the read, and a page that is left during it; an owner in the row that changes during it; a closed report
+  and then a move that does not start.
+- **Rule 2:** `Close` while a read runs that finds a new end, and one that finds the same end; an older read that answers last; `Close` in a
+  window that is behind.
 - **Rule 3:** an end that another window closed, first seen after a slow read, after a failed read and after a read without a move; a report
-  that another window closes and opens again.
-- **Rule 4:** a success whose time comes after a failed read, and then a reload after `Close`; a success whose last write of the file failed.
+  that another window closes and opens again; an end while the page asks a machine before it names it; a registry from before the end.
+- **Rule 4:** a success whose time comes after a failed read, and then a reload after `Close`; a success whose last writes of the file failed, from
+  `release` on and from `push` on; the same after the operator closed the stop.
 - **Orders of events:** `Close` before the page has read the file of a refusal; a request from a page that did not know the state before it; another window
   that ends a move while a preview is open, or closes the report; a registry that is older than the state or cannot be read; a machine that leaves
   the list during a request; a request whose answer never comes while the file has the end.

@@ -3251,6 +3251,58 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       for (let n = 0; n < 3; n++) await poll(h, world)
       is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
     },
+    'a move ends while the page asks a machine that it is about to name': async () => {
+      const world = worldOf('local', none, { lab: true, box: false })
+      const h = await open(world); await click(RUN_ON('lab'))
+      world.owns.lab = HOLD; await click('Confirm')
+      const old = h.calls.filter(c => c.path === '/machines/lab/projects').at(-1)
+      world.move = file(in_, 'release', 'done'); await refresh(h, world)
+      old.resolve({ machine: 'lab', ok: true, projects: [{ slug: 'widgets', owned: true }], error: null })
+      await settle(); world.owns.lab = false; await serve(h, world)
+      assert.deepEqual(posts(h), []); assert.ok(lines().includes('lab does not count as owner now, so nothing changed here.'))
+    },
+    '`Close` of an old report in a window that is behind': async () => {
+      const store = new Map(), world = worldOf('local', file(out_, 'push', 'failed'), { lab: false })
+      await open(world, { store })
+      const newer = file(out_, 'take', 'failed')
+      store.set('closedMoves', JSON.stringify([['widgets', newer.at]])) // the other window has the newer report, and closed it
+      await click(CLOSE); is([], [SHOW, MOVE])
+      world.move = newer; await open(world, { store }); is([], [SHOW, MOVE])
+    },
+    'a registry from before the end of a move': async () => {
+      const world = worldOf('lab', none, { lab: null, box: false })
+      const h = await open(world); await click('Refresh')
+      world.move = file(in_, 'release', 'stopped'); await reply(h, path, world.move)
+      await reply(h, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner: 'lab' })] })
+      world.owner = 'local'; await serve(h, world)
+      is([at('release', 'stopped'), BACK, TR], [CONTINUE, CLOSE])
+      await click(CONTINUE); await serve(h, world)
+      world.move = file(in_, 'inspect', 'failed'); await settlePost(h, refusal('projects.py: The whole reason.')); await serve(h, world)
+      is([at('inspect', 'failed'), BACK, INSPECT, TR], [CONTINUE, CLOSE])
+    },
+    'a success after the stop of the same file was closed': async () => {
+      const world = worldOf('local', none, { lab: false })
+      const h = await start(world, MOVE)
+      world.move = file(out_, 'release', 'stopped'); await poll(h, world); await click(CLOSE)
+      world.owner = 'lab'; world.owns.lab = true; await settlePost(h, result('local', 'lab')); await serve(h, world); await refresh(h, world)
+      is(['widgets runs on lab now.', GATE(HERE), GATE('lab')], [CLOSE])
+    },
+    'the last writes of a success failed, from an earlier step on': async () => {
+      const world = worldOf('lab', none, { lab: true })
+      const h = await start(world, BRING)
+      world.move = file(in_, 'push', 'stopped'); world.owner = 'local'; world.owns.lab = false
+      await settlePost(h, result('lab', 'local')); await serve(h, world)
+      is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [CLOSE])
+    },
+    'the owner in the row changes during the read before a move': async () => {
+      const world = worldOf('lab', file(in_, 'push', 'failed'), { lab: true })
+      const h = await open(world), last = world.move
+      await click('Refresh'); await reply(h, path, last)
+      await click(CONTINUE)
+      world.owner = 'local'; world.move = HOLD; await serve(h, world)
+      world.move = offline(); await fail(h, path, offline()); await serve(h, world)
+      assert.deepEqual(posts(h), []); assert.ok(lines().includes(UNSENT))
+    },
     'a storage that keeps no change': async () => {
       const kept = pairs => Object.assign(new Map([['closedMoves', JSON.stringify(pairs)]]), { set: () => {} })
       const world = worldOf('local', file(out_, 'push', 'failed'), { lab: false })

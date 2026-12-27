@@ -2133,7 +2133,8 @@ function useBySlug() {
   const values = useRef(new Map())
   return {
     get: slug => values.current.get(slug),
-    set: (slug, value) => { values.current.set(slug, value); draw({}) }
+    set: (slug, value) => { values.current.set(slug, value); draw({}) },
+    clear: () => { values.current.clear(); draw({}) }
   }
 }
 
@@ -2146,12 +2147,13 @@ function useBySlug() {
 //   posting   the request of this page that still waits for its answer
 //   misses    that request was lost, so the move can have started or not. This counts the answers without a change
 //   lost      the last request had no answer
-//   cut       the last write of the file failed after a success, so `at` is not the time of the end
+//   cut       the last writes of the file failed after a success, so `at` is not the time of the end
 // An end without `at` is the answer to a request, and the page has not found it in the file.
 function useMoves(api, load, alive, registry) {
   const states = useBySlug()
   const starts = useBySlug() // a move whose request waits for the read before it
   const closed = useBySlug() // the operator closed the report that the row has now
+  const notices = useBySlug() // why a click changed nothing, until the next click, the next end of a move or `Refresh`
   const clock = useRef(0)
   const newest = useRef(new Map()) // slug -> the time of the newest event of its state. The answer to an older read does not count
   const [released, setReleased] = useState(new Map())
@@ -2169,6 +2171,7 @@ function useMoves(api, load, alive, registry) {
   function end(slug, move, live) {
     states.set(slug, { ...move, since: ++clock.current })
     closed.set(slug, !!move.at && api.closedMoves.has(slug, move.at))
+    notices.set(slug, '')
     if (move.state === 'done') forget(s => s === slug)
     else if (move.step === 'release') setReleased(old => new Map(old).set(slug, otherMachine(move)))
     ask(otherMachine(move), true)
@@ -2216,10 +2219,15 @@ function useMoves(api, load, alive, registry) {
       return
     }
     if (before?.state === 'done' && !before.at) {
-      // The request had a success. The file says `stopped` when its last write failed.
-      const cut = file.state === 'stopped' && file.step === 'release' && file.from === before.from && file.to === before.to
-      if (cut || same) {
-        states.set(slug, cut ? { ...before, key, at: file.at, cut } : { ...before })
+      // The request had a success. The file says `stopped` when its last writes failed.
+      const cut = file.state === 'stopped' && file.from === before.from && file.to === before.to
+      if (cut) {
+        api.closedMoves.set(slug, file.at, false) // the operator can have closed the stop, but not this success
+        states.set(slug, { ...before, key, at: file.at, cut })
+        return
+      }
+      if (same) {
+        states.set(slug, { ...before })
         return
       }
     }
@@ -2328,7 +2336,9 @@ function useMoves(api, load, alive, registry) {
 
   // Name another owner. The text says why nothing changed, or is '' after a change.
   async function nameOwner(slug, owner) {
-    const answer = await ask(owner)
+    let answer = await ask(owner)
+    // A move can end during the request. Then this answer does not count.
+    while (answer.ok && answer.asked <= (states.get(slug)?.since || 0)) answer = await ask(owner)
     if (!answer.ok) return `${owner} did not answer, so nothing changed here.`
     if (!answer.owned.has(slug)) return `${owner} does not count as owner now, so nothing changed here.`
     const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/owner', { owner }, 620000)
@@ -2347,7 +2357,7 @@ function useMoves(api, load, alive, registry) {
     const counted = answers.filter(a => a.ok && a.asked > (move?.since || 0)).map(a => [a.machine, a.owned.has(slug)])
     return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug), answers: new Map(counted), machines })
   }
-  return { states, notes, machines, answers, read, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }
+  return { states, notes, notices, machines, answers, read, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }
 }
 
 // Read the last move of a row when the tab appears and on Refresh, and every three seconds while it is open.
@@ -2360,16 +2370,16 @@ function useLastMove(slug, moves, api, active, stamp) {
 
 const showsMove = (view, notes) => !!(view.report || view.reopen || view.usual || view.says.length || (notes && notes.length))
 
-function MoveBlock({ project, api, moves, view, stamp, style }) {
+function MoveBlock({ project, api, moves, view, style }) {
   const { slug, owner } = project
   const [open, setOpen] = useState(null) // { kind: 'move' | 'take' | 'name', machine }
-  const [notice, setNotice] = useState('')
+  // Kept above the rows: the owner of the row can change before the text is there.
+  const notice = moves.notices.get(slug), setNotice = text => moves.notices.set(slug, text)
   const kind = view.report ? view.report.kind : ''
   const running = kind === 'running'
   const move = moves.moveOf(slug)
   // A new report takes the place of an open preview or question. Another window can have made it.
   useEffect(() => { if (kind) setOpen(null) }, [kind, move?.since])
-  useEffect(() => { setNotice('') }, [stamp, move?.since])
   const start = (kind, machine) => { setNotice(''); setOpen({ kind, machine }) }
   const stop = text => { setOpen(null); setNotice(text || '') }
   const run = async plan => { stop(); setNotice(await moves.run(plan)) }
@@ -2569,7 +2579,7 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
         h(ErrorBox, { text: error })
       )
     ),
-    showsMove(view, moves.notes.get(p.slug)) ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(MoveBlock, { project, api, moves, view, stamp: moveStamp, style: S.group }))) : null,
+    showsMove(view, moves.notes.get(p.slug)) ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(MoveBlock, { project, api, moves, view, style: S.group }))) : null,
     moving || nextStepKind(p) === 'configured'
       ? null
       : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
@@ -2692,7 +2702,7 @@ function RemotePanel({ project, api, active, stamp, moves, moveStamp }) {
       !moving && state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
     div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
       span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
-    showsMove(view, moves.notes.get(slug)) ? h(MoveBlock, { project, api, moves, view, stamp: moveStamp, style: { ...S.panel, gap: '8px' } }) : null,
+    showsMove(view, moves.notes.get(slug)) ? h(MoveBlock, { project, api, moves, view, style: { ...S.panel, gap: '8px' } }) : null,
     moving ? null : div(S.group,
     sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
     parked.length ? span(S.title, 'Waiting for you') : null,
@@ -3137,8 +3147,10 @@ function ProjectsPage({ api }) {
   const [moveStamp, setMoveStamp] = useState(0) // Refresh: each row reads the state of its last move again
   useEffect(() => {
     if (!registryStamp) return
-    moves.checkOwners(projects)
-    if (!doubted.current) return
+    if (!doubted.current) {
+      moves.checkOwners(projects)
+      return
+    }
     doubted.current = false
     load()
   }, [registryStamp])
@@ -3226,7 +3238,7 @@ function ProjectsPage({ api }) {
         span(S.title, 'Projects'),
         div(
           S.row,
-          sbtn(loading ? 'Loading' : 'Refresh', () => { setMoveStamp(n => n + 1); load() }, loading),
+          sbtn(loading ? 'Loading' : 'Refresh', () => { moves.notices.clear(); setMoveStamp(n => n + 1); load() }, loading),
           selected ? sbtn('Show all projects', () => setSelected('')) : null,
           btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding)),
           span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.')
@@ -3423,8 +3435,9 @@ export default {
       },
       set: (slug, at, closed) => {
         const all = stored() // another window can have added its own
-        if (closed) all.set(slug, at)
-        else if (all.get(slug) === at) all.delete(slug)
+        // Another window can have closed a newer report, and that one stays closed.
+        if (closed && !(all.get(slug) > at)) all.set(slug, at)
+        else if (!closed && all.get(slug) === at) all.delete(slug)
         try {
           ctx.storage.set('closedMoves', [...all])
         } catch (error) {
