@@ -1382,10 +1382,11 @@ class MoveBase(TransferBase):
         return key_of("gitea", "", str(origin.parent), origin.stem, board)
 
     def moving(self):
-        """The whole state file without its two times and its key, which are checked here."""
+        """The whole state file without its two times, its key and its run, which are checked here."""
         data = json.loads(self.move_file().read_text())
         self.assertEqual(list(data), ["version", "slug", "from", "to", "state", "step", "side", "startedAt", "at",
-                                      "message", "result", "key", "dest", "as"])
+                                      "message", "result", "key", "dest", "as", "run"])
+        self.assertRegex(data.pop("run"), r"^[0-9a-f]{16}$")
         times = data.pop("startedAt"), data.pop("at")
         for text in times:
             self.assertRegex(text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
@@ -1753,6 +1754,33 @@ class TransferStatus(MoveBase):
             self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=self.expected(pushed=[])))
             self.assert_moved()
 
+    def test_two_runs_in_one_second_have_another_run(self):
+        """`startedAt` has whole seconds only, so the page needs `run` to tell two runs apart."""
+        self.begin("to")
+        self.hook("pre-receive", "exit 1\n")
+        stored = []
+        for extra in ([], ["--dest", str(self.tmp / "chosen")], ["--continue"]):
+            module, seen = load_module(), []
+            write = module.write_json_atomic
+
+            def watch(path, data):
+                if path == self.move_file():
+                    seen.append(data["run"])
+                write(path, data)
+
+            with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(module, "now", lambda: "2026-12-27T01:02:03Z"), \
+                    mock.patch.object(module, "write_json_atomic", watch), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                module.main(["--hermes-home", str(self.home), *self.args, *extra])
+            stored.append(self.status())
+            self.assertEqual(seen, [stored[-1]["run"]] * len(seen))     # one run keeps its value in each write
+            self.assertGreater(len(seen), 2)
+        self.assertEqual([(s["startedAt"], s["at"], s["state"], s["step"]) for s in stored],
+                         [("2026-12-27T01:02:03Z", "2026-12-27T01:02:03Z", "failed", "push")] * 3)
+        for one in stored:
+            self.assertRegex(one["run"], r"^[0-9a-f]{16}$")
+        self.assertEqual(len({one["run"] for one in stored}), 3)
+
     def test_stopped_without_a_lock_file(self):
         self.begin("to")
         stored = {**self.state_of("take", "target"), "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z"}
@@ -2051,7 +2079,7 @@ class ContinueKeepsTheOptions(MoveBase):
 
 
 class StateOfAnOlderVersion(MoveBase):
-    """A state file from before contract 12.106 has no `key`, no `dest` and no `as`."""
+    """A state file from before contract 12.106 has no `key`, no `dest`, no `as` and no `run`."""
 
     def test_it_is_shown_and_continued_as_before(self):
         for way in self.both_ways():
@@ -2060,7 +2088,7 @@ class StateOfAnOlderVersion(MoveBase):
                 self.fails(*self.args)
                 self.edit_state(self.target, fail=[])
                 stored = json.loads(self.move_file().read_text())
-                for name in ("key", "dest", "as"):
+                for name in ("key", "dest", "as", "run"):
                     del stored[name]
                 self.move_file().write_text(json.dumps(stored))
                 self.assertEqual(self.status(), stored)

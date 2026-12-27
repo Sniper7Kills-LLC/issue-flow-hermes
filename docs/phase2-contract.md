@@ -11900,10 +11900,10 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 
 {"version": 1, "slug": "widgets", "from": "local", "to": "thebeast", "state": "running",
  "step": "push", "side": "source", "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z",
- "message": null, "result": null, "key": "3871802dcb404b62", "dest": null, "as": null}
+ "message": null, "result": null, "key": "3871802dcb404b62", "dest": null, "as": null, "run": "9f86d081884c7d65"}
 ```
 
-- `key`, `dest` and `as` are of section 12.106. `remove` deletes the file.
+- `key`, `dest`, `as` and `run` are of section 12.106. `remove` deletes the file.
 - The move writes the file before each step and at its end, with a temporary file and a rename. `inspect` runs on both sides, so it
   has two writes: first with the side `source`, then with the side `target`.
 - `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `take` or `release`. `side` is `source` or `target`.
@@ -12768,12 +12768,14 @@ values. They are in lower case, in UTF-8, with one line break between them and n
 
 #### The state file is of one project
 
-The state file of 12.91 has three more keys, after `result`:
+The state file of 12.91 has four more keys, after `result`:
 
 ```
-"key": "3871802dcb404b62", "dest": "/srv/widgets", "as": "laptop"
+"key": "3871802dcb404b62", "dest": "/srv/widgets", "as": "laptop", "run": "9f86d081884c7d65"
 ```
 
+- `run` names one run of `transfer`: 16 random hexadecimal characters. Each run writes a new one, also with `--continue`, and keeps it in each write.
+  Two runs can start in the same second, and `startedAt` has whole seconds only.
 - `key` is the key of the project in the registry here. A project that comes to this machine can have no entry here yet. Then it is the key that
   the source gives in its answer to `inspect`. Before that answer, and with an older `projects.py` on the source, it is null. With `--continue` it
   is the `key` of the older run until that answer.
@@ -12808,21 +12810,23 @@ the preview closes, and the row says `This is another project now, so nothing ch
 A `key` that comes or goes counts as another one. Two projects without a `key` cannot be told apart. The page knows a new `key` only after it has
 read the registry again, for example after `Refresh`.
 
-**The run.** `Continue` belongs to the run of the report, by its `startedAt`. When the read before the move finds another run, the page shows the
-report of that run and sends nothing. So `Continue` uses `dest` and `as` only of a run that the operator sees.
+**The run.** `Continue` belongs to the run of the report, by its `run`. For a state file without `run`, from an older version, the page takes
+`startedAt` in its place. When the read before the move finds another run, the page shows the report of that run and sends nothing.
+So `Continue` uses `dest` and `as` only of a run that the operator sees.
 
 - A run that goes on is shown with its steps. A report that another window closed stays closed (12.96, rule 3), and the row has `The move stopped. Show it`.
 - When the state is `none` now, the project of the report was removed. The report goes away, and with it the sentence of row 6a.
-- The report of a `Continue` that was refused or lost keeps the `startedAt` of the run that this `Continue` belongs to. So it is a report with a run,
+- The report of a `Continue` that was refused or lost keeps the run that this `Continue` belongs to. So it is a report with a run,
   and the next `Continue` sends `"continue": true` again. When another window started another run, that `Continue` sends nothing, as above.
-- A refusal of `Confirm` that wrote no file has no `startedAt`. The same holds for a failure of `Confirm` whose file the page could not read, and for
+- A refusal of `Confirm` that wrote no file has no run. The same holds for a failure of `Confirm` whose file the page could not read, and for
   `The move did not start.` after a `Confirm`.
-  Such a report has no run of its own. It keeps the state of the file from before its request: `state`, `step`, `startedAt`, `at` and `message`.
+  Such a report keeps the state of the file from before its request: `state`, `step`, `run`, `at` and `message`.
   - When the read finds another state than that one, the page shows it and sends nothing. It can be the run of another window with its own
     `--dest`. It can also be the run of the failed request, and the next `Continue` then repeats it.
   - When the state is the same, the page sends the move without `"continue": true`. No stored option belongs to such a report. An older run in
     the file can have a `--dest` that the operator did not choose for this move.
-- When the page saw the run of the failed request but could not read its end, the report has the `startedAt` of that run. It is then a report with a run.
+- A poll can bring a run while the request waits. A refusal never takes that run, because it can be the run of another window. The two points above
+  hold as without the poll.
 
 #### `transfer --continue`
 
@@ -12874,7 +12878,8 @@ continue is not valid: true or false
 
 #### An older version
 
-- A state file of the version before this section has no `key`, no `dest` and no `as`. It is shown and continued as before.
+- A state file of the version before this section has no `key`, no `dest`, no `as` and no `run`. It is shown and continued as before.
+  Two of its runs that start in the same second count as one.
 - The requests of a move to the other machine do not change. The answer of `inspect` of the source has one more key, `key`, and an older version
   does not read it.
 
@@ -12911,6 +12916,7 @@ No test opens a connection.
   `--continue` for another project of the source without an entry here: the refusal, the file after it, and the run without `--continue`.
 - `ContinueKeepsTheOptions`: a failure in `take` and in `push`, in both directions, that ends with the stored values. A second failure, a move that was
   killed, and a preview. Each other case changes nothing. The command line wins. A relative folder.
+- `TransferStatus`: three runs in one second, one with `--continue`. Each has another `run`, and one run has the same value in each write.
 - `StateOfAnOlderVersion`: a file of the version before, shown and continued in both directions.
 - `tests/test_projects_plugin.py` `MoveRoutes`: the argument lists and each 400 for `continue`. `MoveOverRpc`: a move with `--dest` and `--as` from a shell,
   and then `continue` through the route with the real `projects.py`.
@@ -12933,6 +12939,9 @@ No test opens a connection.
 | `` a refused `Continue`, and then `Continue` `` | the field `continue` again, each time |
 | `` a lost `Continue`, and then `Continue` `` | the same after a restart of the gateway |
 | `` a refused `Continue`, then a move of another window, and then `Continue` `` | no POST, and the report of the other run |
+| `` two runs that started in the same second, and then `Continue` `` | the same, also after a refusal. Only `run` tells the two apart |
+| `` a poll brings a run while the request waits, then a refusal, and then `Continue` `` | the same for `Confirm` and for `Continue` |
+| `` a state file without `run`, and then `Continue` `` | the field `continue` for the same `startedAt`, and no POST for another run |
 | `` an older backend `` | the sentence once, no blame, and what ends it |
 
 The version of `issue-flow-projects` does not change: 12.91 raised it for this epic.

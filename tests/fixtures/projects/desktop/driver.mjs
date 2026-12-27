@@ -2789,8 +2789,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const file = (way, step, state, more = {}) => {
     const at = time()
     return { slug: 'widgets', ...way, state, step, startedAt: at, at, message: state === 'running' || state === 'done' ? null : 'The whole reason.',
-      result: state === 'done' ? result(way.from, way.to) : null, ...more }
+      result: state === 'done' ? result(way.from, way.to) : null, run: String(clock).padStart(16, '0'), ...more }
   }
+  // The next write of a run, or the file of an older version.
+  const sameRun = ({ run, startedAt }) => ({ run, startedAt })
+  const withoutRun = ({ run, ...older }) => older
   // owns: true, false, null for a machine that does not answer, HOLD for one that has not answered yet.
   const worldOf = (owner, move = none, owns = {}, more = {}) => ({ owner, move, machines, owns: { lab: HOLD, box: HOLD, ...owns }, ...more })
   const answerOf = (world, where) => {
@@ -3465,7 +3468,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const world = worldOf('local', none, { lab: false })
     const h = await start(world, MOVE)
     world.move = file(out_, 'release', 'running'); await poll(h, world)
-    world.move = { ...file(out_, 'release', state), startedAt: world.move.startedAt }; world.owner = state === 'done' ? 'lab' : 'local'; world.owns.lab = true
+    world.move = file(out_, 'release', state, sameRun(world.move)); world.owner = state === 'done' ? 'lab' : 'local'; world.owns.lab = true
     await poll(h, world)
     if (state === 'done') is(['widgets runs on lab now.', `Finished at ${world.move.at}.`, GATE(HERE), GATE('lab')], [CLOSE])
     else is([at('release', 'failed'), BACK, TR], [CONTINUE, CLOSE])
@@ -3788,17 +3791,6 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const store = new Map(), shut = worldOf('local', first, { lab: false }), s = await open(shut, { store })
       shut.move = file(out_, 'take', 'failed'); store.set('closedMoves', JSON.stringify([['widgets', shut.move.at]]))
       await click(CONTINUE); await serve(s, shut); assert.deepEqual(posts(s), []); is([], [SHOW, MOVE])
-      // The page saw the run of its request, but it could not read the end. The report is of that run.
-      for (const other of [true, false]) {
-        const world = worldOf('local', none, { lab: false }), h = await start(world, MOVE)
-        world.move = file(out_, 'push', 'running'); await poll(h, world)
-        const own = world.move
-        world.move = offline(); await settlePost(h, refusal('projects.py: step push failed on the source machine: x')); await serve(h, world)
-        is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
-        const before = posts(h).length
-        world.move = file(out_, 'push', 'failed', other ? {} : { startedAt: own.startedAt })
-        await click(CONTINUE); await serve(h, world); assert.equal(posts(h).length, before + (other ? 0 : 1))
-      }
     },
     'a refusal, then a move of another window, and then `Continue`': async () => {
       const world = worldOf('local', none, { lab: false }), h = await start(world, MOVE)
@@ -3853,6 +3845,50 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       world.move = HOLD; await twice(CONTINUE); world.move = file(out_, 'push', 'failed', { dest: '/srv/other', as: null }); await serve(h, world)
       assert.deepEqual(posts(h), before, 'the operator did not see that run')
       is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE]); assert.ok(lines().includes('The whole reason.'))
+    },
+    'two runs that started in the same second, and then `Continue`': async () => {
+      const first = file(out_, 'take', 'failed', { dest: null, as: null, message: 'The first reason.' }), { startedAt } = first
+      const world = worldOf('local', first, { lab: false }), h = await open(world)
+      world.move = HOLD; await twice(CONTINUE); world.move = file(out_, 'push', 'failed', { dest: '/srv/chosen', as: null, startedAt }); await serve(h, world)
+      assert.deepEqual(posts(h), [], 'the operator did not see that run')
+      is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE]); assert.ok(lines().includes('The whole reason.'))
+      await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).map(p => p[1]), [{ to: 'lab', dryRun: false, continue: true }])
+      // After a refusal, only `run` tells the older run and this one apart.
+      const refused = worldOf('local', first, { lab: false }), r = await open(refused); await click(CLOSE)
+      await confirmMove(r, refused); await settlePost(r, refusal('projects.py: The own reason.')); await serve(r, refused)
+      const before = posts(r)
+      refused.move = { ...first, run: 'another run', dest: '/srv/chosen' }; await click(CONTINUE); await serve(r, refused)
+      assert.deepEqual(posts(r), before)
+    },
+    'a poll brings a run while the request waits, then a refusal, and then `Continue`': async () => {
+      for (const click_ of ['Confirm', CONTINUE]) for (const own of [true, false]) {
+        const world = worldOf('local', click_ === CONTINUE ? file(out_, 'push', 'failed') : none, { lab: false })
+        const h = click_ === CONTINUE ? await open(world) : await start(world, MOVE)
+        if (click_ === CONTINUE) { await click(CONTINUE); await serve(h, world) }
+        world.move = file(out_, 'take', 'running', { dest: '/srv/chosen', as: null }); await poll(h, world)
+        const polled = world.move
+        world.move = offline(); await settlePost(h, refusal(own ? 'projects.py: step take failed on the target machine: x' : "projects.py: a transfer of project 'widgets' runs already"))
+        await serve(h, world); is(own ? [at('take', 'failed'), BACK, TAKE(HERE, 'lab')] : [at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
+        const before = posts(h)
+        world.move = file(out_, 'take', 'failed', { dest: '/srv/chosen', as: null, ...sameRun(polled) }); await click(CONTINUE); await serve(h, world)
+        assert.deepEqual(posts(h), before, click_ + ': the report is not of the run of the poll')
+        is([at('take', 'failed'), BACK, TAKE(HERE, 'lab')], [CONTINUE, CLOSE]); assert.ok(lines().includes('The whole reason.'))
+        await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).slice(before.length).map(p => p[1]), [{ to: 'lab', dryRun: false, continue: true }])
+      }
+    },
+    'a state file without `run`, and then `Continue`': async () => {
+      const first = withoutRun(file(out_, 'take', 'failed')), again = { to: 'lab', dryRun: false, continue: true }
+      const world = worldOf('local', first, { lab: false }), h = await open(world)
+      for (const count of [1, 2]) {
+        await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).map(p => p[1]), Array(count).fill(again))
+        await settlePost(h, refusal('projects.py: The own reason.')); await serve(h, world)
+      }
+      // Another run of the older version, and one of this version in the same second.
+      for (const next of [withoutRun(file(out_, 'push', 'failed')), file(out_, 'push', 'failed', { startedAt: first.startedAt })]) {
+        const other = worldOf('local', first, { lab: false }), o = await open(other)
+        other.move = next; await click(CONTINUE); await serve(o, other)
+        assert.deepEqual(posts(o), []); is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+      }
     },
     'an older backend': async () => {
       const text = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'

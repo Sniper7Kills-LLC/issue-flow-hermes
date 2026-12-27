@@ -137,6 +137,7 @@ import json
 import os
 import posixpath
 import re
+import secrets
 import shlex
 import shutil
 import socket
@@ -4806,7 +4807,8 @@ class MoveRecord:
         self.source_key = last_key      # until the source gives one, the options in `args` are of this project
         self.data = {"version": 1, "slug": slug, "from": ends[0], "to": ends[1], "state": "running",
                      "step": None, "side": None, "startedAt": now(), "at": None, "message": None, "result": None,
-                     "key": None, "dest": args.dest, "as": args.as_name}
+                     "key": None, "dest": args.dest, "as": args.as_name,
+                     "run": secrets.token_hex(8)}       # two runs can start in one second (contract 12.106)
 
     def write(self, **changes):
         # A project that comes to this machine has no entry here before the step `take`. Then the key of the source counts.
