@@ -1523,6 +1523,11 @@ class MoveRoutes(PluginBase):
                  [*move, "--to", "thebeast", "--continue", "--dry-run"], 2000),
                 ("POST", "/projects/widgets/transfer", {"to": "thebeast", "dryRun": False, "continue": False},
                  [*move, "--to", "thebeast"], 5400),
+                ("POST", "/projects/widgets/transfer",
+                 {"to": "thebeast", "dryRun": False, "continue": True, "run": "9f86d081884c7d65"},
+                 [*move, "--to", "thebeast", "--continue", "--run", "9f86d081884c7d65"], 5400),
+                ("POST", "/projects/widgets/transfer", {"from": "thebeast", "continue": True, "run": "9f86d081884c7d65"},
+                 [*move, "--from", "thebeast", "--continue", "--run", "9f86d081884c7d65", "--dry-run"], 2000),
                 ("GET", "/projects/widgets/transfer", None, ["transfer-status", "--slug", "widgets"], 120),
                 ("GET", "/machines/thebeast/projects", None, ["machine-projects", "--machine", "thebeast"], 120),
                 ("POST", "/projects/widgets/owner", {"owner": "thebeast"},
@@ -1554,6 +1559,11 @@ class MoveRoutes(PluginBase):
                 *(("/projects/widgets/transfer", {"to": "a", "dryRun": value}, dry) for value in (None, 0, "false", [])),
                 *(("/projects/widgets/transfer", {"to": "a", "dryRun": False, "continue": value},
                    "continue is not valid: true or false") for value in (None, 1, "true", [])),
+                *(("/projects/widgets/transfer", {"to": "a", "dryRun": False, "continue": True, "run": value},
+                   f"run {value!r} is not valid")
+                  for value in (None, 7, "", "9f86d081884c7d6", "9f86d081884c7d650", "9F86D081884C7D65", "9f86d081884c7d65\n", "--dry-run")),
+                *(("/projects/widgets/transfer", {"to": "a", "dryRun": False, "run": "9f86d081884c7d65", **more},
+                   "run goes with continue") for more in ({}, {"continue": False})),
                 ("/projects/Bad/owner", {"owner": "thebeast"}, "slug 'Bad' is not valid"),
                 ("/projects/widgets/owner", {}, "owner None is not valid"),
                 ("/projects/widgets/owner", {"owner": "local"}, "owner 'local' is not valid: name another machine"),
@@ -1669,8 +1679,12 @@ class MoveOverRpc(PluginBase, TransferBase):
         self.edit_state(self.target, fail=[])
         status, state = self.api.dispatch("GET", "/projects/widgets/transfer")
         self.assertEqual((status, state["state"], state["dest"], state["as"]), (200, "failed", str(self.copy), "laptop"))
-        status, out = self.api.dispatch("POST", "/projects/widgets/transfer",
-                                        {"from": "thebeast", "dryRun": False, "continue": True})
+        # The report on the screen can be of another run than the file. Then nothing moves.
+        go_on = {"from": "thebeast", "dryRun": False, "continue": True}
+        self.assertEqual(self.api.dispatch("POST", "/projects/widgets/transfer", {**go_on, "run": "0" * 16}),
+                         (409, {"detail": "projects.py: another move of widgets ran in the meantime, so nothing was moved"}))
+        self.assertEqual(self.api.dispatch("GET", "/projects/widgets/transfer"), (200, state))
+        status, out = self.api.dispatch("POST", "/projects/widgets/transfer", {**go_on, "run": state["run"]})
         self.assertEqual((status, out["target"]["path"]), (200, str(self.copy)))
         self.assert_moved()
 

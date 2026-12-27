@@ -1350,6 +1350,8 @@ class Usage(TransferBase):
         self.says("give exactly one of --to and --from")
         self.says("give exactly one of --to and --from", "--to", "thebeast", "--from", "thebeast")
         self.says("--as goes with --from", "--to", "thebeast", "--as", "laptop")
+        self.says("--run goes with --continue", "--to", "thebeast", "--run", "9f86d081884c7d65")
+        self.says("--run goes with --continue", "--from", "thebeast", "--run", "", "--dry-run")
         self.says("no saved SSH machine 'x' on this host", "--to", "x")
         self.says("no saved SSH machine 'x' on this host", "--from", "x")
         self.says("no saved SSH machine 'local' on this host", "--to", "local")
@@ -2076,6 +2078,82 @@ class ContinueKeepsTheOptions(MoveBase):
         self.assertEqual(self.fails(*self.plain(), "--continue", "--as", "local"),
                          "projects.py: the name 'local' means the machine itself; give another name with --as\n")
         self.assertEqual(self.photo(), before)
+
+    # -- `--run`: the command compares the run, so a reader of the state cannot continue another one --
+
+    def run_id(self):
+        return json.loads(self.move_file().read_text())["run"]
+
+    def refuses_run(self, run, *extra):
+        """Exit 1 with the exact text. Each file has the same bytes, and the other machine gets no call."""
+        before, calls = self.photo(), self.ssh_log.read_bytes()
+        r = self.cli(*self.plain(), "--continue", "--run", run, *extra)
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (1, "", "projects.py: another move of widgets ran in the meantime, so nothing was moved\n"))
+        self.assertEqual(self.photo(), before)
+        self.assertEqual(self.ssh_log.read_bytes(), calls)
+
+    def test_the_run_of_the_file_goes_on_with_its_options(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.set_host("another-name")
+                self.copy = self.chosen
+                given = str(self.chosen), None if way == "to" else "laptop"
+                self.fails_in("take", "--dest", given[0])
+                run = self.run_id()
+                before = self.photo()
+                self.assertIs(self.ok(*self.plain(), "--continue", "--run", run, "--dry-run")["dryRun"], True)
+                self.assertEqual(self.photo(), before)
+                self.ok(*self.plain(), "--continue", "--run", run)
+                self.assertEqual(self.options(), ("done", *given))
+                self.assertNotEqual(self.run_id(), run)
+                self.assert_moved()
+
+    def test_another_run_is_refused(self):
+        for way in self.both_ways():
+            self.set_host("another-name")
+            self.fails_in("take")
+            first = self.run_id()
+            self.fails_in("take", "--dest", str(self.chosen))
+            stored = json.loads(self.move_file().read_text())
+            other = {**stored, "key": "0" * 16}
+            older = {name: value for name, value in stored.items() if name != "run"}
+            cases = {"another run": (first, json.dumps(stored)), "an empty value": ("", json.dumps(stored)),
+                     "a file of an older version": (first, json.dumps(older)), "no JSON object": (first, "[]"),
+                     "no file": (first, None)}
+            if way == "to":     # the entry here gives the key of the project
+                cases["the run of another project"] = (stored["run"], json.dumps(other))
+            for name, (run, text) in cases.items():
+                with self.subTest(way=way, name=name):
+                    if text is None:
+                        self.move_file().unlink()
+                    else:
+                        self.move_file().write_text(text)
+                    self.refuses_run(run)
+                    self.refuses_run(run, "--dry-run")
+                    self.assertEqual(self.move_file().read_text() if text else self.move_file().exists(), text or False)
+
+    def test_a_run_that_came_before_the_lock_is_refused(self):
+        """The page compared the run, and then another window moved the project. Only the lock ends that gap."""
+        self.begin("to")
+        self.fails_in("take")
+        stored = json.loads(self.move_file().read_text())
+        module, later = load_module(), json.dumps({**stored, "run": "0" * 16, "dest": str(self.chosen)})
+        lock, calls = module.transfer_lock, self.ssh_log.read_bytes()
+
+        @contextlib.contextmanager
+        def late(home, slug):
+            self.move_file().write_text(later)
+            with lock(home, slug):
+                yield
+
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(module, "transfer_lock", late), \
+                contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            module.main(["--hermes-home", str(self.home), *self.args, "--continue", "--run", stored["run"]])
+        self.assertEqual((stop.exception.code, err.getvalue()),
+                         (1, "projects.py: another move of widgets ran in the meantime, so nothing was moved\n"))
+        self.assertEqual((self.move_file().read_text(), self.ssh_log.read_bytes()), (later, calls))
 
 
 class StateOfAnOlderVersion(MoveBase):

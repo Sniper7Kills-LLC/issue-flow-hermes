@@ -12,7 +12,7 @@
                                         [--notify-target T|none]
     projects.py [--hermes-home DIR] set --slug S --owner local|MACHINE
     projects.py [--hermes-home DIR] transfer --slug S (--to MACHINE | --from MACHINE) [--dest DIR]
-                                        [--as NAME] [--continue] [--dry-run]
+                                        [--as NAME] [--continue [--run RUN]] [--dry-run]
     projects.py [--hermes-home DIR] transfer-status --slug S
     projects.py [--hermes-home DIR] machine-projects --machine MACHINE
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
@@ -60,7 +60,8 @@ another owner refuses each write to its entry, its clone and its channel. These 
 
 `transfer` (contract 12.23) moves a project to or from a saved SSH machine. It runs the other half there as
 the internal command `transfer-step` of the installed projects.py. A second run continues after a failure. With
-`--continue` it also takes the `--dest` and `--as` of the run that failed or stopped (contract 12.106).
+`--continue` it also takes the `--dest` and `--as` of the run that failed or stopped (contract 12.106). `--run` names that
+run by the `run` of `transfer-status`. When another move ran after it, the command moves nothing.
 Before each step and at its end, a move writes its state to `<hermes home>/issue-flow/transfers/<slug>.json` (contract
 12.91). `transfer-status` prints that state. `machine-projects` prints the slugs in the registry of a saved SSH
 machine, and which of them that machine owns. Both only read. While a move runs on this machine, `set` and `remove` of
@@ -4643,6 +4644,8 @@ def cmd_transfer(home, args):
         raise ProjectsError("give exactly one of --to and --from")
     if args.as_name is not None and args.to is not None:
         raise ProjectsError("--as goes with --from")
+    if args.run is not None and not args.go_on:
+        raise ProjectsError("--run goes with --continue")
     other = args.source if args.to is None else args.to
     machine = saved_machine(home, other)
 
@@ -4861,11 +4864,14 @@ def take_stored_options(home, args, slug, ends):
 
     An option of the command line wins. The caller of a real move holds the lock, so `running` means `stopped` there.
     Returns the stored key when the project has no key here. Then only the source can say whether it is the same project.
+    With --run, the command refuses when the file is not of that run. A caller without the lock can only look.
     """
     try:
         stored = (move_state if args.dry_run else read_move)(home, slug) or {}
     except ProjectsError:       # the move writes over a file that cannot be read
-        return None
+        stored = {}
+    if args.run is not None and (stored.get("run") != args.run or of_another_project(home, slug, stored)):
+        raise ProjectsError(f"another move of {slug} ran in the meantime, so nothing was moved")
     wanted = ("failed", "stopped") if args.dry_run else ("failed", "running")
     if (stored.get("state") not in wanted or (stored.get("from"), stored.get("to")) != ends
             or of_another_project(home, slug, stored)):
@@ -8376,6 +8382,7 @@ def build_parser():
     p.add_argument("--dest")
     p.add_argument("--as", dest="as_name")
     p.add_argument("--continue", dest="go_on", action="store_true")
+    p.add_argument("--run")
     p.add_argument("--dry-run", action="store_true")
     p = command("transfer-step")
     p.add_argument("step", choices=TRANSFER_STEPS)
