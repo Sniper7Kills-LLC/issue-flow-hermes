@@ -782,7 +782,7 @@ Before the first transfer, do these steps in this order.
    `remote-status` refuses a project of this machine. When the other machine owns no project yet, leave
    it out: the `--dry-run` tests the connection too. After the transfer it shows `widgets`. After a
    failure, run the same `transfer` command again. You can also give it `--continue` without `--dest` and `--as`: it then takes
-   the values of the run that failed or stopped. **Continue** on the page does the same. The output lists under `left` what stays behind:
+   the values of the run that failed or stopped. **Continue** on the page does the same in the report of such a run. The output lists under `left` what stays behind:
    files without a commit and open cards. It lists under `replaces` the client, the channel and the notify target
    that the transfer writes over on the target. During a transfer, `set` and `remove` of the project are
    refused on this machine. `python3 $P transfer-status --slug widgets` shows the step of a transfer
