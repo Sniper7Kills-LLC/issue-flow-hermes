@@ -299,7 +299,7 @@
       // Once for each load, never in a loop. An older backend answers 404: then the page shows nothing (contract 12.68).
       request("/version").then(setVersion, function () { setVersion(null); });
       setLoading(true);
-      // First the registry alone (fast), then again with the card counts (one `hermes` call per board).
+      // First the registry alone (fast), then again with the card counts (the script reads each board, contract 12.98).
       request("/projects?cards=false").then(function (quick) {
         setProjects(quick.projects);
         setError("");

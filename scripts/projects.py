@@ -511,16 +511,13 @@ def ssh_json(machine, command, script="", timeout=None, limit=300):
 
 # ---- the board file (contract 12.98) ---------------------------------------------------------
 
-# `REMOTE_BOARD` holds the source of the next three functions. So they use only their imports and each other.
+# `REMOTE_BOARD` holds the source of the next five functions. So they use only their imports and each other.
 
-def kanban_root(home):
-    """The directory that holds the boards, as `hermes kanban` finds it for this HERMES_HOME.
+def hermes_root(home):
+    """The root of this HERMES_HOME, as `hermes` finds it. It holds the boards, the profiles and `active_profile`.
 
     `home` is empty when HERMES_HOME is not set.
     """
-    override = os.environ.get("HERMES_KANBAN_HOME", "").strip()
-    if override:
-        return Path(override).expanduser()
     native = Path.home() / (".hermes" + os.environ.get("HERMES_DATA_DIR_SUFFIX", ""))
     if not str(home).strip():
         return native
@@ -532,6 +529,33 @@ def kanban_root(home):
         if ".." in path.parts:
             path = path.resolve()
         return path.parent.parent if path.parent.name == "profiles" else path
+
+
+def kanban_root(home):
+    """The directory that holds the boards, as `hermes kanban` finds it for this HERMES_HOME."""
+    override = os.environ.get("HERMES_KANBAN_HOME", "").strip()
+    return Path(override).expanduser() if override else hermes_root(home)
+
+
+def env_names_boards(home):
+    """True when a `.env` file that `hermes` loads for this HERMES_HOME can name other boards.
+
+    A failed read raises OSError.
+    """
+    path = Path(os.path.expandvars(str(home).strip())).expanduser() if str(home).strip() else hermes_root("")
+    folders = [path]
+    # With the root as HERMES_HOME, `hermes` takes the profile that `active_profile` names. A profile
+    # as HERMES_HOME has no `profiles` folder, so this adds nothing there.
+    saved = hermes_root(home) / "active_profile"
+    if saved.exists():
+        name = saved.read_text(encoding="utf-8-sig", errors="replace").strip().lower()
+        if name and name != "default":
+            folders.append(path / "profiles" / name)
+    files = [folder / name for folder in folders for name in (".env", ".op.env")]
+    files.append(Path(os.environ.get("HERMES_MANAGED_DIR", "").strip() or "/etc/hermes") / ".env")
+    return any(file.exists() and re.search(r"(?m)^\s*(export\s+)?HERMES_KANBAN_(HOME|DB|TASK)\s*=",
+                                           file.read_text(encoding="utf-8-sig", errors="replace"))
+               for file in files)
 
 
 def card_epoch(value):
@@ -564,10 +588,7 @@ def board_file_rows(home, board):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", slug):
         return None
     try:
-        # `hermes` also loads the `.env` of its home, which can name other boards.
-        env_file = (Path(home).expanduser() if str(home).strip() else kanban_root("")) / ".env"
-        if env_file.exists() and re.search(r"(?m)^\s*(export\s+)?HERMES_KANBAN_(HOME|DB|TASK)\s*=",
-                                           env_file.read_text(encoding="utf-8", errors="replace")):
+        if env_names_boards(home):
             return None
         root = kanban_root(home)
         if slug == "default":
@@ -602,7 +623,7 @@ def board_file_rows(home, board):
 # file cannot answer.
 REMOTE_BOARD = "\n\n".join([
     "import datetime, json, os, re, shutil, sqlite3, subprocess, sys\nfrom pathlib import Path",
-    *(inspect.getsource(part) for part in (kanban_root, card_epoch, board_file_rows)),
+    *(inspect.getsource(part) for part in (hermes_root, kanban_root, env_names_boards, card_epoch, board_file_rows)),
     r'''
 request = json.loads(sys.argv[1])
 hermes = request["hermes"] or shutil.which("hermes") or "~/.local/bin/hermes"

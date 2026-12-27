@@ -12035,13 +12035,24 @@ calls `local_cards`). `parked show` and `parked answer` read their card with the
 **The way back.** The command `hermes kanban --board <board> list --json` runs as before, and its answer is shown, in each of these cases:
 
 - `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK` is set, because Hermes then chooses the board another way.
-- The `.env` file of the Hermes home has a line that sets `HERMES_KANBAN_HOME`, `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK`, because `hermes`
-  loads this file.
+- A `.env` file that `hermes` loads has a line that sets `HERMES_KANBAN_HOME`, `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK`. The read looks at these
+  files (`env_names_boards`), each with the `.op.env` beside it:
+  - The `.env` of the Hermes home.
+  - The `.env` of the profile that `active_profile` in the root of the Hermes home names, in `<Hermes home>/profiles/<name>`. Hermes takes this
+    profile when the Hermes home is a root. A Hermes home that is a profile has no such folder. The name `default` names no profile.
+  - The `.env` in `HERMES_MANAGED_DIR`, else in `/etc/hermes`. This one has no `.op.env`.
 - The name of the board is not a valid name of Hermes.
 - The board is not `default`, and `board.json` is not there, cannot be read, or says `archived`.
 - The database file is not there, cannot be read, is locked for longer than the time limit, or does not have the table and the columns.
 
 The way back must stay, because a new version of Hermes can change the table.
+
+**Limits.** No decision uses the read, so each case changes only what the page shows.
+
+- The read skips the checks of the database that Hermes does. So a damaged file can show counts where the command fails.
+- When `active_profile` names a profile that does not exist, the command fails and the read shows counts.
+- The read does not look at the `.env` in the install directory of Hermes. The `hermes` command is a wrapper, so that directory is not known without
+  a start of `hermes`. Hermes ships no such file.
 
 **Texts.** The sentence at the top of the Projects tab is:
 
@@ -12071,8 +12082,9 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
 - `tests/test_projects.py` `BoardFileHere` runs on this machine, and `BoardFileThere` runs the same tests through the fake SSH:
   - The file and the command give the same object for a board with a card in each status, an archived card included.
   - The command answers for: no file, no database file, a locked file, a file that is no database, a file without the table, a table without each of
-    the columns, an archived board, no `board.json`, a `board.json` that cannot be read, `HERMES_KANBAN_DB`, `HERMES_KANBAN_TASK` and a `.env` that
-    names the boards.
+    the columns, an archived board, no `board.json`, a `board.json` that cannot be read, `HERMES_KANBAN_DB`, `HERMES_KANBAN_TASK` and each `.env`
+    and `.op.env` above that names the boards. A `.env` with a byte order mark is read, too. A saved profile whose `.env` names no board changes
+    nothing.
   - `HERMES_KANBAN_HOME`, the board `default` and a time in text.
   - Nothing is written to the board file. A card that is only in the write-ahead log is counted.
 - `BoardDisplayHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban

@@ -74,7 +74,7 @@ class Base(unittest.TestCase):
                         FAKE_HERMES_LOG=str(self.log), FAKE_GH_LOG=str(self.gh_log))
         for key in ("HERMES_HOME", "ISSUE_FLOW_GIT_BIN", "FAKE_GH_FAIL", "FAKE_GH_SOURCE", "DISCORD_BOT_TOKEN",
                     # In a card these are set, and the last one names the boards of this machine (contract 12.98).
-                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME",
+                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR",
                     "DISCORD_FREE_RESPONSE_CHANNELS", "DISCORD_FREE_RESPONSE_AUTO_THREAD",
                     "ISSUE_FLOW_DISCORD_API", "FAKE_GH_EXISTS", "FAKE_GH_FAIL_ON", "FAKE_GH_ORGS", "FAKE_GH_LOGIN"):
             self.env.pop(key, None)
@@ -1703,6 +1703,45 @@ class BoardFileHere(Base):
                 (self.board_home / ".env").write_text(f"OTHER=1\n{line}\n")
                 self.use_board()
                 self.assert_the_command_answers()
+
+    def test_the_env_file_of_the_active_profile_that_names_the_boards(self):
+        self.board_file()
+        profile = self.board_home / "profiles" / "if-pm"
+        profile.mkdir(parents=True, exist_ok=True)
+        (self.board_home / "active_profile").write_text("If-PM\n")
+        for line in ("HERMES_KANBAN_HOME=/elsewhere", "HERMES_KANBAN_DB=/elsewhere.db"):
+            with self.subTest(line=line):
+                (profile / ".env").write_text(f"{line}\n")
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_an_active_profile_without_these_names_changes_nothing(self):
+        self.board_file()
+        profile = self.board_home / "profiles" / "if-pm"
+        profile.mkdir(parents=True, exist_ok=True)
+        (profile / ".env").write_text("OTHER=1\n")
+        for name in ("if-pm", "default", ""):
+            with self.subTest(name=name):
+                (self.board_home / "active_profile").write_text(f"{name}\n")
+                self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+                self.assertEqual(self.command_calls(), [])
+
+    def test_the_managed_env_file_and_the_op_env_file_that_name_the_boards(self):
+        self.board_file()
+        managed = self.tmp / "managed"
+        managed.mkdir()
+        self.env["HERMES_MANAGED_DIR"] = str(managed)
+        for path in (managed / ".env", self.board_home / ".op.env"):
+            with self.subTest(path=path.name):
+                path.write_text("HERMES_KANBAN_DB=/elsewhere.db\n")
+                self.use_board()
+                self.assert_the_command_answers()
+                path.unlink()
+
+    def test_an_env_file_that_starts_with_a_byte_order_mark(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("HERMES_KANBAN_HOME=/elsewhere\n", encoding="utf-8-sig")
+        self.assert_the_command_answers()
 
     def test_an_env_file_without_these_names_changes_nothing(self):
         self.board_file()
