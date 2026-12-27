@@ -4379,7 +4379,7 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
             home, skills, guard = self.profile(role), self.MORE.get(role, []), "-"
             out += ["%s: remove skill %s" % (role, home / "skills" / name) for name in skills]
             if role == PM:
-                out += ["if-pm: remove plugin issue-flow-channels", ChannelsPluginBase.DISABLE]      # contract 12.85
+                out += ["if-pm: remove plugin issue-flow-channels", ChannelsPluginBase.IN_THE_LIST]  # contract 12.85 and 12.90
             if role in (PM, INTERVIEWER):
                 out.append("%s: planning guard entry removed from hooks.pre_tool_call" % role)
                 out += ["%s: remove planning guard file %s" % (role, home / "hooks" / name)
