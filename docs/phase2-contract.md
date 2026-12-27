@@ -2112,7 +2112,8 @@ this machine knows it (`thebeast`). The id matches `[A-Za-z0-9][A-Za-z0-9._-]{0,
 - A write of the owner removes the `sendTo` key of a hand-off (section 12.35).
 - `add` writes `"owner": "local"`. It removes an `owner` key that the local file of the clone
   still has. `set` of a project that `local` owns does the same.
-- `list` and `show` always print `owner`, also for an entry without the key.
+- `list` and `show` always print `owner`, also for an entry without the key. `list` also prints `key`, the identity of the
+  project (section 12.106). No registry stores it.
 - A read command never writes the registry.
 
 **Refusal.** For a project whose owner is not `local`, these commands write nothing and exit 1:
@@ -2492,7 +2493,7 @@ Decisions (architect and PM, 2026-12-25):
   still know the other side, so there is no `--to local`.
 
 ```
-projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--dry-run]
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue [--run RUN]] [--dry-run]
 ```
 
 - `--to M` sends a project that is here. `--from M` fetches one that is there. With `--from` the
@@ -2501,6 +2502,7 @@ projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--dr
   target that has an entry keeps its folder, and `warnings` says so.
 - `--as` is the name that the source stores for this machine. It goes with `--from` only. The
   default is the short host name in lower case.
+- `--continue` takes the `--dest` and `--as` of a run that failed or stopped, and `--run` names that run (section 12.106).
 
 **The other half.** The local half and the other half are the same functions. The other half runs
 over SSH, with the argument list of section 12.21 and this last argument:
@@ -2539,7 +2541,8 @@ the state of the move on the calling machine before each step (section 12.91).
 
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
-   the same way (section 12.84). Both answers have `values`, for the list `replaces` (section 12.95).
+   the same way (section 12.84). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
+   source has `key`, for the state file (section 12.106).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
    `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
@@ -2661,7 +2664,7 @@ target: the project is at <path> already; --dest was not used
   or a folder that is not empty stops the step `take`. Section 12.44 has the texts for the board.
 - A target that has a clone gets `git fetch` only. Its checkout can be old until somebody pulls.
 - For a target with an entry and without its clone, "another project" is judged by the owner and the name
-  of the repository. The registry holds no host (ruling in #11).
+  of the repository. The registry holds no host (ruling in #11). Such an entry has no `key` (section 12.106).
 - A `pre-push` hook of the repository runs in the step `push`. A hook that fails stops the step.
 - An idea and its planning room do not move.
 - The settings of the client (name, GitHub owner, Discord category, data folder) do not move.
@@ -11551,6 +11554,7 @@ an old topic of the channel <id> was not emptied: <status or class>
 
 `discord describe` ends with exit code 1 after each of them, but not after the one about Manage Channels, as in 12.84. For a
 channel without a project, the warnings are in the key `warnings` beside `projects`. A missing token is there once.
+`remove` has one more warning after these, on the state of the last move (12.106).
 
 **Limit.** A project of another machine can have the channel now, with a topic of the same words. Then
 `discord describe --all` empties it, and `discord describe` on the other machine writes it again.
@@ -11896,9 +11900,10 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 
 {"version": 1, "slug": "widgets", "from": "local", "to": "thebeast", "state": "running",
  "step": "push", "side": "source", "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z",
- "message": null, "result": null}
+ "message": null, "result": null, "key": "3871802dcb404b62", "dest": null, "as": null, "run": "9f86d081884c7d65"}
 ```
 
+- `key`, `dest`, `as` and `run` are of section 12.106. `remove` deletes the file.
 - The move writes the file before each step and at its end, with a temporary file and a rename. `inspect` runs on both sides, so it
   has two writes: first with the side `source`, then with the side `target`.
 - `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `take` or `release`. `side` is `source` or `target`.
@@ -11957,7 +11962,8 @@ the move stopped in this step; run it again to continue
 
 - The command changes no file and makes no call to another machine.
 - Before it says `stopped`, it reads the file again with the lock. So a move that ends at that moment is `done` or `failed`.
-- It does not look at the registry. So a slug without a project gives `none`.
+- It looks at the registry only for the key of the project: a file with the key of another project gives `none`, too (section 12.106). A slug
+  without a project and without a file gives `none`.
 - After a last write that failed, a complete move reads as `stopped`. Another run changes nothing and writes the file.
 
 A state file that is no JSON object is exit 1:
@@ -11971,12 +11977,13 @@ projects.py: the state of the move <path> is not a JSON object
 It asks a saved SSH machine for its registry and prints:
 
 ```
-{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true}], "error": null}
+{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true, "key": "3871802dcb404b62"}], "error": null}
 ```
 
 - `owned` is true when the entry there has no owner or the owner `local`. The order is the one of the registry there.
-- It runs a script with `remote_json` (section 12.21). The script reads `projects.json` there and gives only the two values of each entry.
-  So no path, no channel and no client leaves that machine.
+- `key` is the identity of the project, or null (section 12.106).
+- It runs a script with `remote_json` (section 12.21). The script reads `projects.json` there and gives only the three values of each entry.
+  So no path, no channel, no client and no address of a repository leaves that machine. For the key it runs `git` in each clone.
 - It starts no `hermes` there and writes nothing on either machine.
 - The script does not use the `projects.py` there. So an old one gives the same answer.
 - Without a registry there, the list is empty.
@@ -11996,13 +12003,13 @@ Each route works over HTTP and through `dispatch` (section 12.15).
 
 | Route | Command | Time limit |
 |---|---|---|
-| `POST /projects/{slug}/transfer`, body `{"to": M}` or `{"from": M}`, and `"dryRun": bool` | `transfer --slug S --to M` or `--from M`, with `--dry-run` | 2000 seconds for a dry run, 5400 for a move |
+| `POST /projects/{slug}/transfer`, body `{"to": M}` or `{"from": M}`, `"dryRun": bool`, `"continue": bool` and `"run": RUN` | `transfer --slug S --to M` or `--from M`, with `--continue`, `--run` (section 12.106) and `--dry-run` | 2000 seconds for a dry run, 5400 for a move |
 | `GET /projects/{slug}/transfer` | `transfer-status --slug S` | 120 seconds |
 | `GET /machines/{machine}/projects` | `machine-projects --machine M` | 120 seconds |
 | `POST /projects/{slug}/owner`, body `{"owner": M}` | `set --slug S --owner M` | 600 seconds |
 
 - Only `"dryRun": false` moves the project. A body without `dryRun` is a dry run, so a wrong call moves nothing.
-- `--dest` and `--as` have no field. The defaults of 12.23 hold.
+- `--dest` and `--as` have no field. The defaults of 12.23 hold. With `"continue": true` the stored values of the last move hold (section 12.106).
 - One call of the other machine ends after 900 seconds. The limit of a move is longer than the two reads of `inspect` and the three other steps.
 - When the page goes away, the move goes on. `GET /projects/{slug}/transfer` gives its state and its result.
   Section 12.96 says how the page uses them: after a lost connection, on `Refresh`, and for a move that ended while the page was closed.
@@ -12013,6 +12020,10 @@ Each route works over HTTP and through `dispatch` (section 12.15).
 give exactly one of to and from
 unknown field '<key>'
 dryRun is not valid: true or false
+continue is not valid: true or false
+run '<value>' is not valid
+run goes with continue
+continue needs run
 to '<value>' is not valid
 from '<value>' is not valid
 owner '<value>' is not valid
@@ -12039,7 +12050,7 @@ body: a JSON object is required
 
 | Status | Lines |
 |---|---|
-| 409 | `a transfer of project '<slug>' runs already`, and the refusals of step 1 in 12.23, also `origin of <path> names no default branch` |
+| 409 | `a transfer of project '<slug>' runs already`, `another move of <slug> ran in the meantime, so nothing was moved` (section 12.106), and the refusals of step 1 in 12.23, also `origin of <path> names no default branch` |
 | 502 | `machine '<id>' gave no answer: ...`, and `the projects.py on machine '<id>' is too old ...` as in 12.35 |
 | 502 | `step <step> failed on the <side> machine: ...` when that side is the other machine |
 | 500 | `step <step> failed on the <side> machine: ...` when that side is this machine |
@@ -12246,6 +12257,7 @@ projects.py: a transfer of project 'widgets' runs already
 ```
 
 - They change no file. They make no call of `hermes` and none to Discord.
+- Without a move that runs, `remove` also deletes the state file of the last move (section 12.106).
 - This is only a look. The two commands do not hold the lock, and they do not wait for the end of the move. The operator runs the command again
   after the move.
 - The look asks for a shared lock. So `transfer-status`, which can hold a shared lock for a moment, does not refuse them.
@@ -12404,7 +12416,8 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
 Issue #202, its second part (from #209). It extends 12.91, 12.92 and 12.95. Where it differs from 12.92, this section holds.
 
 `<M>` is a saved SSH machine, and `<N>` is another one. A machine "counts as owner" when `GET /machines/{machine}/projects` says
-`owned: true` for the project. "The other machine of a move" is the one of `from` and `to` that is not `local`.
+`owned: true` for the project with the same `key`. Section 12.106 says what another `key` and a missing one mean, and what the page says for an
+older backend. "The other machine of a move" is the one of `from` and `to` that is not `local`.
 
 **The age of an answer.** An answer counts for a row only when the page asked for it after it first saw the last end of a move of that
 project. An end is the `at` of a state `failed`, `stopped` or `done`. When the page sees an end for the first time, also after a reload, it
@@ -12422,6 +12435,9 @@ review found one more order that it did not handle. These rules hold for all of 
    - When the read fails, the page sends no move. It says `The state of the last move is not known, so nothing was sent.` until the next
      `Refresh`, the next click on a control of the row, or a new end of a move.
    - When a move runs already, the page shows that move and sends nothing.
+   - When `Continue` finds another run than the one of its report, or another state than the one from before a refusal, the page shows it and
+     sends nothing. When another run starts after this read, `projects.py` refuses the move, and the page shows that run (12.106).
+   - When the row has another `key` than at the first click, the page sends nothing and says so (12.106).
    - Otherwise that state is the state from before the POST (point 1). If it is a new end, rule 3 holds for it, too.
    - During this read the page shows the step `inspect` as running, and no other control. It does not say yet that the page can be closed.
 2. **`Close` belongs to one report.** It changes only whether that report is open. A read that runs at that moment still counts. Before,
@@ -12489,14 +12505,15 @@ the table says. A return to the tab reads the moves and the machines, but not th
 6. **`Refresh` and the state of a move.** Before, `Refresh` did not read it. A move of another window stayed unseen, and an old success stayed.
    A first read that failed was silent.
    - Now `Refresh` reads the state for each row, too. The requests run beside each other. A move that runs is read by its timer.
-   - A read that fails for a row with no known state gives `The state of the last move is not known.` The controls stay, because the lock of
+   - A read that fails for a row with no known state gives `The state of the last move is not known.` A 404 of an older backend does not (12.106). The controls stay, because the lock of
      12.91 refuses a second move. A known state stays.
    - `Refresh` also asks the saved machines again when the registry cannot be read. Before, it did not. The rows then keep the owner that they had,
      and the new answers count for them.
 7. **The answers on the owners.** Before, only a row of this machine used them. A row of `<M>` offered `Bring to this machine` also when `<M>` did
    not count as owner. Now both kinds of row use them. An answer of the other machine wins over a sentence of the page.
 8. **Two people who each name the other machine.** Before, the project was then without an owner. Now `Confirm` of `It runs on <M>` asks
-   `GET /machines/{machine}/projects` of that machine first. In these two cases the page sends no POST:
+   `GET /machines/{machine}/projects` of that machine first. The answer counts only for the same `key` (12.106). In these three cases the page sends no POST:
+   - The row has another `key` than at the click on `It runs on <M>`: `This is another project now, so nothing changed here.`
    - It does not count as owner: `<M> does not count as owner now, so nothing changed here.`
    - It does not answer: `<M> did not answer, so nothing changed here.`
 9. **The rows and the list of machines.** Before, a first `GET /machines` that failed took away the steps, the report and the text on two owners.
@@ -12566,7 +12583,7 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
   which answers are too old. Before, the page used them. So a row could say `No PM works on this project.` while a move ran.
   `The state of the last move is not known.` is there only after the failed read.
 - A row that waits for its transfer (12.50) stays as it is.
-- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92.
+- `Continue` in the rows 5 to 10 and 18 sends the same move again, as in 12.92. With a `run` in the report it adds `"continue": true` and that `run` (12.106).
 - A third machine can count as owner, too. The rows 5, 6, 6a, 8 and 10 then have T2 for it. TN is not there beside it, because its second half
   is not true then. The rows 7 and 9 say nothing about it until the move is done.
 - While a preview or the question on an owner is open, the sentences stay above it. The report and the other controls are not there. A new
@@ -12609,7 +12626,7 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 - **Point 1:** a lost POST with a move that goes on to its success; a lost POST before the move started, with a 410; a lost status request in a move
   that the page found; a refusal that is a failure at once.
 - **Point 2:** a reload after `Close`; a later `at`; a storage that fails, keeps no change or has a wrong value.
-- **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the two cases.
+- **Points 3 and 8:** the order of the requests, one POST after a double click, and no POST in the cases of point 8.
 - **Point 4:** the dry run, the refusal, the question, `Cancel` and one move with `from`. `replaces` in both directions, three fields and null.
 - **Points 5, 6, 7 and 9:** the texts on the page for each case above.
 - **The state is not there:** both kinds of row, with the answers of the machines there and the state held back, and with a first read that
@@ -12680,7 +12697,306 @@ The page looks up no project, model or channel by its name. It shows the slug an
 
 ### 12.106 A project has an identity, and Continue keeps the options of a move
 
-Reserved for issue #228. Not built yet.
+Issue #228. It has four findings of the last audit of #192, and one of its own review (cause 5). It extends 12.20, 12.23, 12.88, 12.91, 12.92,
+12.95 and 12.96. Where it differs from them, this section holds. `<M>` is a saved SSH machine.
+
+The operator reads the page, and the other saved machine gets the calls over SSH. No text and no output gives a token, a password of an address,
+or the repository of a project that only the other machine has.
+
+**Causes:**
+
+1. Two machines can use one slug for two projects. `machine-projects` gave only `slug` and `owned`, so the page took them for one project with
+   two owners. `It runs on <M>` then gave the project here away, and no PM worked on it.
+2. `remove` left the state file of the last move. A new project with the same slug showed the old report, and `Continue` moved the new project
+   without a preview.
+3. A move that started in a shell can have `--dest` and `--as`. `Continue` on the page did not send them. So the move was refused, or it made a
+   second clone in the default folder.
+4. After an update and before the restart of the gateway, the older backend answers 404 for the new routes. The page then said that a machine
+   did not answer, and that the state of the last move is not known. Nobody had asked for them.
+5. A click used what the page knew at its end, not what stood on the screen. `Confirm` and `Continue` wait for a read first. During that time the
+   slug can go to another project, and another window can start another move. The page then changed a project, or repeated a run, that the
+   operator had not seen.
+
+#### The key of a project
+
+The function `project_key(entry)` of `projects.py` gives the identity. It is the first 16 characters of the SHA-256, in hexadecimal, of these five
+values. They are in lower case, in UTF-8, with one line break between them and none at the end:
+
+1. The forge type of the entry: `github` or `gitea`.
+2. The host.
+3. The owner.
+4. The repository.
+5. The board.
+
+- The registry holds no host (12.23). So the host, the owner and the repository come from the `origin` of the clone. The function runs
+  `git remote get-url origin` there. It makes no connection.
+- The address is read as `inspect` reads it for the target (`same_url`). The user, the password, the port, a `/` at the end and `.git` do not
+  count. HTTPS and SSH are equal. The owner is the whole path before the name of the repository.
+- A local path and a `file:` address have no host. The host is then an empty text, and the owner is the whole text before the name.
+- So two addresses that `inspect` takes for one repository always have one key. On a host other than `github.com`, `inspect` compares the path with
+  case, and the key does not. There `inspect` can refuse a move between two machines with equal keys. It never takes two keys for one project,
+  unless the two entries have another forge type.
+- The key has two limits, because it takes the host and the path of the address as `same_url` does. `transfer` decides the same way:
+  - One repository with two host names, for example `github.com` and `ssh.github.com`, counts as two. So does one with a path in front of the owner
+    in only one of the addresses.
+  - Two hosts that differ only in the port count as one.
+- The key is null when the clone, its `origin`, the forge type or the board is missing.
+- The key is computed for each output. The registry does not store it.
+
+`list` gives `key` for each project. `machine-projects` gives it beside `slug` and `owned`:
+
+```
+{"machine": "thebeast", "ok": true, "projects": [{"slug": "widgets", "owned": true, "key": "3871802dcb404b62"}], "error": null}
+```
+
+- The script that runs on the other machine holds the source of `project_key`. So both machines run the same code, also with an older
+  `projects.py` there. It runs `git` there, once for each project.
+- Only the key leaves the other machine, not the address. A `key` that is no text of this form is an answer that cannot be read (12.21).
+- `show` has no `key`. `set --owner <M>` stays as it is and does not look at a key.
+
+**The page** compares the `key` of its row with the `key` of the answer for the slug. "Counts as owner" in 12.96 means this now:
+
+| The answer of the machine for the slug | It is |
+|---|---|
+| no entry | no: the machine does not have the project |
+| an entry with another `key` | no, as without an entry |
+| an entry with the same `key` | what `owned` says |
+| an entry without a `key`, or the row here has none | no answer: the machine is silent for the row |
+
+- So for another project with the same slug on `<M>`, a row of this machine is row 1, and a row of `<M>` is row 16.
+- `Confirm` of `It runs on <M>` uses the same table (12.96, point 8). For another `key` it says
+  `<M> does not count as owner now, so nothing changed here.` Without a `key` it says `<M> did not answer, so nothing changed here.` It sends no POST
+  in both cases.
+- The line below the table on a machine that did not answer is not there for a missing `key`, because the machine did answer.
+
+#### The state file is of one project
+
+The state file of 12.91 has four more keys, after `result`:
+
+```
+"key": "3871802dcb404b62", "dest": "/srv/widgets", "as": "laptop", "run": "9f86d081884c7d65"
+```
+
+- `run` names one run of `transfer`: 16 random hexadecimal characters. Each run writes a new one, also with `--continue`, and keeps it in each write.
+  Two runs can start in the same second, and `startedAt` has whole seconds only.
+- `key` is the key of the project in the registry here. A project that comes to this machine can have no entry here yet. Then it is the key that
+  the source gives in its answer to `inspect`. Before that answer, and with an older `projects.py` on the source, it is null. With `--continue` it
+  is the `key` of the older run until that answer.
+- `transfer-status` gives `{"slug": S, "state": "none"}` for a file whose `key` is another one than the key of the project here.
+- A file without a `key`, or with null, counts as before. So does each file when the slug has no entry here or its project has no key, because
+  nothing can be compared.
+
+`remove` deletes the state file directly after the entry is gone. A missing file is no warning. When the file cannot be deleted, the command ends
+as usual with exit 0, and `warnings` has this text as the last one:
+
+```
+the state of the last move could not be deleted: <reason>
+```
+
+`<reason>` is the reason of the system, for example `Permission denied`. The file has a `key`, so a new project with another repository does not
+show it.
+
+#### A click holds for what stood on the screen
+
+The operator decides on the project and on the report that the page shows. Both can change while a question is open or while a click waits.
+
+**The project.** The page keeps the `key` that the row had at the first click. That is the click on `It runs on <M>`, `It runs here`,
+`Move to another machine`, `Bring to this machine` or `Continue`. When the row has another `key` later, these clicks send no POST. The question or
+the preview closes, and the row says `This is another project now, so nothing changed here.`:
+
+- `Confirm` of `It runs on <M>`. The page looks at the `key` after the newest answer of `<M>`. This sentence wins over the other two of 12.96, point 8.
+- `Show what will happen` and `Check again`. A preview is a POST, too.
+- `Confirm` of a move. The page looks at the `key` after the read of the state (12.96, rule 1).
+- `Continue`, after the same read. The report of a refusal can stay in the row when the slug goes to another project. For it, the page takes the
+  `key` that the row had for the refused request.
+
+A `key` that comes or goes counts as another one. Two projects without a `key` cannot be told apart. The page knows a new `key` only after it has
+read the registry again, for example after `Refresh`.
+
+**The run.** `Continue` belongs to the run of the report, by its `run`. For a state file without `run`, from an older version, the page compares
+the state of the file instead: `state`, `step`, `startedAt`, `at` and `message`. When the read before the move finds another run, the page shows the
+report of that run and sends nothing.
+So `Continue` uses `dest` and `as` only of a run that the operator sees.
+
+**The command has the last word.** Another window can start a run after each read of the page, also when the page compares twice. So `Continue` sends
+the `run` of its report, and `transfer --run` compares it with the lock of the move. The comparison on the page only saves a POST that the command
+refuses. After this refusal the page reads the state and shows the other move:
+
+```
+projects.py: another move of <slug> ran in the meantime, so nothing was moved
+```
+
+When that read fails, the row shows the refusal at `inspect`, and the next `Continue` finds the other run and sends nothing.
+
+**No `run`, no `continue`.** `Continue` of a report without `run` sends neither field, as the page did before this section. A state file of an older
+version has no `dest` and no `as`, so nothing is lost. When another window starts a run after the read, the POST takes no option of that run.
+
+- A run that goes on is shown with its steps. A report that another window closed stays closed (12.96, rule 3), and the row has `The move stopped. Show it`.
+- When the state is `none` now, the project of the report was removed. The report goes away, and with it the sentence of row 6a.
+- The report of a `Continue` that was refused or lost keeps the `run` that this `Continue` belongs to. So it is a report with a run,
+  and the next `Continue` sends `"continue": true` and the same `run` again. When another window started another run, that `Continue` sends nothing, as above.
+  Without a `run` it is as the report of a refused `Confirm`.
+- A refusal of `Confirm` that wrote no file has no run. The same holds for a failure of `Confirm` whose file the page could not read, and for
+  `The move did not start.` after a `Confirm`.
+  Such a report keeps the state of the file from before its request: `state`, `step`, `run`, `at` and `message`.
+  - When the read finds another state than that one, the page shows it and sends nothing. It can be the run of another window with its own
+    `--dest`. It can also be the run of the failed request, and the next `Continue` then repeats it.
+  - When the state is the same, the page sends the move without `"continue": true`. No stored option belongs to such a report. An older run in
+    the file can have a `--dest` that the operator did not choose for this move.
+- A poll can bring a run while the request waits. A refusal never takes that run, because it can be the run of another window. When that run has
+  ended, the next `Continue` finds another state, shows it and sends nothing.
+
+#### `transfer --continue`
+
+```
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue [--run RUN]] [--dry-run]
+```
+
+`dest` and `as` of the state file are the values of `--dest` and `--as` as they were given, or null. There is one exception. With `--from`, a relative
+`--dest` is a folder of this machine, and `Continue` runs in another folder than the shell. So it is stored with its whole path.
+
+With `--continue`, the command takes the stored `dest` when `--dest` is missing, and the stored `as` when `--as` is missing. It does so only when all of
+this is true:
+
+- The last move failed, or it stopped.
+- It had the same `from` and the same `to`.
+- The state file is not of another project, as `transfer-status` decides it.
+
+In each other case `--continue` changes nothing. This holds for another target, for a `done`, without a file, and for a file that is no JSON
+object. A stored value that is null or no text is not taken.
+
+- `--dest` and `--as` on the command line win, each for itself.
+- The run stores the values that it uses. So a second `--continue` has them, too.
+- The command reads the file with the lock of 12.91, so no other move changes it in between. With `--dry-run` it takes no lock, and a move that runs
+  gives no values.
+- `--continue` has no error text of its own for the options. Their errors stay as they are.
+- Without `--continue`, a second run takes no stored value, as before.
+
+**`--run <run>`** names the run that `--continue` belongs to, by the `run` of `transfer-status`. The command compares it with the state file after it has
+the lock of the move, and before it writes a file or calls the other machine. When the file is of another run, it ends with exit 1:
+
+```
+another move of <slug> ran in the meantime, so nothing was moved
+```
+
+- The state file stays byte for byte as it is. There is no new run.
+- The refusal is the same without a file, for a file without `run`, for a file that is no JSON object, and for a file of another project, as
+  `transfer-status` decides it.
+- For the same run the command goes on as with `--continue` alone. The new run gets its own `run`.
+- With `--dry-run` it compares, too, but without the lock.
+- An error of the other options comes first. While a move runs, the refusal of the lock comes first.
+- Without `--run`, `--continue` works as above.
+- `--run` without `--continue` is refused:
+
+```
+--run goes with --continue
+```
+
+**A project without a key here.** With `--from`, the project can have no entry here, so the command cannot compare the key of the file before it asks the
+source. When all of the conditions above are true and the file has a `key`, it compares that one with the `key` in the answer of the source to
+`inspect`. For another `key` it refuses, also with `--dry-run`, and no step after `inspect` runs:
+
+```
+the last move of <slug> was of another project; run it again without --continue
+```
+
+- The state file of the refused run keeps the `key`, `dest` and `as` of the older run. So a second `--continue` is refused, too. A run without
+  `--continue` writes over them.
+- The file also keeps that `key` when the source gives no answer.
+- A source with an older `projects.py` gives no `key`. Then nothing is compared, and the stored values count.
+
+**The route** `POST /projects/{slug}/transfer` takes `"continue": bool` in its body. True gives `--continue`, with and without `dryRun`. Another value than
+true or false is a 400, null too:
+
+```
+continue is not valid: true or false
+```
+
+Beside `"continue": true` it needs `"run"`, the 16 hexadecimal characters in lower case, and gives `--run`. So the page can never take a stored option
+without the comparison. Another value is a 400, null too. So is each of the two fields without the other one, with and without `dryRun`.
+The refusal of another run is a 409 with the whole line. In a shell, `--continue` works without `--run`.
+
+```
+run '<value>' is not valid
+run goes with continue
+continue needs run
+```
+
+**The page** sends `"continue": true` only from the control `Continue` of a report with a `run`, and beside it that `run`. The preview and
+`Confirm` send neither.
+
+#### An older version
+
+- A state file of the version before this section has no `key`, no `dest`, no `as` and no `run`. It is shown and continued as before:
+  `Continue` sends neither `continue` nor `run` for it.
+- The requests of a move to the other machine do not change. The answer of `inspect` of the source has one more key, `key`, and an older version
+  does not read it.
+
+#### An older backend
+
+A 404 for `GET /machines/{machine}/projects` or `GET /projects/{slug}/transfer` means an older backend when its detail does not start with
+`projects.py: `. A 404 without a detail counts, too. The page then says this once, at the top of the Projects tab. It is the sentence that the page has
+for an older backend already:
+
+```
+The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.
+```
+
+- When the error at the top has the sentence already, for example because the registry gave a 404 as well, it is not there twice.
+- No row says that the state of the last move is not known. The line below the table does not name a machine. Each machine is silent for each row.
+- `Confirm` or `Continue` of a move then sends no move and says `Nothing was sent.` `Confirm` of `It runs on <M>` says `Nothing changed here.`
+- A move that the page saw run stays `running`. The page asks again every three seconds.
+- The sentence goes away with the next other answer to one of the two requests. A lost connection is no answer.
+
+#### README
+
+"Two machines" names `--continue`, `--dest` and `--as` for a run after a failure, and `--run`.
+
+#### Tests
+
+No test opens a connection.
+
+- `tests/test_projects.py` `ProjectKey`: the same key for each form of one address and for another case of letters. Another key for another
+  repository, owner, board, host and forge. The key and `same_url` agree for each pair of addresses. An entry without a key. The whole output of `list`.
+- `tests/test_transfer.py` `MachineProjects`: the whole output with and without a clone, the same slug for one repository and for two, no word of
+  the repository in the output, and a `key` of another form.
+- `LastMoveOfTheProject`: the `key` before each step in both directions, and an older script on the source. `remove` after a failed move, and
+  then another repository with the same slug. A file that cannot be deleted. A file with another `key`, with null and with a wrong value.
+  `--continue` for another project of the source without an entry here: the refusal, the file after it, and the run without `--continue`.
+- `ContinueKeepsTheOptions`: a failure in `take` and in `push`, in both directions, that ends with the stored values. A second failure, a move that was
+  killed, and a preview. Each other case changes nothing. The command line wins. A relative folder.
+  `--run`: the same run ends with the stored values in both directions. Each refusal has the exact text, leaves each file as it is and makes no
+  call, also with `--dry-run`. A run that comes directly before the lock is refused, too. `Usage` has `--run` without `--continue`.
+- `TransferStatus`: three runs in one second, one with `--continue`. Each has another `run`, and one run has the same value in each write.
+- `StateOfAnOlderVersion`: a file of the version before, shown and continued in both directions.
+- `tests/test_projects_plugin.py` `MoveRoutes`: the argument lists and each 400 for `continue` and `run`. `MoveOverRpc`: a move with `--dest` and `--as` from
+  a shell, and then `continue` through the route with the real `projects.py`: a 409 for another `run`, and then the move.
+- `DesktopHalf`: these cases of the object `identity` in `tests/fixtures/projects/desktop/driver.mjs`. The test compares the names with this table.
+
+| Driver case | It shows |
+|---|---|
+| `` another project with the same slug on <M> `` | the rows 1, 10 and 16 |
+| `` an answer without a key, and a row without one `` | the rows of a silent machine |
+| `` `Confirm` of `It runs on <M>` looks at the key `` | no POST and both texts |
+| `` only `Continue` sends the field `continue` `` | the bodies of the preview, of `Confirm` and of `Continue` |
+| `` `Continue` of a report whose project was removed `` | no POST, and nothing of the old report |
+| `` another project while `Confirm` of `It runs on <M>` waits `` | no POST and one sentence, for each answer of `<M>` |
+| `` another project while a preview is open, or while its `Confirm` waits `` | the same for a move in both directions and for `It runs here` |
+| `` another project, and then `Continue` `` | the same for a report from a file and for a refusal |
+| `` `Continue` finds another run than the one on the screen `` | no POST, and the report of the other run. The next `Continue` sends that one |
+| `` a refusal, then a move of another window, and then `Continue` `` | the same for a report without a run |
+| `` a failure whose state could not be read, and then `Continue` `` | the same when the file has the run of the failed request |
+| `` an older run with its own options, then a refusal, and then `Continue` `` | the move without the field `continue`, also without an older run |
+| `` a refused `Continue`, and then `Continue` `` | the field `continue` again, each time |
+| `` a lost `Continue`, and then `Continue` `` | the same after a restart of the gateway |
+| `` a refused `Continue`, then a move of another window, and then `Continue` `` | no POST, and the report of the other run |
+| `` two runs that started in the same second, and then `Continue` `` | the same, also after a refusal. Only `run` tells the two apart |
+| `` a poll brings a run while the request waits, then a refusal, and then `Continue` `` | the same for `Confirm` and for `Continue` |
+| `` a state file without `run`, and then `Continue` `` | neither field, also after a refusal, after a lost request and with a newer run in between. No POST for another run |
+| `` another window starts a run after the read of `Continue` `` | the POST has the `run` of the report. After the refusal the page shows the other run, also when `Refresh` reads beside `Continue` |
+| `` an older backend `` | the sentence once, no blame, and what ends it |
+
+The version of `issue-flow-projects` does not change: 12.91 raised it for this epic.
 
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
@@ -12729,6 +13045,7 @@ Where the texts below and the table differ, the table holds. The step texts abov
 trip, and each step after which the owner is known.
 
 `Continue` repeats the move without a preview. It uses the original direction, not the owner in the row.
+It repeats only the run of the report on the screen. For another run, or another project with the slug, it sends nothing (12.106).
 A move can be refused before its first step, for example when another move runs. The state file then still describes the older run.
 The page compares the file with the one from before the request. If it is the same, the page shows the new refusal at `inspect`.
 A refusal can hold the word `aborted`, for example in the name of a branch. A text with a status and a `detail` is an answer and is shown whole.
