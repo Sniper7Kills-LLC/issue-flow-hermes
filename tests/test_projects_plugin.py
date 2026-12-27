@@ -9,6 +9,7 @@ imported by node against stub SDK modules (tests/fixtures/projects/desktop/) and
 test renderer; no Hermes app, gateway or network is involved.
 """
 
+import fcntl
 import importlib.util
 import json
 import os
@@ -1625,6 +1626,8 @@ class MoveRoutes(PluginBase):
 class MoveOverRpc(PluginBase, TransferBase):
     """The real projects.py and two homes behind the routes of contract 12.91."""
 
+    both = MoveRoutes.both
+
     def setUp(self):
         super().setUp()
         if self.api.router is None:
@@ -1652,6 +1655,24 @@ class MoveOverRpc(PluginBase, TransferBase):
         self.begin("to")
         status, body = self.api.dispatch("POST", "/projects/widgets/owner", {"owner": "thebeast"})
         self.assertEqual((status, body["project"]["owner"], self.entry(self.here)["owner"]), (200, "thebeast", "thebeast"))
+
+    def test_a_change_during_a_move_is_a_409(self):
+        """Contract 12.95: the real projects.py looks at the lock of the move."""
+        self.begin("to")
+        lock = self.home / "issue-flow" / "transfer-widgets.lock"
+        lock.write_text("")
+        before, line = self.photo(), "projects.py: a transfer of project 'widgets' runs already"
+        with open(lock) as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            for method, path, body in (
+                    ("DELETE", "/projects/widgets", None),
+                    ("PATCH", "/projects/widgets", {"client": "globex"}),
+                    ("PATCH", "/projects/widgets", {"discordChannel": CHANNEL2}),
+                    ("PATCH", "/projects/widgets", {"notifyTarget": "telegram:9"}),
+                    ("POST", "/projects/widgets/owner", {"owner": "thebeast"})):
+                with self.subTest(method=method, body=body):
+                    self.assertEqual(self.both(method, path, body), [(409, {"detail": line})] * 2)
+                    self.assertEqual(self.photo(), before)
 
     def test_the_projects_of_the_other_machine(self):
         self.begin("from")

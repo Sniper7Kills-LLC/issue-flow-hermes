@@ -3940,6 +3940,12 @@ def cmd_set(home, args):
         raise ProjectsError("give --owner without other options")
     if args.owner is None and all(o is None for o in others):
         raise ProjectsError("nothing to change: give --client, --discord-channel or --notify-target")
+    refuse_during_move(home, args.slug)
+    return change_project(home, args)
+
+
+def change_project(home, args):
+    """Do the changes of `set` and return its output. The step `take` calls this under the lock of its own move."""
     settings = load_settings(home)[1]
     if args.owner is not None:
         with registry_lock(home):
@@ -4241,6 +4247,22 @@ def refuse_startable(home, cards):
 HAND_OFF_KEYS = ("idea", "component")     # what a hand-off adds to an entry; a transfer keeps them
 # A transfer keeps these too. `discordGuide` names the message that is in the channel already, so no second one is posted.
 TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide")
+TAKEN_FIELDS = ("client", "discordChannel", "notifyTarget")     # `take` writes these over an entry of the target
+
+
+def taken_values(entry):
+    return {field: entry.get(field) or None for field in TAKEN_FIELDS}
+
+
+def written_over(found, checked):
+    """The list `replaces` (contract 12.95), from the answers of `inspect` of the source and of the target.
+
+    An older projects.py gives no `values`. A target without an entry has none either.
+    """
+    new, old = found.get("values"), checked.get("values")
+    if checked["done"] or not new or not old:       # `done`: the step `take` keeps the entry of the target
+        return []
+    return [{"field": field, "old": old[field], "new": new[field]} for field in TAKEN_FIELDS if old[field] != new[field]]
 
 
 def inspect_source(home, request):
@@ -4261,13 +4283,15 @@ def inspect_source(home, request):
     return {"origin": url_without_user(origin_url(path)), "given": owner == target, "push": push,
             "project": {**{key: entry.get(key) for key in ("client", "board", "discordChannel", "notifyTarget")},
                         **{key: entry[key] for key in TRANSFER_KEYS if key in entry}},
+            "values": taken_values(entry),
             "left": {"dirty": dirty, "detached": detached, "cards": [c["id"] for c in cards]}, "warnings": warnings}
 
 
 def inspect_target(home, request):
-    """{"done": whether an earlier transfer gave the project to this machine already, "keepsIdea": true}.
+    """{"done": whether an earlier transfer gave the project to this machine already, "keepsIdea": true, "values"}.
 
     `keepsIdea` says that the step `take` of this version stores `HAND_OFF_KEYS` (contract 12.35).
+    `values` holds the `TAKEN_FIELDS` of the entry here (contract 12.95). It is missing without an entry.
     """
     slug = request["slug"]
     entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
@@ -4285,7 +4309,7 @@ def inspect_target(home, request):
     if request["given"] and owner_of(entry) != "local":
         raise ProjectsError(f"project {slug!r} on the target is owned by {owner_of(entry)!r}; "
                             "the source gave it away before")
-    return {"done": request["given"], "keepsIdea": True}
+    return {"done": request["given"], "keepsIdea": True, "values": taken_values(entry)}
 
 
 def step_inspect(home, request):
@@ -4332,7 +4356,7 @@ def step_take(home, request):
         if not out["created"]["clone"]:     # a clone of an earlier run lacks what the source pushed since
             git_text(out["project"]["path"], "fetch", "--quiet", "origin")
         if channel and not notify:          # `add` takes the channel as the notify target when none is given
-            cmd_set(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
+            change_project(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
         kept = {key: project[key] for key in HAND_OFF_KEYS if key in project}
         if kept:
             with registry_lock(home):
@@ -4490,8 +4514,10 @@ def run_move(args, slug, source, target, ends, name, enter):
                                  "board": found["project"]["board"], "given": found["given"]})
     out = {"slug": slug, "from": ends[0], "to": ends[1]}
     warnings = [f"source: {text}" for text in found["warnings"]]
+    replaces = written_over(found, checked)     # before `take`, which changes the entry of the target
     if args.dry_run:
-        return {**out, "dryRun": True, "pushed": found["push"], "left": found["left"], "warnings": warnings}
+        return {**out, "dryRun": True, "pushed": found["push"], "left": found["left"], "replaces": replaces,
+                "warnings": warnings}
 
     def do(step, side, where, request):
         enter(step, where)
@@ -4508,8 +4534,8 @@ def run_move(args, slug, source, target, ends, name, enter):
     warnings += [f"target: {text}" for text in taken["warnings"]]
     warnings += [f"source: {text}" for text in released["warnings"]]
     return {**out, "pushed": pushed["pushed"], "target": taken["target"], "commented": released["commented"],
-            "left": found["left"], "gateway": {"source": released["gateway"], "target": taken["gateway"]},
-            "warnings": warnings}
+            "left": found["left"], "replaces": replaces,
+            "gateway": {"source": released["gateway"], "target": taken["gateway"]}, "warnings": warnings}
 
 
 # ---- the state of a move, for the Projects page (contract 12.91) -----------------------------
@@ -4545,10 +4571,32 @@ def transfer_lock(home, slug):
             except BlockingIOError:
                 tries_left = 0
             if not tries_left:
-                raise ProjectsError(f"a transfer of project {slug!r} runs already")
+                raise move_runs(slug)
             fcntl.flock(fd, fcntl.LOCK_UN)
             time.sleep(0.05)
         yield
+    finally:
+        os.close(fd)
+
+
+def move_runs(slug):
+    return ProjectsError(f"a transfer of project {slug!r} runs already")
+
+
+def refuse_during_move(home, slug):
+    """Refuse a command that a person gives while a move of the project runs on this machine (contract 12.95).
+
+    This is only a look. The steps of the move must not call it: `flock` refuses a second open file, also in the
+    process that holds the lock.
+    """
+    try:
+        fd = os.open(str(move_lock_path(home, slug)), os.O_RDONLY)
+    except OSError:         # a move makes this file first, so without it no move runs
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)      # shared: a reader of the state is no move
+    except BlockingIOError:
+        raise move_runs(slug)
     finally:
         os.close(fd)
 
@@ -4657,6 +4705,7 @@ def cmd_machine_projects(home, args):
 
 
 def cmd_remove(home, args):
+    refuse_during_move(home, args.slug)
     archived = False
     with guide_lock(home):
         with registry_lock(home):
