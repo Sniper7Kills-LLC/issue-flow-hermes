@@ -619,7 +619,7 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   `issue-flow-pm` prompt of the README. Configured: nothing but the counts. If the SDK
   reference documents a way to open a chat with a prepared draft, offer it as a second
   control; if not, do not invent one.
-- Cleanup: one request in flight for each action with the control disabled meanwhile; every
+- Cleanup: one request in flight for each action with the control disabled meanwhile (a text field stays open, 12.99); every
   error as text beside what caused it; no control without an effect; card counts show
   "loading" until their first request ends (section 12.99); empty states say what to do next.
 
@@ -2734,8 +2734,8 @@ and a character count.
 `Send answer` posts `{"text": "<exact input>"}` to `/projects/{slug}/parked/{card}/answer`.
 The control stays disabled for blank text, above 2000 characters and during the request.
 On success the row drops the card and says `Answer sent to <owner>.` On failure the box
-keeps the text and shows the error beside it. A refresh keeps an unsent answer, also when the card
-is gone (12.99).
+keeps the text and shows the error beside it. The box stays open for typing during the request. A
+refresh keeps an unsent answer, also when the card is gone (12.99).
 
 The cleanup rules of 11.6 apply. Each control has a label. The page uses the theme
 variables and wraps text at 400 pixels and at full width. It never treats remote text as HTML.
@@ -12845,6 +12845,27 @@ project is still there. During a move of the project, the page hides them and do
 shows its title, `This card is not open any more.`, the text and `Close`. The text can be selected and not changed. It stays until `Close`. A card is
 gone when it does not wait any more, when its project has another owner, and when its project is not in the registry.
 
+**One rule for each open form.** It holds for the answer to a parked card, the channel form, the question on a remove and the comment on a spec.
+
+1. An open form is a draft. The page keeps the drafts outside of the rows. A draft belongs to one project, by its `key` (12.106), to the owner of the
+   row, and to one card or one form. It holds the text, whether a request runs, the error of the last request, the open card and the check box of a
+   remove. So a row that goes away and comes back shows its form as before. The view of a spec with a draft opens again, too.
+2. While a request runs, the form says `Sending…`, and the comment on a spec says `Saving the comment…`. The operator can go on typing. The form sends
+   nothing a second time before the request ends, also when the row was away.
+3. When the request ends well, the draft goes away only when its text is still the one from the click, or empty. Else the new text stays, and it can
+   be sent. The page says in both cases that the first one was sent: `Answer sent to <owner>.`, the text on the changed channel, or the comment in the
+   list. The row says it also when it was away at that moment. After a failure the text stays, and the error is beside it.
+4. The controls of the channel form that send no typed text (`Create channel "<slug>"` and `Unbind the channel`) follow point 3 with the text from
+   the click.
+5. A draft never shows in the row of another `key`. When another project has the slug, the page shows the draft outside of the rows, with its title,
+   its text and `Close`. For the channel form, the question on a remove and the comment on a spec the sentence is
+   `This is another project now, so nothing changed here.` For an answer it is `This card is not open any more.`
+6. A form sends only for the `key` that it was opened for. `Create channel "<slug>"` has two requests, and the page compares the `key` before each one.
+   When it differs before the second one, the new channel is not bound, and the sentence of point 5 stands there.
+7. `Close` of the Spec view during the request only hides the view. After a failure the text is there when the view opens again.
+
+A comment on the plan of an idea follows the points 2 and 3, too. It goes away with its view.
+
 - A typed comment on the spec stays in the same way when its project gets another owner. The title is `Comment on the spec of <slug>`, and the sentence is
   `This project runs on <owner>. Add comments there.` For a project that is not in the registry it is `This project is not in the registry any more.`
 - The channel form and the question on a remove stay in the same way. The card has the title `Channel of <slug>` or `Remove <slug>`, and `Close`. Its
@@ -12914,6 +12935,11 @@ The oversight plugin calls `remote-status` without the option, so it gets the di
     another machine, when that machine gets a card.
   - The channel form with a typed id, with a chosen channel and without a text, and the question on a remove, when the project gets another owner, comes
     back, or is not in the registry any more. No request is sent. A request that runs at that moment, and its failure.
+  - One rule for each open form. `Refresh` takes the row away and brings it back while a request runs, for an answer (its card, and its project), the
+    channel, a remove and a spec comment: the draft and its state are there, and no second request goes out. The operator then types another text, and
+    the end of the first request leaves it. The same text goes away. An empty one goes away. A failure keeps the text and shows the error.
+  - Another project with the same slug, for each of the four forms: its row shows nothing of the draft, the page says the sentence, and a click from
+    before sends nothing. The slug changes between the two requests of a new channel. `Close` of the Spec view during the request.
   - Another project with the same slug: its row shows no board, no digest and no counts of the older one.
   - The answer to a card and the choice of an owner directly after an answer. A read from before a write that answers last.
   - A page that opens again, a lost connection, another host and another profile.
