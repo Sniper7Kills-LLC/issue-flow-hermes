@@ -135,7 +135,7 @@ This way installs issue-flow as a plugin of Hermes. Hermes then keeps it current
 - A new version waits as long as a card runs at each look. A machine whose cards never stop stays on
   its version.
 
-Each `hermes` line has `-p default`, because `hermes` without it acts on the active profile. `~/.hermes`
+Each `hermes` line names a profile, for example with `-p default`, because `hermes` without it acts on the active profile. `~/.hermes`
 is the home of the default profile. `install.sh` and `projects.py` follow the variable `HERMES_HOME`, so
 use a shell where it is not set.
 
@@ -152,7 +152,8 @@ It makes:
 - the 14 profiles, with their skills and their `SOUL.md`;
 - the guards: the read-only guard, the planning guard and the interview guard;
 - the Projects page, which you switch on;
-- the oversight plugin, which stays off (see [The oversight agent](#the-oversight-agent)).
+- the oversight plugin, which stays off (see [The oversight agent](#the-oversight-agent));
+- the plugin for the Discord channels in the profile `if-pm`, which stays off (see [Discord channels](#discord-channels)).
 
 The run prints the steps that are left to do by hand, for example to set the models and to approve the
 guards. Do them. Then switch on the page and restart the gateway once:
@@ -172,7 +173,7 @@ Use the line of point 1 there too, while no card runs. Then restart the gateway 
 - the planning folders;
 - the profiles, with their models and credentials.
 
-The run replaces the skills, the guards, the scripts and the two plugins as a whole. A skill folder that
+The run replaces the skills, the guards, the scripts and the three plugins as a whole. A skill folder that
 differs from the new one goes to `~/.hermes/profiles/<name>/replaced-skills/`, and a line that starts with
 `OPEN: ` says so (point 4). A change that you made in a guard, a script or a plugin is lost. An entry of a
 guard that you edited in a `config.yaml` is replaced too.
@@ -204,9 +205,9 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    board that was deleted or archived does not count. When the new version drops a skill, the update removes
    it from the profile. A skill of your own, with a name that issue-flow does not use, is never touched.
    An update deletes no skill of issue-flow that was changed. It moves the old folder (point 4).
-3. The gateway is never restarted by an update. When the Python files of the Projects page or of the
-   oversight plugin changed, the message says `a plugin of issue-flow still runs the old version.` That
-   is so until you restart the gateway.
+3. The gateway is never restarted by an update. When the Python files of the Projects page, of the
+   oversight plugin or of the enabled plugin for the Discord channels changed, the message says
+   `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
 
 You see it at three places:
 
@@ -233,12 +234,15 @@ python3 ~/.hermes/issue-flow/projects.py version
 | You have a skill of your own in a profile, and a new version has a skill with the same name | Yours stays, and the profile runs without the new one. This is a point that needs a person: `the skill <skill> of <name> is not from issue-flow and stays; this version has a skill with the same name` | Give your folder another name, below `~/.hermes/profiles/<name>/skills/`. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all`. Without the new name, this run moves your folder to `~/.hermes/profiles/<name>/replaced-skills/`. An uninstall keeps it |
 | You, an agent or Hermes changed a skill of issue-flow in a profile | The new version comes into use, without the change. The old folder goes to `~/.hermes/profiles/<name>/replaced-skills/`, and this is a point that needs a person: `the skill <skill> of <name> was changed; the old folder is in <path>`. The first update after a version without this rule does not know which skills were changed. It moves each one that differs, and one point stands for all: `it is not known which skills were changed before this run; the old folders are in <Hermes home>/profiles/*/replaced-skills/` | Compare the old folder with the new one below `~/.hermes/profiles/<name>/skills/`. Bring what you need into the repository of issue-flow, or into a skill of your own with another name. A change in the new folder does not stay in use: the next version of this skill moves it again. Delete the old folder when you do not need it, because no run does that |
 | You switched a toolset on or off for one of the 14 profiles | Each update sets the toolsets of the role again. When issue-flow sets this toolset for the role, your change is set back, and no point says so | Make a profile of your own with another name, and switch the toolset there. No update changes that profile |
+| Somebody took the right to write from a skill folder that a new version replaces, or from the folder `skills/` above it | The update fails before its first change, and the notice on the page says: `the skill folder <path> cannot be moved: the right to write is missing; run: chmod u+w <path>. Nothing was changed`. When there is more than one such folder, the notice names the last one, and `install.sh` prints one line for each | Run the command of the notice. The next look brings the new version into use |
+| An update failed after it moved a changed skill | The notice names the old folder as a point that needs a person. The next update that ends well names it once more | Run `python3 ~/.hermes/issue-flow/projects.py update` again, or wait for the next look. Then compare the folders as in the row on a changed skill |
 | Nobody approved the guard of a profile that a gateway serves: `if-pm`, `if-interviewer` and the six roles of a planning room | The gateway runs the profile without the guard, and this is a point that needs a person: `the guard of <name> is registered and not approved, so a gateway skips it; approve it as in step 1 of the install by hand` | Do step 1 of [the install by hand](#install-by-hand) for this profile. When you start the gateway with `--accept-hooks` or `HERMES_ACCEPT_HOOKS`, the guard runs already, and the update cannot see that |
 | A new version has another `timeout` or `fail_closed` for a guard | The entry in the `config.yaml` is replaced, and this is a point that needs a person: `the guard entry of <name> has a new timeout or fail_closed; a running gateway uses it after its next restart` | Run `hermes -p default gateway restart` at a quiet moment |
+| The plugin for the Discord channels is not enabled in `if-pm`, and you did not disable it | The plugin is in its place and does nothing, and this is a point that needs a person: `the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat is filed; run: hermes -p if-pm plugins enable issue-flow-channels` | Do the steps in [Discord channels](#discord-channels). When you do not want it, run `hermes -p if-pm plugins disable issue-flow-channels`. Then no run says it again |
 | A new version has no role for a profile any more | The profile stays with everything in it, and this is a point that needs a person: `the profile <name> belongs to no role any more and stays` | Delete the profile when you do not need it. Or leave it |
 | The board of a project was deleted or archived | The update goes on, and this is a point that needs a person: `the board <board> of the project <project> is not there` | Remove the project on the Projects page when you do not need it. Or leave it |
-| The page or the oversight plugin declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
-| The Python files of a plugin changed: the page or the oversight plugin | The new version is in use, and the page asks for a restart | Run `hermes -p default gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
+| The page, the oversight plugin or the plugin for the Discord channels declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
+| The Python files of a plugin changed: the page, the oversight plugin, or the plugin for the Discord channels when it is enabled | The new version is in use, and the page asks for a restart | Run `hermes -p default gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
 | The plugin itself asks for more rights, or the scan does not give `safe` | Hermes keeps the old version and tells you once | Run `hermes -p default plugins update issue-flow` and read what it says. No option takes a version with the verdict `dangerous` |
 
 The message of `projects.py update` and a notice on the page name each point that needs a person, for
@@ -284,7 +288,7 @@ hermes -p default plugins auto-update on
 ```
 
 To take issue-flow off this machine, run these two lines in this order, while no card runs. The first one
-also removes the two plugins. Do the steps that its output names:
+also removes the three plugins. Do the steps that its output names:
 
 ```bash
 bash ~/.hermes/plugins/issue-flow/install.sh --all --uninstall
@@ -375,8 +379,8 @@ have (memory is off for every card role). It prints what is left to do by hand:
    PM acts.
 3. Choose the PM's model: `hermes -p if-pm config set model <model>`.
 
-`./install.sh --uninstall` removes the skills and the guard, and leaves the profiles and
-their `SOUL.md` files. A skill that was changed goes to `~/.hermes/profiles/<name>/replaced-skills/`, and a
+`./install.sh --uninstall` removes the skills, the guard and the plugin for the Discord channels. It leaves
+the profiles and their `SOUL.md` files. A skill that was changed goes to `~/.hermes/profiles/<name>/replaced-skills/`, and a
 line names it. When Hermes keeps this package current as the plugin `issue-flow`, one more
 step is yours. The last line of the output names it:
 
@@ -518,6 +522,52 @@ in `discord.free_response_channels` so that the PM answers without an @mention.
 - The bot needs **View Channels** to list channels and **Manage Channels** to create one.
 - The bot token is taken from the gateway's environment or from `~/.hermes/.env`. It is
   never printed or stored anywhere else.
+
+The plugin `issue-flow-channels` gives a side topic its own conversation. When it is enabled, this happens in the channel of
+a project:
+
+- **A mention** of the bot opens a thread with a conversation of its own. The thread does not know what was said in the
+  channel.
+- **A reply** stays in the conversation of the channel, also when it names the bot.
+- **In a thread** the PM answers each message. You do not need to name the bot there.
+- Each new chat of the channel and of its threads is filed under the Hermes project of that project. The project list of
+  the classic side bar does not show Discord chats, filed or not.
+
+Without the plugin, a mention stays in the conversation of the channel, and no chat is filed. `install.sh` puts the plugin
+into the PM profile and keeps it current. It does not enable it. Enable it once, and then restart the gateway:
+
+```bash
+hermes -p if-pm plugins enable issue-flow-channels
+hermes -p default gateway restart
+```
+
+After the restart, file the chats that are there already, once for each project with a channel. Then bring the topics and
+the pinned messages up to date:
+
+```bash
+python3 ~/.hermes/issue-flow/projects.py discord file-chats --slug <slug>
+python3 ~/.hermes/issue-flow/projects.py discord describe --all
+```
+
+A second run of `file-chats` changes nothing, and a chat that you moved to another project stays there. When a project gets a
+channel that has chats already, they are not filed, and a warning names the command that files them.
+
+To switch the plugin off, run this:
+
+```bash
+hermes -p if-pm plugins disable issue-flow-channels
+hermes -p default gateway restart
+python3 ~/.hermes/issue-flow/projects.py discord describe --all
+```
+
+The threads and the filed chats stay. No run of `install.sh` enables the plugin again, and none says any more that it is not
+enabled. Before an uninstall, disable the plugin only when a later install must find it off. After the uninstall the command
+fails, because Hermes disables only a plugin that is there.
+
+A project channel says how it works. `add` and `set --discord-channel` set the channel topic, which names the project, its
+client and the PM. They also post and pin one message that says how to start a side topic or a new conversation, and where
+the issues are. For this the bot needs **Manage Channels** and **Pin Messages** in the channel. A topic that a person wrote
+stays. Run `describe --all` as above after each change of a Discord setting, too.
 
 #### What to do after a project is added
 
@@ -717,7 +767,8 @@ Before the first transfer, do these steps in this order.
    files without a commit and open cards.
 
 6. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
-   Until then, both machines can answer in the Discord channel:
+   Until then, both machines can answer in the Discord channel. The machine that gave the project away then ignores this
+   channel and its threads, and its gateway needs the restart for that:
 
    ```bash
    hermes gateway restart
