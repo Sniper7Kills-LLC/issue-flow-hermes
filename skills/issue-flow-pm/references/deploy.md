@@ -200,6 +200,89 @@ carries one), or the platform's own redeploy control. Whichever path is used, **
 the digest that the deploy was started by hand** — a deployment a human triggered must
 not be reported as one the merge triggered.
 
+## A release that another role runs
+
+This section applies when the PM may not merge into live, or may not deploy. The hold on dev,
+the review and the merge follow SKILL.md, *Promotion to live*. This section says what the cards
+hold.
+
+**The merge card and the deploy card are two cards.** The two steps need different authority. An
+approval that covers operator steps does not cover a merge.
+
+- **The merge card** goes to the role that may merge into live. It holds steps 1 to 3 below, with
+  the exact command. It says if an answer on the card is enough, or if the operator must type the
+  approval in a chat.
+- **The deploy card** goes to the role that runs the deploy. It holds steps 4 to 7. It starts with
+  "the pull request is merged and the tree of the live branch is `<tree>`", and it says "do not
+  merge".
+
+When the merge itself starts the deploy, the merge needs the approval that a deploy needs
+(SKILL.md Stage C2 step 4c). Then the merge card also holds step 4, and the second card holds
+steps 5 to 7.
+
+A refused merge is not a fault to work around. Do not run it from the PM session or from another
+card. Park it for the operator, and say on the deploy card that it waits.
+
+Park the two cards only when the review covers the exact head, because they name the commit to
+merge. Until then, keep the gates and the content in one comment on the pull request. Write each
+card so that a reader with no other context can run it
+([operator-answers.md](operator-answers.md#hand-work-to-a-role-outside-this-board)):
+
+1. **Gates**, read only, each with its expected result. Another head commit is a stop.
+2. **The infrastructure diff, before the merge.** Compare
+   `git merge-tree --write-tree <remote>/<live> <head>` with `git rev-parse <head>^{tree}`. When
+   both print the same tree, a diff on the head is valid for the merged commit. A stop then
+   leaves the live branch as it was. Name the expected counts and the words that mean a stop.
+   When the plan can print credentials, say that nobody pastes it.
+3. **The merge**, with the command of *Promotion to live* point 6. It names the reviewed head, so
+   a late push cannot get in.
+4. **The deploy.** Say what to do for a failure before the first change to the live system, and
+   for one after it. Name the way back.
+5. **Checks after the deploy**, each with a command and an expected result. A check must not write
+   to the data of a real customer. Name what to skip when there is no safe target.
+6. **Approved writes to live data**, last, and only when the checks pass. Say for each one if a
+   second run does harm, and which records to leave out.
+7. **What to report**, and what the card holds up.
+
+**Test what you write on the cards.** Run each command that you wrote yourself on sample data. Say
+on the card which part was not run. Test a gate against facts, not against words. A gate that asks
+for "one test message" is open when no message was sent, also when the other steps are done. Do not
+waive it yourself: park the question.
+
+**A green deploy run is not the end of the release.** Report "live" and "verified" separately. It
+is "live, checks open" until the results of step 5 are on a card. The right commit on the version
+endpoint does not show that queue consumers run or that secrets are readable. Name each check that
+is still open, and what fails when its result is bad. From the machine of the PM, check what needs
+no access to the cloud: the version endpoint against the merge commit, the public headers, the tree
+of the live branch.
+
+### Deletes in a preview that are not deletes
+
+Pulumi, and SST which uses it, do not run an `apply` callback in a preview while its input is
+unknown. The preview then lists an existing resource of that callback as a delete, although the
+deploy keeps it. The input is unknown when it depends on a resource that the same deploy creates or
+replaces.
+
+1. Confirm the cause in the source of the installed version.
+2. Accept only the resources that you name on the card. Every other delete is a stop.
+3. Make "these resources exist and are enabled" the first check after the deploy.
+
+### Checks for a backend that CloudFormation deploys
+
+These checks apply before a merge that starts such a deploy. Checks 1 and 2 are for AWS CDK, and for
+Amplify Gen 2, which uses it. Check 3 is for each stack with an AWS AppSync API key.
+
+1. **Compare the templates of the base and of the head,** resource by resource. Synthesize the base
+   twice first. What differs between those two is no change of the head. An example is the expiry of
+   an API key.
+2. **Synthesize with the bundling of the functions on.** The context key `aws:cdk:bundling-stacks`
+   can turn it off. The template then has a hash that does not depend on the code of the function.
+   So a green CI job that skips the bundling says nothing about changed function code.
+3. **Compare the expiry of each AppSync API key with today.** AppSync deletes a key 60 days after
+   its expiry. An update of a stack that still has the key can then fail with `API key not found`.
+   A deleted key is a stop, and its repair is an issue. Without access to the cloud, put this check
+   on the card of the role that has it.
+
 ## The deploy-verifier agent (browser check)
 
 A green build doesn't prove the app runs. After a deployment reports `succeeded` (and
