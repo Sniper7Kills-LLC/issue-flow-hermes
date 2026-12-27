@@ -5436,6 +5436,45 @@ class FreeListEdit(unittest.TestCase):
                 m.free_ids(bad)
 
 
+# Runs on the code of the installed Hermes (argv[1]). It reads the install record and writes nothing.
+FIND_HERMES_OF_THE_ENVIRONMENT = """
+import sys
+from pathlib import Path
+source = Path(sys.argv[1])
+sys.path.insert(0, str(source))
+from hermes_constants import get_default_hermes_root
+from pm.environments import committed_venv_under, owning_home_root, venv_bin_dir
+venv = committed_venv_under(source, owning_home_root(source) or get_default_hermes_root())
+print(venv_bin_dir(venv) / "hermes" if venv else "")
+"""
+
+
+def hermes_for_a_new_home() -> str:
+    """Return the path of a `hermes` that runs in a new, empty Hermes home (contract 12.108).
+
+    The `hermes` on the PATH is that one when it belongs to a Python environment. A launcher of
+    Hermes is not: it looks for the environment in the home that it gets. The function then asks
+    the launcher for its source folder, and returns the `hermes` of the environment that the
+    install recorded for that folder. It raises AssertionError when it finds none.
+    """
+    found = shutil.which("hermes")
+    if (Path(found).resolve().parents[1] / "pyvenv.cfg").is_file():
+        return found
+    asked = subprocess.run([found, "--print-runtime-command"], capture_output=True, text=True)
+    source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)
+    if source is None:
+        raise AssertionError(f"The `hermes` at {found} does not name its source folder. "
+                             "This class needs the launcher of an installed Hermes.")
+    # -B: the run writes no bytecode into the installed Hermes.
+    looked = subprocess.run([sys.executable, "-I", "-B", "-c", FIND_HERMES_OF_THE_ENVIRONMENT, source[1]],
+                            capture_output=True, text=True)
+    hermes = looked.stdout.strip()
+    if looked.returncode != 0 or not hermes:
+        raise AssertionError(f"No Python environment is recorded for the Hermes source {source[1]}. "
+                             "Run `hermes pm repair`.")
+    return hermes
+
+
 @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
 class RealHermesConfig(unittest.TestCase):
     """The channel prompt written by projects.py, read by the REAL Hermes YAML reader
@@ -5443,17 +5482,20 @@ class RealHermesConfig(unittest.TestCase):
     and `config get` are run; nothing under the real ~/.hermes is touched.
 
     The class switches off the installs of Hermes (contract 12.108). Without the switch, Hermes
-    installs in the background into a new home, and the home cannot be deleted."""
+    installs in the background into a new home, and the home cannot be deleted. With the switch, a
+    launcher of Hermes finds no environment in a new home, so see hermes_for_a_new_home()."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="projects-real-hermes-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.profile = self.tmp          # the home: the default profile owns the shared bot
         self.config = self.profile / "config.yaml"
-        self.hermes = shutil.which("hermes")
-        # The installed Hermes reads this switch in pm/install.py, in lazy_installs_allowed().
+        self.hermes = hermes_for_a_new_home()
+        # The installed Hermes reads the switch in pm/install.py, in lazy_installs_allowed().
+        # Python writes no bytecode, so a test run changes no file of the installed environment.
         self.patch = mock.patch.dict(os.environ, {"ISSUE_FLOW_HERMES_BIN": self.hermes,
-                                                  "HERMES_DISABLE_LAZY_INSTALLS": "1"})
+                                                  "HERMES_DISABLE_LAZY_INSTALLS": "1",
+                                                  "PYTHONDONTWRITEBYTECODE": "1"})
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.m = load_module()
@@ -5471,6 +5513,37 @@ class RealHermesConfig(unittest.TestCase):
              "forge": {"type": "github", "owner": "acme", "repo": "widgets"}}
         e.update(kw)
         return e
+
+    def fake_hermes(self, output):
+        """Put a `hermes` that prints `output` first on the PATH, and return its path."""
+        folder = self.tmp / "fake-bin"
+        folder.mkdir()
+        fake = folder / "hermes"
+        fake.write_text(f"#!/bin/sh\ncat <<'END'\n{output}\nEND\n")
+        fake.chmod(0o755)
+        self.patch_path = mock.patch.dict(os.environ, {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"})
+        self.patch_path.start()
+        self.addCleanup(self.patch_path.stop)
+        return str(fake)
+
+    def test_the_hermes_of_the_class_belongs_to_a_python_environment(self):
+        # A launcher finds no environment in a new home.
+        self.assertTrue((Path(self.hermes).resolve().parents[1] / "pyvenv.cfg").is_file(), self.hermes)
+
+    def test_a_hermes_that_names_no_source_folder_fails_the_class(self):
+        fake = self.fake_hermes("no launcher")
+        with self.assertRaises(AssertionError) as raised:
+            hermes_for_a_new_home()
+        self.assertEqual(str(raised.exception), f"The `hermes` at {fake} does not name its source folder. "
+                         "This class needs the launcher of an installed Hermes.")
+
+    def test_a_source_folder_without_an_environment_fails_the_class(self):
+        source = self.tmp / "no-source"
+        self.fake_hermes(json.dumps(["python3", "-c", f"sys.path.insert(0, '{source}')"]))
+        with self.assertRaises(AssertionError) as raised:
+            hermes_for_a_new_home()
+        self.assertEqual(str(raised.exception), f"No Python environment is recorded for the Hermes source {source}. "
+                         "Run `hermes pm repair`.")
 
     def test_hermes_installs_nothing_in_the_home(self):
         # First, so that no call of this test starts an install when the switch is gone.

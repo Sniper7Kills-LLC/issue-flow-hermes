@@ -13209,7 +13209,35 @@ such a home in a process of its own (`hermes_cli/default_plugins.py`, `step_inst
 - Hermes adds its own keys `plugins` and `_default_plugins_installed` at the end of `config.yaml`. The test on comments
   and other channels wanted `# trailer` as the last line, so it failed.
 
+**Cause of the fault with a launcher.** The `hermes` on the `PATH` of a normal shell is a launcher. It runs a Python
+that has no packages. It takes the environment that is recorded in `installs/<key>/facts.json` of the Hermes home
+(`pm/environments.py`, `install_state_dir`, `runtime_facts_path` and `activate_dependencies`). A new home has no record.
+So with the switch of point 1 each call failed with "no dependency environment is committed for this install".
+
+`HERMES_INSTALL_STATE_DIR` (`named_install_state_dir`) does not help. With it, Hermes reads no record at all, and the
+launcher has no packages.
+
+A temporary directory below `~/.hermes` hides this fault. Hermes then takes `~/.hermes` as the root of the new home.
+
 **Behaviour.**
+
+The class finds a `hermes` that runs in a new home, in `hermes_for_a_new_home`. It uses that file for each call, also
+for the calls of `projects.py`. No path is fixed.
+
+- When the `hermes` on the `PATH` belongs to a Python environment (`pyvenv.cfg`), the class takes it.
+- Else it asks the launcher for its source folder (`hermes --print-runtime-command`).
+- It then takes the `hermes` of the environment that is recorded for that folder (`pm/environments.py`,
+  `owning_home_root` and `committed_venv_under`). It reads the record and writes nothing there.
+- That `hermes` runs the copy of the source from which the environment was built. It can be older than the source
+  folder until `hermes` has updated the environment.
+- When the launcher names no source folder, each test of the class fails with: "The `hermes` at <path> does not name its
+  source folder. This class needs the launcher of an installed Hermes."
+- When no environment is recorded, each test fails with: "No Python environment is recorded for the Hermes source
+  <folder>. Run `hermes pm repair`."
+- The class is skipped only when no `hermes` is on the `PATH`, as before.
+- The class sets `PYTHONDONTWRITEBYTECODE=1`, so Python writes no bytecode into the installed environment.
+
+The other points:
 
 1. The class sets `HERMES_DISABLE_LAZY_INSTALLS=1` for each test. Each call of `hermes`, also a call of `projects.py`,
    gets it. The variable is read in `pm/install.py` (`lazy_installs_allowed`, line 202), in
@@ -13230,5 +13258,9 @@ The class needs no download. It runs on a machine where the download of Hermes f
 - `test_hermes_installs_nothing_in_the_home`: the variable is `1`, one `config set` works, and the home has no
   `plugins` folder, no file `cache/default-plugins.*` and no key `_default_plugins_installed`. It fails on the code
   before the change, at its first line, before it calls `hermes`.
+- `test_the_hermes_of_the_class_belongs_to_a_python_environment`: it fails with a launcher first on the `PATH` when the
+  class takes the `hermes` of the `PATH`.
+- `test_a_hermes_that_names_no_source_folder_fails_the_class` and
+  `test_a_source_folder_without_an_environment_fails_the_class`: the two messages, with a false `hermes`.
 - `test_other_keys_comments_and_other_channels_survive`: it fails with a copy of `projects.py` that drops the line
   `# trailer`. It also fails with a copy that drops the key of the channel `222`.
