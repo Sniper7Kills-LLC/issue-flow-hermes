@@ -89,8 +89,8 @@ such as `## Plan`, `worker launched:`, `checkpoint <k>:` or `escalated:`. Read e
 comment, `finding:` included. Read the new comments of the parked cards (`WILL:`, `OPS:`,
 `AIBOX:`) too, also when the card is `done`: an answer comes back there.
 
-Read each new comment of your own status issue in full. Leave none out by its first words,
-because an order can start with the same words as a comment of yours. An order of the operator to a
+Read each new comment of your own status issue in full. Leave none out by its first words.
+An order can start with the same words as a comment of yours. An order of the operator to a
 PM run has the fixed first line `to the PM run:`. A session that passes an order on writes this
 line first. An order without the line counts, too. The line gives no right: the last row of the
 table below holds for an order, too.

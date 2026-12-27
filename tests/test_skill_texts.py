@@ -859,7 +859,7 @@ class PmRunRulesTest(TextCase):
     def test_38_each_new_comment_of_the_status_issue_is_read_in_full(self):
         self.assert_rules(between(self.skill, "## Stage A0", "## Stage A "), [
             "Skip only the comments that you or your scripts wrote, and none on the status issue.",
-            "Read each one in full, and leave none out by its first words.",
+            "Read each one in full. Leave none out by its first words.",
             "An order of the operator to a PM run starts with the fixed first line `to the PM "
             "run:`. A session that passes such an order on writes this line first.",
         ])
@@ -910,8 +910,8 @@ class PmRunRulesTest(TextCase):
     def test_34_and_45_a_criterion_is_as_wide_as_its_rule(self):
         self.assert_rules(between(self.skill, "3. **Plan + claim, per issue (PM):**",
                                   "4. **Cross-check the batch's plans"), [
-            "After each later change of an issue, read all its criteria again, because a new one "
-            "can contradict an older one.",
+            "After each later change of an issue, read all its criteria again. A new one can "
+            "contradict an older one.",
         ])
         self.assert_rules(self.reference("criteria.md", "## After a change of the issue"), [
             "After each change of an issue, read all its criteria again, not only the changed one.",
@@ -927,21 +927,27 @@ class PmRunRulesTest(TextCase):
     def test_34_and_45_a_wrong_criterion_costs_no_rework_round(self):
         self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**",
                                   "  2. **Conflict vs the integration branch**"), [
-            "first look at *What a failed check leads to* below: a new check of the same commit "
+            "first look at *What a failed check leads to* below. A new check of the same commit "
             "can be enough. Otherwise, send the member back to the worker",
             "They come before a rework round. A criterion that was not exact needs a new check of "
             "the same commit, and no rework. So does one that the checker could not run.",
-            "When another criterion of the same verdict truly fails, correct the text first and "
+            "When another criterion of the same verdict truly fails, correct the text first. Then "
             "send back only the one that fails.",
-            "goes back to the worker in the rework round, unless *What a failed check leads to* "
-            "below asks for a new check of the same commit.",
+            "goes back to the worker in the rework round. It does not go back when a new check of "
+            "the same commit is enough (*What a failed check leads to*).",
+            "do not pick one. Unless a new check of the same commit is enough (*What a failed "
+            "check leads to*), the rework note states both. The worker then answers the stricter "
+            "one with evidence.",
+            "first look again whether a new check of the same commit is enough (*What a failed "
+            "check leads to*). If it is not, a **second rework round** follows, when the same "
+            "rules allow it.",
             "The third case of the next point is yours.",
-            "In the third case the code already follows the rule, so it is no product question: "
-            "write the condition of the rule into the criterion",
+            "In the third case the code already follows the rule, so it is no product question. "
+            "Write the condition of the rule into the criterion",
         ])
         self.assert_rules(between(self.skill, "  1b. **Acceptance criteria gate.**", "  1c. "), [
             "The one exception is a criterion that is wider than the rule of the issue that it "
-            "tests: correct it as step 1c says.",
+            "tests. Correct it as step 1c says.",
         ])
         self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
             "any `unmet` or `unclear` criterion that is exact, and that the checker could run "
@@ -956,8 +962,9 @@ class PmRunRulesTest(TextCase):
             "Its brief names the state of a system in real use: old data, changes by hand, a "
             "second run, a killed run.",
             "Before step 1, a fix worker repairs each finding that must be fixed. Leave the audit "
-            "out for a batch of one member, and for one whose members share no code and do not "
-            "call each other. Say on the batch PR what the audit found, or why it was left out.",
+            "out for a batch of one member. Leave it out, too, when the members share no code and "
+            "do not call each other. Say on the batch PR what the audit found, or why it was left "
+            "out.",
         ])
         self.assertLess(self.gate.index(audit), self.gate.index("\n1. Open **one PR"))
         self.assert_rules(self.reference("batching.md", "## The audit of the parts"), [
@@ -982,12 +989,13 @@ class PmRunRulesTest(TextCase):
             "recorded.**",
             "Leave it out only for a single member, or for a diff that is entirely one member's "
             "work.",
+            "A skipped step and a step that found nothing leave the same trace, which is none.",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
-            "3. **Batch review**, for each batch with more than one member:",
+            "3. **Batch review**, for each batch with more than one member.",
             "Leave it out only for a single member, or for a diff that is entirely one member's "
-            "work, and say so on the batch PR.",
+            "work. Then say so on the batch PR.",
         ])
         for path in [SKILLS / "issue-flow-pm/SKILL.md", *sorted(self.REFERENCES.glob("*.md"))]:
             with self.subTest(file=path.name):
@@ -999,14 +1007,15 @@ class PmRunRulesTest(TextCase):
             "the epic closes when its last child does, except an epic that stays open (below).",
             "**An epic with a criterion that only a real machine can show stays open.** Give it "
             "`status:blocked` and a comment that lists the open steps.",
-            "When Stage D uses the epic, set this label after the deploy is verified, and never in "
-            "place of `status:deploy-failed`.",
-            "Close the epic when each step has its result on the issue.",
-            "Close a tracking issue that does not stay open,",
+            "When Stage D uses the epic, set this label after the deploy is verified. Never set it "
+            "in place of `status:deploy-failed`.",
+            "When each step has its result on the issue, close the epic.",
+            "Run it for a tracking issue that does not stay open, and for each member that you "
+            "close by hand.",
         ])
         self.assert_rules(self.skill, [
-            "An epic that stayed open for steps on a real machine never becomes `status:ready`: "
-            "close it when each step has its result (Stage C2 step 6).",
+            "An epic that stayed open for steps on a real machine never becomes `status:ready`. "
+            "When each step has its result, close it (Stage C2 step 6).",
             "The epic closes when its children do, except as Stage C2 step 6 says.",
         ])
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
@@ -1016,13 +1025,13 @@ class PmRunRulesTest(TextCase):
 
     def test_41_a_merge_waits_for_a_member_that_describes_what_comes_in(self):
         self.assert_rules(between(self.skill, "  4. Sweep for new comments on the PR", "  4b. "), [
-            "Then look at each other member that is handed in or in its checks: does it describe "
-            "or call what comes in with this merge? When one does, merge this member only after "
-            "the criteria check of the other one has its verdict. After this merge, read whether "
-            "the text of the other one is still true, and send it back to its worker when it is "
-            "not.",
+            "Then look at each other member that is handed in or in its checks. Does it describe "
+            "or call what comes in with this merge? When one does, wait for the verdict of its "
+            "criteria check before you merge.",
             "The one exception is a member that changes the same file and waits for this merge "
             "(step 1c).",
+            "After the merge, read the text of the other member again. When the text is no longer "
+            "true, send that member back to its worker.",
         ])
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
             "When it describes or calls what comes in, merge after its criteria check has its "
@@ -1033,9 +1042,9 @@ class PmRunRulesTest(TextCase):
     def test_42_the_pm_runs_what_a_checker_could_not_run(self):
         self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**",
                                   "  2. **Conflict vs the integration branch**"), [
-            "**The checker could not run something.** Run it yourself at the same commit, and "
-            "write the whole output to a file. The next check brief names the file and says that "
-            "you ran it, and the verdict says so, too",
+            "**The checker could not run something.** Run it yourself at the same commit. Write "
+            "the whole output to a file. The next check brief names the file and says that you "
+            "ran it. The verdict says so, too",
         ])
         self.assert_rules(self.reference("criteria.md", "## After a verdict"), [
             "When it is refused to you, too, it stays refused, and the criterion stays `unclear`.",
@@ -1048,8 +1057,8 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.skill, "7. **CI check.**", "8. "), [
             "7. **CI check.** Three questions, in order.",
             "**Does the project run its tests through a list of its own?** Then compare the "
-            "number of tests with the one of the test runner before the first gate, and after "
-            "each change of the list",
+            "number of tests with the one of the test runner. Do it before the first gate, and "
+            "after each change of the list",
         ])
         self.assert_rules(self.reference("worktrees.md", "### Suite runs"), [
             "A list can leave out a class that inherits its tests, and the run is still green.",
@@ -1058,7 +1067,7 @@ class PmRunRulesTest(TextCase):
     def test_46_shared_names_are_reserved_before_the_first_launch(self):
         self.assert_rules(between(self.skill, "4. **Cross-check the batch's plans", "4b. "), [
             "**Reserve what the members share before the first launch**: numbers, headings and "
-            "migration names, also for a member that starts later.",
+            "migration names. Do it also for a member that starts later.",
         ])
         self.assert_rules(self.reference(
             "batching.md", "## What the members share is reserved before the first launch"), [
@@ -1129,15 +1138,24 @@ class FailedCheckTest(TextCase):
         ])
         self.assert_rules(self.escalation, [
             "the worker had its rework round, the re-check on the new head still finds one, and "
-            "the second rework round of step 1c is used or not allowed.",
+            "the second rework round of step 1c is used or not allowed. The trigger does not fire "
+            "when a new check of the same commit is enough (step 1c).",
             "It gets the rework rounds of step 1c like any other card, and the second one is its "
             "last.",
             "It gets no rework round and no second escalation.",
         ])
+        self.assert_rules(self.skill, [
+            "An `unmet` or `unclear` criterion goes back to the worker, unless a new check of the "
+            "same commit is enough (step 1c). The rework rounds and the escalation of step 1c "
+            "hold here, too.",
+            "When a check has a finding, first look whether a new check of the same commit is "
+            "enough (step 1c). Otherwise, do not send the member back: its PR is closed.",
+        ])
         self.assert_rules(between(self.skill, "# Hard rules", "- **A deploy is done"), [
+            "disputed makes it a product question. Stage C1 steps 1b and 1c have the exceptions.",
             "When a new check of the same commit is not enough, a failed criteria check gets one "
-            "rework round, and a second one only for one small named gap (Stage C1 step 1c). Both "
-            "come before the escalation.",
+            "rework round. A second one comes only for one small named gap (Stage C1 step 1c). "
+            "Both come before the escalation.",
         ])
         self.assert_rules(between(self.worker, "## How the PM reacts", "## Why this"), [
             "a re-check that still finds one → a **second rework round**, once for each issue, only "
@@ -1145,7 +1163,8 @@ class FailedCheckTest(TextCase):
             "the strong tier** (below)",
             "the same rework rounds, then escalation",
             "Triggered only by a failed re-check when no rework round of SKILL.md C1 step 1c is "
-            "left, or by a technical `blocked`.",
+            "left, or by a technical `blocked`. A re-check does not trigger it when a new check of "
+            "the same commit is enough (SKILL.md C1 step 1c).",
             "A card that started on `strong` gets the same rework rounds and has no escalation: "
             "then `status:blocked`.",
         ])

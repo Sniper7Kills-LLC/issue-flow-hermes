@@ -272,10 +272,10 @@ Batch complete = every member `status:batched` or terminally parked.
    — and only then call it a runner or workflow problem, which a re-push does not fix. **Repeat this step after every later push to the integration branch** —
    a late member's sub-merge writes a new head carrying the token (sub-merge step 3) and
    quietly suppresses the run again.
-3. **Batch review**, for each batch with more than one member: one subagent reviews the whole
-   integration→dev diff for cross-member integration problems (interface drift between members,
-   duplicate migrations, conflicting config). Leave it out only for a single member, or for a diff
-   that is entirely one member's work, and say so on the batch PR. Cheap — no CI involved. In an
+3. **Batch review**, for each batch with more than one member. One subagent reviews the whole
+   integration→dev diff for cross-member integration problems: interface drift between members,
+   duplicate migrations, conflicting config. Leave it out only for a single member, or for a diff
+   that is entirely one member's work. Then say so on the batch PR. Cheap — no CI involved. In an
    unattended run it has the first claim on the small budget for children (SKILL.md, *Unattended
    run* point 3).
 4. CI failure → fix worker, a card launched with `cards.py launch --fix` on the tracking
@@ -315,9 +315,9 @@ Batch complete = every member `status:batched` or terminally parked.
    otherwise close each manually with a comment linking the batch PR. Close the `type:batch`
    tracking issue; an epic closes when its last child closes. The one exception is an epic with a
    criterion that only a real machine can show. It stays open with `status:blocked` and a comment
-   that lists the open steps. When Stage D uses the epic, set this label after the deploy is verified,
-   and never in place of `status:deploy-failed`. The
-   batch PR has no `Closes` line for it. Close it when each step has its result on the issue.
+   that lists the open steps. When Stage D uses the epic, set this label after the deploy is verified.
+   Never set it in place of `status:deploy-failed`. The batch PR has no `Closes` line for it. When
+   each step has its result on the issue, close the epic.
    With no operator, park the steps as an operator step (SKILL.md, *Unattended run* point 4).
    Close with `forge.py close <n>
    --body-file <file>`; clear the `status:batched` label of each auto-closed member with
@@ -338,8 +338,9 @@ of the members are green. It runs once, when the batch is complete, before the b
    - `conventions`: `Report only faults between two parts. Read each path for a system in real use:
      old data, changes by hand, a second run, a killed run.` Add what each of the four means in
      this project. A look with a fresh system alone misses the worst faults.
-3. Launch the card, and wait for it with `cards.py wait --card <id>`:
+3. Launch the card:
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py review-card --role auditor --run <YYYY-MM-DD>-<slug> --brief-file <file> --tier standard`
+   Then wait for it with `cards.py wait --card <id>`.
 4. Read the verdict with `cards.py verify-verdict --card <id>`. Then remove the checkout with
    `git worktree remove .worktrees/audit`.
 5. Sort each finding. One that must be fixed goes to a fix worker (SKILL.md Stage C2 step 3)
@@ -347,8 +348,8 @@ of the members are green. It runs once, when the batch is complete, before the b
    the fix. It needs no second audit. One that can wait goes through the filing gate.
 6. Write on the batch PR what the audit found and what became of each finding.
 
-Leave the audit out for a batch of one member, and for one whose members share no code and do not
-call each other. Then the batch PR has one line that names the reason.
+Leave the audit out for a batch of one member. Leave it out, too, when the members share no code
+and do not call each other. Then the batch PR has one line that names the reason.
 
 The audit does not replace the batch review. The review reads the diff of the batch, with its text
 and its quality. The audit reads the code as it runs together.

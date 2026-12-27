@@ -2074,8 +2074,8 @@ cards.py: design: give --design without --tier and --model
 PM rule (skill `issue-flow-pm`, Stage C1 step 1c). With `secondCheck` set, each member gets
 both checks of the same commit. A criterion is met only when both verdicts say `met`. A
 criterion that either verdict marks `unmet` or `unclear` goes back in the rework round
-with both findings, unless a new check of the same commit is enough (12.87). A second rework
-round is allowed once, for one small named gap (12.29).
+with both findings. 12.87: it does not go back when a new check of the same commit is enough. A
+second rework round is allowed once, for one small named gap (12.29).
 A second check without a verdict is run once more and is never dropped.
 
 The two checks must not see each other. So each checker gives the same neutral `summary` (12.53).
@@ -9736,11 +9736,18 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 
 | Place | Before | After |
 |---|---|---|
-| S, Stage C2 step 2 | "Batch review — optional, but the choice is recorded." "Run it by default for any batch with more than one member" | "Batch review — for each batch with more than one member, and the choice is recorded." "Leave it out only for a single member, or for a diff that is entirely one member's work." |
-| `batching.md`, batch gate checklist, point 3 | "Optional **batch review**" | "**Batch review**, for each batch with more than one member" |
+| S, Stage C2 step 2 | "Batch review — optional, but the choice is recorded." "Run it by default for any batch with more than one member; skipping is reasonable for a single member or a diff that is entirely one member's work." | "Batch review — for each batch with more than one member, and the choice is recorded." "Leave it out only for a single member, or for a diff that is entirely one member's work." |
+| S, Stage C2 step 2 | "A skipped optional step and a step that found nothing leave the same trace, which is none, and the step then quietly stops happening: measured across two runs" and the rest of that sentence | "A skipped step and a step that found nothing leave the same trace, which is none." The rest is the same facts in four short sentences |
+| `batching.md`, batch gate checklist, point 3 | "Optional **batch review**: one subagent reviews the whole integration→dev diff" | "**Batch review**, for each batch with more than one member. One subagent reviews the whole integration→dev diff" |
 | S, Stage C1 step 1b | "a criterion the worker argues is wrong or unbuildable is a product question" | The same, with one exception: a criterion that is wider than the rule of the issue that it tests |
-| S, Stage C1 step 1c, the two checks | "A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the rework round." | The same, unless a new check of the same commit is enough |
-| S, "Hard rules", the rule on tiers, and its copy in `docs/pm-port-aliases.json` | "A failed criteria check gets one rework round" | "When a new check of the same commit is not enough, a failed criteria check gets one rework round" |
+| S, Stage C1 step 1c, the two checks | "A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the rework round." | The same, and: "It does not go back when a new check of the same commit is enough" |
+| S, Stage C1 step 1c, the two checks | "The rework note states both, and the worker answers the stricter one with evidence." | "Unless a new check of the same commit is enough (*What a failed check leads to*), the rework note states both. The worker then answers the stricter one with evidence." |
+| S, Stage C1 step 1c, the re-check | "a **second rework round**, when *What a failed check leads to* below allows it" | First the PM looks again whether a new check of the same commit is enough |
+| S, Stage C1 step 5, a merge that no check saw | "When a check has a finding, do not send the member back: its PR is closed." | "When a check has a finding, first look whether a new check of the same commit is enough (step 1c). Otherwise, do not send the member back: its PR is closed." |
+| S, Stage C1, "Standalone/hotfix" | "An `unmet` or `unclear` criterion goes back to the worker, with the rework rounds and the escalation of step 1c." | "An `unmet` or `unclear` criterion goes back to the worker, unless a new check of the same commit is enough (step 1c). The rework rounds and the escalation of step 1c hold here, too." |
+| S, "Escalation to the strong tier", trigger 1, and `issue-worker.md`, row *escalation* | A failed re-check with no rework round left | The same, but not when a new check of the same commit is enough |
+| S, "Hard rules", the rule on acceptance criteria | "unmet, missing or unevidenced sends the issue back, disputed makes it a product question." | The same, and: "Stage C1 steps 1b and 1c have the exceptions." |
+| S, "Hard rules", the rule on tiers, and its copy in `docs/pm-port-aliases.json` | "A failed criteria check gets one rework round, and a second one only for one small named gap" | "When a new check of the same commit is not enough, a failed criteria check gets one rework round. A second one comes only for one small named gap" |
 | S, Stage A step 3 | "`forge.issue.status.set <n> status:ready`" for each blocked issue whose blocker is resolved | The same, but an epic of row 40 is closed and never becomes `status:ready` |
 | `operator-answers.md`, "A chat session beside an unattended run", point 2 | "Leave worker launches, gates, merges and the status issue to the unattended session." | The same, with one exception: a comment on the status issue that passes an order of the operator on |
 | S, Stage C1 step 1c | "send the member back to the worker for its **first rework round**" | First the PM looks whether a new check of the same commit is enough |
@@ -9749,7 +9756,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "Never narrow a criterion when the rule demands a behavior that the code just does not have." |
 | S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." |
 | S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
-| S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue" | Both have the exception of row 40 |
+| S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The command and its file are in three short sentences |
 | S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
 | `batching.md`, batch gate checklist, point 8 | "an epic closes when its last child closes" | The exception of row 40 follows |
 | S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "Skip only the comments that you or your scripts wrote, and none on the status issue." |
@@ -9771,6 +9778,7 @@ file. It names no machine, person, customer, channel or project.
 - `PmRunRulesTest`: whole sentences of each rule, in the section where the rule stands. The audit stands before step 1.
   Its command is the one of the promotion, which `PromotionTest` reads with the parser of `cards.py`. No text of the PM
   skill calls the batch review optional. Each new link has a target. This section has one row for each finding.
-- `FailedCheckTest`: the three cases, and the verdict that stays.
+- `FailedCheckTest`: the three cases, and the verdict that stays. Each text that sends a failed criterion back, or escalates
+  it, has the exception for a new check of the same commit.
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a PM session with these texts.
