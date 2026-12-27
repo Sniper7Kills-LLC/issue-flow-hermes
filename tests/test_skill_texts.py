@@ -1620,7 +1620,7 @@ class PmRunRules2Test(TextCase):
         places = [steps.index(text) for text in order]
         self.assertEqual(places, sorted(places))
         self.assert_rules(steps, [
-            "Take this step, too, when the issue has no other criterion: nothing would be left to merge.",
+            "When the issue has no other criterion, take this step, too: nothing would be left to merge.",
             "The batch does not wait for this issue, and the batch pull request does not close it.",
             "The result shows the demand: close the issue with `forge.py close <m> --body-file <file>`.",
             "The result shows a fault: write the result on the issue. Then set `status:ready`.",
@@ -1637,7 +1637,7 @@ class PmRunRules2Test(TextCase):
             "point 4).",
             "**In a session of a card,** you cannot park a second card "
             "([headless-card.md](headless-card.md#what-hermes-permits-in-a-card)).",
-            "In step 3, create the issue first, and write no comment on a card.",
+            "In step 3, create the issue first. Write no comment on a card.",
         ])
         self.assert_rules(self.reference("operator-answers.md", "## Create a card only when none fits"), [
             "An issue that holds only a proof does not take the place of its operator card.",

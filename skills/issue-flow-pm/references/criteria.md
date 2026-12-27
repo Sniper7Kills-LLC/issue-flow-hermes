@@ -156,8 +156,8 @@ place of a call to the live service. The other proof does nothing that the polic
 - When the branch does not have it, send the criterion back in a rework round.
 
 **2. No other proof can come in: none exists, or no round is left.** The criterion is on security or on
-data that can be lost. Never move such a criterion away. Take this step, too, when the issue has no other
-criterion: nothing would be left to merge. The member waits:
+data that can be lost. Never move such a criterion away. When the issue has no other criterion, take this
+step, too: nothing would be left to merge. The member waits:
 
 - [Park the step](#park-the-step-of-a-proof).
 - Set `status:blocked` on the member, with a comment that names the step. Free the slot.
@@ -200,7 +200,7 @@ the demand.
 - **In a session of a card,** you cannot park a second card
   ([headless-card.md](headless-card.md#what-hermes-permits-in-a-card)). Write the step in a comment on
   the issue that waits for the result. Name it in the result of your card, too. In step 3, create the
-  issue first, and write no comment on a card.
+  issue first. Write no comment on a card.
 
 ## When a member comes back again
 
