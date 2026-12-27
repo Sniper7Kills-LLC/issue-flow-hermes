@@ -11180,7 +11180,9 @@ The plugin version does not change.
 
 Issue #180. This section extends 12.19, 12.28, 12.29, 12.30, 12.48, 12.60, 12.81 and 12.89. It is text of the PM skill
 and of `references/forge.md` only. No script and no plugin changes, and the plugin version does not change. Section 12.110
-later replaced its texts on the rework rounds and on the escalation after a failed check. lost time in ways that the skill did not name:
+later replaced its texts on the rework rounds and on the escalation after a failed check.
+
+**Cause.** The PM run of 2026-12-26 lost time in ways that the skill did not name:
 
 - The PM read an order three hours late.
 - Two sessions made the same issues.

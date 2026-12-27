@@ -2011,8 +2011,9 @@ class PmInACardTest(TextCase):
                 f"holds, and the result names it ([headless-card.md](references/{ways})).",
             ],
             "references/worktrees.md": [
-                "[Rework](#rework-and-re-spawn) below. The one exception is a session of a card: "
-                f"there, each further run is a new card in the same worktree ([headless-card.md]({back})).",
+                "[Rework](#rework-and-re-spawn) below. There are two exceptions. Repair round 3 is a "
+                "new card on the same branch. In a session of a card, "
+                f"each further run is a new card in the same worktree ([headless-card.md]({back})).",
                 "One card per issue avoids both. In a session of a card, a new card starts only when "
                 f"the old one is `review` or `blocked` ([headless-card.md]({back})).",
             ],
