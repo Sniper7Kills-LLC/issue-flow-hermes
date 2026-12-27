@@ -1785,10 +1785,10 @@ class DashboardOwner(unittest.TestCase):
                      "discordChannel": None, "forge": {"type": "github", "owner": "acme", "repo": slug},
                      "cards": {"ready": 2}}, **more)
 
-    def show(self, *projects, versions=(None,)):
+    def show(self, *projects, versions=(None,), usage=None):
         driver = ROOT / "tests" / "fixtures" / "projects" / "dashboard" / "driver.js"
         r = subprocess.run(["node", str(driver), str(DASH / "dist" / "index.js"), json.dumps(projects),
-                            json.dumps(versions)], capture_output=True, text=True, timeout=60)
+                            json.dumps(versions), json.dumps(usage)], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         return json.loads(r.stdout)
 
@@ -1808,6 +1808,28 @@ class DashboardOwner(unittest.TestCase):
         out = self.show(self.row("widgets", owner="local"), self.row("older", cards=None))
         self.assertEqual(out["tables"], [{"rows": [
             self.shown("widgets"), self.shown("older", counts="unavailable")], "lines": []}])
+
+    def test_a_client_named_as_a_member_of_an_object_is_shown(self):
+        """Contract 12.102: a name from outside is a name like each other one."""
+        out = self.show(self.row("widgets"), self.row("gadgets", client="constructor"),
+                        self.row("gizmos", client="__proto__"), self.row("cogs", client="toString"))
+        self.assertEqual(out["tables"], [{"rows": [self.shown(slug)], "lines": []}
+                                         for slug in ("gizmos", "widgets", "gadgets", "cogs")])
+        cards = out["loads"][0]["blocks"][1:]
+        for card, title in zip(cards, ("__proto__ (1) ", "acme (1) ", "constructor (1) ", "toString (1) "), strict=True):
+            self.assertTrue(card["text"].startswith(title), card)
+
+    def test_a_status_and_a_role_named_as_a_member_of_an_object_are_shown(self):
+        """Contract 12.102: the counts of the cards and the usage of the roles."""
+        counts = {"toString": 3, "constructor": 1, "__proto__": 2}
+        role = {"runs": 1, "requests": 2, "inputTokens": 3, "outputTokens": 4, "costUsd": 5}
+        report = {"board": "if-widgets", "total": dict(role, missing=0),
+                  "byRole": {name: dict(role, runs=runs) for name, runs in counts.items()}}
+        out = self.show(self.row("widgets", cards=counts), usage=report)
+        self.assertEqual(out["tables"], [{"rows": [
+            self.shown("widgets", counts="__proto__ 2 constructor 1 toString 3")], "lines": []}])
+        self.assertEqual(out["usage"], [[[name, str(counts[name]), "2", "3", "4", "$5.00"]
+                                         for name in ("__proto__", "constructor", "toString")]])
 
     def test_the_version_and_the_notices(self):
         """Contract 12.68: the notices stand between the head of the page and the list, the line at its foot."""
