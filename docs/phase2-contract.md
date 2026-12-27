@@ -13398,3 +13398,7 @@ Reserved for issue #228. Not built yet.
 ### 12.108 The test class with the real Hermes leaves nothing behind
 
 Reserved for issue #238. Not built yet.
+
+### 12.107 The lessons of the chat PM come into the skill
+
+Reserved for issue #235. Not built yet.
