@@ -12997,6 +12997,8 @@ Both lists use the full width of the page. No box encloses the pair.
 - All sources answered and the list is empty: `Nothing needs you.`
 - No answer yet: `Asking <machine>`.
 - Failed read: `<machine> did not answer. A question there can be missing here.` with `Retry`.
+  This includes a local project with no `openCards` field. The driver checks a reply without that field.
+  When the page shows the older backend warning of 12.96, it never says `Nothing needs you.`
 - No saved owner: `This machine cannot read <machine>. A question there can be missing here.`
 - No idea state yet: `Asking the idea <name>`.
 - Failed idea state: `The idea <name> did not answer. A question there can be missing here.` with `Retry`.

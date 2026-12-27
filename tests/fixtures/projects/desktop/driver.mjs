@@ -245,9 +245,9 @@ const w = (slug, client, extra = {}) => ({
   discordChannel: null, state: { exists: true, configured: false, spec: false, openCards: null }, ...extra
 })
 const REGISTRY = [
-  w('widgets', 'acme', { discordChannel: '123456789012345678' }),
-  w('gadgets', 'acme', { state: { exists: true, configured: false, spec: true, openCards: null } }),
-  w('zed', 'zeta', { state: { exists: true, configured: true, spec: true, openCards: null } })
+  w('widgets', 'acme', { discordChannel: '123456789012345678', openCards: [] }),
+  w('gadgets', 'acme', { openCards: [], state: { exists: true, configured: false, spec: true, openCards: null } }),
+  w('zed', 'zeta', { openCards: [], state: { exists: true, configured: true, spec: true, openCards: null } })
 ]
 const SETTINGS = { dataDir: '~/src', pmProfile: 'if-pm', boardPrefix: 'if-', github: { owner: null, visibility: 'private' }, discord: { guildId: null, freeResponse: true }, ideas: { notifyChannel: null, notifyUser: null } }
 const CLIENTS = [
@@ -4108,7 +4108,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const every = [LIST, MACHINES, NAMES, BOARD, DIGEST, OWNS, ...MOVES].sort()
   const card = { id: 't_1', title: 'OPS: Choose', parked: 'OPS', status: 'blocked', createdAt: null }
   const show = '/projects/gadgets/parked/t_1', field = 'ifp-answer-gadgets-t_1', GONE = 'This card is not open any more.'
-  const local = n => w('widgets', 'acme', { discordChannel: '600000000000000002', cards: { todo: n } })
+  const local = n => w('widgets', 'acme', { discordChannel: '600000000000000002', cards: { todo: n }, openCards: [] })
   const remote = { ...w('gadgets', 'acme', { owner: 'lab' }), cards: null }
   // Each answer holds a number, so a case sees which one is on the page. `other` replaces the answer of some paths.
   const answerOf = (path, n, other) => path in other ? other[path] : ({
@@ -4192,6 +4192,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await open([BOARD], { [MACHINES]: { machines: [] } })
     assert.equal(needs(), 'Needs you (0) This machine cannot read lab. A question there can be missing here.')
     await open([], { [LIST]: { projects: [{ ...local(1), cards: null, openCards: null }] } })
+    assert.equal(needs(), 'Needs you (0) this machine did not answer. A question there can be missing here. Retry')
+    await open([], { [LIST]: { projects: [w('widgets', 'acme', { cards: { todo: 1 } })] } })
     assert.equal(needs(), 'Needs you (0) this machine did not answer. A question there can be missing here. Retry')
     await open([], { '/ideas': { ideas: [idea('road', 'acme')] } })
     assert.equal(needs(), 'Needs you (0) Nothing needs you.')

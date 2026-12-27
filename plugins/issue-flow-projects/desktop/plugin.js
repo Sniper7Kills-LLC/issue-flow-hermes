@@ -3597,7 +3597,7 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
     const remote = owner && owner !== 'local'
     const where = slug + ' on ' + (remote ? owner : 'this machine')
     let cards = project.openCards
-    if (!remote && cards === null && !oldBackend) {
+    if (!remote && cards == null && !oldBackend) {
       if (list.run) waiting.add('this machine')
       else failed.set('this machine', [list])
     }
@@ -3624,7 +3624,7 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
     if (n === null) notices.push(div(S.row, span(S.problem, 'The idea ' + title + ' did not answer. A question there can be missing here.'), sbtn('Retry', () => api.askIdea(idea.slug))))
     if (n > 0) question('idea:' + idea.slug, title, title + ': ' + plural(n, 'question', 'questions'), 'Idea', () => answerIdea(idea.slug))
   }
-  const empty = ideas && !questions.length && !waiting.size && !failed.size && !missing.size && !notices.length && !list.error
+  const empty = !oldBackend && ideas && !questions.length && !waiting.size && !failed.size && !missing.size && !notices.length && !list.error
   const needs = h('div', { id: 'ifp-needs', style: S.box },
     span(S.title, 'Needs you (' + questions.length + ')'), ...questions, ...notices,
     empty ? span(S.quiet, 'Nothing needs you.') : null,
