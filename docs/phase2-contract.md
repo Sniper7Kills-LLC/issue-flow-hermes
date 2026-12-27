@@ -12478,3 +12478,15 @@ It checks a refusal that names a branch with `aborted`, and a new refusal behind
 It checks that `Close` lets the operator choose another machine after `push`.
 It checks a move and the choice of an owner for `constructor`, `toString` and `__proto__`, with and without a warning.
 Section 12.96 lists the tests of the states, the answers on the owners, and the list of machines.
+
+### 12.99 The Projects page shows the last answer at once
+
+Reserved for issue #213. Not built yet.
+
+### 12.100 The Projects page starts with what needs the operator
+
+Reserved for issue #214. Not built yet.
+
+### 12.101 The Projects page: the text of a remove, failed reads and the keyboard
+
+Reserved for issue #215. Not built yet.
