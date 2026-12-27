@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -25,8 +26,10 @@ from unittest import mock
 try:
     from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, \
         RemoteBase
+    from tests.test_transfer import TransferBase
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
     from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase
+    from test_transfer import TransferBase
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
@@ -1027,7 +1030,9 @@ class RouterLayer(PluginBase):
         remote |= {("GET", "/projects/{slug}/parked/{card}"),       # contract 12.22
                    ("POST", "/projects/{slug}/parked/{card}/answer")}
         version = {("GET", "/version")}                             # contract 12.68
-        self.assertEqual(found, first_version | added | spec | pm | ideas | remote | version)
+        move = {("POST", "/projects/{slug}/transfer"), ("GET", "/projects/{slug}/transfer"),        # contract 12.91
+                ("GET", "/machines/{machine}/projects"), ("POST", "/projects/{slug}/owner")}
+        self.assertEqual(found, first_version | added | spec | pm | ideas | remote | version | move)
 
     def test_full_round_trip_over_http(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
@@ -1471,6 +1476,178 @@ class IdeaRouterLayer(IdeaFake):
             self.assertFalse(inspect.iscoroutinefunction(route.endpoint), route.path)
 
 
+class MoveRoutes(PluginBase):
+    """The four routes of contract 12.91. A stand-in for `subprocess.run` keeps the argument list and gives the answer."""
+
+    def setUp(self):
+        super().setUp()
+        self.runs, self.answer = [], (0, '{"ok": true}', "")
+
+        def run(argv, **kwargs):
+            self.assertEqual(argv[1:4], [str(SCRIPT), "--hermes-home", str(self.home)])
+            self.runs.append((argv[4:], kwargs["timeout"]))
+            return subprocess.CompletedProcess(argv, *self.answer)
+
+        patcher = mock.patch.object(self.api.subprocess, "run", side_effect=run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def both(self, method, path, body=None):
+        """[(status, JSON)] of the route: through `dispatch`, and through the router over HTTP."""
+        if self.api.router is None or not router_available():
+            self.skipTest("fastapi or httpx is not importable in this interpreter")
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        app.include_router(self.api.router)
+        over_http = TestClient(app).request(method, path, json=body)
+        return [self.api.dispatch(method, path, body), (over_http.status_code, over_http.json())]
+
+    def test_the_argument_list_and_the_time_limit_of_each_route(self):
+        move = ["transfer", "--slug", "widgets"]
+        for method, path, body, args, limit in (
+                ("POST", "/projects/widgets/transfer", {"to": "thebeast"}, [*move, "--to", "thebeast", "--dry-run"], 2000),
+                ("POST", "/projects/widgets/transfer", {"from": "The-Beast_2.lan"},
+                 [*move, "--from", "The-Beast_2.lan", "--dry-run"], 2000),
+                ("POST", "/projects/widgets/transfer", {"to": "thebeast", "dryRun": True},
+                 [*move, "--to", "thebeast", "--dry-run"], 2000),
+                ("POST", "/projects/widgets/transfer", {"to": "thebeast", "dryRun": False},
+                 [*move, "--to", "thebeast"], 5400),
+                ("POST", "/projects/widgets/transfer", {"from": "thebeast", "dryRun": False},
+                 [*move, "--from", "thebeast"], 5400),
+                ("GET", "/projects/widgets/transfer", None, ["transfer-status", "--slug", "widgets"], 120),
+                ("GET", "/machines/thebeast/projects", None, ["machine-projects", "--machine", "thebeast"], 120),
+                ("POST", "/projects/widgets/owner", {"owner": "thebeast"},
+                 ["set", "--slug", "widgets", "--owner", "thebeast"], 600)):
+            with self.subTest(method=method, path=path, body=body):
+                self.runs.clear()
+                self.assertEqual(self.both(method, path, body), [(200, {"ok": True})] * 2)
+                self.assertEqual(self.runs, [(args, limit)] * 2)
+
+    def test_the_time_limit_is_longer_than_the_steps(self):
+        seconds = 900           # TRANSFER_SECONDS of projects.py, for one call of the other machine
+        self.assertIn(f"\nTRANSFER_SECONDS = {seconds} ", SCRIPT.read_text())
+        self.assertGreater(self.api.TRANSFER_TIMEOUT, 5 * seconds, "two reads, push, take and release")
+        self.assertGreater(self.api.TRANSFER_LOOK_TIMEOUT, 2 * seconds)
+
+    def test_each_400_before_any_process(self):
+        one, dry = "give exactly one of to and from", "dryRun is not valid: true or false"
+        for path, body, detail in (
+                ("/projects/Bad/transfer", {"to": "thebeast"}, "slug 'Bad' is not valid"),
+                ("/projects/widgets/transfer", {}, one),
+                ("/projects/widgets/transfer", {"dryRun": False}, one),
+                ("/projects/widgets/transfer", {"to": "a", "from": "b", "dryRun": False}, one),
+                ("/projects/widgets/transfer", {"to": "a", "from": None}, one),
+                ("/projects/widgets/transfer", {"to": "a", "dest": "/x", "dryRun": False}, "unknown field 'dest'"),
+                ("/projects/widgets/transfer", {"from": "a", "as": "x", "dryRun": False}, "unknown field 'as'"),
+                ("/projects/widgets/transfer", {"to": "a b"}, "to 'a b' is not valid"),
+                ("/projects/widgets/transfer", {"to": None}, "to None is not valid"),
+                ("/projects/widgets/transfer", {"from": "-oProxyCommand=x"}, "from '-oProxyCommand=x' is not valid"),
+                *(("/projects/widgets/transfer", {"to": "a", "dryRun": value}, dry) for value in (None, 0, "false", [])),
+                ("/projects/Bad/owner", {"owner": "thebeast"}, "slug 'Bad' is not valid"),
+                ("/projects/widgets/owner", {}, "owner None is not valid"),
+                ("/projects/widgets/owner", {"owner": "local"}, "owner 'local' is not valid: name another machine"),
+                ("/projects/widgets/owner", {"owner": "a b"}, "owner 'a b' is not valid"),
+                ("/projects/widgets/owner", {"owner": "a", "client": "x"}, "unknown field 'client'")):
+            with self.subTest(path=path, body=body):
+                self.assertEqual(self.both("POST", path, body), [(400, {"detail": detail})] * 2)
+        self.assertEqual(self.both("GET", "/projects/Bad/transfer"), [(400, {"detail": "slug 'Bad' is not valid"})] * 2)
+        self.assertEqual(self.both("GET", "/machines/a%20b/projects")[1], (400, {"detail": "machine 'a b' is not valid"}))
+        self.assertEqual(self.error(self.api.machine_projects, "a b").detail, "machine 'a b' is not valid")
+        for function in (self.api.transfer_project, self.api.set_project_owner):
+            err = self.error(function, "widgets", None)
+            self.assertEqual((err.status, err.detail), (400, "the request body must be a JSON object"))
+        self.assertEqual(self.runs, [])
+
+    def check(self, body, message, status):
+        line = "projects.py: " + message
+        self.answer = (1, "", line + "\n")
+        with self.subTest(body=body, message=message):
+            self.assertEqual(self.both("POST", "/projects/widgets/transfer", body), [(status, {"detail": line})] * 2)
+
+    def test_the_status_of_each_refusal(self):
+        never = "a transfer never pushes a branch that pull requests merge into"
+        # Some paths and names hold the words of other rules.
+        for message, status in (
+                ("a transfer of project 'widgets' runs already", 409),
+                ("project 'widgets' is not owned by the source machine; its owner there is 'x'", 409),
+                ("these cards are running or can start: t_a, t_b; wait for them or block them first", 409),
+                ("these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the "
+                 "source machine first", 409),
+                ("these cards are in todo and Hermes starts them when their parents are done: t_a; archive them on the "
+                 "source machine first", 409),
+                ("the clone at /x/is not valid pushes origin to another address than it reads: https://h/a/b; remove "
+                 "remote.origin.pushurl first", 409),
+                ("branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch", 409),
+                (f"branch dev is ahead of origin/dev by 1 commit(s); {never}", 409),
+                (f"branch dev is not on origin and holds 1 commit(s) that origin lacks; {never}", 409),
+                ("branch issue/5-x and origin/issue/5-x have diverged; settle that first", 409),
+                ("origin of /x/is not valid names no default branch", 409),
+                ("project 'widgets' on the target is another project", 409),
+                ("project 'widgets' on the target is owned by 'x'; the source gave it away before", 409),
+                ("the projects.py on machine 'thebeast' is too old for a transfer; install this version there first", 502),
+                ("machine 'thebeast' gave no answer: the key is not valid", 502),
+                ("no saved SSH machine 'thebeast' on this host", 503),
+                ("no project with slug 'widgets' on the source machine", 404)):
+            for way in ("to", "from"):
+                for more in ({}, {"dryRun": False}):
+                    self.check({way: "thebeast", **more}, message, status)
+
+    def test_a_failed_step_is_a_502_for_the_other_machine_and_a_500_for_this_one(self):
+        for step, side in (("push", "source"), ("take", "target"), ("release", "source")):
+            # The reason holds the words of other rules.
+            for reason in ("boom", "the slug is not valid, it already exists", "machine 'thebeast' gave no answer: x"):
+                message = f"step {step} failed on the {side} machine: {reason}; run the same command again to continue"
+                other = {"source": "from", "target": "to"}[side]
+                for way in ("to", "from"):
+                    self.check({way: "thebeast", "dryRun": False}, message, 502 if way == other else 500)
+
+    def test_the_status_of_the_other_routes(self):
+        for method, path, body, message, status in (
+                ("GET", "/machines/aibox/projects", None, "no saved SSH machine 'aibox' on this host", 503),
+                ("POST", "/projects/widgets/owner", {"owner": "x"}, "no project with slug 'widgets'", 404)):
+            line = "projects.py: " + message
+            self.answer = (1, "", line + "\n")
+            self.assertEqual(self.both(method, path, body), [(status, {"detail": line})] * 2)
+
+
+class MoveOverRpc(PluginBase, TransferBase):
+    """The real projects.py and two homes behind the routes of contract 12.91."""
+
+    def setUp(self):
+        super().setUp()
+        if self.api.router is None:
+            self.skipTest("fastapi is not importable in this interpreter")
+
+    def test_the_move_goes_on_when_the_page_goes_away(self):
+        self.begin("to")
+        call = {"method": "POST", "path": "/projects/widgets/transfer", "body": {"to": "thebeast"}, "wait": 20}
+        looked = self.api.rpc_call(call)
+        self.assertEqual((looked["status"], looked["body"]["dryRun"]), (200, True))
+        self.assertEqual(self.api.dispatch("GET", "/projects/widgets/transfer"),
+                         (200, {"slug": "widgets", "state": "none"}))
+        self.assertEqual(self.entry(self.here)["owner"], "local")
+        # The page asks once, does not wait, and never fetches the answer of its job.
+        first = self.api.rpc_call({**call, "body": {"to": "thebeast", "dryRun": False}, "wait": 0})
+        self.assertIs(first["done"], False)
+        deadline = time.monotonic() + 120
+        while (state := self.api.dispatch("GET", "/projects/widgets/transfer")[1])["state"] in ("none", "running"):
+            self.assertLess(time.monotonic(), deadline, state)
+            time.sleep(0.1)
+        self.assertEqual((state["state"], state["result"]), ("done", self.expected()))
+        self.assert_moved()
+
+    def test_the_owner_route_names_the_other_machine(self):
+        self.begin("to")
+        status, body = self.api.dispatch("POST", "/projects/widgets/owner", {"owner": "thebeast"})
+        self.assertEqual((status, body["project"]["owner"], self.entry(self.here)["owner"]), (200, "thebeast", "thebeast"))
+
+    def test_the_projects_of_the_other_machine(self):
+        self.begin("from")
+        self.assertEqual(self.api.dispatch("GET", "/machines/thebeast/projects"), (200, {
+            "machine": "thebeast", "ok": True, "projects": [{"slug": "widgets", "owned": True}], "error": None}))
+
+
 class Manifest(unittest.TestCase):
     """Against the manifest reference in extending-the-dashboard.md."""
 
@@ -1492,8 +1669,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.6.1")
-        self.assertIn('\nversion: "0.6.1"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.7.0")
+        self.assertIn('\nversion: "0.7.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
