@@ -1,4 +1,5 @@
-"""Tests for `projects.py transfer` (contract section 12.23), its state and `machine-projects` (section 12.91).
+"""Tests for `projects.py transfer` (contract section 12.23), its state and `machine-projects` (section 12.91), and
+`remove` and `set` during a move (section 12.95).
 
 Two temporary Hermes homes stand for two machines: `here` runs the command, and the fake `ssh`
 (tests/fixtures/projects/ssh) runs the other half with the home `box`. Each home has its own copy of the state

@@ -62,7 +62,8 @@ another owner refuses each write to its entry, its clone and its channel. These 
 the internal command `transfer-step` of the installed projects.py. A second run continues after a failure.
 Before each step and at its end, a move writes its state to `<hermes home>/issue-flow/transfers/<slug>.json` (contract
 12.91). `transfer-status` prints that state. `machine-projects` prints the slugs in the registry of a saved SSH
-machine, and which of them that machine owns. Both only read.
+machine, and which of them that machine owns. Both only read. While a move runs on this machine, `set` and `remove` of
+the project are refused (contract 12.95).
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
 over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`.
