@@ -182,8 +182,8 @@ The same sweep reconciles what changed underneath you:
   their commits as part of the base. A member that now conflicts goes back to its worker
   (SKILL.md Stage C1 step 2).
   Never force-push, never revert someone else's commit without asking.
-- **Someone merged or closed your PR** → accept it, tick the checklist, move to the next
-  stage. Do not re-open.
+- **Someone merged your PR** → do the steps after the merge (SKILL.md Stage A0 step 3).
+- **Someone closed your PR** → accept it. Do not reopen it.
 - **Labels changed by a human** → their labels win; re-triage rather than reasserting
   what you set earlier.
 - **A second operator is working the same epic** → do not open a competing integration

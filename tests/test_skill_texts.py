@@ -1274,6 +1274,8 @@ class PmRunRulesTest(TextCase):
             "- **A token in the message.** When the batch is complete, push one clean subject-only "
             "trigger. Then watch the new SHA. While the batch has an open member (SKILL.md Stage C1 "
             "step 4b), " + wait,
+            "- **A clean message.** Wait 60–120 seconds. Then poll the run list for that SHA once "
+            "more.",
         ])
         self.assert_rules((ROOT / "references/forge.md").read_text(encoding="utf-8"), [
             "While the batch of an integration branch has an open member (`issue-flow-pm`, Stage C1 "
@@ -1324,8 +1326,14 @@ class PmRunRulesTest(TextCase):
             ("batching.md", "You still merge a member only through `cards.py merge`"),
             ("labels.md", "Under `propose-only`, the wait ends when a person merges the PR."),
             ("session-config.md", "Under `propose-only`, a person merges the PR."),
-            ("session-config.md", "For a batch PR, the label goes on the tracking issue. For each "
+            ("session-config.md", "When approval is required, the PM first requests the review with "
+                                  "`forge.pr.reviewer.add`. When no reviewer can be set, a comment "
+                                  "names the reviewers. Then the PM sets `status:awaiting-review`. "
+                                  "For a batch PR, the label goes on the tracking issue. For each "
                                   "other PR, it goes on the issue of that PR."),
+            ("collaboration.md", "- **Someone merged your PR** → do the steps after the merge "
+                                 "(SKILL.md Stage A0 step 3). "
+                                 "- **Someone closed your PR** → accept it. Do not reopen it."),
             ("issue-worker.md", "Under `propose-only`, a person merges the PR, and `cards.py merge` "
                                 "does only the missing steps."),
             ("worktrees.md", "Under `propose-only`, a person merges first. Then the same command "

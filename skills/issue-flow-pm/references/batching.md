@@ -296,7 +296,7 @@ Batch complete = every member `status:batched` or terminally parked.
    - **A token in the message.** When the batch is complete, push one clean subject-only trigger.
      Then watch the new SHA. While the batch has an open member (SKILL.md Stage C1 step 4b), push
      nothing. The trigger comes when the batch is complete.
-   - **A clean message.** Wait 60–120 seconds, and poll the run list for that SHA once more. A slow
+   - **A clean message.** Wait 60–120 seconds. Then poll the run list for that SHA once more. A slow
      self-hosted runner is the usual cause. When there is still no run, read the PR. A conflict or a
      changed base can stop the run on GitHub. [forge.md](../../../references/forge.md) has the
      repair. A runner or workflow problem is the last case, and a new push does not repair it.
