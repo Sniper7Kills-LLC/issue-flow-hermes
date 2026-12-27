@@ -255,6 +255,12 @@ Tell the child the full path of the tree, that it may write only inside it and i
 directory of its own, and that it must change no tracked file and push nothing. In an
 unattended run with no child left, run the suite yourself (SKILL.md, *Unattended run* point 3).
 
+**A project can run its tests through a list of its own**, for example a script that names the test
+classes. Then compare the number of tests that ran with the number of the test runner. Do it before
+the first gate, and after each change of the list. A list can leave out a class that inherits its
+tests, and the run is still green. When the numbers differ, repair the list or name each test that
+it leaves out on purpose.
+
 For a fix PR, give `--detach` the fix PR's head SHA. With no CI, when dev has commits that
 the integration head lacks (SKILL.md Stage C2 step 3), test the merge result: after the
 create, run `git -C <that path> merge --no-edit <remote>/<dev>`, then the child. The scratch

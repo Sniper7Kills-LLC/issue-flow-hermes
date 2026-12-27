@@ -837,6 +837,233 @@ class PmNotesTest(TextCase):
         self.assertIn("](operator-answers.md#a-chat-session-beside-an-unattended-run)", text)
 
 
+class PmRunRulesTest(TextCase):
+    """The rules that the PM run of 2026-12-26 lacked (12.87)."""
+
+    REFERENCES = SKILLS / "issue-flow-pm/references"
+    # The numbers of the findings that have a rule.
+    FINDINGS = [32, 33, 34, 38, 39, 40, 41, 42, 43, 44, 45, 46]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.gate = between(cls.skill, "### C2", "### Promotion to live")
+        cls.contract = between((ROOT / "docs/phase2-contract.md").read_text(encoding="utf-8")
+                               + "\n### ", "### 12.87 ", "### ")
+
+    def reference(self, name, title):
+        """Return one section of a reference. The added heading ends the last section."""
+        return between((self.REFERENCES / name).read_text(encoding="utf-8") + "\n## ",
+                       f"{title}\n", "## ")
+
+    def test_38_each_new_comment_of_the_status_issue_is_read_in_full(self):
+        self.assert_rules(between(self.skill, "## Stage A0", "## Stage A "), [
+            "Skip only the comments that you or your scripts wrote, and none on the status issue.",
+            "Read each one in full, and leave none out by its first words.",
+            "An order of the operator to a PM run starts with the fixed first line `to the PM "
+            "run:`. A session that passes such an order on writes this line first.",
+        ])
+        text = read("issue-flow-pm/references/collaboration.md")
+        self.assert_rules(between(text, "## 3 ", "## 4 "), [
+            "Skip only the comments that you or your scripts wrote, and none on the status issue.",
+            "Read each new comment of your own status issue in full.",
+            "An order without the line counts, too.",
+            "The line gives no right: the last row of the table below holds for an order, too.",
+        ])
+        self.assert_rules(between(text, "### Same-login sessions", "## "), [
+            "The one exception is a comment on the status issue that passes an order of the "
+            "operator on.",
+        ])
+        self.assert_rules(self.reference("operator-answers.md",
+                                         "## A chat session beside an unattended run"), [
+            "The one thing that you write on the status issue is an order of the operator to that "
+            "session.",
+            "Its first line is exactly `to the PM run:`.",
+        ])
+
+    def test_32_a_card_for_a_review_names_who_makes_the_issues(self):
+        self.assert_rules(between(self.skill, "## Unattended run", "## "), [
+            "A card that asks for a review names who makes the issues from its answer. By "
+            "default, that is the run that made the card.",
+        ])
+        self.assert_rules(between(self.skill, "### Promotion to live", "## Stage D"), [
+            "It also names who makes the issues from the answer (*Unattended run* point 4).",
+        ])
+        self.assert_rules(self.reference("operator-answers.md",
+                                         "## Create a card only when none fits"), [
+            "Each other session that reads the answer makes none.",
+        ])
+
+    def test_33_the_issue_changes_before_the_comment_to_the_running_card(self):
+        self.assert_rules(between(self.skill, "2. **Apply what humans said.**", "3. "), [
+            "When the worker of the issue runs, change the issue text first. Then add a comment "
+            "to its card: read the issue text again before the last commit",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/references/collaboration.md"),
+                                  "### Corrections reach work in flight", "## "), [
+            "When the correction changes what the issue demands, change the issue text first, its "
+            "criteria included.",
+            "After a change of the issue text, the comment also says: `Read the issue text again "
+            "before your last commit.`",
+        ])
+
+    def test_34_and_45_a_criterion_is_as_wide_as_its_rule(self):
+        self.assert_rules(between(self.skill, "3. **Plan + claim, per issue (PM):**",
+                                  "4. **Cross-check the batch's plans"), [
+            "After each later change of an issue, read all its criteria again, because a new one "
+            "can contradict an older one.",
+        ])
+        self.assert_rules(self.reference("criteria.md", "## After a change of the issue"), [
+            "After each change of an issue, read all its criteria again, not only the changed one.",
+            "**Write the condition of the rule into the criterion that tests it.**",
+        ])
+        self.assert_rules(self.reference("criteria.md", "## After a verdict"), [
+            "Correct the text of the criterion in the issue body.",
+            "Write the decision and its reason on the issue.",
+            "Check the same commit again with the new text (SKILL.md, Stage C1 step 1c). A "
+            "verdict that met the stricter text stays.",
+        ])
+
+    def test_34_and_45_a_wrong_criterion_costs_no_rework_round(self):
+        self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**",
+                                  "  2. **Conflict vs the integration branch**"), [
+            "first look at *What a failed check leads to* below: a new check of the same commit "
+            "can be enough. Otherwise, send the member back to the worker",
+            "They come before a rework round. A criterion that was not exact needs a new check of "
+            "the same commit, and no rework. So does one that the checker could not run.",
+            "In the third case the code already follows the rule, so it is no product question: "
+            "write the condition of the rule into the criterion",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "any `unmet` or `unclear` criterion that is exact, and that the checker could run "
+            "(otherwise a new check of the same commit, SKILL.md C1 step 1c)",
+        ])
+
+    def test_39_and_44_the_parts_are_audited_together_before_the_batch_gate(self):
+        audit = between(self.gate, "**Audit the parts together", "**More than one finished")
+        self.assert_rules(audit, [
+            "**Audit the parts together, before step 1 and before a stack.** This holds for a "
+            "batch whose members call each other or share code.",
+            "Its brief names the state of a system in real use: old data, changes by hand, a "
+            "second run, a killed run.",
+            "Leave the audit out for a batch of one member, and for one whose members share no "
+            "code. Say on the batch PR what the audit found, or why it was left out.",
+        ])
+        self.assertLess(self.gate.index(audit), self.gate.index("\n1. Open **one PR"))
+        self.assert_rules(self.reference("batching.md", "## The audit of the parts"), [
+            "It runs once, when the batch is complete, before the batch PR is open.",
+            "`Report only faults between two parts. Read each path for a system in real use: old "
+            "data, changes by hand, a second run, a killed run.`",
+            "It needs no second audit.",
+            "Then the batch PR has one line that names the reason.",
+            "The audit does not replace the batch review.",
+        ])
+
+    def test_the_audit_command_is_one_that_cards_py_accepts(self):
+        section = self.reference("batching.md", "## The audit of the parts")
+        command, = re.findall(r"`python3 \$\{HERMES_SKILL_DIR\}/scripts/cards\.py ([^`]+)`", section)
+        promotion = between(self.skill, "### Promotion to live", "## Stage D")
+        # PromotionTest reads the command of the promotion with the parser of cards.py.
+        self.assertIn(f"cards.py {command}`", promotion)
+
+    def test_the_batch_review_is_nowhere_optional(self):
+        self.assert_rules(self.gate, [
+            "2. **Batch review — for each batch with more than one member, and the choice is "
+            "recorded.**",
+            "Leave it out only for a single member, or for a diff that is entirely one member's "
+            "work.",
+        ])
+        self.assert_rules(self.reference("batching.md",
+                                         "## Batch gate checklist (PM, per batch — Stage C2)"), [
+            "3. **Batch review**, for each batch with more than one member:",
+            "Leave it out only for a single member, or for a diff that is entirely one member's "
+            "work, and say so on the batch PR.",
+        ])
+        for path in [SKILLS / "issue-flow-pm/SKILL.md", *sorted(self.REFERENCES.glob("*.md"))]:
+            with self.subTest(file=path.name):
+                self.assertNotRegex(flat(path.read_text(encoding="utf-8")),
+                                    r"(?i)optional \W*batch review|batch review\W+optional")
+
+    def test_40_an_epic_with_open_steps_on_a_real_machine_stays_open(self):
+        self.assert_rules(between(self.gate, "6. **Close member issues.**", "7. "), [
+            "the epic closes when its last child does, except an epic that stays open (below).",
+            "**An epic with a criterion that only a real machine can show stays open.** Give it "
+            "`status:blocked` and a comment that lists the open steps.",
+            "Close the epic when each step has its result on the issue.",
+            "Close a tracking issue that does not stay open,",
+        ])
+        self.assert_rules(self.skill, [
+            "The epic closes when its children do, except as Stage C2 step 6 says.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/batching.md"), [
+            "The one exception is an epic with a criterion that only a real machine can show. It "
+            "stays open with `status:blocked` and a comment that lists the open steps.",
+        ])
+
+    def test_41_a_merge_waits_for_a_member_that_describes_what_comes_in(self):
+        self.assert_rules(between(self.skill, "  4. Sweep for new comments on the PR", "  4b. "), [
+            "Then look at each other member that is handed in or in its checks: does it describe "
+            "or call what comes in with this merge? When one does, merge after its verdict.",
+            "The one exception is a member that changes the same file and waits for this merge "
+            "(step 1c).",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/batching.md"), [
+            "When it describes or calls what comes in, merge after its verdict.",
+            "A member that changes the same file and waits for this merge is the one exception.",
+        ])
+
+    def test_42_the_pm_runs_what_a_checker_could_not_run(self):
+        self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**",
+                                  "  2. **Conflict vs the integration branch**"), [
+            "**The checker could not run something.** Run it yourself at the same commit, and "
+            "write the whole output to a file. The next check brief names the file and says that "
+            "you ran it, and the verdict says so, too",
+        ])
+        self.assert_rules(self.reference("criteria.md", "## After a verdict"), [
+            "When it is refused to you, too, it stays refused, and the criterion stays `unclear`.",
+            "`The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the "
+            "evidence that the PM ran it.`",
+            "Add no opinion and no claim of the worker.",
+        ])
+
+    def test_43_a_list_of_tests_is_compared_with_the_test_runner(self):
+        self.assert_rules(between(self.skill, "7. **CI check.**", "8. "), [
+            "7. **CI check.** Three questions, in order.",
+            "**Does the project run its tests through a list of its own?** Then compare the "
+            "number of tests with the one of the test runner before the first gate, and after "
+            "each change of the list",
+        ])
+        self.assert_rules(self.reference("worktrees.md", "### Suite runs"), [
+            "A list can leave out a class that inherits its tests, and the run is still green.",
+        ])
+
+    def test_46_shared_names_are_reserved_before_the_first_launch(self):
+        self.assert_rules(between(self.skill, "4. **Cross-check the batch's plans", "4b. "), [
+            "**Reserve what the members share before the first launch**: numbers, headings and "
+            "migration names, also for a member that starts later.",
+        ])
+        self.assert_rules(self.reference(
+            "batching.md", "## What the members share is reserved before the first launch"), [
+            "Write it into the plan of the member and into the cross-check comment. The "
+            "reservation needs no push.",
+        ])
+
+    def test_each_link_of_the_new_text_has_a_target(self):
+        for link in ["batching.md#the-audit-of-the-parts",
+                     "batching.md#what-the-members-share-is-reserved-before-the-first-launch",
+                     "collaboration.md#corrections-reach-work-in-flight",
+                     "criteria.md#after-a-verdict", "worktrees.md#suite-runs"]:
+            name, _, anchor = link.partition("#")
+            with self.subTest(link=link):
+                self.assertIn(f"](references/{link})", self.skill)
+                self.assertIn(anchor, PmNotesTest.anchors(
+                    (self.REFERENCES / name).read_text(encoding="utf-8")))
+
+    def test_the_contract_has_one_row_for_each_finding(self):
+        rows = re.findall(r"^\| (\d+) \| .+ \| .+ \|$", self.contract, re.M)
+        self.assertEqual([int(number) for number in rows], self.FINDINGS)
+
+
 class FailedCheckTest(TextCase):
     """What a failed check leads to, in each place that says it (12.29)."""
 
@@ -854,10 +1081,13 @@ class FailedCheckTest(TextCase):
             "brief.**",
             "A decision is never a verdict: after a change of a criterion, the check that did not "
             "say `met` runs again, also on the same commit.",
-            "**A criterion is made narrower after a verdict only when it cannot be built as "
-            "written, or when it would break something.** The reason stands on the issue and in the "
-            "digest. Never narrow a criterion that states a behavior that the code just does not "
-            "have.",
+            "When the new text demands more than the old one, run both checks again. When it "
+            "demands less, a verdict that met the stricter text stays.",
+            "**A criterion is made narrower after a verdict only in three cases.** It cannot be "
+            "built as written. It would break something. Or it is wider than the rule of the "
+            "issue that it tests. The reason stands on the issue and in the digest.",
+            "Never narrow a criterion when the rule demands a behavior that the code just does "
+            "not have.",
             "**A rework round holds the criteria that failed, and nothing else.**",
             "A side note of a checker becomes its own issue when it passes the filing gate, or a "
             "pending repair.",

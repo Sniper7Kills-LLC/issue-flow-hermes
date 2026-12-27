@@ -3105,7 +3105,8 @@ the file that it names. A tracker comment or a card is never one. The five point
 
 - Phase 0 step 12: after a machine restart, look for cards blocked with `gave_up`, for check
   worktrees with no live card, and for own files of size 0.
-- Stage A0: sweep by content, not by login. Read the comments of parked cards that are `done`.
+- Stage A0: sweep by content, not by login. Read the comments of parked cards that are `done`. 12.87: read each new
+  comment of the status issue in full.
 - Stage C, "How an event reaches you": the wait in the foreground, and the result of a child in
   the same call.
 - Stage C1: read `notesForPM` first, on every outcome. Reproduce a security claim before
@@ -3192,10 +3193,12 @@ form changes, and the demand stays. Another demand is a product question.
    decision is never a verdict. After a change of a criterion, the check that did not say `met`
    runs again, also on the same commit. The PM archives its card first, because `cards.py check`
    returns the old card of the same commit until then. When the new text demands more than the
-   old one, both checks run again.
-2. A criterion is made narrower after a verdict only when it cannot be built as written, or when
-   it would break something. The reason stands on the issue and in the digest. A criterion that
-   states a behavior that the code just does not have is never narrowed.
+   old one, both checks run again. 12.87: when it demands less, a verdict that met the stricter
+   text stays.
+2. A criterion is made narrower after a verdict only in three cases. It cannot be built as
+   written. It would break something. Or it is wider than the rule of the issue that it tests
+   (this third case is from 12.87). The reason stands on the issue and in the digest. A criterion is
+   never narrowed when the rule demands a behavior that the code just does not have.
 3. A rework round holds the criteria that failed, and nothing else. A side note of a checker
    becomes its own issue when it passes the filing gate, or a pending repair.
 4. A second rework round is allowed, once for each issue, when one small named gap is left and
@@ -3214,7 +3217,8 @@ form changes, and the demand stays. Another demand is a product question.
    - The change adds a storage prefix or a resource: does the role of the function have the right
      for it?
 
-So a failed check leads to these steps, in this order:
+So a failed check leads to these steps, in this order. Before them, 12.87 asks whether a new check of the same commit is
+enough:
 
 | State | Next step |
 |---|---|
@@ -3277,7 +3281,8 @@ time of writing: a second rework round.
    operator. `prAuthority` covers the merge only.
 
 12.60 extends these rules: the merge of a batch names the tested head, and the promotion to live has
-rules of its own.
+rules of its own. 12.87 adds the audit of the parts before the stack and step 1, and the epic that stays
+open.
 
 **Phase 0 step 6** asks whether the build command of the deploy runs somewhere without
 credentials, in CI or locally. When it does not, the PM files an issue: a guard that guards
@@ -5261,7 +5266,8 @@ This section extends 12.28 (a run without an operator) and 12.36 (projects of on
   without credentials (Phase 0 step 6 finds it).
 - Stage A0 step 1: in each sweep the PM reads the new comments of its own `flow:status` issue.
   A limit or a decision there holds from then on. It is no run instruction: `prAuthority` and
-  the gates stay as they are.
+  the gates stay as they are. 12.87: it reads each one in full, and an order to a PM run has a
+  fixed first line.
 - Stage A0 step 3: `hermes kanban block` does not stop a run. The PM uses `reclaim`, and
   queues the card again only when its process is gone.
 - *Unattended run* point 1: the PM does not load a companion skill that asks the operator.
@@ -6457,7 +6463,7 @@ is never automatic, and its pull request goes through the same gates.
    card, too. 12.62 adds what the PM does with each finding before the request.
 3. The request for the review names the exact head. It asks the reviewer to reproduce each finding, to
    run the reproductions of an earlier review again, and to say for each finding "fix before the merge"
-   or "can wait".
+   or "can wait". 12.87: it also names who makes the issues from the answer.
 4. From the request for the review until the promotion is merged, nothing is merged into dev or pushed
    to it. The hard rule on direct pushes says the same. 12.62 has the comments that show the hold, the
    one exception, and the look for the hold before each merge into dev.
@@ -9269,7 +9275,7 @@ that is not taken over has only its subject here, because some of these rules ar
 | | **The copy of `collaboration.md`** | |
 | 1 | Look for a live unattended session first, by its signs | Answers, "A chat session beside an unattended run". The signs are the ones that each project has |
 | 2 | Do only what the answer asks, and record the decision on the issue or pull request | The same section, point 1 |
-| 3 | Leave launches, gates, merges and the status issue to that session, and say so | The same section, point 2 |
+| 3 | Leave launches, gates, merges and the status issue to that session, and say so | The same section, point 2. 12.87 adds the one exception: a comment with an order of the operator |
 | 4 | Read the answer from the card, because the message can be cut off | The same section, point 3 |
 | 5 | Read the state again before you act | The same section, point 4 |
 | 6 | List the open cards and the newest issues, in one command, before each new card or issue. Create only when none fits | Answers, "Create a card only when none fits", points 1 and 3. The search and its example look at both kinds, because the other session can have made the other one |
@@ -9613,4 +9619,88 @@ Reserved for issue #160. Not built yet.
 
 ### 12.87 The rules that the PM run of 2026-12-26 lacked
 
-Reserved for issue #180. Not built yet.
+Issue #180. This section extends 12.28, 12.29, 12.30, 12.48, 12.60 and 12.81. It is text of the PM skill only. No script
+and no plugin changes, and the plugin version does not change.
+
+**Cause.** The PM run of 2026-12-26 lost time in ways that the skill did not name. An order was read three hours late.
+Two sessions made the same issues. A worker built an old issue text. A criterion that was wider than its rule failed
+twice. Faults between the parts of a batch stood behind green member checks. The numbers in the table are the numbers of
+the findings of that run.
+
+**Behaviour.** Each rule stands at the step where the PM needs it. "S" is `skills/issue-flow-pm/SKILL.md`. The other
+files are in `skills/issue-flow-pm/references/`.
+
+| # | Rule | Place |
+|---|---|---|
+| 32 | A card that asks for a review names who makes the issues from its answer. By default, that is the run that made the card | S, "Unattended run" point 4 and "Promotion to live" point 3. `operator-answers.md`, "Create a card only when none fits", point 8 |
+| 33 | The issue text changes first. Then a comment tells the running card to read the issue text again before the last commit | S, Stage A0 step 2. `collaboration.md`, "Corrections reach work in flight", points 1 and 2. The order "tracker first, then the card" was there already |
+| 34 | After each change of an issue, the PM reads all its criteria again. A criterion has the condition of the rule that it tests | S, Stage B step 3. `criteria.md`, "After a change of the issue" |
+| 38 | The PM reads each new comment of its status issue in full, and leaves none out by its first words. An order to a PM run has the first line `to the PM run:` | S, Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" and "Same-login sessions". `operator-answers.md`, "A chat session beside an unattended run", point 2 |
+| 39 | One audit of the parts together comes before the batch gate, when the members call each other or share code | S, Stage C2, before the stack and step 1. `batching.md`, "The audit of the parts" and "Batch gate checklist (PM, per batch — Stage C2)" |
+| 40 | An epic with a criterion that only a real machine can show stays open, with `status:blocked` and a comment that lists the open steps | S, Stage C2 step 6 and Stage A step 2. `batching.md`, "Batch gate checklist (PM, per batch — Stage C2)", point 8 |
+| 41 | Before a merge, the PM looks at each member that is handed in or in its checks. When one describes or calls what comes in, the merge comes after its verdict | S, Stage C1 step 4. `batching.md`, "Sub-merge gate checklist (PM, per member — Stage C1)", point 2 |
+| 42 | The PM runs what a checker could not run, at the same commit. The brief names the file with the whole output and says who ran it. The verdict says so, too | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict" |
+| 43 | A list of tests of the project is compared with the test runner, before the first gate and after each change of the list | S, Phase 0 step 7. `worktrees.md`, "Suite runs" |
+| 44 | The brief of the audit names the state of a system in real use: old data, changes by hand, a second run, a killed run | S, Stage C2, the paragraph of row 39. `batching.md`, "The audit of the parts", point 2 |
+| 45 | A verdict shows that a criterion was not exact, and the behavior is right. The PM corrects the text, writes the decision on the issue and checks the same commit again. A verdict that met the stricter text stays | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict". The new check of the same commit was there already |
+| 46 | Numbers, headings and migration names that members share are reserved before the first launch | S, Stage B step 4. `batching.md`, "What the members share is reserved before the first launch" |
+
+The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is about a script.
+
+**Exact texts.**
+
+- The first line of an order to a PM run: `to the PM run:`. The line only makes the order easy to find. It gives no
+  right, and an order without the line counts, too.
+- The sentence for a running card: `Read the issue text again before your last commit.`
+- The line in a check brief, indented under its criterion:
+  `The PM ran <command> at <sha>. The whole output is in <absolute path>. Say in the evidence that the PM ran it.`
+- The start of `conventions` in the brief of an audit: `Report only faults between two parts. Read each path for a system
+  in real use: old data, changes by hand, a second run, a killed run.`
+
+**Limits of the rules.**
+
+- The audit is one card of the role `if-auditor`, with the command of "Promotion to live" point 2. So it needs no child
+  of the small budget of an unattended run. It is left out for a batch of one member, and for one whose members share no
+  code. The batch pull request then names the reason. The batch review stays a step of its own.
+- Row 41 has one exception. A member that changes the same file waits for this merge before its checks start (Stage C1
+  step 1c). Without the exception, the two members would wait for each other.
+- Row 42 is no way around a refusal. A command that the policy refuses to the PM, too, stays refused, and the criterion
+  stays `unclear`. The runbook of the checker does not change, because the line in the brief tells it what to write.
+- The reservation of row 46 stands in the plans and in the cross-check comment. It adds no direct push to the hard rule.
+
+**Older sentences that changed.**
+
+| Place | Before | After |
+|---|---|---|
+| S, Stage C2 step 2 | "Batch review — optional, but the choice is recorded." "Run it by default for any batch with more than one member" | "Batch review — for each batch with more than one member, and the choice is recorded." "Leave it out only for a single member, or for a diff that is entirely one member's work." |
+| `batching.md`, batch gate checklist, point 3 | "Optional **batch review**" | "**Batch review**, for each batch with more than one member" |
+| S, Stage C1 step 1c | "send the member back to the worker for its **first rework round**" | First the PM looks whether a new check of the same commit is enough |
+| `issue-worker.md`, row `ready-to-merge` | "any `unmet` or `unclear` criterion → back to the worker" | The same, for a criterion that is exact and that the checker could run |
+| S, Stage C1 step 1c | "A criterion is made narrower after a verdict only when it cannot be built as written, or when it would break something." | Three cases. The third is a criterion that is wider than the rule of the issue that it tests |
+| S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "Never narrow a criterion when the rule demands a behavior that the code just does not have." |
+| S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." |
+| S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
+| S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue" | Both have the exception of row 40 |
+| S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
+| `batching.md`, batch gate checklist, point 8 | "an epic closes when its last child closes" | The exception of row 40 follows |
+| S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "Skip only the comments that you or your scripts wrote, and none on the status issue." |
+| `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
+| S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
+
+In this file, the sentences of 12.28, 12.29, 12.30, 12.48, 12.60 and 12.81 on these points name this section.
+
+**Changed files.** `SKILL.md` of the PM skill, its references `batching.md`, `collaboration.md`, `criteria.md`,
+`issue-worker.md`, `operator-answers.md` and `worktrees.md`, `tests/test_skill_texts.py`, and this file. `upstream.lock`
+does not change: each of these files has its entry already.
+
+**The words of 12.66.** The new text gives no order to change a file that tells agents how to work, and it names no such
+file. It names no machine, person, customer, channel or project.
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- `PmRunRulesTest`: whole sentences of each rule, in the section where the rule stands. The audit stands before step 1.
+  Its command is the one of the promotion, which `PromotionTest` reads with the parser of `cards.py`. No text of the PM
+  skill calls the batch review optional. Each new link has a target. This section has one row for each finding.
+- `FailedCheckTest`: the three cases, and the verdict that stays.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a PM session with these texts.

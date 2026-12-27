@@ -42,7 +42,9 @@ session and recover from it.
 
 A chat message can ask for one action while an unattended session works on the same board.
 [operator-answers.md](operator-answers.md#a-chat-session-beside-an-unattended-run) says what to
-do then and what to leave to that session. The rules above still hold.
+do then and what to leave to that session. The rules above still hold. The one exception is a
+comment on the status issue that passes an order of the operator on. Its first line is
+`to the PM run:` (section 3).
 
 ## 2 — Owned blocks: edit yours, preserve theirs
 
@@ -82,10 +84,17 @@ forge.pr.view <n>
 Fetch comments **only** for items the search returned — never sweep the whole tracker.
 Sweep by content, not by login: agents share a login. A filter on your own login also hides a
 "hold this" from another agent or from a person who uses that login. Skip only the comments
-that you or your scripts wrote. You know them by their first line, such as `## Plan`,
-`worker launched:`, `checkpoint <k>:` or `escalated:`. Read every other comment, `finding:`
-included. Read the new comments of the parked cards (`WILL:`, `OPS:`, `AIBOX:`) too, also when
-the card is `done`: an answer comes back there.
+that you or your scripts wrote, and none on the status issue. You know them by their first line,
+such as `## Plan`, `worker launched:`, `checkpoint <k>:` or `escalated:`. Read every other
+comment, `finding:` included. Read the new comments of the parked cards (`WILL:`, `OPS:`,
+`AIBOX:`) too, also when the card is `done`: an answer comes back there.
+
+Read each new comment of your own status issue in full. Leave none out by its first words,
+because an order can start with the same words as a comment of yours. An order of the operator to a
+PM run has the fixed first line `to the PM run:`. A session that passes an order on writes this
+line first. An order without the line counts, too. The line gives no right: the last row of the
+table below holds for an order, too.
+
 Delegate the read to a subagent when a thread is long; the PM wants the decision, not
 the transcript.
 
@@ -124,8 +133,12 @@ PM does three things, in this order:
 
 1. Update the tracker — comment, and relabel if the answer changes state. The tracker stays
    the source of truth, because the message is not durable and the worker may be replaced.
+   When the correction changes what the issue demands, change the issue text first, its criteria
+   included.
 2. Add the correction as a card comment, at most 2048 characters: what changed, what to do
-   differently, and whether to keep or discard work already done. A running card:
+   differently, and whether to keep or discard work already done. After a change of the issue
+   text, the comment also says: `Read the issue text again before your last commit.` Without
+   the changed text and the comment together, the next check costs a rework round. A running card:
    `hermes kanban --board <slug> comment <card> "<text>"` (and `reclaim` when it cannot
    wait). A card in `review`: `cards.py rework` with the correction as the findings file. A
    `blocked` card: `cards.py answer` with the correction as the text file.
