@@ -296,6 +296,7 @@ class UninstallNotes(InstallBase):
             self.set_list(self.profile(name), ["other", self.OVERSIGHT])
         self.assert_notes([self.IN_LIST % (name, links[name]) for name in ("a", "a-b", "b")])
         self.assertEqual([links[name].is_symlink() for name in links], [True] * 3, "the run removes no link")
+        self.assertEqual(self.notes(), [], "a second run removes no folder")
 
     def test_a_profile_with_the_link_only_has_the_short_line(self):
         none, other = self.link("none"), self.link("other")
