@@ -1899,6 +1899,26 @@ class PmRunRules2Test(TextCase):
         self.assertIn("When the card is `blocked`, send the findings with `cards.py answer` and "
                       "`--status status:in-review`.", row)
 
+    def test_each_text_on_a_rework_has_the_way_for_a_blocked_card(self):
+        self.assert_rules(self.reference("issue-worker.md", "## Rework: the same card runs again"), [
+            "So every one of them goes back the same way. The one exception is a `blocked` card in "
+            "point 2:",
+            "When the card is `blocked`, use `cards.py answer` with `--status status:in-review`. "
+            "There, the file goes to `--text-file`."])
+        link = "[issue-worker.md](issue-worker.md#rework-the-same-card-runs-again)"
+        self.assert_rules(self.reference(
+            "batching.md", "## Sub-merge gate checklist (PM, per member — Stage C1)"), [
+            "Anything sent back to the worker instead goes to the same card with `cards.py rework`. "
+            f"For a `blocked` card, {link} has the other command."])
+        self.assert_rules(self.reference("worktrees.md", "## Rework and re-spawn"), [
+            "| rework | `cards.py rework`. For a `blocked` card, `cards.py answer` "
+            f"({link}) |"])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "→ back to the worker with `cards.py rework` (see Rework), quoting the checker's"])
+        self.assert_rules(self.check, [
+            "A `blocked` card stays `blocked`. Send it back with `cards.py answer` and "
+            "`--status status:in-review`."])
+
     def test_a_late_member_writes_its_line_into_an_open_batch_pull_request(self):
         sentence = "When the batch pull request is open already, write the line into its body, too."
         for title in ("### A check of the whole package", "## A proof that cannot run here"):

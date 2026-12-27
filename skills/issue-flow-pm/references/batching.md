@@ -255,8 +255,8 @@ request has no gate. Everything else in the flow is unchanged.
 4. When `cards.py merge` fails, read its message, repair the cause, and run the same command
    again: it does only the missing steps. Then tick the tracking checklist; launch any
    sequenced successor. Anything sent
-   back to the worker instead goes to the same card with `cards.py rework` — see
-   [issue-worker.md](issue-worker.md#rework-the-same-card-runs-again).
+   back to the worker instead goes to the same card with `cards.py rework`. For a `blocked` card,
+   [issue-worker.md](issue-worker.md#rework-the-same-card-runs-again) has the other command.
 
 ## Batch gate checklist (PM, per batch — Stage C2)
 
