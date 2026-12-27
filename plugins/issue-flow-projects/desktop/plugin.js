@@ -2328,9 +2328,8 @@ function useMoves(api, load, alive, registry) {
         states.set(slug, { ...now, posting: undefined, lost: true, misses: 0 })
         return
       }
-      // A poll can have brought the run of another window during the request. This report is not of that run,
-      // so it keeps the state from before its request.
-      end(slug, { slug, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, key: before?.key, ...ofRun, project }, true)
+      // A poll can have brought the run of another window during the request. This report is not of that run.
+      end(slug, { slug, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, key: now.key, ...ofRun, project }, true)
     }
     read(slug, true) // the answer has no time, but the file has
   }

@@ -12838,8 +12838,8 @@ When that read fails, the row shows the refusal at `inspect`, and the next `Cont
     `--dest`. It can also be the run of the failed request, and the next `Continue` then repeats it.
   - When the state is the same, the page sends the move without `"continue": true`. No stored option belongs to such a report. An older run in
     the file can have a `--dest` that the operator did not choose for this move.
-- A poll can bring a run while the request waits. A refusal never takes that run, because it can be the run of another window. The two points above
-  hold as without the poll.
+- A poll can bring a run while the request waits. A refusal never takes that run, because it can be the run of another window. When that run has
+  ended, the next `Continue` finds another state, shows it and sends nothing.
 
 #### `transfer --continue`
 
