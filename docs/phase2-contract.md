@@ -11615,6 +11615,7 @@ projects.py: a transfer of project 'widgets' runs already
 - Moves of two projects run at the same time.
 - `--dry-run` takes no lock. It is possible during a move.
 - The lock is on one machine. It does not stop a move of the same project that the other machine calls.
+- After a move was killed, a step that already runs on the other machine goes on there until it ends. The lock does not cover it.
 
 #### `transfer-status --slug S`
 
@@ -11729,3 +11730,4 @@ No test opens a connection.
   answer of another shape. The answer that leaves the other machine has no other field.
 - `tests/test_projects_plugin.py` `MoveRoutes`: for each route the argument list and the time limit, each 400 and each status, over HTTP and through
   `dispatch`. `MoveOverRpc`: a move goes on after the page went away. `RouterLayer`: the list of the routes. `Manifest`: the version.
+- `tests/test_handoff.py` `OtherMachine`: the state of each transfer of a hand-off.
