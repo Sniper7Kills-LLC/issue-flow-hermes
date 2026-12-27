@@ -303,7 +303,7 @@ Batch complete = every member `status:batched` or terminally parked.
 4. CI failure → fix worker, a card launched with `cards.py launch --fix` on the tracking
    issue with `--base <remote>/<integration-branch>` (SKILL.md Stage C2 step 3). It opens a
    PR from `fix/<tracking issue>-<slug>` into the integration branch, which the PM gates
-   and squash-merges; interim commits may `[skip ci]`; the re-trigger after the merge
+   and squash-merges. Interim commits may `[skip ci]`. The re-trigger after the merge
    (point 2) re-runs CI. CI red for pre-existing/base reasons → `blocked`. With no CI, the fix PR's
    independent check is a suite run at its head; no checker card.
 5. Conflict vs dev (another batch landed first) → resolve once here; semantic → park.
