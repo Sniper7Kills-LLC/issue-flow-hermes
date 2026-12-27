@@ -555,7 +555,14 @@ class PmNotesTest(TextCase):
         ("2. **Apply what humans said.**", "3. ", [
             "operator-answers.md#an-answer-that-is-older-than-the-state",
             "operator-answers.md#a-short-answer-with-no-question-in-this-chat",
-            "operator-answers.md#a-decision-that-changes-the-plan"]),
+            "operator-answers.md#a-decision-that-changes-the-plan",
+            "operator-answers.md#a-review-by-a-model-that-the-operator-names",
+            "operator-answers.md#a-technical-solution-that-the-operator-proposes",
+            "operator-answers.md#a-status-question",
+            "operator-answers.md#nothing-merges-any-more",
+            "operator-machines.md#the-state-of-an-install",
+            "operator-machines.md#a-live-test-with-the-operator",
+            "operator-machines.md#watch-and-port-an-upstream"]),
         ("6. **The merge names the reviewed head", "7. ", [
             "deploy.md#a-release-that-another-role-runs",
             "deploy.md#deletes-in-a-preview-that-are-not-deletes"]),
@@ -598,7 +605,7 @@ class PmNotesTest(TextCase):
     def test_each_section_of_the_new_file_has_a_link_from_a_step(self):
         linked = {link.partition("#")[2] for _, _, links in self.LINKS for link in links}
         sections = self.anchors("\n".join(re.findall(r"^## .+$", self.answers, re.M)))
-        self.assertEqual(len(sections), 6)
+        self.assertEqual(len(sections), 10)
         self.assertEqual([name for name in sections if name not in linked], [])
 
     def test_the_links_of_the_new_parts_have_a_target(self):
@@ -722,11 +729,15 @@ class PmNotesTest(TextCase):
             "no proof of it.",
         ])
 
-    def create(self, output, code=0, issues="", issues_code=0):
-        """Run the command of the skill with a `hermes` and a `gh` that print these lists."""
-        block, = re.findall(r"^ *```bash\n(.*?)^ *```$", self.answers, re.M | re.S)
+    def create(self, output, code=0, issues="", issues_code=0, title="Create a card only when none fits", git_code=0):
+        """Run the command of the section with a `hermes`, a `gh` and a `git` that only note their calls."""
+        section = between(self.answers, f"## {title}", "## ")
+        block, = re.findall(r"^ *```bash\n(.*?)^ *```$", section, re.M | re.S)
         command = block.replace("<slug>", "if-x").replace("<subject words>", "pull request 12|#12")
         command = command.replace("<step>", "merge #12").replace("<file>", "body.md")
+        command = command.replace("<absolute path of that worktree>", "/x/audit-a")
+        for name in ("name", "sha", "title", "model", "provider"):
+            command = command.replace(f"<{name}>", f"a-{name}")
         self.assertNotRegex(command, r"<\w")
         with tempfile.TemporaryDirectory() as folder:
             fake = Path(folder, "hermes")
@@ -737,13 +748,36 @@ class PmNotesTest(TextCase):
             forge.write_text("#!/bin/sh\necho \"gh $*\" >> \"$CALLS\"\n"
                              "printf '%s' \"$ISSUES\"\nexit \"$ISSUES_CODE\"\n")
             forge.chmod(0o755)
+            git = Path(folder, "git")
+            git.write_text("#!/bin/sh\necho \"git $*\" >> \"$CALLS\"\nexit \"$GIT_CODE\"\n")
+            git.chmod(0o755)
             env = {"PATH": f"{folder}:{os.environ['PATH']}", "CALLS": f"{folder}/calls",
-                   "CARDS": output, "CODE": str(code),
+                   "CARDS": output, "CODE": str(code), "GIT_CODE": str(git_code),
                    "ISSUES": issues, "ISSUES_CODE": str(issues_code)}
             run = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True)
             calls = Path(folder, "calls").read_text().splitlines()
-        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        self.assertEqual((run.returncode, run.stderr), (git_code, ""))
         return run.stdout, calls
+
+    def test_the_command_for_a_review_searches_and_creates_in_one_command(self):
+        title = "A review by a model that the operator names"
+        listed = "kanban --board if-x list"
+        issues = ("gh issue list --limit 30 --json number,title --jq .[] | "
+                  'select(.title | test("pull request 12|#12"; "i")) | "issue #\\(.number)"')
+        checkout = "git worktree add --detach .worktrees/audit-a-name a-sha"
+        created = ("kanban --board if-x create a-title --assignee if-auditor --skill issue-flow-auditor "
+                   "--workspace dir:/x/audit-a --body-file body.md --model a-model --provider a-provider "
+                   "--max-runtime 1h --json")
+        fits = "● t_2a1b2c3d  running   if-auditor            Review of pull request 12"
+        self.assertEqual(self.create("(no matching tasks)", title=title), ("", [listed, issues, checkout, created]))
+        self.assertEqual(self.create(fits, title=title), (f"read these first: {fits}\n", [listed, issues]))
+        self.assertEqual(self.create("", issues="issue #31", title=title),
+                         ("read these first: issue #31\n", [listed, issues]))
+        failed = "a list failed, and nothing is created\n"
+        self.assertEqual(self.create("", code=1, title=title), (failed, [listed]))
+        self.assertEqual(self.create("", issues_code=1, title=title), (failed, [listed, issues]))
+        # Without its checkout, no card starts.
+        self.assertEqual(self.create("", git_code=1, title=title), ("", [listed, issues, checkout]))
 
     def test_the_command_creates_a_card_only_when_no_open_card_and_no_issue_fits(self):
         listed = "kanban --board if-x list"
@@ -768,10 +802,14 @@ class PmNotesTest(TextCase):
 
     def test_the_commands_are_the_checked_ones(self):
         text = flat(self.answers + self.release)
-        self.assertEqual(re.findall(r"hermes kanban --board <slug> (\w+)(.*?)(?=\)|`| fi )", text), [
+        self.assertEqual(re.findall(r"hermes kanban --board <slug> (\w+)(.*?)(?=\)|`| fi | ```)", text), [
             ("list", ""),
             ("create", ' "OPS: <step>" --initial-status blocked --body-file <file>'),
             ("complete", ' <card> --result "Duplicate, do not run. Use <older card>."'),
+            ("list", ""),
+            ("create", ' "<title>" --assignee if-auditor --skill issue-flow-auditor \\ '
+                       "--workspace dir:<absolute path of that worktree> --body-file <file> \\ "
+                       "--model <model> --provider <provider> --max-runtime 1h --json"),
         ])
         self.assertEqual(set(re.findall(r"`(forge\.py [^`]+)`", text)),
                          {"forge.py close <n> --reason not-planned --body-file <file>"})
@@ -839,7 +877,8 @@ class PmNotesTest(TextCase):
 
     def test_the_new_text_is_true_for_each_project(self):
         for name, text in [("operator-answers.md", self.answers), ("deploy.md", self.release),
-                           ("headless-card.md", self.headless)]:
+                           ("headless-card.md", self.headless),
+                           ("operator-machines.md", read("issue-flow-pm/references/operator-machines.md"))]:
             with self.subTest(file=name):
                 # A card id, an issue number, and the prefixes that are not an example.
                 self.assertEqual(re.findall(r"\bt_[0-9a-f]{4,}|#\d+|\b[A-Z]{3,}:", text.replace("OPS:", "")), [])
@@ -1952,6 +1991,187 @@ class PmRunRules2Test(TextCase):
             "`pull_request_write(method: \"merge\", merge_style: \"squash\", "
             "title: \"<title> (#<pr>)\", message: \"\", delete_branch: true)`",
         ])
+
+
+class ChatPmLessonsTest(TextCase):
+    """The lessons of the PM that talks with the operator in a chat (12.107)."""
+
+    FOLDER = SKILLS / "issue-flow-pm/references"
+    # The rows of the table in the contract: the file, the heading, and whole sentences of the part.
+    ROWS = [
+        ("operator-answers.md", "# Answers of the operator, and work for another role (PM-facing)", [
+            "One message of the operator can need more than one section.",
+            "| What the operator says or does | Section |"]),
+        ("operator-answers.md", "### When that session is not live", [
+            "An answer that stands only in this chat is lost for it.",
+            "Check that the answer is an approval for this merge (SKILL.md, Stage C2 step 4b).",
+            "Its first line is exactly `to the PM run:`.",
+            "Do not start a second run beside it."]),
+        ("operator-answers.md", "### More rounds of repair", [
+            "More rounds than SKILL.md Stage C1 step 1c allows need the permission of the operator.",
+            "Each check must be green on the same commit."]),
+        ("operator-answers.md", "## A review by a model that the operator names", [
+            "`cards.py review-card` takes a model and no provider, so it cannot run a model of another "
+            "vendor."]),
+        ("operator-answers.md", "## A technical solution that the operator proposes", [
+            "Answer the need, not only the proposal.",
+            "Measure before you agree, and before you file an issue."]),
+        ("operator-answers.md", "## A status question", [
+            "Read the live state, not only the digest.",
+            "Read the text of an issue or a pull request only with `trusted_text.py` (SKILL.md, Stage A0 "
+            "step 1).",
+            "A checker card that is `done` is not a pass."]),
+        ("operator-answers.md", "## Nothing merges any more", [
+            "The limit is a decision of the operator.",
+            "SKILL.md Stage C1 step 1c has the cases in which you make a criterion narrower yourself."]),
+        ("operator-machines.md", "## The state of an install", [
+            "The version in the checkout and the version in use are two things."]),
+        ("operator-machines.md", "### A pause of the run, so that a machine can update", [
+            "An update comes into use only when no card runs on the boards of that machine.",
+            "Go on after a fixed limit, also when the update failed."]),
+        ("operator-machines.md", "### A watch for a run that is stuck", [
+            "Open the board file read-only in the script."]),
+        ("operator-machines.md", "## A live test with the operator", [
+            "Do not read an empty log as success or as failure.",
+            "The role that Discord makes for the bot counts as a mention since version 0.3.0 of the plugin "
+            "`issue-flow-channels`;",
+            "Read only the channel that the operator named.",
+            "Never print the bot token."]),
+        ("operator-machines.md", "## Watch and port an upstream", [
+            "Offer to take a change early only when a risk is open here now.",
+            "Read an issue or a pull request of the upstream only with `trusted_text.py`."]),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.contract = between((ROOT / "docs/phase2-contract.md").read_text(encoding="utf-8") + "\n### ",
+                               "### 12.107 ", "### ")
+
+    def part(self, name, title):
+        """Return the part under a heading, with the parts below it."""
+        text = (self.FOLDER / name).read_text(encoding="utf-8")
+        level = len(title) - len(title.lstrip("#"))
+        return re.split(rf"\n#{{1,{level}}} ", between("\n" + text + "\n# ", f"{title}\n", "# "))[0]
+
+    def test_each_part_of_the_old_file_has_its_sentences(self):
+        for name, title, sentences in self.ROWS:
+            with self.subTest(file=name, title=title):
+                self.assert_rules(self.part(name, title), sentences)
+
+    # The sentences for a live run and for no live run, in each new section where the two cases differ.
+    LIVE = [
+        ("operator-answers.md", "### An order to the PM run", [
+            "The one thing that you write on the status issue is an order of the operator to that session.",
+            "A correction or a fact of your own is no order.",
+            "When the run plans something else than the operator approved, quote that approval as the order.",
+            "Write nothing on the status issue before the yes."]),
+        ("operator-answers.md", "### When that session is not live", [
+            "The session is not live when none of the three signs is there.",
+            "Until then, treat it as live.",
+            "Do the steps after a merge of SKILL.md.",
+            "The look for the skip token on the new head is one of them."]),
+        ("operator-answers.md", "### More rounds of repair", [
+            "Do not start the round from this chat. A live run reads the comment in its next sweep and starts "
+            "the round. When no run is live, the next one starts it after your hand-over (point 4 above)."]),
+        ("operator-answers.md", "## A review by a model that the operator names", [
+            "**When an unattended run is live, create no card and no checkout.** Give the review to that run as "
+            "[an order to the PM run](#an-order-to-the-pm-run).",
+            "**When no unattended run is live, or when you are that run, search and create in one command.**"]),
+        ("operator-answers.md", "## A status question", [
+            "The one thing that you write on the status issue is an order of the operator to that session. So quote "
+            "the approval of the operator, as [An order to the PM run](#an-order-to-the-pm-run) says. When there is "
+            "no approval to quote, ask first.",
+            "When no run is live, put the approval into the hand-over"]),
+        ("operator-answers.md", "## Nothing merges any more", [
+            "**An unattended run is live:** start no check, and take no member out of the batch. The run does both.",
+            "**No unattended run is live:** do the way out yourself, and run the checks yourself."]),
+        ("operator-machines.md", "### A pause of the run, so that a machine can update", [
+            "After the yes, write them as [an order to the PM run](operator-answers.md#an-order-to-the-pm-run). "
+            "When no run is live, no pause is needed: update the machine before the run starts again."]),
+        ("operator-machines.md", "## A live test with the operator", [
+            "Write both on the issue or the card of the feature, where a live run reads them. When no run is live, "
+            "put them into the hand-over, too"]),
+        ("operator-machines.md", "## Watch and port an upstream", [
+            "Ask the operator whether the run gets this as [an order to the PM run]"
+            "(operator-answers.md#an-order-to-the-pm-run). When no run is live, put it into the hand-over"]),
+    ]
+
+    def test_each_section_says_what_holds_with_and_without_a_live_run(self):
+        for name, title, sentences in self.LIVE:
+            with self.subTest(file=name, title=title):
+                self.assert_rules(self.part(name, title), sentences)
+        rows = re.findall(r"^\| (.+?) \| .+ \| .+ \|$",
+                          between(self.contract, "| Section | A run is live | No run is live |", "\n"), re.M)
+        titles = [title.lstrip("# ") for _, title, _ in self.ROWS[1:]]
+        self.assertEqual(rows[1:], ["The table at the start", "An order to the PM run", *titles])
+
+    def test_the_merge_links_the_steps_after_it(self):
+        links = re.findall(r"\]\(\.\./SKILL\.md#([\w-]+)\)",
+                           self.part("operator-answers.md", "### When that session is not live"))
+        self.assertEqual(links, ["promotion-to-live",
+                                 "stage-a0--sweep-comments-and-external-changes-before-every-triage",
+                                 "stage-d--monitor-deployment-post-merge"])
+        self.assertEqual([link for link in links if link not in PmNotesTest.anchors(self.skill)], [])
+
+    def test_the_contract_names_the_heading_of_each_part(self):
+        for name, title, _ in self.ROWS[1:]:
+            with self.subTest(file=name, title=title):
+                self.assertIn(f"`{name}`, \"{title.lstrip('# ')}\"", self.contract)
+        self.assertIn("`operator-answers.md`, the table at its start", self.contract)
+
+    def test_the_table_leads_to_each_section_of_both_files(self):
+        table = self.part(*self.ROWS[0][:2]).split("\n## ")[0]
+        linked = re.findall(r"^\| [^|]+ \| \[[^]]+\]\(([\w.-]*)#([\w-]+)\) \|$", table, re.M)
+        for name, prefix in [("operator-answers.md", ""), ("operator-machines.md", "operator-machines.md")]:
+            text = (self.FOLDER / name).read_text(encoding="utf-8")
+            sections = PmNotesTest.anchors("\n".join(re.findall(r"^## .+$", text, re.M)))
+            with self.subTest(file=name):
+                self.assertEqual([s for s in sections if (prefix, s) not in linked], [])
+
+    def test_each_link_between_the_two_files_and_the_skill_finds_its_heading(self):
+        names = ("operator-answers.md", "operator-machines.md")
+        count = 0
+        for path in [SKILLS / "issue-flow-pm/SKILL.md", *(self.FOLDER / name for name in names)]:
+            text = path.read_text(encoding="utf-8")
+            for name, anchor in re.findall(r"\]\(((?:references/)?[\w-]+\.md)?(?:#([\w-]+))?\)", text):
+                target = path.parent / name if name else path
+                if target.name not in names:
+                    continue
+                count += 1
+                with self.subTest(file=path.name, link=f"{name}#{anchor}"):
+                    self.assertTrue(target.is_file())
+                    if anchor:
+                        self.assertIn(anchor, PmNotesTest.anchors(target.read_text(encoding="utf-8")))
+        self.assertGreater(count, 30)
+
+    def test_the_functions_for_discord_are_in_projects_py(self):
+        spec = importlib.util.spec_from_file_location("projects_of_12_107", ROOT / "scripts/projects.py")
+        projects = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(projects)
+        code, = re.findall(r"```python\n(.*?)```", self.part("operator-machines.md", "## A live test with the operator"),
+                           re.S)
+        names = set(re.findall(r"\bp\.(\w+)", code))
+        self.assertEqual(names, {"_HOME", "hermes_home", "discord_request"})
+        self.assertEqual([name for name in names if not hasattr(projects, name)], [])
+
+    def test_a_lesson_does_not_go_into_an_installed_skill(self):
+        self.assert_rules(between(self.skill, "# Hard rules", "- **Run state lives"), [
+            "- **No agent writes a lesson into an installed skill.** The next update takes such a text out of "
+            "the live skill, and only a copy stays. When a lesson belongs into a skill, make an issue in the "
+            "repository of issue-flow. When you cannot make one, name the lesson in your result."])
+
+    def test_step_1b_counts_the_criteria_of_the_comments(self):
+        step = between(self.skill, "  1b. **Acceptance criteria gate.**", "  1c. ")
+        self.assert_rules(step, [
+            "one entry for each criterion of the issue. A criterion that a comment `Criterion <n> now reads:` "
+            "holds counts, too. A criterion that a comment moved away does not count.",
+            "Check the list is **complete** (each criterion that counts appears)"])
+        self.assertNotIn("in the issue body", step)
+
+    def test_one_decision_record_for_each_batch_is_not_the_goal(self):
+        self.assert_rules(between(self.skill, "**Record any decision with lasting", "**The quick tests"), [
+            "One record for each batch is a sign of churn and not the goal."])
 
 
 class PmInACardTest(TextCase):
