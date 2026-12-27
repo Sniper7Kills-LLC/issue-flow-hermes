@@ -3295,11 +3295,16 @@ def folder_key(text):
 def pm_session_pick(rows, entry):
     """The row of `sessions` (a dict) that is this project's conversation, or None.
 
-    Rows are already free of archived, hidden and child sessions. A project with a Discord channel
-    takes the latest `discord` session of that channel; else (also when the channel has none) the
-    latest session whose cwd or git_repo_root is the project's folder."""
+    The rows are the candidates of pm_session_rows. A project with a Discord channel takes the latest
+    `discord` session of that channel; else (also when the channel has none) the latest session whose
+    cwd or git_repo_root is the project's folder. A session is out of a choice when the choice also
+    holds a session that continues it."""
     def latest(candidates):
-        return max(candidates, key=lambda r: (r["activity"], r["started"], r["id"]), default=None)
+        # The activity does not decide between a session and its continuation: a late write can give the
+        # ended session the later activity (contract 12.77).
+        replaced = set().union(*(r["replaces"] for r in candidates))
+        return max((r for r in candidates if r["id"] not in replaced),
+                   key=lambda r: (r["activity"], r["started"], r["id"]), default=None)
     channel = entry.get("discordChannel")
     if channel:
         found = latest([r for r in rows if r["source"] == "discord" and str(r["chat_id"] or "") == str(channel)])
@@ -3311,12 +3316,64 @@ def pm_session_pick(rows, entry):
     return None
 
 
+# The reasons with which Hermes ends a session that a reset replaces (contract 12.77).
+PM_RESET_END_REASONS = ("session_reset", "session_switch", "idle", "daily", "suspended", "resume_pending_expired")
+# The columns that say whether a session with a parent continues it.
+PM_LINEAGE_COLUMNS = ("end_reason", "model_config", "created_source")
+
+
+def pm_session_continues(row, parent_reason):
+    """True when the session `row` continues its parent, which ended with `parent_reason`.
+
+    False for a run of a delegated agent, a branch, a tool session, and any other parent."""
+    try:
+        config = json.loads(row["model_config"] or "{}")
+    except ValueError:
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    parent = row["parent_session_id"]
+    # A chat owns a session that a reset made or that the user switched to, whatever other marker it has.
+    owned = config.get("_reset_from") or config.get("_chat_adopted")
+    if not owned and (config.get("_delegate_from") or row["created_source"] == "subagent"):
+        return False
+    if row["source"] == "tool" or config.get("_branched_from") == parent:
+        return False
+    if parent_reason == "compression":
+        # A compression copies model_config, so only a marker that names this parent makes a fork.
+        return parent not in (config.get("_delegate_from"), config.get("_reset_from"))
+    return parent_reason in PM_RESET_END_REASONS
+
+
+def pm_session_candidates(stored):
+    """The candidate rows from all rows of `sessions`, archived and hidden ones included.
+
+    Each candidate gets `replaces`: the ids of the sessions that it continues, directly or through
+    other sessions."""
+    by_id = {r["id"]: r for r in stored}
+    continued = {r["id"]: r["parent_session_id"] for r in stored
+                 if r["parent_session_id"] in by_id
+                 and pm_session_continues(r, by_id[r["parent_session_id"]]["end_reason"])}
+    rows = []
+    for r in stored:
+        if r["archived"] or r["hidden"] or (r["parent_session_id"] and r["id"] not in continued):
+            continue
+        before, sid = [], r["id"]
+        while sid in continued and continued[sid] not in before:
+            sid = continued[sid]
+            before.append(sid)
+        rows.append(dict(r, replaces=set(before)))
+    return rows
+
+
 def pm_session_rows(db):
     """Candidate sessions of the PM profile's state.db, read through a read-only connection.
 
     (rows, warning). A missing file or table is ([], None); a database that stays busy for
-    PM_SESSION_WAIT seconds, or cannot be read, is ([], <why>). Nothing is written, and the one
-    statement takes only a read lock, so the gateway is never blocked."""
+    PM_SESSION_WAIT seconds, or cannot be read, is ([], <why>). Archived and hidden sessions are no
+    candidates. A session with a parent is one only when it continues the parent. If the database
+    lacks one of PM_LINEAGE_COLUMNS, no session with a parent is a candidate. Nothing is written, and
+    each statement takes only a read lock, so the gateway is never blocked."""
     if not db.is_file():
         return [], None
     uri = "file:" + urllib.parse.quote(str(db)) + "?mode=ro"
@@ -3325,14 +3382,19 @@ def pm_session_rows(db):
     except sqlite3.Error as error:
         return [], f"{db} cannot be opened: {error}"
     try:
+        columns = {r[1] for r in con.execute("PRAGMA table_info(sessions)")}
+        # If one column is missing, the query reads all three as NULL. Then no child continues its parent.
+        lineage = columns.issuperset(PM_LINEAGE_COLUMNS)
         cur = con.execute(
-            "SELECT id, source, chat_id, cwd, git_repo_root, title, last_activity_at, started_at FROM sessions "
-            "WHERE COALESCE(archived, 0) = 0 AND COALESCE(hidden, 0) = 0 "
-            "AND (parent_session_id IS NULL OR parent_session_id = '')")
-        rows = [{"id": str(r[0]), "source": r[1], "chat_id": r[2], "cwd": r[3], "git_repo_root": r[4], "title": r[5],
-                 "last": r[6], "activity": r[6] if isinstance(r[6], (int, float)) else (r[7] if isinstance(r[7], (int, float)) else 0),
-                 "started": r[7] if isinstance(r[7], (int, float)) else 0} for r in cur.fetchall()]
-        return rows, None
+            "SELECT id, source, chat_id, cwd, git_repo_root, title, last_activity_at, started_at, "
+            "parent_session_id, archived, hidden, "
+            + (", ".join(PM_LINEAGE_COLUMNS) if lineage else "NULL, NULL, NULL") + " FROM sessions")
+        stored = [{"id": str(r[0]), "source": r[1], "chat_id": r[2], "cwd": r[3], "git_repo_root": r[4], "title": r[5],
+                   "last": r[6], "activity": r[6] if isinstance(r[6], (int, float)) else (r[7] if isinstance(r[7], (int, float)) else 0),
+                   "started": r[7] if isinstance(r[7], (int, float)) else 0, "parent_session_id": r[8],
+                   "archived": r[9], "hidden": r[10], "end_reason": r[11], "model_config": r[12],
+                   "created_source": r[13]} for r in cur.fetchall()]
+        return pm_session_candidates(stored), None
     except sqlite3.OperationalError as error:
         text = str(error)
         if "no such table" in text:
@@ -7113,11 +7175,16 @@ INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a p
 BOARD_GONE = "the board {} of the project {} is not there"
 UNINSTALLED = ("issue-flow was uninstalled on this machine, and nothing is updated. "
                "Remove the plugin: hermes -p default plugins remove issue-flow")
-# The texts for the Discord channels (contract 12.68).
+# The texts for the Discord channels (contracts 12.68 and 12.80). Only the commit is put into them. A reason comes from
+# the output of another program and can name another project, so no channel gets it.
 TELL_RESTART = ("issue-flow {} is in use on this machine. Please restart the gateway at a quiet moment: "
                 "a plugin of issue-flow still runs the old version.")
-TELL_NOT_IN_USE = "issue-flow {} is on this machine and not in use: {}. {}"
-TELL_ENDS = {"stopped": "The version before stays in use.", "failed": "Some files can be new already."}
+TELL_NOT_IN_USE = {
+    "stopped": ("issue-flow {} is on this machine and not in use. The version before stays in use. "
+                "The Projects page has the reason."),
+    "failed": ("issue-flow {} is on this machine and not in use. Some files can be new already. "
+               "The Projects page has the reason."),
+}
 # Where Hermes is on this machine and how it is managed: the names that Hermes itself keeps for a card
 # (hermes_cli/kanban_worker_env.py:35-45), without the ones that name a home, a scratch folder or a board.
 HOST_VARIABLES = ("HERMES_RUNTIME_DIR", "HERMES_INSTALL_ROOT", "HERMES_PYTHON_SRC_ROOT", "HERMES_DATA_DIR_SUFFIX",
@@ -7341,34 +7408,14 @@ def save_told(path, told, to_tell):
 def same_names(home, text):
     """A text of `install.sh` with `*` for the random part of the name of a temporary folder.
 
-    With the random part, the same failure would be a new text at each run, and each channel would get it again."""
+    With the random part, the same failure would be a new text at each run."""
     text = re.sub(r"\.issue-flow-install\.[A-Za-z0-9]{6}(?![A-Za-z0-9])", ".issue-flow-install.*", text)
     for flow in {str(home / "issue-flow"), os.path.realpath(home / "issue-flow")}:
         text = re.sub(rf"({re.escape(flow)}/update-)[a-z0-9_]{{8}}(?![a-z0-9_])", r"\1*", text)
     return text
 
 
-def hide_paths(home, reason):
-    """The reason without the Hermes home and without the home folder of the user, which a channel must not see."""
-    user = os.path.expanduser("~")
-    for folder, name in ((home, "<Hermes home>"), (user, "~")):
-        for form in sorted({str(folder), os.path.realpath(folder)} - {"/"}, key=len, reverse=True):
-            reason = re.sub(rf"(?<![\w.-]){re.escape(form)}(?![\w-]|\.\w)", lambda _: name, reason)
-    return reason
-
-
-def hide_work(data, reason):
-    """The reason without card ids and without the names of the boards of the registry.
-
-    Each channel belongs to one project, and the reason comes from the output of another program."""
-    reason = re.sub(rf"(?<![A-Za-z0-9]){CARD_ID.pattern}(?![A-Za-z0-9])", "***", reason)
-    for board in {entry.get("board") for entry in data["projects"]}:
-        if isinstance(board, str) and board:
-            reason = re.sub(rf"(?<![\w-]){re.escape(board)}(?![\w-])", "***", reason)
-    return reason
-
-
-def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
+def tell_channels(home, state, commit, applied=None, restart=False):
     """Post the text of this result in the channel of each project of this machine that has not got it yet
     (contract 12.68). Returns `notTold`: [{"slug", "error"}].
 
@@ -7382,17 +7429,15 @@ def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
     in_use = commit if state == "applied" else applied
     text = TELL_RESTART.format(in_use[:7]) if in_use else None
     again = state in ("current", "waiting") and text is not None and to_tell["message"] == text
-    if not (again or restart or state in TELL_ENDS):
+    if not (again or restart or state in TELL_NOT_IN_USE):
         save_told(path, told, {"message": None, "channels": []})
         return []
     try:
         data = load_registry(home)
     except ProjectsError as error:
         return [{"slug": None, "error": str(error)}]
-    if state in TELL_ENDS:
-        # The paths first: the name of a board can be a part of one, and then the path would not be found.
-        text = TELL_NOT_IN_USE.format(commit[:7] if commit else "(unknown commit)",
-                                      hide_work(data, hide_paths(home, reason)), TELL_ENDS[state])
+    if state in TELL_NOT_IN_USE:
+        text = TELL_NOT_IN_USE[state].format(commit[:7] if commit else "(unknown commit)")
     done = told["channels"] if told["message"] == text else []
     slugs = {}          # channel: the first project that has it
     for entry in data["projects"]:
@@ -7426,42 +7471,42 @@ def tell_channels(home, state, commit, applied=None, restart=False, reason=""):
 def cmd_update(home, args):
     home = Path(os.path.abspath(home))
     if not args.tell:
-        return bring_into_use(home)[0]
+        return bring_into_use(home)
     try:
-        out, reason = bring_into_use(home)
+        out = bring_into_use(home)
     except UpdateFailure as error:
-        not_told = tell_channels(home, "failed", error.commit, reason=str(error))
+        not_told = tell_channels(home, "failed", error.commit)
         if not_told:
             raise PartialFailure(str(error), {"notTold": not_told})
         raise
-    not_told = tell_channels(home, out["state"], out["checkout"], out["applied"], out["restart"], reason)
+    not_told = tell_channels(home, out["state"], out["checkout"], out["applied"], out["restart"])
     return dict(out, notTold=not_told) if not_told else out
 
 
 def bring_into_use(home):
-    """(the output of `update`, the reason of a `stopped` or None). A failure raises UpdateFailure."""
+    """The output of `update`. A failure raises UpdateFailure."""
     commit, folder = checkout_commit(home), tracked_folder(home)
     if is_uninstalled(home):
-        return update_result(home, "off", commit, UNINSTALLED), None
+        return update_result(home, "off", commit, UNINSTALLED)
     if commit is None:
         raise update_failure(home, None, "there is no tracked install: " + (
             f"the commit of {folder} cannot be read" if folder.exists() else f"{folder} is missing"))
     if applied_commit(home) == commit:
         points = last_open(home, read_quiet(home / "issue-flow" / "update.json"))
-        return update_result(home, "current", commit, IN_USE.format(commit[:7]), points=points), None
+        return update_result(home, "current", commit, IN_USE.format(commit[:7]), points=points)
     busy, _ = look_at_boards(home)
     if busy:
-        return waiting_result(home, commit, busy), None
+        return waiting_result(home, commit, busy)
     registry_path(home).parent.mkdir(parents=True, exist_ok=True)
     done, busy = run_installer(home)
     stderr = same_names(home, done.stderr)
     stop = next((line for line in reversed(stderr.splitlines()) if line.startswith(INSTALL_STOP)), None)
     if done.returncode == 3 and busy:
-        return waiting_result(home, commit, busy), None
+        return waiting_result(home, commit, busy)
     if done.returncode == 3 and stop:
         reason = remote_reason(stop[len(INSTALL_STOP):], None, INSTALL_LINE_MAX)
         message = f"issue-flow {commit[:7]} is here and not in use: {reason}."
-        return update_result(home, "stopped", commit, message), reason
+        return update_result(home, "stopped", commit, message)
     if done.returncode != 0:
         line = remote_reason(stderr, None, INSTALL_LINE_MAX) or f"install.sh ended with exit {done.returncode}"
         raise update_failure(home, commit, f"issue-flow {commit[:7]} is not completely in place: {line}; "
@@ -7481,7 +7526,7 @@ def bring_into_use(home):
         message.append(NEED_RESTART)
     points = [remote_reason(same_names(home, line[len(INSTALL_OPEN):]), None, INSTALL_LINE_MAX)
               for line in lines if line.startswith(INSTALL_OPEN)]
-    return update_result(home, "applied", commit, " ".join(message), restart, [*filter(None, points), *gone]), None
+    return update_result(home, "applied", commit, " ".join(message), restart, [*filter(None, points), *gone])
 
 
 def main_state(home, record, commit):

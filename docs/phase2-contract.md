@@ -679,8 +679,10 @@ it opens that conversation with the answer prepared.
   "profile"} | null}`. Choice, in order: for a project with a Discord channel, the session
   with `source = 'discord'` and `chat_id` = the channel that has the latest activity; else
   the session whose `cwd` or `git_repo_root` is the project's folder with the latest
-  activity; archived or hidden sessions and sessions with `parent_session_id` set
-  (subagent runs) are never chosen. A missing database or table is `null`, not an error.
+  activity. The choice never takes an archived or hidden session. It takes a session with
+  `parent_session_id` set only when it continues its parent after a reset or a compression
+  (12.77). It never takes a run of a delegated agent. A missing database or table is `null`,
+  not an error.
   No write, no lock that could block the gateway (a busy database is retried for at most
   two seconds, then `null` with a `warning`).
 - The page, in the Spec view's hand-off block and in a row's next step: when a session was
@@ -3100,8 +3102,10 @@ the file that it names. A tracker comment or a card is never one. The five point
    | Other work for another machine | Parks it as a card `AIBOX: <task>` |
 
    Such a card is `blocked` from its creation and has no assignee. Its body needs no other
-   context. The PM lists the board directly before each create. Without the right, each point
-   of kind A that the skill gives to the operator stays parked. No gate changes.
+   context. The PM lists the board and the newest issues directly before each create. 12.81 says how it
+   searches.
+   Without the right, each point of kind A that the skill gives to the operator stays parked.
+   No gate changes.
 5. The PM reads the file of the run instructions again at each digest.
 
 **PM: other places.**
@@ -3163,7 +3167,7 @@ one escalation. The second rework round uses `cards.py rework`. The changed file
 
 | File | What it says now |
 |---|---|
-| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example. 12.60 adds point 9 |
+| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example. 12.60 adds point 9. 12.81 adds the fixture to point 1 |
 | `skills/issue-flow-pm/SKILL.md` | Stage A step 2 and Stage B step 3 name the list. Stage C1 steps 1b and 1c, the standalone gate, "Escalation to the strong tier" and the hard rule on tiers have the rules below |
 | `skills/issue-flow-pm/references/issue-worker.md` | "How the PM reacts to each verdict" says the same as Stage C1 |
 | `skills/spec-to-issues/SKILL.md` | Step 3 names the list. A criterion that breaks a point is the one exception to the verbatim quote |
@@ -6469,7 +6473,8 @@ is never automatic, and its pull request goes through the same gates.
    branch that stays out of dev until the promotion is merged.
 6. The merge is a merge commit that names the reviewed head. Dev is not deleted. The head of live is
    checked for the skip token. The operator allows the merge. In an unattended run it is an operator
-   step. 12.62 adds the tracking issue of a merge that starts a deploy.
+   step. 12.62 adds the tracking issue of a merge that starts a deploy. 12.81 adds the two cards for a
+   release that another role runs.
 
 **Changed files.**
 
@@ -7233,7 +7238,7 @@ Issue #125, the second step of the split in section 12.63. Who starts `install.s
 The runs without the new options keep their output, their steps and their exit codes. The one exception is a folder on
 another file system, below. Section 12.71 adds what the older runs do with `applied.json`, and what `--uninstall` writes and
 prints when the tracked plugin is there. Since section 12.75 they take the lock too, record what they wrote, and say when the updates
-are off.
+are off. Since section 12.82 no run deletes a skill that was changed: it moves the folder to `replaced-skills/` and names it.
 
 #### Whole files and folders, in every mode
 
@@ -7247,11 +7252,12 @@ are off.
   process that looks then finds no skill or no plugin. It never finds a part of one.
 - A run that ends between the two renames puts the old folder back. A run that is killed (SIGKILL, no power) cannot do
   that. The next run that installs then brings the new folder.
-- Each run that is not a dry run first removes the build folders of runs that stopped halfway. A run at work holds a
+- Each run that is not a dry run removes the build folders of runs that stopped halfway. `--update` does so after its last stop. A changed
+  skill in such a folder goes to `replaced-skills/` first (section 12.82). A run at work holds a
   lock on its build folder, and that one stays.
 - A new file keeps the mode of the file that it replaces. The scripts and the two files of the planning guard get 755. A
   link at the place of a file or a folder is replaced, and its target stays as it is.
-- When `skills/` or `hooks/` is on another file system than its profile, or `plugins/` or `issue-flow/` than the target,
+- When `skills/`, `hooks/` or `replaced-skills/` (section 12.82) is on another file system than its profile, or `plugins/` or `issue-flow/` than the target,
   no rename into it is possible. A mount of its own counts too, also from the same disk. The run ends with exit 1 before
   its first write:
 
@@ -7286,7 +7292,7 @@ the registry. A dry run takes no lock.
 
 **`<target>/issue-flow/applied.json`** says what is installed. A run with `--all` or `--update` that succeeded writes it
 last. Only one other run makes it: `--uninstall`, when the tracked plugin is there (section 12.71). Section 12.71 also adds
-the keys `guards` and `skills`, and says when an older run writes a file that is there. The form without the two keys:
+the keys `guards` and `skills`, and says when an older run writes a file that is there. Section 12.82 adds `skillSums`. The form without the three keys:
 
 ```
 {"version": 1, "commit": "<40 hex>", "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}}
@@ -7299,7 +7305,7 @@ the keys `guards` and `skills`, and says when an older run writes a file that is
   the run kept, it has the older checksum. Without an older one, the profile is not in `souls`. A profile that is no role
   any more keeps its checksum (section 12.71).
 - `--uninstall` with `--all` removes the file and says `remove <target>/issue-flow/applied.json`. When the tracked plugin is there, section 12.71 holds instead.
-  Before that, the run removes the skills that the file names (section 12.73).
+  Before that, the run removes the skills that the file names (section 12.73), and keeps the changed ones in `replaced-skills/` (section 12.82).
 
 **A run that stops halfway.** Directly before the first rename, and before a new profile, `--all` and `--update` write
 `applied.json` without a commit and with the key `unfinished`. Section 12.71 adds the keys `guards` and `skills` to the file
@@ -7314,7 +7320,8 @@ and to `unfinished`. The form without them:
   before it had true.
 - `unfinished.souls` has the checksum of each `SOUL.md` that this run is going to write.
 - `unfinished.guards` follows the same rule for the guard entries. `unfinished.skills` has the older names of the skills and
-  the new ones together (section 12.71), without a skill of the operator (section 12.75).
+  the new ones together (section 12.71), without a skill of the operator (section 12.75). `unfinished.skillSums` has the checksum of each skill
+  that this run is going to write (section 12.82).
 - A run that ends well writes the file without `unfinished`. Its last line asks for the restart also when
   `unfinished.restart` was true.
 - A `SOUL.md` counts as not edited when its checksum is in `souls` or in `unfinished.souls`. When the file in place has the
@@ -7761,8 +7768,9 @@ The tests do not run the real `install.sh`. The tests of section 12.69 run both 
 
 ### 12.68 The page and the channels say which version is in use, and when a restart is needed
 
-This section builds issue 5 of the split in 12.63. Section 12.72 changes the restart text for the channels, takes the paths of
-the machine out of the texts for the channels, and adds two things to the page. Each place names it.
+This section builds issue 5 of the split in 12.63. Section 12.72 changes the restart text for the channels and adds two things
+to the page. Section 12.80 changes the texts for `stopped` and `failed`, and a channel no longer gets a reason. Each place names
+it.
 
 **Cause** (issue #132). After an update, the Projects page runs its old Python code until the gateway starts again. Nobody
 was told. An update that stops, for example because a profile is missing, stopped in silence. The page did not show which
@@ -7779,15 +7787,14 @@ machine and has a channel. It does so for three results only. `<new>` is the com
 issue-flow <new> is in use on this machine. Please restart the gateway at a quiet moment: a plugin of issue-flow still runs the old version.
 ```
 
-`stopped`, and then `failed`:
+`stopped`, and then `failed` (the texts of 12.80):
 
 ```
-issue-flow <new> is on this machine and not in use: <reason>. The version before stays in use.
-issue-flow <new> is on this machine and not in use: <reason>. Some files can be new already.
+issue-flow <new> is on this machine and not in use. The version before stays in use. The Projects page has the reason.
+issue-flow <new> is on this machine and not in use. Some files can be new already. The Projects page has the reason.
 ```
 
-- For `stopped`, `<reason>` is the reason of 12.67. For `failed`, it is the error text, which is the `message` of
-  `update.json`. Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
+- No text has a reason (12.80). Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
 - `waiting`, `current`, `off` (12.72) and `applied` without a restart have no text. Their `message` is never posted, and
   neither are the open points of 12.72.
 - A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
@@ -7799,11 +7806,11 @@ in the text. The bot needs the permissions View Channel and Send Messages.
 {"content": "<text>", "allowed_mentions": {"parse": []}}
 ```
 
-**What a channel must not see.** Each channel belongs to one project, and `<reason>` comes from the output of another program.
-12.67 already takes out the user part and the query of an address, and anything that looks like a token or a password.
-For the channels, `***` also replaces each card id and the name of each board of the registry. No text has the title of a
-card: this command does not write one, and `install.sh` does not read one.
-Before that, `<Hermes home>` and `~` replace the paths of this machine (12.72).
+**What a channel must not see** (changed by 12.80). Each channel belongs to one project, and the reason of a `stopped` or a
+`failed` comes from the output of another program. So no channel gets it, and only the commit is put into a text. The output
+of `update`, `update.json` and the page keep the reason. 12.67 already takes the user part and the query of an address out of
+it, and anything that looks like a token or a password. No text for a channel has the title of a card: this command does not
+write one, and `install.sh` does not read one.
 
 **Once for each channel.** `update.json` gets two keys. Each one is there only when it has a channel:
 
@@ -7813,7 +7820,8 @@ Before that, `<Hermes home>` and `~` replace the paths of this machine (12.72).
 ```
 
 - `told` has the text that was posted last, and the channels that got it. The same text is not posted there again, also when
-  the next runs give the same result. Another text is posted, and it replaces the one in `told`. An `applied` with `restart` true starts
+  the next runs give the same result. A `stopped` or a `failed` with another reason and the same commit has the same text
+  (12.80). Another text is posted, and it replaces the one in `told`. An `applied` with `restart` true starts
   with an empty `told`, so each restart is posted, also a second one for the same commit (section 12.75).
 - `toTell` has the last text and the channels that did not get it. The command writes it before the first post and after each
   post that Discord took. So a run that is killed between two posts does not lose a channel.
@@ -7889,8 +7897,8 @@ No test posts to the real Discord. A fake server on this machine records each re
   exit code. The cases: `applied` with a restart, `stopped` and `failed`, and each of them a second time. The three results
   without a text. A channel that failed, with the next run `stopped` and with the next run `current`. A project that was added after
   the restart text. A restart text of an older version. A 403. An answer that cannot be read. Two projects with one channel, a project of another machine, and one
-  without a channel. No token. No checkout. A run without `--tell`. A reason with an address with a password, a card id and
-  two boards, in `stopped` and in `failed`.
+  without a channel. No token. No checkout. A run without `--tell`. A reason that names another project, in `stopped` and in
+  `failed` (12.80).
 - `tests/test_projects_plugin.py`, class `VersionRoute`: the whole object over HTTP and over the RPC. `restart` is false after a load,
   true after each `.py` file changed and after a new one, and false after the next load. A changed file that is not Python. The two copies with
   different answers. `__init__.py` that changed before the first call. An old `plugin_api.py` without the route.
@@ -8285,7 +8293,7 @@ restart, exit code 3, and `commit`, `appliedAt` and `uninstalled` in `applied.js
 #### Open points
 
 `--all` and `--update` print one line for each point that needs a person. The lines stand directly before the last line. When there is
-no such point, there is no line that starts with `OPEN: `. Section 12.75 adds three texts. The four texts of this section:
+no such point, there is no line that starts with `OPEN: `. Section 12.75 adds three texts, and section 12.82 two. The four texts of this section:
 
 ```
 OPEN: the SOUL.md of if-pm was edited and stays; the new text is in <repo>/profiles/if-pm/SOUL.md
@@ -8295,7 +8303,7 @@ OPEN: the profile if-old belongs to no role any more and stays
 ```
 
 - First come the lines for `SOUL.md`, then those for the guards, then those for the profiles. Within the first two kinds, the order is the
-  one of the roles. The lines for the skills of section 12.75 stand after those for `SOUL.md`. Its two kinds for the guards stand after the
+  one of the roles. The lines for the skills of sections 12.75 and 12.82 stand after those for `SOUL.md`. The two kinds of 12.75 for the guards stand after the
   guards of this section.
 - `--all` by hand never replaces a `SOUL.md` that differs, without `--force-soul` (12.65). So it prints the first line also for one that is only older.
 - A dry run prints the lines too. After a failed call of `hermes`, they are the last lines on stdout, and the last line is on stderr.
@@ -8303,7 +8311,7 @@ OPEN: the profile if-old belongs to no role any more and stays
 
 #### The record
 
-The whole form of a finished `applied.json`:
+The whole form of a finished `applied.json`, but for the key `skillSums` of section 12.82, which stands after `skills`:
 
 ```
 {"version": 1, "commit": "<40 hex>", "appliedAt": "2026-12-26T14:00:00Z", "souls": {"if-pm": "<sha256>", ...}, "guards": {"if-pm": "<sha256>", ...}, "skills": {"if-pm": ["issue-flow-pm", ...], ...}}
@@ -8316,7 +8324,7 @@ The whole form of a finished `applied.json`:
 - A file of 12.65 without the two keys is read as one with empty ones. So the first run removes no skill, and it records an entry that is
   equal to the one of this version.
 
-While a run writes, and after a run that failed, `unfinished` has the two keys too:
+While a run writes, and after a run that failed, `unfinished` has the two keys too, and `skillSums` (section 12.82):
 
 ```
 "unfinished": {"restart": true, "souls": {"if-pm": "<sha256>"}, "guards": {"if-pm": "<sha256>"}, "skills": {"if-pm": ["issue-flow-pm", "new-skill", "old-skill"], ...}}
@@ -8379,10 +8387,12 @@ write that does not read back. That one has the text and the step by hand of the
 if-pm: remove skill old-name
 ```
 
-- It goes away by one rename into the build folder (12.65). The new skills are in place before that.
+- It goes away by one rename into the build folder (12.65). The new skills are in place before that. A folder that was changed goes to
+  `replaced-skills/` instead, with its line (section 12.82).
 - A skill that the record does not name is not removed. `--update` does not replace it either, also when this version has a skill with the
-  same name. `--all` by hand does (section 12.75).
-- `--uninstall` removes the skills of the record too (section 12.73).
+  same name. `--all` by hand does (section 12.75), and keeps the folder in `replaced-skills/` (section 12.82).
+- `--uninstall` removes the skills of the record too (section 12.73). It keeps a skill of the operator that has the name of one of this version
+  (section 12.78), and a changed skill in `replaced-skills/` (section 12.82).
 - A record that somebody broke leads to no other folder. A name counts only when the whole of it matches `[a-z0-9][a-z0-9_-]*`, and a profile
   only when it matches `if-[a-z0-9-]+`. Any other name is left out.
 
@@ -8394,13 +8404,15 @@ before their first change of the target. The other keys stay, but for what secti
 - So the next look of the idle task brings the tracked version back.
 - When they change nothing, `commit` stays. When `commit` is null already and there is nothing to add, they do not write the file. When there
   is no file, they make none. A file that cannot be read stays as it is.
-- Their output does not change, but for the last line of section 12.75 after an uninstall.
-- `./install.sh` writes the skills and the checksums of the guard entries and of the `SOUL.md` files that it wrote or found equal into the file
-  (section 12.75). `--force-soul` has no rule of its own any more.
+- Their output does not change, but for the last line of section 12.75 after an uninstall and the lines on changed skills of section 12.82.
+- `./install.sh` writes the skills and the checksums of the guard entries, of the `SOUL.md` files and of the skills that it wrote or found equal into the file
+  (sections 12.75 and 12.82). `--force-soul` has no rule of its own any more.
 
 #### Uninstall beside the tracked plugin
 
-When `<target>/plugins/issue-flow` is there, each run with `--uninstall` writes this `applied.json` before its first removal:
+When `<target>/plugins/issue-flow` is there, each run with `--uninstall` writes this `applied.json` before its first removal. When the older record
+has the key `skills`, the new one has it too: first with the names of the skills, and with `{}` after the skills are gone (section 12.78). `skillSums`
+goes with it (section 12.82).
 
 ```
 {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "uninstalled": true}
@@ -8423,7 +8435,7 @@ ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p 
 
 - `--all` installs, and its `applied.json` has no `uninstalled`. The older runs install and keep `uninstalled`. Their last line says so (section 12.75).
 - Without the tracked plugin, `--uninstall` behaves as in 12.65.
-- Section 12.73 changes how each run with `--uninstall` removes a guard entry and the skills.
+- Section 12.73 changes how each run with `--uninstall` removes a guard entry and the skills. Section 12.78 says which skills stay.
 
 #### The restart
 
@@ -8570,16 +8582,11 @@ for the open points:
 | `.issue-flow-install.<six characters>` | `.issue-flow-install.*` |
 | `<home>/issue-flow/update-<random>` | `<home>/issue-flow/update-*` |
 
-So the same failure gives the same `message` at each run, and each channel gets it once (12.68).
+So the same failure gives the same `message` at each run. Since 12.80 the text for a channel has no reason, so a channel gets
+it once for each commit (12.68).
 
-In a text for a channel, `<Hermes home>` replaces the path of `<home>`. After that, `~` replaces the path of the home folder of the user. A folder
-beside it with a longer name is another path and stays. When one of the two is behind a link, its real path is replaced too. The paths are
-replaced before the names of the boards, because a board name can be a part of a path. Two examples:
-
-```
-issue-flow <new> is on this machine and not in use: <Hermes home>/issue-flow/update-*/look ended with exit 1. The version before stays in use.
-issue-flow <new> is on this machine and not in use: issue-flow <new> is not completely in place: cannot copy ~/src/x; run projects.py update again. Some files can be new already.
-```
+A text for a channel had the reason, with `<Hermes home>` and `~` in place of the paths of this machine. Section 12.80 takes the
+reason out of each text for a channel, so this command replaces no path any more.
 
 The output, `update.json` and the page keep the paths, because the operator needs them.
 
@@ -8623,8 +8630,8 @@ An `update.json` without `open` shows no such notice. The page never shows `open
 - `Uninstalled`: the whole object of `update` and of `version`, no call and no other file changed, no checkout, older open points, and a value that is
   not `true`.
 - `UpdateFailures`: two runs with another random name give the same text, in `failed` and in `stopped`. Three names that only look like these stay.
-- `UpdateTell`: the same two failures give one post in each channel. A text with paths below both homes, and with paths that only look like
-  them. `off` posts nothing. An open point is not posted. The new restart text.
+- `UpdateTell`: `off` posts nothing. An open point is not posted. The new restart text. The cases of this section for two failures
+  with another random name and for paths are replaced by the tests of 12.80.
 - The other classes of 12.67 and 12.68 assert `open` in each whole object, and the new restart text in the output and in `update.json`.
 
 `tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: `waiting`, one open point below the restart, two open points, `off` without and
@@ -8723,7 +8730,8 @@ if-pm: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call i
 #### The skills of the record
 
 `--uninstall` and `--all --uninstall` read `applied.json` before they replace or remove it. For each role, they remove its skills of this version, and
-each skill that `skills` or `unfinished.skills` names. The line is the one of the other skills:
+each skill that `skills` or `unfinished.skills` names. A folder with the name of a skill of this version that issue-flow did not place stays
+(section 12.78). A folder that was changed goes to `replaced-skills/`, with one more line (section 12.82). The line is the one of the other skills:
 
 ```
 if-pm: remove skill <profile>/skills/old-name
@@ -8732,8 +8740,8 @@ if-pm: remove skill <profile>/skills/old-name
 - The name check is the one of 12.71. A record with `../x` or an empty name removes nothing. A skill that the record does not name stays.
 - `skills=` and `removed=` in the SUMMARY line count such a skill when its folder is there.
 - A profile that is no role any more keeps its skills, as in 12.71.
-- `--dashboard-plugin --uninstall` removes no skill. Beside the tracked plugin it replaces the record (12.71), so a later `--uninstall` does not know
-  the recorded skills. `--all --uninstall` does both in one run.
+- `--dashboard-plugin --uninstall` removes no skill. Beside the tracked plugin it replaces the record (12.71) and keeps the names of the skills
+  (section 12.78). So a later `--uninstall` still knows them.
 
 #### Tests
 
@@ -8851,11 +8859,12 @@ A folder `<profile>/skills/<name>` is not from issue-flow when all of these are 
 - This version gives a skill `<name>` to the role.
 - The folder is there and differs from that skill.
 - `applied.json` has the key `skills`, and neither `skills` nor `unfinished.skills` names it for this profile.
+- The checksum of the folder is not recorded for this profile (section 12.82).
 
 | Run | What happens |
 |---|---|
 | `--update` | The folder stays as it is. `skills` in the new record does not name it. A later version without this skill does not remove it |
-| `--all` by hand | It is replaced and recorded, as before |
+| `--all` by hand | It is replaced and recorded. The old folder goes to `replaced-skills/`, with its line (section 12.82) |
 | `./install.sh` | The same as `--all` |
 
 `--update` prints this line in the middle of its output, and then the open point:
@@ -8868,9 +8877,10 @@ OPEN: the skill <name> of <profile> is not from issue-flow and stays; this versi
 - In the SUMMARY line, `skill=` has the word `kept`, and `skills=` does not have the name.
 - `unfinished.skills` never names such a skill when the run writes it. `--all` adds the name directly after it replaced the folder. So a run that
   stops before that leaves the folder to the operator, and one that stops after it does not forget the skill.
-- An `applied.json` without the key `skills` says nothing about the folder. Then `--update` replaces it, as before.
-- `--uninstall` removes each skill of this version by its name, also this folder (12.73). So the operator gives his folder another name first.
-  The README says this.
+- An `applied.json` without the key `skills` says nothing about the folder. Then `--update` replaces it, and keeps the old folder in
+  `replaced-skills/` (section 12.82).
+- `--uninstall` leaves this folder too, and removes only the skills that issue-flow placed (section 12.78). The operator gives his folder another
+  name only before `--all` by hand. Without the new name, he finds it in `replaced-skills/`. The README says this.
 
 #### The lock
 
@@ -8937,7 +8947,7 @@ OPEN: the guard of <profile> is registered and not approved, so a gateway skips 
 
 When `applied.json` is there, `./install.sh` adds for each role:
 
-- to `skills`, the names of its skills of this version;
+- to `skills`, the names of its skills of this version, and to `skillSums` their checksums (section 12.82);
 - to `souls`, the checksum of a `SOUL.md` that it wrote or found equal;
 - to `guards`, the checksum of a guard entry that it wrote or found equal.
 
@@ -8968,10 +8978,11 @@ OPEN: the guard entry of <profile> has a new timeout or fail_closed; a running g
 
 1. each `SOUL.md` that stays (12.71);
 2. each skill that is not from issue-flow;
-3. each guard that is not registered, and each entry that was edited (12.71);
-4. each guard that is not approved;
-5. each entry with a new `timeout` or `fail_closed`;
-6. each profile that is no role any more (12.71).
+3. each skill that was changed, and then the one line for skills without a checksum (12.82);
+4. each guard that is not registered, and each entry that was edited (12.71);
+5. each guard that is not approved;
+6. each entry with a new `timeout` or `fail_closed`;
+7. each profile that is no role any more (12.71).
 
 Within each kind, the order is the one of the roles.
 
@@ -9736,6 +9747,599 @@ a mention: #project -> #project; new threads: 0
 `tests/test_project_channels_spike.py`, class `ProductPlugin`: the run takes the threads from the plugin of the product.
 
 The version of `issue-flow-projects` does not change.
+
+### 12.77 After /new in a project channel, the Projects page opens the ended chat
+
+Issue #154. This section overrides 11.8 where 11.8 leaves out every session with `parent_session_id` set.
+
+**Cause.** `pm_session_rows` in `scripts/projects.py` read only sessions without a parent. Hermes 1.1.0 gives the chat
+after `/new` the old chat as its parent. It does the same for the chat after a compression with `compression.in_place`
+off. So the page opened the ended chat.
+
+**What Hermes 1.1.0 writes.** The paths are in the install of Hermes. All columns are columns of `sessions`
+(`persistence/sqlite/_schema_ddl.py`).
+
+| Case | Column of the row and value | Source |
+|---|---|---|
+| Reset: the new chat | `parent_session_id` = the old chat; `model_config` has `_reset_from` = the old chat | `gateway/session_recovery.py:502-522`, `gateway/session.py:1396` and `:1279` |
+| Reset: the new chat | `cwd` and `git_repo_root` = the values of the old chat, when the gateway gives none | `persistence/sqlite/conversation/_store/worker_lifecycle.py:95-98`, `persistence/sqlite/conversation/_store/sessions.py:329-332` and `:407` |
+| Reset: the old chat | `end_reason` = `session_reset` for `/new` | `gateway/session.py:1409` |
+| Automatic reset: the old chat | `end_reason` = the reason of the reset, for example `suspended` | `gateway/session.py:1150`, `gateway/session_lifecycle.py:217-219` |
+| All reasons of a reset | `session_reset`, `session_switch`, `idle`, `daily`, `suspended`, `resume_pending_expired` | `persistence/sqlite/_state/common.py:84` |
+| Reset of a local chat (TUI) | the same values, and `cwd` | `persistence/sqlite/authority/_local.py:380-385` |
+| Compression: the old chat | `end_reason` = `compression` | `persistence/sqlite/conversation/_store/compression.py:464-466` |
+| Compression: the new chat | `parent_session_id` = the old chat; `chat_id` of the old chat; `cwd` of the agent or else of the old chat; `model_config` can keep the `_reset_from` of the old chat | `persistence/sqlite/conversation/_store/compression.py:329-336`, `persistence/sqlite/workers/_compression.py:374-378` |
+| Delegated run | `source` = `subagent`; `parent_session_id`; `model_config` has `_delegate_from` = the parent | `agent/subagents/child_run.py:76-78` |
+| Delegated run | `created_source` = `subagent`: a new row gets its `source` also as `created_source` | `persistence/sqlite/conversation/_store/worker_lifecycle.py:87` |
+
+`compression.in_place` is on by default (`hermes_cli/config_defaults.py:666`). Then a compression makes no new session.
+
+**Behaviour.**
+
+- A session without a parent is a candidate, as before.
+- A session with a parent is a candidate only when it continues the parent. That is so when the `end_reason` of the
+  parent is `compression` or a reason of a reset.
+- These sessions never continue a parent:
+  - a run of a delegated agent: `model_config` has `_delegate_from`, or `created_source` is `subagent`. A session with
+    `_reset_from` or `_chat_adopted` belongs to a chat and is not such a run.
+  - a branch: `_branched_from` names the parent.
+  - a tool session: `source` is `tool`.
+  - after a compression, a session whose `_reset_from` or `_delegate_from` names the parent.
+- A session is not chosen while the choice also has a session that continues it, directly or through other sessions.
+  The latest activity does not change this.
+- The choice ignores an archived or hidden continuation. Then the ended session is a candidate again.
+- An archived or hidden session in the middle of a chain does not make the first session a candidate again.
+- The choice by folder uses the `cwd` and the `git_repo_root` of each session itself. Hermes copies them from the parent
+  into a new chat.
+- A thread of the channel is a chat of its own. Its `chat_id` is the thread, so the channel does not choose it.
+- If the database lacks `end_reason`, `model_config` or `created_source`, no session with a parent is a candidate.
+  There is no error and no warning.
+
+Everything else of 11.8 stays. The database is opened read-only. The output of `pm-session` and the route do not change.
+
+**Messages.** This section adds no text and changes no text.
+
+**Tests.** `tests/test_projects.py`, `PmSession`, with a temporary `state.db`. Each new case asserts the whole output.
+
+- After a reset with each reason, after two resets, and after a compression, the new session is chosen.
+- An ended session with the later activity is not chosen while its continuation is there.
+- If the continuation is archived or hidden, the choice takes the ended session. A hidden session in the middle does
+  not change the choice.
+- The choice does not take a delegated run with the later activity. The cases are:
+  - the parent is in use.
+  - the parent ended by a reset or by a compression.
+  - only one of the two marks is there.
+  - the delegated run was compressed.
+- The choice does not take the child in these cases:
+  - it is a branch or a tool session.
+  - its parent is open, is missing, or ended for another reason.
+- A `model_config` that is not JSON does not stop the choice.
+- The channel does not choose a thread.
+- A project without a channel gets both continuations by its folder.
+- A database without one of the columns, or without all three, gives the output of before.
+
+The plugin version does not change.
+
+### 12.78 install.sh --uninstall deletes a skill of the operator that --update kept
+
+This section extends 12.71, 12.73 and 12.75. It holds for `--uninstall` and `--all --uninstall`, and for the record that
+`--dashboard-plugin --uninstall` writes.
+
+**Causes** (issue #155):
+
+1. `--uninstall` removed each skill of this version by its name. It did not look whether issue-flow had placed the folder. So it deleted a
+   skill of the operator that `--update` had kept (12.75), without a word.
+2. Beside the tracked plugin, each `--uninstall` replaced the record at its start and dropped `skills`. So a run after a stop, or after
+   `--dashboard-plugin --uninstall`, did not know which skills are from issue-flow.
+
+#### Which skills an uninstall removes
+
+When `applied.json` has the key `skills`, the run looks at each folder `<profile>/skills/<name>` at its start:
+
+| The folder | What happens |
+|---|---|
+| `skills` or `unfinished.skills` names it for this profile | It is removed. When somebody changed it, it goes to `replaced-skills/` with its line (section 12.82) |
+| Not named, and equal to the skill of this version | It is removed |
+| Not named, and different from the skill of this version with that name | It stays, with the line below |
+| Not named, and this version has no skill with that name | It stays, without a line, as before |
+
+```
+if-pm: skill <name> is not from issue-flow and stays
+```
+
+- The line stands before the lines of the skills that are removed. A dry run prints it with `[dry-run] ` in front.
+- In the SUMMARY line, `skill=` has the word `kept`: `removed+kept`, or `kept` alone when the run removed no skill of this profile. `skills=`
+  and `removed=` do not count the folder. Both rules are the ones of `--update` (12.75).
+- The run builds a skill of this version only when it must compare it. It does so before its first change. A build that fails stops the run there.
+- Without `applied.json`, or without the key `skills`, nothing says who placed a folder. Then the run takes each skill of this version away by its
+  name. One that differs from this version goes to `replaced-skills/`, and one line stands for all (section 12.82). The rest of the output and
+  the record are the ones of before.
+- The name check of 12.71 stays.
+
+#### The record beside the tracked plugin
+
+This holds when `<target>/plugins/issue-flow` is there and `applied.json` has the key `skills`. Each form also has the key `skillSums` after `skills`:
+the checksums of these skills in the first one, and `{}` in the second one (section 12.82).
+
+1. Before the first removal, the run writes `uninstalled` and `commit` null. `skills` has the names of the older `skills` and
+   `unfinished.skills` as one list for each profile. `unfinished` is gone:
+
+   ```
+   {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "skills": {"if-pm": ["issue-flow-pm", ...], ...}, "uninstalled": true}
+   ```
+
+2. At the end of `--uninstall` and of `--all --uninstall`, directly before the last line, `skills` is empty:
+
+   ```
+   {"version": 1, "commit": null, "appliedAt": "2026-12-26T14:00:00Z", "souls": {}, "skills": {}, "uninstalled": true}
+   ```
+
+- So a run that stopped halfway can be run again. It still knows its skills.
+- A folder that the operator makes after the uninstall is in no list. A later `--uninstall` leaves it.
+- `--dashboard-plugin --uninstall` removes no skill, so it writes only the first record. `skills` stays as it was.
+- `souls` is empty and `guards` is left out, as before.
+- `--all` by hand installs everything again and records it. It replaces a folder of the operator with the name of one of its skills (12.75), and
+  keeps it in `replaced-skills/` (section 12.82).
+- `./install.sh` and `./install.sh --dashboard-plugin` keep `uninstalled`, and their last line is the one of 12.75.
+
+Without the tracked plugin, the record does not change with this section. `--uninstall` leaves `applied.json` as it is, and
+`--all --uninstall` removes it (12.65). A second run there does not delete a folder that the operator made in between with the name of one of our
+skills. It moves the folder to `replaced-skills/` and says so (section 12.82).
+
+#### README
+
+The row of point 4 on a skill with the same name says that `--all` moves the folder to `replaced-skills/`, and ends with `An uninstall keeps it`.
+
+#### Tests
+
+`tests/test_install.py`, class `UninstallAndASkillOfTheOperator`, each with a temporary home, the fake `hermes` and a Git checkout of its own:
+
+- A skill that `--update` kept, then `--uninstall`, and in another home `--all --uninstall`. The folder is byte for byte as before, the line
+  is there once, the SUMMARY line is asserted in whole, and no other skill is left. The dry run of each changes nothing.
+- The same beside the tracked plugin, with the whole record, and after `--dashboard-plugin --uninstall`, twice.
+- Both runs are killed after the third removal and run again, with and without the tracked plugin. The record in between has the names of
+  `skills` and of `unfinished.skills`. A recorded skill that was edited after the stop goes to `replaced-skills/`.
+- A folder that the operator makes after a whole uninstall stays with both runs. Then `--all` installs and records everything.
+- A folder that is not named and is equal to the one of this version goes.
+- Without the key `skills` and without the file: the whole output and the whole record, with and without the tracked plugin.
+
+`UninstallBesideTheTrackedPlugin` and `InstalledAgainAfterAnUninstall` assert the new record. `tests/test_skill_texts.py`, `ReadmeInstallTest`,
+asserts the row of the README.
+
+The plugin version does not change.
+
+### 12.80 A channel gets a fixed text when an update stops, and the reason stays on the page
+
+This section changes the texts for `stopped` and `failed` of 12.68, and it replaces the rules of 12.68 and 12.72 that changed
+the reason for a channel.
+
+**Cause** (issue #166, finding T3 of the review of #158). A channel got the reason of a `stopped` or a `failed`. The reason is
+the last line of another program. `projects.py` took card ids, board names and paths out of it. The slug, the name and the
+clone of another project went through, and so did a board name in upper case. No way is known in which such a word gets into
+the reason today. But a list of forbidden words cannot be complete.
+
+#### Behaviour
+
+`projects.py update --tell` posts one of two fixed texts. `<new>` is the first 7 characters of the commit, or
+`(unknown commit)` without one.
+
+For `stopped`:
+
+```
+issue-flow <new> is on this machine and not in use. The version before stays in use. The Projects page has the reason.
+```
+
+For `failed`:
+
+```
+issue-flow <new> is on this machine and not in use. Some files can be new already. The Projects page has the reason.
+```
+
+- Only the commit is put into a text for a channel. The text for a restart (12.72) does not change.
+- The output of `update`, `update.json` and the page keep the whole reason.
+- A second result with another reason and the same commit gives the same text. So a channel gets it once. This is wanted,
+  because the page has the newer reason.
+- A `stopped` and then a `failed` have two texts. So a channel gets two posts.
+- `projects.py` no longer replaces card ids, board names or paths in a reason.
+
+#### Tests
+
+`tests/test_update_command.py`, class `UpdateTell`, with the fake Discord server. Each post is asserted as a whole.
+
+- `stopped` and `failed`, each with a known commit and with an unknown one. `update` always has a commit for `stopped`, so
+  the test for an unknown one calls `tell_channels` itself.
+- A reason with a card id, a board, the board in upper case, the slug, the name and the clone path of another project, an
+  address with a password and a path in the home folder. The post has the fixed text and none of these. `update.json` has
+  the reason as before.
+- Two results with another reason and the same commit give one post in each channel. A `stopped` and then a `failed` give two.
+- Each constant that `tell_channels` posts has one field. With a marker in place of each constant, the post is the marker
+  with the commit and nothing more.
+
+### 12.81 The notes that PM sessions wrote into their installed skill go into the repository
+
+Issue #167. This section extends 12.28, 12.60 and 12.62. It is text of the PM skill only. No script and no plugin
+changes, and the plugin version does not change.
+
+**Cause.** PM sessions wrote rules into the installed copies of `references/collaboration.md` and
+`references/deploy.md`. A rule there exists on one machine only. The next install deletes it, and the PM on another
+machine never gets it. The two copies were compared with the files of commit `2517b26`, from which they were installed.
+A third copy, `headless-card.md`, comes from another machine. It is about a PM session that Hermes started for a card.
+
+**Behaviour.**
+
+- The new file `skills/issue-flow-pm/references/operator-answers.md` holds the rules on answers of the operator and on
+  parked cards. `collaboration.md` would get too long with them.
+- `references/deploy.md` has the new section "A release that another role runs". It stands before the section on the
+  deploy verifier.
+- The new file `skills/issue-flow-pm/references/headless-card.md` says how a PM session of a card works. Hermes lets a
+  card change only itself, so such a session does not run the PM loop. It does what its card asks and Hermes permits,
+  and it hands the rest over. A refused merge goes to the operator with its exact command. No text shows a way around a
+  refused command.
+- `references/deploy.md` has the checks for a backend that CloudFormation deploys. They name AWS CDK, Amplify Gen 2 and
+  AWS AppSync, and they hold for each project with one of these.
+- `SKILL.md` leads to each part at the step that needs it:
+
+  | Step of `SKILL.md` | Part |
+  |---|---|
+  | *Unattended run*, its first paragraph | The file `headless-card.md` |
+  | Stage C2 step 5, before the merge | "Checks for a backend that CloudFormation deploys" |
+  | *Unattended run* point 4, before the command for a parked card | "Create a card only when none fits", "Hand work to a role outside this board" |
+  | Phase 0 step 10 | "A chat session beside an unattended run" |
+  | Stage A0 step 2 | "An answer that is older than the state", "A short answer with no question in this chat", "A decision that changes the plan" |
+  | "Promotion to live" point 6 | "A release that another role runs", "Deletes in a preview that are not deletes" |
+  | Stage D, the end of "Deploy failed" | "A release that another role runs" |
+
+- The new text names no machine, person, customer, channel or project, and no id. `OPS:` is its only prefix, and it is
+  an example. The project defines its prefixes.
+- Where a note and the repository differ, the repository wins. The rows 27, 32, 34, 47 and 54 are such cases, and the
+  rows 60 to 63, 68, 76, 78 and 82 of the third copy.
+
+**The rules of the three copies.** "Answers" is `references/operator-answers.md`, and "Release" is the section "A release
+that another role runs" of `references/deploy.md`. "Card" is `references/headless-card.md`. In the rows 58 to 99, a rule
+that is not taken over has only its subject here, because some of these rules are a way around a refused command.
+
+| # | Rule of the note | Where it is now, or why it is not taken over |
+|---|---|---|
+| | **The copy of `collaboration.md`** | |
+| 1 | Look for a live unattended session first, by its signs | Answers, "A chat session beside an unattended run". The signs are the ones that each project has |
+| 2 | Do only what the answer asks, and record the decision on the issue or pull request | The same section, point 1 |
+| 3 | Leave launches, gates, merges and the status issue to that session, and say so | The same section, point 2 |
+| 4 | Read the answer from the card, because the message can be cut off | The same section, point 3 |
+| 5 | Read the state again before you act | The same section, point 4 |
+| 6 | List the open cards and the newest issues, in one command, before each new card or issue. Create only when none fits | Answers, "Create a card only when none fits", points 1 and 3. The search and its example look at both kinds, because the other session can have made the other one |
+| 7 | Search by the subject, not by your own title | "Create a card only when none fits", point 2 |
+| 8 | The create depends on the search, and so does each comment that names the card. An idempotency key does not help | The same section, points 3 to 5. The command also creates nothing when one of the two lists fails |
+| 9 | List again after the create. Keep the older duplicate and withdraw yours at once | The same section, point 6 |
+| 10 | Add to the older card only what it lacks, and tell the operator in one line | The same section, point 7 |
+| 11 | Compare an old answer with the facts, and undo or repeat nothing because of it | Answers, "An answer that is older than the state", points 1 and 2 |
+| 12 | One card for the results that the closed card still had open | The same section, point 3 |
+| 13 | Comment on each card that waits for the closed card | The same section, point 4 |
+| 14 | Write a condition as a result, not as the state of a card | The same section, point 5 |
+| 15 | Find the text that the numbers of a short answer belong to. Ask only when no digest fits | Answers, "A short answer with no question in this chat", points 1 and 2 |
+| 16 | An answer to a question that the operator never saw is not an approval | The same section, point 3. For a merge, `SKILL.md` Stage C2 step 4b had conditions already |
+| 17 | A digest states each open question in full | The same section, its last paragraph |
+| 18 | With more than one reading, do what is safe under each one, and change nothing on a guess | The same section, point 4 |
+| 19 | Record the words, the conditions and what was not answered | The same section, point 5 |
+| 20 | Compare a decision with earlier rulings. Put a hold comment, and ask one question | Answers, "A decision that changes the plan", point 1 |
+| 21 | Change the decision text and each criterion that the decision makes wrong | The same section, point 2. `SKILL.md` Stage C1 step 1c had it for a change after a check |
+| 22 | Comment the decision and the changed places on the issue and on its pull request | The same section, point 3 |
+| 23 | Close a dropped issue, and correct the epic and each `Depends on` line in the same step | The same section, point 4 |
+| 24 | An issue for the roadmap is `status:blocked`, and its body says why | The same section, point 5 |
+| 25 | The route to a role outside the board is a parked card. Do not make the operator carry a text | Answers, "Hand work to a role outside this board", its first paragraph |
+| 26 | Find the route in the run instructions and in `done` cards | The same section, point 1 |
+| 27 | A fixed list of three prefixes with their meaning | Not taken over. `SKILL.md` *Unattended run* point 4 has the prefixes. The new text says that the project defines them |
+| 28 | The name of one file with the standing rules of a run | Not taken over. The name belongs to one project. `SKILL.md` *Unattended run* says that the kickoff text names the file |
+| 29 | Find which work is meant. Act on one match, and ask about more than one | "Hand work to a role outside this board", point 2 |
+| 30 | No second card for the same work. A hand-over card names the first one | The same section, point 3 |
+| 31 | Read the state again before the create, and write it into the body with its time | The same section, point 4 |
+| 32 | The command that creates the card, without an assignee | The same section, point 5. The command is the one of `SKILL.md`. The author and the idempotency key of the note are not taken over: the search does that work |
+| 33 | What the reply says, and that `blocked` is the normal state | The same section, point 6 |
+| 34 | Each actor has its own card. The merge and the deploy are separate | The same section, point 7, and Release. The exception of the note for one role with both rights is not taken over: two cards are right there, too |
+| 35 | Do not read silence as progress | The same section, point 8 |
+| 36 | A step that only the operator can start comes first in the reply | The same section, point 9 |
+| 37 | Report "live" and "verified" separately, with each open check | Release, "A green deploy run is not the end of the release", and `SKILL.md` Stage D |
+| 38 | The sentence that begins with "What is **not**" stands once, not twice | `references/collaboration.md`, "Corrections reach work in flight". The repository had the first line twice |
+| | **The copy of `deploy.md`** | |
+| 39 | A merge card and a deploy card, because an approval of operator steps does not cover a merge | Release, its second paragraph |
+| 40 | To whom the merge card goes, what it holds, and which form of approval it needs | Release, "The merge card" |
+| 41 | To whom the deploy card goes, how it starts, and "do not merge" | Release, "The deploy card" |
+| 42 | A refused merge is parked and not run another way | Release, the paragraph before the steps. `SKILL.md` *Unattended run* point 2 has it for each refused command |
+| 43 | Park the cards only when the review covers the exact head | Release, the paragraph before the steps |
+| 44 | A reader with no context can run each card | The same paragraph. `SKILL.md` *Unattended run* point 4 had it already |
+| 45 | Gates with expected results. Another head is a stop | Release, step 1 |
+| 46 | The infrastructure diff before the merge, with the comparison of two trees | Release, step 2 |
+| 47 | The merge names the head | `SKILL.md` "Promotion to live" point 6 had the command already. Release, step 3 points to it |
+| 48 | The deploy, a failure before and after the first change, and the way back | Release, step 4 |
+| 49 | Checks after the deploy that do not write to the data of a real customer | Release, step 5 |
+| 50 | Approved writes to live data come last | Release, step 6 |
+| 51 | What to report, and what the card holds up | Release, step 7 |
+| 52 | A release is "live, checks open" until the results are on a card | Release, "A green deploy run is not the end of the release", and `SKILL.md` Stage D |
+| 53 | What the PM checks without access to the cloud | The same paragraph of Release |
+| 54 | End the freeze of dev with a comment on the status issue | Not taken over. 12.62 puts the hold on the promotion pull request, and it ends when that is merged |
+| 55 | Test your own commands on sample data, and say what was not run | Release, "Test what you write on the cards" |
+| 56 | Test gates against facts, and do not waive one | The same paragraph |
+| 57 | A preview can list deletes that do not happen | `references/deploy.md`, "Deletes in a preview that are not deletes" |
+| | **The third copy, `headless-card.md`** | |
+| 58 | In a card, the `hermes kanban` command cannot change the board | Card, "The board refuses the PM loop". Corrected: `list` is refused, too, and `show` works |
+| 59 | `cards.py` cannot create, rework or finish cards there, and the `kanban_*` tools change only the own card | The same section, points 1 to 3. Corrected: some of the tools take another card, too. Point 2 forbids to run the loop with them |
+| 60 | How the worker and checker cards of the loop are made in a card | Not taken over. It reaches a refused result another way. `SKILL.md` also gives each launch to `cards.py`. Card, "The board refuses the PM loop", point 2 forbids it |
+| 61 | The branch of a worker card that ignores its workspace path | Not taken over. It repairs a card of row 60. `cards.py launch` makes the worktree on the branch, and gives both to the card |
+| 62 | The card and the worktree of a rework | Not taken over. One issue has one card for its whole life (`references/worktrees.md`, "The rule"), and `cards.py rework` queues it again |
+| 63 | How to watch another card after the refused list of the cards | Not taken over. It reaches the refused `list` another way. `kanban_show` with an id reads one card |
+| 64 | Attach the results with `kanban_complete(artifacts=...)` from the own workspace | Card, "The result of the card" |
+| 65 | `execute_code`, a heredoc into a script, `python3 -c` and `node -e` are refused | `SKILL.md` *Unattended run* point 2 had it already |
+| 66 | What the brief of each worker and checker says about row 65 and about a probe | Not taken over. The runbooks of the worker and of the checker have the refusals and the rules for a probe already |
+| 67 | What to do after a refused delete of a branch | Not taken over. `cards.py merge` and `cards.py finish` delete the branch of a card. For a refused delete, `SKILL.md` *Unattended run* point 2 holds |
+| 68 | The old worktree when a new run of a card moves to another one | Not taken over. It is not true for a card of `cards.py`: the path is on the card. `SKILL.md` Phase 0 step 12 has the clean-up of a worktree without a card |
+| 69 | How a card gets its model | Not taken over. `cards.py launch --tier` sets it |
+| 70 | How to confirm the model of a run | Not taken over. `usage.py` reports the model of each run (`SKILL.md` Stage E, "Usage report") |
+| 71 | Without an operator, `gh pr merge` and each other remote write are refused | Card, "A merge that the card asks for". Corrected: a comment, a label and a push to a branch other than `main` and `master` are permitted. The rule is for a session that no person started |
+| 72 | Finish the gates, post the result, set `status:awaiting-review`, and give the exact command to the operator | The same section, points 1 to 3 |
+| 73 | Do not try the merge another way | The same section, point 4 |
+| 74 | Build a release artifact from the head of the pull request when the merge gives the same tree | The same section, its last paragraph. It compares the two trees, as `SKILL.md` Stage C2 does |
+| 75 | Name a pull request by its number in comments, block reasons and summaries | Card, "The result of the card". `references/worktrees.md` had it for comments |
+| 76 | How the worktree and the card of a checker are made. The note has this rule twice | Not taken over. `cards.py check` does both |
+| 77 | The clean-up of that worktree after the verdict | Not taken over. `cards.py check-verdict` does it |
+| 78 | How a message is sent when the PM profile cannot post | Not taken over. It is the setup of one machine. `SKILL.md` Stage E sends with `hermes send`, and skips a failure |
+| 79 | Wait for the message id, and never send through another profile | Card, "The result of the card", the second half. A PM on a card waits for no other card |
+| 80 | Report a message that nobody saw arrive as "not confirmed" | The same section |
+| 81 | Browser suites on a host where the install of a browser can hang | Not taken over. It is a fault of one machine |
+| 82 | The evidence when the checker did not run such a suite | Not taken over. A criterion that the checker cannot observe is `unclear`, and the PM never turns it into `met` (`SKILL.md` Stage C1 step 1c) |
+| 83 | What to do after a refused look at a page | Not taken over. It is a way around a refusal. The look at a page is the work of the verifier card (`SKILL.md` Stage D) |
+| 84 | Read the newest comments before each gate, because the owner can change something during the run | `SKILL.md` Stage A0 step 6 and Stage C1 step 4 had it already |
+| 85 | Check the pushed diff for that change. A comment of the worker is no proof | `references/collaboration.md`, "Corrections reach work in flight" |
+| 86 | What to do with criteria that need `gh`, which the checker may not use | `references/criteria.md` had it already: the checker has only the branch, so such a criterion gets another form. No criterion is left out of the brief (point 7) |
+| 87 | A program that the host does not have | Not taken over. It is about one machine, and it serves row 63 |
+| 88 | Compare the synthesized templates of base and head for a CDK or Amplify backend | `references/deploy.md`, "Checks for a backend that CloudFormation deploys", check 1 |
+| 89 | Synthesize the base twice first, to see what differs by itself | The same check |
+| 90 | Keep the bundling of the functions on. A CI job without it says nothing about function code | The same section, check 2 |
+| 91 | Before a criterion names a fixture, check that the tool can read it | `references/criteria.md`, point 1 |
+| 92 | Compare the expiry of each API key with today | `references/deploy.md`, "Checks for a backend that CloudFormation deploys", check 3 |
+| 93 | AppSync deletes a key 60 days after its expiry, and an update then fails | The same check. It says "can fail", because the documentation does not promise a failure of each update |
+| 94 | The repair after AppSync deleted a key | Not taken over. No documentation of AWS was found for the repair of the note. The repair is an issue |
+| 95 | For a pinned download that is gone, look for the old file on a mirror, and compare it with the new source | Card, "Before a ruling or a proposal" |
+| 96 | Before a proposal of required checks, read the `needs` of the jobs, because a skipped job counts as passed | The same section |
+| 97 | Without an operator, a push to `main` and `rm -rf` are refused | Card, "A merge that the card asks for", for the push. `SKILL.md` *Unattended run* point 2 had the delete already |
+| 98 | What to do after a refused first push to an empty repository | Not taken over. It is a way around row 97. The branch model is a decision of the plan (`SKILL.md` Phase 0 step 5) |
+| 99 | What to do after a refused delete of the build output | Not taken over. It is an answer to a refusal, and `SKILL.md` *Unattended run* point 2 holds. `references/worktrees.md`, "Suite runs", has the rules for the tree of a suite run already |
+
+The other differences of the first two copies are links that the installer writes. They hold no rule.
+
+One rule is new and comes from the repository. When the merge itself starts the deploy, the merge card also holds the
+deploy step, because Stage C2 step 4c asks for the approval of a deploy before such a merge.
+
+**How each command was checked.**
+
+| Command in the new text | Source |
+|---|---|
+| `hermes kanban --board <slug> list`, `create "<title>" --initial-status blocked --body-file <file>`, `complete <card> --result "<text>"` | `hermes kanban --help`, and `--help` of each of the three, Hermes 1.1.0 |
+| The lines of `list`: a sign, the id, the status, the assignee, the title | `_fmt_task_line` in `hermes_cli/kanban_output.py` of Hermes 1.1.0. Without `--archived`, no archived card is in the list |
+| `forge.py close <n> --reason not-planned --body-file <file>` | `forge.py close --help`. On Gitea the reason has no effect, because `tea` has no such option |
+| `git merge-tree --write-tree <a> <b>` | `git merge-tree -h`, Git 2.98.0 |
+| `git rev-parse <head>^{tree}` | `SKILL.md` Stage C2 uses it already |
+| `cards.py wait` | `SKILL.md` Stage C, and 12.25 |
+| `gh issue list --limit 30` | `gh issue list --help`. It lists the open issues |
+
+**How the third copy was checked.** The source is Hermes 1.1.0, commit `064c0c9df2`:
+
+| Fact | Source |
+|---|---|
+| A process that a card starts carries a mark, and the board refuses its writes | `agent/delegation_context.py`, `scrub_kanban_env` and `kanban_path_is_fenced`; `hermes_cli/kanban.py`, `_DELEGATED_CHILD_DENIED_ACTIONS` |
+| `list` writes first, so it fails there. `show` only reads | `hermes_cli/kanban.py`, `_cmd_list` calls `recompute_ready`; `hermes_cli/kanban_db_connect.py`, `write_txn` |
+| `cards.py wait` needs `list`. `cards.py merge` merges before it completes the card | `cards.py`, `look`, `cmd_merge`, `finish_card` |
+| The tools of a card change only that card. `kanban_show`, `kanban_comment` and `kanban_create` take another one | `tools/kanban_tools.py`, `_enforce_worker_task_ownership`, `_handle_show`, `_handle_comment`, `_handle_create` |
+| `kanban_show` without an id gives the own card, or no card in a chat | `tools/kanban_tools.py`, `_handle_show` |
+| `kanban_create` needs an assignee | `tools/kanban_tools.py`, `_handle_create` |
+| Which remote writes are refused, and in which sessions | `approval/detection/remote_vcs.py`; `hermes_cli/config_defaults.py`, `approvals` |
+| Files of a scratch workspace are copied before the clean-up | `hermes_cli/kanban_db.py`, `_persist_scratch_completion_artifacts` |
+
+These facts were read and not run, because a probe in a card would reach the live board. Verified against the
+documentation, retrieved 2026-12-26:
+
+- AppSync keeps an expired key for 60 days: https://docs.aws.amazon.com/appsync/latest/APIReference/API_ApiKey.html.
+- `API key not found`: https://docs.amplify.aws/gen1/react/build-a-backend/troubleshooting/apikey-not-found/.
+- CDK without bundling makes the hash from the name of the construct:
+  https://github.com/aws/aws-cdk/blob/main/packages/aws-cdk-lib/core/lib/asset-staging.ts (`stageByBundling`), and
+  `bundlingRequired` in `stack.ts` beside it.
+- A skipped job counts as passed: https://docs.github.com/en/pull-requests/reference/status-checks.
+
+The tool `session_search` is a toolset of Hermes 1.1.0 (`docs/hermes-capabilities.md`). `install.sh` turns it off for
+the other roles and leaves it on for `if-pm`.
+
+The preview of Pulumi and SST was verified against https://www.pulumi.com/docs/iac/concepts/inputs-outputs/apply,
+https://github.com/pulumi/pulumi/issues/16140 and https://github.com/anomalyco/sst/issues/6959, retrieved 2026-12-26.
+
+**The words of 12.66.** The new text gives no order to change a file that tells agents how to work. It names no such
+file. It has no hidden character.
+
+**Changed files.**
+
+| File | What it says now |
+|---|---|
+| `skills/issue-flow-pm/references/operator-answers.md` | New: the six sections of the table above |
+| `skills/issue-flow-pm/references/headless-card.md` | New: a PM session of a card |
+| `skills/issue-flow-pm/references/deploy.md` | "A release that another role runs", with the checks for CloudFormation |
+| `skills/issue-flow-pm/references/criteria.md` | Point 1: a fixture that the tool can read |
+| `skills/issue-flow-pm/references/collaboration.md` | A pointer after "Same-login sessions", the sentence of row 38 once, and row 85 |
+| `skills/issue-flow-pm/SKILL.md` | The links of the first table |
+| `tests/test_skill_texts.py`, `upstream.lock` | The tests, and the entries of the two new files |
+
+**Tests.** `tests/test_skill_texts.py`, class `PmNotesTest`:
+
+- Each step of the first table has its link, and the target file and heading exist. Each section of `operator-answers.md`
+  has a link from a step. The links inside the new parts have a target.
+- Whole sentences of each new part, in the section where the rule stands.
+- The command that creates a card runs with a fake `hermes` and a fake `gh`: nothing fits, only a `done` card fits, an open
+  card fits, an issue fits, and one of the two lists fails. Only the first two cases create a card.
+- The commands in the new text are exactly the checked ones. `headless-card.md` has no command block, and each command
+  that it names is on a fixed list: refused, or permitted in a card.
+- The rows 58 to 99 show no way around a refused command. A row that is not taken over names the subject of the rule and
+  no command, and each command in these rows is on a fixed list.
+- The new text has no card id, no issue number, no prefix other than `OPS:` and no hidden character.
+- The sentence of row 38 stands once.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a PM session with these texts,
+a PM session of a card, and a release with two cards.
+
+### 12.82 install.sh keeps a changed skill beside the new one and names it
+
+This section extends 12.65, 12.71, 12.73, 12.75 and 12.78. It holds for each run of `install.sh`.
+
+**Causes** (issue #171, findings T1 and T2 of the review of #158, and issue #163):
+
+1. Agents write what they learn into their installed skill, and the curator of Hermes patches skills too. `applied.json` had a checksum
+   for each `SOUL.md` and each guard entry, and only the name for a skill. So a run with another version replaced the folder and deleted
+   the old one, with no message and no copy.
+2. A script of a skill that ran makes a folder `__pycache__`. The comparison counted it. So a folder that nobody changed was replaced too.
+3. An `--uninstall` deleted each skill of the record, also one that was changed. Without the tracked plugin, a second one deleted a folder
+   that the operator had made in between (#163).
+4. Each update sets the toolsets of a role again. The README did not say so.
+
+#### The rule
+
+`install.sh` never deletes a skill folder whose content it did not write itself. It looks at each folder below `<profile>/skills/` that it
+takes away. A folder that counts as changed goes, by one rename, to:
+
+```
+<profile>/replaced-skills/<skill>-<time>/
+```
+
+- `<time>` is the time in UTC, for example `20261226T221530Z`. When the name is there already, `-2`, `-3` and so on follows.
+- Hermes does not load skills from there. No run of `install.sh` removes or changes anything that is in `replaced-skills/`.
+- The new version comes into use, as before. A folder that is equal to the skill of this version is not moved.
+- This holds for `--update`, `--all`, `./install.sh` and each `--uninstall`. It holds for a skill that this version does not have any more, and
+  for a skill of the operator that `--all` or `./install.sh` replaces.
+- When `replaced-skills/` is on another file system than its profile, an install stops before its first write, with the line of 12.65. An uninstall
+  makes no check of file systems, as before.
+
+#### The checksum
+
+A folder is changed when its checksum is not a recorded one. The checksum covers the path, the content and the executable bit of each file:
+
+- Each file gives a list of three texts: its path in the folder, its kind, and the SHA-256 of its content.
+- The kind is `file`, or `exec` when its owner can execute it.
+- A link gives its path, `link`, and the SHA-256 of its target as text. No link is followed, also not one at the place of the folder.
+- Folders with the name `__pycache__` and files with the ending `.pyc` do not count.
+- The checksum is the SHA-256 of the sorted list as JSON without spaces, with each character that is not ASCII as `\uXXXX`.
+- A folder with something that cannot be read, or with a pipe or a device, has no checksum. It counts as changed.
+
+The run compares an installed skill with the one of this version by the same checksum. The comparison of the two plugins does not change.
+
+`applied.json` gets the key `skillSums`, and so does `unfinished`:
+
+```
+"skillSums": {"if-pm": {"issue-flow-pm": "<sha256>", ...}, ...}
+```
+
+- It has the checksum of each skill that the run wrote or found equal. A skill that `--update` keeps for the operator is not in it.
+- `./install.sh` adds its checksums to a file that is there, as 12.75 says for the names.
+- `unfinished.skillSums` has the checksum of each skill that the run is going to write. The top-level key has the older ones, and the new one for a
+  folder that is equal already. When the folder in place has a checksum of `unfinished.skillSums`, the next run takes it over. For its cleanup, that
+  run still knows the older one, because the older folder can be in the build folder of the killed run.
+- A folder that has a recorded checksum is one of issue-flow, also when `skills` does not name it.
+- The name checks are the ones of 12.71. A checksum that is not 64 hexadecimal digits is left out.
+- Beside the tracked plugin, an uninstall keeps `skillSums` as long as it keeps the names (section 12.78). After it, both are `{}`.
+- A profile that is no role any more keeps its checksums.
+
+#### The lines
+
+`--all` and `--update` print one line for each such folder:
+
+```
+OPEN: the skill <skill> of <profile> was changed; the old folder is in <path>
+```
+
+The older runs and each `--uninstall` print this line directly after the line that names the skill:
+
+```
+<profile>: the skill <skill> was changed; the old folder is in <path>
+```
+
+**No checksum is known.** That is so for a skill that the record names without a checksum, and for each skill when there is no `applied.json` or
+one without the key `skills`. Then nobody can say whether the folder was changed. A folder that differs from the skill of this version is moved.
+One line stands for all of them, in every kind of run:
+
+```
+OPEN: it is not known which skills were changed before this run; the old folders are in <Hermes home>/profiles/*/replaced-skills/
+```
+
+- When the record has the key `skills` and does not name the skill, the folder is one of the operator. When `--all` or `./install.sh` replaces it,
+  it has its own line, also in an `applied.json` without `skillSums`.
+- Among the lines `OPEN: ` of `--all` and `--update`, these two kinds come after the skills that are not from issue-flow. The older runs print the
+  one line after the lines of the roles and before the SUMMARY lines. An uninstall prints it after the SUMMARY lines of the roles.
+- `./install.sh` on a machine that never had `--all` makes no `applied.json`. So each new version there moves the folders that differ, with the one line.
+- A dry run prints the lines with the place that the folder would get, and moves nothing. The lines of the older runs and of an uninstall then have
+  `[dry-run] ` in front, but for the line that starts with `OPEN: `.
+- No line has a word of a changed file.
+- `projects.py update` takes the lines into `open` by itself (12.72). Its code does not change.
+
+#### A run that stops halfway
+
+A folder of a skill goes away in these steps. After each one, the folder of the operator is at exactly one place:
+
+| Step | Where the old folder is | What happens after a kill (SIGKILL) |
+|---|---|---|
+| 1. The unfinished record is written | At its place | The next run starts again |
+| 2. A changed folder is renamed to `replaced-skills/` | In `replaced-skills/` | The next run installs the new one |
+| 2. Any other folder is renamed to `old/<profile>/<skill>` in the build folder | In the build folder | The next run looks at it, below |
+| 3. The new folder is renamed to the place | As after step 2 | The next run finds the new one equal |
+| 4. The run looks again at the folder in the build folder | `trash.*` in the build folder, or `replaced-skills/` when it was changed in between | The next run deletes `trash.*` |
+| 5. The other files, the calls of `hermes`, the finished record | As after step 4 | The next run does them again |
+| 6. The build folder is deleted | It has only `trash.*` and files of this version | The next run deletes the rest |
+
+- Step 4 is there because a session can write into its skill between the checksum and the rename.
+- An uninstall, and a skill that is gone, have the same steps without step 3.
+- A run that is ended by another signal between steps 2 and 3 puts the old folder back, also from `replaced-skills/`.
+- **The cleanup.** Each run that is not a dry run looks at `old/<profile>/<skill>` in the build folders of killed runs. A folder with a recorded
+  checksum, or one that is equal to this version, is deleted. Any other one is moved to `replaced-skills/` with its line.
+- The versions before this section used the names `old.<number>` and `gone.<number>`. The run then finds the skill by the `name:` in its `SKILL.md`, and
+  the profile by the skill. When it finds none, or when the profile is gone, it leaves the build folder as it is.
+- `--update` makes this cleanup after its last stop. So a run that says `nothing was changed` moved no folder.
+- When a run is killed after step 2, no line names the folder that it moved. The folder is in `replaced-skills/`.
+- When `./install.sh` is killed between the new folder and its record, the record has the older checksum. A later run with another version then
+  moves that folder with a line, although nobody changed it.
+
+#### A folder that the operator makes after an uninstall (#163)
+
+This is the case without the tracked plugin. A second `--uninstall` does not delete the folder. It is byte for byte in `replaced-skills/`:
+
+- After `--uninstall`, the record still has the names and the checksums. The run prints `<profile>: the skill <skill> was changed; the old folder is in <path>`.
+- After `--all --uninstall`, there is no record. The run prints the one line for all folders.
+
+Beside the tracked plugin, the folder stays at its place (section 12.78).
+
+#### The toolsets
+
+Each update sets the toolsets of a role again (12.65). What the operator switched on or off for a role is set back. A profile of his own keeps its
+toolsets. This section does not change that. The README says it.
+
+#### README
+
+Point 4 has a row for a changed skill and one for the toolsets. Points 2 and 3, the row on a skill with the same name and the install by hand say
+where a changed skill goes.
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home, the fake `hermes` and a Git checkout of its own. The time is fixed.
+
+- `ChangedSkills`: a new file `references/notes.md` in one skill and a changed `SKILL.md` in another one, while a new version changes both. The runs are
+  `--update`, `--all`, `./install.sh`, `--uninstall` and `--all --uninstall`, each with its dry run. The folder byte for byte, the exact lines,
+  the whole record, and no word of a changed file in the output.
+- The same class: a skill that the new version does not have. An unchanged skill with `__pycache__`. A change that the new version makes too. A changed
+  executable bit, a link in the folder, a link at its place, and a pipe.
+- A record without `skillSums` and no record, and the version after it. Two changes with the same time. A file of the operator in
+  `replaced-skills/`, after every kind of run. A folder that is changed between the checksum and the rename. #163 with both runs.
+- `KilledWithAChangedSkill` and its four subclasses: a kill before the first rename of the changed skill and after each later command that changes a
+  file, to the end of the run. One class for each of the five runs. Then the same run again. The text of the operator is at one place, and the
+  record is the one of a clean run. `EndedWithAChangedSkill`: another signal between the two renames.
+- `LeftBuildFolders`: the cleanup in each kind of run, the names of the older versions, a folder without a known place, and an update that stops.
+- `ReplacedSkillOfTheOperator`: `--all` and `./install.sh`, each with a record with and without `skillSums`.
+- The classes from 12.65 on assert the whole new record.
+
+`tests/test_self_update.py`, `WholeWay`: `open` has the line after an update. `tests/test_skill_texts.py`, `ReadmeChangedSkillTest`: the two rows, the
+sentences and the texts of the code.
+
+The plugin version does not change.
 
 ### 12.83 The chats of a project's Discord channel are filed under its Hermes project
 

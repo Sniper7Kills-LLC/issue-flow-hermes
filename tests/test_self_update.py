@@ -267,6 +267,21 @@ class WholeWay(OneRunBase):
         self.assertEqual(self.task(), [("INFO", f"issue-flow {new[:7]} is in use." + RESTART)])
         self.assert_in_use(new)
 
+    def test_a_changed_skill_is_an_open_point(self):
+        """Contract 12.82. The line of install.sh comes into `open`, and no word of the changed file does."""
+        notes = self.profile("if-worker") / "skills" / "issue-flow-worker" / "references" / "notes.md"
+        notes.write_text("the private word quagga\n")
+        new = self.new_commit()
+        self.pull()
+        self.task()
+        self.assert_in_use(new)
+        (folder,) = (self.profile("if-worker") / "replaced-skills").iterdir()
+        self.assertRegex(folder.name, r"\Aissue-flow-worker-\d{8}T\d{6}Z\Z")
+        self.assertEqual((folder / "references" / "notes.md").read_text(), "the private word quagga\n")
+        self.assertEqual(self.stored()["open"],
+                         [f"the skill issue-flow-worker of if-worker was changed; the old folder is in {folder}"])
+        self.assertNotIn("quagga", (self.home / "issue-flow" / "update.json").read_text())
+
     def test_a_pin_keeps_its_commit(self):
         # Hermes checks out the commit without a branch, and writes this record (plugins_cmd_install.py:628-632).
         self.git("-C", str(self.clone), "checkout", "-q", "--detach", self.first)
