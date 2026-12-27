@@ -527,7 +527,8 @@ The plugin `issue-flow-channels` gives a side topic its own conversation. When i
 a project:
 
 - **A mention** of the bot opens a thread with a conversation of its own. The thread does not know what was said in the
-  channel.
+  channel. Discord also makes a role with the name of the bot. A mention of the bot and a mention of that role both open
+  a thread.
 - **A reply** stays in the conversation of the channel, also when it names the bot.
 - **In a thread** the PM answers each message. You do not need to name the bot there.
 - Each new chat of the channel and of its threads is filed under the Hermes project of that project. The project list of

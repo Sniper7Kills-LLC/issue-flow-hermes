@@ -1,8 +1,8 @@
 """issue-flow-channels: two hooks and a command for the Discord channels of the projects.
 
-A mention of the bot starts a thread (contract 12.79). The hook `pre_gateway_dispatch` sees each message before Hermes
-checks who may use the bot. So the hook asks that check itself before it makes a thread. In each other case it returns
-nothing, and Hermes answers as it does without the plugin.
+A mention of the bot or of its role starts a thread (contract 12.79, 12.105). The hook `pre_gateway_dispatch` sees each
+message before Hermes checks who may use the bot. So the hook asks that check itself before it makes a thread. In each
+other case it returns nothing, and Hermes answers as it does without the plugin.
 
 A new chat is filed under the Hermes project of the channel (contract 12.83). The hook `on_session_start` does it for a
 new chat, and the command `hermes issue-flow-file-chat` for one that is there. The gateway writes, never the plugin.
@@ -89,13 +89,22 @@ def names_the_bot(event):
         return False
     if message.type.name == "reply" or event.get_command():
         return False
-    # `mentions` has only persons and bots. A mention of a role or of everyone is not in it.
-    return message.guild.me.id in [named.id for named in message.mentions]
+    # `mentions` has only persons and bots. A mention of a role is in `role_mentions`.
+    return message.guild.me.id in [named.id for named in message.mentions] or bool(roles_of_the_bot(message))
+
+
+def roles_of_the_bot(message):
+    """The ids of the mentioned roles that Discord manages for this bot.
+
+    The list after `@` shows this role and the bot with one name. Only the bot id in the tags of a role names this bot.
+    """
+    bot = message.guild.me.id
+    return [role.id for role in message.role_mentions if role.tags is not None and role.tags.bot_id == bot]
 
 
 def thread_name(message):
-    """The text of the message without the mention of the bot, on one line, as Discord shows it."""
-    bot = message.guild.me.id
+    """The text of the message without the mention of the bot or its role, on one line, as Discord shows it."""
+    bot, own = message.guild.me.id, roles_of_the_bot(message)
 
     def shown(match):
         kind, number, emoji, command = match.groups()
@@ -104,6 +113,8 @@ def thread_name(message):
         if kind == "#":
             return "#channel"           # not each reader may see that channel, and its name can be another project
         if kind == "@&":
+            if int(number) in own:
+                return " "
             return "@" + next((role.name for role in message.role_mentions if role.id == int(number)), "unknown-role")
         if int(number) == bot:
             return " "

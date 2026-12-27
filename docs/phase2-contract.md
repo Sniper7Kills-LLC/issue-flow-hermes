@@ -9739,7 +9739,8 @@ All of this must be true. The hook checks it in this order, and the first "no" e
 
 1. The message is from Discord, in a channel of a server, and not in a thread or a direct message.
 2. It is not from a bot or a webhook, not a reply, and not a slash command.
-3. It names the bot itself. A mention of a role or of everyone does not count.
+3. It names the bot itself, or the role that Discord manages for this bot (section 12.105). A mention of each other role
+   or of everyone does not count.
 4. An entry in `projects.json` of the default home has the channel as `discordChannel`, and its owner is `local` (12.20).
    An entry without `owner` is `local`.
 5. Hermes has the parts that the hook uses (see "When it does not work").
@@ -9798,13 +9799,14 @@ When the answer for the channel is no, the plugin writes no line. Hermes writes 
 
 #### The name of the thread
 
-The name is the text of the message that names the bot, without that mention. White space becomes one space. The name is
+The name is the text of the message that names the bot, without that mention. The mention of the role that Discord manages
+for this bot is left out too (section 12.105). White space becomes one space. The name is
 cut to 80 characters, and a space at its end is taken off. When nothing is left, the name is `Conversation`.
 
 | In the text | In the name |
 |---|---|
 | A mention of another person | `@` and the name that Discord shows, or `@unknown-user` |
-| A mention of a role | `@` and the name of the role, or `@unknown-role` |
+| A mention of a role | `@` and the name of the role, or `@unknown-role`. The role that Discord manages for this bot is left out (section 12.105) |
 | A mention of a channel | `#channel`. Discord hides the name of a channel from a person who may not see it. It can be the name of another project |
 | A link to a channel or a message of Discord | `#channel` |
 | An emoji of a server | `:<name>:` |
@@ -12050,7 +12052,53 @@ Reserved for issue #221. Not built yet.
 
 ### 12.105 A mention of the role of the bot starts a thread, too
 
-Reserved for issue #224. Not built yet.
+Issue #224. It amends section 12.79 at two places: point 3 of the conditions, and the name of the thread.
+
+**Cause.** Discord makes a role for each bot, with the name of the bot. The list after `@` shows the bot and the role. In
+the first use in real Discord, the operator chose the role. The bot answered in the channel, no thread was made, and no
+log line said why. Section 12.79 left out each role. That is right for the roles of persons. The role of the bot names
+only this bot.
+
+**Behaviour.** The plugin is version `0.3.0`.
+
+1. A mention of the role that Discord manages for this bot counts as a mention of the bot.
+2. The plugin knows this role by the bot id in the tags of the role, never by its name.
+3. These mentions do not count: each other role, the role of another bot, `@everyone` and `@here`.
+4. The thread name does not have the mention of this role, as it does not have the mention of the bot.
+5. A message with both mentions makes one thread.
+6. All other conditions of section 12.79 stay. A reply, a message in a thread, a command and a message of a bot start no
+   thread.
+
+No message text and no log line is new.
+
+**The names in discord.py** (read, version 2.7.1, the one of Hermes at commit `4f19896848`):
+
+| Name | Place | What it says |
+|---|---|---|
+| `Message.role_mentions` | `discord/message.py`, `_handle_mention_roles` | The mentioned roles that the cache of the server has |
+| `Role.tags` | `discord/role.py`, `Role` | `None` for most roles |
+| `RoleTags.bot_id` | `discord/role.py`, `RoleTags` | The id of the bot that Discord manages the role for, or `None` |
+
+The plugin compares `role.tags.bot_id` with `message.guild.me.id`. `Role.is_bot_managed()` is true for the role of each
+bot, so it is not enough. `Guild.self_role` (`discord/guild.py`) uses the same comparison, but it gives only one role.
+
+**Limits.**
+
+- A role that the cache of the server does not have is not in `role_mentions`. Then no thread is made, and Hermes answers
+  in the channel as before.
+- Hermes removes only the mention of the bot from the text. So a command after a mention of the role is no command for
+  Hermes. Such a message makes a thread.
+- Hermes drops a message that names another bot and does not name this bot itself
+  (`plugins/platforms/discord/adapter.py`, `_discord_message_admission`). A mention of the role does not change that. The
+  hook does not see the message, so no thread is made and there is no answer.
+
+**Tests.** `tests/test_channels_plugin.py`. The fake role has `id`, `name` and `tags`, as a role of discord.py has.
+
+- `AMentionOfTheRoleOfTheBot`: one thread and one answer in it, one thread for both mentions, the whole thread name, and
+  the name `Conversation`.
+- `NoThread`: a role with the name of the bot, the role of another bot, another role, `@everyone`, `@here`, and a role
+  that is not in the cache. It also has a reply, a message in a thread, a command and a bot, each with the role of the bot.
+- The four tests of `AMentionOfTheRoleOfTheBot` fail on the code before the change.
 
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
