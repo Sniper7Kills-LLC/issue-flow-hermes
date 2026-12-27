@@ -4814,6 +4814,34 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Cancel'); assert.deepEqual(notes(), [])
   }
 
+  // ---- only a value that the page showed counts as seen ----
+  {
+    startTab = 'clients'
+    const h = await loaded()
+    const now = more => ({ clients: [{ ...CLIENTS[0], ...more }, ...CLIENTS.slice(1)] })
+    const save = async more => { await click('Save client'); await reply(h, '/clients/full', now(more)) }
+    const notes = () => findAll('div', n => n.props.role === 'status').map(flat)
+    // The other window changes a field that the operator edits only after the first sentence.
+    await click('Edit', 0); await type('ifp-c-name-acme', 'Mine')
+    await save({ name: 'Theirs', githubOwner: 'their-org' })
+    assert.deepEqual(notes(), ['Another window changed name to Theirs.'])
+    await type('ifp-c-owner-acme', 'my-org')
+    await save({ name: 'Theirs', githubOwner: 'their-org' })
+    assert.deepEqual(writes(h), [], 'the owner of the other window was never named, so nothing is sent')
+    assert.deepEqual(notes(), ['Another window changed GitHub owner to their-org.'])
+    await save({ name: 'Theirs', githubOwner: 'their-org' })
+    assert.deepEqual(writes(h), [['PATCH', '/clients/acme', { name: 'Mine', githubOwner: 'my-org' }]])
+    await reply(h, '/clients/acme', {}); await reply(h, '/clients/full', now({ name: 'Before' }))
+    // The same field changes again after its sentence, and then goes back to the value at the click on `Edit`.
+    await click('Edit', 0); await type('ifp-c-name-acme', 'Mine')
+    await save({ name: 'Theirs' }); assert.deepEqual(notes(), ['Another window changed name to Theirs.'])
+    await save({ name: 'Third' }); assert.deepEqual(notes(), ['Another window changed name to Third.'])
+    await save({ name: 'Before' }); assert.deepEqual(notes(), ['Another window changed name to Before.'])
+    assert.equal(writes(h).length, 1, 'nothing is sent')
+    await save({ name: 'Before' })
+    assert.deepEqual(writes(h)[1], ['PATCH', '/clients/acme', { name: 'Mine' }])
+  }
+
   // ---- the board of another owner ----
   {
     startTab = 'projects'

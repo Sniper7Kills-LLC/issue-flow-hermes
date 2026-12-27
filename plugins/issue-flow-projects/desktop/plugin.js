@@ -3207,18 +3207,19 @@ function ClientRow({ client, settings, categories, api, onChanged }) {
   const { call } = api
   const c = client
   const [f, setF] = useState(clientValues(c))
-  const [opened, setOpened] = useState(f) // the values when the form opened: a field that differs from them was changed
-  const [seen, setSeen] = useState(f) // the values of the registry that the operator knows about
-  const [others, setOthers] = useState([]) // the sentences on the changes of another window
-  const [told, setTold] = useState([]) // the fields that such a sentence has named
+  const [opened, setOpened] = useState(f) // the values when the form opened
+  const [named, setNamed] = useState({}) // the values that a sentence on another window has named, by field
+  const [others, setOthers] = useState([]) // those sentences
   const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const focus = useQuestionFocus(editing ? 'edit' : confirm ? 'remove' : '')
   const set = key => value => setF(old => ({ ...old, [key]: value }))
+  // The values of the registry that the page has shown. A value that no sentence named is not shown, so it is not here.
+  const seen = { ...opened, ...named }
   // A named field is compared with the named value: then the operator can write the value of before over it again.
-  const changed = CLIENT_FIELDS.filter(([key]) => f[key].trim() !== (told.includes(key) ? seen : opened)[key].trim())
+  const changed = CLIENT_FIELDS.filter(([key]) => f[key].trim() !== seen[key].trim())
   const problem = changed.length ? clientProblem(f) : null
   const problemOf = key => (problem && problem.field === key ? problem.text : '')
   const finish = err => {
@@ -3229,9 +3230,8 @@ function ClientRow({ client, settings, categories, api, onChanged }) {
     const values = clientValues(c)
     setF(values)
     setOpened(values)
-    setSeen(values)
+    setNamed({})
     setOthers([])
-    setTold([])
     setEditing(true)
   }
   // Another window can have changed the client since the form opened. So the page reads it first, sends only the changed
@@ -3247,8 +3247,7 @@ function ClientRow({ client, settings, categories, api, onChanged }) {
       const moved = current ? changed.filter(([key]) => current[key] !== seen[key]) : []
       if (moved.length) {
         api.sources.edit('clients', () => list)
-        setSeen(current)
-        setTold(old => [...old, ...moved.map(([key]) => key)])
+        setNamed(old => ({ ...old, ...Object.fromEntries(moved.map(([key]) => [key, current[key]])) }))
         setOthers(moved.map(([key, label]) => 'Another window changed ' + label + ' to ' + (current[key] || 'no value') + '.'))
         setBusy(false)
         return

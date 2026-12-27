@@ -13054,12 +13054,15 @@ A `startedAt` or `createdAt` that is no number gives `age unknown`.
 
 #### `Save client` sends only what the operator changed
 
-A changed field is one that differs from the value at the click on `Edit`. Spaces at both ends do not count. A field that the sentence below named is
-a changed field when it differs from the named value, so the operator can write the old value again. `Save client` is disabled without a changed
-field.
+The operator has seen a value of a field only when the page has shown it to him: at the click on `Edit`, or in the sentence below. The seen value
+of a field is the value of its last sentence, or without a sentence the value at the click on `Edit`. A value that the page has read, but has not
+named, is not seen.
+
+A changed field is one that differs from its seen value. Spaces at both ends do not count. So the operator can write the value at the click on
+`Edit` over a named value. `Save client` is disabled without a changed field.
 
 1. `Save client` reads `GET /clients/full` first. When the read fails, the form shows the reason and sends nothing.
-2. When a changed field has another value in this answer than at the click on `Edit`, the page sends nothing. It says this for each such field:
+2. When a changed field has another value in this answer than its seen value, the page sends nothing. It says this for each such field:
 
 ```
 Another window changed <field> to <value>.
@@ -13067,8 +13070,13 @@ Another window changed <field> to <value>.
 
 `<field>` is `name`, `GitHub owner`, `Discord category` or `data directory`. `<value>` is the new value, or `no value`.
 
-3. The next click on `Save client` reads again. It sends when no changed field has a value that the operator has not seen.
+3. The next click on `Save client` reads again. It sends when each changed field has its seen value in the answer.
 4. `PATCH /clients/{slug}` holds only the changed fields. An empty field is null.
+
+So another window can change a named field once more. The page then names the new value and sends nothing. It does the same when the other window
+sets the field back to the value at the click on `Edit`: the last sentence named another value, so the page says
+`Another window changed <field> to <value>.` with the old value. A field that the operator edits only after a sentence on another field is
+compared with its value at the click on `Edit`.
 
 A change of another window between the read and the `PATCH` is not seen. The `PATCH` then writes only the changed fields. The route does not change.
 
@@ -13093,6 +13101,8 @@ driver gives each host node an element with a focus, as much of the DOM as the p
   while the focus is elsewhere leaves it there.
 - A date as text and a card without a date show `age unknown`.
 - Only a changed field is sent. A field that both changed gives the sentence, and the next `Save client` sends it.
+- A field that the operator edits after the sentence on another field gives its own sentence. A named field that changes again, or goes back to
+  the value at the click on `Edit`, gives a new sentence.
 - The board of another owner is not shown, and the page reads the projects again.
 - The older cases `clients` and `settingsFail` changed: `Save client` reads first and sends three fields, and `Retry` takes the place of
   `Try again`.
