@@ -289,7 +289,8 @@ Sub-agents **report**; only the PM files. On all verdicts collected:
    `batch-review` and stricter, request a **human approving review** and do not merge
    without it. Before the merge, look for an open pull request from dev to live and its hold.
    While dev is on hold, do not merge into dev (`../issue-flow-pm/SKILL.md`, Stage C2 step 5).
-   Then: CI green, threads resolved → merge. CI failure caused by the new
+   Then: CI green, threads resolved → merge. Without CI, and when CI never ran, the local gate of
+   Stage C2 step 3 there takes the place of CI. CI failure caused by the new
    tests → send it back to a scribe re-run, then **push again** and wait for CI on the new
    head. A scribe card ends `done` and takes no message, so a re-run is a new scribe card
    (`--round <k+1>`) with `base: <remote>/review/<RUN_ID>`, launched once the branch is
@@ -367,6 +368,7 @@ deliverables PR exists, so list each routed repair as recorded only.
   are written to the standard; steps, excerpts, paths and quoted criteria stay verbatim.
 - **Deliverables land via PR** (docs + tests → one standalone CI-run PR to dev),
   through the normal merge gate. Never push directly to dev/live; never merge red.
+  The *Hard rules* of the PM skill have the one exception, for a CI that never ran.
 - **Caps are loud.** Flow cap, degraded browser, skipped areas — always in the digest
   and summary issue, never silent.
 - **The review ends with the handoff** — confirm (or, if pre-authorized, launch)

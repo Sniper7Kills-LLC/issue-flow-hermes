@@ -11358,7 +11358,7 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | S, Stage C2 step 1 | "Push an empty commit **without** the skip token to make CI run" | "In a repository with CI, push an empty commit **without** the skip token to make CI run". The sentences on a repository without CI add: "It runs on the head that merges." |
 | S, Stage C1 step 4b | "Then, **if the batch PR for this integration branch is already open**" | Before it: "In a repository without CI, push no trigger commit. The suite runs on the head that merges (C2 step 3). The rest of this step is for a repository with CI only." |
 | S, Stage C1 step 4b, the first case | "**More members still in flight** (any member of this batch is `status:in-progress`/`status:in-review`, or a worker is running): do **not** push a trigger commit yet." | "**The batch has an open member**: push **no** trigger commit yet." The definition follows. A member in `status:ready` or `status:awaiting-review` is open, too |
-| S, Stage C1 step 4b, the second case | "**This was the last member**: push a fresh trigger commit now" | "**The batch is complete with this merge**: push a fresh trigger commit now." The rest of the old sentence is now three sentences |
+| S, Stage C1 step 4b, the second case | "**This was the last member**: push a fresh trigger commit now" | "**The batch is complete with this merge**: push a fresh trigger commit now." The rest of the old sentence is now three sentences. Section 12.97 puts the quick tests before the push, here and in the next row |
 | `batching.md`, sub-merge gate checklist, point 3b | "re-anchor the watch **when this is the last member**, and otherwise leave the branch CI-free" | "**When the batch is complete with this merge**, push a fresh subject-only trigger commit." Then: "While the batch has an open member (SKILL.md Stage C1 step 4b), leave the branch CI-free." |
 | `batching.md`, sub-merge gate checklist, point 3b | "**If the batch PR is already open**" | Before it: "In a repository without CI, push no trigger commit (point 2 of the batch checklist). The rest of this point is for a repository with CI only." |
 | `batching.md`, batch gate checklist, points 2 and 4 | "Trigger CI: the last commit likely carries `[skip ci]`, so push an empty commit without it" and "the re-trigger after the merge re-runs CI" | Both have the limit "In a repository with CI". Point 2 starts with the case without CI |
@@ -12677,8 +12677,9 @@ The plugin version does not change: 12.91 raised it for this epic.
 
 ### 12.97 The rules that the PM run of 2026-12-27 lacked
 
-Issue #211. This section extends 12.29, 12.30, 12.48, 12.60, 12.87, 12.89 and 12.103. It is text of the PM skill, of the
-worker skill and of `references/forge.md` only. No script and no plugin changes, and the plugin version does not change.
+Issue #211. This section extends 12.29, 12.30, 12.41, 12.48, 12.60, 12.87, 12.89 and 12.103. It is text of the PM skill, of the
+worker skill and of `references/forge.md`. `project-review` and `spec-to-issues` get one or two sentences. No script and no
+plugin changes, and the plugin version does not change.
 
 **Readers:** each PM session, and everyone, because this repository is public; must not see: names of machines, people,
 customers, channels or projects of the owner. The new text has none of them.
@@ -12732,6 +12733,8 @@ are in `skills/issue-flow-pm/references/`.
   goes back in a rework round.
 - The issue of rule 6 and the joined issue of rule 8 hold demands that are accepted already. The filing gate does not bind
   them, and they do not count as `filed`.
+- After a criterion moved away under rule 6, each check of the member runs again. `cards.py merge` refuses a check with
+  a criterion that is not `met`, and two checks with a different number of criteria.
 - The joined issue of rule 8 is a new member. Its rounds and its escalation count from zero. The two old issues close.
 - In a session of a card, no browser runs. So the PM there uses the case without a browser.
 
@@ -12784,10 +12787,18 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | `collaboration.md`, the exception for acceptance criteria | "Quote them in a brief, on a card and in a verdict" | The same, and a changed criterion in a comment or in the issue that takes it over |
 | S, Stage C1 step 1c, a new acceptance | "send the card back with `cards.py rework`, because the text changed." | The same, and leftover 13 |
 | S, Stage C1 step 4b | "push a fresh trigger commit now." | "first run the quick tests (C2, before step 1). Then push a fresh trigger commit." |
+| `batching.md`, sub-merge gate checklist, point 3b | "push a fresh subject-only trigger commit." | "first run [the quick tests](#the-quick-tests-come-first). Then push a fresh subject-only trigger commit." |
+| S, Stage C1 step 1c, "What a failed check leads to" | "So does one that the checker could not run." | The same, and: "When you cannot run it either, the point on that case below holds." |
+| S, Stage C1 step 1c and "Escalation to the strong tier" | A criterion that stays `unclear` was escalated | "Do not escalate for a proof that nobody here can run either." |
+| S, Stage A step 3 | Each resolved blocker gave `status:ready` | The same, and: "A member that waited for the result of a proof gets `status:in-review` instead" |
+| S, Stage C1, `blocked` | A CI that never ran gave `status:blocked`, as an external service | "A standalone pull request whose CI never ran is not blocked: go on with "Standalone/hotfix" below." |
+| S, "Hard rules", the rule on the spec. `skills/spec-to-issues/SKILL.md` | "features advance to `status: built` as they close" and "when its last issue closes" | "at the gate of the batch that closes its last issue" |
+| `deploy.md`, "Recovery note" | Each deploy without a success comment and without an open hotfix was classified again | The same, but not a deploy with a comment `needs human input:` |
+| `skills/project-review/SKILL.md`, Phase 4 step 3 and the hard rules | "CI green, threads resolved → merge" and "never merge red" | The same, and the exception of leftover 7 |
 | S, Stage C2, the stack | "Run the suite once, on the top branch." | Before it: "Run the quick tests on the top branch." |
 | S, "Escalation to the strong tier" | "There are two triggers, and no others:" | The same, and the look of rules 5 and 8 before each one |
 
-The sentences of 12.29, 12.30, 12.48, 12.60, 12.87, 12.89 and 12.103 on these points name this section.
+The sentences of 12.29, 12.30, 12.41, 12.48, 12.60, 12.87, 12.89 and 12.103 on these points name this section.
 
 **The words of 12.66.** The new text gives no order to change a file that tells agents how to work, and it names no such
 file.

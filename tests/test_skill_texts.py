@@ -965,7 +965,8 @@ class PmRunRulesTest(TextCase):
             "failed check leads to*.",
             "one of three cases applies. Look again at *What a failed check leads to*: "
             "- When a new check of the same commit is enough, run that check. Then do not "
-            "escalate. "
+            "escalate. A proof that nobody here can run is no reason to escalate either. It has "
+            "its own point below. "
             "- When it is not enough and the rules allow a **second rework round**, start that "
             "round. "
             "- When it is not enough and the rules allow no second round, escalate the issue to "
@@ -1179,8 +1180,9 @@ class PmRunRulesTest(TextCase):
         ])
         self.assert_rules(self.reference(
             "batching.md", "## Sub-merge gate checklist (PM, per member — Stage C1)"), [
-            "**When the batch is complete with this merge**, push a fresh subject-only trigger "
-            "commit. Then re-anchor the watch. While the batch has an open member (SKILL.md Stage "
+            "**When the batch is complete with this merge**, first run [the quick tests]"
+            "(#the-quick-tests-come-first). Then push a fresh subject-only trigger commit. "
+            "Then re-anchor the watch. While the batch has an open member (SKILL.md Stage "
             "C1 step 4b), leave the branch CI-free.",
         ])
         self.assert_rules(between(self.gate, "   **The trigger holds only until the next push.**",
@@ -1729,6 +1731,41 @@ class PmRunRules2Test(TextCase):
             "directly after it."])
         self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
             "For a rework after a new acceptance, set `status:in-review`."])
+
+    def test_a_proof_that_nobody_can_run_leads_to_no_escalation(self):
+        self.assert_rules(self.check, [
+            "A proof that nobody here can run is no reason to escalate either. It has its own point "
+            "below.",
+            "When you cannot run it either, the point on that case below holds."])
+        self.assert_rules(self.skill, [
+            "Do not escalate for a proof that nobody here can run either.",
+            "A member that waited for the result of a proof gets `status:in-review` instead"])
+
+    def test_both_checks_run_again_when_a_criterion_leaves_the_member(self):
+        # `cards.py merge` refuses two checks with a different number of criteria.
+        self.assert_rules(self.reference("criteria.md", "## A proof that cannot run here"), [
+            "Archive the card of each old check. Then check the rest of the member again at the same "
+            "commit.",
+            "With two checks, run both again."])
+
+    def test_a_ci_that_never_ran_has_one_next_step_in_each_file(self):
+        self.assert_rules(self.skill, [
+            "A standalone pull request whose CI never ran is not blocked: go on with "
+            "\"Standalone/hotfix\" below."])
+        self.assert_rules(read("project-review/SKILL.md"), [
+            "Without CI, and when CI never ran, the local gate of Stage C2 step 3 there takes the "
+            "place of CI.",
+            "The *Hard rules* of the PM skill have the one exception, for a CI that never ran."])
+
+    def test_the_other_files_follow_the_leftovers_1_and_6(self):
+        self.assert_rules(read("spec-to-issues/SKILL.md"), [
+            "The PM moves a feature to `built` at the gate of the batch that closes its last issue."])
+        self.assert_rules(self.skill, [
+            "A feature advances to `status: built` at the gate of the batch that closes its last "
+            "issue."])
+        self.assert_rules(self.reference("deploy.md", "## Recovery note"), [
+            "A deploy with a comment `needs human input:` is none of these: SKILL.md Phase 0 step 12 "
+            "has its step."])
 
     def test_the_contract_has_one_row_for_each_rule_and_each_leftover(self):
         rules = between(self.contract, "**Behaviour.**", "**Exact texts.**")

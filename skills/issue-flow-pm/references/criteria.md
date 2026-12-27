@@ -171,7 +171,9 @@ with an issue of its own:
 - Take the criterion out of the member. Its issue names the new one.
 - Name the step under "not run" on the batch pull request. Without a batch, use the pull request of the
   issue.
-- Check the rest of the member again at the same commit. A verdict that met the rest stays.
+- Archive the card of each old check. Then check the rest of the member again at the same commit.
+- With two checks, run both again. `cards.py merge` refuses two checks with a different number of
+  criteria. So no old verdict stays here.
 
 The demand stays open in the new issue, so this does not make the criterion narrower. The filing gate
 does not bind that issue, and it does not count as `filed`. When the result shows the demand, close the
@@ -192,8 +194,9 @@ without a text. Then an audit of that kind runs before the next repair:
 - Write the brief of the `issue-flow-auditor` runbook. `repo` is that checkout, and `recentWork` is the
   member with its criteria.
 - Its `conventions` are: `Report only faults of this kind: <kind>. Report each place.`
-- For the card, use points 3 and 4 of [The audit of the parts](batching.md#the-audit-of-the-parts), with
-  a `<slug>` of its own.
+- Launch the card as in point 3 of [The audit of the parts](batching.md#the-audit-of-the-parts), with a
+  `<slug>` of its own.
+- Read the verdict with `cards.py verify-verdict --card <id>`.
 - Remove the checkout with `git worktree remove .worktrees/audit_<n>`.
 - Put each finding that breaks the failed criterion into the findings for the worker.
 - Put each other finding through the filing gate.
@@ -214,7 +217,8 @@ you set `status:blocked`:
 - Create one new issue with the criteria of both. Its rounds and its escalation count from zero.
 - Plan it as a new member of the batch, with an addendum to the cross-check (SKILL.md, Stage B step 4).
   The plan names both old branches and what to take from each.
-- Stop the cards of the two old issues (SKILL.md, Stage A0 step 3).
+- Stop the cards of the two old issues (SKILL.md, Stage A0 step 3). In a session of a card, leave these
+  cards. Name them in the result.
 - Close their pull requests.
 - Close the two old issues with `forge.py close <n> --reason not-planned --body-file <file>`. The
   comment names the new issue.

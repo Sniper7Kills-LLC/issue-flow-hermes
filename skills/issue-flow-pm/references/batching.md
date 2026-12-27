@@ -245,8 +245,11 @@ request has no gate. Everything else in the flow is unchanged.
 
    **If the batch PR is already open**, the sub-merge
    replaced the head the batch gate was watching. **When the batch is complete with this
-   merge**, push a fresh subject-only trigger commit. Then re-anchor the watch. While the batch
-   has an open member (SKILL.md Stage C1 step 4b), leave the branch CI-free. The gate (step 2
+   merge**, first run [the quick tests](#the-quick-tests-come-first). Then push a fresh subject-only
+   trigger commit. Then re-anchor the watch. While the batch
+   has an open member (SKILL.md Stage C1 step 4b), leave the branch CI-free.
+
+   The gate (step 2
    of the batch checklist) then re-triggers once on the final head. A trigger per late member
    burns one full run each, which is the cost the batch model exists to avoid.
 4. When `cards.py merge` fails, read its message, repair the cause, and run the same command
@@ -417,7 +420,10 @@ An example is a heading that is gone because its member is parked.
   A conflict there is the conflict of SKILL.md Stage C2 step 4: do that step first.
 - Run the quick tests there yourself. They need no child, because their output is short.
 - When one is red, start no suite and push no trigger. A fix worker repairs it (SKILL.md Stage C2 step 3).
-- Run them again on each new head, before its suite or its trigger.
+- Before the first trigger, no batch PR is open. A comment that such a step puts on the batch PR then
+  goes on the tracking issue.
+- Run them again on each new head, before its suite or its trigger. After a fix before the first
+  trigger, go on with SKILL.md Stage C2 step 1.
 
 When the project has no test that takes seconds, start with the suite.
 

@@ -336,6 +336,7 @@ into the same routing as a deploy failure: a hotfix issue, or a comment that ask
 
 Phase 0 state recovery re-adopts deploys: check for any recently merged PR into the
 deploy branch whose deployment was never confirmed (no success comment, no open hotfix).
+A deploy with a comment `needs human input:` is none of these: SKILL.md Phase 0 step 12 has its step.
 For each, run the status command once (or list the deploy workflow's runs for that SHA):
 already terminal → react to it now via the table above; still in flight → launch a watch
 for that SHA and carry on.

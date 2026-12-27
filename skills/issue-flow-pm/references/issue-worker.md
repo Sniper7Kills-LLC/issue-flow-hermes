@@ -211,8 +211,8 @@ only the missing steps. After a standalone merge, look at the epic of the issue,
 **A member that comes back for the second or the third time has one more step.** It comes before the
 next repair, the escalation or `status:blocked`. See SKILL.md C1 step 1c.
 
-SKILL.md C1 step 1 says which threads count. In a repository with no CI, `localChecks` takes the place of
-provider CI, also when `ci: run`.
+SKILL.md C1 step 1 says which threads count. In a repository with no CI, read `localChecks` also when
+`ci: run`. It does not replace the suite run of the PM (SKILL.md C1, "Standalone/hotfix").
 
 **On every verdict, read `notesForPM`** — it carries findings the worker neither filed nor
 repaired, and it is the only place they exist. Put each one through the filing gate: a
