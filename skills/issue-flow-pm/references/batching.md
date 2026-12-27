@@ -239,11 +239,11 @@ request has no gate. Everything else in the flow is unchanged.
    the batch checklist). The rest of this point is for a repository with CI only.
 
    **If the batch PR is already open**, the sub-merge
-   replaced the head the batch gate was watching: push a fresh subject-only trigger commit
-   and re-anchor the watch **when this is the last member**, and otherwise leave the branch
-   CI-free and let the gate (step 2 of the batch checklist) re-trigger once on the final
-   head — a trigger per late member burns one full run each, which is the cost the batch
-   model exists to avoid (SKILL.md Stage C1 step 4b).
+   replaced the head the batch gate was watching. **When the batch is complete with this
+   merge**, push a fresh subject-only trigger commit. Then re-anchor the watch. While the batch
+   has an open member (SKILL.md Stage C1 step 4b), leave the branch CI-free. The gate (step 2
+   of the batch checklist) then re-triggers once on the final head. A trigger per late member
+   burns one full run each, which is the cost the batch model exists to avoid.
 4. When `cards.py merge` fails, read its message, repair the cause, and run the same command
    again: it does only the missing steps. Then tick the tracking checklist; launch any
    sequenced successor. Anything sent
@@ -294,9 +294,9 @@ Batch complete = every member `status:batched` or terminally parked.
    — and only then call it a runner or workflow problem, which a re-push does not fix.
 
    A later push replaces the head that the trigger started. The sub-merge of a late member also
-   brings the token in again (sub-merge step 3), so no run starts. While a member is not merged
-   or parked yet, push no new trigger (sub-merge step 3b). **In a repository with CI, push one after
-   the last member, and again after each later push.**
+   brings the token in again (sub-merge step 3), so no run starts. While the batch has an open
+   member (SKILL.md Stage C1 step 4b), push no new trigger. **When the batch is complete, push one
+   in a repository with CI, and again after each later push.**
 3. **Batch review**, for each batch with the work of more than one member. One subagent
    reviews the whole batch diff for cross-member integration problems:
 
@@ -350,8 +350,8 @@ Batch complete = every member `status:batched` or terminally parked.
    open pull request has it as its base).
 8. Close members: automatic via `Closes #` **only when dev is the default branch**;
    otherwise close each manually with a comment linking the batch PR. When the tracking
-   issue is a `type:batch` issue, close it. An epic closes only when its last child is closed and
-   no criterion waits for a real machine.
+   issue is a `type:batch` issue, close it. When the last child of an epic is closed and no
+   criterion waits for a real machine, close the epic. Before that, it stays open.
 
    An epic with a criterion that only a real machine can show stays open. When Stage D uses the
    epic, first wait until Stage D has verified the deploy. An epic with `status:deploy-failed`

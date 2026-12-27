@@ -1049,8 +1049,9 @@ class PmRunRulesTest(TextCase):
 
     def test_40_an_epic_with_open_steps_on_a_real_machine_stays_open(self):
         self.assert_rules(between(self.gate, "6. **Close member issues.**", "7. "), [
-            "When the tracking issue is a `type:batch` issue, close it. An epic closes only when "
-            "its last child is closed and no criterion waits for a real machine (below).",
+            "When the tracking issue is a `type:batch` issue, close it. When the last child of an "
+            "epic is closed and no criterion waits for a real machine (below), close the epic. "
+            "Before that, it stays open.",
             "**An epic with a criterion that only a real machine can show stays open.** When Stage "
             "D uses the epic, first wait until Stage D has verified the deploy. An epic with "
             "`status:deploy-failed` keeps that label. Give each other such epic `status:blocked`. "
@@ -1066,8 +1067,9 @@ class PmRunRulesTest(TextCase):
             "The epic closes when its children do, except as Stage C2 step 6 says.",
         ])
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
-            "When the tracking issue is a `type:batch` issue, close it. An epic closes only when "
-            "its last child is closed and no criterion waits for a real machine.",
+            "When the tracking issue is a `type:batch` issue, close it. When the last child of an "
+            "epic is closed and no criterion waits for a real machine, close the epic. Before "
+            "that, it stays open.",
             "An epic with a criterion that only a real machine can show stays open. When Stage D "
             "uses the epic, first wait until Stage D has verified the deploy. An epic with "
             "`status:deploy-failed` keeps that label. Give each other such epic `status:blocked`.",
@@ -1127,26 +1129,44 @@ class PmRunRulesTest(TextCase):
                 self.assertNotRegex(read(f"issue-flow-pm/{name}"),
                                     r"(?i)one exception is a member|is the one exception")
 
-    def test_41_a_late_member_gets_no_trigger_while_another_one_is_in_flight(self):
-        # Stage C1 step 4b has this rule. The batch gate must not demand a trigger for each push.
+    def test_41_a_late_member_gets_no_trigger_while_the_batch_has_an_open_member(self):
+        # One definition of an open member holds at each place. It is the one of Stage C2.
+        self.assert_rules(self.skill, [
+            "A batch is complete when every member is `status:batched` **or** terminally parked "
+            "(`blocked`/`needs-feedback`).",
+        ])
         self.assert_rules(between(self.skill, "  4b. ", "  5. "), [
-            "do **not** push a trigger commit yet.",
+            "- **The batch has an open member**: push **no** trigger commit yet. An open member is "
+            "neither `status:batched` nor parked with `status:blocked` or `status:needs-feedback`.",
+            "- **The batch is complete with this merge**: push a fresh trigger commit now. Give it "
+            "a subject only, and no body. Before the push, verify it with the check in C2 step 1. "
+            "After the push, re-anchor the CI watch to the new head SHA.",
+        ])
+        self.assert_rules(self.reference(
+            "batching.md", "## Sub-merge gate checklist (PM, per member — Stage C1)"), [
+            "**When the batch is complete with this merge**, push a fresh subject-only trigger "
+            "commit. Then re-anchor the watch. While the batch has an open member (SKILL.md Stage "
+            "C1 step 4b), leave the branch CI-free.",
         ])
         self.assert_rules(between(self.gate, "   **The trigger holds only until the next push.**",
                                   "   **On `no-run-registered`"), [
-            "While a member is not merged or parked yet, push no new trigger (C1 step 4b).",
-            "**In a repository with CI, push one after the last member, and again after each later "
-            "push.**",
+            "While the batch has an open member (C1 step 4b), push no new trigger.",
+            "**When the batch is complete, push one in a repository with CI, and again after each "
+            "later push.**",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
-            "While a member is not merged or parked yet, push no new trigger (sub-merge step 3b).",
-            "**In a repository with CI, push one after the last member, and again after each later "
-            "push.**",
+            "While the batch has an open member (SKILL.md Stage C1 step 4b), push no new trigger.",
+            "**When the batch is complete, push one in a repository with CI, and again after each "
+            "later push.**",
         ])
         for name in ("SKILL.md", "references/batching.md"):
             with self.subTest(file=name):
-                self.assertNotIn("after every later push", flat(read(f"issue-flow-pm/{name}")))
+                text = flat(read(f"issue-flow-pm/{name}"))
+                self.assertNotIn("after every later push", text)
+                self.assertNotRegex(text, r"(?i)more members still in flight|"
+                                          r"this (is|was) the last member|after the last member|"
+                                          r"not merged or parked yet")
 
     def test_41_a_repository_without_ci_gets_no_trigger(self):
         # Each order to push a trigger names the limit. Without CI, the suite run is the gate.
@@ -1550,7 +1570,7 @@ class FailedCheckTest(TextCase):
             "say `met` runs again, also on the same commit.",
             "When the new text demands more than the old one, run both checks again. When it "
             "demands less, a verdict that met the stricter text stays.",
-            "**Make a criterion narrower after a verdict only in three cases.** No worker can "
+            "**In three cases only, make a criterion narrower after a verdict.** No worker can "
             "build it as written. It would break something. Or it is wider than the rule of the "
             "issue that it tests. The reason stands on the issue and in the digest.",
             "When the rule demands a behavior that the code just does not have, never narrow the "
@@ -1598,7 +1618,7 @@ class FailedCheckTest(TextCase):
         self.assert_rules(between(self.skill, "# Hard rules", "- **A deploy is done"), [
             "disputed makes it a product question. Stage C1 steps 1b and 1c have the exceptions.",
             "When a new check of the same commit is not enough, a failed criteria check gets one "
-            "rework round. A second one comes only for one small named gap (Stage C1 step 1c). "
+            "rework round. For one small named gap only, a second one follows (Stage C1 step 1c). "
             "Both come before the escalation.",
         ])
         self.assert_rules(between(self.worker, "## How the PM reacts", "## Why this"), [
