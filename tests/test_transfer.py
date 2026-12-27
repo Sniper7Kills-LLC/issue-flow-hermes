@@ -6,11 +6,13 @@ of the fake `hermes`. The repositories are real, and their `origin` is a local b
 connection.
 """
 
+import contextlib
 import json
 import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -19,13 +21,14 @@ from types import SimpleNamespace
 from unittest import mock
 
 try:
-    from tests.test_projects import CHANNEL, CHANNEL2, FIX, SCRIPT, Base, load_module
+    from tests.test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, load_module
 except ImportError:
-    from test_projects import CHANNEL, CHANNEL2, FIX, SCRIPT, Base, load_module
+    from test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, load_module
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
 HELD = {"kanban.review_dispatch": False}    # both machines keep a card in `review` (contract 12.44)
+IGNORES = {**HELD, "discord.ignored_channels": CHANNEL}      # after a machine gave the project away (contract 12.88)
 AGAIN = "; run the same command again to continue\n"
 UNSAVED = "source: no saved SSH machine 'laptop' on this host; its status cannot be read here"
 OPEN = ["t_a", "t_b", "t_c"]
@@ -48,6 +51,7 @@ class TransferBase(Base):
         (self.box.home / "profiles" / "if-pm").mkdir(parents=True)
         (self.box.home / "issue-flow").mkdir()
         shutil.copy(SCRIPT, self.box.home / "issue-flow" / "projects.py")
+        self.no_channel = False
         self.ssh_log = self.tmp / "ssh.log"
         remote_bin = self.tmp / "remote-bin"
         remote_bin.mkdir()
@@ -179,11 +183,18 @@ class TransferBase(Base):
 
     def expected(self, **changes):
         ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
-        return dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
-                     "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
-                     "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN},
-                     "gateway": {"source": GATEWAY, "target": GATEWAY},
-                     "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
+        out = dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
+                    "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
+                    "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN},
+                    "gateway": {"source": GATEWAY, "target": GATEWAY},
+                    "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
+        # No machine here has a token. So the target says that it did not describe the channel
+        # (12.84 and 12.88). The source says its warning about the owner after that.
+        if not self.no_channel:
+            warnings = out["warnings"]
+            place = next((n for n, text in enumerate(warnings) if text.startswith("source: no saved")), len(warnings))
+            out["warnings"] = [*warnings[:place], f"target: {NO_TOKEN}", *warnings[place:]]
+        return out
 
     def assert_moved(self, *others):
         """The whole end state of a transfer. A run after a failure must give the same one.
@@ -191,12 +202,12 @@ class TransferBase(Base):
         `others` are the branches that `origin` gets next to `issue/5-x`."""
         stored = {"slug": "widgets", "client": "acme", "board": "if-widgets",
                   "forge": {"type": "gitea", "owner": "acme", "repo": "widgets"},
-                  "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+                  "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}", "hermesProject": "p_fake"}
         local = {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}"}
-        # the source: the entry and the board stay, the three channel writes are gone
-        self.assertEqual(self.entry(self.source), dict(stored, path=str(self.repo), owner=self.name))
+        # the source: the entry and the board stay, the three channel writes are gone, and the channel is ignored (12.88)
+        self.assertEqual(self.entry(self.source), dict(stored, path=str(self.repo), owner=self.name, discordIgnored=True))
         self.assertEqual((self.source.home / "config.yaml").read_text(), "discord:\n  channel_prompts: {}\n")
-        self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), HELD)
+        self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), IGNORES)
         self.assertEqual(json.loads((self.repo / LOCAL).read_text()), dict(local, owner=self.name))
         self.assertFalse(self.board(self.source)["archived"])
         self.assertEqual(self.comments(self.source), {card: [moved(self.name)] for card in OPEN})
@@ -221,10 +232,10 @@ class TransferBase(Base):
     def board(self, side):
         return json.loads(side.state.read_text())["boards"]["if-widgets"]
 
-    def had_before(self, **changes):
+    def had_before(self, channel=CHANNEL, **changes):
         """The target had the project before, and gave it to the source."""
         self.on(self.target, "add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin),
-                "--discord-channel", CHANNEL)
+                "--discord-channel", channel)
         self.on(self.target, "set", "--slug", "widgets", "--owner", "elsewhere")
         if changes:
             self.set_entry(self.target, **changes)
@@ -235,6 +246,23 @@ class TransferTo(TransferBase):
         self.begin("to")
         self.assertEqual(self.transfer(), self.expected())
         self.assert_moved()
+
+    def test_the_message_of_the_channel_goes_with_the_project(self):
+        """Contract 12.84: the target keeps `discordGuide`, so it posts no second message."""
+        guide = {"message": "500000000000000001", "topic": "a topic"}
+        for had_it in (False, True):
+            with self.subTest(had_it=had_it):
+                self.setUp()
+                if had_it:
+                    self.begin("to")
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "thebeast")
+                    self.had_before()
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "local")
+                else:
+                    self.begin("to")
+                self.set_entry(self.source, discordGuide=guide)
+                self.transfer()
+                self.assertEqual(guide, self.entry(self.target)["discordGuide"])
 
     def test_a_second_run_changes_nothing(self):
         self.begin("to")
@@ -277,7 +305,7 @@ class TransferTo(TransferBase):
 
     def test_an_old_entry_gets_the_channel_and_the_notify_target_of_the_source(self):
         self.begin("to")
-        self.had_before(discordChannel=CHANNEL2, notifyTarget=None, client="old")
+        self.had_before(CHANNEL2, notifyTarget=None, client="old")
         self.transfer()
         self.assert_moved()
 
@@ -310,6 +338,7 @@ class TransferTo(TransferBase):
     def test_a_project_without_a_channel_has_no_gateway_object(self):
         self.begin("to")
         self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+        self.no_channel = True
         self.assertEqual(self.transfer(), self.expected(
             gateway={"source": None, "target": None},
             target={"path": str(self.copy), "board": "if-widgets",
@@ -325,7 +354,8 @@ class TransferTo(TransferBase):
         self.begin("to")
         self.had_before()
         out = self.transfer("--dest", str(self.tmp / "chosen"))
-        self.assertEqual(out["warnings"], [f"target: the project is at {self.copy} already; --dest was not used"])
+        self.assertEqual(out["warnings"], [f"target: the project is at {self.copy} already; --dest was not used",
+                                           f"target: {NO_TOKEN}"])
         self.assertFalse((self.tmp / "chosen").exists())
         self.assert_moved()
 
@@ -355,6 +385,109 @@ class TransferTo(TransferBase):
             self.assertEqual(module.url_without_user(url), sent)
 
 
+EARLIER = ("target: 1 chat was in the channel of widgets before. It is not filed. When they belong to widgets, run: "
+           "projects.py discord file-chats --slug widgets")
+
+
+class ComesBack(TransferBase):
+    """Contract 12.88: the target had the project before."""
+
+    def begin_with_discord(self, way):
+        self.begin(way)
+        self.had_before()
+        self.discord = FakeDiscord()
+        self.addCleanup(self.discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+        # An entry from before there was a key `hermesProject`.
+        file = self.target.home / "issue-flow" / "projects.json"
+        data = json.loads(file.read_text())
+        del data["projects"][0]["hermesProject"]
+        file.write_text(json.dumps(data))
+        self.db = self.target.home / "profiles" / "if-pm" / "state.db"
+        with contextlib.closing(sqlite3.connect(str(self.db))) as con, con:
+            con.execute("CREATE TABLE sessions (id TEXT, source TEXT, chat_id TEXT, origin_json TEXT, project_id TEXT, "
+                        "started_at REAL)")
+            con.executemany("INSERT INTO sessions VALUES (?, 'discord', ?, NULL, ?, ?)",
+                            [("a", CHANNEL, None, 1), ("b", CHANNEL, "p_other", 2), ("c", CHANNEL2, None, 3)])
+
+    def filed(self):
+        with contextlib.closing(sqlite3.connect(str(self.db))) as con:
+            return dict(con.execute("SELECT id, project_id FROM sessions"))
+
+    def test_the_target_gets_the_key_files_the_chats_and_describes_the_channel(self):
+        for way in ("to", "from"):
+            with self.subTest(way=way):
+                self.setUp()
+                self.begin_with_discord(way)
+                out = self.transfer()
+                self.assertEqual([] if way == "to" else [UNSAVED], out["warnings"])
+                topic = "widgets (acme): the PM of this project answers here. Name the bot and write your question to start a thread."
+                guide = {"message": "500000000000000001", "topic": topic}
+                entry = self.entry(self.target)
+                self.assertEqual(("local", "p_fake", guide),
+                                 (entry["owner"], entry["hermesProject"], entry["discordGuide"]))
+                self.assertNotIn("discordIgnored", entry)
+                self.assertEqual({"a": "p_fake", "b": "p_other", "c": None}, self.filed())
+                channel = f"/channels/{CHANNEL}"
+                self.assertEqual([("GET", channel), ("PATCH", channel), ("POST", f"{channel}/messages"),
+                                  ("PUT", f"{channel}/messages/pins/{guide['message']}")],
+                                 [(method, path) for method, path, _ in self.discord.calls()])
+                self.assertEqual(topic, self.discord.topics[CHANNEL])
+
+    def test_each_failure_is_a_warning(self):
+        self.begin_with_discord("to")
+        self.edit_state(self.target, projects={}, fail=["project create"])
+        self.discord.script[("GET", f"/channels/{CHANNEL}")] = [(500, {}, {})]
+        self.assertEqual(["target: no Hermes project was made: boom",
+                          "target: the Hermes project of widgets was not found in the profile if-pm; its chats are not filed",
+                          "target: the topic of the channel of widgets was not set: 500"], self.transfer()["warnings"])
+        self.assertEqual("local", self.entry(self.target)["owner"])
+        self.assertNotIn("hermesProject", self.entry(self.target))
+        # The same command again completes it. It files no chat: the project is of this machine already.
+        self.edit_state(self.target, fail=[])
+        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual(("p_fake", None), (self.entry(self.target)["hermesProject"], self.filed()["a"]))
+
+    def test_a_chat_that_cannot_be_filed_is_a_warning(self):
+        self.begin_with_discord("to")
+        self.edit_state(self.target, chats={"a": "not_found"})
+        self.assertEqual(["target: 1 chat was not filed: not_found."], self.transfer()["warnings"])
+
+    def test_a_channel_that_is_new_on_the_target_gets_no_chat_filed(self):
+        """The chats there can be of another project, also when a run before this one added the entry."""
+        self.begin_with_discord("to")
+        self.set_entry(self.target, discordChannel=CHANNEL2)
+        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual({"a": None, "b": "p_other", "c": None}, self.filed())
+
+        self.setUp()
+        self.begin_with_discord("to")
+        file = self.target.home / "issue-flow" / "projects.json"
+        file.write_text(json.dumps({"version": 1, "projects": []}))
+        self.edit_state(self.source, fail=["comment t_b"])
+        self.fails(*self.args)
+        self.edit_state(self.source, fail=[])
+        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual({"a": None, "b": "p_other", "c": None}, self.filed())
+
+    def test_a_channel_that_the_operator_of_the_source_ignores_stays_in_the_list(self):
+        self.begin("to")
+        file = self.source.home / "fake-config.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "discord.ignored_channels": f"{CHANNEL},111"}))
+        entry = self.entry(self.source)
+        self.transfer()
+        self.assertEqual({**entry, "owner": "thebeast"}, self.entry(self.source))
+        self.assertEqual({**HELD, "discord.ignored_channels": f"{CHANNEL},111"}, json.loads(file.read_text()))
+
+    def test_a_target_with_another_channel_ignores_the_old_one_no_more(self):
+        self.begin("to")
+        self.had_before(CHANNEL2)
+        file = self.target.home / "fake-config.json"
+        self.assertEqual({**HELD, "discord.ignored_channels": CHANNEL2}, json.loads(file.read_text()))
+        self.transfer()
+        self.assert_moved()
+
+
 class TransferFrom(TransferBase):
     def test_moves_the_project_without_an_entry_here(self):
         self.begin("from")
@@ -373,7 +506,7 @@ class TransferFrom(TransferBase):
         self.args = self.args[:-2]
         self.name = os.uname().nodename.split(".")[0].lower()
         out = self.transfer()
-        self.assertEqual(out["warnings"], [UNSAVED.replace("laptop", self.name)])
+        self.assertEqual(out["warnings"], [f"target: {NO_TOKEN}", UNSAVED.replace("laptop", self.name)])
         self.assert_moved()
 
     def test_the_short_host_name(self):
@@ -387,7 +520,7 @@ class TransferFrom(TransferBase):
         out = self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
         self.assertEqual((out["pushed"], out["commented"], out["left"]["cards"]), ([], [], []))
         self.assertEqual((self.entry(self.here)["owner"], self.entry(self.box)["owner"]), ("local", "laptop"))
-        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), HELD)
+        self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), IGNORES)
         self.assertEqual(json.loads((self.here.home / "fake-config.json").read_text())
                          ["discord.free_response_channels"], CHANNEL)
 
@@ -1051,7 +1184,8 @@ class LeftBehind(TransferBase):
         out = self.transfer()
         self.assertEqual(out["left"]["dirty"],
                          [{"worktree": str(self.repo), "files": [f"f{number:02}" for number in range(50)]}])
-        self.assertEqual(out["warnings"], [f"source: {self.repo} has 51 changed files; the list holds the first 50"])
+        self.assertEqual(out["warnings"], [f"source: {self.repo} has 51 changed files; the list holds the first 50",
+                                           f"target: {NO_TOKEN}"])
 
     def test_a_worktree_whose_folder_is_gone_is_left_out(self):
         self.begin("to")

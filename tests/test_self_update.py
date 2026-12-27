@@ -282,6 +282,51 @@ class WholeWay(OneRunBase):
                          [f"the skill issue-flow-worker of if-worker was changed; the old folder is in {folder}"])
         self.assertNotIn("quagga", (self.home / "issue-flow" / "update.json").read_text())
 
+    def test_a_run_that_fails_after_it_moved_a_changed_skill(self):
+        """Contract 12.90. The result of the failed run and the one of the next good run name the folder."""
+        notes = self.profile("if-worker") / "skills" / "issue-flow-worker" / "references" / "notes.md"
+        notes.write_text("the private word quagga\n")
+        new = self.new_commit()
+        self.pull()
+        (self.profile("if-pm") / "fake-tools").unlink()
+        self.env["FAKE_TOOLS_FAIL"] = "1"
+        ((level, line),) = self.task()
+        (folder,) = (self.profile("if-worker") / "replaced-skills").iterdir()
+        point = f"the skill issue-flow-worker of if-worker was changed; the old folder is in {folder}"
+        sentence = f" 1 point needs a person: {point}."
+        message = (f"issue-flow {new[:7]} is not completely in place: install.sh: the files are in place, but a call of hermes "
+                   "failed. Run it again. Restart the gateway: the Python files of a plugin changed; run projects.py update again")
+        self.assertEqual((level, line), ("WARNING", f"projects.py: {message}.{sentence}"))
+        stored = self.stored()
+        self.assertEqual((stored["state"], stored["message"], stored["open"]), ("failed", message, [point]))
+        del self.env["FAKE_TOOLS_FAIL"]
+        self.assertEqual(self.task(), [("INFO", f"issue-flow {new[:7]} is in use." + RESTART + sentence)])
+        self.assert_in_use(new)
+        self.assertEqual((self.stored()["state"], self.stored()["open"]), ("applied", [point]))
+        self.new_commit()
+        self.pull()
+        self.task()
+        self.assertEqual((self.stored()["state"], self.stored()["open"]), ("applied", []))
+
+    def test_the_plugin_for_the_discord_channels(self):
+        """Contract 12.85. Changed Python of the enabled plugin asks for the restart. Without it, the point is open."""
+        rel = "plugins/issue-flow-channels/__init__.py"
+        for lists, restart, points in (
+                ({"enabled": ["issue-flow-channels"]}, RESTART, []),
+                ({}, "", ["the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat "
+                          "is filed; run: hermes -p if-pm plugins enable issue-flow-channels"])):
+            with self.subTest(lists=lists):
+                self.set_plugins(**lists)
+                self.edit(rel, "\n# The next version.\n")
+                new = self.commit()
+                self.pull()
+                self.task()
+                stored = self.stored()
+                self.assertTrue(stored["message"].startswith(f"issue-flow {new[:7]} is in use." + restart), stored["message"])
+                self.assertEqual((stored["open"], RESTART in stored["message"]), (points, bool(restart)))
+                self.assertEqual((self.profile("if-pm") / rel).read_bytes(), (self.repo / rel).read_bytes())
+                self.assertEqual(self.task()[0][1].count(RESTART), 0)
+
     def test_a_pin_keeps_its_commit(self):
         # Hermes checks out the commit without a branch, and writes this record (plugins_cmd_install.py:628-632).
         self.git("-C", str(self.clone), "checkout", "-q", "--detach", self.first)
