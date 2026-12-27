@@ -273,7 +273,9 @@ Batch complete = every member `status:batched` or terminally parked.
 
    In a repository with CI, trigger it. The last commit likely carries `[skip ci]`. So push an
    empty commit without it, from a worktree of the integration branch:
-   `git commit --allow-empty -m "ci: run full suite for batch #<n>"`. **One `-m`, subject only, no body:** both
+   `git commit --allow-empty -m "ci: run full suite for batch #<n>"`.
+
+   **One `-m`, subject only, no body:** both
    providers match the token anywhere in the message, body included, so a body that
    *explains* the token suppresses the run just as well as one that uses it. Verify
    before pushing — `git log -1 --format='%s%n%b' | grep -ciE 'skip|no ci' || true` must
