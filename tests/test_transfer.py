@@ -1473,6 +1473,7 @@ class MoveBase(TransferBase):
 
 class MoveState(MoveBase):
     def test_the_file_before_each_step_and_after_a_success(self):
+        """`release` runs here for a move to box, and `take` for a move from box. Both keep the file (contract 12.109)."""
         for _ in self.both_ways():
             seen, code, out, err = self.watched()
             self.assertEqual((code, err), (0, ""))
@@ -1819,6 +1820,24 @@ class TransferStatus(MoveBase):
         self.assertEqual(self.fails("transfer-status", "--slug", "widgets"),
                          f"projects.py: the state of the move {self.move_file()} is not a JSON object\n")
 
+    def test_a_state_that_cannot_be_reached_is_an_error(self):
+        """Contract 12.109: only a file that is not there gives `none`."""
+        self.begin("to")
+        path = self.move_file()
+        path.parent.mkdir()
+        path.write_text(json.dumps(self.state_of("take", "target", "failed", "The whole reason.")))
+        self.addCleanup(path.parent.chmod, 0o700)
+        for place, mode in ((path.parent, 0o400), (path.parent, 0o000), (path, 0o000)):
+            with self.subTest(place=place.name, mode=oct(mode)):
+                usual = place.stat().st_mode & 0o777
+                place.chmod(mode)
+                try:
+                    err = self.fails("transfer-status", "--slug", "widgets")
+                finally:
+                    place.chmod(usual)
+                self.assertEqual(err, f"projects.py: cannot read the state of the move {path}: "
+                                      f"[Errno 13] Permission denied: '{path}'\n")
+
 
 class LastMoveOfTheProject(MoveBase):
     """Contract 12.106: the state file is of one project, and `remove` deletes it."""
@@ -1945,6 +1964,164 @@ class LastMoveOfTheProject(MoveBase):
         self.move_file().write_text(json.dumps({**stored, "key": "0" * 16}))
         shutil.rmtree(self.repo)
         self.assertEqual(self.status()["state"], "failed")
+
+
+class StepsOfTheOtherMachine(MoveBase):
+    """Contract 12.109: `take` and `release` through `transfer-step` delete the state of the last move here."""
+
+    UNDELETED = "the state of the last move could not be deleted: Permission denied"
+
+    def setUp(self):
+        super().setUp()
+        self.begin("to")
+
+    def step(self, name):
+        """Run one step here, as the other machine does. Gives the process."""
+        requests = {
+            "inspect": {"side": "source", "target": "thebeast"}, "push": {}, "release": {"target": "thebeast"},
+            "take": {"origin": str(self.origin), "dest": None, "keep": False, "project": {
+                "client": "acme", "board": "if-widgets", "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}}}
+        return self.cli("transfer-step", name, "--request", json.dumps({"slug": "widgets", **requests[name]}))
+
+    def output(self, name, *warnings):
+        """The whole output of the first `take` or `release` here."""
+        if name == "release":
+            return {"commented": OPEN, "gateway": GATEWAY, "warnings": [*warnings]}
+        return {"target": {"path": str(self.repo), "board": "if-widgets", "created": {"clone": False, "board": False}},
+                "gateway": None, "warnings": [NO_TOKEN, *warnings]}
+
+    def succeeds(self, name, *warnings):
+        r = self.step(name)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(json.loads(r.stdout), self.output(name, *warnings))
+        self.assertEqual(self.entry(self.here)["owner"], "local" if name == "take" else "thebeast")
+
+    def store(self, state="failed"):
+        """The state file of an earlier move of this machine. `running` without a lock is a process that has ended."""
+        ends = {"running": ("take", "target"), "done": ("release", "source", "done", None, self.expected())}
+        stored = {**self.state_of(*ends.get(state, ("take", "target", state, "The whole reason."))),
+                  "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z", "key": self.key(), "run": "0" * 16}
+        self.move_file().parent.mkdir(exist_ok=True)
+        self.move_file().write_text(json.dumps(stored))
+        return self.move_file().read_bytes()
+
+    def test_they_delete_the_state_in_each_state(self):
+        for name in ("take", "release"):
+            for state in ("failed", "stopped", "done", "running"):
+                with self.subTest(step=name, state=state):
+                    self.setUp()
+                    self.store(state)
+                    self.succeeds(name)
+                    self.assertFalse(self.move_file().exists())
+                    self.assertEqual(self.status(), {"slug": "widgets", "state": "none"})
+
+    def test_without_a_state_they_have_no_warning_and_make_no_lock(self):
+        for name in ("take", "release"):
+            self.succeeds(name)
+            self.assertFalse((self.here.home / "issue-flow" / "transfer-widgets.lock").exists())
+
+    def test_the_other_steps_and_a_step_that_fails_keep_the_state(self):
+        before = self.store()
+        for name in ("inspect", "push"):
+            self.assertEqual(self.step(name).returncode, 0)
+            self.assertEqual(self.move_file().read_bytes(), before)
+        self.edit_state(self.here, fail=["comment t_b"])
+        self.assertEqual(self.step("release").returncode, 1)
+        self.assertEqual(self.move_file().read_bytes(), before)
+        self.edit_state(self.here, fail=["boards create"], boards={})
+        self.assertEqual(self.step("take").returncode, 1)
+        self.assertEqual(self.move_file().read_bytes(), before)
+
+    def test_a_move_that_runs_here_keeps_its_state(self):
+        first = self.begin_move()
+        before = self.move_file().read_bytes()
+        self.succeeds("take")
+        self.assertEqual(self.move_file().read_bytes(), before)
+        self.go.write_text("")
+        out, err = first.communicate(timeout=120)
+        self.assertEqual((first.returncode, err, json.loads(out)), (0, "", self.expected()))
+        self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=self.expected()))
+
+    def test_release_keeps_the_state_of_a_move_that_runs_here(self):
+        before, lock = self.store("running"), self.here.home / "issue-flow" / "transfer-widgets.lock"
+        with open(lock, "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self.succeeds("release")
+            self.assertEqual(self.move_file().read_bytes(), before)
+
+    def test_a_reader_of_the_state_does_not_keep_it(self):
+        self.store()
+        with open(self.here.home / "issue-flow" / "transfer-widgets.lock", "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_SH)
+            self.succeeds("release")
+        self.assertFalse(self.move_file().exists())
+
+    def test_a_move_that_starts_during_the_delete_waits_for_it(self):
+        """The new move must not lose its file, and it must not be refused."""
+        self.store()
+        module, seen = load_module(), []
+        forget = module.forget_move
+
+        def look(home, slug):
+            with open(module.move_lock_path(home, slug)) as handle:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)      # so `transfer_lock` tries again
+            seen.append(slug)
+            return forget(home, slug)
+
+        with mock.patch.object(module, "forget_move", look):
+            self.assertEqual(module.forget_ended_move(self.here.home, "widgets"), [])
+        self.assertEqual((seen, self.move_file().exists()), (["widgets"], False))
+
+    def test_a_state_that_cannot_be_deleted_is_a_warning(self):
+        """With 0400 and 0000 the step cannot even look at the file. That is not the same as no file."""
+        for name in ("take", "release"):
+            for mode in (0o500, 0o400, 0o000):
+                with self.subTest(step=name, mode=oct(mode)):
+                    self.setUp()
+                    before, folder = self.store(), self.move_file().parent
+                    self.addCleanup(folder.chmod, 0o700)
+                    folder.chmod(mode)
+                    try:
+                        self.succeeds(name, self.UNDELETED)
+                    finally:
+                        folder.chmod(0o700)
+                    self.assertEqual(self.move_file().read_bytes(), before)
+
+    def test_a_file_in_the_place_of_the_folder_is_no_state(self):
+        self.move_file().parent.write_text("a file is in the place of the folder")
+        for name in ("take", "release"):
+            self.succeeds(name)
+            self.assertFalse((self.here.home / "issue-flow" / "transfer-widgets.lock").exists())
+        self.assertEqual(self.status(), {"slug": "widgets", "state": "none"})
+
+    def test_the_machine_that_calls_shows_the_warning_with_the_side(self):
+        """The older state is on box, and this machine calls the move."""
+        folder = self.box.home / "issue-flow" / "transfers"
+        folder.mkdir()
+        (folder / "widgets.json").write_text("{}")
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        expected = self.expected()
+        expected["warnings"].append(f"target: {self.UNDELETED}")
+        self.assertEqual(self.transfer(), expected)
+
+    def test_a_state_that_goes_away_during_a_look_is_none(self):
+        self.store("running")
+        module, none = load_module(), {"slug": "widgets", "state": "none"}
+        look = SimpleNamespace(slug="widgets")
+        (self.here.home / "issue-flow" / "transfer-widgets.lock").write_text("")
+        with mock.patch.object(module, "read_move", side_effect=[json.loads(self.move_file().read_text()), None]):
+            self.assertEqual(module.cmd_transfer_status(self.here.home, look), none)
+        read = module.read_json_object
+
+        def late(path, what):
+            path.unlink()
+            return read(path, what)
+
+        with mock.patch.object(module, "read_json_object", late):
+            self.assertIsNone(module.read_move(self.here.home, "widgets"))
 
 
 class ContinueKeepsTheOptions(MoveBase):

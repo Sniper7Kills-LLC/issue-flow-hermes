@@ -2644,7 +2644,7 @@ projects.py: step take failed on the target machine: <reason>; run the same comm
 projects.py: step release failed on the source machine: <reason>; run the same command again to continue
 ```
 
-The warnings of this section, next to those of `add` and `set` and the one of section 12.91:
+The warnings of this section, next to those of `add` and `set` and the ones of sections 12.91 and 12.109:
 
 ```
 source: <worktree> has 51 changed files; the list holds the first 50
@@ -11911,7 +11911,8 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
  "message": null, "result": null, "key": "3871802dcb404b62", "dest": null, "as": null, "run": "9f86d081884c7d65"}
 ```
 
-- `key`, `dest`, `as` and `run` are of section 12.106. `remove` deletes the file.
+- `key`, `dest`, `as` and `run` are of section 12.106. `remove` deletes the file. So do the steps `take` and `release` of a later move that the other
+  machine calls (section 12.109).
 - The move writes the file before each step and at its end, with a temporary file and a rename. `inspect` runs on both sides, so it
   has two writes: first with the side `source`, then with the side `target`.
 - `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `take` or `release`. `side` is `source` or `target`.
@@ -11979,6 +11980,8 @@ A state file that is no JSON object is exit 1:
 ```
 projects.py: the state of the move <path> is not a JSON object
 ```
+
+A state file that cannot be read or reached is exit 1, too (section 12.109).
 
 #### `machine-projects --machine M`
 
@@ -12589,7 +12592,8 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
 | 15 | the same | `<M>` does not count as owner, `<N>` does | `<M> does not count as owner now. <N> does.` with the control `It runs on <N>`. No usual control |
 | 16 | the same | `<M>` does not count as owner, and no other machine that answered does | `<M> does not count as owner now, and no machine that answered does. No PM works on this project.` and `To name this machine, run here: projects.py set --slug <slug> --owner local`. No usual control |
 | 17 | running, each direction | any | as rows 3 and 4 |
-| 18 | `inspect`, `push`, `take` in from `<M>`, failed or stopped | any | the report with the text of 12.92 for the step. After `Close`, as rows 13 to 16 |
+| 18 | `inspect`, `push`, `take` in from `<M>`, failed or stopped | `<M>` counts as owner, or is silent | the report with the text of 12.92 for the step. After `Close`, as rows 13 and 14 |
+| 18a | the same | `<M>` does not count as owner | the steps and the message of the report with `Close`, without `Continue` and without `The project still runs on <M>` (12.109). Below it, the sentences and controls of row 15 or 16 |
 | 19 | `release` out to `<M>`, stopped | any | `The project runs on <M>. The report of the move was lost.`, `Restart the gateway of this machine.` and `Restart the gateway of <M>.`, until `Close`. The process ended after it wrote the owner |
 | 20 | `done`, to `<M>` | any | the success of 12.92 with `Finished at <at>.`, until `Close` |
 | 21 | each other failed or stopped move, and `done` to another machine | any | no report. Then as rows 13 to 16 |
@@ -12620,9 +12624,9 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 | 1, 2, 5, 6, 6a, 8, 10, 12 | `Move to another machine` | `inspect_source` here accepts the owner `local`. `saved_machine` finds the machine, because the choice has only saved ones |
 | 13, 14, and 18 to 21 with the answers of 13 or 14 | `Bring to this machine` | `inspect_source` on `<M>` accepts the owner `local` there. The rows 15 and 16 do not have the control: there it can refuse the owner or find no project |
 | 2, 6, and each other row with T2 | `It runs here` | `inspect_source` on `<M>` accepts the owner `local`. `inspect_target` does not look at the owner here when `<M>` did not give the project away. So both can count as owner |
-| 2, 6, 15, each other row with T2, and 18, 19 and 21 with the answers of 15 | `It runs on <M>` | `change_owner` accepts each owner, and `cmd_set` does not call `need_owner` for `--owner`. `refuse_during_move` finds no move, because the rows 3, 4 and 17 have no control |
+| 2, 6, 15, each other row with T2, and 18a, 19 and 21 with the answers of 15 | `It runs on <M>` | `change_owner` accepts each owner, and `cmd_set` does not call `need_owner` for `--owner`. `refuse_during_move` finds no move, because the rows 3, 4 and 17 have no control |
 | 5, 6, 6a, 8, 9, 10 out | `Continue` | `inspect_source` here accepts the owner `local`, and `inspect_target` accepts an entry of the same repository and board |
-| 5, 6, 6a, 7, 9, 10, 18 in | `Continue` | `inspect_source` on `<M>` accepts the owner `local`, and also this machine as the owner. The second case is a move that gave the project away already. In row 18 the owner here is still `<M>`. So `Continue` works there when `<M>` counts as owner. When `<M>` says that it does not, `projects.py` refuses, and the page shows the refusal whole |
+| 5, 6, 6a, 7, 9, 10, 18 in | `Continue` | `inspect_source` on `<M>` accepts the owner `local`, and also this machine as the owner. The second case is a move that gave the project away already. In row 18 the owner here is still `<M>`. So `Continue` works there when `<M>` counts as owner. When `<M>` says that it does not, the row is 18a and has no `Continue`. When `<M>` is silent and does not count as owner, `projects.py` refuses, and the page shows the refusal whole |
 
 `saved_machine` refuses `Continue` when the machine is not saved any more. The page still offers it (point 9), because the refusal says what to do.
 
@@ -12637,7 +12641,7 @@ No row offers a control that `projects.py` refuses in each case. These checks of
 `tests/test_projects_plugin.py` `DesktopHalf.test_stub_sdk_run` runs the page in Node with the fake SDK. The block "Contract 12.96" of
 `tests/fixtures/projects/desktop/driver.mjs` has a small backend. Each case sets the registry, the state file and the answers of the machines.
 
-- **The table:** each row from 1 to 22 and 6a, with each direction, step, state and answer that the row names. A case compares all sentences and
+- **The table:** each row from 1 to 22, 6a and 18a, with each direction, step, state and answer that the row names. A case compares all sentences and
   controls of the table on the page, so no other one is there. It does the same after `Close` and `Show it`. The test also compares the rows of
   the driver with the rows of this section.
 - **The age of an answer:** an answer `owned: false` from before a stop in `release`, held back until after it. The page saw the stop, or finds it
@@ -13136,7 +13140,8 @@ When that read fails, the row shows the refusal at `inspect`, and the next `Cont
 version has no `dest` and no `as`, so nothing is lost. When another window starts a run after the read, the POST takes no option of that run.
 
 - A run that goes on is shown with its steps. A report that another window closed stays closed (12.96, rule 3), and the row has `The move stopped. Show it`.
-- When the state is `none` now, the project of the report was removed. The report goes away, and with it the sentence of row 6a.
+- When the state is `none` now, the project of the report was removed, or the other machine moved it later (12.109). The report goes away, and with it
+  the sentence of row 6a.
 - The report of a `Continue` that was refused or lost keeps the `run` that this `Continue` belongs to. So it is a report with a run,
   and the next `Continue` sends `"continue": true` and the same `run` again. When another window started another run, that `Continue` sends nothing, as above.
   Without a `run` it is as the report of a refused `Confirm`.
@@ -13304,4 +13309,108 @@ The version of `issue-flow-projects` does not change: 12.91 raised it for this e
 
 ### 12.109 An old failure of a move goes away after a later move
 
-Reserved for issue #237. Not built yet.
+Issue #237, from the review of PR #234 (findings V1 and V3). It extends 12.91, 12.96 and 12.106. Where it differs from them, this section holds.
+`<M>` is a saved SSH machine.
+
+The operator reads the page. No text of this section gives a token.
+
+**Causes:**
+
+1. The state file of a move is on the machine that called it. A move that the other machine calls did not change that file. So an old `failed`
+   stayed after the project went to `<M>` and came back. Row 8 of 12.96 showed the old report, and its `Continue` moved the project to `<M>` again
+   without a preview.
+2. Row 18 of 12.96 did not look at the answer of `<M>`. After a return trip from `<M>` that failed, the report said `The project still runs on <M>`
+   also when `<M>` had just answered that it does not count as owner. `projects.py` refused the `Continue` of that report.
+
+#### A step of the other machine deletes the state file
+
+Only the other machine calls `transfer-step`. When its step `take` or `release` has succeeded on this machine, the command deletes the state file of
+the last move of the project here. The step has written the owner before that. `transfer-status` then gives `{"slug": S, "state": "none"}`.
+
+- The state in the file does not matter: `failed`, `stopped`, `done`, or `running` of a process that has ended.
+- `inspect` and `push` keep the file. So does a step that fails.
+- A move that runs on this machine keeps its file. The command asks for the lock of 12.91 as a shared lock and does not wait. When a move has the
+  lock, the command leaves the file and gives no warning.
+- A move that starts during the delete waits for it, as for a reader. So it is not refused, and it does not lose its own file.
+- `take` and `release` of a move that this machine calls do not go through `transfer-step`. They keep the file.
+- Without a state file the command makes no lock file.
+- Only the version on this machine counts. The other machine can have an older one.
+
+When the file cannot be deleted, the step succeeds with exit 0. Its `warnings` has the text of 12.106 as the last one:
+
+```
+the state of the last move could not be deleted: <reason>
+```
+
+The machine that called the move shows it with the side in front, as each warning of a step (12.23): `source: ` or `target: `.
+
+`transfer --continue --run <run>` for a run whose file is gone is refused with the text of 12.106. It moves nothing:
+
+```
+another move of <slug> ran in the meantime, so nothing was moved
+```
+
+A failure without a later move keeps its report and its `Continue`.
+
+The file can go away while `transfer-status` reads it. The command then gives `none`, and no error.
+
+#### A state file that cannot be reached is not a missing one
+
+The folder `transfers/` can have a mode, for example 0400, that hides the file from the command. `Path.exists` gives False for such a file, as for
+a missing one. So the commands do not use it. There is no state file only when the system says that the file or its folder does not exist, or that a
+part of the path is no folder. Each other error is an error:
+
+- `take` and `release` through `transfer-step` succeed and give the warning above. The file stays.
+- `transfer-status` ends with exit 1. Before, it gave `none`. The text is the one that a file gives which cannot be read:
+
+```
+projects.py: cannot read the state of the move <path>: <error of the system>
+```
+
+- A move goes on without the stored state, as for each file that cannot be read. With `--continue --run` it is refused with the text above,
+  because it cannot see that the file is of that run.
+
+For the page this is a read that failed (12.96, point 6), with the status 500 of 12.91. A row with no known state says `The state of the last move is
+not known.`, and its usual control stays. Each machine is silent for that row. A known state stays. `Confirm` and `Continue` send nothing and say
+`The state of the last move is not known, so nothing was sent.` The page does not change for this.
+
+The commands do not look for the lock file before they open it, so nothing changes there.
+
+#### A report does not name an owner that denies it
+
+Row 18 of 12.96 is now two rows. Row 18 is for a machine `<M>` that counts as owner or is silent. Its texts and controls stay.
+
+Row 18a is for a machine `<M>` that does not count as owner. The report has only these parts, for `inspect`, `push` and `take`:
+
+- the four steps with their states
+- the message of the move
+- `Close`
+
+It has no `Continue`, no text of 12.92 for the step, and no `There is no way back from here. To undo a finished move, move the project again.`
+Below the report are the sentences and the controls of row 15 or 16. After `Close` they stay, with `The move stopped. Show it`.
+
+#### Tests
+
+No test opens a connection.
+
+- `tests/test_projects.py` `LaterMoveOfTheOtherMachine` has two homes, and each one calls the other:
+  - A move fails in `take`. The other machine takes the project with `--from` and gives it back with `--to`. The state here is `none` after each
+    of the two moves. `--continue --run` with the older run gives the whole text above and changes no file on either machine.
+  - A failure in `take` without a later move keeps its state, and `--continue --run` ends the move.
+- `tests/test_transfer.py` `StepsOfTheOtherMachine`:
+  - `take` and `release` delete the file in each of the four states. The test compares the whole output.
+  - `inspect`, `push` and a step that fails keep the file. Without a file there is no warning and no lock file.
+  - A move that runs here keeps its file and goes to its end. A reader of the state does not keep the file. A move that starts during the delete
+    can wait for it.
+  - A file that cannot be deleted gives the exact warning, and the step succeeds. The folder has the modes 0500, 0400 and 0000. The machine that
+    calls shows the warning with the side.
+  - A file in the place of the folder is no state: no warning and no lock file.
+  - A file that goes away during a look gives `none`.
+- `tests/test_transfer.py` `TransferStatus`: a folder with the modes 0400 and 0000, and a file with the mode 0000, give the exact error.
+- `tests/test_transfer.py` `MoveState` reads the file before each step and after the end of a move that this machine calls, in both directions. So
+  `take` and `release` here keep it.
+- `DesktopHalf`: the cases of the rows 18 and 18a in the table of 12.96, in `tests/fixtures/projects/desktop/driver.mjs`. For row 18a they compare the
+  whole report for `inspect`, `push` and `take`, failed and stopped, with the sentences of row 15 and with those of row 16. They do it again after
+  `Close` and `Show it`.
+
+The version of `issue-flow-projects` does not change here.
