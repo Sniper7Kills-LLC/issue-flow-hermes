@@ -7520,14 +7520,30 @@ def by_hand_since(home, stored):
     return full_commit(record.get("commit")) is not None and ended > at
 
 
+IN_BETWEEN = ("waiting", "stopped", "failed")
+
+
+def points_of(value):
+    return [point for point in value if isinstance(point, str)] if isinstance(value, list) else []
+
+
 def last_open(home, stored):
     """The open points of the last `applied` in `update.json`. A result in between has them in `openBefore`.
 
     After a run by hand there are none: its lines `OPEN: ` were in the terminal of the operator (contract 12.72)."""
-    points = stored.get("openBefore") or stored.get("open")
-    if not isinstance(points, list) or by_hand_since(home, stored):
+    if by_hand_since(home, stored):
         return []
-    return [point for point in points if isinstance(point, str)]
+    return points_of(stored.get("openBefore") or (None if stored.get("state") in IN_BETWEEN else stored.get("open")))
+
+
+def failed_open(home, stored):
+    """The open points of the failed runs since the last run that ended well. A result in between has them in `open`
+    (contract 12.90)."""
+    return points_of(stored.get("open")) if stored.get("state") in IN_BETWEEN and not by_hand_since(home, stored) else []
+
+
+def each_once(points):
+    return list(dict.fromkeys(points))
 
 
 def with_open(message, points):
@@ -7542,23 +7558,26 @@ def save_update(home, state, commit, message, restart=False, points=()):
     """Write `update.json`, but not for a `waiting` that says the same as before."""
     path = home / "issue-flow" / "update.json"
     before, at = read_quiet(path), now()
-    if state == "waiting" and (before.get("state"), before.get("message")) == (state, message):
+    if (state == "waiting" and (before.get("state"), before.get("message")) == (state, message)
+            and before.get("open", []) == list(points)):
         return
     since = before.get("restartSince")
     data = {"version": 1, "at": at, "state": state, "checkout": commit, "message": message,
             "restartSince": at if restart else since if isinstance(since, str) else None, "open": list(points)}
     # The version before can come back into use. Its open points are then true again.
-    if state in ("waiting", "stopped", "failed") and last_open(home, before):
+    if state in IN_BETWEEN and last_open(home, before):
         data["openBefore"] = last_open(home, before)
     data.update({key: before[key] for key in ("told", "toTell") if key in before})
     write_json_atomic(path, data)
 
 
 def update_result(home, state, commit, message, restart=False, points=()):
-    message = with_open(message, points)
+    points = each_once(points)
+    if state not in IN_BETWEEN:         # the page shows the message of these three beside the points
+        message = with_open(message, points)
     save_update(home, state, commit, message, restart, points)
     return {"state": state, "applied": applied_commit(home), "checkout": commit, "restart": restart,
-            "message": message, "open": list(points)}
+            "message": message, "open": points}
 
 
 class UpdateFailure(ProjectsError):
@@ -7569,16 +7588,17 @@ class UpdateFailure(ProjectsError):
         self.commit = commit
 
 
-def update_failure(home, commit, message):
-    """Store the failure, and return the error to raise."""
-    save_update(home, "failed", commit, message)
-    return UpdateFailure(message, commit)
+def update_failure(home, commit, message, points):
+    """Store the failure, and return the error to raise. Only its text for the terminal has the open points."""
+    points = each_once(points)
+    save_update(home, "failed", commit, message, points=points)
+    return UpdateFailure(with_open(message + ".", points) if points else message, commit)
 
 
-def waiting_result(home, commit, busy):
+def waiting_result(home, commit, busy, points):
     short = commit[:7]
     return update_result(home, "waiting", commit, CARD_RUNS.format(short, busy["card"], busy["board"])
-                         if busy["card"] else BOARD_UNREAD.format(short, busy["board"]))
+                         if busy["card"] else BOARD_UNREAD.format(short, busy["board"]), points=points)
 
 
 def run_installer(home):
@@ -7707,29 +7727,38 @@ def bring_into_use(home):
     commit, folder = checkout_commit(home), tracked_folder(home)
     if is_uninstalled(home):
         return update_result(home, "off", commit, UNINSTALLED)
+    # Read before install.sh runs: after a good run, applied.json looks as after a run by hand.
+    stored = read_quiet(home / "issue-flow" / "update.json")
+    failed = failed_open(home, stored)
     if commit is None:
         raise update_failure(home, None, "there is no tracked install: " + (
-            f"the commit of {folder} cannot be read" if folder.exists() else f"{folder} is missing"))
+            f"the commit of {folder} cannot be read" if folder.exists() else f"{folder} is missing"), failed)
     if applied_commit(home) == commit:
-        points = last_open(home, read_quiet(home / "issue-flow" / "update.json"))
-        return update_result(home, "current", commit, IN_USE.format(commit[:7]), points=points)
+        return update_result(home, "current", commit, IN_USE.format(commit[:7]),
+                             points=[*failed, *last_open(home, stored)])
     busy, _ = look_at_boards(home)
     if busy:
-        return waiting_result(home, commit, busy)
+        return waiting_result(home, commit, busy, failed)
     registry_path(home).parent.mkdir(parents=True, exist_ok=True)
     done, busy = run_installer(home)
     stderr = same_names(home, done.stderr)
     stop = next((line for line in reversed(stderr.splitlines()) if line.startswith(INSTALL_STOP)), None)
     if done.returncode == 3 and busy:
-        return waiting_result(home, commit, busy)
+        return waiting_result(home, commit, busy, failed)
     if done.returncode == 3 and stop:
         reason = remote_reason(stop[len(INSTALL_STOP):], None, INSTALL_LINE_MAX)
         message = f"issue-flow {commit[:7]} is here and not in use: {reason}."
-        return update_result(home, "stopped", commit, message)
+        return update_result(home, "stopped", commit, message, points=failed)
+    lines = done.stdout.strip().splitlines() or [""]
+    points = [remote_reason(same_names(home, line[len(INSTALL_OPEN):]), None, INSTALL_LINE_MAX)
+              for line in lines if line.startswith(INSTALL_OPEN)]
+    points = [*failed, *filter(None, points)]
     if done.returncode != 0:
-        line = remote_reason(stderr, None, INSTALL_LINE_MAX) or f"install.sh ended with exit {done.returncode}"
+        # The last line can end with a full stop, and it stands in the middle of this sentence.
+        line = (remote_reason(stderr, None, INSTALL_LINE_MAX).removesuffix(".")
+                or f"install.sh ended with exit {done.returncode}")
         raise update_failure(home, commit, f"issue-flow {commit[:7]} is not completely in place: {line}; "
-                                           "run projects.py update again")
+                                           "run projects.py update again", points)
     # Hermes can move the checkout before install.sh reads its commit. applied.json has the one that was installed.
     commit = applied_commit(home) or commit
     message = [IN_USE.format(commit[:7])]
@@ -7739,13 +7768,10 @@ def bring_into_use(home):
         busy, gone = None, []
     if busy:
         message.append(CARD_STARTED.format(busy["card"], busy["board"]))
-    lines = done.stdout.strip().splitlines() or [""]
     restart = INSTALL_RESTART in lines[-1]
     if restart:
         message.append(NEED_RESTART)
-    points = [remote_reason(same_names(home, line[len(INSTALL_OPEN):]), None, INSTALL_LINE_MAX)
-              for line in lines if line.startswith(INSTALL_OPEN)]
-    return update_result(home, "applied", commit, " ".join(message), restart, [*filter(None, points), *gone])
+    return update_result(home, "applied", commit, " ".join(message), restart, [*points, *gone])
 
 
 def main_state(home, record, commit):

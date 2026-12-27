@@ -82,7 +82,8 @@
 #   -h, --help
 #
 # No run deletes a skill that you or an agent changed. The new version comes into use, and the old folder goes to
-# <profile>/replaced-skills/<skill>-<time>/. A line names it. No run removes anything there.
+# <profile>/replaced-skills/<skill>-<time>/. A line names it. No run removes anything there. When a folder that must go
+# away has no right to write, the run ends with exit 1 before its first write. One line for each such folder names it.
 #
 # One run at a time: each run but a dry run takes a lock. When another run is at work, it stops with exit 3
 # and changes nothing.
@@ -348,12 +349,13 @@ nonempty_text() { [ -s "$1" ] && grep -q '[^[:space:]]' "$1"; }
 # where Hermes would find a skill or a plugin in it.
 BUILD_NAME=.issue-flow-install
 BUILD="" NEAR="" STEP=0 SWAP_OLD="" SWAP_DST="" MADE_STATE_DIR=0 LOCKED=0
+NAME_KEPT=0                       # 1 while --all or --update writes and has not ended well
 
 cleanup() {
   local d
   # A run that ends between the two renames of a folder puts the old one back.
   if [ -n "$SWAP_DST" ] && [ ! -e "$SWAP_DST" ] && { [ -e "$SWAP_OLD" ] || [ -L "$SWAP_OLD" ]; }; then
-    mv -T "$SWAP_OLD" "$SWAP_DST" || return 0
+    mv -T "$SWAP_OLD" "$SWAP_DST" || { name_kept || true; return 0; }
   fi
   if [ -n "$BUILD" ]; then
     for d in "$HERMES_ROOT"/profiles/*/"${BUILD##*/}" "$BUILD"; do
@@ -361,6 +363,7 @@ cleanup() {
       { rescue "$d" && rm -rf "$d"; } || true
     done
   fi
+  name_kept || true
   if [ "$LOCKED" = 1 ]; then rmdir "$RUN_LOCK" 2>/dev/null || true; fi
   if [ "$MADE_STATE_DIR" = 1 ]; then rmdir "$STATE_DIR" 2>/dev/null || true; fi
   return 0
@@ -510,7 +513,7 @@ PY
 declare -A OLD_SUMS UNFINISHED_SUMS           # checksum by <profile>/<skill>, from applied.json
 declare -A NEW_SUMS                           # checksum by skill: what this version writes
 declare -A KEPT                               # lines OPEN by profile, for open_points
-SUMS_UNKNOWN=0                                # 1 when a folder was moved and nobody can say whether it was changed
+UNKNOWN=()                                    # new places of the folders of which nobody can say whether they were changed
 KEEP="" STAMP=""
 
 build_once() { # skill -> $BUILD/skill.$1 and its checksum
@@ -543,7 +546,7 @@ judge_skill() { # folder, profile, skill
   while [ -e "$KEEP" ] || [ -L "$KEEP" ]; do n=$((n + 1)); KEEP="$base-$n"; done
   # A record with the names of the skills and not this one says that the folder is the one of the operator.
   if [ -z "${OLD_SUMS[$p/$skill]:-}" ] && { [ "$HAS_SKILLS" = 0 ] || named "$p" "$skill"; }; then
-    SUMS_UNKNOWN=1
+    UNKNOWN+=("$KEEP")
   elif [ "$ALL" = 1 ] && [ "$UNINSTALL" = 0 ]; then
     KEPT[$p]="${KEPT[$p]:-}OPEN: the skill $skill of $p was changed; the old folder is in $KEEP"$'\n'
   else
@@ -552,8 +555,26 @@ judge_skill() { # folder, profile, skill
 }
 
 say_unknown() { # one line for all folders that judge_skill could not tell
-  [ "$SUMS_UNKNOWN" = 1 ] || return 0
+  [ "${#UNKNOWN[@]}" -gt 0 ] || return 0
   echo "OPEN: it is not known which skills were changed before this run; the old folders are in $HERMES_ROOT/profiles/*/replaced-skills/"
+}
+
+# A run that fails before open_points still names each folder that it moved (contract 12.90). A line can be there for a
+# folder that was not moved or that cleanup put back, so only a folder at its new place counts.
+name_kept() {
+  local p line path found=()
+  [ "$NAME_KEPT" = 1 ] || return 0
+  for p in "${!KEPT[@]}"; do
+    while IFS= read -r line; do
+      path="${line##*; the old folder is in }"
+      if [ -n "$path" ] && { [ -e "$path" ] || [ -L "$path" ]; }; then echo "$line"; fi
+    done <<<"${KEPT[$p]}"
+  done | sort
+  for path in ${UNKNOWN[@]+"${UNKNOWN[@]}"}; do
+    if [ -e "$path" ] || [ -L "$path" ]; then found+=("$path"); fi
+  done
+  UNKNOWN=(${found[@]+"${found[@]}"})
+  say_unknown
 }
 
 take_skill() { # profile, skill; after near. A dry run only names the folder
@@ -792,6 +813,46 @@ foreign() { case " ${FOREIGN[$1]:-} " in *" $2 "*) return 0 ;; esac; return 1; }
 known_skills() { # profile -> its skills in this version without the ones of the operator
   local s
   for s in $(skills_for "$1"); do foreign "$1" "$s" || echo "$s"; done
+}
+
+taken_away() { # profile -> the skills whose folder this run replaces or moves; after find_foreign
+  local p="$1" skill target
+  for skill in $(skills_for "$p") ${OLD_SKILLS[$p]:-}; do
+    target="$(profile_dir "$p")/skills/$skill"
+    if [ ! -e "$target" ] && [ ! -L "$target" ]; then continue; fi
+    if [ "$UNINSTALL" = 1 ]; then
+      if foreign "$p" "$skill"; then continue; fi
+    elif ! has_skill "$p" "$skill"; then
+      [ "$ALL" = 1 ] || continue       # remove_gone_skills does the same
+    elif [ "$UPDATE" = 1 ] && foreign "$p" "$skill"; then continue
+    elif [ "$(tree_sum "$target")" = "${NEW_SUMS[$skill]}" ]; then continue
+    fi
+    echo "$skill"
+  done | awk '!seen[$0]++'
+}
+
+# A rename into another folder needs the right to write in the folder itself, too, because its entry ".." changes. So
+# a run looks at each folder that goes away before its first write (contract 12.90). A link has no such entry.
+check_skill_folders() { # after find_foreign
+  local p skill skills target path taken paths=()
+  for p in "${ROLES[@]}"; do
+    if [ "$UNINSTALL" = 0 ]; then
+      for skill in $(skills_for "$p"); do build_once "$skill"; done
+    fi
+    taken="$(taken_away "$p")"
+    [ -n "$taken" ] || continue
+    skills="$(profile_dir "$p")/skills"
+    [ -w "$skills" ] || paths+=("$skills")
+    for skill in $taken; do
+      target="$skills/$skill"
+      if [ -d "$target" ] && [ ! -L "$target" ] && [ ! -w "$target" ]; then paths+=("$target"); fi
+    done
+  done
+  [ "${#paths[@]}" -gt 0 ] || return 0
+  for path in "${paths[@]}"; do
+    echo "the skill folder $path cannot be moved: the right to write is missing; run: chmod u+w $path. Nothing was changed." >&2
+  done
+  exit 1
 }
 
 # Only read_applied fills OLD_SKILLS, and it takes nothing but names of one folder below skills/.
@@ -1538,9 +1599,12 @@ uninstall_channels() {
   if [ ! -e "$CHANNELS_DST" ] && [ ! -L "$CHANNELS_DST" ]; then return 0; fi
   say "$PM_ROLE: remove plugin $CHANNELS_NAME"
   [ "$DRY" = 1 ] || rm -rf "$CHANNELS_DST"
-  if [ "$(channels_state)" = enabled ]; then
-    echo "ACTION NEEDED: take the plugin out of the enabled list: hermes -p $PM_ROLE plugins disable $CHANNELS_NAME"
-  fi
+  if [ "$(channels_state)" = enabled ]; then say_stays_in_list "$CHANNELS_NAME" "$PM_ROLE"; fi
+}
+
+# Hermes disables only a plugin whose folder is there, so a command would fail here (contract 12.90).
+say_stays_in_list() { # plugin name, profile
+  echo "$1 stays in the list plugins.enabled of $2. It does nothing without its folder. A later install finds the plugin enabled."
 }
 
 # ---- dashboard plugin (--dashboard-plugin) --------------------------------------------------
@@ -1668,7 +1732,7 @@ uninstall_dashboard() {
   local dstate
   dstate="$(desktop_copy_state)"
   echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate oversight=$ostate"
-  echo "ACTION NEEDED: take the plugin out of the enabled list (config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins disable $PLUGIN_NAME"
+  say_stays_in_list "$PLUGIN_NAME" default
   case "$dstate" in
     copied) echo "NOTE: the desktop copy $DESKTOP_COPY is Hermes' own and is left for Hermes: it drops it at its next scan, now that the package is gone (Capabilities > Plugins > Rescan does it at once)." ;;
     hand-installed) echo "NOTE: $DESKTOP_COPY has no $PACKAGE_MARKER: it is not this package's copy and is left alone." ;;
@@ -2029,6 +2093,7 @@ open_points() { # one line for each point that needs a person
   done
   for p in "${!KEPT[@]}"; do printf '%s' "${KEPT[$p]}"; done   # from a killed run, for a profile that is no role any more
   say_unknown
+  KEPT=() UNKNOWN=()     # they are named, so name_kept has nothing left to say
   for p in "${ROLES[@]}"; do
     case "${GUARD_STATE[$p]:-}" in
       others) echo "OPEN: the guard of $p is not registered, because its config.yaml has other pre_tool_call hooks" ;;
@@ -2074,6 +2139,7 @@ run_all() {
     if has_guard "$p"; then plan_guard "$p"; fi
   done
   find_foreign
+  check_skill_folders
   if channels_need_restart; then needed=true; fi
   run_before_write
   now="$(source_commit)"
@@ -2092,6 +2158,7 @@ run_all() {
   fi
   if [ "$needed" = true ]; then restart="Restart the gateway: the Python files of a plugin changed."; fi
 
+  if [ "$DRY" = 0 ]; then NAME_KEPT=1; fi
   sweep
   if [ "$DRY" = 0 ]; then write_unfinished "$needed"; fi
   # A new profile is finished before the next one is made, as in the older run. A later run cannot tell
@@ -2121,6 +2188,7 @@ run_all() {
     die "the files are in place, but a call of hermes failed. Run it again. ${restart%.}"
   fi
   write_applied
+  NAME_KEPT=0
   if [ -n "$COMMIT" ]; then now="${COMMIT:0:7}"; else now="without a commit"; fi
   echo "issue-flow $now is installed. $restart"
 }
@@ -2136,7 +2204,10 @@ begin_uninstall() { # after read_applied
   [ -d "$HERMES_ROOT" ] || return 0   # there is nothing to remove, and open_build would make the folder
   open_build
   # A build that fails stops the run here, before the first change.
-  if [ "$DASHBOARD" = 0 ]; then find_foreign; fi
+  if [ "$DASHBOARD" = 0 ]; then
+    find_foreign
+    check_skill_folders
+  fi
   sweep
   tracked || return 0
   if [ "$DRY" = 1 ]; then say "write $APPLIED"; return 0; fi
@@ -2272,6 +2343,7 @@ take_lock
 read_applied
 check_role_places
 open_build
+check_skill_folders
 sweep
 if [ "$DRY" = 0 ]; then FORGET_COMMIT=1; fi
 build_plugin "$CHANNELS_NAME"

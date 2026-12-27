@@ -6,7 +6,7 @@
 # The part `repository` is the step before each promotion into main (contract 12.69). It exits with 1 when the
 # security scan of Hermes does not give `safe` for the commit that is checked out, and when a new commit does not
 # come into use in the temporary home.
-# The part `channels` shows the plugin for the Discord channels in the PM profile (contract 12.85).
+# The part `channels` shows the plugin for the Discord channels in the PM profile (contract 12.85 and 12.90).
 #
 # HERMES_HOME of the calling shell can be a live profile. So the script makes a new folder below TMPDIR,
 # puts HOME and HERMES_HOME into it, and refuses a folder below /home/hermes. Each command runs with an
@@ -306,10 +306,11 @@ part_channels() {
   show hermes -p if-pm plugins disable issue-flow-channels
   state
   install --all
-  title "channels: --all --uninstall of the enabled plugin, then the command that it names"
+  title "channels: --all --uninstall of the enabled plugin, and a later install"
   show hermes -p if-pm plugins enable issue-flow-channels
   install --all --uninstall
-  show hermes -p if-pm plugins disable issue-flow-channels
+  install --all
+  state
 }
 
 echo "folder: $spike"

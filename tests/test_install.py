@@ -347,10 +347,22 @@ class DashboardPlugin(InstallBase):
         self.assertEqual(self.registry.stat().st_mtime_ns, 1_000_000_000)
         self.assertTrue((other / "plugin.yaml").is_file())
         self.assertIn("plugin=removed script=removed registry=left-alone", r.stdout)
-        actions = [l for l in r.stdout.splitlines() if l.startswith("ACTION NEEDED")]
-        self.assertEqual(len(actions), 1)
-        self.assertTrue(actions[0].endswith("plugins disable issue-flow-projects"))
+        self.assertNotIn("ACTION NEEDED", r.stdout)
         self.assertEqual(self.all_calls(), [])
+
+    def test_each_uninstall_says_that_the_plugin_stays_in_the_list(self):
+        """Contract 12.90. Hermes disables only a plugin that is there, so the run names no command."""
+        self.make_profiles()
+        line = ("issue-flow-projects stays in the list plugins.enabled of default. It does nothing without its folder. "
+                "A later install finds the plugin enabled.")
+        for args in (("--dashboard-plugin", "--uninstall"), ("--all", "--uninstall")):
+            for dry in (("--dry-run",), ()):
+                with self.subTest(args=args, dry=dry):
+                    r = self.run_install(*args, *dry)
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    lines = r.stdout.splitlines()
+                    self.assertEqual([l for l in lines if "plugins.enabled" in l], [line])
+                    self.assertTrue(lines[lines.index(line) - 1].startswith("SUMMARY dashboard-plugin: "))
 
     def test_uninstall_is_idempotent_and_fine_when_nothing_is_installed(self):
         r = self.run_install("--dashboard-plugin", "--uninstall")
@@ -489,7 +501,7 @@ class DashboardPlugin(InstallBase):
         self.assertIn("desktop=copied", r.stdout)
         self.assertIn("Hermes' own and is left for Hermes: it drops it at its next scan", r.stdout)
         self.assertEqual(snapshot(self.home / "desktop-plugins"), before)
-        self.assertEqual(len(self.actions(r)), 1)
+        self.assertEqual(self.actions(r), [])
         r = self.run_install("--dashboard-plugin", "--uninstall")
         self.assertIn("plugin=absent script=absent", r.stdout)
 
@@ -4367,7 +4379,7 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
             home, skills, guard = self.profile(role), self.MORE.get(role, []), "-"
             out += ["%s: remove skill %s" % (role, home / "skills" / name) for name in skills]
             if role == PM:
-                out += ["if-pm: remove plugin issue-flow-channels", ChannelsPluginBase.DISABLE]      # contract 12.85
+                out += ["if-pm: remove plugin issue-flow-channels", ChannelsPluginBase.IN_THE_LIST]  # contract 12.85 and 12.90
             if role in (PM, INTERVIEWER):
                 out.append("%s: planning guard entry removed from hooks.pre_tool_call" % role)
                 out += ["%s: remove planning guard file %s" % (role, home / "hooks" / name)
@@ -4931,6 +4943,147 @@ class ChangedSkills(ChangedSkillBase):
                 self.assertEqual(snapshot(self.replaced("if-worker", "issue-flow-worker-" + self.STAMP)), before)
 
 
+@unittest.skipIf(os.geteuid() == 0, "root can write everywhere, so no right is ever missing")
+class SkillFolderThatCannotBeMoved(ChangedSkillBase):
+    """Contract 12.90. A folder without the right to write cannot be renamed into another folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.locked = []
+        self.addCleanup(self.unlock)
+
+    def lock(self, *folders):
+        for folder in folders:
+            folder.chmod(0o555)
+            self.locked.append(folder)
+
+    def unlock(self):
+        for folder in self.locked:
+            if folder.exists():
+                folder.chmod(0o755)
+        self.locked = []
+
+    def assert_stopped(self, args, *folders):
+        """The run ends before its first write, with one line for each folder."""
+        before = content(self.home)
+        r = self.run_install(*args)
+        lines = "".join("the skill folder %s cannot be moved: the right to write is missing; run: chmod u+w %s. "
+                        "Nothing was changed.\n" % (folder, folder) for folder in folders)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", lines))
+        self.assertEqual(content(self.home), before)
+        self.assertEqual(self.remains(), [])
+
+    def test_each_run_and_its_dry_run_stop_before_the_first_write(self):
+        self.new_version()
+        for changed in (False, True):
+            if changed:
+                self.add_note()
+            self.lock(self.worker)
+            for args in self.RUNS:
+                with self.subTest(args=args, changed=changed):
+                    self.assert_stopped(args, self.worker)
+                    self.assert_stopped((*args, "--dry-run"), self.worker)
+            self.unlock()
+
+    def test_the_command_of_the_line_is_enough(self):
+        before = self.add_note()
+        self.new_version()
+        self.lock(self.worker)
+        self.assert_stopped(self.UPDATE, self.worker)
+        self.worker.chmod(self.worker.stat().st_mode | 0o200)
+        self.assertEqual(self.open_lines(self.ok("--update")), [self.open_changed("if-worker", "issue-flow-worker")])
+        self.assertEqual({rel: row[:3] for rel, row in snapshot(self.replaced("if-worker", "issue-flow-worker-" + self.STAMP)).items()},
+                         {rel: row[:3] for rel, row in before.items()})
+        self.assert_new_skills()
+        self.assertEqual(self.record(), self.finished(self.sha))
+
+    def test_the_file_of_the_option_before_write_does_not_run(self):
+        self.new_version()
+        self.lock(self.worker)
+        look = self.executable("look", "#!/bin/sh\ntouch %s\n" % (self.tmp / "looked"))
+        self.assert_stopped(("--update", "--before-write", str(look)), self.worker)
+        self.assertFalse((self.tmp / "looked").exists())
+
+    def test_each_folder_and_the_folder_above_have_a_line_in_the_order_of_the_roles(self):
+        mirror, scribe = self.installed(PM, "repo-mirror"), self.installed("if-scribe")
+        self.source(("project-review repo-mirror ;;", "project-review ;;"))      # repo-mirror is a skill that is gone
+        self.new_version()
+        self.lock(mirror, self.worker, self.worker.parent, scribe.parent)
+        for args in (self.UPDATE, self.ALL, self.UNINSTALL, self.ALL_UNINSTALL):
+            with self.subTest(args=args):
+                self.assert_stopped(args, mirror, self.worker.parent, self.worker, scribe.parent)
+        # An older run removes no skill that is gone.
+        self.assert_stopped(self.OLDER, self.worker.parent, self.worker, scribe.parent)
+
+    def test_a_folder_that_stays_at_its_place_has_no_line(self):
+        """Equal to this version, one of another program, and one of the operator that --update keeps."""
+        other = self.profile("if-worker") / "skills" / "other"
+        other.mkdir()
+        record = self.record()
+        skills = dict(record["skills"], **{PM: PM_SKILLS[:-1]})
+        sums = dict(record["skillSums"], **{PM: {k: v for k, v in record["skillSums"][PM].items() if k != "repo-mirror"}})
+        self.change_record(skills=skills, skillSums=sums)
+        mine = self.installed(PM, "repo-mirror")
+        (mine / "SKILL.md").write_text("mine\n")
+        self.lock(self.worker, other, mine)
+        self.assertEqual(self.open_lines(self.ok("--update")),
+                         ["OPEN: the skill repo-mirror of if-pm is not from issue-flow and stays; "
+                          "this version has a skill with the same name"])
+        self.assert_stopped(self.ALL, mine)
+        self.assert_stopped(self.UNINSTALL, self.worker)
+
+    def test_a_link_can_be_moved_also_when_its_target_cannot(self):
+        target = self.tmp / "target"
+        self.worker.rename(target)
+        self.worker.symlink_to(target)
+        self.lock(target)
+        self.assertEqual(self.open_lines(self.ok("--update")), [self.open_changed("if-worker", "issue-flow-worker")])
+
+
+class FailedWithAChangedSkill(ChangedSkillBase):
+    """Contract 12.90. A run that fails after it moved a changed skill names the folder before it ends."""
+
+    def setUp(self):
+        super().setUp()
+        self.before = self.add_note()
+
+    def assert_named(self, r, line):
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.lines_of(r.stdout), [line])
+        self.assertEqual(self.open_lines(r.stdout), [line])
+        self.assertEqual(snapshot(self.replaced("if-worker", "issue-flow-worker-" + self.STAMP)), self.before)
+
+    def test_a_failed_call_of_hermes(self):
+        self.new_version()
+        self.assertEqual(self.lines_of(self.stopped_halfway()), [self.open_changed("if-worker", "issue-flow-worker")])
+        self.assertEqual(self.lines_of(self.ok("--update")), [])
+
+    def test_a_command_that_fails_before_the_lines_are_printed(self):
+        """if-checker comes after if-worker. Its guard is new, and the place of the guard is a folder."""
+        guard = self.profile("if-checker") / "hooks" / "readonly-guard.py"
+        guard.unlink()
+        (guard / "x").mkdir(parents=True)
+        self.new_version()
+        self.keep_home()
+        record = json.loads(self.applied.read_text())
+        for args in (self.UPDATE, self.ALL):
+            for known in (True, False):
+                with self.subTest(args=args, known=known):
+                    self.restore_home()
+                    if not known:
+                        self.applied.write_text(json.dumps({k: v for k, v in record.items() if k != "skillSums"}))
+                    self.assert_named(self.run_install(*args),
+                                      self.open_changed("if-worker", "issue-flow-worker") if known else self.not_known())
+
+    def test_a_folder_that_was_not_moved_is_not_named(self):
+        self.new_version()
+        (self.tmp / "bin").mkdir()
+        self.executable("bin/mv", "#!/bin/sh\n[ \"$2\" != '%s' ] || exit 1\nexec %s \"$@\"\n" % (self.worker, shutil.which("mv")))
+        r = self.run_install("--update", env={"PATH": "%s:%s" % (self.tmp / "bin", self.env["PATH"])})
+        self.assertEqual((r.returncode, self.lines_of(r.stdout)), (1, []))
+        self.assertEqual(snapshot(self.worker), self.before)
+
+
 class ReplacedSkillOfTheOperator(OperatorSkillBase):
     """Contract 12.82. The folder of the operator has its own line, also in a record without checksums."""
 
@@ -5112,6 +5265,7 @@ class EndedWithAChangedSkill(KilledWithAChangedSkill):
         self.assertEqual(self.places(), [self.worker])
         self.assertEqual(snapshot(self.worker), self.before)
         self.assertEqual((self.all_replaced(), self.remains()), ([], []))
+        self.assertEqual(self.lines_of(r.stdout), [])       # no line names a folder that is not there
 
 
 class ChannelsPluginBase(RecordBase):
@@ -5120,8 +5274,8 @@ class ChannelsPluginBase(RecordBase):
     NOT_ENABLED = ("the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat is "
                    "filed; run: hermes -p if-pm plugins enable issue-flow-channels")
     REMOVE = "if-pm: remove plugin issue-flow-channels"
-    DISABLE = ("ACTION NEEDED: take the plugin out of the enabled list: "
-               "hermes -p if-pm plugins disable issue-flow-channels")
+    IN_THE_LIST = ("issue-flow-channels stays in the list plugins.enabled of if-pm. It does nothing without its folder. "
+                   "A later install finds the plugin enabled.")
     RUNS = (("--all",), ("--update",), ())
     # The lists `enabled` and `disabled`, and whether the plugin is enabled. None: nobody can say it.
     STATES = (({}, False), ({"enabled": ["other"], "disabled": ["other"]}, False),
@@ -5287,7 +5441,7 @@ class ChannelsPluginUninstall(ChannelsPluginBase):
                 with self.subTest(args=args, lists=lists):
                     self.ok("--all")
                     self.set_plugins(**lists)
-                    more, before = [self.DISABLE] if enabled else [], snapshot(self.home)
+                    more, before = [self.IN_THE_LIST] if enabled else [], snapshot(self.home)
                     self.assertEqual(self.lines_of(self.ok(*args, "--dry-run")), ["[dry-run] " + self.REMOVE] + more)
                     self.assertEqual(snapshot(self.home), before)
                     out = self.ok(*args)

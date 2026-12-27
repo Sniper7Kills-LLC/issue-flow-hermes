@@ -7282,6 +7282,8 @@ are off. Since section 12.82 no run deletes a skill that was changed: it moves t
   install.sh: <folder> is on another file system than <folder above it>, so nothing can be renamed into it
   ```
 
+  A skill folder without the right to write ends the run before its first write too (section 12.90).
+
 #### `--all`
 
 `--all` does the run for the roles and the one of `--dashboard-plugin`. It takes `--create-profiles`, `--force-soul`,
@@ -7700,7 +7702,8 @@ projects.py: there is no tracked install: the commit of <home>/plugins/issue-flo
 exit 3 without the line of a stop is such a failure too. The third text is for a folder that is no Git checkout. A
 repository above the folder is not taken for it. `<reason>` and `<last line>` go through `remote_reason()`: the user part
 and the query of an address and anything that looks like a token or a password are taken out, and the text ends after
-1000 characters. Before that, `*` replaces the random part of the name of a temporary folder (12.72).
+1000 characters. Before that, `*` replaces the random part of the name of a temporary folder (12.72). A full stop at the end of
+`<last line>` is left out. A failed run with open points has one more sentence at the end of this line (section 12.90).
 
 #### `update.json`
 
@@ -7714,9 +7717,9 @@ keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps
 - `state` is `failed` for step 6. `message` is then the text after `projects.py: `. `checkout` is null when there is none.
 - `restartSince` is the time of the last `applied` with `restart` true. Each later result keeps it, because this command
   cannot know that somebody restarted the gateway.
-- A `waiting` with the `message` of the `waiting` before it does not change the file. So a reader can tell a new message
-  from an old one.
-- `open` has the open points of 12.72. A `waiting`, a `stopped` and a `failed` can also have the key `openBefore`, which is
+- A `waiting` with the `message` and the `open` of the `waiting` before it does not change the file. So a reader can tell a new
+  message from an old one.
+- `open` has the open points of 12.72 and 12.90. A `waiting`, a `stopped` and a `failed` can also have the key `openBefore`, which is
   explained there.
 
 #### `projects.py version`
@@ -8542,13 +8545,13 @@ no look can find it.
 #### Open points
 
 The output of `update` and `update.json` have the key `open`. It is a list of texts, and it is empty when there is none. For `applied`
-it has, in this order:
+it has, in this order, and each text once (section 12.90):
 
 1. each line of `install.sh` on stdout that starts with `OPEN: `, without this start (12.71 and 12.75);
 2. each board that is gone.
 
-The texts go through `remote_reason()` (12.67). `message` then has one more sentence at its end. The first form is for one point, and the
-second one is for more:
+The texts go through `remote_reason()` (12.67). For `applied` and `current`, `message` then has one more sentence at its end. The first form is
+for one point, and the second one is for more:
 
 ```
 1 point needs a person: <text>.
@@ -8559,12 +8562,13 @@ second one is for more:
 |---|---|---|
 | `applied` | the points of this run | not there |
 | `current` | the points of the last `applied`, and `message` has the same sentence. After a run by hand: empty, and no sentence | not there |
-| `waiting`, `stopped`, `failed` | empty | the points of the last `applied`, only when there is one and no run by hand followed |
+| `waiting`, `stopped`, `failed` | the points of the runs that failed since the last good one (section 12.90). `message` does not have them | the points of the last `applied`, only when there is one and no run by hand followed |
 | `off` | empty | not there |
 
+- After a failed run, `applied` and `current` have its points too, before the ones of the table (section 12.90).
 - `openBefore` keeps the points for the next `current`. This is the case when the checkout goes back to the version in use before the new one
   was applied.
-- `failed` has no output (12.67), so its empty list is only in `update.json`.
+- `failed` has no output (12.67), so its list is in `update.json` and in the last sentence on stderr (section 12.90).
 - `current` does not look again. A point that a person settled stays until the next `applied` or the next run by hand.
 - An `update.json` of 12.68 has no `open`. It counts as an empty list.
 
@@ -10292,7 +10296,8 @@ OPEN: it is not known which skills were changed before this run; the old folders
 - A dry run prints the lines with the place that the folder would get, and moves nothing. The lines of the older runs and of an uninstall then have
   `[dry-run] ` in front, but for the line that starts with `OPEN: `.
 - No line has a word of a changed file.
-- `projects.py update` takes the lines into `open` by itself (12.72). Its code does not change.
+- `projects.py update` takes the lines into `open` by itself (12.72). This section does not change its code. Section 12.90 does, for a run that fails.
+- A folder that goes away and has no right to write stops the run before its first write (section 12.90).
 
 #### A run that stops halfway
 
@@ -10316,7 +10321,8 @@ A folder of a skill goes away in these steps. After each one, the folder of the 
 - The versions before this section used the names `old.<number>` and `gone.<number>`. The run then finds the skill by the `name:` in its `SKILL.md`, and
   the profile by the skill. When it finds none, or when the profile is gone, it leaves the build folder as it is.
 - `--update` makes this cleanup after its last stop. So a run that says `nothing was changed` moved no folder.
-- When a run is killed after step 2, no line names the folder that it moved. The folder is in `replaced-skills/`.
+- When a run is killed after step 2, no line names the folder that it moved. The folder is in `replaced-skills/`. A run that fails names
+  it (section 12.90).
 - When `./install.sh` is killed between the new folder and its record, the record has the older checksum. A later run with another version then
   moves that folder with a line, although nobody changed it.
 
@@ -11111,14 +11117,14 @@ folder and prints nothing about it.
 
 ```
 if-pm: remove plugin issue-flow-channels
-ACTION NEEDED: take the plugin out of the enabled list: hermes -p if-pm plugins disable issue-flow-channels
+issue-flow-channels stays in the list plugins.enabled of if-pm. It does nothing without its folder. A later install finds the plugin enabled.
 ```
 
-- The second line comes only when the plugin is enabled. `config.yaml` stays as it is.
+- The second line comes only when the plugin is enabled. `config.yaml` stays as it is. Section 12.90 gave the line this text.
 - In a dry run, the first line has `[dry-run] ` in front, and nothing is removed.
-- **The command of the second line does not work after the removal.** Hermes looks for the folder first (`:938`), and the output below
-  shows its answer. The name that stays in the list does nothing without the folder. A later install finds the plugin enabled. The
-  README says to disable the plugin before an uninstall. Issue #190 has the question on the text.
+- **The older text of the second line** was `ACTION NEEDED: take the plugin out of the enabled list: hermes -p if-pm plugins disable
+  issue-flow-channels`. That command does not work after the removal. Hermes looks for the folder first (`:938`), and the output below
+  shows its answer. Section 12.90 has the cause and the new text (issue #190).
 
 #### A run that stops halfway
 
@@ -11132,7 +11138,8 @@ ACTION NEEDED: take the plugin out of the enabled list: hermes -p if-pm plugins 
 
 Hermes 1.1.0, commit `064c0c9df2`, on 2026-12-26. The commit of this repository is `6a382a8`, on the branch of #179. The command is
 `TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh channels`. It clones the checkout and runs its `install.sh`.
-Before the second `--all`, it adds one line to `__init__.py` of the plugin.
+Before the second `--all`, it adds one line to `__init__.py` of the plugin. This is the output of that commit. Since section 12.90, an
+uninstall prints another line, and the script ends with a later install in place of the last command.
 
 ```
 == channels: the plugin for the Discord channels, placed by install.sh of the commit that is checked out
@@ -11225,3 +11232,131 @@ the status of a plugin from one `config.yaml`.
 `ReadmeChannelsPluginTest`: the sentences, the commands in their order, and the row.
 
 The version of the plugin does not change.
+
+### 12.90 The open points of a failed run, and a skill folder that cannot be moved
+
+Issue #187, the findings R2 and R3 of the review of #158, and issue #190. This section extends 12.65, 12.67, 12.71, 12.72, 12.82 and 12.85.
+
+**Causes:**
+
+1. **A failed run did not name the folder that it moved (R2).** A run moved a changed skill to `replaced-skills/` and printed its line
+   `OPEN: `. Then a call of `hermes` failed, and the run ended with exit 1. `projects.py update` dropped the output of a failed run. The next
+   run found the new skill at its place and had no line. So nobody learned where the old folder is.
+2. **A command that failed earlier gave no line at all.** The lines `OPEN: ` come at the end of a run. A run that ended before them had moved
+   the folder already.
+3. **A folder without the right to write stopped each update halfway (R3).** A rename into another folder changes the entry `..` of the
+   folder that moves. So it needs the right to write in that folder too. With mode 555, `mv` failed with `Permission denied` after the
+   first write, at each run.
+4. **An uninstall named a command that fails (#190).** The command was `hermes … plugins disable <plugin>`, after the folder of the plugin was
+   removed. Hermes looks for the folder first and ends with exit 1 (section 12.85). The name that stays in the list does no harm.
+
+#### The open points of a failed run
+
+`projects.py update` reads the lines `OPEN: ` of `install.sh` also when it ends with an error. They go through `remote_reason()`, as in 12.72.
+
+| `state` | `open` in `update.json` |
+|---|---|
+| `failed` | the points of the failed runs before it, then the ones of this run |
+| `waiting`, `stopped` | the points of the failed runs before it. A run that stops changed nothing, so it has none of its own |
+| `applied` | the points of the failed runs before it, then the ones of 12.72 |
+| `current` | the points of the failed runs before it, then the ones of the last `applied` |
+| `off` | empty |
+
+- Each text is in the list once, at its first place.
+- The next run that ends well is `applied`, or `current` after a way back to the version in use. It takes the points over. The next `applied`
+  after it does not have them any more.
+- A run by hand that ended well takes them away, as the other points of 12.72. The failed result has named them before that. `off` takes them
+  away too.
+- `update.json` gets no new key. `openBefore` keeps the points of the last `applied`, as before.
+- For `applied` and `current`, `message` has the sentence of 12.72 with all points.
+- For `waiting`, `stopped` and `failed`, `message` does not have it. The page shows that message and the list `open` in two texts. So the page
+  shows each point once, and its code does not change.
+- For `failed`, the line on stderr has the sentence. So the terminal and the log of the gateway name the folder:
+
+```
+projects.py: issue-flow <new> is not completely in place: <last line>; run projects.py update again. 1 point needs a person: <text>.
+```
+
+- A channel gets the fixed text of 12.80. No point is posted.
+- A killed run of `install.sh` can still name no folder (12.82). An `update` that is killed before it writes `update.json` stores nothing (12.72).
+
+**A run that ends before its lines.** `--all` and `--update` print the two kinds of lines of 12.82 also when they end with an error before the
+other lines. They are the last lines on stdout. A line is printed only when the folder is at its new place. When the run puts a folder back,
+no line names it. The other kinds of lines are not printed then. `./install.sh` and the uninstalls do not change here: they name a changed skill at the
+move, and print the one line for unknown checksums at their end.
+
+#### A skill folder that cannot be moved
+
+Each run for the roles looks before its first write at each skill folder that it is going to replace or to move. When the right to write is
+missing, the run ends with exit 1. It prints one line on stderr for each folder, and nothing on stdout:
+
+```
+the skill folder <path> cannot be moved: the right to write is missing; run: chmod u+w <path>. Nothing was changed.
+```
+
+| The run | The folders that it looks at |
+|---|---|
+| `--all`, `--update` | Each skill that differs from this version, and each skill of the record that this version does not have |
+| `./install.sh` | Each skill that differs from this version |
+| `--uninstall`, `--all --uninstall` | Each skill that it removes |
+
+- A folder that stays at its place has no line. This is a folder that is equal to this version, one with another name, and one of the operator
+  that `--update` or an uninstall keeps.
+- A rename also needs the right to write in the folder above, `<profile>/skills/`. When it is missing, that folder has a line of its own, with its
+  own path. The run looks at it only when it is going to move a folder out of it.
+- The order is the one of the roles. The folder `skills/` comes before the skills in it.
+- A link at the place of a skill can be moved without a right on its target. So it has no line.
+- A dry run prints the same lines and ends with exit 1 too.
+- The look comes before the file of `--before-write` runs, and before the cleanup of older build folders. The home is byte for byte as before.
+- For `root` no right is missing, and the rename works. So there is no line.
+- `--dashboard-plugin` moves no skill and does not look.
+
+For `projects.py update` this is a `failed`. Its `<last line>` is the last one of these lines, without the full stop at its end. When there is
+more than one, the next run names the next one.
+
+#### An uninstall and the list of the enabled plugins
+
+An uninstall prints this line in place of each `ACTION NEEDED: take the plugin out of the enabled list: ...`:
+
+```
+issue-flow-projects stays in the list plugins.enabled of default. It does nothing without its folder. A later install finds the plugin enabled.
+issue-flow-channels stays in the list plugins.enabled of if-pm. It does nothing without its folder. A later install finds the plugin enabled.
+```
+
+- The cases do not change. The first line comes with each `--dashboard-plugin --uninstall` and `--all --uninstall`, after the SUMMARY line of the
+  plugins. The second one comes with each `--uninstall` and `--all --uninstall` that removes the folder of the enabled plugin (section 12.85).
+- A dry run prints the lines without `[dry-run] `, as before.
+- `issue-flow-oversight` never had such a line. It has the line `NOTE: when a profile uses issue-flow-oversight, …` of section 12.42, and that line
+  does not change here.
+- No step of a person is needed. The operator disables a plugin before an uninstall only when a later install must find it off.
+- The part `channels` of `spikes/self-update/run.sh` does not run the failing command any more. After the uninstall it installs again and
+  lists the plugin. It was not run against the real Hermes for this section. The output in 12.85 is the one of before.
+
+#### README
+
+Point 4 has two more rows: a skill folder without the right to write, and an update that failed after it moved a skill. "Discord channels" says when to
+disable the plugin before an uninstall.
+
+#### Tests
+
+`tests/test_install.py`, each with a temporary home. The tests on the missing right are skipped for `root`, because `root` can write everywhere.
+
+- `SkillFolderThatCannotBeMoved`: the exact line, the exit code, no output and the home byte for byte, for the five runs and their dry runs, with a
+  changed and an unchanged skill. The command of the line, and then a run that ends well. The file of `--before-write` does not run. Several
+  folders, the folder above, and a skill that is gone. The folders without a line. A link.
+- `FailedWithAChangedSkill`: the whole line after a failed call of `hermes`, and after a command that fails before the lines, with a record with and
+  without `skillSums`. A folder that was not moved has no line. `EndedWithAChangedSkill`: none for a folder that was put back.
+- `DashboardPlugin` and `ChannelsPluginUninstall`: the whole new line of each plugin in each uninstall and its dry run.
+
+`tests/test_update_command.py`, `PointsOfAFailedRun`: the whole `update.json` and the whole output of the failed run, of each result after it and of the next
+good ones. The order, and each text once. A way back, a run by hand and an uninstall. The full stop. `UpdateTell`: no point is posted.
+
+`tests/test_self_update.py`, `WholeWay`: the real `install.sh` and the real `projects.py`. A call of `hermes` fails after the move. The failed result and the next good
+one have the whole line, and the one after them does not.
+
+`tests/test_skill_texts.py`: the rows and the sentence of the README, and the old line is not in `install.sh`, the README and the tests.
+`tests/test_self_update_spike.py`: the calls of the part `channels`.
+
+`tests.test_projects.RealHermesConfig` needs the config of a real `hermes`. It is left out on a machine where it cannot run.
+
+No plugin changes, so no version changes.
