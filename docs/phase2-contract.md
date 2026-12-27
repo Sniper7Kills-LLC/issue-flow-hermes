@@ -12377,6 +12377,10 @@ The page looks up no project, model or channel by its name. It shows the slug an
   usage report and uses the button `Usage`. This test also passes on the code before the change: it keeps the two lookups that had no fault.
 - The older cases of the class pass without a change.
 
+### 12.106 A project has an identity, and Continue keeps the options of a move
+
+Reserved for issue #228. Not built yet.
+
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
 Cause. The operator could not move a project without a command. The page did not name the machine for each project.
