@@ -12009,10 +12009,6 @@ Reserved for issue #212. Not built yet.
 
 Reserved for issue #209. Not built yet.
 
-### 12.97 The rules that the PM run of 2026-12-27 lacked
-
-Reserved for issue #211. Not built yet.
-
 ### 12.102 The web dashboard shows a client named constructor
 
 **Cause.** `dashboard/dist/index.js` grouped the projects by client in a plain object. `constructor` is a valid name for a client (`NAME` in
