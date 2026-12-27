@@ -12991,6 +12991,7 @@ Without `open` the result stays the same. The number in `state.openCards` does n
 Each line has `Answer` with the name `Answer: <title>` for a screen reader. It opens the idea or the project on its tab.
 For a card it puts the focus in the answer field. The field uses the draft of 12.99 and the route of 12.22 and 12.42.
 After an answer the line goes away without a reload.
+Both lists use the full width of the page. No box encloses the pair.
 
 - All sources answered and the list is empty: `Nothing needs you.`
 - No answer yet: `Asking <machine>`.
@@ -13008,7 +13009,11 @@ An empty list says `No card runs.` Here and below, `<machine>` is `this machine`
 
 **Projects.** The tabs are `Projects`, `Ideas`, `Clients`. The page opens on `Projects` unless the registry has no project. Then it opens on `Ideas`.
 The head ends with `Refresh` and `Add project`. One line before them shows `Updating` once for all sources of 12.99.
-For failed reads it gives the names, the oldest time and one `Retry` for all.
+For failed reads it gives the names and one `Retry` for all. The names are `Projects`, `Machines`, `Channel names`,
+`Board <project>` and `PM digest <project>` for an open digest. The first read shows `<name>: loading…`.
+The first failure shows `<name>: <reason>`. For machines it says `The list of machines could not be read.`
+For kept answers it lists the names and says `Offline. Last checked <time>.` once with the oldest time.
+The title gives the reasons. `Retry` asks only the failed sources.
 
 Each client has a heading `<client> (<n>)`. A line separates projects. Text and controls wrap even at 400 pixels.
 Each project has these parts in order, without empty parts:

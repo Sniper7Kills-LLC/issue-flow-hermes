@@ -2274,7 +2274,8 @@ class DesktopHalf(unittest.TestCase):
             with self.subTest(answer):
                 self.assertEqual(load["asked"], ["GET"], "one look at each load")
                 head, *shown, table = load["blocks"][:len(notices) + 2]
-                self.assertTrue(head["text"].startswith("Projects Refresh "), head)
+                self.assertTrue(head["text"].startswith("Projects Registry, boards and Discord channels of issue-flow."), head)
+                self.assertTrue(head["text"].endswith("Refresh Add project"), head)
                 self.assertTrue(table["text"].startswith("zeta (1) "), table)
                 self.assertEqual([(n["tag"], n["props"]["role"], n["props"]["style"], n["text"]) for n in shown],
                                  [("div", "status", head["props"]["style"], text) for text in notices])
@@ -3115,7 +3116,7 @@ class DesktopHalf(unittest.TestCase):
         first = ["/projects?cards=true&open=true", "/machines", "/discord/channels", "/clients/full", "/settings", "/ideas", "/version"]
         self.assertEqual([c[1] for c in steps["mounted"]["calls"]], first)
         self.assertGreater(steps["mounted"]["calls"][0][2], 180_000, "longer than the backend's 180 s")
-        self.assertIn("Refresh loading… Machines: loading… Channel names: loading… Add project", steps["mounted"]["text"])
+        self.assertIn("Projects: loading… Machines: loading… Channel names: loading… Refresh Add project", steps["mounted"]["text"])
         for step in steps.values():    # the sentence at the top of the tab (contract 12.98)
             self.assertIn("Registry, boards and Discord channels of issue-flow. Cards by status come from each board.", step["text"])
             self.assertNotIn("up to a minute", step["text"])
@@ -3130,7 +3131,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("done 1", done)
         self.assertIn("no cards", done)
         self.assertIn("unavailable", done)
-        self.assertIn("Refresh Machines: loading… Channel names: loading… Add project", done, "the other two still read")
+        self.assertIn("Machines: loading… Channel names: loading… Refresh Add project", done, "the other two still read")
         self.assertEqual([s["calls"] for s in self.sc["countsFail"]["steps"]], [["/projects?cards=true&open=true", "/projects?cards=false"]] * 2,
                          "the list without the counts is read only after the failure")
         fail = {s["label"]: s["text"] for s in self.sc["countsFail"]["steps"]}

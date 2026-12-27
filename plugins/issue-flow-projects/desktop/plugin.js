@@ -268,16 +268,15 @@ function useVisits(active, stamp, visit, of) {
 }
 
 // What the page says about the state of a source: the table of contract 12.99. The answer itself stands elsewhere.
-// `failed` replaces the reason of a failed read, which is then only in the title.
-function SourceState({ source, label, failed }) {
+function SourceState({ source, label }) {
   const known = source.at !== null
   const name = label ? span(S.quiet, label + ':') : null
   if (source.run) return div(S.row, name, span(S.quiet, known ? 'Updating' : 'loading…'))
   if (!source.error) return null
   return div(S.row,
-    failed ? h('span', { title: source.error }, failed) : name,
+    name,
     known ? h('span', { title: source.error }, 'Offline. Last checked ' + source.time + '.')
-      : failed ? null : h(ErrorBox, { text: source.error }),
+      : h(ErrorBox, { text: source.error }),
     sbtn('Retry', () => readSource(source)))
 }
 
@@ -317,6 +316,7 @@ const askChannels = call => call('GET', '/discord/channels', undefined, LOOKUP_M
 
 // The answers belong to one project, not to its slug: another project can get the slug, and then the `key` differs (contract 12.106).
 const boardKey = ({ slug, owner, key }) => ['board:' + slug, owner, key || ''].join('\n')
+const digestKey = project => ['digest:' + project.slug, project.key || ''].join('\n')
 const askBoard = (api, slug, owner) => api.call('GET', '/projects/' + encodeURIComponent(slug) + '/remote?digest=false', undefined, QUICK_MS).then(
   board => {
     // The registry names another owner now. The row is old, so the page reads the projects again (contract 12.101).
@@ -3125,8 +3125,14 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
   const view = moves.viewOf(project)
   const moving = !!view.report && view.report.kind === 'running'
   const board = useSource(api, boardKey(project), () => askBoard(api, slug, owner))
-  const digest = useSource(api, ['digest:' + slug, project.key || ''].join('\n'), () => askDigest(api.call, slug))
+  const digest = useSource(api, digestKey(project), () => askDigest(api.call, slug))
   const [digestOpen, setDigestOpen] = useState(false)
+  useEffect(() => {
+    if (!digestOpen) return
+    digest.open = true
+    redraw(digest)
+    return () => { digest.open = false; redraw(digest) }
+  }, [digest, digestOpen])
   const [specOpen, setSpecOpen] = useState(false)
   const place = placeOf(project), sent = drafts.answered.get(place)
   useWantedRow(api, slug, row)
@@ -3165,7 +3171,6 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
         h(GoneCard, { key: 'gone:' + draftKey(draft), draft, owner, close: () => drafts.close(draft) })),
       ...(report ? report.cards.filter(card => !card.parked) : []).map(card =>
         h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
-      remote ? h('div', { 'data-ifp-board': slug }, h(SourceState, { source: board })) : null,
       next,
       div({ ...S.row, columnGap: '20px' },
         detail('Repository', forge?.owner && forge.type + ' ' + forge.owner + '/' + forge.repo),
@@ -3177,8 +3182,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
         digestOpen && note ? div(S.row, span(S.quiet, note.updatedAt), /^https?:\/\//i.test(note.url)
           ? h('a', { href: note.url, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--ui-accent)' } }, 'Open issue') : null) : null,
         digestOpen && note ? div(S.text, note.text) : null,
-        digestOpen && note === null ? span(S.quiet, 'This repository has no PM digest.') : null,
-        digestOpen ? h(SourceState, { source: digest }) : null) : null,
+        digestOpen && note === null ? span(S.quiet, 'This repository has no PM digest.') : null) : null,
       controls,
       remote && state?.spec ? div(S.row, sbtn('Spec', () => setSpecOpen(true), specOpen)) : null,
       specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null)
@@ -3522,16 +3526,52 @@ function footOf(version) {
 }
 
 // The rows own the reads. The summary follows their answers even when another tab shows.
-function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, oldBackend, answerCard, answerIdea }) {
+function useRemoteSources(api, projects, withDigests) {
   const [, draw] = useState(null)
-  const projects = list.answer
+  const sources = []
+  for (const p of projects || []) {
+    if (!p.owner || p.owner === 'local') continue
+    sources.push(['Board ' + p.slug, api.sources.get(boardKey(p))])
+    if (withDigests) sources.push(['PM digest ' + p.slug, api.sources.get(digestKey(p)), true])
+  }
   useEffect(() => {
-    const boards = (projects || []).filter(p => p.owner && p.owner !== 'local').map(p => api.sources.get(boardKey(p)))
     const again = () => draw({})
-    boards.forEach(board => board.draws.add(again))
+    sources.forEach(([, source]) => source.draws.add(again))
     again()
-    return () => boards.forEach(board => board.draws.delete(again))
-  }, [projects])
+    return () => sources.forEach(([, source]) => source.draws.delete(again))
+  }, [projects, withDigests])
+  return sources
+}
+
+function ProjectSources({ api, list, machines, channels }) {
+  const remote = useRemoteSources(api, list.answer, true)
+  const sources = [['Projects', list], ['Machines', machines], ['Channel names', channels],
+    ...remote.filter(([, source, digest]) => !digest || source.open)]
+  const failed = [], reasons = [], states = []
+  let oldest = null, updating = false
+  for (const [name, source] of sources) {
+    if (source.run) {
+      if (source.at === null) states.push(span(S.quiet, name + ': loading…'))
+      else updating = true
+    } else if (source.error) {
+      failed.push(source)
+      if (source === machines) states.push(h('span', { title: source.error }, 'The list of machines could not be read.'))
+      else states.push(span(S.quiet, name + ':'))
+      if (source.at !== null) {
+        reasons.push(source.error)
+        if (!oldest || source.at < oldest.at) oldest = source
+      } else if (source !== machines) states.push(h(ErrorBox, { text: source.error }))
+    }
+  }
+  return h('div', { id: 'ifp-sources', style: S.row }, ...states,
+    updating ? span(S.quiet, 'Updating') : null,
+    oldest ? h('span', { title: reasons.join('\n') }, 'Offline. Last checked ' + oldest.time + '.') : null,
+    failed.length ? sbtn('Retry', () => failed.forEach(source => readSource(source))) : null)
+}
+
+function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, oldBackend, answerCard, answerIdea }) {
+  const projects = list.answer
+  useRemoteSources(api, projects, false)
   const questions = [], running = [], waiting = new Set(), failed = new Map(), missing = new Set()
   function check(machine, source) {
     if (source.error.includes(OLD_BACKEND)) return
@@ -3584,7 +3624,7 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, oldBa
     ...[...failed].map(([name, sources]) => h('div', { key: 'fail:' + name, style: S.row },
       span(S.problem, name + ' did not answer. A question there can be missing here.'), sbtn('Retry', () => sources.forEach(s => readSource(s))))),
     ...[...missing].map(name => h('span', { key: 'missing:' + name, style: S.problem }, 'This machine cannot read ' + name + '. A question there can be missing here.')))
-  return div(S.group, needs, h('div', { id: 'ifp-running', style: S.box },
+  return div(S.panel, needs, h('div', { id: 'ifp-running', style: S.box },
     span(S.title, 'Running (' + running.length + ')'),
     !running.length ? span(S.quiet, 'No card runs.') : null,
     ...running.slice(0, 5).map(({ card, where }) => h('div', { key: where + ':' + card.id, style: S.row },
@@ -3842,13 +3882,11 @@ function ProjectsPage({ api }) {
         span(S.title, 'Projects'),
         div(
           S.row,
-          sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest(true) }, loading),
-          h(SourceState, { source: list }),
-          h(SourceState, { source: machines, label: 'Machines', failed: 'The list of machines could not be read.' }),
-          h(SourceState, { source: channels, label: 'Channel names' }),
+          span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.'),
           selected ? sbtn('Show all projects', () => setSelected('')) : null,
-          btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding)),
-          span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.')
+          h(ProjectSources, { api, list, machines, channels }),
+          sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest(true) }, loading),
+          btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))
         ),
         moves.oldBackend && !saysOldBackend ? h(ErrorBox, { text: OLD_BACKEND }) : null,
         settingsSource.error ? h(SourceState, { source: settingsSource, label: 'Settings' }) : null
