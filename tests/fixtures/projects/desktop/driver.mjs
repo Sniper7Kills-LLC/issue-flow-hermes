@@ -2646,10 +2646,14 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   line('box did not answer, so the page cannot say whether it has the same projects.')
   assert.ok(!pageText().includes('Private diagnostic.') && !hasButton('It runs on box'))
   line(both)
-  line('When it runs here, move it from lab to this machine: name lab first, then use Bring to this machine.')
+  const wayBack = 'When it runs here, move it from lab to this machine: name lab first, then use Bring to this machine.'
+  line(wayBack)
   await click('It runs on lab')
-  line('Name lab as the owner of widgets? This machine then only shows it.')
+  const question = 'Name lab as the owner of widgets? This machine then only shows it.'
+  assert.deepEqual(lines().filter(t => [both, wayBack, question].includes(t)), [both, wayBack, question])
+  assert.ok(!hasButton('It runs on lab') && !hasButton(move))
   await click('Cancel'); assert.deepEqual(posts(dual), [])
+  assert.deepEqual(lines().filter(t => [both, wayBack, question].includes(t)), [both, wayBack])
   await click('It runs on lab'); await twice('Confirm')
   assert.ok(buttonDisabled('Confirm') && buttonDisabled('Cancel'))
   const ownerPath = '/projects/widgets/owner'
@@ -2759,6 +2763,93 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await row('lab', machines, { ...failed, ...reverse })
   await click('Close')
   assert.ok(hasButton('The move stopped. Show it') && hasButton(bring))
+
+  // Both machines own the project after a stop in release. A silent machine must not hide that.
+  const silent = { machine: 'lab', ok: false, projects: [], error: 'offline' }
+  const count = text => lines().filter(t => t === text).length
+  const refresh = async (host, owner, report) => {
+    await answer(host, '/projects?cards=true', { projects: [w('widgets', 'acme')] })
+    await click('Refresh', 0); await reload(host, owner, report)
+  }
+  for (const direction of [{}, reverse]) {
+    const quiet = await row('local', machines, written({ ...stopped, ...direction }))
+    await reply(quiet, lab, owned)
+    assert.deepEqual([count(release), count(both)], [1, 0])
+    const again = async (step, report) => {
+      await click('Continue'); await refuse(quiet, failed.message)
+      await reply(quiet, path, written({ ...failed, ...direction, step }))
+      if (report) await reload(quiet, 'local', report)
+    }
+    await again('inspect')
+    line('This run changed nothing.')
+    await reload(quiet, 'local', silent)
+    line('lab did not answer, so the page cannot say whether it has the same projects.')
+    assert.deepEqual([count(release), count(both)], [1, 0])
+    await click('Close'); assert.equal(count(release), 1)
+    await click('The move stopped. Show it')
+    await again('push', silent); assert.equal(count(release), 1)
+    await refresh(quiet, 'local', silent); assert.equal(count(release), 1)
+    await refresh(quiet, 'local', owned)
+    assert.deepEqual([count(release), count(both)], [0, 1])
+    await again('inspect', silent)
+    assert.deepEqual([count(release), count(both)], [1, 0])
+    // After an answer that denies the owner, only a new stop in release can bring the sentence back.
+    await refresh(quiet, 'local', { ...owned, projects: [{ slug: 'widgets', owned: false }] })
+    assert.equal(count(release), 0)
+    await again('inspect', silent); assert.equal(count(release), 0)
+    await again('release', silent); assert.equal(count(release), 1)
+    await again('inspect', silent); assert.equal(count(release), 1)
+    // The registry names the other machine, so this machine does not count as owner.
+    await refresh(quiet, 'lab', silent); assert.equal(count(release), 0)
+
+    const ended = await row('local', machines, written({ ...stopped, ...direction }))
+    await click('Continue'); await refuse(ended, failed.message)
+    await reply(ended, path, written({ ...failed, ...direction, step: 'inspect' }))
+    await reload(ended, 'local', silent); assert.equal(count(release), 1)
+    await click('Continue'); await reply(ended, path, { ...result, ...direction })
+    assert.equal(count(release), 0)
+
+    // Another client can finish the move.
+    const elsewhere = await row('local', machines, written({ ...stopped, ...direction }))
+    await click('Continue'); await refuse(elsewhere, failed.message)
+    await reply(elsewhere, path, written({ ...failed, ...direction, step: 'inspect' }))
+    await reload(elsewhere, 'local', silent); assert.equal(count(release), 1)
+    await click('Clients'); await click('Projects')
+    await reply(elsewhere, path, written({ ...running, ...direction, state: 'done', step: 'release', result }))
+    assert.equal(count(release), 0)
+  }
+
+  // An object of JavaScript has these names already. Each is the slug of the project and of its client here.
+  for (const slug of ['constructor', 'toString', '__proto__']) {
+    const where = '/projects/' + slug + '/transfer'
+    for (const [owner, other, from, to] of [['local', 'lab', 'this machine', 'lab'], ['lab', 'local', 'lab', 'this machine']]) {
+      for (const warnings of [[], [warning]]) {
+        const named = await loaded([w(slug, slug, { owner })])
+        await reply(named, '/machines', { machines })
+        await reply(named, where, { slug, state: 'none' })
+        const plan = { ...empty, slug, from: owner, to: other }
+        await click(owner === 'local' ? move : bring)
+        if (owner === 'local') await type('ifp-move-' + slug, 'lab')
+        await click(show); await reply(named, where, plan)
+        await click(ask); await click('Confirm')
+        line('Check both machines: running')
+        await reply(named, where, { ...result, slug, from: owner, to: other, warnings })
+        await reply(named, '/projects?cards=false', { projects: [w(slug, slug, { owner: other })] })
+        assert.ok(findAll('span').map(textOf).includes('Runs on ' + to))
+        const report = [`${slug} runs on ${to} now.`, ...warnings, `Restart the gateway of ${from}.`, `Restart the gateway of ${to}.`]
+        assert.deepEqual(lines().filter(t => [...report, warning].includes(t)), report)
+      }
+    }
+    const twin = await loaded([w(slug, slug, { owner: 'local' })])
+    await reply(twin, '/machines', { machines }); await reply(twin, where, { slug, state: 'none' })
+    await reply(twin, lab, { ...owned, projects: [{ slug, owned: true }] })
+    await click('It runs on lab'); line(`Name lab as the owner of ${slug}? This machine then only shows it.`)
+    await click('Confirm')
+    const shown = w(slug, slug, { owner: 'lab' })
+    await reply(twin, '/projects/' + slug + '/owner', { project: shown, warnings: [warning] })
+    await reply(twin, '/projects?cards=false', { projects: [shown] })
+    line(warning); assert.ok(hasButton(bring))
+  }
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()

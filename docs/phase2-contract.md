@@ -12074,11 +12074,23 @@ When a move fails or stops, the page asks the other machine again. The new repor
 It also loads the registry again, because `take` can have changed the owner here. The report stays when the row changes.
 For no answer it says only below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
 If both machines own a project, the row shows the texts below. It omits them during a move and after a failure or stop in `release`.
+While the question on the owner is open, the first and the last of these texts stay above it. The other controls of a move are not there.
 
 - `<machine> has this project, too, and both count as owner. Two PMs can work on it.`
 - `It runs on <machine>` asks `Name <machine> as the owner of <slug>? This machine then only shows it.`
   `Cancel` sends nothing. `Confirm` sends `POST /projects/{slug}/owner` once. The row then names that machine and shows each warning.
 - `When it runs here, move it from <machine> to this machine: name <machine> first, then use Bring to this machine.`
+
+After a failure or stop in `release`, a `Continue` can fail in an earlier step while the other machine does not answer.
+The row then keeps `Both machines count as owner now. Continue soon, so that only one PM works.`
+It is also there while the page waits for the answer, during the next `Continue` and after `Close`.
+It goes away when a move succeeds, when the other machine answers, or when the registry names another machine as the owner.
+If the answer says that the other machine owns the project, the row shows the texts above instead.
+The page knows this only while it is open, because the state file has only the last run.
+
+**Names.** In the desktop half, each lookup by the slug of a project or of a client is a `Map`.
+A plain object already has a member `constructor`.
+There a project or a client named `constructor`, `toString` or `__proto__` works like each other one.
 
 At 400 pixels and at full width, the tables scroll within the page if necessary. The panel wraps long text.
 The `Machine` field uses its row for width, not height. The `Bring to this machine` button fits its text.
@@ -12094,3 +12106,7 @@ It checks the sentence on two owners after `Close` in `release`.
 It checks a refusal that names a branch with `aborted`, and a new refusal behind the file of an older run.
 It checks that a failed return trip loads the registry again and keeps its report in the row of this machine.
 It checks each failure, a stop, a second failure, both directions, restart order, two owners and a machine that does not answer.
+It checks the order of the two texts and the open question on the owner.
+In both directions it checks a stop in `release`, then a `Continue` that fails while the other machine does not answer.
+There it checks what keeps the sentence on two owners and what ends it.
+It checks a move and the choice of an owner for `constructor`, `toString` and `__proto__`, with and without a warning.
