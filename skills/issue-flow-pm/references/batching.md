@@ -305,7 +305,7 @@ Batch complete = every member `status:batched` or terminally parked.
    - conflicting config
 
    Count only the members of this batch. The batch diff is the integration→dev diff. When the batch
-   stands on a lower batch that is not merged yet, the diff starts at the head of the lower batch:
+   directly below in the stack is not merged yet, the diff starts at the head of that batch:
    `git diff <remote>/<lower-branch>...<remote>/<integration-branch>`.
 
    When the batch has a single member, or when one member wrote this entire diff, leave the review
