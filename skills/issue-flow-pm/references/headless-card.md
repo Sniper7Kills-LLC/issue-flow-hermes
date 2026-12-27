@@ -5,43 +5,234 @@ card of this session. In a chat session it shows no card, and then only the last
 file applies.
 
 *Unattended run* of SKILL.md holds for a session of a card, too. The body of the card is the task.
-It is not a run instruction. It confirms no configuration, and it gives no right to decide a point
-of kind A.
+It is not a run instruction, and it gives no right to decide a point of kind A.
 
-## The board refuses the PM loop
+## Two ways to run the loop
 
-Hermes lets a card change only itself. In the terminal of a card, it refuses each `hermes kanban`
-command that writes to the board. `hermes kanban list` is refused, too, because it also makes
-cards ready. `hermes kanban show` works.
+- **A session that no card started uses `cards.py`,** as SKILL.md says. This file changes nothing
+  there.
+- **A session of a card runs the loop with the tool `kanban_create`.** It launches workers, checks
+  their work and sends them back. In such a session, this file wins over each sentence of SKILL.md
+  and its references that gives one of these steps to `cards.py`, keeps one card for an issue, or
+  demands a confirmed configuration. Each gate stays as it is.
+- **Do not wait for a PM session outside a card.** On some machines there is none. Go on with the
+  loop yourself.
+- **Park only two steps of the loop.** The first is the merge, which Hermes refuses. The second is a
+  card that drives a browser: a verifier card or an explorer card. Only one such card may run, and
+  Hermes refuses the list that shows it. An auditor card and a scribe card drive no browser, so make
+  them yourself ("Make an auditor card or a scribe card").
+- **The committed configuration holds as it is.** Nobody can confirm it in a card. Change nothing in
+  it, and name it in the result. Without a committed configuration, launch nothing, and ask for it
+  with `kanban_block`.
 
-1. **Do not run the loop in a card.** Launch, check, rework, merge and complete no other card.
-   Do not try it with `cards.py`: `cards.py wait` cannot read the board, and `cards.py merge` would
-   merge the pull request and then fail to complete its card.
-2. **Do not reach the same result another way.** Do not make the cards of the loop with
-   `kanban_create`, and do not read the database file of the board. A card made by hand does not
-   have what `cards.py launch` adds: the worktree from the right base, and the trace on the forge.
-3. **Do what the card asks and Hermes permits.** Read the code and the tracker, run the suite, and
-   write comments and labels on the forge. `kanban_show` with an id reads one other card.
-   `kanban_comment` adds a comment to it.
-4. **Hand the rest over.** When the task needs the loop, name in the result which cards to launch or
-   to send back. A PM session that no card started does that.
-5. **Put a question into the reason of `kanban_block`,** and on its issue with
-   `status:needs-feedback`. A session of a card cannot park a second card, because `kanban_create`
-   always needs an assignee.
+## What Hermes permits in a card
 
-## A merge that the card asks for
+In the terminal of a card, Hermes refuses each `hermes kanban` command that writes to the board.
+`hermes kanban list` is refused, too, because it also makes cards ready. `hermes kanban show` works.
+Hermes gives a card the tool `kanban_create` to make other cards. So its use is no way around a
+refused command.
+
+1. **Three commands of `cards.py` work, because they only read the board:** `cards.py check-verdict`,
+   `cards.py verify-verdict` and `cards.py block-reason`. Use no other one. `cards.py launch` can make
+   the worktree and then fail to make the card. `cards.py wait` cannot read the board.
+   `cards.py merge` would merge the pull request and then fail to complete its card.
+2. **Watch another card with `kanban_show` and its id.** Never read the database file of the board.
+   In a card, the comments `worker launched: <card id>` on the issues, with `kanban_show`, replace
+   the list of the cards that SKILL.md reads.
+3. **`kanban_comment` adds a comment to another card.** No tool of a card starts, completes or
+   archives another card.
+4. **`forge.py` and `worktree.py` use no board.** They work as in each other session.
+5. **The new cards go to the board of this card.** Compare `printenv HERMES_KANBAN_BOARD` with `board`
+   in `.issue-flow.hermes.local.json`. When they differ, create nothing, and say so in the result.
+6. **Put a question on its issue** with `status:needs-feedback`, and go on with the other issues. A
+   session of a card cannot park a second card, because `kanban_create` always needs an assignee.
+7. **Park each card that drives a browser: a verifier card and an explorer card.** Only one browser
+   card may run, and Hermes refuses the list that shows it. Give the exact `cards.py verify` or
+   `cards.py review-card` command and the text of the brief to the operator, in a comment on the
+   issue and in the result.
+8. **Work in the main checkout of the project.** It is the first path of `git worktree list`. Run each
+   command below there, not in the workspace of this card.
+
+## Launch a worker
+
+No script checks these steps for you. Do them in this order.
+
+1. **Look for a card first.** The newest comment `worker launched: <card id>` on the issue names its
+   card. Read that card with `kanban_show`. When it is `ready` or `running`, create nothing.
+2. **Count the slots.** Read the card of each issue in work with `kanban_show`. When `concurrency`
+   worker cards are `ready` or `running`, wait for one of them.
+3. **Check the brief.** It has the fields of [issue-worker.md](issue-worker.md), fewer than 8192
+   characters and no unfilled placeholder.
+4. **Make the worktree from the right base:**
+   `worktree.py create --project . --task worker_<n> --branch issue/<n>-<slug> --base <base> --remote <remote>`.
+   The base of a batch member is `<remote>/<integration-branch>`. When the tree is there already and
+   `git -C <tree> branch --show-current` prints the branch, use it.
+5. **Create the card** with `kanban_create`:
+
+   | Parameter | Value |
+   |---|---|
+   | `title` | `#<n> <title of the issue>` |
+   | `assignee` | `if-worker` |
+   | `skills` | `["issue-flow-worker"]` |
+   | `body` | the text of the brief |
+   | `workspace_kind` | `dir` |
+   | `workspace_path` | the `path` that `worktree.py create` printed |
+   | `model` | the model of the tier in `.issue-flow.hermes.json` |
+   | `provider` | only for a design worker: the one of `designWorker` |
+   | `idempotency_key` | `if-issue:<n>` |
+
+   **Always use `dir`, never `worktree`.** `kanban_create` has no parameter for the branch. With
+   `worktree`, Hermes makes another tree on another branch, from the `HEAD` of the main checkout.
+   **Leave out `parents`.** A card whose parent is this card starts only after this card is done.
+6. **Read the `status` in the answer of `kanban_create`.** The key can give back an old card. When it is
+   `review` or `blocked`, go on with that card. When it is `done`, no worker starts: create the card
+   again, with `:<k>` at the end of the key (see "Send a worker back").
+7. **Write the trace on the forge.** Run `forge.py status-set <n> status:in-progress`. Then post
+   `worker launched: <card id>` with `forge.py comment <n> --body-file <file> --once`. A later session
+   finds the card by this comment.
+
+After a failure between two steps, do the steps again. The same key gives the same card back.
+
+A fix worker has the tree `fix_<n>_<slug>`, the branch `fix/<n>-<slug>`, the title `fix #<n> <slug>`
+and the key `if-fix:<n>:<slug>`. Its comment is `fix worker launched: <card id>`, and no label changes.
+
+## Check a worker
+
+1. **Make the tree of the checker at the head of the pull request:**
+   `worktree.py create --project . --task check_<n> --detach <head SHA>`. Never give the checker the
+   tree of the worker. When an old tree of a check is there, look at its card with `kanban_show`. When
+   that card is not `ready` or `running`, remove the tree with
+   `git worktree remove -f -f .worktrees/check_<n>`.
+2. **Check the brief.** `headSha` is the full SHA of the same commit, and each criterion has a number.
+3. **Create the card** with `kanban_create`. The title is `check #<n> @<first 7 characters of the SHA>`.
+   The assignee is `if-checker`, and `skills` is `["issue-flow-checker"]`. `workspace_kind` is `dir`,
+   and `workspace_path` is the new tree. `model` is the one of `standard` or `strong`, never the one
+   of `light`. The key is `if-check:<n>:<head SHA>`.
+4. **Make the second check, too, when `.issue-flow.hermes.json` has `secondCheck`.** Its tree is
+   `check2_<n>`, its title starts with `check2`, and its key starts with `if-check2`. It gets the
+   `model` and the `provider` of `secondCheck`.
+5. **Read the verdict when the card is `done`:** `cards.py check-verdict --issue <n> --card <card id>`,
+   with `--second` for the second check. It prints the verdict and removes the tree of the checker.
+
+The same key gives the old card back, and Hermes drops the new brief without a word. To check the same
+commit again, put `:2` at the end of the key.
+
+## Send a worker back
+
+No tool of a card starts an old card again. So each further run of an issue is a new card in the same
+worktree. This holds for a rework, a checkpoint, an escalation, a tier step and an answer.
+
+1. **Read the old card with `kanban_show`.** Go on only when it is `review` or `blocked`. Two cards
+   must never work in one tree.
+2. **Post the reason on the issue first,** with `forge.py comment`. Later sessions count these texts:
+
+   | Run | Comment on the issue | Model of the new card |
+   |---|---|---|
+   | Rework | the findings | the same |
+   | Checkpoint | `checkpoint <k>: <what remains>, replacement spawned` | the same |
+   | Tier step | `worker moved to the standard tier: <reason>` | `modelStandard` |
+   | Escalation | `escalated: <reason>` | `modelStrong` |
+   | Answer | the answer | the same |
+
+   The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
+3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`. Add
+   the id of the old card, the pull request as `#<pr>`, and the findings, the answer or what remains.
+   For an escalation, put the findings into the field `escalation:`. Add this sentence:
+   `This is not a first run. Continue the branch and its pull request.`
+4. **Keep the worktree and the branch.** Remove nothing, and do not reset the branch. When the tree is
+   gone, make it again with `--base <remote>/issue/<n>-<slug>`.
+5. **Create the card as for a launch, with a new key:** `if-issue:<n>:<k>`. `<k>` is 1 more than the
+   number of comments `worker launched:` on the issue.
+6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, also set the
+   status label that the worker had. Then add a comment to the old card with `kanban_comment`:
+   `replaced by <new card id>; do not run this card again`.
+
+For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is
+`fix worker launched: <new card id>`. `<k>` is 1 more than the number of the earlier cards of this fix.
+Its tree and its branch are the ones of its launch.
+
+The old card stays in `review` or `blocked`. Name it in the result.
+
+## Make an auditor card or a scribe card
+
+An auditor card and a scribe card drive no browser. So a card makes them: an auditor card for a
+promotion and for a project review, a scribe card for a project review. The checkout and the brief
+are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill.
+
+**Make a scribe card when the results that it reads are there.** These are the results of the
+explorer cards. After a later exploration, and for a re-run of the `project-review` skill, make a new
+scribe card. `<k>` is 1 for the first scribe card of a run, and 1 more for each later one. Make it
+only when the scribe card before it is not `ready` or `running`.
+
+1. **Choose the run id.** The run id is `<YYYY-MM-DD>-<slug>`. A project review has one already.
+2. **Check the brief,** as for a launch.
+3. **Make the worktree, only for a scribe card:**
+   `worktree.py create --project . --task scribe_<run id> --branch review/<run id> --base <base> --remote <remote>`.
+   `<base>` is the `base` of the brief. When the tree is there already and
+   `git -C <tree> branch --show-current` prints the branch, use it.
+4. **Create the card** with `kanban_create`, and leave out `parents`:
+
+   | Parameter | Auditor card | Scribe card |
+   |---|---|---|
+   | `title` | `review <run id> audit` | `review <run id> scribe r<k>` |
+   | `assignee` | `if-auditor` | `if-scribe` |
+   | `skills` | `["issue-flow-auditor"]` | `["issue-flow-scribe"]` |
+   | `body` | the text of the brief | the text of the brief |
+   | `workspace_kind` | `dir` | `dir` |
+   | `workspace_path` | the main checkout of the project | the worktree of point 3 |
+   | `model` | the one of `standard` or `strong`, never the one of `light` | the one of `standard` or `strong`, never the one of `light` |
+   | `idempotency_key` | `if-review:<run id>:auditor` | `if-review:<run id>:scribe:<k>` |
+
+5. **Read the `status` in the answer.** When it is `done`, the key gave back an old card. For an
+   auditor card, take another `<slug>`. For a scribe card, take the next `<k>`.
+6. **Wait for the card** as below. Read the verdict when the card is `done`:
+   `cards.py verify-verdict --card <card id>`.
+
+## Wait for a card
+
+1. Run `sleep 500` in the foreground, with a terminal timeout of 600 seconds.
+2. Then call `kanban_show` with the id of each open card.
+3. Do this again until one of the cards is `review`, `blocked`, `done` or `archived`.
+4. Call `kanban_heartbeat` at least once an hour.
+
+The verdict of a worker card in `review` is the `metadata` of its last run. For a `blocked` card,
+`cards.py block-reason --card <card id>` prints it. Then go on with SKILL.md Stage C1.
+
+## A merge that Hermes refuses
 
 By default, Hermes refuses some writes in a session that no person started: `gh pr merge`, a write
 with `gh api`, a release, and a push to `main` or `master`. A comment, a label and a push to
-another branch are permitted.
+another branch are permitted. So the merge of a member into its integration branch is refused, too.
 
-When the card asks for a merge:
+When the loop or the card needs a merge:
 
-1. Finish each gate that needs no other card. Post the results on the pull request.
+1. Finish each gate. Post the results on the pull request.
 2. Set `status:awaiting-review` on the issue.
 3. Give the exact merge command to the operator, in a comment on the issue and in the summary of
-   the card. It names the head that was tested (SKILL.md Stage C2 step 5).
+   the card. It names the head that was tested (SKILL.md Stage C2 step 5). For a member on GitHub, it is
+   `gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" --match-head-commit <sha>`.
+   Mark a draft as ready first. On Gitea, it is the squash form of
+   [forge.md](../../../references/forge.md).
 4. Do not try the merge again, and do not try it another way.
+5. Go on with each issue that does not need this merge.
+
+When only work that needs a merge, a browser card or an answer is left, pause this card with
+`kanban_request_review`. Its summary has the merge commands, the browser cards and the open
+questions. The operator does the steps, and then starts this card again with
+`hermes kanban --board <slug> reopen-review <card id>`. Do not pause with `kanban_block`. At the
+second block of the same kind, Hermes moves the card to `triage`, and an unblock does not start it.
+
+After the merge of a member, these steps are yours:
+
+1. Read the pull request. Go on only when it is merged at the tested head.
+2. Run `worktree.py remove --project . --task worker_<n> --merged`. It also deletes the local branch.
+3. Delete the remote branch with `git push <remote> --delete issue/<n>-<slug>`.
+4. Run `forge.py status-set <n> status:batched`, and do the bookkeeping of SKILL.md Stage C1.
+5. Name each worker card of the issue in the result. The operator completes it outside a card with
+   `cards.py finish --issue <n> --card <card id>`. `cards.py merge` refuses such a card, because it
+   has no branch.
+
+After the merge of a fix worker, use its tree and its branch in points 2 and 3. Leave out point 4.
 
 A release artifact that is made before the merge comes from the head of the pull request. Build it
 only when the merge gives the same tree: `git merge-tree --write-tree <remote>/<dev> <head>` prints

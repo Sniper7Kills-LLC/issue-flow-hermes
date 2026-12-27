@@ -9238,10 +9238,9 @@ A third copy, `headless-card.md`, comes from another machine. It is about a PM s
   parked cards. `collaboration.md` would get too long with them.
 - `references/deploy.md` has the new section "A release that another role runs". It stands before the section on the
   deploy verifier.
-- The new file `skills/issue-flow-pm/references/headless-card.md` says how a PM session of a card works. Hermes lets a
-  card change only itself, so such a session does not run the PM loop. It does what its card asks and Hermes permits,
-  and it hands the rest over. A refused merge goes to the operator with its exact command. No text shows a way around a
-  refused command.
+- The new file `skills/issue-flow-pm/references/headless-card.md` says how a PM session of a card works. Such a session
+  runs the PM loop with the tool `kanban_create` (12.89, which replaces the first rule of this file). A refused merge
+  goes to the operator with its exact command. No text shows a way around a refused command.
 - `references/deploy.md` has the checks for a backend that CloudFormation deploys. They name AWS CDK, Amplify Gen 2 and
   AWS AppSync, and they hold for each project with one of these.
 - `SKILL.md` leads to each part at the step that needs it:
@@ -9259,7 +9258,7 @@ A third copy, `headless-card.md`, comes from another machine. It is about a PM s
 - The new text names no machine, person, customer, channel or project, and no id. `OPS:` is its only prefix, and it is
   an example. The project defines its prefixes.
 - Where a note and the repository differ, the repository wins. The rows 27, 32, 34, 47 and 54 are such cases, and the
-  rows 60 to 63, 68, 76, 78 and 82 of the third copy.
+  rows 68, 78 and 82 of the third copy. 12.89 took over the rows 60 to 63, 76 and 77, with corrections.
 
 **The rules of the three copies.** "Answers" is `references/operator-answers.md`, and "Release" is the section "A release
 that another role runs" of `references/deploy.md`. "Card" is `references/headless-card.md`. In the rows 58 to 99, a rule
@@ -9327,28 +9326,28 @@ that is not taken over has only its subject here, because some of these rules ar
 | 56 | Test gates against facts, and do not waive one | The same paragraph |
 | 57 | A preview can list deletes that do not happen | `references/deploy.md`, "Deletes in a preview that are not deletes" |
 | | **The third copy, `headless-card.md`** | |
-| 58 | In a card, the `hermes kanban` command cannot change the board | Card, "The board refuses the PM loop". Corrected: `list` is refused, too, and `show` works |
-| 59 | `cards.py` cannot create, rework or finish cards there, and the `kanban_*` tools change only the own card | The same section, points 1 to 3. Corrected: some of the tools take another card, too. Point 2 forbids to run the loop with them |
-| 60 | How the worker and checker cards of the loop are made in a card | Not taken over. It reaches a refused result another way. `SKILL.md` also gives each launch to `cards.py`. Card, "The board refuses the PM loop", point 2 forbids it |
-| 61 | The branch of a worker card that ignores its workspace path | Not taken over. It repairs a card of row 60. `cards.py launch` makes the worktree on the branch, and gives both to the card |
-| 62 | The card and the worktree of a rework | Not taken over. One issue has one card for its whole life (`references/worktrees.md`, "The rule"), and `cards.py rework` queues it again |
-| 63 | How to watch another card after the refused list of the cards | Not taken over. It reaches the refused `list` another way. `kanban_show` with an id reads one card |
+| 58 | In a card, the `hermes kanban` command cannot change the board | Card, "What Hermes permits in a card". Corrected: `list` is refused, too, and `show` works |
+| 59 | `cards.py` cannot create, rework or finish cards there, and the `kanban_*` tools change only the own card | The same section, points 1 to 3. Corrected: some of the tools take another card, too. `kanban_create` runs the loop (12.89) |
+| 60 | How the worker and checker cards of the loop are made in a card | Card, "Launch a worker" and "Check a worker" (12.89). The tool `kanban_create` is permitted in a card |
+| 61 | The branch of a worker card that ignores its workspace path | Card, "Launch a worker", points 4 and 5 (12.89). Corrected: the workspace is `dir`, so the card runs in the worktree that has the branch already |
+| 62 | The card and the worktree of a rework | Card, "Send a worker back" (12.89). Corrected: the new card takes the same worktree, and nothing is removed. Outside a card, `cards.py rework` queues the same card again |
+| 63 | How to watch another card after the refused list of the cards | Card, "What Hermes permits in a card", point 2, and "Wait for a card" (12.89). Corrected: `kanban_show` with an id reads one card. The database file is never read |
 | 64 | Attach the results with `kanban_complete(artifacts=...)` from the own workspace | Card, "The result of the card" |
 | 65 | `execute_code`, a heredoc into a script, `python3 -c` and `node -e` are refused | `SKILL.md` *Unattended run* point 2 had it already |
 | 66 | What the brief of each worker and checker says about row 65 and about a probe | Not taken over. The runbooks of the worker and of the checker have the refusals and the rules for a probe already |
 | 67 | What to do after a refused delete of a branch | Not taken over. `cards.py merge` and `cards.py finish` delete the branch of a card. For a refused delete, `SKILL.md` *Unattended run* point 2 holds |
 | 68 | The old worktree when a new run of a card moves to another one | Not taken over. It is not true for a card of `cards.py`: the path is on the card. `SKILL.md` Phase 0 step 12 has the clean-up of a worktree without a card |
-| 69 | How a card gets its model | Not taken over. `cards.py launch --tier` sets it |
+| 69 | How a card gets its model | Card, "Launch a worker", the table (12.89). Outside a card, `cards.py launch --tier` sets it |
 | 70 | How to confirm the model of a run | Not taken over. `usage.py` reports the model of each run (`SKILL.md` Stage E, "Usage report") |
-| 71 | Without an operator, `gh pr merge` and each other remote write are refused | Card, "A merge that the card asks for". Corrected: a comment, a label and a push to a branch other than `main` and `master` are permitted. The rule is for a session that no person started |
+| 71 | Without an operator, `gh pr merge` and each other remote write are refused | Card, "A merge that Hermes refuses". Corrected: a comment, a label and a push to a branch other than `main` and `master` are permitted. The rule is for a session that no person started |
 | 72 | Finish the gates, post the result, set `status:awaiting-review`, and give the exact command to the operator | The same section, points 1 to 3 |
 | 73 | Do not try the merge another way | The same section, point 4 |
 | 74 | Build a release artifact from the head of the pull request when the merge gives the same tree | The same section, its last paragraph. It compares the two trees, as `SKILL.md` Stage C2 does |
 | 75 | Name a pull request by its number in comments, block reasons and summaries | Card, "The result of the card". `references/worktrees.md` had it for comments |
-| 76 | How the worktree and the card of a checker are made. The note has this rule twice | Not taken over. `cards.py check` does both |
-| 77 | The clean-up of that worktree after the verdict | Not taken over. `cards.py check-verdict` does it |
+| 76 | How the worktree and the card of a checker are made. The note has this rule twice | Card, "Check a worker", points 1 to 4 (12.89). Outside a card, `cards.py check` does both |
+| 77 | The clean-up of that worktree after the verdict | Card, "Check a worker", point 5 (12.89). `cards.py check-verdict` does it in a card, too, because it only reads the board |
 | 78 | How a message is sent when the PM profile cannot post | Not taken over. It is the setup of one machine. `SKILL.md` Stage E sends with `hermes send`, and skips a failure |
-| 79 | Wait for the message id, and never send through another profile | Card, "The result of the card", the second half. A PM on a card waits for no other card |
+| 79 | Wait for the message id, and never send through another profile | Card, "The result of the card", the second half. A PM on a card makes no card for a message |
 | 80 | Report a message that nobody saw arrive as "not confirmed" | The same section |
 | 81 | Browser suites on a host where the install of a browser can hang | Not taken over. It is a fault of one machine |
 | 82 | The evidence when the checker did not run such a suite | Not taken over. A criterion that the checker cannot observe is `unclear`, and the PM never turns it into `met` (`SKILL.md` Stage C1 step 1c) |
@@ -9366,7 +9365,7 @@ that is not taken over has only its subject here, because some of these rules ar
 | 94 | The repair after AppSync deleted a key | Not taken over. No documentation of AWS was found for the repair of the note. The repair is an issue |
 | 95 | For a pinned download that is gone, look for the old file on a mirror, and compare it with the new source | Card, "Before a ruling or a proposal" |
 | 96 | Before a proposal of required checks, read the `needs` of the jobs, because a skipped job counts as passed | The same section |
-| 97 | Without an operator, a push to `main` and `rm -rf` are refused | Card, "A merge that the card asks for", for the push. `SKILL.md` *Unattended run* point 2 had the delete already |
+| 97 | Without an operator, a push to `main` and `rm -rf` are refused | Card, "A merge that Hermes refuses", for the push. `SKILL.md` *Unattended run* point 2 had the delete already |
 | 98 | What to do after a refused first push to an empty repository | Not taken over. It is a way around row 97. The branch model is a decision of the plan (`SKILL.md` Phase 0 step 5) |
 | 99 | What to do after a refused delete of the build output | Not taken over. It is an answer to a refusal, and `SKILL.md` *Unattended run* point 2 holds. `references/worktrees.md`, "Suite runs", has the rules for the tree of a suite run already |
 
@@ -9439,7 +9438,7 @@ file. It has no hidden character.
 - The command that creates a card runs with a fake `hermes` and a fake `gh`: nothing fits, only a `done` card fits, an open
   card fits, an issue fits, and one of the two lists fails. Only the first two cases create a card.
 - The commands in the new text are exactly the checked ones. `headless-card.md` has no command block, and each command
-  that it names is on a fixed list: refused, or permitted in a card.
+  that it names is on a fixed list: refused, for the operator, or permitted in a card (12.89).
 - The rows 58 to 99 show no way around a refused command. A row that is not taken over names the subject of the rule and
   no command, and each command in these rows is on a fixed list.
 - The new text has no card id, no issue number, no prefix other than `OPS:` and no hidden character.
@@ -9673,6 +9672,122 @@ The tests of 12.77 for a reset, a compression and a delegated run do not change 
 `session_reset` or `compression`. None of them ended with `session_switch`, so this test does not change.
 
 The plugin version does not change.
+
+### 12.89 A PM that runs in a card may run the loop
+
+Issue #186, finding R1 of the review of #158. This section replaces the rule of 12.81 that forbids the loop in a card.
+It amends the rows 58 to 63, 69, 71, 76, 77, 79 and 97 there. It is text of the PM skill only. No script and no plugin
+changes, and the plugin version does not change.
+
+**Cause.** 12.81 said that a PM in a card launches, checks and reworks no other card, also not with the tool
+`kanban_create`. Its reason was wrong: "It reaches a refused result another way". Hermes refuses the `hermes kanban`
+command in the terminal of a card. It gives the card the tool `kanban_create`, and its own instructions tell an
+orchestrator in a card to use it. On some installs, all PM work runs in cards. There, a PM card stopped and handed its
+work to a session that does not exist.
+
+**Behaviour.** The text is `skills/issue-flow-pm/references/headless-card.md`:
+
+- **Which way holds where.** A session that no card started uses `cards.py`, as before. A session of a card uses
+  `kanban_create`. There, the file wins over each sentence of the skill that gives a step to `cards.py`, keeps one card
+  for an issue, or demands a confirmed configuration. `SKILL.md` *Unattended run* says both.
+- **No other session is needed.** The PM card goes on with the loop itself. It parks only two steps of the loop: the
+  merge, which Hermes refuses, and a card that drives a browser (next point). When only work that needs a merge, a
+  browser card or an answer is left, it pauses with `kanban_request_review`. The operator starts it again with
+  `hermes kanban reopen-review`. A pause with `kanban_block` works only once: at the second block of the same kind,
+  Hermes moves the card to `triage`.
+- **The browser cards, the auditor card and the scribe card.** Only a verifier card and an explorer card stay parked.
+  Only one browser card may run, and Hermes refuses the list that shows it. The operator gets the exact command and the
+  brief. An auditor card and a scribe card drive no browser, and `cards.py review-card` reads the list only for an
+  explorer card. So the PM card makes both with `kanban_create`. The file has their parameters.
+- **When a scribe card is made.** The PM card makes it when the results of the explorer cards are there. After a later
+  exploration or for a re-run, it makes a new one, with the next round in the title and in the key. The tree and the
+  branch are the ones of `cards.py review-card`, and the card gets the tree as `dir`.
+- **The configuration.** *Unattended run* point 1 launches nothing without a confirmed configuration, and a card is no
+  run instruction. So no PM card could launch. In a card, the committed configuration now holds as it is, and the
+  result names it. Without a committed one, the PM card launches nothing.
+- **The exceptions stand at the rules.** Some sentences keep one card for an issue or demand a confirmed configuration,
+  and do not name `cards.py`. Each of them now has the exception for a session of a card, with a link to the file. They
+  are in `SKILL.md` (*Unattended run* point 1, Phase 0 steps 11 and 12, the checkpoint, the escalation, the invariants)
+  and in `worktrees.md`, `parallelism.md`, `batching.md`, `issue-worker.md` and `session-config.md`.
+- **The branch.** `worktree.py create` makes the tree from the named base. The card gets it as a `dir` workspace.
+- **The rework.** Each further run of an issue is a new card in the same tree, with its own key. The old card gets the
+  comment `replaced by <new card id>; do not run this card again`.
+- **The tree of the checker.** It is a detached tree at the head of the pull request, also as `dir`.
+  `cards.py check-verdict` reads the verdict and removes the tree.
+- **The trace.** The title, the keys, the label and the comments are the ones of `cards.py`. So a later session finds
+  the card (`SKILL.md` Phase 0 step 12).
+- **To watch a card,** the PM uses `kanban_show` with its id. It never reads the database file of the board. `SKILL.md`
+  reads the list of the cards in some steps, and Hermes refuses that list in a card. There, the comments
+  `worker launched: <card id>` on the issues, with `kanban_show`, replace it.
+- **What stays outside a card:** `cards.py wait`, `cards.py merge` and each other command of `cards.py` that needs more
+  of the board than `show`. A verifier card and an explorer card stay outside, too.
+
+**What replaces each command of `cards.py` in a card:**
+
+| Command | In a card |
+|---|---|
+| `launch`, `launch --fix`, `launch --design` | "Launch a worker" |
+| `check`, `check --second` | "Check a worker", points 1 to 4 |
+| `check-verdict`, `verify-verdict`, `block-reason` | The same command. It uses only `show` |
+| `rework`, `checkpoint`, `escalate`, `step-up`, `answer` | "Send a worker back" |
+| `requeue` | Nothing. A new card has no comment with a full URL |
+| `wait` | "Wait for a card" |
+| `merge` | "A merge that Hermes refuses" |
+| `finish` | The label and the branches: the PM card. The worker card: the operator, with `cards.py finish` |
+| `review-card --role auditor`, `review-card --role scribe` | "Make an auditor card or a scribe card". They drive no browser |
+| `verify`, `review-card --role explorer` | Parked for the operator. Only one browser card may run, and Hermes refuses the list that shows it |
+| `sweep` | Nothing. It needs the list of the cards |
+
+**How each tool and option was checked.** The source is Hermes 1.1.0, commit `064c0c9df2`:
+
+| Fact | Source |
+|---|---|
+| A card may use `kanban_create`, `kanban_show`, `kanban_comment`, `kanban_block`, `kanban_request_review`, `kanban_complete` and `kanban_heartbeat`. `kanban_list` and `kanban_unblock` are hidden there | `tools/kanban_tools.py:83-103`, `:318-325` |
+| Hermes tells an orchestrator in a card to use `kanban_create` | `agent/prompt_builder.py:351-355` |
+| The parameters of `kanban_create`: `title`, `assignee`, `skills`, `body`, `workspace_kind`, `workspace_path`, `model`, `provider`, `idempotency_key`, `parents`. None is for the branch, and an unknown one is refused | `tools/kanban_tools_schemas.py:396-532`, `tools/kanban_tools.py:132-168` |
+| With `worktree`, a card without a branch gets `wt/<card id>`. A tree on another branch is not used, and Hermes makes one from `HEAD` | `hermes_cli/kanban_db_workspace.py:697-713`, `:723-792` |
+| With `dir`, the card runs in the named path, and Hermes never removes it | `hermes_cli/kanban_db_workspace.py:795-838`, `:359-383` |
+| A key gives back the card that has it, when that card is not archived. The new body is dropped | `hermes_cli/kanban_db.py:1183-1192` |
+| A card with a parent that is not `done` is `todo` | `hermes_cli/kanban_db_graph.py:25-51` |
+| The other tools refuse another card, but for `kanban_show` and `kanban_comment` | `tools/kanban_tools.py:262-280`, `:693-727`, `:988-1012` |
+| `kanban_show` gives the status, the comments, and the runs with `summary` and `metadata` | `tools/kanban_tools.py:437-446`, `:707-727` |
+| `kanban_request_review` moves the own card to `review`, and `reopen-review` makes it `ready` again. Neither counts as a block | `tools/kanban_tools.py:913-955`, `hermes_cli/kanban_db.py:3208-3240`, `:3550-3582`; `hermes kanban reopen-review --help` |
+| The second block of the same kind moves a card to `triage` | `hermes_cli/kanban_db.py:117`, `:3165-3192` |
+| The dispatcher sets `HERMES_KANBAN_BOARD`. The terminal of a card has it | `hermes_cli/kanban_db_dispatch.py:2600`; `printenv` in a card |
+| `hermes kanban show` works in the terminal of a card, and `cards.py block-reason` reads the board there | Both were run in a card |
+| A terminal call in the foreground can take 600 seconds | `tools/terminal_tool.py:83` |
+| A card without a sign of life for one hour counts as stuck | `hermes_cli/kanban_db_dispatch.py:714-715` |
+| Refused by default: `gh pr merge`. Not refused: a push to another branch, and its delete | `approval/detection/remote_vcs.py`, `REMOTE_WRITE_PATTERNS` |
+| The options of the merge command | `pr_merge_squash` in `skills/issue-flow-pm/scripts/forge.py` runs the same ones |
+| `forge.py comment <n> --body-file <file> --once`, `forge.py status-set <n> <label>` | `--help` of each |
+| `worktree.py create` and `remove` with their options | The source of `skills/issue-flow-pm/scripts/worktree.py` |
+| `git worktree list` and `git worktree remove -f -f <tree>` | `-h` of each. `cards.py` runs the same remove |
+| The title, the key, the assignee, the skill and the workspace of an auditor card and of a scribe card, and the tree and the branch of a scribe card. An explorer card and a verifier card need the list, an auditor card and a scribe card do not | `cmd_review_card`, `cmd_verify` and `check_no_browser_card` in `cards.py` |
+| `cards.py finish` completes a card without a branch. `cards.py merge` refuses it | `finish_card` and `cmd_merge` in `cards.py`, and `tests/test_cards.py` |
+
+`kanban_create` was read and not run, because a probe in a card would write to the live board.
+
+**Limits.**
+
+- The old cards of a rework stay in `review` or `blocked` until a session outside a card completes or archives them.
+- `cards.py merge` refuses a worker card that `kanban_create` made. The operator merges with the command of the text.
+- The PM card counts the workers itself. Nothing refuses one card too many.
+
+**Messages.** No script gets a new message. The new fixed texts are the comment on a replaced card, above, and this
+sentence in the brief of a further run: `This is not a first run. Continue the branch and its pull request.`
+
+**Tests.**
+
+- `tests/test_skill_texts.py`, class `PmInACardTest`: whole sentences of each rule, the whole tables of the parameters
+  of a worker card and of an auditor card and a scribe card, and the whole table of the runs. The keys, titles and
+  comments are the ones in `cards.py`. The table above parks only the browser cards. No file of the skill has a sentence
+  that forbids the loop in a card. Each rule that keeps one card or demands a confirmed configuration has its exception
+  and its link.
+- The same file, class `PmNotesTest`: the fixed list of the commands in the text, and the amended rows of 12.81.
+- `tests/test_cards.py`, class `PmInACardTest`, with a fake board that permits only `show`: the three permitted commands
+  work, and `launch` makes a worktree and no card. `finish` completes a card without a branch.
+
+Not run live at the time of writing: a whole loop in a card with this text.
 
 ### 12.87 The rules that the PM run of 2026-12-26 lacked
 

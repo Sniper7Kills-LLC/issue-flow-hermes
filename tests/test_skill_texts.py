@@ -681,16 +681,7 @@ class PmNotesTest(TextCase):
 
     def test_the_file_for_a_pm_that_runs_as_a_card_has_its_rules(self):
         for title, rules in [
-            ("The board refuses the PM loop", [
-                "Hermes lets a card change only itself.",
-                "`hermes kanban list` is refused, too, because it also makes cards ready.",
-                "**Do not run the loop in a card.**",
-                "`cards.py wait` cannot read the board, and `cards.py merge` would merge the pull "
-                "request and then fail to complete its card.",
-                "**Do not reach the same result another way.**",
-                "**Hand the rest over.**",
-            ]),
-            ("A merge that the card asks for", [
+            ("A merge that Hermes refuses", [
                 "Set `status:awaiting-review` on the issue.",
                 "Give the exact merge command to the operator, in a comment on the issue and in the "
                 "summary of the card.",
@@ -782,16 +773,37 @@ class PmNotesTest(TextCase):
         self.assertEqual(set(re.findall(r"`(forge\.py [^`]+)`", text)),
                          {"forge.py close <n> --reason not-planned --body-file <file>"})
 
-    def test_the_file_for_a_card_shows_no_command_that_hermes_refuses_there(self):
+    def test_the_file_for_a_card_names_only_the_checked_commands(self):
         self.assertNotIn("```", self.headless)
         code = set(re.findall(r"`([^`]+)`", flat(self.headless)))
-        self.assertEqual({c for c in code if re.match(r"(hermes|gh|git|cards\.py|kanban_\w+)\b", c)}, {
+        tools = r"(hermes|gh|git|cards\.py|forge\.py|worktree\.py|printenv|sleep|kanban_\w+)\b"
+        self.assertEqual({c for c in code if re.match(tools, c)}, {
             # Named as refused, or as a thing not to do.
             "hermes kanban", "hermes kanban list", "cards.py", "cards.py wait", "cards.py merge",
-            "cards.py launch", "kanban_create", "gh pr merge", "gh api",
+            "cards.py launch", "gh pr merge", "gh api",
+            # For the operator, outside a card.
+            'gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" '
+            "--match-head-commit <sha>",
+            "cards.py finish --issue <n> --card <card id>", "cards.py verify", "cards.py review-card",
+            "hermes kanban --board <slug> reopen-review <card id>",
             # Permitted in a card.
-            "hermes kanban show", "kanban_show", "kanban_comment", "kanban_block",
-            "kanban_complete(artifacts=[...])",
+            "hermes kanban show", "kanban_show", "kanban_comment", "kanban_block", "kanban_create",
+            "kanban_heartbeat", "kanban_request_review", "kanban_complete(artifacts=[...])",
+            "git worktree list", "git worktree remove -f -f .worktrees/check_<n>",
+            "cards.py check-verdict", "cards.py verify-verdict", "cards.py block-reason",
+            "cards.py check-verdict --issue <n> --card <card id>",
+            "cards.py block-reason --card <card id>", "cards.py verify-verdict --card <card id>",
+            "forge.py", "forge.py comment", "forge.py comment <n> --body-file <file> --once",
+            "forge.py status-set <n> status:in-progress", "forge.py status-set <n> status:batched",
+            "worktree.py", "worktree.py create",
+            "worktree.py create --project . --task worker_<n> --branch issue/<n>-<slug> "
+            "--base <base> --remote <remote>",
+            "worktree.py create --project . --task check_<n> --detach <head SHA>",
+            "worktree.py create --project . --task scribe_<run id> --branch review/<run id> "
+            "--base <base> --remote <remote>",
+            "worktree.py remove --project . --task worker_<n> --merged",
+            "printenv HERMES_KANBAN_BOARD", "sleep 500",
+            "git -C <tree> branch --show-current", "git push <remote> --delete issue/<n>-<slug>",
             "git merge-tree --write-tree <remote>/<dev> <head>", "git rev-parse <head>^{tree}",
         })
 
@@ -815,10 +827,11 @@ class PmNotesTest(TextCase):
             # Refused to the checker.
             "gh",
             # What the PM loop runs outside a card.
-            "cards.py launch", "cards.py launch --tier", "cards.py rework", "cards.py check",
-            "cards.py check-verdict", "cards.py merge", "cards.py finish", "hermes send",
+            "cards.py launch --tier", "cards.py rework", "cards.py check",
+            "cards.py merge", "cards.py finish", "hermes send",
             # Permitted in a card.
-            "kanban_*", "kanban_show", "kanban_complete(artifacts=...)",
+            "kanban_*", "kanban_show", "kanban_create", "kanban_complete(artifacts=...)",
+            "cards.py check-verdict",
         })
 
     def test_the_new_text_is_true_for_each_project(self):
@@ -835,6 +848,293 @@ class PmNotesTest(TextCase):
         text = read("issue-flow-pm/references/collaboration.md")
         self.assertEqual(text.count("What is **not**: routine status noise"), 1)
         self.assertIn("](operator-answers.md#a-chat-session-beside-an-unattended-run)", text)
+
+
+class PmInACardTest(TextCase):
+    """A PM that runs in a card runs the loop with `kanban_create` (12.89)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = read("issue-flow-pm/references/headless-card.md")
+
+    def section(self, title):
+        return between(self.text, f"## {title}\n", "## ")
+
+    def test_the_text_says_which_way_holds_where(self):
+        self.assert_rules(self.section("Two ways to run the loop"), [
+            "**A session that no card started uses `cards.py`,** as SKILL.md says.",
+            "**A session of a card runs the loop with the tool `kanban_create`.**",
+            "In such a session, this file wins over each sentence of SKILL.md and its references that "
+            "gives one of these steps to `cards.py`, keeps one card for an issue, or demands a "
+            "confirmed configuration. Each gate stays as it is.",
+            "**Do not wait for a PM session outside a card.** On some machines there is none. Go on "
+            "with the loop yourself.",
+            "**Park only two steps of the loop.** The first is the merge, which Hermes refuses. The "
+            "second is a card that drives a browser: a verifier card or an explorer card. Only one "
+            "such card may run, and Hermes refuses the list that shows it. An auditor card and a "
+            "scribe card drive no browser, so make them yourself (\"Make an auditor card or a scribe "
+            "card\").",
+            "**The committed configuration holds as it is.** Nobody can confirm it in a card.",
+            "Change nothing in it, and name it in the result.",
+            "Without a committed configuration, launch nothing, and ask for it with `kanban_block`.",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/SKILL.md"), "## Unattended run", "## "), [
+            "A session of a card runs the loop with the tool `kanban_create`, as that file says. "
+            "There it wins over each sentence that gives a step to `cards.py`, keeps one card for an "
+            "issue, or demands a confirmed configuration. A session that no card started uses "
+            "`cards.py`.",
+        ])
+
+    def test_each_rule_of_one_card_or_a_confirmed_configuration_names_the_exception(self):
+        ways = "headless-card.md#two-ways-to-run-the-loop"
+        back = "headless-card.md#send-a-worker-back"
+        for name, rules in {
+            "SKILL.md": [
+                "without a confirmed configuration, launch nothing. There are two exceptions. In a "
+                "session of a card, the committed configuration holds as it is, without a "
+                f"confirmation ([headless-card.md](references/{ways})).",
+                "In a session of a card, the committed configuration holds without that confirmation "
+                f"([headless-card.md](references/{ways})), and the result of the card names it.",
+                "never launch a second card for an issue whose card is open. The one exception is a "
+                "session of a card: there, a further run is a new card, when the old one is `review` "
+                f"or `blocked` ([headless-card.md](references/{back})).",
+                "**Run the same card again**, never a new card. The one exception is a session of a "
+                f"card: there, a new card runs instead ([headless-card.md](references/{back})). "
+                "The command is `python3 ${HERMES_SKILL_DIR}/scripts/cards.py checkpoint ",
+                "**The same card runs again**, in the same worktree and on the same branch, with the "
+                "same PR. In a session of a card, a new card runs there instead "
+                f"([headless-card.md](references/{back})).",
+                "**The run configuration is confirmed with the user every session** — saved defaults "
+                "are presented, never applied silently. In a session of a card, the committed one "
+                f"holds, and the result names it ([headless-card.md](references/{ways})).",
+            ],
+            "references/worktrees.md": [
+                "[Rework](#rework-and-re-spawn) below. The one exception is a session of a card: "
+                f"there, each further run is a new card in the same worktree ([headless-card.md]({back})).",
+                "One card per issue avoids both. In a session of a card, a new card starts only when "
+                f"the old one is `review` or `blocked` ([headless-card.md]({back})).",
+            ],
+            "references/parallelism.md": [
+                "In a session of a card, each further run is a new card in the same worktree "
+                f"([headless-card.md]({back})).",
+            ],
+            "references/batching.md": [
+                "In a session of a card, each further run is a new card in the same worktree "
+                f"([headless-card.md]({back})).",
+            ],
+            "references/issue-worker.md": [
+                "are new runs of the same card. In a session of a card, each of them is a new card "
+                f"in the same worktree ([headless-card.md]({back})).",
+                "A session of a card always takes a new card, and `base` stays the one of the old "
+                f"brief ([headless-card.md]({back})).",
+            ],
+            "references/session-config.md": [
+                "The one exception is a session of a card: the committed configuration holds as it "
+                f"is, and the result names it ([headless-card.md]({ways})).",
+                "In a session of a card, the committed one holds without a confirmation "
+                f"([headless-card.md]({ways})).",
+            ],
+        }.items():
+            with self.subTest(file=name):
+                self.assert_rules(read(f"issue-flow-pm/{name}"), rules)
+
+    def test_an_auditor_card_and_a_scribe_card_are_made_in_a_card(self):
+        section = self.section("Make an auditor card or a scribe card")
+        model = "the one of `standard` or `strong`, never the one of `light`"
+        self.assertEqual(re.findall(r"^ +\| `(\w+)` \| (.+) \| (.+) \|$", section, re.M), [
+            ("title", "`review <run id> audit`", "`review <run id> scribe r<k>`"),
+            ("assignee", "`if-auditor`", "`if-scribe`"),
+            ("skills", '`["issue-flow-auditor"]`', '`["issue-flow-scribe"]`'),
+            ("body", "the text of the brief", "the text of the brief"),
+            ("workspace_kind", "`dir`", "`dir`"),
+            ("workspace_path", "the main checkout of the project", "the worktree of point 3"),
+            ("model", model, model),
+            ("idempotency_key", "`if-review:<run id>:auditor`", "`if-review:<run id>:scribe:<k>`"),
+        ])
+        self.assert_rules(section, [
+            "An auditor card and a scribe card drive no browser. So a card makes them: an auditor "
+            "card for a promotion and for a project review, a scribe card for a project review.",
+            "**Make a scribe card when the results that it reads are there.** These are the results "
+            "of the explorer cards.",
+            "After a later exploration, and for a re-run of the `project-review` skill, make a new "
+            "scribe card. `<k>` is 1 for the first scribe card of a run, and 1 more for each later "
+            "one. Make it only when the scribe card before it is not `ready` or `running`.",
+            "The run id is `<YYYY-MM-DD>-<slug>`.",
+            "**Make the worktree, only for a scribe card:** `worktree.py create --project . "
+            "--task scribe_<run id> --branch review/<run id> --base <base> --remote <remote>`.",
+            "`<base>` is the `base` of the brief. When the tree is there already and `git -C <tree> "
+            "branch --show-current` prints the branch, use it.",
+            "When it is `done`, the key gave back an old card. For an auditor card, take another "
+            "`<slug>`. For a scribe card, take the next `<k>`.",
+            "Read the verdict when the card is `done`: `cards.py verify-verdict --card <card id>`.",
+        ])
+        script = (SKILLS / "issue-flow-pm/scripts/cards.py").read_text(encoding="utf-8")
+        for written in ['key, title = f"if-review:{run_id}:auditor", f"review {run_id} audit"',
+                        'f"if-review:{run_id}:scribe:{args.round}"',
+                        'f"review {run_id} scribe r{args.round}"',
+                        'branch, base = f"review/{run_id}", args.base',
+                        'ctx.ensure_worktree(f"scribe_{run_id}", branch, base, args.remote)']:
+            with self.subTest(written=written):
+                self.assertIn(written, script)
+
+    def test_the_contract_parks_only_the_browser_cards(self):
+        contract = (ROOT / "docs/phase2-contract.md").read_text(encoding="utf-8")
+        section = between(contract, "### 12.89 ", "### ")
+        rows = dict(re.findall(r"^\| (`(?:verify|review-card).*?) \| (.+) \|$", section, re.M))
+        self.assertEqual(rows, {
+            "`review-card --role auditor`, `review-card --role scribe`":
+                "\"Make an auditor card or a scribe card\". They drive no browser",
+            "`verify`, `review-card --role explorer`":
+                "Parked for the operator. Only one browser card may run, and Hermes refuses the list "
+                "that shows it",
+        })
+
+    def test_no_sentence_of_the_skill_forbids_the_loop_in_a_card(self):
+        for path in sorted((SKILLS / "issue-flow-pm").rglob("*.md")):
+            text = flat(path.read_text(encoding="utf-8"))
+            for old in ["Do not run the loop in a card", "The board refuses the PM loop",
+                        "Do not make the cards of the loop with `kanban_create`",
+                        "A PM session that no card started does that",
+                        "It confirms no configuration"]:
+                with self.subTest(file=path.name, sentence=old):
+                    self.assertNotIn(old, text)
+
+    def test_the_text_says_what_hermes_permits(self):
+        section = self.section("What Hermes permits in a card")
+        self.assertEqual(re.findall(r"^(\d)\. ", section, re.M), list("12345678"))
+        self.assert_rules(section, [
+            "**Put a question on its issue** with `status:needs-feedback`, and go on with the other "
+            "issues.",
+            "Run each command below there, not in the workspace of this card.",
+            "In the terminal of a card, Hermes refuses each `hermes kanban` command that writes to "
+            "the board.",
+            "`hermes kanban list` is refused, too, because it also makes cards ready.",
+            "So its use is no way around a refused command.",
+            "Use no other one.",
+            "`cards.py wait` cannot read the board. `cards.py merge` would merge the pull request and "
+            "then fail to complete its card.",
+            "**Watch another card with `kanban_show` and its id.** Never read the database file of "
+            "the board.",
+            "No tool of a card starts, completes or archives another card.",
+            "When they differ, create nothing, and say so in the result.",
+            "**Park each card that drives a browser: a verifier card and an explorer card.** Only one "
+            "browser card may run, and Hermes refuses the list that shows it.",
+            "Give the exact `cards.py verify` or `cards.py review-card` command and the text of the "
+            "brief to the operator, in a comment on the issue and in the result.",
+            "In a card, the comments `worker launched: <card id>` on the issues, with `kanban_show`, "
+            "replace the list of the cards that SKILL.md reads.",
+        ])
+        self.assertNotIn("scribe", section)
+
+    def test_a_launch_has_the_branch_the_card_and_the_trace(self):
+        section = self.section("Launch a worker")
+        self.assertEqual(re.findall(r"^(\d)\. \*\*(.+?)\*\*", section, re.M), [
+            ("1", "Look for a card first."),
+            ("2", "Count the slots."),
+            ("3", "Check the brief."),
+            ("4", "Make the worktree from the right base:"),
+            ("5", "Create the card"),
+            ("6", "Read the `status` in the answer of `kanban_create`."),
+            ("7", "Write the trace on the forge."),
+        ])
+        self.assertEqual(re.findall(r"^ +\| `(\w+)` \| (.+) \|$", section, re.M), [
+            ("title", "`#<n> <title of the issue>`"),
+            ("assignee", "`if-worker`"),
+            ("skills", '`["issue-flow-worker"]`'),
+            ("body", "the text of the brief"),
+            ("workspace_kind", "`dir`"),
+            ("workspace_path", "the `path` that `worktree.py create` printed"),
+            ("model", "the model of the tier in `.issue-flow.hermes.json`"),
+            ("provider", "only for a design worker: the one of `designWorker`"),
+            ("idempotency_key", "`if-issue:<n>`"),
+        ])
+        self.assert_rules(section, [
+            "When it is `ready` or `running`, create nothing.",
+            "The base of a batch member is `<remote>/<integration-branch>`.",
+            "**Always use `dir`, never `worktree`.** `kanban_create` has no parameter for the branch.",
+            "**Leave out `parents`.** A card whose parent is this card starts only after this card "
+            "is done.",
+            "Run `forge.py status-set <n> status:in-progress`. Then post `worker launched: <card id>` "
+            "with `forge.py comment <n> --body-file <file> --once`.",
+            "The same key gives the same card back.",
+        ])
+
+    def test_a_check_has_its_own_tree(self):
+        self.assert_rules(self.section("Check a worker"), [
+            "Never give the checker the tree of the worker.",
+            "When that card is not `ready` or `running`, remove the tree with "
+            "`git worktree remove -f -f .worktrees/check_<n>`.",
+            "`headSha` is the full SHA of the same commit, and each criterion has a number.",
+            "The title is `check #<n> @<first 7 characters of the SHA>`. The assignee is "
+            "`if-checker`, and `skills` is `[\"issue-flow-checker\"]`. `workspace_kind` is `dir`, and "
+            "`workspace_path` is the new tree.",
+            "The key is `if-check:<n>:<head SHA>`.",
+            "**Make the second check, too, when `.issue-flow.hermes.json` has `secondCheck`.**",
+            "It prints the verdict and removes the tree of the checker.",
+        ])
+
+    def test_a_rework_is_a_new_card_in_the_same_tree(self):
+        section = self.section("Send a worker back")
+        self.assert_rules(section, [
+            "So each further run of an issue is a new card in the same worktree. This holds for a "
+            "rework, a checkpoint, an escalation, a tier step and an answer.",
+            "Go on only when it is `review` or `blocked`. Two cards must never work in one tree.",
+            "Count the earlier comments before you post.",
+            "Add this sentence: `This is not a first run. Continue the branch and its pull request.`",
+            "**Keep the worktree and the branch.** Remove nothing, and do not reset the branch.",
+            "`<k>` is 1 more than the number of comments `worker launched:` on the issue.",
+            "`replaced by <new card id>; do not run this card again`",
+            "For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is "
+            "`fix worker launched: <new card id>`.",
+        ])
+        self.assertEqual(re.findall(r"^ +\| ([A-Z][a-z ]+) \| (.+) \| (.+) \|$", section, re.M)[1:], [
+            ("Rework", "the findings", "the same"),
+            ("Checkpoint", "`checkpoint <k>: <what remains>, replacement spawned`", "the same"),
+            ("Tier step", "`worker moved to the standard tier: <reason>`", "`modelStandard`"),
+            ("Escalation", "`escalated: <reason>`", "`modelStrong`"),
+            ("Answer", "the answer", "the same"),
+        ])
+
+    def test_the_traces_and_keys_are_the_ones_of_cards_py(self):
+        script = (SKILLS / "issue-flow-pm/scripts/cards.py").read_text(encoding="utf-8")
+        text = flat(self.text)
+        for shown, written in [
+            ("`worker launched: <card id>`", 'note = "worker launched: "'),
+            ("`fix worker launched: <card id>`", 'note = "fix worker launched: "'),
+            ("`if-issue:<n>`", 'f"if-issue:{n}"'),
+            ("`if-fix:<n>:<slug>`", 'f"if-fix:{n}:{args.slug}"'),
+            ("`fix #<n> <slug>`", 'f"fix #{n} {args.slug}"'),
+            ("`fix_<n>_<slug>`", 'f"fix_{n}_{args.slug}"'),
+            ("`if-check:<n>:<head SHA>`", 'f"if-check:{n}:{sha}"'),
+            ("`check #<n> @<first 7 characters of the SHA>`", 'f"check #{n} @{sha[:7]}"'),
+            ("`check2_<n>`", 'f"check2_{n}"'),
+            ("`checkpoint <k>: <what remains>, replacement spawned`",
+             'f"checkpoint {k}: {text}, replacement spawned"'),
+            ("`worker moved to the standard tier: <reason>`",
+             'f"worker moved to the standard tier: {args.reason}"'),
+            ("`escalated: <reason>`", 'f"escalated: {args.reason}"'),
+        ]:
+            with self.subTest(trace=shown):
+                self.assertIn(shown, text)
+                self.assertIn(written, script)
+
+    def test_a_wait_reads_the_card_and_a_refused_merge_does_not_stop_the_loop(self):
+        self.assert_rules(self.section("Wait for a card"), [
+            "Run `sleep 500` in the foreground, with a terminal timeout of 600 seconds.",
+            "Then call `kanban_show` with the id of each open card.",
+            "Do this again until one of the cards is `review`, `blocked`, `done` or `archived`.",
+            "Call `kanban_heartbeat` at least once an hour.",
+        ])
+        self.assert_rules(self.section("A merge that Hermes refuses"), [
+            "Go on with each issue that does not need this merge.",
+            "When only work that needs a merge, a browser card or an answer is left, pause this card "
+            "with `kanban_request_review`. Its summary has the merge commands, the browser cards and "
+            "the open questions.",
+            "Do not pause with `kanban_block`. At the second block of the same kind, Hermes moves the "
+            "card to `triage`, and an unblock does not start it.",
+            "Go on only when it is merged at the tested head.",
+            "`cards.py merge` refuses such a card, because it has no branch.",
+        ])
 
 
 class FailedCheckTest(TextCase):
