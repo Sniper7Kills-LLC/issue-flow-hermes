@@ -1271,7 +1271,33 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.skill, "- **`no-deployment-observed`**", "- **"), [
             "First run the status command once. When it shows a newer deployment, follow the row "
             "`superseded` of [deploy.md](references/deploy.md#pm-reaction-stage-d).",
+            "- Otherwise, re-run C2 step 5's merged-head token check. A suppressed head starts no "
+            "deploy: push the clean recovery commit. Then watch the new SHA.",
         ])
+
+    def test_41_without_ci_a_child_runs_the_suite_at_each_place(self):
+        # The three places name the same runner, and the same runner when no child is left.
+        for name, text, rules in [
+            ("Phase 0", between(self.skill, "7. **CI check.**", "8. **Documentation access"), [
+                "a suite run comes before each merge of a batch. A `delegate_task` child runs the "
+                "project's full suite in a detached worktree of the integration branch",
+                "When no child is left, run the suite there yourself.",
+            ]),
+            ("Stage C2", between(self.gate, "3. **CI runs once**", "   Two cases sit between"), [
+                "a `delegate_task` child runs the project's full suite in a detached worktree of "
+                "the integration branch",
+                "When no child is left, run the suite there yourself.",
+            ]),
+            ("Hard rules", between(self.skill, "- **Never schedule feature", "- **A finding"), [
+                "With **no CI in the repo**, say so loudly. Before you merge a batch, a "
+                "`delegate_task` child runs the project's full suite in a detached worktree of the "
+                "integration branch (Stage C2 step 3). When no child is left, run the suite there "
+                "yourself.",
+            ]),
+        ]:
+            with self.subTest(place=name):
+                self.assert_rules(text, rules)
+        self.assertNotRegex(flat(self.skill), r"full suite itself|run the project's suite yourself")
 
     def test_a_session_of_a_card_has_its_own_steps(self):
         self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [

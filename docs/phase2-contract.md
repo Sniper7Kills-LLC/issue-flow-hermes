@@ -11275,8 +11275,8 @@ the steps.
 | Trigger of CI | With CI, the batch pull request is not open | No trigger, also after the fix of an audit finding. Step 1 opens the pull request and pushes the trigger | S, Stage C2 steps 1 and 3 |
 | Trigger of CI | With CI, the batch pull request is open | While the batch has an open member, no trigger. When the batch is complete, one trigger, and again after each later push | S, Stage C1 step 4b and Stage C2 step 1 |
 | Trigger of CI | A stack | The suite runs on the top branch. With CI, step 1 then starts CI for each batch. Without CI, the suite runs on each lower head, too | S, Stage C2, the stack |
-| Trigger of CI | Without CI | No trigger. The suite runs on the head that merges. After a fix with the same tree, its result carries over | S, Stage C2 steps 1 and 3 |
-| Trigger of CI | Standalone, per-issue mode | The pushes of the worker start CI. Without CI, the PM runs the suite on the head of the pull request | S, Stage C1, "Standalone/hotfix" |
+| Trigger of CI | Without CI | No trigger. A child runs the suite in a detached worktree, on the head that merges. When no child is left, the PM runs it there. After a fix with the same tree, its result carries over | S, Phase 0 step 7, Stage C2 steps 1 and 3, and "Hard rules". `worktrees.md`, "Suite runs" |
+| Trigger of CI | Standalone, per-issue mode | The pushes of the worker start CI. Without CI, the suite run of Stage C2 step 3 is on the head of the pull request | S, Stage C1, "Standalone/hotfix" |
 | Trigger of CI | After a merge into dev | The head of dev has the skip token. When a push starts CI or a deploy, the PM pushes one empty commit. In each other case it pushes nothing | S, Stage C2 step 5 |
 | Trigger of CI | A session of a card | The PM pushes the trigger to the integration branch. Hermes refuses a push to `main` or `master`, so that one is an operator step | `headless-card.md`, "A merge that Hermes refuses" and "What Hermes permits in a card" point 6 |
 | Closing of a tracking issue | No Stage D for this merge | The members close. Then the table of `batching.md` applies at once, to a `type:batch` issue and to an epic | S, Stage C2 step 6 |
@@ -11344,7 +11344,10 @@ the steps.
 | S, Stage C2 step 4b | "Only `autonomous` lets you merge a batch PR yourself." | "Only `autonomous` lets you merge a batch PR without one. Under `propose-only`, a person merges it." |
 | `batching.md`, both checklists | No word on the authority gate | Both name it before the merge |
 | S, Stage C2, the stack and step 5 | "with no CI the suite ran on it" | "with no CI the suite ran on it or on the same tree (step 3)" |
-| S, Stage D, `no-deployment-observed` | "Re-run C2 step 5's merged-head token check first" | The status command comes first, as in `deploy.md`. A newer deployment gets no recovery commit |
+| S, Stage D, `no-deployment-observed` | "Re-run C2 step 5's merged-head token check first" | The status command comes first, as in `deploy.md`. A newer deployment gets no recovery commit. The steps are a list |
+| S, Phase 0 step 7 | "**the PM runs the project's full suite itself on the integration branch before merging any batch**" | A child runs the full suite in a detached worktree of the integration branch. "When no child is left, run the suite there yourself." |
+| S, "Hard rules", the rule on an empty repository | "say so loudly and run the project's suite yourself on the integration branch before merging a batch" | The same as in Phase 0 step 7 |
+| S, Stage C2 step 3 | "and that is the gate. Say in the digest which of the two happened." | Between the two: "When no child is left, run the suite there yourself." |
 | S, "Hard rules", the last rule on a deploy, and `deploy.md`, "The deploy-verifier agent (browser check)" | A failed deploy leads to a hotfix issue "or a `needs-feedback`/`blocked` label" | It leads to a hotfix issue or to a comment that asks for human input. The issue keeps `status:deploy-failed`, as "Deploy failed" says |
 | S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
 | `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
@@ -11391,6 +11394,9 @@ file. Issue #180 lists the kinds of names that the text must not have, and it ha
   The tracking issue stays open until Stage D has verified the deploy. The table of `batching.md` has one row for each
   case. A person merges a member under `propose-only`. Each way to complete a member leads to Stage C1 step 4b. The walk
   has rows for the five subjects.
+
+  Without CI, three places of `SKILL.md` name the same runner of the suite. They are Phase 0 step 7, Stage C2 step 3 and
+  the hard rule on an empty repository.
 - `FailedCheckTest`: the three cases, and the verdict that stays. Some texts send a failed criterion back or escalate
   it. Each of them has the exception for a new check of the same commit. The re-check has its three cases in `SKILL.md`
   and in `issue-worker.md`. Neither text has the word "otherwise" directly before the escalation.

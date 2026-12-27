@@ -421,13 +421,10 @@ is an accelerator, never a dependency.
 7. **CI check.** Three questions, in order.
    - **Is there any CI at all?** If the repo has no workflows, say so plainly — *"there is
      no CI in this repo, so the batch gate verifies nothing on its own"* — and repeat it
-     in the first digest. Until a CI workflow exists (Epic 0 lands one), **the PM runs the
-     project's full suite itself on the integration branch before merging any batch**:
-     a `delegate_task` child runs the project's test/lint/typecheck/build commands in a
-     detached worktree of the integration branch
-     ([worktrees.md](references/worktrees.md#suite-runs)) and returns a short pass/fail
-     summary. That independent run — not a worker's self-reported `localChecks` — is the
-     batch gate.
+     in the first digest. Until a CI workflow exists (Epic 0 lands one), a suite run comes before each merge of a batch.
+     A `delegate_task` child runs the project's full suite in a detached worktree of the integration branch
+     ([worktrees.md](references/worktrees.md#suite-runs)) and returns a short pass/fail summary. When no child is left, run the suite there yourself.
+     That independent run (test/lint/typecheck/build) — not a worker's self-reported `localChecks` — is the batch gate.
    - **Does the CI honor `[skip ci]`?** (GitHub Actions does natively; Gitea Actions does natively from Gitea 1.20. Both key on the head commit message.) If the provider doesn't (or workflows use `workflow_dispatch`/schedule triggers that don't care), fall back to the alternatives in [references/batching.md](references/batching.md) (path filters, branch filters excluding `epic/**`+`batch/**` — proposing that workflow edit to the user once).
    - **Does the project run its tests through a list of its own?** Then compare the number of tests with the one of the test runner. Do it before the first gate, and after each change of the list ([worktrees.md](references/worktrees.md#suite-runs)).
 8. **Documentation access — offer the MCP servers that provide it.** Workers must
@@ -1085,7 +1082,9 @@ reproduce that claim before anything else of this card. Then act on the `outcome
      - This merge is the fix of a red base: merge without a wait. Each waiting member then merges the new base. Its checks run at its new head (step 1c).
      - In each other case, first wait for the verdict of the criteria check of that member. Then merge.
 
-     Under `propose-only`, do this look before you request the review. Merge with the command below. After the merge, read the text of the other member again. When the text is no longer true, send that member back to its worker.
+     Under `propose-only`, do this look before you request the review.
+
+     Merge with the command below. After the merge, read the text of the other member again. When the text is no longer true, send that member back to its worker.
 
      ```bash
      python3 ${HERMES_SKILL_DIR}/scripts/cards.py merge --issue <member> --card <id> --pr <pr> \
@@ -1212,7 +1211,7 @@ When the batch has one member, leave the audit out. When the members share no co
    **The review reports every class it was asked to cover, including the ones that came back clean** — name what you compared and state the negative, exactly as the Stage B cross-plan check does. A review that only mentions what it found cannot be told apart from one that never looked for it, and the classes that are usually clean are the ones that quietly stop being checked. This applies to the diff itself too: if a file appears in the PR's file list with a size change but no visible content — git treats it as binary, or it exceeds the host's diff cap — then it was **not reviewed**, whatever the lenses reported. Read both versions directly and say in the review that you did (see [parallelism.md](references/parallelism.md)).
 
    Include a **cross-batch check** when another integration branch is live: compare this batch's schema/migration files, seed data and shared config against the other live branches' — two batches each adding a migration are individually valid and collide on merge. A mechanical collision found here goes to a fix worker now (renumber the migration); a semantic one parks both.
-3. **CI runs once** — or, when Phase 0 found **no CI in the repo**, a `delegate_task` child runs the project's full suite in a detached worktree of the integration branch ([worktrees.md](references/worktrees.md#suite-runs)) and returns a short pass/fail summary, and that is the gate. Say in the digest which of the two happened.
+3. **CI runs once** — or, when Phase 0 found **no CI in the repo**, a `delegate_task` child runs the project's full suite in a detached worktree of the integration branch ([worktrees.md](references/worktrees.md#suite-runs)) and returns a short pass/fail summary, and that is the gate. When no child is left, run the suite there yourself. Say in the digest which of the two happened.
 
    Two cases sit between those, and both were measured in a live run:
 
@@ -1442,10 +1441,10 @@ On the watch's verdict:
   budget. Re-query once (run the status command directly). Still not terminal → surface
   to the user with the job id/link. Never record it as a success; leave
   `status:deploying` in place.
-- **`no-deployment-observed`** → nothing ever built this SHA. First run the status command once. When it shows a newer deployment, follow the row `superseded` of [deploy.md](references/deploy.md#pm-reaction-stage-d). Otherwise, re-run C2 step 5's
-  merged-head token check. A suppressed head starts no deploy: push the clean
-  recovery commit and watch the new SHA. A clean head with no deployment is a wiring
-  problem (webhook, platform config) — surface it. Never a pass.
+- **`no-deployment-observed`** → nothing ever built this SHA. Never a pass.
+  - First run the status command once. When it shows a newer deployment, follow the row `superseded` of [deploy.md](references/deploy.md#pm-reaction-stage-d).
+  - Otherwise, re-run C2 step 5's merged-head token check. A suppressed head starts no deploy: push the clean recovery commit. Then watch the new SHA.
+  - A clean head with no deployment is a wiring problem (webhook, platform config) — surface it.
 - **`watch-error`** → the status command itself failed (usually a refused command or an
   auth failure — it must run without an approval prompt). Fix the cause and relaunch the
   watch. Never a pass.
@@ -1668,7 +1667,7 @@ business.
 - **The run configuration is confirmed with the user every session** — saved defaults are presented, never applied silently. In a session of a card, the committed one holds, and the result names it ([headless-card.md](references/headless-card.md#two-ways-to-run-the-loop)). `prAuthority` decides what the PM may merge; the default requires a human approving review on the batch PR, and promotion to live is never autonomous under any setting.
 - **The session's `practices` are part of the definition of done.** They ride in the worker brief and are checked at the sub-merge gate; a missed practice goes back to the worker rather than being waived.
 - **Acceptance criteria are enforced at the sub-merge gate**, not discovered later. The worker attests to every criterion with evidence; unmet, missing or unevidenced sends the issue back, disputed makes it a product question. Stage C1 steps 1b and 1c have the exceptions.
-- **Never schedule feature work into an empty repo.** The foundation (test harness, CI, branch model, deploy wiring) is Epic 0 and lands first; without a spec, offer to generate it. With **no CI in the repo**, say so loudly and run the project's suite yourself on the integration branch before merging a batch.
+- **Never schedule feature work into an empty repo.** The foundation (test harness, CI, branch model, deploy wiring) is Epic 0 and lands first; without a spec, offer to generate it. With **no CI in the repo**, say so loudly. Before you merge a batch, a `delegate_task` child runs the project's full suite in a detached worktree of the integration branch (Stage C2 step 3). When no child is left, run the suite there yourself.
 - **A finding earns an issue in five cases, and never otherwise** ([../../references/finding-policy.md](../../references/finding-policy.md)): behavior, a user-visible output, a guard that guards nothing, a blocked epic, or a question the maintainer must rule. Every other finding — a falsified sentence, a moved citation, a stale count, prose drift — is repaired by the change set that found it and filed nowhere. Filing an issue whose only symptom is a stale record is how a backlog regenerates as fast as it clears.
 - **The loop proves it is converging.** At every merge gate record findings-filed versus issues-closed in the `<!-- issue-flow:convergence -->` line of your `flow:status` block (epic decomposition and `type:batch` issues excluded — they are planned work, not backlog growth). `filed >= closed` with `filed >= 3` at three consecutive gates is a stop, reported with the three pairs — never a reason to run one more gate; fewer than three gates is N/A, never "converging".
 - **The spec is kept honest.** Every scope decision gets a dated Changelog line in `docs/specs/spec.md`, features advance to `status: built` as they close, and behaviour that actually diverged gets a `type:spec-update` issue — spec edits are their own issue, never a side effect of a feature diff. A Changelog line records a **decision**, not an issue: closed issues live in the `## Issue map`, and no gate requires a member to write one.
