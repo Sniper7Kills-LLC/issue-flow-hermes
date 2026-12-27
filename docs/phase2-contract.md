@@ -13402,3 +13402,7 @@ Reserved for issue #238. Not built yet.
 ### 12.107 The lessons of the chat PM come into the skill
 
 Reserved for issue #235. Not built yet.
+
+### 12.110 Limit the repair rounds, and allow one check for a text-only change
+
+Reserved for issue #242. Not built yet.
