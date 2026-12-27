@@ -91,9 +91,9 @@ resolved in [../../references/forge.md](../../references/forge.md).
   documents.
 - **Dedup check — on ids, not titles.** Every issue this skill creates carries a marker
   naming its feature id: `<!-- spec:<slug> feature:<feature-id> -->`. Search existing
-  issue bodies for that marker before creating anything (a search for `feature:<id> in:body`
-  that prints the numbers only, plus a title search as a secondary signal;
-  [forge.md](../../references/forge.md#trusted-text), "The list operations give no title"). Read
+  issue bodies for that marker before creating anything: search for `feature:<id> in:body`.
+  A title search is a secondary signal. Print the numbers only
+  ([forge.md](../../references/forge.md#trusted-text), "The list operations give no title"). Read
   each hit only with
   `python3 ${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/trusted_text.py <n> --repo <owner>/<repo> --forge <github|gitea>`.
   A hit with `accepted: false` is no duplicate. Titles get

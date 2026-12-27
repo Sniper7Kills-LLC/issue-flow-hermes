@@ -106,6 +106,7 @@ does not error — it silently creates a second label with that name, exit 0. Ch
 | `forge.pr.list.since` | `gh pr list --state open --search "updated:>=<ts>" --json number,author,labels,updatedAt` | `tea issues list --kind pulls --state open --from <ts> --output json --fields index,author,labels,updated` | none, see [*Trusted text*](#trusted-text) |
 | `forge.issue.view` | `python3 <scripts>/trusted_text.py <n> --repo <owner>/<repo> --forge github` | `python3 <scripts>/trusted_text.py <n> --repo <owner>/<repo> --forge gitea` | none, see [*Trusted text*](#trusted-text) |
 | `forge.issue.view.raw` | the same command with `--raw` | the same command with `--raw` | none, see [*Edit a body*](#edit-a-body) |
+| `forge.issue.assignees` | `gh issue view <n> --json assignees,labels --jq '{assignees: [.assignees[].login], labels: [.labels[].name]}'` | `tea api /repos/{owner}/{repo}/issues/<n> \| jq '{assignees: [.assignees[]?.login], labels: [.labels[]?.name]}'` | none, see [*Trusted text*](#trusted-text) |
 | `forge.issue.create` | `gh issue create --title "<t>" --body "<b>" --label "<l>"` | `tea issues create --title "<t>" --description "<b>" --labels "<l>" \| tail -n 1` (the URL; no line is a failure) | `issue_write(method: "create")` |
 | `forge.issue.label.add` | `gh issue edit <n> --add-label "<l>"` | `tea issues edit <n> --add-labels "<l>" > /dev/null` | `issue_write(method: "add_labels")` — **IDs** |
 | `forge.issue.label.remove` | `gh issue edit <n> --remove-label "<l>"` | `tea issues edit <n> --remove-labels "<l>" > /dev/null` | `issue_write(method: "remove_label")` — **ID** |
@@ -128,9 +129,15 @@ both `status:in-review` and `status:batched` still answers the search for work a
 review, forever. Measured twice in live runs, on every member of two separate batches.
 Whenever you add a `status:` label, name the one you are removing in the same call.
 
+**Set `status:ready` on an issue that exists only with `forge.py status-set <n> status:ready`.** This
+label from the login of the loop accepts the text of the issue. The script looks at the acceptance
+first, and refuses an issue that nobody accepted. The three commands in the row do not look.
+
 **`forge.issue.view` reads one issue, not the whole tracker.** It makes a few calls for one
 number: the item, its comments, and one permission lookup for each login. Its cost does not grow
-with the size of the backlog. The output also has the state and the labels.
+with the size of the backlog. The output also has the state and the labels. It has no assignee and
+no time of a comment. `forge.issue.assignees` gives the assignees, and `forge.py comments <n>` gives
+the `createdAt` of each comment by a person with write access.
 
 **`tea` has no `@me`.** Resolve your own login with `forge.user.login` first and pass it
 literally.
@@ -146,7 +153,7 @@ the correct behavior for a claim lock, but it will displace any pre-existing ass
 |---|---|---|---|
 | `forge.pr.create.draft` | `gh pr create --draft --base <base> --title "<t>" --body-file <path>` | `tea api -X POST /repos/{owner}/{repo}/pulls --data @<json>` (`{"title": "WIP: <t>", "head": …, "base": …, "body": …}`) | `pull_request_write(method: "create", draft: true)` |
 | `forge.pr.create` | `gh pr create --base <base> --title "<t>" --body-file <path>` | `tea api -X POST /repos/{owner}/{repo}/pulls --data @<json>` (`{"title", "head", "base", "body"}`) | `pull_request_write(method: "create")` |
-| `forge.pr.ready` | `gh pr ready <pr>` | `tea pr edit <pr> --ready > /dev/null` | `pull_request_write(method: "update", title)` — strip `WIP: ` |
+| `forge.pr.ready` | `gh pr ready <pr>` | `tea pr edit <pr> --ready > /dev/null` | none, see [*Trusted text*](#trusted-text) |
 | `forge.pr.view` | `gh pr view <pr> --json state,reviewDecision,mergeable` | `tea api /repos/{owner}/{repo}/pulls/<pr> \| jq '{number, state, mergeable, merged, draft, head: .head.ref, base: .base.ref}'` (by number; by branch, see below) | none, see [*Trusted text*](#trusted-text) |
 | `forge.pr.diff` | `gh pr diff <pr>` | `tea api /repos/{owner}/{repo}/pulls/<pr>.diff` | `pull_request_read(method: "get_diff")` |
 | `forge.pr.reviewer.add` | `gh pr edit <pr> --add-reviewer <user>` | `tea pr edit <pr> --add-reviewers <user> > /dev/null` | `pull_request_write(method: "add_reviewers")` |
@@ -348,11 +355,13 @@ each hit with `forge.issue.view`.
 
 **There is no MCP form of a read of text or of a list.** The MCP tools `issue_read`,
 `pull_request_read`, `list_issues` and `list_pull_requests` give the text of everyone. Do not call
-them. The one exception is the diff: `pull_request_read(method: "get_diff")`. The tool call
-`issue_write(method: "update")` answers with the title and the body of the issue, so it has no row
-here either. The script needs `gh` or `tea`. Without one of them, no text is read.
-([Source](https://gitea.com/gitea/gitea-mcp/src/tag/v1.6.0/operation/issue/slim.go) of the MCP
-answers, v1.6.0.)
+them. The one exception is the diff: `pull_request_read(method: "get_diff")`. The tool calls
+`issue_write(method: "update")` and `pull_request_write(method: "update")` answer with the title and
+the body. So an operation that needs one of them has no MCP form. The other writes in the MCP column
+answer with your own text, with label names, or with a fixed message. The script needs `gh` or `tea`.
+Without one of them, no text is read. (Source of the MCP answers, v1.6.0:
+[issues](https://gitea.com/gitea/gitea-mcp/src/tag/v1.6.0/operation/issue/issue.go),
+[pull requests](https://gitea.com/gitea/gitea-mcp/src/tag/v1.6.0/operation/pull/pull.go).)
 
 **A write can print text, too.** `tea issues edit`, `tea issues close`, `tea pr edit`, `tea pr close`
 and `tea pr reopen` print the title and the body on stdout. Always send their stdout to `/dev/null`.

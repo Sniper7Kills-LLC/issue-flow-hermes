@@ -121,7 +121,7 @@ say that the project runs on that machine, and stop.
 4. **Scope — what shipped recently.** The review focuses on recent issue-flow output,
    plus a first-run pass:
    - Find the last review marker: search the issues for `project-review run`
-     and for `project-review:` in the body, and print the numbers only
+     and for `project-review:` in the body. Print the numbers only
      ([forge.md](../../references/forge.md#trusted-text), "The list operations give no title"). Read
      each hit with
      `python3 ${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/trusted_text.py <n> --repo <owner>/<repo> --forge <github|gitea>`.
@@ -209,9 +209,9 @@ Sub-agents **report**; only the PM files. On all verdicts collected:
 
 1. **Merge findings** from every explorer, the auditor, and the Phase 1 E2E failures.
 2. **Dedup** — within the run (two explorers hitting the same broken API → one issue
-   listing both flows) and against the tracker (a search for
-   `<title keywords>`, plus bodies carrying `project-review:` from prior runs; print the numbers
-   only, and read each hit with `trusted_text.py`).
+   listing both flows) and against the tracker. In the tracker, search for `<title keywords>`,
+   and for bodies with `project-review:` from prior runs. Print the numbers only, and read each
+   hit with `trusted_text.py`.
    Update/comment an existing issue instead of double-filing.
 3. **Apply the filing gate** — [../../references/finding-policy.md](../../references/finding-policy.md).
    A finding earns an issue in five cases and never otherwise: **behavior**, **a

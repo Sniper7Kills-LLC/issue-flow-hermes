@@ -287,8 +287,8 @@ A PR opened on the public mirror:
    the merger the author, demotes the contributor to a `Co-authored-by` trailer, and
    replaces the commit message — the trailer goes with it.
 5. After the mirror syncs, comment on the public PR with the mirror commit that carries
-   the change, thank the author, and close it
-   (`gh pr close <n> -R <public> -c "..." 2> /dev/null`). `gh` prints the title on stderr.
+   the change, thank the author, and close it:
+   `gh pr close <n> -R <public> -c "..." 2> /dev/null`. `gh` prints the title on stderr.
 
 ## Rules
 

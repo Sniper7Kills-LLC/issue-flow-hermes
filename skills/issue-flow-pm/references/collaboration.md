@@ -77,8 +77,16 @@ them. Quote them in a brief, on a card and in a verdict, as `trusted_text.py` pr
 **Acceptance.** A person with write access adds `status:ready`. Triage adds no `status:` label
 to an issue that is not accepted, and the digest lists it. The loop does not close, answer or
 delete it. The loop later changes `status:ready` for another status label, and the acceptance
-stays. An issue with no `status:` label is not accepted. So a closed issue of another person whose
-labels are gone gives no text.
+stays. An issue of a person without write access is not accepted when it has no `status:` label. So
+such an issue gives no text after it is closed and its labels are gone. An issue of a person with
+write access needs no label.
+
+**The script `forge.py` keeps this rule.** `forge.py status-set <n> status:ready` changes nothing for
+an issue that nobody accepted. It exits 1 with
+`issue <n> is not accepted: a person with write access adds status:ready`. After a failed lookup it
+refuses, too. An accepted issue that was `status:blocked` in between passes. After a refusal, leave
+the label as it is, and post no comment. List the issue in the digest with the `reason` of
+`trusted_text.py`. Never add the label in another way.
 
 **A change ends the acceptance.** When a person without write access changes the title or the body
 after the acceptance, `accepted` is `false`. To accept the new text, a person with write access
@@ -98,12 +106,17 @@ adds `status:ready`.
 - **A repository of an organization.** Gitea also puts a team member who can only read pull
   requests in the list of assignees, so the script does not use the list. With a token without
   administrator rights, the text of every other person stays held back. To read it, use a token
-  with administrator rights. With such a token, the text of a person stays held back whose write
-  access comes only from a team, unless the team has administrator access or owns the
-  organization. To read it, add the person to the repository as a collaborator with `write`.
+  with administrator rights. Such a token does not see write access that comes only from a team. The
+  text of that person stays held back. The exceptions are a team with administrator access and a team
+  that owns the organization. To read the text, add the person to the repository as a collaborator
+  with `write`.
 
 **Limits.**
 
+- **The script does not look at who edited a text of a person with write access.** Two kinds of
+  people can edit it without write access to the code. On GitHub, it is a person with the role
+  Moderate in an organization. On Gitea, it is a team that writes to issues or pull requests only.
+  Give these rights only to a person whose text an agent may read.
 - **Gitea gives no edit history.** The script cannot see a changed body there. It sees a changed
   title. Read the body again before you rely on an old acceptance.
 - **On Gitea, a pull request of a person without write access is never accepted.** Its title and
@@ -173,7 +186,7 @@ in no other way.
 
 | Author | Content | PM action |
 |---|---|---|
-| Human collaborator | answers a question you parked | Record the answer as your own comment ("applying: …"), apply it, `forge.issue.status.set <n> status:ready` (one operation — it removes `status:needs-feedback`), re-triage. If the issue has a **blocked card** (its worker parked the question), do not relabel `status:ready`: send the answer to that card instead (SKILL.md C1, `needs-feedback`). If the issue is **in flight**, also push the answer to its worker now — see [Corrections reach work in flight](#corrections-reach-work-in-flight) |
+| Human collaborator | answers a question you parked | Record the answer as your own comment ("applying: …"), apply it, `forge.issue.status.set <n> status:ready` (one operation — it removes `status:needs-feedback`), re-triage. `forge.py` refuses the label for an issue that nobody accepted: see [Whose text an agent reads](#whose-text-an-agent-reads). If the issue has a **blocked card** (its worker parked the question), do not relabel `status:ready`: send the answer to that card instead (SKILL.md C1, `needs-feedback`). If the issue is **in flight**, also push the answer to its worker now — see [Corrections reach work in flight](#corrections-reach-work-in-flight) |
 | Human collaborator | new instruction / scope change on an issue | Authoritative. Update the issue, adjust plan or labels, re-triage. If it contradicts the spec, say so in the comment and ask which wins. If the issue is **in flight**, push it to the worker now rather than waiting for the gate |
 | Human reviewer | PR review or requested changes | Authoritative over any self-review. Route to a worker to address, then re-request review |
 | Human | claims an issue ("I'll take this"), or self-assigns | Drop the claim, unschedule it, treat as theirs. If a worker is already running on it, stop the worker, comment what was done, and hand over |
@@ -259,14 +272,16 @@ The same sweep reconciles what changed underneath you:
 The existing compare-and-set claim is the lock, and it is now also the collision
 detector across operators:
 
-1. Re-read labels **and** assignees immediately before swapping labels.
+1. Re-read labels **and** assignees immediately before swapping labels. `forge.issue.assignees`
+   gives both.
 2. Assigned to anyone other than `<me>` → abandon, pick the next issue.
 3. Otherwise `forge.issue.assign` **first** — the assignee is the lock, and it is what a
    multi-member batch holds while the status swap is deferred (SKILL.md Stage B step 3) —
    then `forge.issue.status.set <n> status:in-progress` (one operation — it removes
    `status:ready`; deferred to launch time on a multi-member batch), then **re-read once
    more**. If someone else's assignee also landed, the earlier `createdAt` on the claim
-   comment wins — yours loses, so unassign and move on.
+   comment wins — yours loses, so unassign and move on. `forge.py comments <n>` gives the
+   `createdAt` of each comment.
 4. Every claim leaves a comment naming the session, so a human can see who has what.
 
 ## 6 — Sweep cadence
