@@ -180,7 +180,7 @@ same call). Then, per epic in milestone order:
 - **Advance each feature's status:** set `status: issued` in the front-matter of every
   feature file you created issues for, and record its issue numbers there
   (`issues: [12, 13, 14]`). This is what keeps the next planning wave from re-issuing
-  work. The PM moves a feature to `built` when its last issue closes.
+  work. The PM moves a feature to `built` at the gate of the batch that closes its last issue.
 - Report a final table: epics created, sub-issues created (ready / needs-feedback
   counts), FR coverage, dependencies wired, anything skipped as duplicate or already
   `issued`/`built`.
